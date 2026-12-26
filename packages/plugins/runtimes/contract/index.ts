@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
+import { profileFileAgentHeld, runtimeFileAgentHeld } from './agent-hold.ts';
 import { RuntimeLabelSchema } from './label.ts';
 import { configDef } from './config-def.ts';
 import {
@@ -26,6 +27,7 @@ import {
   RuntimeNameSchema,
   RuntimesFileSchema,
   runtimeFileLoosens,
+  runtimesFileLoosens,
 } from './config.ts';
 import { RUNTIME_HOME_READ_MODELS, type RuntimeHomesApi } from './homes.ts';
 import { RUNTIME_LAYER_READ_MODELS, type RuntimeLayersApi } from './layers.ts';
@@ -199,9 +201,9 @@ export const RuntimesLaunchFailed = defineEvent(
 
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** `config/runtimes.yaml`: the default runtime. Pointing it elsewhere changes where an unnamed start spends: not a loosening. */
+/** `config/runtimes.yaml`: the default runtime (pointing it elsewhere changes where an unnamed start spends: not a loosening) and the logins without one. */
 export const RUNTIMES_CONFIG = configDef(
-  defineConfig({ file: 'runtimes.yaml', schema: RuntimesFileSchema, axis: 'configure', loosens: neverLoosens }),
+  defineConfig({ file: 'runtimes.yaml', schema: RuntimesFileSchema, axis: 'configure', loosens: runtimesFileLoosens }),
 );
 
 /** `config/runtimes/<name>.yaml`. */
@@ -212,6 +214,7 @@ export const RUNTIME_ITEMS = configDef(
     schema: RuntimeFileSchema,
     axis: 'configure',
     loosens: runtimeFileLoosens,
+    heldForAgents: runtimeFileAgentHeld,
     originKey: true,
   }),
 );
@@ -224,6 +227,7 @@ export const PROFILE_ITEMS = configDef(
     schema: ProfileFileSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: profileFileAgentHeld,
     originKey: true,
   }),
 );

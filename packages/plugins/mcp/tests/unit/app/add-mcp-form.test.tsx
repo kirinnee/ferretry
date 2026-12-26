@@ -3,6 +3,7 @@
  * it, over a scripted client.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard } from '@ferretry/app';
 import { interact, type Mounted, must } from '@ferretry/app/testing';
 import { AddMcpForm } from '../../../app/views/add-mcp-form.tsx';
 import { mcpFlow, scriptedClient, type Call, type Answers } from './mcp-fixtures.ts';
@@ -187,6 +188,36 @@ describe('mcp#0 Add MCP server — project scope', () => {
     expect(calls.find(call => call.route === RESTART)?.body).toEqual({ scope: 'ids', ids: ['f1'], when: 'now' });
     expect(calls.find(call => call.route === RESTART)?.headers?.['x-fy-request-id']).toMatch(/^[0-9a-f-]{36}$/);
     expect(closed).toEqual(['closed']);
+  });
+
+  it('leaving asks while any field holds words, and no longer once the server is added', async () => {
+    mounted = await mountSettled(
+      <UnsavedChangesGuard>
+        <AddMcpForm
+          client={scriptedClient(
+            { [LISTING]: listing, [PREVIEW_PROJECT]: projectPreview(), [ADD_PROJECT]: projectAdded },
+            [],
+          )}
+          ferretId="f1"
+          host={{ close: () => undefined }}
+          initialScope="project"
+          previewDebounceMs={0}
+        />
+      </UnsavedChangesGuard>,
+    );
+    const root = mounted.container;
+    // The browser's own question on leaving: the guard cancels the event only while a form holds unsaved words.
+    const asks = (): boolean => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(asks()).toBe(false);
+    await type(root, 'textarea', 'LEVEL=info');
+    expect(asks()).toBe(true);
+    await type(root, 'textarea', '');
+    expect(asks()).toBe(false);
+    await fillCommand(root);
+    expect(asks()).toBe(true);
+    await submit(root);
+    expect(root.querySelector('[data-add-mcp]')).toBeNull();
+    expect(asks()).toBe(false);
   });
 
   it('says whether the preview replaces a server or adds one', async () => {

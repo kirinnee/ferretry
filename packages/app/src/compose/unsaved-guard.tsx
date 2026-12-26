@@ -3,7 +3,8 @@
  *
  * Done ONCE, in the shared kit, so every settings form (Security, Warden, Budgets, and the next page) is covered without a line of its own:
  *   - `SettingSaveBar` reports its form's `dirty` here (`useReportUnsaved`), so a page never wires it;
- *   - the frame wraps the WHOLE shell in `UnsavedChangesGuard`, and every way out (the shell's `Link`, the phone's Back and bottom tabs, the command bar) goes through `useAskBeforeLeaving`;
+ *   - the frame wraps the WHOLE shell in `UnsavedChangesGuard`, and every way out (the shell's `Link`, the page's back link and bottom tabs, the command bar) goes through `useAskBeforeLeaving`;
+ *   - the browser's OWN Back and Forward (the phone's Back key, a swipe) are held by the router and ask here too (`router/step-gate.ts`);
  *   - leaving with a dirty form opens "Leave without saving?" (Stay / Leave); leaving a clean page never asks;
  *   - a reload or a closed tab gets the browser's own prompt (`beforeunload`), only while a form is dirty;
  *   - a form that has no Save bar (a draft behind a "Save …" button of its own) opts in with `<UnsavedHint dirty={…} />`: it says
@@ -14,10 +15,11 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { Dialog } from '../ui/dialog.tsx';
+import { type StepGate, useStepGate } from '../router/step-gate.ts';
 
 interface UnsavedGuard {
-  /** A form says whether it holds unsaved changes. */
-  readonly report: (id: string, dirty: boolean) => void;
+  /** A form says whether it holds unsaved changes, and whether they are kept when the page is left. */
+  readonly report: (id: string, dirty: boolean, keptElsewhere: boolean) => void;
   /** Runs `proceed` now when nothing is unsaved; otherwise asks first and runs it only on Discard. */
   readonly ask: (proceed: () => void) => void;
 }
@@ -25,12 +27,13 @@ interface UnsavedGuard {
 const GuardContext = createContext<UnsavedGuard | null>(null);
 
 export function UnsavedChangesGuard({ children }: { readonly children: ReactNode }) {
-  const dirtyForms = useRef(new Set<string>());
+  /** Each dirty form, and whether leaving keeps its words all the same. */
+  const dirtyForms = useRef(new Map<string, boolean>());
   const [waiting, setWaiting] = useState<(() => void) | null>(null);
   const guard = useMemo<UnsavedGuard>(
     () => ({
-      report: (id, dirty) => {
-        if (dirty) dirtyForms.current.add(id);
+      report: (id, dirty, keptElsewhere) => {
+        if (dirty) dirtyForms.current.set(id, keptElsewhere);
         else dirtyForms.current.delete(id);
       },
       ask: proceed => {
@@ -40,6 +43,21 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
     }),
     [],
   );
+  // Back while the question is open means Stay: the person is asking for the page behind it, not for another question.
+  const asking = useRef(false);
+  asking.current = waiting !== null;
+  const gate = useMemo<StepGate>(() => {
+    const loses = (): boolean => [...dirtyForms.current.values()].some(keptElsewhere => !keptElsewhere);
+    return {
+      holds: loses,
+      ask: proceed => {
+        if (asking.current) setWaiting(null);
+        else if (loses()) setWaiting(() => proceed);
+        else proceed();
+      },
+    };
+  }, []);
+  useStepGate(gate);
   // A reload or a closed tab: the browser's own prompt, only while something is unsaved (read when it fires, so no state).
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent): void => {
@@ -59,6 +77,8 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
         onClose={close}
         title="Leave without saving?"
         width="28rem"
+        // Over a form that is a dialog itself (z-[60], Add MCP server): behind it, the page would only look frozen.
+        zIndexClass="z-[70]"
         footer={
           <>
             <Button type="button" variant="primary" data-unsaved-keep="" className="min-h-[44px]" onClick={close}>
@@ -88,14 +108,17 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
   );
 }
 
-/** A form tells the guard whether it holds unsaved changes (`SettingSaveBar` does this itself). */
-export function useReportUnsaved(dirty: boolean): void {
+/**
+ * A form tells the guard whether it holds unsaved changes (`SettingSaveBar` does this itself). `keptElsewhere`: the words outlive the
+ * page (the Files editor's drafts), so the browser's own Back loses nothing and is not asked about; the app's links ask as before.
+ */
+export function useReportUnsaved(dirty: boolean, keptElsewhere = false): void {
   const guard = useContext(GuardContext);
   const id = useId();
   useEffect(() => {
-    guard?.report(id, dirty);
-    return () => guard?.report(id, false);
-  }, [guard, id, dirty]);
+    guard?.report(id, dirty, keptElsewhere);
+    return () => guard?.report(id, false, keptElsewhere);
+  }, [guard, id, dirty, keptElsewhere]);
 }
 
 /**

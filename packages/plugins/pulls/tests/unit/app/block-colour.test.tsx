@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { highlightToHtml } from '@ferretry/app';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PullFile } from '../../../contract/index.ts';
 import { DiffFile } from '../../../app/features/diff/diff-file.tsx';
 import { parsePatch } from '../../../contract/diff-hunks.ts';
@@ -38,24 +39,24 @@ describe('splitHighlighted', () => {
 
 describe('a multi-line comment is coloured on every line it covers', () => {
   it('highlights the lines together, so the middle and last line of a comment are comment-coloured', () => {
-    const lines = highlightBlock(['/* a', '   b', '   c */', 'const x = 1;'], 'typescript');
+    const lines = highlightBlock(['/* a', '   b', '   c */', 'const x = 1;'], 'typescript', highlightToHtml);
     expect(lines).toHaveLength(4);
     for (const index of [0, 1, 2]) expect(lines?.[index]).toContain('hljs-comment');
     expect(lines?.[3]).not.toContain('hljs-comment');
     expect(lines?.[3]).toContain('hljs-keyword');
     // One line at a time (what drew a diff before) loses the comment on the middle line.
-    expect(highlightBlock(['   b'], 'typescript')?.[0]).not.toContain('hljs-comment');
+    expect(highlightBlock(['   b'], 'typescript', highlightToHtml)?.[0]).not.toContain('hljs-comment');
   });
 
   it('is plain text, never a guess, for a language it does not know', () => {
-    expect(highlightBlock(['/* a', 'b */'], undefined)).toBeUndefined();
-    expect(highlightBlock([], 'typescript')).toBeUndefined();
+    expect(highlightBlock(['/* a', 'b */'], undefined, highlightToHtml)).toBeUndefined();
+    expect(highlightBlock([], 'typescript', highlightToHtml)).toBeUndefined();
   });
 
   it('colours each side of a hunk by itself: the old comment on the old side, the new on the new, context on both', () => {
     const hunk = parsePatch(PATCH).hunks[0];
     if (hunk === undefined) throw new Error('no hunk');
-    const colour = hunkColour(hunk, 'typescript');
+    const colour = hunkColour(hunk, 'typescript', highlightToHtml);
     const [context, oldOne, oldTwo, newOne, newTwo, newThree, last] = hunk.lines;
     if (!context || !oldOne || !oldTwo || !newOne || !newTwo || !newThree || !last) throw new Error('lines');
     expect(colourOf(colour, oldTwo, 'left')).toContain('hljs-comment');
@@ -128,6 +129,13 @@ describe('"Show more" keeps what is already coloured', () => {
     );
     await interact(() => button.click());
   };
+
+  it('a file whose language comes late (Kotlin) takes its colours when they are here', async () => {
+    const { mounted, second } = await drawn({ ...longComment(3, 4), path: 'src/A.kt' });
+    expect(second()).toContain('line 1');
+    await settleUntil(() => second().includes('hljs-comment'), 'the colours of the file', interact);
+    await mounted.unmount();
+  });
 
   it('a comment that fits is coloured on the same lines before and after', async () => {
     const { mounted, second } = await drawn(longComment(300, 40));

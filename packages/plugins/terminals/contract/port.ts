@@ -31,6 +31,13 @@ export interface LivenessSample {
   readonly subprocessKey?: string;
   /** A top-level browser the agent launched (not a helper's) still runs under the pane. */
   readonly leftoverBrowser?: boolean;
+  /**
+   * Processor time (user + system) of that tool command and everything under it, in milliseconds, summed over the same tree the look
+   * already read. Absent when any row of the tree could not report it (a host that cannot read it): then it is no evidence either way.
+   */
+  readonly treeCpuMs?: number;
+  /** The PROGRAM name of that tool command (`bun`, `cargo`), never its command line: a secret can stand in an argument. */
+  readonly subprocessName?: string;
 }
 
 /**
@@ -83,8 +90,12 @@ export interface TerminalsApi {
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
   /** Who holds terminals across the machine, against its limit. */
   holders(): Promise<TerminalHoldersView>;
-  /** One liveness look at the pane the ferret runs in. Total: it never throws, and never touches the pane. */
-  liveness(ferret: FerretId): Promise<LivenessSample>;
+  /**
+   * One liveness look at the pane the ferret runs in. Total: it never throws, and never touches the pane.
+   * `screenOnly` takes the screen alone (its digest, the masked text for the work counters and the background-terminal footer):
+   * no process tree is walked, so the sample says nothing of any command (the fields are absent, which is no evidence either way).
+   */
+  liveness(ferret: FerretId, options?: { readonly screenOnly?: boolean }): Promise<LivenessSample>;
   /** The top-level browsers under the pane the ferret runs in, read afresh. Read only: closing them is Browsers'. */
   paneBrowsers(ferret: FerretId): Promise<PaneBrowsers>;
   /**

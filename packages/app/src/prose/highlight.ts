@@ -9,7 +9,9 @@
  * design (it is slow, and it is wrong on logs and command output).
  *
  * So: `highlight.js/lib/core` plus exactly the language definitions that table
- * can return, registered once and shared.
+ * can return, registered once and shared. The ten a chat rarely shows are not in
+ * the first load: `highlight-late.ts` is fetched when the first block of one is
+ * drawn. Until it is here the block is plain text, then it takes its colours.
  *
  * WHAT MUST STAY TRUE:
  *   - a recognised fence or tool-result file is highlighted;
@@ -17,15 +19,15 @@
  *   - nothing is auto-detected.
  *
  * Adding a language is deliberate: add the extension to `EXTENSION_LANGUAGES`
- * (below) AND the definition here, or the extension simply renders
- * as plain text.
+ * (below) AND the definition here (or in `highlight-late.ts` and `LATE_NAMES`), or
+ * the extension simply renders as plain text.
  */
 
+import { useSyncExternalStore } from 'react';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import c from 'highlight.js/lib/languages/c';
 import cpp from 'highlight.js/lib/languages/cpp';
-import csharp from 'highlight.js/lib/languages/csharp';
 import css from 'highlight.js/lib/languages/css';
 import diff from 'highlight.js/lib/languages/diff';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
@@ -34,34 +36,24 @@ import ini from 'highlight.js/lib/languages/ini';
 import java from 'highlight.js/lib/languages/java';
 import javascript from 'highlight.js/lib/languages/javascript';
 import json from 'highlight.js/lib/languages/json';
-import kotlin from 'highlight.js/lib/languages/kotlin';
-import lua from 'highlight.js/lib/languages/lua';
 import markdown from 'highlight.js/lib/languages/markdown';
 import nix from 'highlight.js/lib/languages/nix';
-import perl from 'highlight.js/lib/languages/perl';
-import php from 'highlight.js/lib/languages/php';
 import plaintext from 'highlight.js/lib/languages/plaintext';
 import python from 'highlight.js/lib/languages/python';
-import r from 'highlight.js/lib/languages/r';
-import ruby from 'highlight.js/lib/languages/ruby';
 import rust from 'highlight.js/lib/languages/rust';
-import scala from 'highlight.js/lib/languages/scala';
-import scss from 'highlight.js/lib/languages/scss';
 import sql from 'highlight.js/lib/languages/sql';
-import swift from 'highlight.js/lib/languages/swift';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 
-/** Every id `langFromPath` can return, plus plaintext for explicit fences. Each
- *  definition registers its OWN aliases (ts/tsx, js/jsx, yml, py, rb,
+/** Every id `langFromPath` can return but the late ones, plus plaintext for explicit fences. Each
+ *  definition registers its OWN aliases (ts/tsx, js/jsx, yml, py,
  *  html/svg, c++, docker, …), which is what makes markdown fences work without
  *  a second table to keep in sync. */
 const LANGUAGES: Readonly<Record<string, Parameters<typeof hljs.registerLanguage>[1]>> = {
   bash,
   c,
   cpp,
-  csharp,
   css,
   diff,
   dockerfile,
@@ -70,21 +62,12 @@ const LANGUAGES: Readonly<Record<string, Parameters<typeof hljs.registerLanguage
   java,
   javascript,
   json,
-  kotlin,
-  lua,
   markdown,
   nix,
-  perl,
-  php,
   plaintext,
   python,
-  r,
-  ruby,
   rust,
-  scala,
-  scss,
   sql,
-  swift,
   typescript,
   xml,
   yaml,
@@ -113,7 +96,42 @@ const MAX_HIGHLIGHT_CHARS = 60_000;
 export const escapeHtml = (value: string): string =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export const isKnownLanguage = (lang?: string): boolean => Boolean(lang && hljs.getLanguage(lang));
+/** The late languages by every name a fence may use: each id and the aliases its own definition registers (held by a test). */
+const LATE_NAMES: ReadonlySet<string> = new Set(
+  'csharp cs c# kotlin kt kts ktm ktx lua pluto perl pl pm php r ruby rb gemspec podspec thor irb scala scss swift'.split(
+    ' ',
+  ),
+);
+const isLate = (lang: string | undefined): boolean => lang !== undefined && LATE_NAMES.has(lang.toLowerCase());
+
+/** How long after a fetch that failed the next block drawn may ask again: a block that is still being written draws many times a second. */
+const ASK_AGAIN_MS = 30_000;
+let askFrom = 0;
+let lateHere = false;
+const waiting = new Set<() => void>();
+
+/**
+ * Fetches and registers the late languages, once. A fetch that failed leaves the blocks plain and says nothing on screen. A block drawn
+ * later asks again, but Chrome keeps a failed import until the page is reloaded (measured: `lazy-piece.tsx` of Conversation), so there the colours
+ * come with the next opening of the app. An installed app has the file on the device and does not fetch it.
+ */
+const loadLateLanguages = (): void => {
+  if (performance.now() < askFrom) return;
+  askFrom = Number.POSITIVE_INFINITY;
+  import('./highlight-late.ts').then(
+    ({ LATE_LANGUAGES }) => {
+      for (const [name, definition] of Object.entries(LATE_LANGUAGES)) hljs.registerLanguage(name, definition);
+      lateHere = true;
+      for (const redraw of [...waiting]) redraw();
+    },
+    error => {
+      askFrom = performance.now() + ASK_AGAIN_MS;
+      console.warn('ferretry: the colours of a language did not load', error);
+    },
+  );
+};
+
+export const isKnownLanguage = (lang?: string): boolean => Boolean(lang && (hljs.getLanguage(lang) || isLate(lang)));
 
 /** The tokenizer itself, injectable so the "a parser threw" path is a test and
  *  not a hope: `ignoreIllegals` means production almost never takes it, which
@@ -126,15 +144,37 @@ const highlightJs: Tokenizer = (code, lang) => hljs.highlight(code, { language: 
  * Highlighted HTML for `code`, or null when this input must be rendered as
  * escaped plain text — no language, an unknown one, too big, or a parser that
  * threw. Callers treat null as "escape it", never as "insert raw".
+ *
+ * A late language that is not here yet is null too, and is fetched. A component
+ * asks through {@link useHighlight}, which draws it again when it has come.
  */
 export const highlightToHtml = (code: string, lang?: string, tokenize: Tokenizer = highlightJs): string | null => {
-  if (!lang || code.length > MAX_HIGHLIGHT_CHARS || !hljs.getLanguage(lang)) return null;
+  if (!lang || code.length > MAX_HIGHLIGHT_CHARS) return null;
+  if (!hljs.getLanguage(lang)) {
+    if (isLate(lang)) loadLateLanguages();
+    return null;
+  }
   try {
     return tokenize(code, lang);
   } catch {
     return null;
   }
 };
+
+export type Highlight = (code: string, lang?: string) => string | null;
+const withLate: Highlight = (code, lang) => highlightToHtml(code, lang);
+
+const onLate = (redraw: () => void): (() => void) => {
+  waiting.add(redraw);
+  return () => waiting.delete(redraw);
+};
+
+/**
+ * {@link highlightToHtml} for a component that draws `lang`. When a late language has come, the component draws again and gets
+ * ANOTHER function, so a `useMemo` that names it computes again. A block of any other language is never drawn again for it.
+ */
+export const useHighlight = (lang: string | undefined): Highlight =>
+  useSyncExternalStore(onLate, () => (lateHere && isLate(lang) ? withLate : highlightToHtml));
 
 /** The language id a markdown fence declared (```ts → `ts`), if any. */
 export const fenceLanguage = (className?: string): string | undefined => {

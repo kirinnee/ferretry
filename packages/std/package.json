@@ -16,7 +16,8 @@
     "./qr": "./src/qr.ts",
     "./sealing": "./src/sealing/index.ts",
     "./testing/gaps": "./testing/gaps.ts",
-    "./testing/slice-clock": "./testing/slice-clock.ts"
+    "./testing/slice-clock": "./testing/slice-clock.ts",
+    "./testing/own-property": "./testing/own-property.ts"
   },
   "types": "./src/index.ts",
   "dependencies": {

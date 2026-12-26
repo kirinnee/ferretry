@@ -2716,6 +2716,7 @@ unit	0.5	packages/plugins/board/tests/unit/work/reconciler.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/repos.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/roster-holds.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/round-outcome.test.ts
+unit	0.0	packages/plugins/board/tests/unit/work/round-spec.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/scheduler.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/spec-approval-facts.test.ts
 unit	0.0	packages/plugins/board/tests/unit/work/spec-events.test.ts
@@ -4136,7 +4137,6 @@ unit	0.0	packages/plugins/loops/tests/unit/contract/effective.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/ids.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/limits.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/loop-file.test.ts
-unit	0.0	packages/plugins/loops/tests/unit/contract/round-spec.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/classify.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/dampener.test.ts
 unit	0.0	packages/plugins/loops/tests/unit/contract/round/judge-plan.test.ts
@@ -7170,7 +7170,7 @@ int	0.9	packages/plugins/board/tests/integration/board/task-search.test.ts
 int	0.9	packages/plugins/board/tests/integration/board/topic-activity.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/topic-archive-probes.test.ts
 int	1.3	packages/plugins/board/tests/integration/board/topic-attach.test.ts
-int	0.9	packages/plugins/board/tests/integration/board/work-dispatch-loops.test.ts
+int	0.9	packages/plugins/loops/tests/integration/work-dispatch-loops.test.ts
 int	3.5	packages/plugins/board/tests/integration/board/work-dispatch.test.ts
 int	0.6	packages/plugins/board/tests/integration/board/work-join.test.ts
 int	0.1	packages/plugins/board/tests/integration/board/work-lane-pages.test.ts

@@ -271,7 +271,12 @@ export function ConfigFileEditor({
                     Saved — waiting for your confirmation: {save.pending.changes.join('; ')}
                   </span>
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <ConfirmButton state={confirm} name={path} onConfirm={() => confirmSaved(save.pending)} />
+                    <ConfirmButton
+                      state={confirm}
+                      name={path}
+                      changes={save.pending.changes}
+                      onConfirm={() => confirmSaved(save.pending)}
+                    />
                   </div>
                 </div>
               ) : null}

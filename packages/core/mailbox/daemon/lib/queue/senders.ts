@@ -9,19 +9,23 @@ export interface SenderFlags {
   readonly agenda?: true | undefined;
   /** The loops runner is speaking. */
   readonly loops?: true | undefined;
+  /** The Board is speaking. */
+  readonly board?: true | undefined;
   /** The daemon's own failed-send notice. */
   readonly notice?: true | undefined;
   /** The terminals plugin is speaking (also a `notice`): its chip reads Terminals. */
   readonly terminals?: true | undefined;
   /** The session monitor is waking a ferret whose declared wait ended. */
   readonly monitor?: true | undefined;
+  /** Who the request says it is: a part of Ferretry sending in the owner's name (`{ kind: 'owner', feature }`) is a person's send that says so. */
+  readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
   /** An agent's credential that names no ferret: the daemon's, never a person's. */
   readonly unnamedAgent: boolean;
 }
 
 /**
- * THE EIGHT WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
- * chip (Ferretry · Warden, Agenda, Loops, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
+ * THE NINE WAYS A MESSAGE GETS INTO THE QUEUE, one {@link QueueingSends} per producer, so each is told apart by its sender
+ * chip (Ferretry · Warden, Agenda, Loops, Board, Delivery, Terminals, Monitor) and a message to a ferret the owner is chatting with keeps the direct
  * path it always took. The Warden, Agenda, the loops runner, the daemon's notices and the monitor's wake are the daemon's own; an owner's
  * message is a person's.
  */
@@ -30,6 +34,7 @@ export class Senders {
   private readonly warden: QueueingSends;
   private readonly agenda: QueueingSends;
   private readonly loops: QueueingSends;
+  private readonly board: QueueingSends;
   private readonly notice: QueueingSends;
   private readonly terminals: QueueingSends;
   private readonly monitor: QueueingSends;
@@ -39,11 +44,15 @@ export class Senders {
    */
   private readonly unnamed: QueueingSends;
 
-  constructor(ports: QueueingSendsPorts) {
+  /** The owner's lane for each part of Ferretry that sends in the owner's name (Board, Asks…): the same lane, its author named. */
+  private readonly named = new Map<string, QueueingSends>();
+
+  constructor(private readonly ports: QueueingSendsPorts) {
     this.owner = new QueueingSends(ports, 'human');
     this.warden = new QueueingSends(ports, 'daemon', 'Warden');
     this.agenda = new QueueingSends(ports, 'daemon', 'Agenda');
     this.loops = new QueueingSends(ports, 'daemon', 'Loops');
+    this.board = new QueueingSends(ports, 'daemon', 'Board');
     this.notice = new QueueingSends(ports, 'daemon', 'Delivery');
     this.terminals = new QueueingSends(ports, 'daemon', 'Terminals');
     this.monitor = new QueueingSends(ports, 'daemon', 'Monitor');
@@ -55,9 +64,15 @@ export class Senders {
     if (flags.warden === true) return this.warden;
     if (flags.agenda === true) return this.agenda;
     if (flags.loops === true) return this.loops;
+    if (flags.board === true) return this.board;
     if (flags.monitor === true) return this.monitor;
     if (flags.terminals === true) return this.terminals;
     if (flags.notice === true) return this.notice;
-    return flags.unnamedAgent ? this.unnamed : this.owner;
+    if (flags.unnamedAgent) return this.unnamed;
+    const feature = flags.by?.kind === 'owner' ? flags.by.feature : undefined;
+    if (feature === undefined) return this.owner;
+    const known = this.named.get(feature) ?? new QueueingSends(this.ports, 'human', feature);
+    this.named.set(feature, known);
+    return known;
   }
 }

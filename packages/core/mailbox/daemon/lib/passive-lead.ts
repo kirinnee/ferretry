@@ -8,10 +8,11 @@ import {
 } from '../../contract/index.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 
-/** Callers whose words never start a stopped ferret: Agenda, the loops runner, a monitor's wake and a lead notice. */
+/** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake and a lead notice. */
 interface QuietCaller {
   readonly agenda?: true | undefined;
   readonly loops?: true | undefined;
+  readonly board?: true | undefined;
   readonly monitor?: true | undefined;
   readonly liveLead?: true | undefined;
 }
@@ -23,7 +24,11 @@ interface NamedSender {
 }
 
 export const quietCaller = (request: QuietCaller): boolean =>
-  request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true;
+  request.liveLead === true ||
+  request.agenda === true ||
+  request.loops === true ||
+  request.board === true ||
+  request.monitor === true;
 
 /** What a message that never revives a stopped ferret is called in the sentence that says so. */
 export const quietNoun = (request: QuietCaller & NamedSender): string =>
@@ -33,13 +38,15 @@ export const quietNoun = (request: QuietCaller & NamedSender): string =>
       ? 'a wake'
       : request.loops === true
         ? 'a loops message'
-        : request.agenda === true
-          ? 'an Agenda message'
-          : request.warden === true
-            ? 'a Warden message'
-            : request.notice === true
-              ? 'a notice'
-              : 'a message';
+        : request.board === true
+          ? 'a Board message'
+          : request.agenda === true
+            ? 'an Agenda message'
+            : request.warden === true
+              ? 'a Warden message'
+              : request.notice === true
+                ? 'a notice'
+                : 'a message';
 
 /**
  * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again

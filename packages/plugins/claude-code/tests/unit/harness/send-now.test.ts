@@ -11,6 +11,12 @@ import { SEND_NOW_CHORD, SEND_NOW_KEYBINDINGS } from '../../../daemon/lib/harnes
  * the running turn and submits what the composer holds, as ONE new request; three of them 0.3 s apart cut the turn three
  * times; a bare `C-s` is `chat:stash` ("draft stashed"); and a `keybindings.json` in `CLAUDE_CONFIG_DIR` is honoured (a
  * `null` on the chord left the text unsent). The two fixtures are what was written and what the pane drew.
+ *
+ * MEASURED AGAIN on the pinned Claude Code 2.1.353 (the file whose sha256 is 6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399;
+ * the same rig, the same chord, the same file written byte for byte): the keys are the same. While a slow turn streamed, text typed
+ * into the composer and `C-x C-s` cut the turn and sent that text as the next request (the model saw both, the second holding the
+ * typed text), the box ended empty and the pane still offered `esc to interrupt`; no "draft stashed". The `2.1.353` fixtures are
+ * that file and that pane, kept beside the 2.1.337 ones: BOTH must stay green.
  */
 const fixture = (name: string): string => readFileSync(join(import.meta.dir, '../../fixtures/send-now', name), 'utf8');
 
@@ -34,6 +40,10 @@ describe('the Claude send-now chord', () => {
     });
   });
 
+  test('is pinned in the ferret’s own keybindings.json, byte for byte what 2.1.353 was measured to honour', () => {
+    expect(SEND_NOW_KEYBINDINGS).toBe(fixture('claude-2.1.353-keybindings.json'));
+  });
+
   test('is written with the launch’s other documents, so a person’s bindings in that home cannot change it', () => {
     const text = homeText({
       folder: '/work',
@@ -44,6 +54,16 @@ describe('the Claude send-now chord', () => {
       hooks: new Map(),
     });
     expect(text.keybindings).toBe(SEND_NOW_KEYBINDINGS);
+  });
+
+  test('the pane after the chord on 2.1.353 is the fixture: the turn was cut, the new message submitted, the box empty, no stash', () => {
+    const screen = fixture('claude-2.1.353-after-chord.txt');
+    expect(screen).toContain('Claude Code v2.1.353');
+    expect(screen).toContain('❯ first task');
+    expect(screen).toContain('❯ SECOND message');
+    expect(screen.indexOf('first task')).toBeLessThan(screen.indexOf('SECOND message'));
+    expect(screen).toContain('esc to interrupt');
+    expect(screen).not.toContain('stash');
   });
 
   test('the pane after the chord is the fixture: the turn was cut, the new message submitted, the box empty', () => {

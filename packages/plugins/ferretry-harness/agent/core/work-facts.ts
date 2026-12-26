@@ -11,8 +11,12 @@ import type { WorkFacts } from './agent.ts';
 const MAX_INSTRUCTION_CHARS = 40_000;
 const MAX_SKILLS = 100;
 
-/** The enclosing git work tree of `cwd` and its branch, when `cwd` is in one. */
-export function gitFacts(cwd: string): SessionEnv['git'] {
+/**
+ * The enclosing git work tree of `cwd` and its branch, when `cwd` is in one. The walk goes up to the filesystem root, or, when a
+ * `ceiling` is given, no further than that folder (it is looked at, nothing above it is): a test says "no repository" about its own folder.
+ * The product never passes one.
+ */
+export function gitFacts(cwd: string, ceiling?: string): SessionEnv['git'] {
   let dir = cwd;
   for (;;) {
     const dotGit = join(dir, '.git');
@@ -26,7 +30,7 @@ export function gitFacts(cwd: string): SessionEnv['git'] {
       }
     }
     const up = dirname(dir);
-    if (up === dir) return undefined;
+    if (up === dir || dir === ceiling) return undefined;
     dir = up;
   }
 }

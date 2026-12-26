@@ -25,7 +25,7 @@ import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene, pageSettled as pageSettledInTime } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
@@ -37,6 +37,48 @@ const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pa
 const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
+
+/**
+ * Waits until `test` holds in the page, moving the page's clock on by 250 ms between looks, so a wait that is only the page's own poll interval
+ * (Codex's device grant, read again every `SIGN_IN_POLL_MS`) takes the time the work takes and not the interval. The PAGE time moved is capped
+ * (`MOVE_AT_MOST`: the 2 s poll needs 4 s); after that the wait looks every 20 ms and real time runs, so a poll that grew to 20 s is still found red,
+ * as it was when this wait was a plain 30 s one. The bound counts real time AND moved page time, so it is never longer than the old 30 s.
+ * What it cannot bound: a page whose thread is blocked (`evaluate` and `fastForward` have no time limit of their own): the case limit ends that.
+ */
+const MOVE_AT_MOST = 6_000;
+const movingUntil = async (
+  tab: Page,
+  within: number,
+  what: string,
+  test: (arg: string) => boolean,
+  arg: string,
+): Promise<void> => {
+  const began = Date.now();
+  let moved = 0;
+  while (!(await tab.evaluate(test, arg))) {
+    if (Date.now() - began + moved > within)
+      throw new Error(`${what}: not there within ${within} ms (${moved} ms of page time moved on, the rest real)`);
+    if (moved < MOVE_AT_MOST) {
+      await tab.clock.fastForward(250);
+      moved += 250;
+    } else await new Promise(resolve => setTimeout(resolve, 20));
+  }
+};
+
+/**
+ * The page is settled: its main button counts a pointer press. The product holds a page's main button for 500 ms after the page is painted
+ * (use-press-settle.ts; `press-settle.test.tsx` pins the hold itself); this walk met that hold on every page (0.35 s in all, measured). Here the page's
+ * own clock is moved on by the hold after two animation frames, so the button counts the press at once; the press is still a real pointer press and
+ * the hold is still the product's. NOTE: the installed page clock (`clock.install()`, once per tab below) also paces `requestAnimationFrame` as a
+ * 16 ms timer and replaces `performance` and an event's `timeStamp` for the whole walk, so a frame wait inside `settled`/`reach` no longer waits for
+ * a real paint; every measurement here reads layout directly, none reads a frame count.
+ */
+const pageSettled = async (tab: Page): Promise<void> => {
+  await tab.waitForSelector('[data-step-page]', { state: 'attached', timeout: 3_000 });
+  await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await tab.clock.fastForward(600);
+  await pageSettledInTime(tab);
+};
 
 let origin = '';
 
@@ -225,6 +267,7 @@ describe('the first run, end to end', () => {
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
         const tab = await context.newPage();
+        await tab.clock.install();
         tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
         const problems = watchPageProblems(tab);
         const A = MACHINE_A.id;
@@ -412,13 +455,16 @@ describe('the first run, end to end', () => {
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
         await tab.locator('[data-choice="codex"]').click();
         await tab.locator('[data-sign-in-way="sign-in"]').click();
-        await tab.waitForFunction(
+        // Codex's device grant is polled on the page's own clock: the clock is moved on while waiting, so the wait is the work, not the poll interval.
+        await movingUntil(
+          tab,
+          30_000,
+          "Codex's runtime on the machine",
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: string[] } } }).__fake.daemon(
-              machine as string,
+              machine,
             ).runtimesMade.length === 2,
           A,
-          { timeout: 30_000 },
         );
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });

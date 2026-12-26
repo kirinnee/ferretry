@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useState } from 'react';
 import {
   type LiveFieldHandle,
@@ -461,7 +462,7 @@ describe('LiveMarkdownEditor', () => {
 
   test('keeps the caret in view when the document outgrows its box', async () => {
     const editor = await probe('a\nb\nc');
-    const original = Range.prototype.getBoundingClientRect;
+    const putRangeRectBack = rememberOwn(Range.prototype, 'getBoundingClientRect');
     const frame = editor.element.getBoundingClientRect;
     let caretTop = 150;
     Range.prototype.getBoundingClientRect = () => ({ top: caretTop, bottom: caretTop + 20, height: 20 }) as DOMRect;
@@ -474,7 +475,7 @@ describe('LiveMarkdownEditor', () => {
       await focusAt(editor, 0);
       expect(editor.element.scrollTop).toBeLessThan(scrolled);
     } finally {
-      Range.prototype.getBoundingClientRect = original;
+      putRangeRectBack();
       editor.element.getBoundingClientRect = frame;
     }
   });

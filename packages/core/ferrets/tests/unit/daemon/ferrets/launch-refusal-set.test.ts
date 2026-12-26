@@ -34,7 +34,7 @@ import { additivesFixture } from './additives-fixture.ts';
 
 /** What the owner is told for each closed runner refusal: the next thing to check, never a bare code. */
 const UNAVAILABLE_SENTENCE =
-  'the runner could not be reached on this machine, so the ferret was not started: check that it is installed and running, then try again';
+  'the runner could not be reached on this machine, so the ferret was not started: check that it is installed and running (`fy doctor` names a missing program and how to get it), then try again';
 const FAILED_SENTENCE =
   'the runner could not open a pane for the ferret, so it was not started: a pane with its name may still be running (stop it), or the runner refused the launch (see the daemon log), then try again';
 const LIMITS_SENTENCE =

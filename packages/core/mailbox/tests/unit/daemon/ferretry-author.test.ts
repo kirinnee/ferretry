@@ -7,6 +7,7 @@ describe('ferretryAuthor', () => {
     ['the Warden', { warden: true as const }, 'Warden'],
     ['Agenda', { agenda: true as const }, 'Agenda'],
     ['the loops runner', { loops: true as const }, 'Loops'],
+    ['the Board', { board: true as const }, 'Board'],
     ['a notice that names nobody', { notice: true as const }, 'Delivery'],
     [
       'a notice that names its producer',

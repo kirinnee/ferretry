@@ -18,7 +18,7 @@
  *   said out loud: one quiet line, "could not read this machine's setup", with Try again. It never claims the machine is set up or
  *   is not, because it does not know; nothing blocks, so a machine that is set up is still just open.
  * - A setup that went to the ferret with steps the machine had not said are saved (not-saved.ts) is said here too, in one line on
- *   whatever page the person is on, until it is dismissed, the setup is opened, or the machine says they are saved.
+ *   whatever page the person is on (not on that machine's own setup), until it is dismissed or the steps are saved or not needed.
  */
 
 import { type DeviceViewProps, useDevicePaired, useEveryDaemon, useOptionalRouter } from '@ferretry/app';

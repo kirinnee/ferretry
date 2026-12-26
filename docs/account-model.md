@@ -188,6 +188,11 @@ offers that picker inline. Past sessions stay in history.
 ([grants.md](grants.md)): a device that may not make it sees it disabled with the reason.
 **Terminal:** `fy login rm <id>`, refused while a runtime file still uses the login (a runtime derived from it goes with it).
 
+A paired device confirms it with one passkey, bound to that change, before anything is written: a budget may count on
+the login. Not asked: the same device taking back, within the hour, a login it had just added under a new name, while nobody
+changed the file, no budget names it and no ferret runs on it (a key typed wrong, say). A ferret cannot remove one. A `logins/<id>.yaml` deleted by hand waits for the owner, and the login stays in
+effect until then ([config-files.md](config-files.md)).
+
 Both use one `credential.remove` change. **Sign out keeps the login but it needs sign-in again. Remove
 deletes it.** They are different acts and the app says so beside the button.
 

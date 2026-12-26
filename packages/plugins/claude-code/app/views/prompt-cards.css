@@ -20,6 +20,33 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.fy-prompt-card [data-permission-note] {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.fy-prompt-card__server {
+  background: var(--surface-2);
+  border-left: 3px solid var(--card-border);
+  border-radius: var(--radius-control);
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  padding: 8px;
+}
+.fy-prompt-card__server figcaption {
+  font-size: 0.875em;
+  font-weight: 600;
+}
+.fy-prompt-card__server pre {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.875em;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .fy-prompt-card code {
   background: var(--surface-2);
   border-radius: var(--radius-control);
@@ -80,8 +107,6 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8125em;
   margin: 8px 0 0;
-  max-height: 12em;
-  overflow: auto;
   overflow-wrap: anywhere;
   padding: 8px;
   white-space: pre-wrap;

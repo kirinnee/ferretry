@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   agendaInPlace,
+  opensFirst,
   readShown,
   ROUND_CHANGED,
   replyToAgenda,
@@ -75,6 +76,81 @@ describe('reading the round a button stands for', () => {
         'A1',
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('an item that is answered on its own page only', () => {
+  const PAGE: ShownRound = { type: 'page', etag: 'A1.v3' };
+  const item = (type: string, action: unknown = { type: 'got-it' }, sent: unknown[] = []) =>
+    clientOf(() => ({ etag: 'A1.v3', action, page: { type } }), sent);
+
+  it('is a to-do, a form, a long form and any kind this app does not know, whatever its action is', async () => {
+    for (const type of ['todo', 'form', 'long-form', 'a-newer-kind']) {
+      expect(await readShown(item(type), 'A1')).toEqual(PAGE);
+      expect(await readShown(item(type, { type: 'choice', recommended: 'approve' }), 'A1')).toEqual(PAGE);
+    }
+  });
+
+  it('leaves an item that is a Got it or a choice its one tap', async () => {
+    expect(await readShown(item('got-it'), 'A1')).toEqual(GOT_IT);
+    expect(await readShown(item('choice', { type: 'choice', recommended: 'approve' }), 'A1')).toEqual(CHOICE);
+  });
+
+  it('offers no answer on the row, but Open; a choice of the Board still says Review and a ferret’s choice neither', () => {
+    const agenda = row(1, { type: 'agenda' });
+    const board = row(2, { type: 'agenda', raiser: 'board', raisedBy: 'daemon' });
+    expect(agendaInPlace(agenda, PAGE)).toBeUndefined();
+    expect(opensFirst(agenda, PAGE)).toBe('Open');
+    expect(opensFirst(board, PAGE)).toBe('Open');
+    expect(opensFirst(board, CHOICE)).toBe('Review');
+    expect(opensFirst(agenda, CHOICE)).toBeUndefined();
+    expect(opensFirst(agenda, GOT_IT)).toBeUndefined();
+    expect(opensFirst(row(3, { type: 'agenda', waiting: 'ferret' }), PAGE)).toBeUndefined();
+  });
+
+  it('is never answered by a tap: not from its own row, nor when a Got it became a to-do after it was drawn', async () => {
+    const sent: unknown[] = [];
+    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', PAGE)).rejects.toThrow(ROUND_CHANGED);
+    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', GOT_IT)).rejects.toThrow(ROUND_CHANGED);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('an item with a page of a topic, answered on its row', () => {
+  const PAGE: ShownRound = { type: 'page', etag: 'A1.v3' };
+  const item = (type: string, action: unknown, tabs: unknown[], sent: unknown[] = []) =>
+    clientOf(() => ({ etag: 'A1.v3', action, page: { type, tabs } }), sent);
+  const OF_A_TOPIC = [
+    { id: 'notes', title: 'Notes', body: 'x' },
+    { id: 'garden', fromTopic: 'status' },
+  ];
+  const kinds = [
+    ['got-it', { type: 'got-it' }, GOT_IT],
+    ['choice', { type: 'choice', recommended: 'approve' }, CHOICE],
+  ] as const;
+
+  it('is opened while topics are off, for that page is hidden and only the item says so; on, it keeps its one tap', async () => {
+    for (const [type, action, tap] of kinds) {
+      expect(await readShown(item(type, action, OF_A_TOPIC), 'A1', true)).toEqual(PAGE);
+      expect(await readShown(item(type, action, OF_A_TOPIC), 'A1', false)).toEqual(tap);
+    }
+  });
+
+  it('keeps its one tap while topics are off when none of its pages is a topic’s', async () => {
+    const own = [{ id: 'notes', title: 'Notes', body: 'x' }, { id: 'spec', fromWork: 'spec' }, null, 'odd'];
+    for (const [type, action, tap] of kinds) {
+      expect(await readShown(item(type, action, own), 'A1', true)).toEqual(tap);
+      expect(await readShown(item(type, action, []), 'A1', true)).toEqual(tap);
+    }
+  });
+
+  it('sends nothing when topics went off after its button was drawn, and answers while they are on', async () => {
+    const sent: unknown[] = [];
+    const client = item('got-it', { type: 'got-it' }, OF_A_TOPIC, sent);
+    await expect(replyToAgenda(client, 'A1', GOT_IT, true)).rejects.toThrow(ROUND_CHANGED);
+    expect(sent).toEqual([]);
+    await replyToAgenda(client, 'A1', GOT_IT, false);
+    expect(sent).toHaveLength(1);
   });
 });
 

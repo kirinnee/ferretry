@@ -62,7 +62,7 @@ export default implementDaemon(manifest, {
   build: ({ kernel, needs, uses }) => {
     const host = hostFacts(kernel.spawn);
     // The copy Ferretry installs itself (tick the harness, nothing on the machine): found after the config's own paths, before PATH.
-    const pinned = pinnedClaude(kernel);
+    const pinned = pinnedClaude(kernel, undefined, { now: () => kernel.clock.nowMs() });
     const location = locationSource(kernel.spawn, () => kernel.config.file(configFile), host, { path: pinned.located });
     const inner = new HarnessUpdateService({
       location,

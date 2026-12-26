@@ -325,6 +325,19 @@ describe('the Browser tab', () => {
     await view.unmount();
   });
 
+  it('Discard after a refused save drops the refusal with the draft', async () => {
+    const { view } = await tab({ put: new Error('the file did not take it') });
+    await typeInto(view.container.querySelector('[data-browser-proxy-url]'), 'http://proxy.example.test:8080');
+    await click(view.container.querySelector('[data-browser-proxy-save-panel] [data-change-submit]'), 'Save and test');
+    expect(view.container.querySelector('[data-setup-note="browser-proxy-save-refusal"]')).not.toBeNull();
+    const discard = [
+      ...view.container.querySelectorAll<HTMLButtonElement>('[data-browser-proxy-save-panel] button'),
+    ].find(each => (each.textContent ?? '').includes('Discard'));
+    await click(discard ?? null, 'Discard changes');
+    expect(view.container.querySelector('[data-setup-note="browser-proxy-save-refusal"]')).toBeNull();
+    await view.unmount();
+  });
+
   it('first-time credentials: files the values, saves the proxy first, and keeps them for the held setting', async () => {
     const { calls, view } = await tab({
       put: { path: 'browsers.yaml', etag: 'etag-2', outcome: 'pending' },

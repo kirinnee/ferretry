@@ -28,6 +28,7 @@ import {
   type VerdictRow,
   checkName,
   dampen,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
   evaluateStepBack,
   bringsNewProof,
@@ -186,6 +187,8 @@ export const dampenRounds = (
   rounds: readonly RoundFindings[],
   rulings: readonly Ruling[],
   rankedParams: readonly string[] | undefined,
+  /** The needs of the rounds before round `n` that the pass itself does not see (closed ones): they only keep a weight (see `dampen`). */
+  blockedBefore?: (n: number) => readonly Finding[],
 ): readonly (DampenedRound & { readonly n: number })[] => {
   const out: (DampenedRound & { readonly n: number })[] = [];
   const last = rounds.at(-1)?.n;
@@ -196,6 +199,7 @@ export const dampenRounds = (
       findings: [...round.findings].sort(byId),
       rulings: known,
       priorNeeds: out.map(previous => previous.needs),
+      ...(blockedBefore === undefined ? {} : { blockedBefore: blockedBefore(round.n) }),
       ...(rankedParams === undefined ? {} : { rankedParams }),
     });
     out.push({ ...result, n: round.n });
@@ -265,13 +269,16 @@ export const needsLedger = (input: {
     ...round,
     findings: round.findings.filter(finding => !input.closed.has(finding.id)),
   }));
+  // The pass over EVERYTHING (closed ones included) says which issues were needs before: a closed need that comes back called low is
+  // still a need, so the open pass is told (its own rounds no longer hold the closed finding).
+  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const everything = dampenRounds(
     kept.map(round => ({ ...round, missed: false })),
     input.rulings,
     input.rankedParams,
+    n => judged.filter(round => round.n < n).flatMap(round => round.needs),
   );
   const open = everything.flatMap(round => round.needs.filter(need => !heldByRuling(need, round.n, input.rulings)));
-  const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const last = judged.at(-1);
   const openIds = new Set(open.map(need => need.id));
   const merged = everything.flatMap(round =>
@@ -346,7 +353,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const needs = input.ledger.open;
   const trip = evaluateBreaker({
     rounds: input.ledger.rounds.map(round => [...round.needs]),
-    roundCap: input.roundCap ?? 5,
+    roundCap: input.roundCap ?? DEFAULT_ROUND_CAP,
     missedRounds: input.missedRounds,
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,

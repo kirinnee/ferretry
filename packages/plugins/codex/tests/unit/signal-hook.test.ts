@@ -12,6 +12,13 @@ import { tomlInline } from '../../daemon/lib/toml.ts';
 import { OUR_HOOKS, ourTrust } from '../support/signal-trust.ts';
 
 describe('Codex native Warden readings', () => {
+  test('installs no SessionStart hook at all, so nothing is printed into a Codex conversation after /clear (declared gap)', () => {
+    expect(Object.keys(CODEX_SIGNAL_HOOKS)).not.toContain('SessionStart');
+    // Every hook it does install only reports: no command prints text for the model (a report is silent and backgrounded).
+    for (const groups of Object.values(CODEX_SIGNAL_HOOKS))
+      for (const group of groups) for (const hook of group.hooks) expect(hook.command).toContain('--output /dev/null');
+  });
+
   test('maps native events to the shared readings without inventing idle notifications', () => {
     // Arrange
     const expected = {

@@ -51,8 +51,8 @@ export class ScheduledFerrets {
     }
   }
 
-  /** Resumes a stopped ferret with a message; its id, or why it was not. */
-  async resume(ferret: string, message: string): Promise<Result<string, string>> {
+  /** Resumes a stopped ferret, with the words it is to be told when it has any; its id, or why it was not. */
+  async resume(ferret: string, message?: string): Promise<Result<string, string>> {
     const id = FerretIdSchema.safeParse(ferret);
     if (!id.success) return err(`${ferret} is not a ferret id`);
     try {

@@ -237,6 +237,8 @@ homebrew-cask)
     (.homebrew_casks[0].repository.owner == .release.github.owner) and
     (.homebrew_casks[0].directory == "Casks") and
     ((.homebrew_casks[0].dependencies // []) | any(.formula == "cloudflared")) and
+    all(.homebrew_casks[]; (.dependencies // []) | any(.formula == "tmux")) and
+    ((.nfpms[0].recommends // []) | contains(["tmux", "git"])) and
     ([.homebrew_casks[].hooks.post.install] | join("\n") | contains("com.apple.quarantine")) and
     ([.homebrew_casks[].hooks.post.install] | join("\n") as $hook |
       [$name] + $daemon | all(. as $bin | $hook | contains("/" + $bin + "\"")))' >/dev/null

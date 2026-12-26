@@ -1,0 +1,25 @@
+
+● Calling demo… (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ demo — Say Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ note: "hello"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the demo — Say Tool:
+ │ Say a made-up thing
+ │ command: "echo ok"
+
+ Rule mcp__demo__say from command line arguments overrides auto mode.
+ /permissions to let auto mode decide
+
+ │ This tool: demo — Say
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+
+ tab to amend · esc to cancel
+
+

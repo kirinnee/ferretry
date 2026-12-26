@@ -78,7 +78,9 @@ export function reportLine(report: StepReport): string {
   const { step } = report;
   if (report.check === 'settled') return report.line === '' ? statusLine(step) : `${statusLine(step)}. ${report.line}`;
   if (step.state === 'found') return `found: ${report.line}`;
-  if (step.state === 'later') return `${report.line} Left for later.`;
+  // The remedy too: with `--yes` nothing asks, so this row is the only place that can say how to get what is missing.
+  if (step.state === 'later')
+    return `${report.remedy === undefined ? report.line : `${report.line} ${report.remedy}`} Left for later.`;
   if (step.state === 'skipped') return `${report.line} Skipped.`;
   return report.line;
 }
@@ -98,14 +100,14 @@ export function summarize(reports: readonly StepReport[]): OnboardSummary {
     schema: 1,
     complete: pending.length === 0,
     exitCode: pending.length === 0 ? 0 : 2,
-    steps: reports.map(({ step, check, line }) => ({
+    steps: reports.map(({ step, check, line, remedy }) => ({
       plugin: step.plugin,
       id: step.id,
       title: step.title,
       order: step.order,
       state: step.state,
       check,
-      line: reportLine({ step, check, line }),
+      line: reportLine({ step, check, line, ...(remedy === undefined ? {} : { remedy }) }),
     })),
     linkedSignIn: reports.some(report => report.linked === true),
     next: pending.flatMap(report =>

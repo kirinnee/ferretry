@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { rememberOwn } from '../../support/own-property.ts';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { act, type ComponentType } from 'react';
 import type { PackEvents, PackRow, PackTable } from '../../../../contract/index.ts';
 import { type Mounted, mount } from '../../support/dom.ts';

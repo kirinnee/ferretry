@@ -197,6 +197,8 @@ export const RoundsAnswerSchema = z.strictObject({
   issues: z.array(IssueRowSchema),
   rulings: z.array(RulingSchema),
   more: RoundsMoreSchema,
+  /** Where the work of a PASSED run lives (its branch, whether it is pushed, whether main has it), read from git now; absent when the run did not pass or git said nothing. */
+  placed: z.string().min(1).optional(),
 });
 export type RoundsAnswer = z.infer<typeof RoundsAnswerSchema>;
 

@@ -10,7 +10,7 @@ import { InstantSchema } from '@ferretry/std';
 import {
   type BoardProjectId,
   type WorkIntent,
-  type RoundRole,
+  type TaskWorker,
   type Task,
   type TaskId,
   type WorkConfig,
@@ -50,7 +50,7 @@ interface WorkSnapshot {
   readonly revision: number;
   readonly dispatchMode?: 'off' | 'on';
   readonly eligible?: readonly Task[];
-  readonly roles?: readonly RoundRole[];
+  readonly roles?: readonly TaskWorker[];
   readonly live?: ReadonlySet<string>;
 }
 
@@ -68,7 +68,7 @@ export interface PlannerPorts {
    * The live round ferrets, one row each (Loops answers through the board's `board.round-roles` hook), read against the tick's ONE
    * roster. It throws when any source cannot answer for all its roles: capacity is then UNKNOWN for the tick, never "no rounds".
    */
-  readonly roles: (live: ReadonlySet<string>) => Promise<readonly RoundRole[]>;
+  readonly roles: (live: ReadonlySet<string>) => Promise<readonly TaskWorker[]>;
   /**
    * How many ferrets each of these tasks' work runs in all (D6: the plan counts every ferret a start launches or will launch: the helper, and for a
    * make task with an active run its builder or fixer and its reviewers). A task a taker cannot weigh is absent (one ferret). It throws
@@ -438,8 +438,10 @@ export class WorkPlanner {
     const dispatching = mode === 'on';
     if (dispatching && board.dispatchMode === 'off')
       return { problem: 'dispatch changed during the board read: it is planned again next tick' };
-    const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
-    if ('problem' in weights) return weights;
+    // Whose rounds go on is asked also while dispatch is off: stalling a task between two of its ferrets ends its run.
+    const active = await this.readStartFerrets(workTasks, say);
+    if ('problem' in active) return active;
+    const weights = dispatching ? active : new Map<TaskId, number>();
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster, the rounds and the OPEN intents. The plan, the resume rule, a task's
     // state and the unit steps all read it.
@@ -453,6 +455,7 @@ export class WorkPlanner {
       index,
       holdings,
       startFerrets: weights,
+      going: new Set(active.keys()),
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.refusals(workTasks, digest, say) } : {}),
@@ -686,7 +689,7 @@ export class WorkPlanner {
   private async readRoles(
     live: ReadonlySet<string>,
     say: BoardDiagnostics,
-  ): Promise<readonly RoundRole[] | { readonly problem: string }> {
+  ): Promise<readonly TaskWorker[] | { readonly problem: string }> {
     try {
       return await this.ports.roles(live);
     } catch (error) {

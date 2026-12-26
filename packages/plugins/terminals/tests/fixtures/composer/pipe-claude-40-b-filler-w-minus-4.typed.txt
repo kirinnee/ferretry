@@ -1,0 +1,2 @@
+abcd abcd abcd abcd abcd abcd abcd a | grep -n own-kill
+(mode type, newline key M-Enter, width 40)

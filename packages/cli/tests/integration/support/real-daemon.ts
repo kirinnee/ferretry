@@ -213,6 +213,7 @@ export async function bootRealDaemon(
     child.kill('SIGKILL');
   };
   let { child, url, admin } = await start();
+  await confirmWrittenPrograms(url, admin, Object.keys(seed));
   const dispose = async (): Promise<void> => {
     await stop(child);
     await rm(root, { recursive: true, force: true });
@@ -289,4 +290,30 @@ export async function bootRealDaemon(
       return { code, out, err, json };
     },
   };
+}
+
+/**
+ * The owner at the machine confirms every configuration file a test wrote onto the disk by hand and that waits: such a file waits for
+ * the owner at the next load (a hand edit of a program is held), and the owner's own `confirm` puts it into effect, as the
+ * test means "the owner's own files". Named by path and the etag it reads, as the route wants.
+ */
+async function confirmWrittenPrograms(url: string, admin: string, paths: readonly string[]): Promise<void> {
+  const headers = { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' };
+  for (const path of paths) {
+    const relative = path.replace(/^config\//u, '');
+    if (relative === path) continue;
+    const got = await fetch(`${url}/v1/config/file?path=${encodeURIComponent(relative)}`, { headers });
+    if (!got.ok) continue;
+    const { etag, state } = (await got.json()) as { etag: string; state: string };
+    if (state !== 'pending') continue;
+    const answer = await fetch(`${url}/v1/config/confirm`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ path: relative, etag }),
+    });
+    const said = (await answer.json().catch(() => ({}))) as { confirmed?: boolean };
+    // A held file the owner could not confirm stops the test here, not at some later, opaque failure.
+    if (!answer.ok || said.confirmed !== true)
+      throw new Error(`confirming ${relative} for the owner failed (${String(answer.status)})`);
+  }
 }

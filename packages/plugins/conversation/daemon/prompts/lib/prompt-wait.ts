@@ -6,6 +6,8 @@ import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
 /** What Ferrets says a pane is asking (`FerretsApi.prompt`), as far as a wait on the owner is read from it. */
 export interface PromptRead {
   readonly turnState?: 'working' | 'your-turn' | 'needs-input';
+  /** When the turn watch recorded `turnState` (its stored instant: it survives a restart). */
+  readonly turnStateAt?: string;
   readonly prompt?: string;
   readonly permissionRequest?: unknown;
   readonly dialog?: unknown;
@@ -96,14 +98,42 @@ const SUBJECT_KIND: Readonly<Record<PromptAskRef['kind'], string>> = {
 export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
   `${ferretInTitle(name)} is waiting ${SUBJECT_KIND[ref.kind]}`;
 
-/** The card's one line of what to do: the subject already says who and on what, so this only says where. */
-export const PROMPT_WHY = 'Answer it in its terminal. Then this closes by itself.';
+/** The card's one line of why: the subject already says who and on what, so this says what the wait is. */
+export const PROMPT_WHY = 'It cannot go on until it gets an answer.';
 
 /**
- * What `fy agenda` prints under the why, and only what the why does not say: the card takes no answer, and
- * it clears itself.
+ * What the card says to do (maleigha's words, agreed): its chat carries the card to answer a permission question or a
+ * dialog. The card takes no answer itself and closes by itself when the wait ends.
  */
-export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer here; it closes by itself when the wait ends.';
+export const PROMPT_HOW_TO_RESOLVE = 'Open its chat and answer there. Then this closes by itself.';
+
+/** The same, for a wait whose answer is only possible in the ferret's terminal: the pane's own words, or a screen that could not be read. */
+export const PROMPT_HOW_TO_RESOLVE_TERMINAL = 'Open its terminal and answer there. Then this closes by itself.';
+
+/** The one line of how to resolve a wait: the chat where the chat can answer it, the terminal where only the terminal can. */
+export const promptHowToResolve = (ref: PromptAskRef): string =>
+  ref.kind === 'prompt' ? PROMPT_HOW_TO_RESOLVE_TERMINAL : PROMPT_HOW_TO_RESOLVE;
+
+/** The context of a wait whose screen could not be read: no word of the screen is claimed. */
+const UNREAD_WORDS = 'Ferretry could not read this question.';
+
+/**
+ * Whether a structured question of the ferret still stands: one is stored AND it was not answered (the answer is stamped before
+ * the question is cleared, so a question that was answered but not yet cleared must not hide an unreadable screen after it).
+ */
+export const questionStands = (stored: StateRead, answered: StateRead): boolean => {
+  // Unreadable evidence is a question that stands: nothing is told twice on a guess.
+  if (!stored.ok || !answered.ok) return true;
+  return stored.value !== undefined && stored.value.toolUseId !== answered.value?.toolUseId;
+};
+
+/** The two ways a state read comes back, as far as the question's id goes. */
+type StateRead =
+  | { readonly ok: false }
+  | { readonly ok: true; readonly value: { readonly toolUseId: string } | undefined };
+
+/** The wait of a ferret parked on a screen nobody could read: one id, so it stays one wait for as long as it stands. */
+export const UNREAD_WAIT: PromptWait = { ref: { kind: 'prompt', prompt: 'unread' }, words: UNREAD_WORDS };
 
 /**
  * A ferret's name as the card may say it: the roster's `name` is the callsign, else the title made into a name, else (with

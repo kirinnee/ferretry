@@ -1,16 +1,18 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { LOOPS_STORE, LoopsWatchStartedV1 } from '../contract/index.ts';
+import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
+import { LOOPS_STORE } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { createLoopsApi } from './lib/api.ts';
 import { buildDefinitions } from './lib/definitions/wiring.ts';
 import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
-import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
+import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
+import { buildRunsOn } from './lib/rounds/runs-on.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 import { loopRoutes } from './routes.ts';
 
@@ -47,7 +49,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
-        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        started: task => kernel.events.publish(TaskWorkStarted, { task }),
         changed: () => kickItems(),
         decisions: () => uses.decisions.current(),
         board: () => uses.board.current(),
@@ -80,6 +82,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
       });
       kickItems = ownerItems.kick;
+      records.service.bindPlaced(runner.placed);
+      buildRunsOn({ kernel, runs: runner.runs, board: () => uses.board.current() });
 
       const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
       return {
@@ -96,9 +100,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         provides: { loops: api },
         hooks: buildHooks({
           rounds: records.rounds,
-          runs: runner.runs,
-          runner: runner.runner,
+          ...runner,
           activeWatches: watches.active,
+          runtimes: async () => await runtimesHere(() => uses.runtimes.current()),
         }),
         beforeListen: async () => {
           await opening;

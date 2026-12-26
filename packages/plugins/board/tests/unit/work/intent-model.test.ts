@@ -478,8 +478,10 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
         ]),
     );
 
-  // Every point in both modes, dealt over eight tests: as one test the sweep passed the 5 s limit on a busy server.
-  const SHARES = 4;
+  // Every point in both modes, dealt over 2 x SHARES tests: as one test the sweep passed the 5 s limit on a busy server, and at 8 tests one still did
+  // (load about 90; each of the 8 took 0.5 s quiet). At 32 tests each holds every 16th point, a quarter of the work of one of the 8.
+  // Share s takes the points s, s + SHARES, s + 2 x SHARES ... so the tests together hold EVERY point from 1 to the last call, in both modes.
+  const SHARES = 16;
   for (const mode of ['before', 'after'] as const)
     for (let share = 1; share <= SHARES; share += 1)
       test(`every crash point leaves the invariant true and the same tasks held as the run that never crashed (${mode}, share ${String(share)} of ${String(SHARES)})`, async () => {

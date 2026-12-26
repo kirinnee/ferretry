@@ -21,12 +21,13 @@ export class SessionPresenter {
     lastWords?: string,
     live?: FerretLiveRead,
     causes?: readonly CauseRecord[],
+    parked?: boolean,
   ): void {
     if (json) {
       this.json(view);
       return;
     }
-    this.lines(renderFerret(view, lastWords, live, causes));
+    this.lines(renderFerret(view, lastWords, live, causes, parked));
   }
 
   /** Prints already-rendered lines to stdout. */

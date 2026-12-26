@@ -14,6 +14,7 @@
  */
 import { closeBox, labelOf, openBox, optionsOpen, shownBy } from '../support/select-box.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { ensureDom, interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PanelProps, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { createElement, type FunctionComponent, Suspense } from 'react';
@@ -691,7 +692,7 @@ describe('the machine-setup views the half builds (the first run’s steps and E
     URL.revokeObjectURL = () => undefined;
     // The download clicks a real <a href="blob:…">: happy-dom would navigate to about:blank and every later file in the
     // process would read an address with no /d/<daemon> in it. The click is the browser's; this test only counts the save.
-    const realClick = HTMLAnchorElement.prototype.click;
+    const putClickBack = rememberOwn(HTMLAnchorElement.prototype, 'click');
     HTMLAnchorElement.prototype.click = () => undefined;
     try {
       await at('/d/d1/settings/runtimes/transfer');
@@ -739,7 +740,7 @@ describe('the machine-setup views the half builds (the first run’s steps and E
     } finally {
       URL.createObjectURL = real.create;
       URL.revokeObjectURL = real.revoke;
-      HTMLAnchorElement.prototype.click = realClick;
+      putClickBack();
     }
   });
 

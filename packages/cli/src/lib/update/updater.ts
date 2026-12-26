@@ -24,10 +24,13 @@ import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IClockPort, IDaemonOutput, IDaemonPrompt, IServiceFilePort } from './machine.ts';
+import { compareLooks, type FormsFile, type FormsVerdict, type LookResult } from './forms.ts';
 import { formatElapsed, type IProgress, NO_PROGRESS } from './progress.ts';
+import { installerCommand } from './release-files.ts';
 import { MidTurnUnreadableError, passMidTurn } from './mid-turn.ts';
 import type {
   IDaemonUpdateViewPort,
+  IFormsPort,
   IInstallFactsPort,
   ILatestReleasePort,
   IPackageManagerPort,
@@ -83,12 +86,21 @@ export interface DaemonUpdaterDeps {
   readonly pollMs?: number;
   /** What a long update shows while it works. Absent, it shows nothing. */
   readonly progress?: IProgress;
+  /**
+   * How the stored data is looked at, so a way back is taken only when no stored form changed. Absent, every way back is
+   * taken as it always was (the production composition always provides it).
+   */
+  readonly forms?: IFormsPort;
+  /** How much longer a new daemon that changes how the data is stored is waited for, after the health deadline. */
+  readonly lateMs?: number;
 }
 
 /** What the first restart of an update learned, for its way back. */
 interface RestartRecord {
   incumbent: RecordedBind | undefined;
   launched: DaemonStartHandle | undefined;
+  /** The old daemon was stopped and the data looked at once more: from here the new build may have started on it. */
+  stopped: boolean;
 }
 
 /** Raised for an update refused before anything changed; the message is the whole story. */
@@ -100,6 +112,8 @@ class DaemonUpdateRefusedError extends Error {
 }
 
 const DEFAULT_POLL_MS = 1_000;
+/** A new daemon that is rewriting its data is waited for this much longer than the health deadline. */
+const DEFAULT_LATE_MS = 120_000;
 
 /** Everything an update decided before it changed anything. */
 interface UpdateIntent {
@@ -145,9 +159,11 @@ type Applied =
 export class DaemonUpdater {
   private readonly healthTimeoutMs: number;
   private readonly pollMs: number;
+  private readonly lateMs: number;
   private readonly progress: IProgress;
 
   constructor(private readonly deps: DaemonUpdaterDeps) {
+    this.lateMs = deps.lateMs ?? DEFAULT_LATE_MS;
     this.healthTimeoutMs = deps.healthTimeoutMs ?? UPDATE_HEALTH_TIMEOUT_MS;
     this.pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
     this.progress = deps.progress ?? NO_PROGRESS;
@@ -163,6 +179,7 @@ export class DaemonUpdater {
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
       let restored = false;
+      let stoppedForLook = false;
       let unfinished: StandalonePendingState | undefined;
       if (method.kind === 'standalone' && options.check === true) {
         // `--check` only reads: no lock file, no recovery. It may say that an unfinished update waits.
@@ -174,6 +191,8 @@ export class DaemonUpdater {
               : undefined;
       } else if (method.kind === 'standalone') {
         unlock = await this.deps.standalone.lock?.(method.directory);
+        // A cut-short update is put back only when no stored form changed under it: this stays, or says it stopped a daemon.
+        stoppedForLook = await this.#guardRecovery(method.directory);
         restored = (await this.deps.standalone.recover?.(method.directory)) === true;
         daemon = this.deps.lifecycle.installed();
       }
@@ -185,12 +204,14 @@ export class DaemonUpdater {
         const version = daemon.version;
         if (version === undefined)
           throw new Error('Previous binaries restored, but their version cannot be read; recovery is pending.');
-        const wasRunning = original?.running ?? health !== undefined;
+        const journalRunning = original?.running ?? health !== undefined;
+        // A daemon this run stopped to look at the data is started again, whatever the journal says.
+        const wasRunning = journalRunning || stoppedForLook;
         // A daemon the owner started after the crash from the build that never proved itself runs bytes recovery just undid,
         // whatever the journal says about the original: it is moved onto the restored set. A stopped one stays stopped.
         const unverified =
           !wasRunning && original !== undefined && ((await lifecycle.probe())?.version ?? version) !== version;
-        if (wasRunning && original !== undefined)
+        if (journalRunning && original !== undefined)
           this.deps.out.warn(
             `Recovery restores the previously running daemon at ${original.home}, even if you stopped it after the crash, because the update journal records its original running state.`,
           );
@@ -451,9 +472,18 @@ export class DaemonUpdater {
     }
     if (intent.running) await this.#passMidTurn(options);
     await this.#confirm(intent, options);
+    // BEFORE anything is replaced: the old daemon may still run, and a form does not change under it. The look is on disk
+    // (synced) first, so a power cut that lets the service start on the new programs leaves it for the next run to read.
+    await this.#recordBefore();
     const applied = await this.#upgradeStepped(intent, options);
-    if (applied.kind === 'failed') return { outcome: 'failed', message: applied.message };
-    return await this.#prove(intent, applied, options);
+    if (applied.kind === 'failed') {
+      await this.#clearForms();
+      return { outcome: 'failed', message: applied.message };
+    }
+    const result = await this.#prove(intent, applied, options);
+    // A way back that was taken, or an update that worked, needs no record; a stay keeps it for the next run.
+    if (result.outcome !== 'failed') await this.#clearForms();
+    return result;
   }
 
   #cannotPin(method: InstallMethod): boolean {
@@ -739,9 +769,9 @@ export class DaemonUpdater {
     // What the first restart learns: the address of the very process it stops (read inside the claim, before the stop,
     // so it survives a start that fails) and the process it launched. A failed update restarts a second time, and then
     // nothing answers any more.
-    const restarted: RestartRecord = { incumbent: undefined, launched: undefined };
+    const restarted: RestartRecord = { incumbent: undefined, launched: undefined, stopped: false };
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options, restarted);
-    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    if (failure !== undefined) return await this.#failedStart(intent, applied, failure, installed, options, restarted);
     const moved = await this.deps.lifecycle.movedFrom?.(restarted.incumbent);
     if (moved !== undefined) this.deps.out.warn(moved);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
@@ -776,6 +806,13 @@ export class DaemonUpdater {
     options: DaemonUpdateOptions,
     restarted: RestartRecord,
   ): Promise<string | undefined> {
+    // Once the old daemon is stopped and before the new one starts: the data is looked at a second time, and written down.
+    const afterStop =
+      this.deps.forms === undefined
+        ? undefined
+        : async (): Promise<void> => {
+            restarted.stopped = await this.#lookAtStop();
+          };
     try {
       if (daemonPath === intent.daemon.path) {
         const ferretsKeepRunning = await this.#midTurn();
@@ -785,10 +822,11 @@ export class DaemonUpdater {
           onIncumbent: bind => {
             restarted.incumbent = bind;
           },
+          ...(afterStop === undefined ? {} : { afterStop }),
         });
       } else {
         this.#guardRestart(intent, daemonPath, options);
-        await this.deps.lifecycle.installAt(daemonPath);
+        await this.deps.lifecycle.installAt(daemonPath, afterStop === undefined ? undefined : { afterStop });
       }
     } catch (error: unknown) {
       if (error instanceof DaemonUpdateRefusedError) throw error;
@@ -808,8 +846,9 @@ export class DaemonUpdater {
     lifecycle = this.deps.lifecycle,
     launched?: DaemonStartHandle,
     at?: RecordedBind,
+    within: number = this.healthTimeoutMs,
   ): Promise<boolean> {
-    const deadline = this.deps.clock.now() + this.healthTimeoutMs;
+    const deadline = this.deps.clock.now() + within;
     if ((await lifecycle.probe(launched, at))?.version === version) return true;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
     while (true) {
@@ -823,6 +862,227 @@ export class DaemonUpdater {
       }
       await this.deps.clock.sleep(this.pollMs);
     }
+  }
+
+  #forms(): IFormsPort {
+    if (this.deps.forms === undefined) throw new Error('the update guard has no way to look at the data');
+    return this.deps.forms;
+  }
+
+  /** The look before the programs are replaced, on disk before anything changes. A home with no stored data has none to keep. */
+  async #recordBefore(): Promise<void> {
+    const forms = this.deps.forms;
+    if (forms === undefined || !(await forms.tracked(this.deps.home))) return;
+    // The old daemon writes while this is copied, so a copy that fails is tried again (an unreadable first look always means stay).
+    let look = await forms.look(this.deps.home);
+    for (let again = 0; !look.ok && again < 2; again += 1) {
+      await this.deps.clock.sleep(this.pollMs);
+      look = await forms.look(this.deps.home);
+    }
+    try {
+      await forms.write(this.deps.home, { format: 1, before: look.ok ? look.look : { unreadable: look.why } });
+    } catch (error: unknown) {
+      throw new DaemonUpdateRefusedError(
+        `could not write down how your data is stored, so nothing was changed: ${errorText(error)}`,
+      );
+    }
+  }
+
+  async #clearForms(): Promise<void> {
+    try {
+      await this.deps.forms?.clear(this.deps.home);
+    } catch {
+      // A record that stays is read only by a pending journal, and then it is at worst a reason to stay.
+    }
+  }
+
+  /** The look with the old daemon stopped, kept beside the first one. Answers whether it was written (no data: nothing to guard). */
+  async #lookAtStop(): Promise<boolean> {
+    const forms = this.#forms();
+    const home = this.deps.home;
+    if (!(await forms.tracked(home))) return false;
+    const found = await forms.read(home);
+    const look = await forms.look(home);
+    const base: FormsFile =
+      found === undefined || found === 'damaged'
+        ? { format: 1, before: { unreadable: 'the look made before the update is missing' } }
+        : found;
+    await forms.write(home, { ...base, atStop: look.ok ? look.look : { unreadable: look.why } });
+    return true;
+  }
+
+  /** Whether the data is stored as it was when the new build could first have started, with nothing of ours still running. */
+  async #judge(home: string): Promise<FormsVerdict> {
+    const forms = this.#forms();
+    const file = await forms.read(home);
+    if (file === undefined)
+      return {
+        same: false,
+        reason: 'no record of how your data was stored before the update was found',
+        unchecked: true,
+      };
+    if (file === 'damaged')
+      return {
+        same: false,
+        reason: 'the record of how your data was stored before the update cannot be read',
+        unchecked: true,
+      };
+    const held = await forms.holders(home);
+    if (held !== undefined) return { same: false, reason: held, unchecked: true };
+    return this.#sameAsBoth(file, await forms.look(home));
+  }
+
+  /**
+   * The same only when BOTH looks equal what is stored now. The look at the stop alone is not enough: between the swap and the
+   * stop the service can start the NEW programs by itself (a crash and a restart, `fy daemon restart`), and a look taken after
+   * that change would hide it. A missing look at the stop (the new one never reached it) is fine.
+   */
+  #sameAsBoth(file: FormsFile, now: LookResult): FormsVerdict {
+    const first = compareLooks(file.before, now);
+    if (!first.same || file.atStop === undefined) return first;
+    return compareLooks(file.atStop, now);
+  }
+
+  /** The same while the new daemon still runs: it may be writing, so a look that fails is tried again, and never ends anything. */
+  async #judgeLive(home: string): Promise<FormsVerdict> {
+    const forms = this.#forms();
+    const file = await forms.read(home);
+    if (file === undefined || file === 'damaged') return await this.#judge(home);
+    let now = await forms.look(home);
+    for (let again = 0; !now.ok && again < 2; again += 1) {
+      await this.deps.clock.sleep(this.pollMs);
+      now = await forms.look(home);
+    }
+    return this.#sameAsBoth(file, now);
+  }
+
+  /**
+   * The new build did not report in time, and the old daemon was stopped so it may have started on the data. The old programs
+   * come back ONLY when no stored form changed; the new daemon is looked at BEFORE anything is stopped, because a slow first
+   * start is often a rewrite and a stopped daemon means nothing reaches the machine.
+   */
+  async #failedStart(
+    intent: UpdateIntent,
+    applied: Extract<Applied, { kind: 'applied' }>,
+    failure: string,
+    installed: string,
+    options: DaemonUpdateOptions,
+    restarted: RestartRecord,
+  ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
+    if (this.deps.forms === undefined || !restarted.stopped)
+      return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    const name = this.deps.daemonName;
+    const home = this.deps.home;
+    const lifecycle = this.deps.lifecycle;
+    let verdict = await this.#judgeLive(home);
+    if (!verdict.same) {
+      // Never cut a rewrite in half: wait on, and a daemon that answers in the end made an update that worked, late.
+      this.deps.out.warn(`The new ${name} is not answering yet; waiting on it before anything is changed`);
+      if (await this.#serves(installed, lifecycle, restarted.launched, undefined, this.lateMs)) {
+        const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
+        return await this.#commit(
+          applied,
+          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow because it changed how your data is stored`,
+        );
+      }
+      // Only a look that could not be made is looked at again, with the daemon stopped; a form that CHANGED stays.
+      if (!verdict.unchecked) return await this.#stay(applied, failure, verdict, installed);
+    }
+    const stopped = await lifecycle.stopNew(restarted.launched);
+    if (!stopped.stopped)
+      return await this.#stay(
+        applied,
+        failure,
+        { same: false, reason: `the new ${name} would not stop (${stopped.why})`, unchecked: true },
+        installed,
+      );
+    verdict = await this.#judge(home);
+    if (verdict.same) return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    // It changed the data after all, between the look and the stop: the new one goes on, and the old one is not put back.
+    try {
+      await lifecycle.restart();
+    } catch (error: unknown) {
+      return await this.#stay(applied, failure, verdict, installed, ` It did not start again: ${errorText(error)}.`);
+    }
+    return await this.#stay(applied, failure, verdict, installed);
+  }
+
+  /** The new programs stay: the update's own record is made final (a later run must not put the old ones over it) and it is said why. */
+  async #stay(
+    applied: Extract<Applied, { kind: 'applied' }>,
+    failure: string,
+    verdict: Extract<FormsVerdict, { same: false }>,
+    installed: string,
+    extra = '',
+  ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
+    let recorded = '';
+    try {
+      await applied.commit?.();
+    } catch (error: unknown) {
+      recorded = ` It could not be written down that the new version stays: ${errorText(error)}.`;
+    }
+    const lead = `${failure.charAt(0).toUpperCase()}${failure.slice(1)}.`;
+    return {
+      outcome: 'failed',
+      message: `${lead} ${this.#stayWords(verdict, installed)}${extra}${recorded}`,
+    };
+  }
+
+  #stayWords(verdict: Extract<FormsVerdict, { same: false }>, installed: string): string {
+    const client = this.deps.clientName;
+    const why = verdict.unchecked
+      ? `because it could not check whether your data was changed (${verdict.reason})`
+      : `because it already changed how your data is stored (${verdict.reason})`;
+    return `${client} left ${installed} in place ${why}. Nothing is lost. \`${client} daemon status\` says why; run ${client} update again when a newer version is out.`;
+  }
+
+  /**
+   * An update that was cut short is put back (as it always was) only when no stored form changed under it. Answers whether a
+   * daemon was stopped to look (it is started again); throws the words when the new programs stay.
+   */
+  async #guardRecovery(directory: string): Promise<boolean> {
+    const forms = this.deps.forms;
+    if (forms === undefined) return false;
+    const pending = await this.deps.standalone.pendingState?.(directory);
+    if (pending !== 'swapping' && pending !== 'activated') return false;
+    const original = await this.deps.standalone.recoveryDaemon?.(directory);
+    const home = original?.home ?? this.deps.home;
+    if (!(await forms.tracked(home))) return false;
+    const lifecycle = original === undefined ? this.deps.lifecycle : this.deps.lifecycleForHome(original.home);
+    const up = (await lifecycle.probe()) !== undefined;
+    // The program has really ended before a database is read with its write-ahead file.
+    const stopped = await lifecycle.stopNew();
+    const verdict: FormsVerdict = stopped.stopped
+      ? await this.#judge(home)
+      : { same: false, reason: `the daemon would not stop (${stopped.why})`, unchecked: true };
+    if (verdict.same) return up;
+    const settled = (await this.deps.standalone.settle?.(directory)) ?? { ok: true as const };
+    const name = this.deps.daemonName;
+    if (!settled.ok)
+      throw new DaemonUpdateRefusedError(
+        `An earlier update of ${name} was cut short, and the programs are a mix of old and new: ${settled.why}. ` +
+          `Nothing in your data is lost. Install again with: ${await this.#installerLine()}`,
+      );
+    let again = '';
+    if (up || original?.running === true) {
+      try {
+        await lifecycle.restart();
+      } catch (error: unknown) {
+        again = ` It did not start again: ${errorText(error)}.`;
+      }
+    }
+    throw new DaemonUpdateRefusedError(
+      `An earlier update of ${name} was cut short. ${this.#stayWords(verdict, 'the new version')}${again}`,
+    );
+  }
+
+  /** The installer line for the newest release, or the place to find it. */
+  async #installerLine(): Promise<string> {
+    const installed = this.deps.lifecycle.installed().version;
+    const answer = await this.deps.latest.latest(installed ?? '0.0.0').catch(() => undefined);
+    return answer?.kind === 'found'
+      ? installerCommand(answer.release.version)
+      : `the installer from https://github.com/${RELEASE_SLUG}/releases`;
   }
 
   async #rollBack(

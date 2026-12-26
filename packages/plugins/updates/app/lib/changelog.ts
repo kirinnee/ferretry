@@ -39,6 +39,8 @@ export interface ChangelogRelease {
   readonly date: string;
   readonly releaseUrl: string | undefined;
   readonly groups: readonly ChangelogGroup[];
+  /** The section is a hand-written page, not a list of changes: the reader is sent to the release instead of told "fixes only". */
+  readonly ownPage?: true;
 }
 
 const GROUP_HEADINGS: Readonly<Record<string, { readonly kind: ChangeKind; readonly title: string }>> = {
@@ -134,7 +136,16 @@ export function parseChangelog(markdown: string): readonly ChangelogRelease[] {
     if (heading === undefined) return;
     const [, version, compareUrl, date] = heading;
     if (version === undefined || date === undefined) return;
-    releases.push({ version, date, releaseUrl: releasePage(compareUrl, version), groups: parseSection(body) });
+    const groups = parseSection(body);
+    const ownPage =
+      !body.some(line => line.startsWith('* ')) && body.some(line => line.trim() !== '' && !line.startsWith('### '));
+    releases.push({
+      version,
+      date,
+      releaseUrl: releasePage(compareUrl, version),
+      groups,
+      ...(ownPage ? { ownPage: true as const } : {}),
+    });
   };
   for (const line of markdown.split('\n')) {
     const next = RELEASE_HEADING.exec(line);

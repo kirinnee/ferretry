@@ -9,10 +9,13 @@
  * A switch never sits in a form that a button saves (a switch takes effect now; a checkbox is saved with the form).
  *
  *   SettingSaveBar  the form's foot, drawn from the first paint: what state the form is in (nothing to save / unsaved / saving / saved /
- *                   the sentence that says why it did not save) on the left, Discard and Save on the right. While nothing is
- *                   unsaved it sits IN FLOW at the end of its form and covers nothing at any scroll position (C59 O11 R6: a resting
- *                   sticky bar covered the row the owner was reading); only while there are UNSAVED changes does it stick to the foot of
- *                   the scroll area, so a long form never loses its Save while it is being edited.
+ *                   the sentence that says why it did not save) on the left, Discard and Save on the right. While the state is
+ *                   CLEAN it sits IN FLOW at the end of its form and covers nothing at any scroll position (C59 O11 R6: a resting
+ *                   sticky bar covered the row the owner was reading); from the first edit until it is clean again (unsaved, saving,
+ *                   saved or failed) it sticks to the foot of the scroll area, so a long form never loses its Save while it is being
+ *                   edited and the receipt of a press stays in view. A failed bar can always be cleared: Discard is on while
+ *                   something is unsaved OR a refusal is shown (then it reads Dismiss, as there are no changes to discard), off while
+ *                   saving, and its press is the page's onDiscard, which must drop the error (every page that passes `error` does).
  *   SettingField    one value field: its label above, the one-line help below, and the error IN PLACE of the help (no layout shift).
  */
 
@@ -87,6 +90,9 @@ export function SettingSaveBar(props: SettingSaveBarProps) {
   // The shell's guard asks before leaving a page whose form is dirty; the bar reports it, so no page wires it.
   useReportUnsaved(dirty);
   const state = stateOf(props);
+  // A refusal with nothing unsaved (a reset that was refused, a typed-back text, a setting that moved) has no changes to discard, but
+  // its sentence must still be clearable: the button is on, reads Dismiss, and its press is the page's onDiscard (every page drops its error there).
+  const refused = state === 'failed' && !dirty;
   const words = state === 'failed' ? error : state === 'saved' ? savedWords : STATE_WORDS[state];
   return (
     <div
@@ -124,11 +130,11 @@ export function SettingSaveBar(props: SettingSaveBarProps) {
           type="button"
           variant="ghost"
           className="min-h-[44px]"
-          disabled={!dirty || saving}
+          disabled={!(dirty || refused) || saving}
           onClick={onDiscard}
           {...props.discardMarks}
         >
-          {discardLabel}
+          {refused ? 'Dismiss' : discardLabel}
         </Button>
         <Button
           type="button"

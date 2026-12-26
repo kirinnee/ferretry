@@ -29,6 +29,7 @@
  */
 import type { EnvironmentLoginTemplate, LoginView } from '@ferretry/plugin-logins/contract';
 import type { ModelSetFile, ProfileFile, RuntimeFile } from '../../../contract/index.ts';
+import { suffixedRuntimeName } from '../../../contract/derived-name.ts';
 import { builtinProfileLayers, pinnedProfileName, starterModelSet } from './builtin-autonomous.ts';
 import { supportedKindOfKey, supportedKinds } from '../harness-kind.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
@@ -125,8 +126,15 @@ export function pinRefusal(
 /** The profile and model set a derived runtime of a harness uses. */
 const defaultProfileName = (harness: HarnessKind): string => `ferretry-${harness}`;
 
-/** A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too. */
-const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in';
+/**
+ * A login a person can start a ferret on now: signed in (or about to be refreshed). A key or endpoint is usable too.
+ *
+ * A login that ENDED (it WAS signed in and its sign-in was refused: `LoginView.ended`, which a login never signed in does not
+ * carry) keeps its runtime, listed and refused with "needs sign-in" like any runtime whose login needs it. Without it the
+ * ferrets on that login lost their runtime the moment the login ended, so nothing could say "this login ended" about them and
+ * the Warden never moved one (a real login with no runtime file of its own, the usual case, never fired).
+ */
+const usable = (login: LoginView): boolean => login.status.word !== 'needs_sign_in' || login.ended !== undefined;
 
 /**
  * The CLI a login's derived runtime runs: the first it drives (Claude first) that is installed here. `undefined` when the
@@ -147,18 +155,6 @@ function harnessToRun(
   return drives.find(harness => installed.includes(harness));
 }
 
-/** The longest a runtime name may be (`RuntimeNameSchema`). */
-export const MAX_NAME = 64;
-
-/** Five lowercase base-36 characters from a 32-bit FNV-1a of `text`: short, stable, and the same on every machine. */
-export function stableSuffix(text: string): string {
-  let hash = 0x811c9dc5;
-  for (const char of text) {
-    hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0;
-  }
-  return hash.toString(36).padStart(5, '0').slice(-5);
-}
-
 /**
  * The name a login's runtime gets, a pure function of THAT login's own id and of what is already named: the login's id when
  * nothing holds it, else `<id>-<suffix>` where the suffix is derived from the id alone. Nothing about any OTHER login enters
@@ -169,7 +165,7 @@ export function stableSuffix(text: string): string {
 export function derivedRuntimeName(id: string, isTaken: (name: string) => boolean): string | undefined {
   if (!isRuntimeName(id)) return undefined;
   if (!isTaken(id)) return id;
-  const suffixed = `${id.slice(0, MAX_NAME - 6)}-${stableSuffix(id)}`;
+  const suffixed = suffixedRuntimeName(id);
   return isRuntimeName(suffixed) && !isTaken(suffixed) ? suffixed : undefined;
 }
 

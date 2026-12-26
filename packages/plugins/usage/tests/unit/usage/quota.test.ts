@@ -10,7 +10,7 @@ const account = (overrides: Partial<AccountUsage> = {}): AccountUsage => ({
 
 describe('authFailureRemedy', () => {
   it.each([
-    { authMode: 'oauth' as const, expected: 'fy credential signin' },
+    { authMode: 'oauth' as const, expected: 'fy login signin' },
     { authMode: 'api-key' as const, expected: 'fy secret set' },
   ])('names the achievable remedy for a $authMode account', ({ authMode, expected }) => {
     // Arrange / Act
@@ -26,7 +26,7 @@ describe('authFailureRemedy', () => {
 
     // Assert
     should(remedy).containEql('fy secret set');
-    should(remedy).containEql('fy credential signin');
+    should(remedy).containEql('fy login signin');
   });
 });
 

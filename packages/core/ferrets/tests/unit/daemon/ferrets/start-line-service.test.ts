@@ -64,7 +64,7 @@ describe('a start the machine cannot take yet waits in line', () => {
     expect(f.registry.get(ferretId('kid1'))?.handle).toBeUndefined();
     expect(f.runner.starts).toBe(0);
     expect(line.size()).toBe(1);
-    expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
+    expect(waitingOf(f, 'kid1')?.condition).toBe('waits for memory, it is next, starts by itself');
     // its whole request, as decided, is on disk beside it; the brief is there, a credential never is
     expect(files.get('kid1')).toMatchObject({ waitingFor: 'memory', request: { prompt: 'do it', by: 'ferret' } });
     expect(JSON.stringify(files.get('kid1'))).not.toMatch(/token|secret|password/iu);
@@ -74,9 +74,9 @@ describe('a start the machine cannot take yet waits in line', () => {
     const { f, line } = lineFixture();
     await f.service.start(ASK, AGENT_ORIGIN);
     await f.service.start(ASK, AGENT_ORIGIN);
-    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     line.leave(ferretId('kid1'));
-    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: you are next');
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waits for memory, it is next, starts by itself');
   });
 
   test('first come, first served holds when the machine opens: a NEW agent start waits behind the one already waiting, and launches nothing', async () => {
@@ -88,7 +88,7 @@ describe('a start the machine cannot take yet waits in line', () => {
     expect(f.runner.starts).toBe(0);
     expect(line.entries().map(each => each.id)).toEqual([ferretId('kid1'), ferretId('kid2')]);
     // it says what the line waits for (the head's reason), and its place
-    expect(waitingOf(f, 'kid2')?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(waitingOf(f, 'kid2')?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     // a person's own start still goes at once, past the line
     expect((await f.service.start({ ...ASK, by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
     expect(f.runner.starts).toBe(1);
@@ -285,7 +285,7 @@ describe('its turn comes', () => {
           },
         ];
       const done = await restored.releaseQueued(ferretId('kid1'));
-      expect(decisionWait).toBe('waiting for memory: you are next');
+      expect(decisionWait).toBe('waits for memory, it is next, starts by itself');
       expect(decisionLineSize).toBe(0); // the next tick cannot take it again
       expect(done?.result.ok).toBe(outcome === 'started');
       if (outcome === 'started') expect(launchWait).toBeUndefined();
@@ -416,6 +416,6 @@ describe('a caller cannot dress a start as one that was already decided', () => 
     const forged = { released: {}, queue: 'disk' } as unknown as StartAdmission;
     await f.service.start(ASK, AGENT_ORIGIN, forged);
     expect(decides()).toBe(1);
-    expect(waitingOf(f, 'kid1')?.condition).toBe('waiting for memory: you are next');
+    expect(waitingOf(f, 'kid1')?.condition).toBe('waits for memory, it is next, starts by itself');
   });
 });

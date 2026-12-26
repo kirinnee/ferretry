@@ -7,6 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import {
   COMPOSER_REFERENCE_TIERS,
@@ -352,7 +353,7 @@ describe('composer autocomplete popover', () => {
 
   test('keeps the selected row in view and inside the element the dismiss guard knows', async () => {
     const scrolled: string[] = [];
-    const original = Element.prototype.scrollIntoView;
+    const putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
       scrolled.push(this.id);
     };
@@ -376,7 +377,7 @@ describe('composer autocomplete popover', () => {
       expect(press.defaultPrevented).toBe(true);
       await view.unmount();
     } finally {
-      Element.prototype.scrollIntoView = original;
+      putScrollBack();
     }
   });
 });

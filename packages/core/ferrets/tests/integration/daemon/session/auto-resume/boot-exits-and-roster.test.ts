@@ -133,15 +133,17 @@ describe('the boot exit pass over the registry', () => {
     ).toEqual([false, false, false, false, false, false, false]);
   });
 
-  test('FX-W3-1 a rate_limited document claims an agent ONLY when its reset time (quota.retryAt) is already past', () => {
+  test('FX-W3-1 a rate_limited document claims an agent unless its reset time (quota.retryAt) is still ahead', () => {
     expect(claims('rate_limited', now - 1)).toBe(true);
     expect(claims('rate_limited', now)).toBe(true);
     expect(claims('rate_limited', now + 1)).toBe(false);
-    // At its limit with no reset time at all: left for the Warden's auto-move or the owner, as v4 did.
-    expect(claims('rate_limited', undefined)).toBe(false);
+    // At its limit with NO reset time at all (Claude Code 2.1.353 writes none in the tail): brought back like any ferret the
+    // restart took down, as it was before such a ferret was read as limited. Whether its login still is at the limit cannot
+    // be told, and a ferret left dead with nobody told is worse than one that meets the limit again.
+    expect(claims('rate_limited', undefined)).toBe(true);
   });
 
-  test('FX-W3-1 a rate_limited ferret is observed (keeping its real status) only past its reset time', async () => {
+  test('FX-W3-1 a rate_limited ferret is observed (keeping its real status) unless its reset time is still ahead', async () => {
     const live = [record('p', 'working', { handle: '%7' }), record('q', 'idle')];
     const observe = async (retryAt: number | undefined) =>
       (
@@ -155,15 +157,23 @@ describe('the boot exit pass over the registry', () => {
       [ferretId('q'), 'awaiting_user'],
     ]);
     expect(await observe(now + 60_000)).toEqual([]);
-    expect(await observe(undefined)).toEqual([]);
-    // No reset reader at all, or one that fails: no reset time is known, so nothing is resumed.
-    expect(await world(live, { status: async () => 'rate_limited' }).exits.observe()).toEqual([]);
+    const without = [
+      [ferretId('p'), 'rate_limited'],
+      [ferretId('q'), 'awaiting_user'],
+    ];
+    expect(await observe(undefined)).toEqual(without);
+    // No reset reader at all, or one that fails: no reset time is known, so it is brought back as any other.
     expect(
-      await world(live, {
-        status: async () => 'rate_limited',
-        quota: async () => await Promise.reject(new Error('unreadable')),
-      }).exits.observe(),
-    ).toEqual([]);
+      (await world(live, { status: async () => 'rate_limited' }).exits.observe()).map(each => [each.id, each.status]),
+    ).toEqual(without);
+    expect(
+      (
+        await world(live, {
+          status: async () => 'rate_limited',
+          quota: async () => await Promise.reject(new Error('unreadable')),
+        }).exits.observe()
+      ).map(each => [each.id, each.status]),
+    ).toEqual(without);
   });
 
   test('FX-W3-1 a past reset settles a rate_limited ferret as the exit it is', async () => {

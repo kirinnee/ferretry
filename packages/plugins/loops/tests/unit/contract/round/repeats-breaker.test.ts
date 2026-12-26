@@ -106,10 +106,10 @@ describe('evaluateBreaker', () => {
     should(evaluateBreaker(input([[a], [a]]))).be.null();
   });
 
-  test('the round cap defaults to 5 and can be set', () => {
-    should(DEFAULT_ROUND_CAP).equal(5);
-    const distinct = ['a', 'b', 'c', 'd', 'e'].map(n => [finding({ id: n, file: `src/${n}.ts` })]);
-    should(evaluateBreaker(input(distinct.slice(0, 4)))).be.null();
+  test('the round cap defaults to 6 and can be set', () => {
+    should(DEFAULT_ROUND_CAP).equal(6);
+    const distinct = ['a', 'b', 'c', 'd', 'e', 'f'].map(n => [finding({ id: n, file: `src/${n}.ts` })]);
+    should(evaluateBreaker(input(distinct.slice(0, 5)))).be.null();
     should(evaluateBreaker(input(distinct))?.reason).equal('round-cap');
     should(evaluateBreaker(input(distinct.slice(0, 2), { roundCap: 2 }))?.reason).equal('round-cap');
   });

@@ -320,6 +320,13 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
+  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  readonly loopNow?: string;
+}
+
+/** What the Board holds of where each task's loop is (`LoopNowBoard`): the words of the card's line, as the activity deriver reads them. */
+export interface LoopNowReader {
+  line(task: string): string | undefined;
 }
 
 /**
@@ -329,6 +336,8 @@ export interface ActivityInputs {
   readonly cards: readonly Task[];
   readonly index: BoardIndex;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
+  /** Which tasks have a round run now: a run holds its task, so it is never orphaned or stale while it runs. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** Liveness, from session state (`LivenessActivityDeriver`). */
@@ -401,6 +410,8 @@ export interface BoardOptIn {
   isOn(projectId: BoardProjectId): Promise<boolean>;
   /** The board's name, as a refusal says it. */
   nameOf(projectId: BoardProjectId): Promise<string>;
+  /** Whether the Agenda runs: a refusal names no agenda and no way to ask through it while it does not. Absent: it runs. */
+  agendaOn?(): boolean;
   /** The answered ask `id` on `ferret`'s own ledger; `undefined` when there is none. */
   answered(ferret: string, id: string): Promise<AnsweredAsk | undefined>;
 }

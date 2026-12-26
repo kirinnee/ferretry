@@ -42,5 +42,6 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
       return id.success ? (await sources.asks()?.topicFields?.(id.data))?.autonomy : undefined;
     },
     judgePassed: async (task, head) => (await sources.loops()?.judgePassed?.(task, head)) === true,
+    loopsOff: () => sources.loops() === undefined,
   };
 }

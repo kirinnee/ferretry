@@ -14,6 +14,7 @@ import {
   SourceLines,
 } from '../../../../app/features/files/files-views.tsx';
 import { langFromPath } from '../../../../app/features/files/seams.tsx';
+import { settleUntil } from '@ferretry/app/testing';
 import { interact, mount, must } from '../support/dom.ts';
 
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
@@ -392,6 +393,25 @@ describe('the file body', () => {
     await view.render(<FileBody file={file()} path="src/a.ts" raw />);
     expect(view.container.querySelector('code')).toBeNull();
     expect(must(view.container.querySelector('pre'), 'the raw block').textContent).toBe('const a = 1;');
+    await view.unmount();
+  });
+
+  it('colours a file and a diff whose language comes late (Kotlin) when it is here, with the same text before and after', async () => {
+    const parsed = parseUnifiedDiff(['@@ -1,1 +1,1 @@', '-val a = 1', '+val a = 2'].join('\n'));
+    const view = await mount(
+      <>
+        <FileBody file={file({ content: 'val a = 1' })} path="src/A.kt" />
+        <DiffBody parsed={parsed} lang="kotlin" />
+      </>,
+    );
+    const text = view.container.textContent;
+    const coloured = (part: string) => view.container.querySelectorAll(`${part} .hljs-keyword`).length;
+    await settleUntil(
+      () => coloured('.kt-fs-pre') === 1 && coloured('.kt-fs-diff-line') === 2,
+      () => `the colours of both: ${view.container.innerHTML}`,
+      interact,
+    );
+    expect(view.container.textContent).toBe(text);
     await view.unmount();
   });
 

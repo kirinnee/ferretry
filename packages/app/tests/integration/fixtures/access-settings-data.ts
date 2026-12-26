@@ -35,7 +35,7 @@ export const devices = [
   },
   {
     id: `fy_device_id_${'d'.repeat(22)}`,
-    name: state === 'long' ? "Ernest's Pixel 8 Pro with a name somebody typed far too long to fit one line" : 'Pixel 8',
+    name: state === 'long' ? "Sam's Pixel 8 Pro with a name somebody typed far too long to fit one line" : 'Pixel 8',
     platform: 'browser',
     createdAt: at('2026-11-05T09:00:00.000Z'),
     lastSeenAt: at('2026-11-19T11:00:00.000Z'),

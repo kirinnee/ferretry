@@ -78,7 +78,7 @@ import {
 } from '../../../contract/index.ts';
 import { auditActorOf } from '../audit/policy.ts';
 import { recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
-import { judgeLooseningWrite } from '../policy/config-judge.ts';
+import { judgeAgentCall, judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
 import { judgeRootWrite } from '../policy/root-write.ts';
 import type { FailClosedStepUps } from '../step-up/witness.ts';
@@ -326,6 +326,7 @@ export class GateAdmission implements Admission {
    * spawns can write long after the call ended, so a device revoked, locked, or stripped of a grant since holds.
    */
   judgeConfigWrite(input: ConfigWriteJudgement): 'apply' | 'hold' {
+    if (input.agentCall === true) return judgeAgentCall({ ...input, standing: this.#liveStanding(input.standing) });
     if (input.secretAdd !== true) return judgeLooseningWrite(input);
     return judgeLooseningWrite({ ...input, standing: this.#liveStanding(input.standing) });
   }

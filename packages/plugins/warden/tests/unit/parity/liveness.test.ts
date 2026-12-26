@@ -68,13 +68,13 @@ describe('the Warden flags what the liveness monitor sees through Terminals (tod
     should(kinds).not.containEql('dead_monitor');
   });
 
-  it('should flag sus_subprocess when one tool command has run with nothing moving for ten minutes', async () => {
+  it('should flag sus_subprocess when one tool command has run with nothing moving, ten minutes after the long-process look (first at fifteen)', async () => {
     // Arrange
     const host = livenessHost({ sample: () => stuckCommand });
     const disarm = host.arm();
 
     // Act
-    await host.ticks(24);
+    await host.ticks(60);
     const kinds = await host.sweep();
     disarm();
 

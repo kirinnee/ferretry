@@ -170,6 +170,25 @@ describe('reading an ask', () => {
     expect(root.querySelector('[data-ask-answer]')).toBeNull();
   });
 
+  it('draws the line about the answer’s delivery under "Answered", and nothing when the ask has none', async () => {
+    const line = 'wren is stopped, so your answer waits. Start it and your answer arrives.';
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'answered', delivery: line });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('Answered');
+    expect(root.querySelector('[data-ask-delivery]')?.textContent).toBe(line);
+    const plain = askWorld();
+    plain.daemon.asks.A1 = full(1, { state: 'answered' });
+    expect((await open(tableOf(plain))).querySelector('[data-ask-delivery]')).toBeNull();
+  });
+
+  it('draws no delivery line on an open ask', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { delivery: 'wren has your answer now.' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-delivery]')).toBeNull();
+  });
+
   it('says Approved for an ask its writer closed with the owner’s yes, never Dismissed', async () => {
     const world = askWorld();
     world.daemon.asks.A1 = full(1, { state: 'dismissed', closeReason: 'approved' });
@@ -731,6 +750,24 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
   const answers = (table: ReturnType<typeof tableOf>) =>
     table.world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer');
 
+  it('shows the papers it is about open, by name and with their address, never folded and never left out', async () => {
+    const papers = {
+      ...SPEC_ROUND,
+      agenda: {
+        ...SPEC_ROUND.agenda,
+        links: { tasks: [], artifacts: [{ kind: 'plan', title: 'The badge plan', ref: 'https://example.test/badge' }] },
+      },
+    };
+    const root = await open(setup(papers), 'A9');
+    const part = root.querySelector('[data-ask-part="links"]');
+    expect(part?.querySelector('a')?.getAttribute('href')).toBe('https://example.test/badge');
+    expect(part?.querySelector('a')?.textContent).toBe('The badge plan');
+    expect(part?.textContent).toContain('the plan');
+    expect(part?.querySelector('[aria-expanded]')).toBeNull();
+    const none = await open(setup(), 'A9');
+    expect(none.querySelector('[data-ask-part="links"]')).toBeNull();
+  });
+
   it('says "Where we are" only when its words differ from what this is about', async () => {
     const same = {
       ...SPEC_ROUND,
@@ -961,6 +998,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     await spin();
 
     expect(drawn.map(value => value.id)).toContain('F1');
+    // By its title: the row at the foot of an item names the task, never its code.
+    expect(drawn.every(value => value.as === 'title')).toBe(true);
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
   });
 

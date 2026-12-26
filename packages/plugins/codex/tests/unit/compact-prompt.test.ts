@@ -1,11 +1,21 @@
 import { describe, expect, test } from 'bun:test';
-import { COMPACTION_KEEP_LINES, COMPACTION_REABSORB_LINES } from '@ferretry/core-ferrets/contract';
+import {
+  COMPACTION_FOLDER_PLACEHOLDER,
+  COMPACTION_KEEP_LINES,
+  COMPACTION_REABSORB_LINES,
+  COMPACTION_SESSION_PLACEHOLDER,
+  FERRET_SESSIONS_FOLDER,
+  ferretSessionFolderOf,
+  ferretTurnFile,
+} from '@ferretry/core-ferrets/contract';
 import { codexCompactPrompt } from '../../daemon/lib/compact-prompt.ts';
 import { buildCodexLaunchArgv } from '../../daemon/lib/launch.ts';
 import { tomlString } from '../../daemon/lib/toml.ts';
 
 const SESSION = 'mwk9aqzd-bd4e1844';
 const CODEX_COMPACT_PROMPT = codexCompactPrompt(SESSION);
+/** The folder the text names when a launch handed none: a plain stand-in for the home. */
+const FOLDER = `<your Ferretry home>/${FERRET_SESSIONS_FOLDER}/${SESSION}`;
 
 describe('the Codex compaction prompt', () => {
   test('still asks for the summary, because the setting replaces Codex’s own summary prompt', () => {
@@ -15,15 +25,30 @@ describe('the Codex compaction prompt', () => {
   test('carries the one keep text and the one re-read text Claude gets, with the ferret’s own session id filled in', () => {
     for (const line of COMPACTION_KEEP_LINES) expect(CODEX_COMPACT_PROMPT).toContain(line);
     for (const line of COMPACTION_REABSORB_LINES)
-      expect(CODEX_COMPACT_PROMPT).toContain(line.replaceAll('%s', SESSION));
-    expect(CODEX_COMPACT_PROMPT).not.toContain('%s');
+      expect(CODEX_COMPACT_PROMPT).toContain(
+        line.replaceAll(COMPACTION_FOLDER_PLACEHOLDER, FOLDER).replaceAll(COMPACTION_SESSION_PLACEHOLDER, SESSION),
+      );
+    expect(CODEX_COMPACT_PROMPT).not.toContain(COMPACTION_SESSION_PLACEHOLDER);
+    expect(CODEX_COMPACT_PROMPT).not.toContain(COMPACTION_FOLDER_PLACEHOLDER);
   });
 
   test('the prompt a Codex ferret gets holds its id and no $FY_ text', () => {
     expect(CODEX_COMPACT_PROMPT).toContain(`This is session ${SESSION}.`);
-    expect(CODEX_COMPACT_PROMPT).toContain(`fy logs ${SESSION} --turn 1`);
+    expect(CODEX_COMPACT_PROMPT).toContain(`${FOLDER}/${ferretTurnFile(1)}`);
+    expect(CODEX_COMPACT_PROMPT).not.toContain('fy logs');
     expect(CODEX_COMPACT_PROMPT).not.toContain('$FY_');
     expect(codexCompactPrompt('other-id')).not.toContain(SESSION);
+  });
+
+  test('names the ferret’s own session folder from the launch’s readable folders, and says so when a launch has none', () => {
+    const readable = ['/h/state/ferrets/sessions/f1/turns', '/h/state/ferrets/sessions/f1/channel'];
+    expect(ferretSessionFolderOf(readable)).toBe('/h/state/ferrets/sessions/f1');
+    expect(ferretSessionFolderOf(undefined)).toBeUndefined();
+    expect(ferretSessionFolderOf(['/elsewhere'])).toBeUndefined();
+    const prompt = codexCompactPrompt(SESSION, undefined, ferretSessionFolderOf(readable));
+    expect(prompt).toContain(`/h/state/ferrets/sessions/f1/${ferretTurnFile(1)}`);
+    expect(prompt).not.toContain(COMPACTION_FOLDER_PLACEHOLDER);
+    expect(prompt).not.toContain('fy logs');
   });
 
   test('says each thing once', () => {
@@ -65,18 +90,16 @@ describe('the Codex launch argv names the file of the compaction prompt', () => 
   });
 });
 
-/** The prompt's two tails before the work switch moved Board's lines out (the base wording, Board on). */
+/** The prompt's two tails with one plugin's lines in them (Board's). */
 const BASE_KEEP =
-  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your topic ids and open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
+  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task and the owed messages again, so the summary must name where each one is.';
 const BASE_REABSORB = [
   `You were just compacted, so part of your earlier context is gone. This is session ${SESSION}.`,
   'Before you continue, take back in everything you still owe:',
-  `1. Your assignment: read your first turn again with \`fy logs ${SESSION} --turn 1\`; it names the turn file to read and follow.`,
+  `1. Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
-  '3. Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
-  '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
-  `5. Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`,
-  'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
+  `3. Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`,
+  'Then carry on with your next step. Do not ask the owner for what you have just read.',
 ].join('\n');
 
 const BOARD_ADDS = {
@@ -89,18 +112,18 @@ const BOARD_ADDS = {
 const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim();
 
 describe('the Codex compaction prompt, with the work switch on and off', () => {
-  test('with Board on (its compaction part) the word-for-word prompt carries the task lines: the base wording', () => {
-    const prompt = codexCompactPrompt(SESSION, BOARD_ADDS);
+  test('with Board on (its compaction part) the word-for-word prompt carries the task lines', () => {
+    const prompt = codexCompactPrompt(SESSION, [BOARD_ADDS]);
     expect(squash(prompt)).toContain(squash(BASE_KEEP));
     expect(prompt).toContain(BASE_REABSORB);
     expect(prompt).toContain('fy task show <task id>');
     expect(prompt).toContain('fy board status');
-    expect(prompt).not.toContain('%s');
+    expect(prompt).not.toContain(COMPACTION_SESSION_PLACEHOLDER);
   });
 
-  test('with Board off (no part) it is core’s alone and names no task or board verb', () => {
+  test('with Board off (no part) it is core’s alone and names no plugin', () => {
     expect(codexCompactPrompt(SESSION)).toBe(CODEX_COMPACT_PROMPT);
-    expect(CODEX_COMPACT_PROMPT).not.toMatch(/\bfy (?:task|board)\b/u);
-    expect(CODEX_COMPACT_PROMPT).toContain('4. Messages you still owe');
+    expect(CODEX_COMPACT_PROMPT).not.toMatch(/task|board|agenda|topic|rule/iu);
+    expect(CODEX_COMPACT_PROMPT).toContain('2. Messages you still owe');
   });
 });

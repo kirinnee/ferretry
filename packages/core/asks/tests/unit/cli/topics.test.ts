@@ -238,7 +238,7 @@ describe('fy topic ls inside a ferret', () => {
     await some.verb('topic ls', [], {});
     expect(some.out[0]).toBe(
       [
-        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+        'Yours: none. (A topic is made with `fy topic new --file t.yaml`.)',
         'Not yours (newest first):',
         'A7  Theirs',
       ].join('\n'),
@@ -246,9 +246,7 @@ describe('fy topic ls inside a ferret', () => {
     expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
     const none = run({}, { 'GET /v1/topics': { rows: [], next: null } });
     await none.verb('topic ls', [], {});
-    expect(none.out[0]).toBe(
-      'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
-    );
+    expect(none.out[0]).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
   });
 
   test('names the newest 20 that are not yours and only counts the rest', async () => {
@@ -402,6 +400,82 @@ describe('fy topic agenda', () => {
     expect(r.out.at(-1)).toBe('A2 answered');
     expect(await answer({ etag: 'bad', reply: 'got-it' })).toBe(1);
     expect(r.err.at(-1)).toContain('not a valid document');
+  });
+});
+
+/** `fy agenda doc …`: the same five verbs under `fy agenda`, for when `fy topic` is off; each says the name it was run by. */
+describe('fy agenda doc', () => {
+  const put =
+    'etag: A2.v1\nagenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n';
+
+  test('runs the same calls as fy topic agenda and prints its own name in what it says', async () => {
+    const r = run({ 'a.yaml': AGENDA_FILE, 'p.yaml': put });
+    expect(await r.verb('agenda doc new', [], { file: 'a.yaml' })).toBe(0);
+    expect(await r.verb('agenda doc show <id>', ['A2'], { yaml: true })).toBe(0);
+    expect(r.out.at(-1)).toContain('fy agenda doc put A2 --file');
+    expect(r.out.at(-1)).not.toContain('topic agenda');
+    expect(await r.verb('agenda doc put <id>', ['A2'], { file: 'p.yaml' })).toBe(0);
+    expect(r.calls.map(call => call.route)).toEqual(['POST /v1/agendas', 'GET /v1/agendas/:id', 'PUT /v1/agendas/:id']);
+  });
+
+  test('its refusals name the home, and the old name still says the old name', async () => {
+    const home = run({ 'p.yaml': 'etag: A2.v1\nagenda: { title: A }\n' });
+    expect(await home.verb('agenda doc put <id>', ['A2'], { file: 'p.yaml' })).toBe(1);
+    expect(await home.verb('agenda doc put <id>', ['A2'], {})).toBe(1);
+    expect(home.err.join('\n')).toContain('agenda doc put A2 --file <path | ->');
+    const noEtag = run({ 'h.yaml': 'agenda: { title: A }\n' });
+    expect(await noEtag.verb('agenda doc put <id>', ['A2'], { file: 'h.yaml' })).toBe(1);
+    expect(noEtag.err.join('\n')).toContain('fy agenda doc show A2 --yaml');
+    const old = run({ 'h.yaml': 'agenda: { title: A }\n' });
+    expect(await old.verb('topic agenda put <id>', ['A2'], { file: 'h.yaml' })).toBe(1);
+    expect(old.err.join('\n')).toContain('fy topic agenda show A2 --yaml');
+  });
+
+  test('answer asks for what it needs by the home name', async () => {
+    const r = run();
+    expect(await r.verb('agenda doc answer <id>', ['A2'], { reply: 'got-it' })).toBe(1);
+    expect(r.err.at(-1)).toContain('the one `fy agenda doc show` printed');
+    expect(await r.verb('agenda doc answer <id>', ['A2'], { reply: 'got-it', etag: 'A2.v1' })).toBe(0);
+    expect(r.calls.at(-1)?.route).toBe('POST /v1/agendas/:id/answer');
+  });
+});
+
+describe('the verbs of the two objects and the plugins that own them', () => {
+  const verbs = manifest.actions?.cli ?? [];
+  const named = (line: string) => verbs.find(each => each.verb === line);
+
+  test('a topic verb belongs to Topics, so it is gone while Topics is off', () => {
+    for (const line of [
+      'topic new',
+      'topic show <id>',
+      'topic put <id>',
+      'topic ls',
+      'topic autonomy <id> <value>',
+      'topic pin <id> <text>',
+      'topic unpin <id> <pin-id>',
+    ])
+      expect(named(line)?.withPlugin, line).toBe('topics');
+  });
+
+  test('both names belong to Agenda and are the same verb; the list by topic has no home', () => {
+    for (const rest of ['new', 'show <id>', 'put <id>', 'answer <id>']) {
+      const old = named(`topic agenda ${rest}`);
+      const home = named(`agenda doc ${rest}`);
+      // with the Agenda off both names say so and raise nothing, whatever Topics does (a verb names ONE plugin: Agenda is the worse one to lose)
+      expect(old?.withPlugin, rest).toBe('agenda');
+      expect(home?.withPlugin, rest).toBe('agenda');
+      expect(
+        home?.options?.map(option => option.flag),
+        rest,
+      ).toEqual(old?.options?.map(option => option.flag));
+      // the home speaks of no topic and does not name the other spelling
+      expect(JSON.stringify(home), rest).not.toMatch(/topic/iu);
+    }
+  });
+
+  test('a list goes by topic: it has no home under fy agenda doc', () => {
+    expect(named('agenda doc ls')).toBeUndefined();
+    expect(named('topic agenda ls')?.withPlugin).toBe('agenda');
   });
 });
 

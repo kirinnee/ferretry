@@ -20,6 +20,7 @@ const subsystem: WorkSubsystem = {
   approve: record('approve'),
   supersede: record('supersede'),
   specState: record('specState'),
+  openWork: record('openWork'),
 };
 const routes = workRoutes(subsystem);
 
@@ -109,6 +110,7 @@ describe('workSubsystem', () => {
         approve: to('spec.approve'),
         approvalState: to('spec.state'),
         supersede: to('spec.supersede'),
+        openWork: to('spec.openWork'),
       },
     );
     const caller = { kind: 'owner' } as never;

@@ -12,7 +12,12 @@
  * rather than a silent hole. Pure: no inputs but the classification.
  */
 import { FERRET_NOTICE_SENTENCES } from '@ferretry/core-asks/contract/v2';
-import type { WardenActionKindSchema, WardenAnomalyKindSchema, WardenVerdictKindSchema } from '../../contract/index.ts';
+import {
+  UNREAD_QUESTION_NOTE,
+  type WardenActionKindSchema,
+  type WardenAnomalyKindSchema,
+  type WardenVerdictKindSchema,
+} from '../../contract/index.ts';
 import type { z } from 'zod';
 
 type AnomalyKind = z.infer<typeof WardenAnomalyKindSchema>;
@@ -93,13 +98,18 @@ const anomalyClause = (kind: AnomalyKind | undefined): string =>
 /** What a verdict row reads as, in place of the model's reason. */
 export const verdictSentence = (verdict: VerdictKind): string => VERDICT_SENTENCE[verdict];
 
-/** What an action row reads as, in place of the detail the Warden or Jev wrote. */
-export const actionSentence = (action: ActionKind, outcome: Outcome): string =>
-  outcome === 'done'
-    ? `The Warden ${ACTION_DID[action]}. ${WHY_PRIVATE}`
-    : outcome === 'held'
-      ? `The Warden asked the owner to ${ACTION_ASKS[action]}, and it waits for them. ${WHY_PRIVATE}`
-      : `The Warden tried to ${ACTION_ASKS[action]} and it did not take. ${WHY_PRIVATE}`;
+/**
+ * What an action row reads as, in place of the detail the Warden or Jev wrote. The one detail that is read is the fixed note of a
+ * question the Warden could not read ({@link UNREAD_QUESTION_NOTE}, compared whole): nothing was pressed, so that row is not a refusal.
+ */
+export const actionSentence = (action: ActionKind, outcome: Outcome, detail?: string): string =>
+  action === 'refuse_command' && outcome === 'held' && detail === UNREAD_QUESTION_NOTE
+    ? 'The Warden could not read a question in this ferret’s terminal and pressed nothing.'
+    : outcome === 'done'
+      ? `The Warden ${ACTION_DID[action]}. ${WHY_PRIVATE}`
+      : outcome === 'held'
+        ? `The Warden asked the owner to ${ACTION_ASKS[action]}, and it waits for them. ${WHY_PRIVATE}`
+        : `The Warden tried to ${ACTION_ASKS[action]} and it did not take. ${WHY_PRIVATE}`;
 
 /** An agenda item's three sentences (what is flagged, why it is on the list, what happens next), by flag class. */
 export function escalationSentences(kind: AnomalyKind | undefined): {

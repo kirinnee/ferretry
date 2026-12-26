@@ -71,8 +71,9 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else list.push(value);
 }
 
-/** The category of the lane a task stands in: its lane is derived from its stage. */
-export const taskCategory = (task: Task): LaneCategory => workLaneCategory(workLaneOfTask(task));
+/** The category of the lane a task stands in: its lane is derived from its stage (and, at work, from whether a round run is on it). */
+export const taskCategory = (task: Task, onRounds = false): LaneCategory =>
+  workLaneCategory(workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds }));
 
 /** The earliest release any of the PRs of the spec that stands shipped in (an older version's release is history, not this one's). */
 export const shippedIn = (task: Task): ReleasedIn | null => {

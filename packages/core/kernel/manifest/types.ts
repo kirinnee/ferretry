@@ -9,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { PluginKind } from './kinds.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
+import type { SettableDecl } from './settables.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { TailHalfDecl } from './tail.ts';
 import type { PluginJobDecl, PluginOsLimits } from './plugin-limits.ts';
@@ -58,6 +59,10 @@ export interface VerbOptionDecl {
    * option the verb's code reads is declared — listed, or hidden.
    */
   readonly hidden?: boolean;
+  /** It speaks of this plugin: while that is off `--help` does not list it, and a value given all the same is left out with one line. */
+  readonly withPlugin?: string;
+  /** Only its sentence speaks of `withPlugin`: the option stays while that is off, and `--help` says this instead. */
+  readonly helpWithout?: string;
 }
 
 /** One positional argument a verb takes, as `fy <verb> --help` lists it under Arguments. */
@@ -87,6 +92,8 @@ export interface VerbDecl<Verb extends string = string> {
    * through, where a group without one refuses with "needs a sub-verb". At most one per group, and only a direct child.
    */
   readonly default?: boolean;
+  /** It speaks of this OTHER plugin: while that is off no help lists it and it answers that the plugin is off. */
+  readonly withPlugin?: string;
 }
 
 /** A button or menu item on a thing, naming the route it calls; hidden when Gate would refuse this device. */
@@ -132,7 +139,16 @@ export interface ScreenDecl<Id extends string = string> {
   readonly daemonless?: true;
   /** What the screen is called where the shell names the page (the phone's title bar, the command bar) when it is not a nav place: the plugin's title when left off. */
   readonly title?: string;
-  readonly nav?: { readonly label: string; readonly icon?: string; readonly order: number };
+  readonly nav?: {
+    readonly label: string;
+    readonly icon?: string;
+    readonly order: number;
+    /**
+     * Another plugin's place (`<plugin>.<screen>`, as a layout names it) that already holds this one: the entry stands where that place
+     * stands and shows only on a machine where its plugin is off.
+     */
+    readonly insteadOf?: `${string}.${string}`;
+  };
   /** `none`: the screen is drawn WITHOUT the shell's chrome (no drawer, bottom nav, side column, title bar or command bar); first-run setup. */
   readonly chrome?: 'none';
 }
@@ -520,6 +536,12 @@ export interface Manifest extends ManifestKernelFields {
    * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
    */
   readonly simpleModeUi?: 'hidden';
+  /**
+   * Off until the owner turns it on: with no line of its own in `config/plugins.yaml` this plugin is OFF, every other one is on.
+   * Its `on` line is therefore a loosening (`PluginsConfig`). Never core, in the chat set or needed by a plugin that starts on
+   * (`scripts/validate/starts-off-closed.ts`). Absent is false.
+   */
+  readonly startsOff?: boolean;
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 
@@ -561,6 +583,8 @@ export interface Manifest extends ManifestKernelFields {
     readonly screens?: readonly ScreenDecl[];
     readonly panels?: readonly PanelDecl[];
     readonly settings?: readonly SettingsTabDecl[];
+    /** Settings a person can ask a ferret for in the chat (`settables.ts`): one list, read by `fy setting` and the app. */
+    readonly settables?: readonly SettableDecl[];
     readonly renderers?: readonly RendererDecl[];
     readonly layouts?: readonly LayoutDecl[];
     readonly themes?: readonly LayoutDecl[];

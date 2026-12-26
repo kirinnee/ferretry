@@ -1,8 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { DEFAULT_ROUND_CAP, MISSED_ROUNDS_LIMIT } from '@ferretry/plugin-loops/contract';
+import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import {
   AUTONOMY_ASK,
@@ -15,6 +13,7 @@ import {
 import { AsksSpecTopics } from '../../../daemon/adapters/spec-topics.ts';
 
 const TASK = { id: 'F1', title: 'Badge colour' } as never;
+const PLAN = '## Goal\n\nShip it.\n\n## Done when\n\n- G1: the badge is green';
 
 describe('AsksSpecAsks', () => {
   type Agenda = Record<string, unknown> & {
@@ -23,25 +22,34 @@ describe('AsksSpecAsks', () => {
     premise: string;
     context: string;
     links: { tasks: string[]; artifacts: unknown[] };
-    rounds: { after?: string; action: { type: string; options: { id: string }[]; recommended: string } }[];
+    whereWeAre: string;
+    rounds: {
+      after?: string;
+      action: { type: string; options: { id: string; detail?: string }[]; recommended: string };
+    }[];
   };
-  type Raised = { input: { agenda: Agenda }; meta: { raiseKey?: string; requestId: string } };
+  type Raised = {
+    input: { agenda: Agenda; tabs: { id: string; body: string }[] };
+    meta: { raiseKey?: string; requestId: string };
+  };
   const view = () => {
     const raised: Raised[] = [];
-    const closed: { id: string; reason: string }[] = [];
+    const closed: { id: string; reason: string; note?: string }[] = [];
     const queries: { key?: string; state?: string[] }[] = [];
     const asks = {
       // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
       raiseAgenda: async (input: Raised['input'], meta: Raised['meta']) => {
+        checkItemWords(agendaTexts(input.agenda as never));
         if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
         return 'A9';
       },
-      find: async (query: { key?: string; state?: string[] }) => {
+      find: async (query: { key?: string; keyPrefix?: string; state?: string[] }) => {
         queries.push(query);
         return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
       },
-      close: async (id: string, input: { reason: string }) => void closed.push({ id, reason: input.reason }),
-    } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
+      close: async (id: string, input: { reason: string; note?: string }) =>
+        void closed.push({ id, reason: input.reason, ...(input.note === undefined ? {} : { note: input.note }) }),
+    } as unknown as ConstructorParameters<typeof AsksSpecAsks>[0];
     return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
   };
   const TOPIC = { ferret: 'lead', id: 'A7' };
@@ -49,15 +57,18 @@ describe('AsksSpecAsks', () => {
   it('should raise the owner’s yes as ONE agenda on the task’s topic, linked to the task, keyed by task and version', async () => {
     const { raised, adapter } = view();
 
-    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: 'Ship it.', reasons: ['his idea'] });
-    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: ['his idea'] });
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: PLAN, reasons: ['owner-idea'] });
+    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: ['owner-idea'] });
 
     should(raised).have.length(1);
     should(raised[0]?.meta.raiseKey).equal('board.spec:F1:v1');
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.context).match(/^Task: .*F1\nIntent: Ship it\.\nWhy it needs you: his idea\.$/u);
+    should(agenda.premise).equal('The plan for “Badge colour”: Ship it.');
+    should(agenda.whereWeAre).equal('The plan says this will be done:\n\n- the badge is green');
+    should((raised[0] as Raised).input.tabs.map(tab => tab.id)).eql(['plan']);
+    should((raised[0] as Raised).input.tabs[0]?.body).endWith(PLAN);
     should(agenda.rounds).have.length(1);
     should(agenda.rounds[0]?.action.type).equal('choice');
     should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
@@ -68,73 +79,123 @@ describe('AsksSpecAsks', () => {
     should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
   });
 
-  it('should say, for a make task only, that rounds have no money limit yet and name the real stops', async () => {
+  it('should say, for a make task only, the real stops of rounds and nothing about money', async () => {
     const { raised, adapter } = view();
 
     await adapter.approval({
       task: { id: 'F2', title: 'Build it', work: { kind: 'make' } } as never,
       topic: TOPIC,
       version: 1,
-      intent: '',
+      markdown: '',
       reasons: [],
     });
     await adapter.approval({
       task: { id: 'F3', title: 'Find it', work: { kind: 'find-out' } } as never,
       topic: TOPIC,
       version: 1,
-      intent: '',
+      markdown: '',
       reasons: [],
     });
 
     const after = (index: number) => (raised[index] as Raised).input.agenda.rounds[0]?.after;
+    const approve = (index: number) => (raised[index] as Raised).input.agenda.rounds[0]?.action.options[0]?.detail;
     should(after(0)).containEql(ROUNDS_STOPS);
-    // The sentence's numbers are the loops contract's own; it names no deadline, because nothing can give a task one.
-    should(ROUNDS_STOPS).containEql(
-      `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
-    );
+    // Only a make task is built in rounds, so only there another ferret checks it.
+    should(approve(0)).equal('Work starts. When it is built, another ferret checks it.');
+    should(approve(1)).equal('Work starts.');
+    // It names no deadline, because nothing can give a task one. Loops' own test holds the numbers to its limits.
     should(ROUNDS_STOPS).not.containEql('deadline');
-    should(after(1)).not.containEql('Rounds have no money limit');
+    // The only limit a loop has is the login's, and the plan's item says nothing about money: no promise that is not true.
+    should(ROUNDS_STOPS).equal('Rounds stop after 6 rounds, or after 2 that did not finish.');
+    should(ROUNDS_STOPS).not.match(/money|\$/u);
+    should(after(1)).not.containEql('Rounds stop after');
+    // The item's own words say nothing about money: there is no limit by default.
+    for (const each of raised)
+      should(JSON.stringify(each.input).replaceAll(ROUNDS_STOPS, '')).not.match(/money|cost/iu);
   });
 
-  it('should word an empty intent by the task and keep the title one line', async () => {
+  it('should promise no other ferret’s check and no stop of rounds for a plan with no loop', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({
+      task: { id: 'F2', title: 'Build it', work: { kind: 'make' } } as never,
+      topic: TOPIC,
+      version: 1,
+      markdown: PLAN,
+      reasons: [],
+      loop: 'Loop: no. A mistake here is easy to see and to undo.',
+      noLoop: true,
+    });
+
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.whereWeAre).containEql('Loop: no.');
+    should(agenda.rounds[0]?.action.options[0]?.detail).equal(
+      'Work starts. No other ferret checks it: the plan says no loop.',
+    );
+    should(JSON.stringify(agenda)).not.match(/another ferret checks|Rounds stop after/u);
+  });
+
+  it('should say so when a plan names nothing, and keep the title one line', async () => {
     const { raised, adapter } = view();
 
     await adapter.approval({
       task: { id: 'F2', title: 'Two\nlines  of   words' } as never,
       topic: TOPIC,
       version: 3,
-      intent: '',
+      markdown: '',
       reasons: [],
     });
 
     const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.title).equal('Approve the spec of Two lines of words');
-    should(agenda.context).containEql('The spec of &F2');
+    should(agenda.title).equal('Approve the plan: Two lines of words');
+    should(agenda.premise).equal('The plan for “Two lines of words” waits for your yes.');
+    should(agenda.whereWeAre).startWith('The plan names no goals');
+  });
+
+  it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.approval({
+      task: { id: 'F2', title: 'New work' } as never,
+      topic: TOPIC,
+      version: 1,
+      markdown: '## Goal\n\nGive slugify a maximum length that never cuts a word in half.',
+      reasons: [],
+    });
+
+    should((raised[0] as Raised).input.agenda.title).equal('Approve the plan: Give Slugify a Maximum Length');
+  });
+
+  it('should close an ask with a sentence that says why when one is given, as withdrawn and never as a yes', async () => {
+    const { closed, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'withdrawn', 'No longer asked here.');
+
+    should(closed).eql([{ id: 'A5', reason: 'withdrawn', note: 'No longer asked here.' }]);
   });
 
   it('should say the yes of a spec in words the owner reads, with the longest title and many reasons', async () => {
     const { raised, adapter } = view();
-    const reasons = ['his idea', 'it crosses a bound', 'a new decision', 'it is hard to undo'];
+    const reasons = ['owner-idea', 'crossed-bound', 'new-decision', 'hard-to-undo-risk'] as const;
     await adapter.approval({
       task: {
         id: 'F1',
-        title: 'A spec with a title that goes on and on and on, far past what a title may say',
+        title: 'A plan with a title that goes on and on and on, far past what a title may say',
+        work: { kind: 'make', triage: { risk: { tags: ['data'] } } },
       } as never,
       topic: TOPIC,
       version: 12,
-      intent: 'Ship it.',
+      markdown: PLAN,
       reasons,
     });
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.title.length).be.belowOrEqual(50);
     should(agenda.title.endsWith('…')).equal(true);
     should(agenda.premise.length).be.belowOrEqual(160);
-    should(agenda.context).containEql('Why it needs you: his idea; it crosses a bound');
-    should(agenda.premise).match(
-      /^“A spec with a title that goes on[^”]*” has a spec that needs your yes before it moves on\.$/u,
+    should(agenda.whereWeAre).endWith(
+      '**Before you say yes:** It changes stored data. It goes past a limit you agreed to before. It makes a decision you have not made yet.',
     );
+    should(agenda.premise).match(/^The plan for “A plan with a title that goes on[^”]*…”: Ship it\.$/u);
     should(agenda.premise).not.containEql('F1');
-    should(agenda.context.split('\n')[0]).match(/^Task: .*F1/u);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
@@ -155,7 +216,7 @@ describe('AsksSpecAsks', () => {
     should(JSON.stringify(agenda)).not.containEql('F1');
   });
 
-  it('should recommend asking every time, and say with the topic’s word that rounds have no money limit yet', async () => {
+  it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {
     const { raised, adapter } = view();
 
     await adapter.autonomy({ topic: TOPIC });
@@ -163,16 +224,51 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
     should(round.action.recommended).equal(AUTONOMY_ASK);
-    should(round.action.why).containEql('Rounds have no money limit yet');
+    should(round.action.why).equal('Choose whether each spec needs your yes.');
     should(round.after).containEql(ROUNDS_STOPS);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
-  it('should raise nothing on a build with no topics', async () => {
+  it('should say no word of a loop, of rounds or of another ferret on any item while Loops is off', async () => {
+    const make = { id: 'F1', title: 'Badge colour', work: { kind: 'make' as const } } as never;
+    for (const byMerge of [{}, { byMerge: true as const }]) {
+      const { raised, adapter } = view();
+      const draft = { task: make, topic: TOPIC, version: 1, markdown: PLAN, reasons: [], ...byMerge };
+      await adapter.approval({ ...draft, loopsOff: true });
+      await adapter.autonomy({ topic: TOPIC, loopsOff: true });
+      const said = JSON.stringify(raised.map(each => each.input.agenda));
+      should(said).not.match(/\bloops?\b|another ferret|other ferret|Rounds|may run rounds|what rounds cost/u);
+      should(said).containEql(
+        byMerge.byMerge === true
+          ? 'Work starts. It is done when it is merged and the tests are green.'
+          : '"detail":"Work starts."',
+      );
+      should(said).containEql('may be built without asking you.');
+
+      const on = view();
+      await on.adapter.approval(draft);
+      should(JSON.stringify(on.raised.map(each => each.input.agenda))).containEql(
+        byMerge.byMerge === true ? 'No other ferret checks it. It is done when' : 'another ferret checks it.',
+      );
+    }
+  });
+
+  it('should leave the topic out of the plan question while topics are off, never send an empty one', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({ task: TASK, topic: undefined, version: 1, markdown: '', reasons: [] });
+    should(raised).have.length(1);
+    should(Object.keys(raised[0]?.input.agenda ?? {})).not.containEql('topic');
+  });
+
+  it('should say so when there is no agenda to raise a question on, never drop it without a word', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
-    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, intent: '', reasons: [] });
-    await adapter.autonomy({ topic: TOPIC });
+    should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
+    const none = 'this build has no agenda to raise it on';
+    await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
+      none,
+    );
+    await should(adapter.autonomy({ topic: TOPIC })).be.rejectedWith(none);
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
@@ -205,7 +301,27 @@ describe('AsksSpecAsks', () => {
 
     await adapter.withdraw('spec:F1:v1', 'changes-asked');
 
-    should(queries).eql([{ key: 'board.spec:F1:v1', state: ['open', 'answered'] }]);
+    // Its own key, and every item that took the place of an earlier one of this version.
+    should(queries).eql([
+      { key: 'board.spec:F1:v1', state: ['open', 'answered'] },
+      { keyPrefix: 'board.spec:F1:v1:after-', state: ['open', 'answered'] },
+    ]);
+  });
+});
+
+describe('AsksSpecTopics.off', () => {
+  it('should see topics go off and come back on the one view it was given', () => {
+    let on = true;
+    const topics = new AsksSpecTopics({
+      get standingTopic() {
+        return on ? async () => 'A1' : undefined;
+      },
+    } as never);
+    should(topics.off()).be.false();
+    on = false;
+    should(topics.off()).be.true();
+    on = true;
+    should(topics.off()).be.false();
   });
 });
 

@@ -88,7 +88,7 @@ const autoMoveErrors = (config: WardenConfig): WardenFormErrors => {
   if (!moving.enabled) return {};
   const { moveWaitMinutes, movesPerHour, minHeadroomPercent } = WARDEN_FORM_LIMITS;
   return {
-    ...(moving.forceStopBackground || wholeInRange(moving.waitMinutes, moveWaitMinutes)
+    ...(wholeInRange(moving.waitMinutes, moveWaitMinutes)
       ? {}
       : { moveWaitMinutes: `${moveWaitMinutes.min} to ${moveWaitMinutes.max} minutes.` }),
     ...(wholeInRange(moving.maxMovesPerHour, movesPerHour)
@@ -130,9 +130,9 @@ export const autoMoveSummary = (config: WardenConfig): string => {
     errors.movesPerHour === undefined
       ? `at most ${moving.maxMovesPerHour === 1 ? 'once' : `${moving.maxMovesPerHour} times`} an hour`
       : '(fix) times an hour';
-  // The forced stop is not built (a declared GAP): both settings read the same, so the summary never promises it.
-  const jobs =
-    'Its background jobs are not stopped by the Warden yet: it names them and does not move the ferret while background jobs that block the move are running.';
+  // The forced stop is not built (a declared GAP): the summary never promises it. The wait is real, for a move the Warden makes by itself.
+  const waits = errors.moveWaitMinutes === undefined ? `${moving.waitMinutes} minutes` : '(fix) minutes';
+  const jobs = `Its background jobs are not stopped by the Warden yet: it waits ${waits} for them to end by itself, then names them and does not move the ferret while background jobs that block the move are running.`;
   return ` When ${when}, a ferret is moved to ${where} — same chat, same task — ${often}. ${jobs}`;
 };
 
@@ -233,6 +233,14 @@ export const wardenConfigPatchFrom = (base: WardenConfig, next: WardenConfig): W
   for (const key of Object.keys(next) as (keyof WardenConfig)[]) {
     if (same(base[key], next[key])) continue;
     patch[key] = sections.has(key) ? changedKeys(base[key] as object, next[key] as object) : next[key];
+  }
+  // The near-limit number is not offered in the form for now: a save never writes the key, so a file the form saved can still be read by
+  // the previous version (which refuses a file that names it). Only a hand edit, or a direct call to the settings route, writes it.
+  const moving = patch.autoMove as Record<string, unknown> | undefined;
+  if (moving !== undefined && 'nearLimitPercent' in moving) {
+    const rest = Object.fromEntries(Object.entries(moving).filter(([key]) => key !== 'nearLimitPercent'));
+    if (Object.keys(rest).length === 0) delete patch.autoMove;
+    else patch.autoMove = rest;
   }
   return patch as WardenConfigPatch;
 };

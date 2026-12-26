@@ -494,6 +494,7 @@ export class SessionSendService {
         await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
       try {
         if (routing === 'idle') {
+          let queueText = text;
           try {
             await this.ports.terminal.deliver(id, text, sender);
             await attempted();
@@ -504,21 +505,21 @@ export class SessionSendService {
             // A send NOTHING was ever typed for (`untyped`: no copy anywhere) then takes the road a first send takes at
             // that answer (`deliverOrQueue`): the harness's own queue, once. It is NEVER taken by a send that already
             // went anywhere: a message handed to a harness's queue is invisible until it lands, so no look can prove it
-            // absent, and queueing it again is the second copy. Nor by a body that would ride the queue as a pointer to a
-            // file the ledger does not name (the tracker could not prove that copy).
-            if (
-              !(error instanceof SendPaneNotReady) ||
-              error.why !== 'busy' ||
-              current.untyped !== true ||
-              midTurn ||
-              isFileBackedQueue(text, this.settings)
-            )
+            // absent, and queueing it again is the second copy. A body that would ride the queue as a pointer to a file
+            // writes that file FIRST and names it in the row, as a first send does (`queue`): the tracker then looks for
+            // the pointer the pane holds. A file that could not be written types nothing and the retry waits.
+            if (!(error instanceof SendPaneNotReady) || error.why !== 'busy' || current.untyped !== true || midTurn)
               throw error;
+            if (isFileBackedQueue(text, this.settings)) {
+              const pointer = await this.fileForRetry(id, sendId, text);
+              if (pointer === undefined) throw error;
+              queueText = pointer;
+            }
           }
           // Marked BEFORE the keys, as a first send's queue is: from here on the guard above and the tracker know it went to
           // a queue, whatever the attempt's own answer is.
           const marked = (await this.ports.ledger.settle(id, sendId, { busyTyped: true })) ?? next;
-          const outcome = await this.ports.terminal.queue(id, text, sender);
+          const outcome = await this.ports.terminal.queue(id, queueText, sender);
           await attempted();
           return (await this.queued(id, marked, outcome)) ?? marked;
         }
@@ -1432,6 +1433,22 @@ export class SessionSendService {
         await this.ports.ledger.settle(id, record.sendId, { matchText: delivered, attemptAt: this.ports.clock.now() }),
     );
     return settled ?? record;
+  }
+
+  /**
+   * The one-line pointer a retry of a long, never-typed send queues in place of its text: the body is written to
+   * `channel/queued-<send id>.md` and the row REVISED to `native-file` (matchText = the pointer, payloadFile = the path)
+   * before any key, so the tracker and the Warden look for exactly what the pane will hold. `undefined`: nothing may be
+   * typed (a file that could not be written, a row that could not be revised); the retry waits as it did.
+   */
+  private async fileForRetry(id: SessionId, sendId: string, text: string): Promise<string | undefined> {
+    const file = await this.ports.turns.writeQueuedPayload(id, sendId, text).catch(() => undefined);
+    if (file === undefined) return undefined;
+    const pointer = queuedPayloadInstruction(file);
+    const revised = await this.ports.ledger
+      .revise(id, sendId, { path: 'native-file', matchText: pointer, payloadFile: file })
+      .catch(() => undefined);
+    return revised === undefined ? undefined : pointer;
   }
 
   /** Retains a message the reviver would not carry, so an explicit revive can still deliver it. */

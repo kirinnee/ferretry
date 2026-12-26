@@ -34,8 +34,8 @@ describe('one round, end to end', () => {
     expect(r.fakes.moved).toEqual([{ task: 'F12', sha: HEAD_A }]);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.ferret).toBe('fy-lead');
-    expect(told?.message).toContain('Auto-merge is not armed');
-    expect(told?.message).toContain(HEAD_A);
+    expect(told?.message).toContain('Merge only this commit');
+    expect(told?.message).toContain(HEAD_A.slice(0, 8));
   });
 
   test('every reviewer role is a row, started under the lead, so only it may speak in the round', async () => {

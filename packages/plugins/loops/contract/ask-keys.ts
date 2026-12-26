@@ -11,9 +11,10 @@
  *
  * A key is DATA to the renderer: it picks the card from it and then reads the live state from the daemon, never from the item's words.
  */
-const TASK = 'F[1-9][0-9]*';
-const WATCH_KEY = new RegExp(`^loops\\.watch:(${TASK}):([0-9a-f]{64})(?::([2-9]|[1-9][0-9]+))?$`, 'u');
-const HELD_KEY = new RegExp(`^loops\\.held:(${TASK}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
+import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
+
+const WATCH_KEY = new RegExp(`^loops\\.watch:(${TASK_ID_BODY}):([0-9a-f]{64})(?::([2-9]|[1-9][0-9]+))?$`, 'u');
+const HELD_KEY = new RegExp(`^loops\\.held:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 export const WATCH_ASK_PREFIX = 'loops.watch:';
 export const HELD_ASK_PREFIX = 'loops.held:';

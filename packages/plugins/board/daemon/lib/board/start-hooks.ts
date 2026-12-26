@@ -33,7 +33,7 @@ export async function admitNamedTask(
 /** What `ferret.started` needs of the world: the task rules, Ferrets (to stop a ferret), and where to say things. */
 export interface FerretStartedPorts {
   readonly tasks: Pick<FerretTasks, 'startOn' | 'takeOver' | 'open'>;
-  readonly ferrets: Pick<FerretsApi, 'stop'>;
+  readonly ferrets: Pick<FerretsApi, 'stop'> & Partial<Pick<FerretsApi, 'get'>>;
   readonly diagnostics: BoardDiagnostics;
   readonly info: (message: string) => void;
   /** Says something to a ferret as the board (the sentence a ferret on his untriaged ask reads); absent: only logged. */
@@ -63,9 +63,12 @@ export async function ferretStartedTask(ports: FerretStartedPorts, started: Ferr
       return;
     }
     if (started.brief === undefined) return;
+    // The ferret's own title (`--name`) names its task before the brief's first words do; its callsign never does.
+    const title = (await Promise.resolve(ferrets.get?.(started.ferret as never)).catch(() => undefined))?.title;
     const opened = await tasks.open({
       ferret: started.ferret,
       name: started.name,
+      ...(title === undefined ? {} : { title }),
       brief: started.brief,
       parent: started.parent,
       ...(started.by === 'pack' ? { viaPack: true as const } : {}),

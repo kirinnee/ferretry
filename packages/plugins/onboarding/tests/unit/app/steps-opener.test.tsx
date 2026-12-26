@@ -636,7 +636,7 @@ describe('a setup that went to the ferret with steps not saved', () => {
     const { went } = await open([A], `/d/${A}/ferrets/f1/chat`);
     expect(line()).toBeNull();
     await interact(() => left('Lessons', 'Shells'));
-    expect(line()?.querySelector('p')?.textContent).toMatch(/^Not saved on .+: Lessons, Shells\.$/);
+    expect(line()?.querySelector('p')?.textContent).toMatch(/^Setup steps not finished on .+: Lessons, Shells\.$/);
     await interact(() => nowSaved(A, 'shells'));
     expect(line()?.querySelector('p')?.textContent).toMatch(/: Lessons\.$/);
     pass(1_000);

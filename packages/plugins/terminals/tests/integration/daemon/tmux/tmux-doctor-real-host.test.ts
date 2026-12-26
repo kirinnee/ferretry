@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { TMUX_ABSENT_FIX } from '../../../../daemon/adapters/tmux/tmux-availability-check.ts';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,7 +124,7 @@ describe('the tmux doctor row on the real Terminals half', () => {
       requirement: 'required',
       status: 'missing',
       summary: 'not found on PATH',
-      impact: 'Sessions cannot start or be managed.',
+      impact: TMUX_ABSENT_FIX,
     });
     expect(report.ready).toBe(false);
   });

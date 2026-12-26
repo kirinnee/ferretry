@@ -61,4 +61,11 @@ export interface SendEvidenceSource {
    * before which nothing can prove one. A source may read less than the whole file because of it.
    */
   read(id: SessionId, since: string): Promise<SendEvidenceReading>;
+  /**
+   * Asked ONLY when the tracker is about to say "proven absent" (never at an ordinary look): may the harness have gone on in
+   * ANOTHER conversation of this ferret since `since` (a `/clear`)? Then the conversation the evidence reads never shows the
+   * message, and absence there proves nothing. `true` also when that cannot be told: every doubt is the same answer. A source
+   * whose harness never moves by itself leaves it out (and absence is judged as before).
+   */
+  movedOn?(id: SessionId, since: string): Promise<boolean>;
 }

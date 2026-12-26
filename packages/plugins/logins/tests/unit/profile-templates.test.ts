@@ -1,7 +1,8 @@
 /**
  * `LoginsApi.environmentTemplates`: what Runtimes reads of an environment login to build a runtime's home. Plain values
- * and `${secret:NAME}` references as written, ONLY from a login file that passes its check; anything else yields names
- * only. No secret value and no document text is reachable through it.
+ * and `${secret:NAME}` references as written, from the version IN EFFECT of a login file (a broken file's last good one, the
+ * tighter one while an edit waits for the owner); a variable of it that looks like a raw secret yields names only. No secret
+ * value and no document text is reachable through it.
  */
 import { describe, expect, it } from 'bun:test';
 import { type EnvironmentLoginTemplate, EnvironmentLoginTemplateSchema, type LoginFile } from '../../contract/index.ts';
@@ -49,8 +50,8 @@ describe('the environment login templates', () => {
     expect(environmentTemplates(files, valid)).toEqual([]);
   });
 
-  it.each(['invalid', 'held', 'absent'] as const)(
-    'a login whose file is %s yields its NAME and variable NAMES only, never a value',
+  it.each(['invalid', 'held'] as const)(
+    'a login whose file is %s still gives the version in effect: one bad file never takes a launch away',
     state => {
       const files = new Map<string, LoginFile>([
         [
@@ -62,16 +63,57 @@ describe('the environment login templates', () => {
       const [template] = environmentTemplates(files, () => state);
 
       expect(template).toEqual({
+        kind: 'templates',
+        id: 'glm',
+        harness: 'claude-code',
+        env: { ANTHROPIC_BASE_URL: 'https://private.example.test/PLAIN_VALUE', TOKEN: '${secret:K}' },
+      });
+    },
+  );
+
+  it.each(['valid', 'invalid', 'held', 'absent'] as const)(
+    'a login with a raw secret in the version in effect (file %s) yields its NAME and variable NAMES only, never a value',
+    state => {
+      const files = new Map<string, LoginFile>([
+        [
+          'glm',
+          environmentLogin({
+            ANTHROPIC_BASE_URL: 'https://private.example.test/PLAIN_VALUE',
+            TOKEN: '${secret:K}',
+            RAW,
+          }),
+        ],
+      ]);
+
+      const [template] = environmentTemplates(files, () => state);
+
+      expect(template).toEqual({
         kind: 'withheld',
         id: 'glm',
         harness: 'claude-code',
-        variables: ['ANTHROPIC_BASE_URL', 'TOKEN'],
+        variables: ['ANTHROPIC_BASE_URL', 'RAW', 'TOKEN'],
       });
+      expect(JSON.stringify(template)).not.toContain(RAW);
       expect(JSON.stringify(template)).not.toContain('PLAIN_VALUE');
       expect(JSON.stringify(template)).not.toContain('private.example.test');
       expect(JSON.stringify(template)).not.toContain('${secret');
     },
   );
+
+  it('a login whose file was taken away keeps its templates while the removal waits for the owner, and gives nothing after the yes', () => {
+    const gone = environmentLogin({ REGION: 'here' });
+    // While it waits the kernel says `held` and the last version stays in the map; with the yes the login leaves the map.
+    expect(environmentTemplates(new Map([['gone', gone]]), () => 'held')).toMatchObject([
+      { kind: 'templates', id: 'gone', env: { REGION: 'here' } },
+    ]);
+    expect(environmentTemplates(new Map(), () => 'absent')).toEqual([]);
+  });
+
+  it('a login whose file is absent is never given, whatever the map holds', () => {
+    const files = new Map<string, LoginFile>([['glm', environmentLogin({ A: 'one' })]]);
+
+    expect(environmentTemplates(files, () => 'absent')[0]?.kind).toBe('withheld');
+  });
 
   it('a variable that holds something that looks like a raw secret withholds the whole login: the value is unreachable', () => {
     const files = new Map<string, LoginFile>([

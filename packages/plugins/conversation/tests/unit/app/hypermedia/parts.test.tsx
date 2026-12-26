@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { type ReferenceSurface, ReferenceSurfaceProvider } from '@ferretry/app';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { resolve } from 'node:path';
 import type { ReactNode } from 'react';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
@@ -54,6 +54,15 @@ describe('the parts a message draws', () => {
     const parts = [...container.querySelectorAll('.dh-doc [data-dh-part]')].map(p => p.getAttribute('data-dh-part'));
     expect(parts).toContain('filetree');
     expect(container.querySelector('[data-dh-missing]')).toBeNull();
+    await unmount();
+  });
+
+  it('colours a code block of a language that comes late (Kotlin), while its text stands from the start', async () => {
+    const { container, unmount } = await draw(fence('kotlin', 'val answer = 42'));
+    const code = () => must(container.querySelector('.code-block code'), 'the code');
+    expect(code().textContent).toBe('val answer = 42');
+    await settleUntil(() => code().querySelector('.hljs-number') !== null, 'the colours of the block', interact);
+    expect(code().textContent).toBe('val answer = 42');
     await unmount();
   });
 

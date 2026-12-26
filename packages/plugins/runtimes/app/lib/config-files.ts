@@ -140,6 +140,10 @@ export const configErrorCode = (error: unknown): string | undefined => {
 /** Which configuration files this machine has, and how each stands (`GET /v1/config/status`): names and states only. */
 const ConfigStatusViewSchema = z.looseObject({
   files: z.array(z.looseObject({ path: NonEmpty, state: z.string() })),
+  /** The located problems of the files that do not check, when the daemon lists them (a line and a sentence, never a value). */
+  issues: z.array(ConfigIssueSchema).optional(),
+  /** Edits held for the owner; `removal` when the held edit is the file's removal. */
+  pending: z.array(z.looseObject({ path: NonEmpty, removal: z.boolean().optional() })).optional(),
 });
 export type ConfigStatusView = z.infer<typeof ConfigStatusViewSchema>;
 

@@ -69,6 +69,10 @@ describe('decideHome (§9.3)', () => {
     expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
       'then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty.',
     );
+    // The first step needs `fy`, and a person who removed Ferretry 4 to install 5 has none: seen on a Mac, 2026-12-24.
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
+      '`brew install --cask kirinnee/ferretry/ferretry@4` brings it back',
+    );
   });
   test('a lower, higher or unreadable home.json is refused', () => {
     const at = '2026-11-06T09:00:00Z';

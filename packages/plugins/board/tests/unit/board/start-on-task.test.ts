@@ -603,6 +603,8 @@ describe('the brief of a ferret started on a card', () => {
     const brief = startOnTaskBrief(row as unknown as TaskView, 'fy');
 
     // Assert
+    // Conversation's typed reading drops a brief that opens with these words (its OPENINGS): they are pinned here, where the brief is written.
+    should(brief.startsWith('The owner asked you to take over task &')).equal(true);
     should(brief).containEql('Summary:\nStore the board');
     should(brief).containEql('Why it exists:\ntasks get lost');
     should(brief).containEql('Context:\nsee the relay');

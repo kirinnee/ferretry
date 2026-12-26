@@ -40,6 +40,14 @@ export interface LoginMoveNeeds {
   readonly catalog: (runtime: string) => Promise<RuntimeModelCatalog | undefined>;
   /** The conversation the ferret is bound to and whether its harness has it (read-only). */
   readonly conversation: (id: SessionId) => Promise<BoundConversation>;
+  /**
+   * Whether the harness would refuse the resume this move makes onto `onto`, asked read-only before ANYTHING is written or
+   * stopped: the refusal's plain sentence, or `undefined`. Absent: the harness has no such judgment (its launch keeps its own).
+   */
+  readonly resumeRefusal?: (
+    id: SessionId,
+    onto: { readonly runtime: string; readonly conversation: string },
+  ) => Promise<string | undefined>;
 }
 
 const unavailable = (sentence: string): SessionMoveError => new SessionMoveError('unavailable', sentence);
@@ -116,6 +124,8 @@ export async function moveToLogin(
   // NEVER A SILENT NEW CONVERSATION: still before the first write, so a refusal leaves the ferret exactly as it was and the
   // person can choose to start fresh. A doubt (a harness that cannot tell) resumes as asked, as a launch does.
   const wanted = request.conversation === 'fresh' ? undefined : await needs.conversation(id);
+  // Whatever the person chose, the conversation the ferret is bound to NOW: a launch that fails after the stop goes back to it.
+  const boundBefore = wanted?.id ?? (await needs.conversation(id).catch(() => undefined))?.id;
   if (wanted !== undefined && wanted.id === undefined)
     throw new SessionMoveError(
       'unresumable',
@@ -127,12 +137,24 @@ export async function moveToLogin(
       'The conversation this ferret is bound to is not in its home any more, so there is nothing to resume. Nothing was changed.',
     );
 
+  // ASKED BEFORE THE STOP: the harness's own judgment of the resume this move makes (a conversation that ran a subagent, an
+  // account that cannot be read, one past the copy bound): a launch that refuses AFTER the pane was stopped leaves a working ferret
+  // stopped. A no, or a question that breaks, refuses here with nothing touched.
+  if (wanted?.id !== undefined && needs.resumeRefusal !== undefined) {
+    const refusal = await needs
+      .resumeRefusal(id, { runtime: target, conversation: wanted.id })
+      .catch(() => 'Ferretry could not check whether this conversation can be resumed');
+    if (refusal !== undefined)
+      throw new SessionMoveError('unresumable', `${refusal.replace(/[.\s]+$/u, '')}. Nothing was changed.`);
+  }
+
   return await relaunchInPlace(ctx, id, request, config, {
     from,
     to: target,
     ...(plan.model === undefined ? {} : { model: plan.model }),
     handle: record.handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },
+    ...(boundBefore === undefined ? {} : { back: { conversation: boundBefore } }),
     onto: {
       runtime: target,
       ...(plan.model === undefined ? {} : { model: plan.model }),

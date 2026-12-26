@@ -128,11 +128,21 @@ describe('judgedTurn', () => {
 });
 
 describe('coachMessage', () => {
-  it('should tell the ferret what to do, name the Inbox for news, and promise the owner nothing', () => {
+  it('should tell the ferret what to do, say a result is an item too, name no notice, and promise the owner nothing', () => {
     const message = coachMessage();
     should(message).containEql('fy agenda add');
     should(message).containEql('one line, the choice, your pick');
-    should(message).containEql('fy notify');
+    should(message).not.containEql('notify');
+    should(message).containEql('got-it');
+    should(message).not.containEql('If it is only news');
+    should(message).not.containEql('Raise an ask now');
     should(message).not.containEql('the owner has been told');
+  });
+
+  it('should send a notice and name no item while the agenda is off', () => {
+    const message = coachMessage(false);
+    should(message).containEql('fy notify');
+    should(message).not.containEql('agenda');
+    should(message).not.containEql('got-it');
   });
 });

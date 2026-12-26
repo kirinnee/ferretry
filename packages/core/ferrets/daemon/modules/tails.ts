@@ -35,6 +35,8 @@ export interface TailsDeps {
     | undefined;
   /** The process that runs a ferret's harness now (the harness seam's `processIdentity`); `undefined`: unreadable or not offered. */
   readonly processIdentityOf?: (ferret: FerretId) => Promise<string | undefined>;
+  /** Told once per start how long the chats waited for their first rows: counts and milliseconds, never a name. */
+  readonly startReport?: (message: string) => void;
 }
 
 export interface Tails {
@@ -53,15 +55,16 @@ export interface Tails {
  * Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
  * the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
  */
-export function wireTails({ kernel, registry, loaded, harnessOf, processIdentityOf }: TailsDeps): Tails {
+export function wireTails({ kernel, registry, loaded, harnessOf, processIdentityOf, startReport }: TailsDeps): Tails {
+  const live = () =>
+    registry
+      .list()
+      .filter(ferret => ferret.state !== 'stopped')
+      .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness }));
   const roster = createTailRoster({
     nowMs: () => kernel.clock.nowMs(),
     after: kernel.clock.after,
-    live: () =>
-      registry
-        .list()
-        .filter(ferret => ferret.state !== 'stopped')
-        .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
+    live,
     transcript: async ferret => {
       const record = registry.get(ferret as FerretId);
       const harness = record === undefined ? undefined : harnessOf(record.harness);
@@ -103,6 +106,7 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     onCaughtUp: ferret => {
       late.delete(ferret);
       if (startIsOver) return;
+      if (!read.has(ferret)) lastRowsAt = kernel.clock.nowMs();
       read.add(ferret);
       for (const reader of readers.get(ferret) ?? []) reader();
       readers.delete(ferret);
@@ -145,6 +149,8 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     hostIsUp = resolve;
   });
   let startIsOver = false;
+  let listedAt = boot;
+  let lastRowsAt = boot;
   let started: () => void = () => undefined;
   const startOver = new Promise<void>(resolve => {
     started = resolve;
@@ -158,6 +164,20 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     read.clear();
     readers.clear();
     started();
+  };
+  /** The limit ran out or the host rests: let everybody go, and say once how the start went. */
+  const reportAndEndStart = (): void => {
+    if (startIsOver) return;
+    // Counted before `endStart` forgets it. The roster is empty until its first look is over, which can take longer than the
+    // limit: so the ferrets that run are counted too, and the worst start is the last one to be silent about.
+    const running = live().length;
+    const found = roster.list().length;
+    const inTime = roster.list().filter(({ ferretId }) => read.has(ferretId)).length;
+    const line = `after this start ${running} ferrets run and the logs of ${found} were found; ${inTime} of these had their first rows${
+      inTime === 0 ? '' : `, the last ${Math.max(0, lastRowsAt - listedAt)} ms after the ferrets were loaded`
+    }, ${found - inTime} had none yet after ${kernel.clock.nowMs() - listedAt} ms`;
+    endStart();
+    if (running > 0) startReport?.(line);
   };
   /** The sweep of the host's start may have looked before the ferrets were loaded, and the next one is 5 s away. */
   const firstLook = async (): Promise<void> => {
@@ -182,7 +202,7 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
   const stopState = kernel.hosted.onState('tails', state => {
     hosted = true;
     if (state === 'up') hostIsUp();
-    if (state === 'parked') endStart();
+    if (state === 'parked') reportAndEndStart();
     const was = down;
     down = state === 'parked' || (down && state !== 'up');
     if (down && !was) for (const listener of [...downListeners]) listener();
@@ -200,7 +220,8 @@ export function wireTails({ kernel, registry, loaded, harnessOf, processIdentity
     .then(
       () => {
         listed = true;
-        if (!startIsOver) cancelLimit = kernel.clock.after(milliseconds(FIRST_ROWS_LIMIT_MS), endStart);
+        listedAt = kernel.clock.nowMs();
+        if (!startIsOver) cancelLimit = kernel.clock.after(milliseconds(FIRST_ROWS_LIMIT_MS), reportAndEndStart);
       },
       () => endStart(),
     );

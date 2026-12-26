@@ -5,7 +5,7 @@ import type { WardenSessionView } from './types.ts';
 import type { WardenAutoMovePorts } from './auto-move-ports.ts';
 
 /**
- * For each ferret, the logins an investigation may pick for it (`fy move -a <login>`): the ready ones, most
+ * For each ferret, the logins an investigation may pick for it (`fy ferret move -a <login>`): the ready ones, most
  * headroom first. A ferret whose login cannot be read, or any ferret when the facts cannot be, gets an empty list —
  * which the prompt reads as "do not move".
  */

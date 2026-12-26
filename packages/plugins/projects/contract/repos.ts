@@ -67,7 +67,7 @@ export const ProjectRepoSchema = z.strictObject({
     .array(z.string().regex(/^[a-f0-9]{40,64}$/u))
     .min(1)
     .optional(),
-  /** The SSH nickname (a host in `~/.ssh/config`, such as `github-atomi`) this repository's remote is written with (as written, letter case included), when it resolves to GitHub. */
+  /** The SSH nickname (a host in `~/.ssh/config`, such as `github-acorn`) this repository's remote is written with (as written, letter case included), when it resolves to GitHub. */
   via: z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u, 'an SSH host is letters, digits, dots, hyphens and underscores')

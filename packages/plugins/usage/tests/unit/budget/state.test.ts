@@ -14,9 +14,9 @@ const HOLD: Pause = {
 
 describe('budgetedLogins', () => {
   it('should list the logins that have a budget in id order, each metered under its own id', () => {
-    should(budgetedLogins({ liftoff: { daily: { trigger: 40 } }, codex: { weekly: { hard: 100 } } })).eql([
+    should(budgetedLogins({ office: { daily: { trigger: 40 } }, codex: { weekly: { hard: 100 } } })).eql([
       { id: 'codex', budget: { weekly: { hard: 100 } }, agents: ['codex'] },
-      { id: 'liftoff', budget: { daily: { trigger: 40 } }, agents: ['liftoff'] },
+      { id: 'office', budget: { daily: { trigger: 40 } }, agents: ['office'] },
     ]);
     should(budgetedLogins({})).eql([]);
   });
@@ -24,14 +24,14 @@ describe('budgetedLogins', () => {
 
 describe('budgetAlternative', () => {
   it('should suggest another login that is on and not held, in id order', () => {
-    should(budgetAlternative(['work', 'liftoff', 'home'], 'liftoff', NOW, { liftoff: HOLD })).equal('home');
-    should(budgetAlternative(['work', 'liftoff', 'home'], 'liftoff', NOW, { liftoff: HOLD, home: HOLD })).equal('work');
-    should(budgetAlternative(['liftoff'], 'liftoff', NOW, {})).be.undefined();
+    should(budgetAlternative(['work', 'office', 'home'], 'office', NOW, { office: HOLD })).equal('home');
+    should(budgetAlternative(['work', 'office', 'home'], 'office', NOW, { office: HOLD, home: HOLD })).equal('work');
+    should(budgetAlternative(['office'], 'office', NOW, {})).be.undefined();
   });
 
   it('should pass over a login whose pause has already reset', () => {
     const lapsed: Pause = { ...HOLD, resetsAtMs: Date.parse('2026-10-30T00:00:00Z') };
-    should(budgetAlternative(['home', 'liftoff'], 'liftoff', NOW, { home: lapsed })).equal('home');
+    should(budgetAlternative(['home', 'office'], 'office', NOW, { home: lapsed })).equal('home');
   });
 });
 

@@ -36,6 +36,8 @@ class BusyPane implements TmuxCommandPort {
   spinnerSeconds = 34;
   /** A person's words joining the composer once the pane has been looked at this often since the fill. */
   joinsAfterLooks: { readonly looks: number; readonly text: string } | undefined;
+  /** Claude's slash menu: drawn under the composer's closing rule, the lit row marked `  ❯ /name`. */
+  menuBelow: readonly string[] | undefined;
   private looksSinceFill = 0;
 
   constructor(
@@ -89,7 +91,8 @@ class BusyPane implements TmuxCommandPort {
   lines(): readonly string[] {
     const lines = [this.working ? `✻ Lollygagging… (${this.spinnerSeconds}s · ⚒ 2.1k tokens)` : 'idle'];
     if (this.pending !== '') lines.push('', '• Queued follow-up inputs', `  ↳ ${this.pending}`, '');
-    lines.push(`> ${this.composer}`);
+    if (this.menuBelow === undefined) lines.push(`> ${this.composer}`);
+    else lines.push('─'.repeat(40), `> ${this.composer}`, '─'.repeat(40), ...this.menuBelow);
     // The hint only appears while the composer is genuinely holding something.
     // Codex draws it one blank row below the composer, as every measured version does.
     if (this.composer !== '' && !this.enterSubmits) lines.push('', '  tab to queue message');
@@ -132,6 +135,34 @@ describe('tmux pane queue', () => {
     should(outcome).equal('held');
     should(pane.keysSent()).deepEqual(['Enter']);
     should(pane.queued).be.true();
+  });
+
+  it('should press nothing while an open slash menu would run another command than the one written', async () => {
+    // Enter RUNS THE LIT ROW of the menu: a half-typed "/cl" with /clear lit would run /clear.
+    const pane = new BusyPane(true);
+    pane.menuBelow = [
+      '  ❯ /clear                      Clear conversation history',
+      '    /compact                    Free up context',
+    ];
+    const { subject } = queue(pane);
+
+    const failure = await subject.queue(SESSION, '/cl').catch((error: unknown) => error);
+
+    should((failure as Error).name).equal('ComposerUnconfirmedError');
+    should((failure as Error).message).match(/lit row is \/clear, not the command written; Enter was not pressed/u);
+    should(pane.keysSent()).deepEqual([]);
+    should(pane.composer).equal('/cl');
+  });
+
+  it('should press Enter once for the command the open menu has lit', async () => {
+    const pane = new BusyPane(true);
+    pane.menuBelow = ['  ❯ /compact                    Free up context', '    /other                      Another'];
+    const { subject } = queue(pane);
+
+    // What the pane proves afterwards is not the question here: that Enter went in, once, is.
+    await subject.queue(SESSION, '/compact').catch(() => undefined);
+
+    should(pane.keysSent()).deepEqual(['Enter']);
   });
 
   it('should press nothing when a person typed beside the message after it landed (B144)', async () => {

@@ -3,6 +3,8 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
 import { WardenFleetFacts } from '../../daemon/adapters/fleet-facts.ts';
 import type { LoginFactsApi, UsageHeadroomApi } from '../../contract/others.ts';
+import { allowedMove } from '../../daemon/lib/auto-move-allowed.ts';
+import { providerOf, rankMoveTargets } from '../../daemon/lib/auto-move.ts';
 
 type Runtimes = Pick<RuntimesApi, 'catalog' | 'tools' | 'resolve'>;
 type Catalog = Awaited<ReturnType<RuntimesApi['catalog']>>;
@@ -24,6 +26,7 @@ function facts(
     readonly ferrets?: () => Promise<readonly FerretPaneLimit[]>;
     readonly staleAfterMs?: () => Promise<number | undefined>;
     readonly busyRuntimes?: () => Promise<readonly string[]>;
+    readonly states?: () => Promise<ReadonlyMap<string, string>>;
   } = {},
 ) {
   const runtimes: Runtimes | undefined =
@@ -42,6 +45,7 @@ function facts(
     () => NOW,
     parts.staleAfterMs ?? (async () => undefined),
     parts.busyRuntimes ?? (async () => []),
+    parts.states,
   ).facts();
 }
 
@@ -85,6 +89,106 @@ describe('the fleet facts the Warden moves a ferret from (the real adapter)', ()
     expect(result.unlaunchable).toEqual({});
     expect(result.paneLimits?.size).toBe(0);
     expect(result.now).toBe(NOW);
+  });
+
+  describe('the list a real home writes: the plugin KEY (claude-code), never the family a ferret says (claude)', () => {
+    const MODEL = 'exact-model';
+    const keyed = (name: string, harness: string): Catalog[number] =>
+      ({
+        ...row(name),
+        harness,
+        launch: { available: true },
+        modelSet: { source: 'model-set', models: [{ id: MODEL, available: true }] },
+      }) as unknown as Catalog[number];
+    const REAL = (): Runtimes => ({
+      catalog: async () => [
+        keyed('claude-a', 'claude-code'),
+        keyed('claude-b', 'claude-code'),
+        keyed('claude-c', 'claude-code'),
+        keyed('codex-a', 'codex'),
+        keyed('codex-b', 'codex'),
+      ],
+      tools: async () => [
+        { harness: 'claude-code', label: 'Claude Code', installed: true },
+        { harness: 'codex', label: 'Codex', installed: true },
+      ],
+      resolve: async () => ({ ok: true }) as never,
+    });
+    const ready = async (
+      agent: string,
+      harness: 'claude' | 'codex',
+      trigger: 'rate_limited' | 'login_ended',
+      logins: LoginFactsApi = { list: async () => ({ logins: [] }) },
+    ) => {
+      const read = await facts({ runtimes: REAL(), logins });
+      return rankMoveTargets({
+        source: { agent, harness, model: MODEL },
+        facts: read,
+        targets: [],
+        minHeadroomPercent: 0,
+        trigger,
+      }).ready.map(runtime => runtime.name);
+    };
+
+    test('a Claude ferret that hit its limit has the other Claude logins to move to, and never a Codex one', async () => {
+      expect(await ready('claude-a', 'claude', 'rate_limited')).toEqual(['claude-b', 'claude-c']);
+    });
+
+    test('a Claude ferret whose login ended has them too', async () => {
+      expect(await ready('claude-a', 'claude', 'login_ended')).toEqual(['claude-b', 'claude-c']);
+    });
+
+    test('a harness word the family table has no row for stays as it is: never read as Claude, so no move is judged for it', async () => {
+      const read = await facts({
+        runtimes: {
+          catalog: async () => [keyed('claude-a', 'claude-code'), keyed('other-a', 'some-other')],
+          tools: async () => [{ harness: 'some-other', label: 'Other', installed: true }],
+          resolve: async () => ({ ok: true }) as never,
+        },
+      });
+      expect(read.runtimes.map(runtime => runtime.harness as string)).toEqual(['claude', 'some-other']);
+      expect(read.tools.map(tool => tool.harness)).toEqual(['some-other']);
+    });
+
+    test('a login that declares no provider reads as the provider of its own harness: anthropic for Claude, openai for Codex', async () => {
+      const read = await facts({ runtimes: REAL() });
+      const providers = read.runtimes.map(runtime => [runtime.name, providerOf(runtime, read)]);
+      expect(providers).toEqual([
+        ['claude-a', 'anthropic'],
+        ['claude-b', 'anthropic'],
+        ['claude-c', 'anthropic'],
+        ['codex-a', 'openai'],
+        ['codex-b', 'openai'],
+      ]);
+    });
+
+    test('Codex is unchanged: its own word was always the family', async () => {
+      expect(await ready('codex-a', 'codex', 'rate_limited')).toEqual(['codex-b']);
+    });
+
+    test('a pair is moved without asking only when BOTH logins are marked; any other pair is a question to the owner', async () => {
+      const marked = (...ids: string[]): LoginFactsApi => ({
+        list: async () => ({
+          logins: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id => ({
+            id,
+            status: { word: 'ready' },
+            ...(ids.includes(id) ? { allowAutoMove: true } : {}),
+          })),
+        }),
+      });
+      const decide = async (ids: string[]) => {
+        const read = await facts({ runtimes: REAL(), logins: marked(...ids) });
+        const target = read.runtimes.find(runtime => runtime.name === 'claude-b');
+        return target === undefined ? 'no target' : allowedMove(read, 'claude-a', target);
+      };
+      expect(await decide(['claude-a-login', 'claude-b-login'])).toEqual({
+        from: 'claude-a-login',
+        to: 'claude-b-login',
+      });
+      expect(await decide(['claude-a-login'])).toBeUndefined();
+      expect(await decide(['claude-b-login'])).toBeUndefined();
+      expect(await decide([])).toBeUndefined();
+    });
   });
 
   test('C-110 Logins that cannot be read refuses to choose a login: never every login read as signed out', async () => {
@@ -430,5 +534,92 @@ describe('Usage’s steady reads laid over the logins (piece 13)', () => {
     });
     expect(asked).toBe(0);
     expect(result.credentials).toEqual(plain);
+  });
+
+  describe('the start of a limit with no time', () => {
+    const noTime = (ferret: string, login: string, extra: { spend?: boolean; retryAt?: number } = {}) =>
+      ({ ferret, login, notice: `${ferret} hit it`, spend: extra.spend ?? false, ...extra }) as never;
+    const at = (iso: string) => Date.parse(iso);
+    const older = '2026-11-14T08:00:00.000Z';
+    const newer = '2026-11-14T09:00:00.000Z';
+
+    test('is the ferret’s stateAt from the Ferrets list, and a ferret the list does not name has none, so its limit holds', async () => {
+      const result = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'delta-login'), noTime('f3', 'beta-login')],
+        states: async () =>
+          new Map([
+            ['f1', older],
+            ['f3', 'not a time'],
+          ]),
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false, since: at(older) });
+      expect(result.paneLimits?.get('delta-login')).toEqual({ notice: 'f2 hit it', spend: false });
+      expect(result.paneLimits?.get('beta-login')).toEqual({ notice: 'f3 hit it', spend: false });
+    });
+
+    test('is the newest of two ferrets on one login, held for good when either start is unknown, and a spend limit if either is', async () => {
+      const two = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'alpha-login', { spend: true })],
+        states: async () =>
+          new Map([
+            ['f1', older],
+            ['f2', newer],
+          ]),
+      });
+      expect(two.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: true, since: at(newer) });
+
+      const unknown = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login'), noTime('f2', 'alpha-login')],
+        states: async () => new Map([['f1', older]]),
+      });
+      expect(unknown.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false });
+      const unknownFirst = await facts({
+        ferrets: async () => [noTime('f2', 'alpha-login'), noTime('f1', 'alpha-login')],
+        states: async () => new Map([['f1', older]]),
+      });
+      expect(unknownFirst.paneLimits?.get('alpha-login')).toEqual({ notice: 'f2 hit it', spend: false });
+    });
+
+    test('keeps a timed limit as first said, and a row of the Usage feed neither replaces nor merges into the ferrets’ limit', async () => {
+      const result = await facts({
+        ferrets: async () => [
+          noTime('f1', 'alpha-login', { retryAt: 4_000_000_000_000 }),
+          noTime('f2', 'alpha-login'),
+          noTime('f3', 'delta-login'),
+        ],
+        states: async () =>
+          new Map([
+            ['f1', older],
+            ['f2', newer],
+            ['f3', older],
+          ]),
+        usage: {
+          headroomPercent: async () => undefined,
+          paneLimits: async () =>
+            [
+              { login: 'delta-login', notice: 'feed says so', spend: false },
+              { login: 'beta-login', notice: 'feed only', spend: false },
+            ] as never,
+        },
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({
+        notice: 'f1 hit it',
+        spend: false,
+        retryAt: 4_000_000_000_000,
+        since: at(older),
+      });
+      expect(result.paneLimits?.get('delta-login')).toEqual({ notice: 'f3 hit it', spend: false, since: at(older) });
+      expect(result.paneLimits?.get('beta-login')).toEqual({ notice: 'feed only', spend: false });
+    });
+
+    test('is none, and every such limit holds, when the Ferrets list cannot be read', async () => {
+      const result = await facts({
+        ferrets: async () => [noTime('f1', 'alpha-login')],
+        states: async () => {
+          throw new Error('the list is not answering');
+        },
+      });
+      expect(result.paneLimits?.get('alpha-login')).toEqual({ notice: 'f1 hit it', spend: false });
+    });
   });
 });

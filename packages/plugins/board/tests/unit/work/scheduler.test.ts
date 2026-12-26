@@ -53,7 +53,7 @@ describe('plan: what may start', () => {
 });
 
 describe('plan: next card ordering', () => {
-  it('prefers higher priority, then more cards unblocked, then older', () => {
+  it('an emergency first, then the card that frees the most, then higher priority, then older', () => {
     const cards = [
       card('old-normal', { age: 10 }),
       card('new-normal', { age: 1 }),
@@ -64,9 +64,59 @@ describe('plan: next card ordering', () => {
       card('urgent', { priority: 'urgent', age: 0 }),
     ];
     const p = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1) }), NOW);
-    should(assigned(p)).eql(['urgent']);
+    should(assigned(p)).eql(['unblocker']);
     const wide = plan(input(cards), NOW);
-    should(assigned(wide)).eql(['urgent', 'high', 'unblocker', 'old-normal', 'new-normal']);
+    should(assigned(wide)).eql(['unblocker', 'urgent', 'high', 'old-normal', 'new-normal']);
+    should(wide.assign[0]).eql({ card: 'unblocker', to: 'helper', frees: 2 });
+    should(wide.assign[1]).eql({ card: 'urgent', to: 'helper' });
+  });
+
+  it('a long chain behind a low task goes before a high-priority task that frees nothing', () => {
+    const cards = [
+      card('head', { priority: 'low' }),
+      ...[1, 2, 3, 4, 5].map(n => card(`link${n}`, { blocks: [waitsOn(n === 1 ? 'head' : `link${n - 1}`)] })),
+      card('loud', { priority: 'urgent' }),
+    ];
+    const one = plan(input(cards, { projects: { p: cap(1) }, machine: cap(1) }), NOW);
+    should(one.assign).eql([{ card: 'head', to: 'helper', frees: 5 }]);
+    should(assigned(plan(input(cards), NOW))).eql(['head', 'loud']);
+  });
+
+  it('an emergency stands before a card that frees more', () => {
+    const cards = [
+      card('head'),
+      card('a', { blocks: [waitsOn('head')] }),
+      card('b', { blocks: [waitsOn('a')] }),
+      card('fire', { emergency: true }),
+    ];
+    should(assigned(plan(input(cards, { projects: { p: cap(1) }, machine: cap(1) }), NOW))).eql(['fire']);
+  });
+
+  it('counts each card behind once, however many ways it waits, and survives a circle of waits', () => {
+    const cards = [
+      card('root'),
+      card('left', { blocks: [waitsOn('root')] }),
+      card('right', { blocks: [waitsOn('root')] }),
+      card('join', { blocks: [waitsOn('left'), waitsOn('right')] }),
+      card('loop-a', { blocks: [waitsOn('loop-b')] }),
+      card('loop-b', { blocks: [waitsOn('loop-a')] }),
+      card('plain'),
+    ];
+    const p = plan(input(cards), NOW);
+    should(p.assign).eql([
+      { card: 'root', to: 'helper', frees: 3 },
+      { card: 'plain', to: 'helper' },
+    ]);
+  });
+
+  it('60 ready tasks and no count: every one is planned, in a stable order', () => {
+    const cards = Array.from({ length: 60 }, (_, n) => card(`t${String(n).padStart(2, '0')}`, { age: n }));
+    const p = plan(input(cards, { projects: { p: cap(100) }, machine: cap(100) }), NOW);
+    should(p.assign).have.length(60);
+    should(p.stalled).eql([]);
+    should(assigned(p)).eql(
+      assigned(plan(input([...cards].reverse(), { projects: { p: cap(100) }, machine: cap(100) }), NOW)),
+    );
   });
 
   it('inherits priority from the parent when ordering', () => {

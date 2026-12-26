@@ -25,6 +25,7 @@ gets one `--kind info` item holding the answer (premise = the question, ask or b
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--result` (what came out) or `--reason`: with `--reason` the item reads as **withdrawn**, never as answered; with
 `--result` it becomes a Got it whose first line says `You did not answer this: <question>`.
+The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`): that the change it reports is not committed ([Board](board.md)). What the ferret told stays whole; only its Got it sentence and its `after` give way to the question.
 
 ## The four places
 
@@ -63,10 +64,17 @@ Nothing is stored twice: every place reads what the daemon already holds.
   The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
   An agenda on your turn holds its button's slot (a fixed size) before the read lands, so a phone's rows never move when it arrives.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
-  "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
+  "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs an answer** says
+  "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that
+  is not known; the first page uses the same reading (`useFerretJustAsked`). The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
   say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
+  With the Topics plugin switched off there is no such place: no tab, no chip on a row, no topic filter and no archived topics in the Log; an
+  old link to a topic says that topics are switched off, and an item with a page of a topic says so once above its answer, whichever tab is
+  open, in Sort quickly too; the Inbox row of such an item says Open, never a one-tap answer. Nothing is deleted.
+  With the Board switched off the search box names no task, has no kind filter and asks for none. Only a
+  machine that SAYS the plugin is off counts: an older machine that does not know it keeps its topics (`usePluginOff`).
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
   is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
   source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
@@ -283,7 +291,7 @@ An item tied to a task can offer the owner one extra answer, **Done · closes &F
 AND closes the task, through the same shared Done the board uses (the Closed lane, the task's history, and the
 plain message to its ferret — nothing here is a second path).
 
-- **Opt in**: `fy agenda add --task F12 --offer-close` (the flag `offerClose` on the item). It is **on by default**
+- **Opt in**: the daemon offers it; `fy agenda add --offer-close` is not shown yet and is refused. It is **on by default**
   for a to-do (`--kind todo`) or a review on a task that is in the board's to-test lane when the item is raised —
   the lane `release.published` enters ("Released"), the one notion the board's lane facts already use. A
   notice never offers it, and an add that names no task (and the session has no focus task) is refused the flag.
@@ -299,8 +307,7 @@ plain message to its ferret — nothing here is a second path).
   the wire yields one task; the list is ready for the day it carries more.)
 - **Owner only**: the tap is the owner's in the app, and the board's own gate already refuses a ferret moving a
   task into the Closed lane (`ownerGate`, standing `owner-human`).
-- **The button is offered** for an item with a linked task of that machine that asked for it. The CLI sends
-  `offerClose` only to a daemon that reports `agenda.offer-close.1` on `GET /v1/health`; to an older one it raises the item without and says so.
+- **The button is offered** for an item with a linked task of that machine that the daemon raised it for.
 
 ## Task asks
 
@@ -571,6 +578,13 @@ referenced. If the ferret finishes a turn without touching a referenced item (a 
 only the 30-minute silence nudge ([States](#states)) speaks. The turn-end nudge says: "Owner replied about ^A5; it
 rests, waiting on you. Answer on it: `fy agenda put A5 --file f` with `answer:` in the file (back on their list), or `fy agenda done A5`
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
+
+**An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). The owner reads the agenda,
+so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
+a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
+the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
+a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
+prompt and a turn that ended on a limit say nothing; an owner's `[re ^A5 …]` keeps its own line above. Gap: Board, Lessons and Voice send in the owner's name, so only their words tell a notice from the owner.
 
 Picking an option on the item (`respond`) answers the item and rests it, waiting on the ferret ([States](#states));
 it no longer closes it. `--other "<words>"` remains on the CLI and in the app for "none of the options"; chat no
@@ -932,13 +946,14 @@ A held edit no longer waits for a ferret to tell the owner. The daemon raises ON
   no value at all ("agents now run changed Codex hooks"): the same words can stand for any text, so the words are never what
   the owner's Allow rides on (see "A new etag is a new Request").
 - **Who made it** comes from what claimed the write, never from anything a ferret said. A ferret's `config_write` is claimed by
-  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`) claims
+  the agent door from its session credential; the person's own save (`PUT /v1/config/file`, `DELETE /v1/config/file`, a press in Settings › Plugins) claims
   itself as the owner's. Every read of the author first waits for the writes in flight, because a file's state moves inside the
   write, before the door reports the etag. **A ferret is named by its callsign** (`:callsign`, which proves and links:
   [reference-standard.md](reference-standard.md)), from Ferrets' registry through the bound `AgentControlReader.callsignOf`;
   one it cannot name is "a ferret (id …)" with no link. An edit nobody claimed (a hand edit on disk, a plugin's own write, one made before a
   restart) says its author is not known, or, after a ferret's edit, "a later change nobody claimed": it is never called the
-  owner's own save.
+  owner's own save. **An own save over an edit that already waited is never called only the owner's:** the line names the earlier
+  maker, or says "together with an earlier change whose maker is not known", and quotes what waited before the save and still does.
 - **Where it lands.** The Requests (`place: request`), kind `loosened-limit`. It never expires and its only default is
   `wait-for-reset`: it stays until the edit is gone. A Request never defaults to a yes. The choice is **Allow** or
   **Refuse**, and Refuse is the recommended one.
@@ -979,8 +994,9 @@ Declared gaps: the Request's own text keeps the sentences and author it was rais
 Requests screen shows the change as it is now); several held edits by one ferret in a minute are several Requests (one line
 each is not built); a Request the owner answered or dismissed while the edit stayed held is not raised again for that edit, and
 one the owner answered that the daemon then ended before a restart is the one case a repeated edit is not asked about; a
-Request raised for an edit before a restart is not given its author again (the status says it is not known); the plugin switch
-(`POST /v1/plugins/switch`) does not claim itself as the owner's, so a held switch reads as made by nobody known; a ferret that
+Request raised for an edit before a restart is not given its author again (the status says it is not known); what a plugin's own
+route saves for a person through `ConfigPort.writeAsOwner` or `writeAsCaller` (Warden's settings, a login's budget) is claimed as
+the owner's by the kernel, from the call's own credential; one saved through a plain `write` (Loops' settings, a trusted MCP organization) still reads as made by nobody known; a ferret that
 is renamed after it made an edit still has the OLD callsign in the Request's stored text (the entry looks the name up fresh), so
 that text can later point at another ferret; an edit that has had 20 Requests is no longer raised: the daemon says so once in its log
 and the entry in the app is the only sign.
@@ -1075,7 +1091,7 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.
@@ -1090,6 +1106,29 @@ with it, and part of the request. `topic new` and `topic agenda new` are checked
 reviews, a plugin's or the machine's raise and the owner are never compared. A near-looking pair is two titles that share most of their meaningful words (0.6; 0.3 on one task, or one title's words inside the other's);
 two titles that differ in exactly one meaningful word on each side are allowed unless on the same task. **Known miss:** "Allow network access" and "Allow disk access" on one task are refused; pass `--new --reason`. The check runs after a replay of the same request id and one
 ferret's raises (and one task's, and one topic's) go one at a time, so a lost response is replayed and two at once cannot both pass.
+
+### Headers are one short line
+
+An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
+answer (the ferret's start text says so: `agenda.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
+(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
+`POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
+that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
+put the rest on a page (tabs)`; for `about`: `put the rest in where or a tab`), before anything is stored. `about` stays capped at 320 characters
+by the item schema; the header limit is the tighter one for a ferret.
+
+It is never held for the owner, and never for a daemon part that raises through the service (Board, Loops, Warden, Logins, MCP): nobody
+would read a refusal at night. A topic or item stored with a long header before the limit still reads, lists and is answered; a ferret that
+writes it back (`put`, also with `--still-true about`) is told to shorten it.
+
+The limit is held only where the start text sends a ferret: the item door and the topic routes. The older doors are **not held**, on purpose and
+measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
+so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
+
+What `about` says is also fixed by the start text, not by the program: one short line on **whose wish it is**, "You asked: …" when it is
+the owner's own wish (in their own words) and "Not asked by you: …" when it is the ferret's own idea. Only what the owner wrote counts as a
+wish of theirs, never a ferret, the Warden or a job. The daemon does not check which of the two a ferret chose; the owner reads the first
+line of every item, so it is the one place where a ferret's own idea is never shown as theirs.
 
 ### Finished is a Got it
 
@@ -1173,10 +1212,19 @@ defined with `--term`, never a secret value. The daemon lints for this and answe
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
-**Every link says what it is.** A link is a label, a target and a plain `meaning` (`AgendaLink`, at most
-`MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because the item is
-self-contained: its terms-and-references table lists every term and every PR, task or link with a plain meaning,
-and an address explains nothing. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
+**What the program itself raises about a task** (a plan that waits, work nobody looked at, a stopped loop, a watch) names the task by its
+title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
+history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
+(`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `notice-raisers.test.ts` refuses a raiser of the
+Board, Loops or Asks that is not held to it. What a person or a ferret wrote (a title, a plan's goal) is shown as written.
+
+**Every link says what it is, and is seen.** A link belongs into the sentence it explains, `[what it is](address)`, where it is a real link.
+One that fits in no sentence is given beside the text: a label, a target and a plain `meaning` (`AgendaLink`, at most
+`MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because an address explains nothing. The daemon writes the
+ones that no always-open part names (the ask, why, where we are, the recommendation) into the item's tab **Links**, and the page
+draws that tab open under where things stand, with name, address and meaning; the papers of an item file (`links.artifacts`) stand there the
+same way. A link that stands only in a folded place (the background, a further tab), or only where words are plain (a title, a recommendation, an
+answer), is listed too. One case stays: an item that already has six tabs and no "Where we are" gets them on its first tab, which is folded. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
 with meanings) and a bare target (the only form before) are read too, and the `--json-file` form takes
 `{"label", "target", "meaning"}`. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
 or `\`, so a bare target with an `=` of its own (`https://host/page?a=b`) stays a target. A target may hold an `=`
@@ -1189,8 +1237,7 @@ belongs to the target: a `?` comes before it (`Run=https://ci/run?id=7`) or an a
 (`Run=https://ci/run?id=7=Failing`) is the case no rule can settle: it is read whole as the target. So whenever a
 labelled link keeps an `=` in its target and no meaning was read, the CLI says so on standard error ("read … as the whole target of …; if
 "Failing" is its meaning, give the link through --json-file"), and `--json-file` gives it unambiguously. The daemon lint warns, never refuses, for a link with no meaning ("say what it is, in
-plain words"). The item view shows the meaning in its terms-and-references table once it lands, and falls back to
-the label for an item raised before meanings existed. The daemon reports `agenda.link-meaning.1` on
+plain words") and for an address that stands in the text with no words. An item raised before links were kept shows only those in its text. The daemon reports `agenda.link-meaning.1` on
 `GET /v1/health`; the CLI sends a meaning only to a daemon that lists it, and when the daemon lacks it (or its
 features cannot be read) sends each link as `label=target` and says it could not confirm the daemon takes link
 meanings. An item the daemon raises on a ferret's behalf (an input form) links its closest agenda with a meaning of
@@ -1271,7 +1318,7 @@ and a part the item does not carry is not drawn:
 | 1   | Title, description, state and stage | the title row (ONE line, a marquee when too long; the quiet controls behind ⋯); on the line under it two small chips, the STATE chip (Needs you · Resting · waiting on Zoe · Resting · working · Snoozed until … · Done) and the STAGE chip (Explainer · Question · Plan to approve · Tracker · Test · Done); then the **description** — the item's summary (its ask, `subject`), drawn whole |
 | 2   | Premise and context                 | the two tinted blocks; long is fine                                                                                                                                                                                                                                                                                                                                                           |
 | 3   | Detailed context                    | `detail`, explained from zero — **folded**                                                                                                                                                                                                                                                                                                                                                    |
-| 4   | Terms and references                | ONE table of every term and every link (PR, task, file, page), a term says what it means; a link is named by its target (drawn by the one reference renderer) and means its label, or nothing when it has none — **folded**                                                                                                                                                                   |
+| 4   | Links                               | the links no sentence holds: name, address and meaning, always **open**                                                                                                                                                                                                                                                                                                                       |
 | 5   | What I need from you                | the ask ([below](#what-i-need-from-you)), why the recommendation, the steps, the impact, then **every task ask with its own buttons** (test steps and Done / Not good, or OK to build); **marked out** (a heavier accent frame and a tint, the heading in the accent) while the item needs the owner                                                                                          |
 | 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown (an `fy-render` block stays code there)                                                                                                        |
 | 7   | Conversation                        | the owner's and the ferret's words about the item, oldest first, each whole: the log, at the bottom — **folded**                                                                                                                                                                                                                                                                              |
@@ -1309,7 +1356,7 @@ and a part the item does not carry is not drawn:
   scrolls back up to switch. When the ferret answered the owner's question, part 5 says **Answered: see Where we are
   now**, which opens the main tab and brings it into view, so the answer is never missed. One tab draws no tab row: the
   part is drawn under that tab's name.
-- **Folded parts remember.** The detailed context, the terms and references, the conversation and the activity log
+- **Folded parts remember.** The detailed context, the conversation and the activity log
   start closed, each saying how much it holds ("2 entries", "4 messages"); opening one is remembered per
   item on that device (browser storage, read and written defensively — a private window simply starts closed again).
   So is the open tab (`fy.agenda.tab.v1:<item>`): the main tab is the default, and a remembered tab the item no
@@ -1584,7 +1631,7 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
   - **Reduced motion** (the system's or Settings › Appearance › Motion) keeps the item still and shows what letting go does above it.
     Focus lands on the next item. Escape on All sorted goes back to the list. X goes back to the list: nothing waits in the deck.
 
-- **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Liftoff
+- **A machine whose boards could not be read says so on its own line, and why** — "Couldn't read 3 items on Office
   EC2 — the machine hit an error. Trying again." The reason is the last failed read's: `the machine hit an error` (a
   5xx), `the machine is busy` (429), `refused` (401/403), `not found` (404), `unexpected answer` (another 4xx, or a board the app cannot read),
   `timed out` or `no answer`. Boards on one machine that failed differently list each reason, the one covering the
@@ -1967,3 +2014,36 @@ it):
 
 One release removes the older names that remain and switches the rows still sent the old way (push kind, tag and link, the
 handover count). It ships only when no app or CLI you run still reads them.
+
+## The owner's rules a ferret keeps
+
+A **rule** is a standing instruction the owner gave in a message ("stop asking me before small fixes"): one plain sentence, 240
+characters at most, no line break and no hidden character. It is NOT a work order and NOT a question; those live on tasks, topics
+and items and are not kept twice. A ferret writes it down so that it is read again after a compaction and, on Claude Code, after a `/clear` (Codex prints nothing then).
+
+- **Store:** one small file per ferret, `state/asks/rules/<ferret>.json` (format 1, `0600`, atomic). 20 in force at most; of the ended ones the
+  newest 100 stay; `R1`, `R2` … are never used twice. A damaged file reads as no rules, is said so, and is never written over.
+- **Verbs** (the ferret's own rules, decided by its credential): `fy agenda rule add "<words>"`, `fy agenda rule replace R2 "<words>"`,
+  `fy agenda rule drop R2`, `fy agenda rules [--all]`. (`fy rules` is about sign-ins and is not this.) The same words again (spaces and
+  capitals ignored) make nothing new. `add` answers with every rule in force, so the ferret compares at that moment: same subject =
+  `replace`; unclear = ask on the agenda.
+- **Routes:** `GET|POST /v1/ferrets/:ferretId/agenda-rules` (add, replace, drop as one action body, applied once per request id). A ferret
+  reads and changes its own; the owner reads any ferret's, removes and changes; another ferret is refused; the owner adds nothing.
+- **Truth, not permission.** A rule gives no permission: no gate, approval, grant, spend limit or automatic start reads it. Every rule carries
+  `writtenBy` (`ferret` | `owner`) and `source` (`owner-message` | `ferret-note`), both set by the daemon, never by the body. `owner-message`
+  means the words are ONE WHOLE SENTENCE of a message the owner sent that ferret (3 words or more; a sentence ends at `.` `!` `?` before a space or the end (not in `5.0` or `package.json`, not after `e.g.`), `;` ends nothing, and a line break ends one only after such a mark or an empty line; a sentence that asks, trails off (`...`), opens with a quote mark or sits inside quote marks or brackets confirms nothing; a `>` line, a code block, a list item under a label that is not plain, and everything under a heading that is not plain count nothing; a list at the very start of the message counts; a short plain label before a colon may be left off, a label that says no, never, if, unless or only may not; case, spaces, quote marks and edge punctuation folded; no `...`, no join of two messages). A part of a sentence is kept as the ferret's own note, because a part can mean the opposite ("merge without asking me" out of "Never merge without asking me"); the answer of `add` and `replace` says so. The texts are two: what the owner TYPED to the ferret (Conversation's `ask.owner-words:ferret`, read late and strict: a message a Ferretry feature sent in their name carries `by.feature` (Board, Asks, Lessons, Writing name themselves) and is left out, so is a burst of ferret messages; Voice is the owner speaking, its marks `(voice) ` come off), and what the owner TYPED in an answer on one of the ferret's items (Asks' own store, `answer.text` of an answer given by the owner, never a pick, a form label, an item title or a lead's answer). A read that fails or a port that is missing confirms nothing. A ferret may not replace or drop a rule the owner set, and a ferret's replace of a rule that stands in the owner's words needs new words that are the owner's too (else 409). A ferret changes its rules 20 times an hour at most (429); the owner is not counted. The words are stored without `"` (shown as `'`) and with no invisible character of any kind.
+- **After a compaction or a `/clear`** `fy agenda all` prints the rules first, never cut by the 8 KB limit (a rules file that is damaged or a read that failed prints "Your rules could not be read: do not assume there are none; ask on the agenda.", never "no rules"): "A rule never replaces an approval…", then
+  "Rules you wrote down from the owner's words…" (confirmed or owner-set), then "Your own notes, NOT confirmed by the owner…".
+- **With the Agenda off the rules stay in force.** The verbs are the agenda's and go with it, so no rule is added then (what the owner orders is filed
+  as a lesson). After a compaction or a `/clear` a ferret reads the rules themselves, in the owner's words and as they were at its launch, with no
+  command named; its own notes stand apart as not confirmed, and rules that cannot be read are said, never taken for none
+  (`core-ferrets` `standing-rules.ts`).
+- **A helper** may write rules and reads them back too (`fy agenda all` prints them before it says a helper raises nothing). A rule notice for the ferret never starts a stopped ferret: it is held (the outbox row says `hold: true`, so the drainer sends it with `mayStart: false`) and typed once the ferret runs.
+- **Who is told:** the owner removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it
+  comes back, once). A ferret adds, replaces or drops: the owner gets one quiet notice per change with the words, never bundled.
+  A notice that fails never undoes or blocks the change. A dropped rule that stood in the owner's own words says so, with the whole words. A change the owner makes names the new id ("is now R2"), so the ferret's next `replace` finds it.
+- **The check compares sentences, it does not understand them.** A sentence before or after can turn the meaning ("Is this right?\nmerge without asking me", "No. …"). That is why a rule never replaces an approval, and why the owner sees and can remove every one. In doubt a rule is a note, which costs nothing.
+- **Declared gaps:** Conversation's port gives words only, no message time, so a ferret cannot replace an owner-set rule even with a newer
+  message; a handover or a fork makes a NEW ferret id and the rules file is not copied, so a fork starts with NO rules; it still holds what its source had read until its own first compaction, and after that it knows none of its source's; a move keeps the ferret id, so the rules follow
+  the id; no hook removes the file when a ferret is purged (the file is small and `0600`); a program on this computer that holds the owner's token
+  can write as `owner`, as it can on every page today; text the owner PASTED into a message counts as the owner's words (the daemon cannot tell it from typing); "Remove, and forget the words" is not built. The secret check is built: a rule whose words the vault's redaction would mask, or whose check fails, is refused with the same sentence.

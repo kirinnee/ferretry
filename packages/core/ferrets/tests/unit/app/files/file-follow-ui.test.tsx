@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
@@ -254,6 +255,7 @@ describe('the reading view follows the file', () => {
   it('a file opened at a line is scrolled to it once: a change on disk does not pull a reader who scrolled away back', async () => {
     const mounted = await open(<Surface scope={fresh()} line={3} />);
     const original = HTMLElement.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     try {
       const pane = must(mounted.container.querySelector<HTMLElement>('[data-pane]'), 'the pane');
       pane.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
@@ -268,7 +270,7 @@ describe('the reading view follows the file', () => {
       expect(text(mounted.container)).toContain('L8');
       expect(pane.scrollTop).toBe(777);
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = original;
+      putRectBack();
       await mounted.unmount();
     }
   });
@@ -370,6 +372,18 @@ describe('the reading view follows the file', () => {
 });
 
 describe('a file being edited follows the file', () => {
+  // The editor is a lazy chunk (`lazy(() => import('./file-editor.tsx'))`). Run alone, the first case below waits for `.cm-content`
+  // in short polls while it loads, and those polls add up to 3.4 s of real waiting: over the unit-real-guard's 2 s, which fails the
+  // case after it has run. In a suite another file has already loaded the chunk. The merge code (`DraftRegistry.#take` awaits it) is a
+  // lazy chunk too and is loaded here with it; only the editor half is measured. Loading them is what a page does once its chunks are
+  // in: no wait is raised and the cases still wait for the same turns.
+  beforeAll(async () => {
+    await Promise.all([
+      import('../../../../app/features/files/file-editor.tsx'),
+      import('../../../../app/features/files/file-follow-merge.ts'),
+    ]);
+  });
+
   const startEditing = async (scope: ReturnType<typeof scopeOf>) => {
     const mounted = await open(<Surface scope={scope} />);
     await press(mounted.container, '[data-fs-edit]', '.cm-content');

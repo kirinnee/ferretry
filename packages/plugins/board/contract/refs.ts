@@ -1,12 +1,13 @@
 /**
  * HOW A CARD IS NAMED: the card id, the reference to one, and the result type the board's pure helpers return.
  * Copied from today's `protocol/src/lib/board-refs.ts` with the words renamed (task -> card, session -> ferret) and the
- * retired `#` sigil dropped (clean slate). A leaf: it depends on zod alone.
+ * retired `#` sigil dropped (clean slate). It depends on zod and the kinds' letters alone.
  *
  * The id keeps the shape the owner already cites (`F412`: a kind prefix and a number); the number comes from ONE counter
  * per machine, so an id is unique on its daemon.
  */
 import { z } from 'zod';
+import { TASK_KIND_PREFIX } from './card-vocabulary.ts';
 
 /** Two rails and nothing else: a value, or the reason there is none. Board helpers never throw. */
 export type BoardResult<T, E> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
@@ -14,8 +15,9 @@ export type BoardResult<T, E> = { readonly ok: true; readonly value: T } | { rea
 export const boardOk = <T>(value: T): BoardResult<T, never> => ({ ok: true, value });
 export const boardErr = <E>(error: E): BoardResult<never, E> => ({ ok: false, error });
 
-/** `B12`, `F412`, `I3`, `C9`: the kind's letter and a number. Shown as `&F412`. */
-export const TASK_ID_PATTERN = /^[BFIC][1-9][0-9]{0,8}$/u;
+/** `B12`, `F412`, `I3`, `C9`: the kind's letter and a number. Shown as `&F412`. The one spelling: a key that carries a task's id is built from it. */
+export const TASK_ID_BODY = `[${Object.values(TASK_KIND_PREFIX).join('')}][1-9][0-9]{0,8}`;
+export const TASK_ID_PATTERN = new RegExp(`^${TASK_ID_BODY}$`, 'u');
 export const CardIdSchema = z.string().regex(TASK_ID_PATTERN);
 export type TaskId = z.infer<typeof CardIdSchema>;
 
@@ -55,7 +57,7 @@ export const parseTaskRef = (input: string): BoardResult<TaskRef, TaskRefParseEr
   return TASK_ID_PATTERN.test(id) ? boardOk({ id }) : boardErr({ code: 'malformed', input });
 };
 
-const TASK_REF_IN_TEXT = /(?<![\w&])&([BFIC][1-9][0-9]{0,8})(?!\w)/u;
+const TASK_REF_IN_TEXT = new RegExp(`(?<![\\w&])&(${TASK_ID_BODY})(?!\\w)`, 'u');
 
 /** The first `&F412`-style task reference in free text (a brief), or `undefined` when it names none. */
 export const firstTaskRefIn = (text: string): TaskRef | undefined => {

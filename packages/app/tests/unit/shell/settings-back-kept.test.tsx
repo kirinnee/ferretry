@@ -12,6 +12,11 @@ import { bootApp, entryOf, manifestOf, pass } from './frame-fixtures.tsx';
 
 const MACHINE = 'ws';
 
+/** The longest the lazily loaded Ferrets screen may take to appear on a busy machine; a screen that is there leaves the wait at once. */
+const VIEW_WAIT_MS = 20_000;
+/** The REAL clock in ms: `Date.now` and `performance.now` are the page clock here (it moves with every `pass`). */
+const realNow = (): number => Number(process.hrtime.bigint() / 1_000_000n); // not-a-budget: the end of a wait for a lazy view, not a speed limit
+
 const notes = manifestOf('notes', {
   ui: {
     settings: [
@@ -124,7 +129,10 @@ describe('saved ferret rows win over the offline sentence', () => {
     });
     try {
       await interact(async () => app.machine(MACHINE).transport.openFeed());
-      await pass(1_000);
+      // The Ferrets screen is fetched by a real import, which the page clock does not move: wait for it in real time.
+      const asked = realNow();
+      do await pass(1_000);
+      while (!app.view.container.textContent?.includes('garden') && realNow() - asked < VIEW_WAIT_MS);
       expect(app.view.container.textContent).toContain('garden');
       await interact(async () => app.machine(MACHINE).transport.dropFeed());
       await pass(MACHINE_AWAY_MS + 1_000);

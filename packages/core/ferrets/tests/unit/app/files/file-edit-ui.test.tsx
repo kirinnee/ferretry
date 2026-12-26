@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
@@ -101,6 +102,7 @@ const typeFirst = async (container: HTMLElement, text: string): Promise<void> =>
  */
 const panePx = (width: number) => {
   const rect = HTMLElement.prototype.getBoundingClientRect;
+  const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
   const observer = globalThis.ResizeObserver;
   let size = width;
   const watchers = new Set<(entries: ResizeObserverEntry[]) => void>();
@@ -124,7 +126,7 @@ const panePx = (width: number) => {
       await settle();
     },
     restore: (): void => {
-      HTMLElement.prototype.getBoundingClientRect = rect;
+      putRectBack();
       globalThis.ResizeObserver = observer;
     },
   };

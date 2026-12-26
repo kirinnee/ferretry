@@ -13,7 +13,7 @@
  *
  * Pure.
  */
-import { MAX_NAME, stableSuffix } from './derived-runtimes.ts';
+import { MAX_RUNTIME_NAME, stableSuffix } from '../../../contract/derived-name.ts';
 import { type HarnessKind, harnessKeyOfKind } from '../manifest.ts';
 import { builtinProfileLayers, builtinProfileName, pinnedProfileName } from './builtin-autonomous.ts';
 import type { AccountModel, Runtime } from './schema.ts';
@@ -217,7 +217,9 @@ export function nameToSaveOn(next: AccountModel, runtime: Runtime, harness: Harn
   if (plain) return name;
   // A long model name leaves no room for the ending: it is cut, and told apart by a word of its whole self.
   const own = `${name}-own`;
-  return own.length <= MAX_NAME ? own : `${name.slice(0, MAX_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
+  return own.length <= MAX_RUNTIME_NAME
+    ? own
+    : `${name.slice(0, MAX_RUNTIME_NAME - 10).replace(/-+$/u, '')}-${stableSuffix(name)}-own`;
 }
 
 /**

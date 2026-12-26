@@ -4,7 +4,7 @@
  * three parsed documents and nothing else. A loop file only tightens, so a loop value larger than its project's is ignored.
  * On a tie the OUTERMOST level is named (machine, then project): it is the one that must move for the limit to loosen.
  */
-import type { MachineLoopCeiling, ProjectLoopSettings } from './limits.ts';
+import { DEFAULT_RUN_MINUTES, type MachineLoopCeiling, type ProjectLoopSettings } from './limits.ts';
 import type { LoopFile } from './loop-file.ts';
 
 export type LimitLevel = 'loop' | 'project' | 'machine';
@@ -72,7 +72,7 @@ export const effectiveLimits = (
   project: ProjectLoopSettings,
   machine: MachineLoopCeiling,
 ): EffectiveLimits => ({
-  runMinutes: tightest(['project', project.run.minutes], ['loop', loop.budget.minutes]),
+  runMinutes: tightest(['project', project.run.minutes ?? DEFAULT_RUN_MINUTES], ['loop', loop.budget.minutes]),
   runUsd: tightest(['project', project.run.usd], ['loop', loop.budget.usdPerRun]),
   loopUsdPerDay: tightest(
     ['machine', machine.usdPerDay],

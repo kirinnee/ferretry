@@ -214,7 +214,7 @@ describe('inbox_stuck: what is undelivered, and when it is stuck', () => {
 });
 
 describe('inbox_stuck: which ferrets are read', () => {
-  it('should read every autonomous ferret whatever its status, never an interactive one or a warden', () => {
+  it('should read every ferret whatever its status, a driven one included, never a warden', () => {
     const fleet = [
       ferret('parked', { status: 'waiting' }),
       ferret('done', { status: 'completed' }),
@@ -223,7 +223,7 @@ describe('inbox_stuck: which ferrets are read', () => {
       ferret('child', {}, { parent: 'warden' }),
     ];
 
-    should(inboxStuckCandidates(fleet).map(view => view.config.id)).eql(['parked', 'done']);
+    should(inboxStuckCandidates(fleet).map(view => view.config.id)).eql(['parked', 'done', 'mine']);
   });
 
   it('should flag only the candidates whose queue and ledger could both be read', () => {
@@ -373,5 +373,25 @@ describe('B187 a queue behind a working turn that never ends', () => {
     should(
       inboxStuckOf(ferret('nelly', { turnState: 'working', frameQuietSince: 'not a date' }), queued, [], NOW)?.cause,
     ).equal('no_reason');
+  });
+});
+
+describe('inbox_stuck: a ferret the owner drives (owner, 24 Dec 2026)', () => {
+  const mine = ferret('ryu', { status: 'waiting' }, { mode: 'interactive' });
+
+  it('should flag its stuck queue as the owner’s, keep that out of the anomaly everyone reads, and never hand it to an investigation', () => {
+    // Arrange
+    const flag = inboxStuckOf(mine, ryuQueue(30), ryuSends, NOW);
+    const noticed = { ryu: { messageId: '8e8d7aaf', cause: 'hung_handover' as const, noticedAt: iso(NOW) } };
+
+    // Assert
+    should(flag?.driven).equal(true);
+    should(flag === undefined ? undefined : inboxStuckAnomaly(flag)).not.have.property('driven');
+    should(inboxStuckForInvestigation(flag === undefined ? [] : [flag], noticed)).be.empty();
+  });
+
+  it('should leave an autonomous ferret’s flag without the mark', () => {
+    // Assert
+    should(inboxStuckOf(ryu, ryuQueue(30), ryuSends, NOW)).not.have.property('driven');
   });
 });

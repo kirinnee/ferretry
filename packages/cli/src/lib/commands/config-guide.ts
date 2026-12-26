@@ -23,6 +23,13 @@ Everything this machine runs is described by YAML files. The files are the sourc
 are all editors of them. The daemon watches the directory, checks every file, and keeps the last good version of a file
 in effect while a newer one is broken.
 
+## What a person sees and hears is not a file
+
+The look of the app and the sound of its voice are kept in the app, on each device. When the owner asks to change one,
+\`${bin} setting find <words>\` names it (\`${bin} setting find dark\`) and \`${bin} setting set <name> <value>\` puts a button into
+the chat, which they press or not. Run it as a command of its own. You can not read or set the value: say "press the button
+in the chat", never "it is done".
+
 ## Where the files are, and what each one is
 
 - \`${bin} config path\` prints the directory (and \`${bin} config path <file>\` one file in it).

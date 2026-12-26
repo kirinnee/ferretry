@@ -69,6 +69,7 @@ export async function rig(
   });
   const connect = (target: PairedDaemon = daemon) =>
     connector({
+      wait: async () => {},
       crypto: shellCrypto,
       claims,
       carriers: [router.dialer()],

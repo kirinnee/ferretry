@@ -13,14 +13,14 @@ const messagesOf = (schema: z.ZodType, input: unknown): string[] => {
 
 describe('SafeNameSchema', () => {
   it.each([
-    ['plain', 'kirin'],
-    ['hyphenated', 'crc-auto-atomi'],
+    ['plain', 'sam'],
+    ['hyphenated', 'crc-auto-acorn'],
   ])('should accept a %s name', (_label, name) => {
     should(messagesOf(SafeNameSchema, name)).deepEqual([]);
   });
 
   it.each([
-    ['surrounding whitespace', ' kirin', /whitespace/],
+    ['surrounding whitespace', ' sam', /whitespace/],
     ['a path separator', 'a/b', /path separator/],
     ['a traversal segment', '..', /traversal/],
     ['a control character', 'a\u0007b', /control characters/],

@@ -1,0 +1,1 @@
+Sign-ins: when the owner asks to sign in again, or a sign-in of yours ended, run `fy show sign-in <its name or tool>`. This chat then shows them where to sign in; never send them to Settings, never ask for a code or key.

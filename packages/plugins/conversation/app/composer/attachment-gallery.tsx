@@ -37,6 +37,8 @@ import {
 } from './attachment-blob-cache.ts';
 import { AttachmentPlusButton, AttachmentPlusNote, AttachmentWithPlus, useAttachmentPlus } from './attachment-plus.tsx';
 import { loadAttachmentBlob } from './attachment-source.ts';
+import { useKeepDrawn } from '../features/tap-to-load/keep-drawn.ts';
+import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { LazyImageViewer, prefetchImageViewer } from '../image-viewer-piece.ts';
 import {
   attachmentTypeLabel,
@@ -201,6 +203,7 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
   const visible = useNearViewport(host, false);
   const [src, setSrc] = useState('');
   const [failed, setFailed] = useState(false);
+  useKeepDrawn(visible && !failed);
 
   useEffect(() => {
     if (!visible) return;
@@ -340,6 +343,7 @@ const AttachmentThumbnail = ({ daemon, image, onOpen }: AttachmentThumbnailProps
   const [src, setSrc] = useState(image.kind === 'inline' ? image.src : '');
   /** Why the picture is not there, or null while it is. Empty for a kind that states no reason. */
   const [failed, setFailed] = useState<string | null>(null);
+  useKeepDrawn(visible && failed === null);
 
   // The effect is keyed on WHAT the image is, never on the object that describes it: a parent that
   // rebuilds its attachment objects on every render (the hand-off message does) would otherwise reset
@@ -558,18 +562,20 @@ export const TranscriptAttachmentGallery = ({
     <>
       <div className={cn('min-w-0 space-y-1.5', className)}>
         <div className="flex min-w-0 flex-wrap items-start gap-2">
-          {visible.map((image, index) =>
-            image.kind === 'attachment' && !isImageAttachment(image) ? (
-              <AttachmentDocumentCard key={keys[index]} daemon={daemon} attachment={image} />
-            ) : (
-              <AttachmentThumbnail
-                key={keys[index]}
-                daemon={daemon}
-                image={image}
-                onOpen={() => setOpenKey(keys[index] ?? null)}
-              />
-            ),
-          )}
+          {/* Each its own: when the link turns slow, one that is drawn stays and one far down the message waits for a tap. */}
+          {visible.map((image, index) => (
+            <TapToLoad
+              key={keys[index]}
+              what={isImageAttachment(image) ? 'image' : 'attachment'}
+              {...(image.kind === 'attachment' ? { bytes: image.size } : {})}
+            >
+              {image.kind === 'attachment' && !isImageAttachment(image) ? (
+                <AttachmentDocumentCard daemon={daemon} attachment={image} />
+              ) : (
+                <AttachmentThumbnail daemon={daemon} image={image} onOpen={() => setOpenKey(keys[index] ?? null)} />
+              )}
+            </TapToLoad>
+          ))}
         </div>
         {hidden > 0 && (
           <button

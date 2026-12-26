@@ -21,6 +21,8 @@ import { BoardError } from './errors.ts';
  * - **A recorded skip silences it** until the session takes a task, which clears the skip (the session owns
  *   both facts, `config.focusCard` and `config.boardSkip`).
  * - **A turn the nudge started is never checked**, so a reply to it cannot start a loop.
+ * - **Never a helper's or a round role's turn**, and never a lead's whose task has no plan or no rounds: those are judged first
+ *   by `../work/built-first-service.ts`, which says when this check has nothing to add.
  * - **Silence when unsure.** A task or a session that cannot be read says nothing rather than guessing.
  *
  * Pure except {@link BoardTurnCheck}, which reads and sends through its ports.
@@ -39,12 +41,12 @@ export const BOARD_CHECK_TAIL = 400;
 export const BOARD_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 /** The tools that write a file: Claude's edit tools and Codex's patch. */
-const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch']);
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'apply_patch']);
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 /** The shell command a tool call ran, if it ran one: `command` or `cmd`, as a string or an argv. */
-const commandOf = (input: unknown): string | undefined => {
+export const commandOf = (input: unknown): string | undefined => {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
   const { command, cmd } = input as { readonly command?: unknown; readonly cmd?: unknown };
   const value = command ?? cmd;
@@ -61,17 +63,22 @@ const mutatingCommands = (binary: string): readonly (readonly [RegExp, string])[
   [new RegExp(`(?:^|[\\s/;&|(])${escapeRegExp(binary)}\\s+new\\b`, 'u'), `${binary} new`],
 ];
 
-/** The tool calls of the session's last turn: everything after its last user-channel message. */
-const lastTurn = (
-  events: readonly TranscriptEvent[],
-): { readonly opener: string; readonly turn: TranscriptEvent[]; readonly startedAt: string | undefined } => {
+/** A session's last turn: the message that opened it, what followed, and when it began. */
+export interface Turn {
+  readonly opener: string;
+  readonly events: readonly TranscriptEvent[];
+  readonly startedAt: string | undefined;
+}
+
+/** The session's last turn: everything after its last user-channel message. */
+export const lastTurn = (events: readonly TranscriptEvent[]): Turn => {
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index] as TranscriptEvent;
     if (event.kind === 'message' && event.role === 'user' && event.inputSource !== 'harness') {
-      return { opener: event.text, turn: events.slice(index + 1), startedAt: event.timestamp };
+      return { opener: event.text, events: events.slice(index + 1), startedAt: event.timestamp };
     }
   }
-  return { opener: '', turn: [...events], startedAt: undefined };
+  return { opener: '', events: [...events], startedAt: undefined };
 };
 
 /**
@@ -79,7 +86,7 @@ const lastTurn = (
  * read-only turn, and for a turn the nudge itself started.
  */
 export function mutatingWork(events: readonly TranscriptEvent[], binary: string): readonly string[] {
-  const { opener, turn } = lastTurn(events);
+  const { opener, events: turn } = lastTurn(events);
   const opened = opener.trimStart();
   // A nudge typed before it lost its `[board] ` tag still started the turn it opened.
   if (opened.startsWith(BOARD_CHECK_OPENING) || opened.startsWith(`[board] ${BOARD_CHECK_OPENING}`)) return [];

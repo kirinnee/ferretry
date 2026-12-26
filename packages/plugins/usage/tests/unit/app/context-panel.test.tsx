@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount } from '@ferretry/app/testing';
 import { compactionSentence } from '../../../app/features/context/growth-chart.tsx';
 import { ContextPanel } from '../../../app/features/context/context-panel.tsx';
@@ -924,6 +925,7 @@ describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
   it('names the lines by number alone when they are too close for "C1", and by "C1" when they are not', async () => {
     // A phone's chart is about 358px wide; the panel's fallback width (560) leaves room for the longer names.
     const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     HTMLElement.prototype.getBoundingClientRect = function () {
       return this.classList.contains('ctx-chart') ? new DOMRect(0, 0, 358, 190) : originalRect.call(this);
     };
@@ -942,7 +944,7 @@ describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
       expect(text(dense.container)).toContain('C1 · lead turn 3');
     } finally {
       dense.unmount();
-      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      putRectBack();
     }
     const sparse = await open(() => contextAnalysis());
     try {

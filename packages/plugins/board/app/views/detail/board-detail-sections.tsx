@@ -439,6 +439,24 @@ export function HistorySection({
   );
 }
 
+/** One row of the asks: a button that opens the ask where the Agenda is offered, else the same words with nothing to open. */
+function AskRow({
+  id,
+  onOpen,
+  children,
+}: {
+  readonly id: string;
+  readonly onOpen: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  if (onOpen === undefined) return <span className="fy-board-detail__askrow">{children}</span>;
+  return (
+    <button className="fy-board-detail__askrow" data-ask-open={id} onClick={onOpen} type="button">
+      {children}
+    </button>
+  );
+}
+
 /**
  * The task's asks, one row each: blocking first, then open, then answered. A list is only a list: a row opens the
  * ask in the Agenda (the same view a `!A5` click opens), where it is answered; nothing is answered here.
@@ -450,44 +468,34 @@ export function AsksList({
 }: {
   readonly asks: TaskAsks;
   readonly names: FerretNames;
-  /** Open one ask in the Agenda, by the ferret whose agenda holds it. */
-  readonly onOpen: (ferret: string, id: string) => void;
+  /** Open one ask in the Agenda, by the ferret whose agenda holds it. Absent where the Agenda is not offered: the rows are plain words. */
+  readonly onOpen?: ((ferret: string, id: string) => void) | undefined;
 }) {
   if (asks.open.length === 0 && asks.resolved.length === 0) {
     return asks.reading ? (
-      <Loading kind="bar" label="Reading the asks…" />
+      <Loading kind="bar" label="Reading the questions…" />
     ) : (
-      <p className="fy-board-detail__quiet">No asks have been raised.</p>
+      <p className="fy-board-detail__quiet">No questions yet.</p>
     );
   }
   return (
     <ul className="fy-board-detail__list" data-kind="asks">
       {asks.open.map(row => (
         <li data-state={row.blocking ? 'blocking' : 'open'} key={`${row.ferret}/${row.id}`}>
-          <button
-            className="fy-board-detail__askrow"
-            data-ask-open={row.id}
-            onClick={() => onOpen(row.ferret, row.id)}
-            type="button"
-          >
+          <AskRow id={row.id} onOpen={onOpen === undefined ? undefined : () => onOpen(row.ferret, row.id)}>
             <strong>{row.blocking ? 'Blocking' : 'Open'}</strong> ·{' '}
             {row.item === null ? `${row.id} from ${names(row.ferret)}` : askHeading(row.item)}
-          </button>
+          </AskRow>
         </li>
       ))}
       {asks.resolved.map(({ sessionId, item }) => (
         <li data-state="resolved" key={`${sessionId}/${item.id}:${item.resolvedAt}`}>
-          <button
-            className="fy-board-detail__askrow"
-            data-ask-open={item.id}
-            onClick={() => onOpen(sessionId, item.id)}
-            type="button"
-          >
+          <AskRow id={item.id} onOpen={onOpen === undefined ? undefined : () => onOpen(sessionId, item.id)}>
             <strong>{item.disposition === 'dismissed' ? 'Dismissed' : 'Answered'}</strong> · {askHeading(item)}
             {item.resolutionNote === null ? null : (
               <span className="fy-board-detail__quiet"> · {item.resolutionNote}</span>
             )}
-          </button>
+          </AskRow>
         </li>
       ))}
     </ul>

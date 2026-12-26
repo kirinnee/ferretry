@@ -329,6 +329,11 @@ export interface PluginFeed {
 export interface PluginSocketListeners {
   /** Only a person's explicit press may ask the shell to confirm a refused stream with its passkey. */
   readonly confirm?: true;
+  /**
+   * The page can do without this stream for a while: it is dialled last, and ends as a drop when the relay has no place for
+   * it. Until its turn `wait` stays closed; `ask`, for a stream that is written to, ends at once.
+   */
+  readonly extra?: 'wait' | 'ask';
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
@@ -682,6 +687,8 @@ export interface CliContext<M extends Manifest> {
     StatePort,
     'write' | 'pathOf' | 'stat' | 'remove' | 'list' | 'removeEmptyDirectory' | 'createPrivateDirectory'
   >;
+  /** Whether another plugin is off on the machine this command talks to, so an answer says no word about it. Not known: false. */
+  pluginOff?(plugin: string): Promise<boolean>;
   /** The time, for a verb that reports or waits. Optional until the fy shell fills it in. */
   readonly clock?: { now(): Instant; nowMs(): number };
   /** Waits, cancellable (a poll loop). */

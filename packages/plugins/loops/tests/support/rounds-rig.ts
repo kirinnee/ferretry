@@ -15,8 +15,12 @@ import type {
   RoundLimits,
   RoundMakers,
   RoundWake,
+  StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
+import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
+import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
+import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -28,6 +32,8 @@ import { world } from './world.ts';
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
+  /** The owner's words the Board says the task comes from. */
+  words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
@@ -35,9 +41,10 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal: StartRefusal | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;
@@ -61,9 +68,19 @@ export class Fakes {
   checks: ChecksRead = { kind: 'read', checks: [] };
   required: RequiredChecks = { kind: 'unprotected' };
   warnings: string[] = [];
+  /** The log lines that are no warning. */
+  said: string[] = [];
+
+  /** Loop or no loop, as the Board answers it. */
+  loop: 'yes' | 'no' | 'throws' | undefined;
 
   board: RoundBoard = {
     facts: async () => this.task,
+    loopOf: async () => {
+      if (this.loop === 'throws') throw new Error('the Board is off');
+      return this.loop;
+    },
+    words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });
       return this.moveResult;
@@ -100,6 +117,34 @@ export class Fakes {
     },
     leadStanding: async lead => (this.leads.has(lead) ? 'live' : this.rosterComplete ? 'gone' : 'unknown'),
   };
+  /** Who started whom, for the end of a run (a role's own parent, the lead, is not needed here). */
+  parents = new Map<string, string>();
+  /** Ferrets a person started. */
+  persons = new Set<string>();
+  /** Who started or revived a ferret last, when it is not the loop itself at the very beginning. */
+  starts = new Map<string, LastStart>();
+  /** Runs in a stop's own queue, right before the ferret is asked whether it still goes. */
+  beforeStop: (ferret: string) => Promise<void> = async () => {};
+  family: RoundFamily = {
+    living: async () =>
+      [...this.standings]
+        .filter(([, standing]) => standing === 'live')
+        .map(([id]) => ({ id, name: id, folder: `/work/${id}`, person: this.persons.has(id) })),
+    below: (root, ferret) => {
+      for (let at: string | undefined = ferret; at !== undefined; at = this.parents.get(at))
+        if (at === root) return true;
+      return false;
+    },
+    lastStart: async ferret => this.starts.get(ferret) ?? { kind: 'known', at: 0, by: 'machine' },
+    stop: async (ferret, reason, still) => {
+      await this.beforeStop(ferret);
+      if (!(await still())) return false;
+      await this.ferrets.stop(ferret, reason);
+      return true;
+    },
+  };
+  /** The timers a look waits by; a test fires them by hand. */
+  timers = new Set<() => void>();
   git: RoundGit = { head: async () => this.head };
   ci: RoundCi = {
     checksOn: async () => this.checks,
@@ -176,6 +221,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
+  const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
   const build = () =>
     new RoundRunner({
       rounds,
@@ -188,8 +234,20 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       commands: fakes.commands,
       wake: fakes.wake,
       limits: fakes.limits,
+      family: new RunFamily({
+        ended: new EndedRuns(w.db),
+        active: async () => await runs.active(),
+        family: fakes.family,
+        info: (what, detail) => fakes.said.push(`${what} ${JSON.stringify(detail)}`),
+        nowMs: () => fakes.now,
+        after: (_ms, fire) => {
+          fakes.timers.add(fire);
+          return () => fakes.timers.delete(fire);
+        },
+        warn,
+      }),
       nowMs: () => fakes.now,
-      warn: (what, detail) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`),
+      warn,
     });
   const ledger = new Ledger(loops, w.db);
   const runner = build();
@@ -261,4 +319,33 @@ export async function toReviewing(r: Rig, head: string, n = 1): Promise<string> 
   await r.ticks(1); // checkpoint
   await r.ticks(1); // starts the reviewer
   return r.fakes.ferretOf(n, 'reviewer-0');
+}
+
+/** What a launch that failed says, as the real start gate words it (the first answer of the launch, and the stock answer of every later ask). */
+export const FAILED_LAUNCH =
+  "the ferret's assigned task was typed into its pane but its agent did not take it, so the ferret was stopped.";
+export const LAUNCH_OVER =
+  'this request id started a ferret whose launch was cut short and never ran, so nothing was started again: use a new request id to start another';
+
+/**
+ * The first `failures` launches of the rig FAIL (a program that showed no box in time). A request id whose launch failed answers `over` for ever
+ * after; a new id is a new launch. `first`: the answer to the launch itself, `over` (the adapter read the reservation: the launch's own
+ * sentence, marked) or `plain` (today's: a sentence only, the next ask hears `over`). A refusal the test sets (`startRefusal`) comes first and is
+ * no launch. Returns the request ids that were launched for real, in order.
+ */
+export function failingLaunches(r: Pick<Rig, 'fakes'>, failures: number, first: 'over' | 'plain' = 'over'): string[] {
+  const launched: string[] = [];
+  const dead = new Set<string>();
+  const good = r.fakes.ferrets.start;
+  r.fakes.ferrets.start = async request => {
+    if (r.fakes.startRefusal !== undefined) return err(r.fakes.startRefusal);
+    if (dead.has(request.requestId)) return err({ over: true as const, sentence: LAUNCH_OVER });
+    launched.push(request.requestId);
+    if (launched.length > failures) return await good(request);
+    dead.add(request.requestId);
+    return err(
+      first === 'over' ? { over: true as const, sentence: FAILED_LAUNCH, launch: FAILED_LAUNCH } : FAILED_LAUNCH,
+    );
+  };
+  return launched;
 }

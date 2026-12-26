@@ -12,6 +12,7 @@
  * exactly as one literal would have.
  */
 import type { EventDef } from '../contract/define.ts';
+import type { SettableDecl } from './settables.ts';
 import type {
   AppActionDecl,
   HookOffer,
@@ -40,6 +41,7 @@ export interface FragmentParts {
     readonly screens?: readonly ScreenDecl[];
     readonly panels?: readonly PanelDecl[];
     readonly settings?: readonly SettingsTabDecl[];
+    readonly settables?: readonly SettableDecl[];
     readonly renderers?: readonly RendererDecl[];
     readonly layouts?: readonly LayoutDecl[];
     readonly themes?: readonly LayoutDecl[];
@@ -73,6 +75,7 @@ export interface ManifestFragment<Parts extends FragmentParts> {
     readonly screens: Section<Group<Parts, 'ui'>, 'screens'>;
     readonly panels: Section<Group<Parts, 'ui'>, 'panels'>;
     readonly settings: Section<Group<Parts, 'ui'>, 'settings'>;
+    readonly settables: Section<Group<Parts, 'ui'>, 'settables'>;
     readonly renderers: Section<Group<Parts, 'ui'>, 'renderers'>;
     readonly layouts: Section<Group<Parts, 'ui'>, 'layouts'>;
     readonly themes: Section<Group<Parts, 'ui'>, 'themes'>;
@@ -122,6 +125,7 @@ export function manifestFragment<const Parts extends FragmentParts>(
       screens: ui?.screens ?? none(),
       panels: ui?.panels ?? none(),
       settings: ui?.settings ?? none(),
+      settables: ui?.settables ?? none(),
       renderers: ui?.renderers ?? none(),
       layouts: ui?.layouts ?? none(),
       themes: ui?.themes ?? none(),

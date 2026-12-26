@@ -1,3 +1,4 @@
+import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { ItemsAsks, HoldFacts, TrippedRun, WatchFacts } from '../../daemon/lib/items/owner-items.ts';
 import { OwnerItems } from '../../daemon/lib/items/owner-items.ts';
 
@@ -25,6 +26,8 @@ const fakeAsks = () => {
       const key = meta.raiseKey ?? '';
       const found = items.find(item => item.key === key);
       if (found !== undefined) return found.id;
+      // Whatever Loops raises about a task is in the owner's words: no id, no command, no path.
+      checkItemWords({ title: String(input.title), why: String(input.why), context: String(input.context ?? '') });
       const id = `A${String(items.length + 1)}`;
       items.push({ id, key, state: 'open', input });
       raised.push({ key, input });

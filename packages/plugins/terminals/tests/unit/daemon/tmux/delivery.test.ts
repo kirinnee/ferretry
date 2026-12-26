@@ -668,7 +668,7 @@ describe('submit classification read from the composer', () => {
 
 describe('the composer state a fill may type into', () => {
   const POINTER =
-    'Read the file /Users/erng/.ferretry/state/sessions/s/turns/turn-026.md now, then carefully follow every ' +
+    'Read the file /Users/sam/.ferretry/state/sessions/s/turns/turn-026.md now, then carefully follow every ' +
     'instruction inside it. This is your complete task for this turn.';
   const at = (visible: string, cursorX?: number, cursorY?: number): DeliveryFrame => ({
     alive: true,
@@ -1298,6 +1298,100 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
     should(classifySubmit(frame, 'say hello', 'chars')).deepEqual({ kind: 'delivered', outcome: 'turn-started' });
     // And a /model that was merely QUOTED in a sentence is not a command.
     should(classifySubmit(frame, 'please run /model later', 'chars')).deepEqual({
+      kind: 'delivered',
+      outcome: 'turn-started',
+    });
+  });
+});
+
+/**
+ * The sender must NEVER hear "delivered" for a text that still stands in the box. After Enter, a message with a `|` at
+ * the wrap that a swallowed Enter left typed was read back without its `|`, so it no longer matched the payload and
+ * `classifySubmit` answered `turn-started` for a text still in the composer.
+ */
+describe('a pipe at the wrap: Enter swallowed, the text still stands in the box', () => {
+  const RULE = '─'.repeat(40);
+  const PAYLOAD = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn ooo | grep -n own-kill';
+  const WRAPPED = ['aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn ooo |', 'grep -n own-kill'];
+  const claudeBox = (...rows: readonly string[]): string =>
+    [RULE, ...rows, RULE, '  ⏵⏵ bypass permissions on'].join('\n');
+  const frameOf = (visible: string, over: Partial<DeliveryFrame> = {}): DeliveryFrame => ({
+    alive: true,
+    dead: false,
+    promptReady: false,
+    cursorX: 18,
+    cursorY: 2,
+    visible,
+    ...over,
+  });
+
+  it('should say holding, not delivered, for a wrapped message whose row ends in a pipe', () => {
+    const frame = frameOf(claudeBox(`❯ ${WRAPPED[0]}`, `  ${WRAPPED[1]}`));
+    should(classifySubmit(frame, PAYLOAD, 'chars')).deepEqual({ kind: 'holding' });
+  });
+
+  it('should say holding for a message whose wrapped row BEGINS with a pipe', () => {
+    const text = 'first part of a long row | second part';
+    const frame = frameOf(claudeBox('❯ first part of a long row', '  | second part'), { cursorX: 16, cursorY: 2 });
+    should(classifySubmit(frame, text, 'chars')).deepEqual({ kind: 'holding' });
+  });
+
+  it('should say holding for a message that simply ends with a pipe', () => {
+    const frame = frameOf(claudeBox('❯ run a | b |'), { cursorX: 15, cursorY: 1 });
+    should(classifySubmit(frame, 'run a | b |', 'chars')).deepEqual({ kind: 'holding' });
+  });
+
+  it('should still say delivered once the text has left the box', () => {
+    const frame = frameOf(claudeBox('❯ ', ''), { cursorX: 2, cursorY: 1 });
+    should(classifySubmit(frame, PAYLOAD, 'chars')).deepEqual({ kind: 'delivered', outcome: 'turn-started' });
+  });
+
+  it("should count a person's own unsent text that ends in a pipe as an occupied composer", () => {
+    const frame = frameOf(claudeBox('❯ grep foo |'), { cursorX: 14, cursorY: 1 });
+    should(occupiedComposer(frame)).equal('grep foo |');
+    should(composerState(frame)).deepEqual({ kind: 'input', text: 'grep foo |' });
+  });
+
+  it("should keep a person's wrapped table in the box as it is typed", () => {
+    const frame = frameOf(claudeBox('❯ | a | b |', '  |---|---|', '  | 1 | 2 |'), { cursorX: 11, cursorY: 3 });
+    should(occupiedComposer(frame)).equal('| a | b |\n|---|---|\n| 1 | 2 |');
+  });
+});
+
+/** The landing proof BEFORE Enter, for both harnesses: a message with a pipe at the wrap must read as landed. */
+describe('a pipe at the wrap: the landing proof before Enter', () => {
+  const RULE = '─'.repeat(40);
+  const PAYLOAD = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn ooo | grep -n own-kill';
+  const ROWS = ['aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn ooo |', 'grep -n own-kill'];
+  const landed = (visible: string, x: number, y: number) =>
+    composerLanding({ alive: true, dead: false, promptReady: false, cursorX: x, cursorY: y, visible }, PAYLOAD, false);
+
+  it("should prove the wrapped message landed in Claude's box (two rules, no side frame)", () => {
+    const frame = [RULE, `❯ ${ROWS[0]}`, `  ${ROWS[1]}`, RULE, '  ⏵⏵ bypass permissions on'].join('\n');
+    should(landed(frame, 18, 2)).equal('chars');
+  });
+
+  it('should prove it for Codex (`›`, indented continuation rows, no rule under the box)', () => {
+    const frame = [`› ${ROWS[0]}`, `  ${ROWS[1]}`, '', '  gpt-5 default · ~/work'].join('\n');
+    should(landed(frame, 18, 1)).equal('chars');
+  });
+});
+
+describe('pasted text with a pipe in it', () => {
+  it('should not read a pipe at all: the box draws the collapsed paste as a chip, so a swallowed Enter is still holding', () => {
+    const text = 'rows | of\na table |\n| end';
+    const chip = '[Pasted text #1 +2 lines]';
+    const frame: DeliveryFrame = {
+      alive: true,
+      dead: false,
+      promptReady: false,
+      visible: ['─'.repeat(40), `❯ ${chip}`, '─'.repeat(40), '  ⏵⏵ bypass permissions on'].join('\n'),
+      cursorX: 27,
+      cursorY: 1,
+    };
+
+    should(classifySubmit(frame, text, 'placeholder')).deepEqual({ kind: 'holding' });
+    should(classifySubmit({ ...frame, visible: frame.visible.replace(chip, '') }, text, 'placeholder')).deepEqual({
       kind: 'delivered',
       outcome: 'turn-started',
     });

@@ -51,3 +51,46 @@ export function withJevHandoff(
     }),
   };
 }
+
+/** Jev's one small question is held for the daemon's own lateness or memory; a port set that names no such rule follows the investigations' hold. */
+export function jevHeldBy(ports: {
+  readonly jevHeld?: () => boolean;
+  readonly investigationsHeld?: () => boolean;
+}): boolean {
+  return (ports.jevHeld ?? ports.investigationsHeld)?.() === true;
+}
+
+/**
+ * Jev was not asked because the daemon itself is busy: ONE log line and ONE `not_asked / busy` record per flag (the Warden page
+ * shows it). Nothing is saved up: the flag is judged anew at the next look, and a flag that already has a record adds nothing.
+ */
+export function noteJevBusy(
+  state: WardenRuntimeState,
+  anomalies: readonly { readonly sessionId: string; readonly kind: string }[],
+  journal: { readonly record: (type: string, data: Record<string, unknown>) => void },
+): WardenRuntimeState {
+  let next = state;
+  for (const anomaly of anomalies) {
+    if (next.jevBefore?.[jevHandoffKey(anomaly.sessionId, anomaly.kind)] !== undefined) continue;
+    journal.record('fleet.warden_jev_held', { sessionId: anomaly.sessionId, kind: anomaly.kind, why: 'busy' });
+    next = withJevBefore(next, anomaly, { verdict: 'not_asked', why: 'busy' });
+  }
+  return next;
+}
+
+/**
+ * Whether the DAEMON itself is late or out of memory: the only pressure that holds Jev's one small question. The hold's
+ * `reason` names the winning cause only (load beats a late loop), so the strain, which names every active cause, is read too.
+ */
+export function daemonBusy(
+  hold: { readonly shedOptional: boolean; readonly reason: string } | undefined,
+  strain: { readonly delayed?: true; readonly daemonMemoryBytes?: number } | undefined,
+): boolean {
+  if (hold?.shedOptional !== true) return false;
+  return (
+    hold.reason === 'daemon-memory' ||
+    hold.reason === 'delay' ||
+    strain?.delayed === true ||
+    strain?.daemonMemoryBytes !== undefined
+  );
+}

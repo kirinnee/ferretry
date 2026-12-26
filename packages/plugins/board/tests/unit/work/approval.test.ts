@@ -106,6 +106,31 @@ describe('whoApproves: a plan follows its spec', () => {
   });
 });
 
+describe('whoApproves: a tiny task with a loop', () => {
+  test('a tiny make task with "loop: yes" takes its three-line plan at once: no yes, whoever had the idea and whatever the topic says', () => {
+    for (const idea of ['owner', 'agent', 'mix'] as const)
+      for (const autonomy of ['ask', 'own'] as const)
+        expect(whoApproves(input({ idea, autonomy, tinyWithLoop: true }))).toMatchObject({
+          approver: 'none',
+          reasons: [{ code: 'tiny-with-loop' }],
+        });
+  });
+  test('it is false by default and for any other kind: the owner is asked as before', () => {
+    expect(whoApproves(input({ tinyWithLoop: false }))).toMatchObject({ approver: 'owner' });
+    expect(whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', tinyWithLoop: true }))).toMatchObject({
+      approver: 'owner',
+    });
+  });
+  test('the owner triggers still win: a new decision, a crossed bound, a hard-to-undo tag', () => {
+    expect(codes({ tinyWithLoop: true, decisions: ['new'] })).toEqual(['new-decision']);
+    expect(codes({ tinyWithLoop: true, crossedBound: true })).toEqual(['crossed-bound']);
+    expect(codes({ tinyWithLoop: true, riskTags: ['data'] })).toEqual(['hard-to-undo-risk']);
+  });
+  test('a plan still follows its spec', () => {
+    expect(codes({ subject: 'plan', tinyWithLoop: true })).toEqual(['plan-follows-spec']);
+  });
+});
+
 describe('whoApproves: a mitigation of an emergency', () => {
   const mitigation = (overrides: Partial<ApprovalInput> = {}) =>
     whoApproves(input({ kind: 'act', idea: 'agent', autonomy: 'ask', mitigation: true, ...overrides }));

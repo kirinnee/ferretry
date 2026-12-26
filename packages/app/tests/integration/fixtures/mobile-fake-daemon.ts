@@ -631,7 +631,7 @@ const ROW_AT = '2026-08-01T09:00:00.000Z';
 const boardRow = (index: number) => ({
   format: 1,
   id: `F${100 + index}`,
-  machineId: 'kirin-box',
+  machineId: 'studio-box',
   projectId: ROW_PROJECT,
   laneId: 'doing',
   lane: 'doing',
@@ -925,8 +925,8 @@ const LOGINS = {
       harness: 'claude-code',
       harnesses: ['claude-code'],
       store: 'host',
-      email: 'kirin@werkvorm.example',
-      label: 'Kirin (personal)',
+      email: 'sam@werkvorm.example',
+      label: 'Sam (personal)',
       needsLabel: false,
       sharedWithTerminal: true,
       status: loginStatus('ready', 'Ready', 'access_current', 'The access token is current.'),
@@ -941,7 +941,7 @@ const LOGINS = {
       harness: 'codex',
       harnesses: ['codex'],
       store: 'host',
-      email: 'kirin@lighthouse-tools.example',
+      email: 'sam@lighthouse-tools.example',
       label: 'Codex (work)',
       needsLabel: false,
       sharedWithTerminal: true,
@@ -1274,7 +1274,7 @@ const MACHINE_VIEW = {
   authority: { mayApply: true, applyRefusal: 'granted' },
 };
 
-// ─── devices (Settings › Devices: the paired-device list; `Liftoff Browser` is the one this phone is) ───────────
+// ─── devices (Settings › Devices: the paired-device list; `Office Browser` is the one this phone is) ───────────
 const capabilityGrants = (narrow: (capability: string) => { use: boolean; configure: boolean }) =>
   Object.fromEntries(
     ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
@@ -1287,7 +1287,7 @@ const PAIRED_DEVICES = {
   devices: [
     {
       id: 'fy_device_id_7Kd9mZqT3vNwXrP2bLh5Ys',
-      name: 'Liftoff Browser',
+      name: 'Office Browser',
       platform: 'browser',
       createdAt: agoReal(45 * 24 * 60),
       lastSeenAt: agoReal(4),
@@ -1348,7 +1348,7 @@ const PASSKEYS_VIEW = {
     },
   ],
   registration: 'confirm-existing',
-  deviceName: 'Liftoff Browser',
+  deviceName: 'Office Browser',
   clientName: 'fy',
 };
 
@@ -1418,14 +1418,14 @@ const AUDIT_VIEW = {
     {
       at: agoReal(26),
       event: 'terminal.opened',
-      actor: { kind: 'device', deviceId: 'fy_device_id_7Kd9mZqT3vNwXrP2bLh5Ys', deviceName: 'Liftoff Browser' },
+      actor: { kind: 'device', deviceId: 'fy_device_id_7Kd9mZqT3vNwXrP2bLh5Ys', deviceName: 'Office Browser' },
       outcome: 'succeeded',
       detail: { ferret: 'zoe' },
     },
     {
       at: agoReal(19),
       event: 'secrets.used',
-      actor: { kind: 'device', deviceId: 'fy_device_id_7Kd9mZqT3vNwXrP2bLh5Ys', deviceName: 'Liftoff Browser' },
+      actor: { kind: 'device', deviceId: 'fy_device_id_7Kd9mZqT3vNwXrP2bLh5Ys', deviceName: 'Office Browser' },
       subject: 'LIGHTHOUSE_STRIPE_TEST_KEY',
       outcome: 'succeeded',
       detail: { by: 'zoe' },
@@ -1733,23 +1733,23 @@ const SKILLS_VIEW = {
     {
       runtime: 'claude-personal',
       harness: 'claude-code',
-      home: '/Users/kirin/.ferretry/homes/claude-personal',
+      home: '/Users/sam/.ferretry/homes/claude-personal',
       skills: [
         {
           name: 'babysit-pr',
           description: 'Keep a PR green until it merges',
           harness: 'claude-code',
           scope: 'ferretry',
-          path: '/Users/kirin/.ferretry/skills/babysit-pr/SKILL.md',
+          path: '/Users/sam/.ferretry/skills/babysit-pr/SKILL.md',
           runtimes: ['claude-personal'],
           toggle: { supported: true, enabled: true },
         },
         {
-          name: 'liftoff-ops',
-          description: 'Run Liftoff operations through loctl, never raw kubectl',
+          name: 'office-ops',
+          description: 'Run Office operations through loctl, never raw kubectl',
           harness: 'claude-code',
           scope: 'ferretry',
-          path: '/Users/kirin/.ferretry/skills/liftoff-ops/SKILL.md',
+          path: '/Users/sam/.ferretry/skills/office-ops/SKILL.md',
           runtimes: ['claude-personal', 'claude-side'],
         },
         {
@@ -1757,14 +1757,14 @@ const SKILLS_VIEW = {
           description: 'Charts that read as one system, in light and dark',
           harness: 'claude-code',
           scope: 'user',
-          path: '/Users/kirin/.claude/skills/dataviz/SKILL.md',
+          path: '/Users/sam/.claude/skills/dataviz/SKILL.md',
           runtimes: ['claude-personal'],
           shadowedBy: 'ferretry',
         },
       ],
     },
     // The empty home is the honest thing: this runtime's home has no skills of its own yet.
-    { runtime: 'codex-work', harness: 'codex', home: '/Users/kirin/.ferretry/homes/codex-work', skills: [] },
+    { runtime: 'codex-work', harness: 'codex', home: '/Users/sam/.ferretry/homes/codex-work', skills: [] },
   ],
   projects: [
     {
@@ -1835,6 +1835,7 @@ const WARDEN_CONFIG = {
     waitMinutes: 10,
     maxMovesPerHour: 1,
     minHeadroomPercent: 20,
+    nearLimitPercent: 95,
   },
   layers: { jev: false, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },

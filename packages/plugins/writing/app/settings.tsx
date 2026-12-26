@@ -5,7 +5,7 @@
  * owner their draft: it stays in the editor, the text stored now is shown beside it, and they retry or take it. A save
  * that is HELD says the old prompt is still in effect. Running ferrets are told a saved prompt; new ones read it at launch.
  */
-import { SettingGroup, useRead, useAction } from '@ferretry/app';
+import { SettingGroup, UnsavedHint, useRead, useAction } from '@ferretry/app';
 import { endpointsClient, type PluginClient } from '@ferretry/kernel/manifest';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { RotateCcw, Save } from 'lucide-react';
@@ -49,8 +49,10 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
   const [saved, setSaved] = useState(false);
   /** The text stored now, shown beside the draft after a refused save (the owner's draft is never replaced by it). */
   const [stored, setStored] = useState<string | null>(null);
-  /** A save that went in as a HELD edit: the old prompt is still the one in effect. */
-  const [held, setHeld] = useState(false);
+  /** The words of a save that went in as a HELD edit: they are in the file, but the old prompt is still the one in effect. */
+  const [held, setHeld] = useState<string | null>(null);
+  /** Typed and in no file yet: leaving the page would lose it. */
+  const unsaved = document !== null && text !== document.text && text !== held;
 
   const show = (next: WritingDocument) => {
     read.set(() => next);
@@ -62,7 +64,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
     setDraft(current => current ?? document.text);
     setError(null);
     setSaved(false);
-    setHeld(false);
+    setHeld(null);
     setStored(null);
     try {
       const next = await api.write({ body: { text, etag: document.etag } });
@@ -70,7 +72,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
       show(next);
       // A held save keeps what the owner wrote in the editor: it is on disk, waiting for them.
       if (!tookEffect) setDraft(text);
-      setHeld(!tookEffect);
+      setHeld(tookEffect ? null : text);
       setSaved(tookEffect);
     } catch (reason) {
       setError(writingErrorMessage(reason));
@@ -130,6 +132,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
             >
               Use the built-in prompt
             </Button>
+            <UnsavedHint dirty={unsaved} />
             {saved && (
               <span role="status" className="text-meta text-muted">
                 Saved. Running ferrets were told; new ferrets follow it.
@@ -144,7 +147,7 @@ export function WritingSettings({ connection }: { readonly connection: WritingCo
           {document !== null && document.held.length > 0 && (
             <p role="status" className="m-0 text-meta text-warn">
               An edit of writing.yaml is held until you confirm it in the Files panel: {sentenceOf(document.held)}
-              {held ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
+              {held !== null ? ' Your save is that edit, so the old prompt is still in effect.' : ''}
             </p>
           )}
           {stored !== null && (

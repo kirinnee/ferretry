@@ -290,6 +290,20 @@ describe('handing over a queue', () => {
     }
   });
 
+  it('should type nothing into a standing question however often Ferrets says its idle ferret changed', async () => {
+    // A turn that moves inside idle (your-turn -> needs-input, and back) is announced with no state change: each
+    // announcement is one more look here, and the screen still shows the question every time.
+    const world = new World(message('a', 'human'));
+    world.pane = pane({ activeWork: false, blockingPrompt: 'Do you want to proceed?' });
+    await world.deliverer.enqueued(ID);
+
+    for (let announced = 0; announced < 4; announced += 1) await world.deliverer.changed(ID);
+
+    should(world.handed).be.empty();
+    should(world.state('a')?.waitReason).equal('dialog');
+    should(world.state('a')?.state).equal('queued');
+  });
+
   it('should type nothing else while one message is unproven, and settle it from the send ledger', async () => {
     const world = new World(message('a', 'human'), message('b', 'human', 1));
     world.answers.push({ kind: 'unproven' });

@@ -292,8 +292,11 @@ describe('what a ferret is refused for, in a sentence that names the field and t
     expect(problem({ tabs: undefined })).toContain('tabs is missing');
     expect(problem({ tabs: [] })).toContain('tabs is empty');
   });
-  test('the topic is named, once', () => {
-    expect(problem({ topic: undefined })).toContain('newTopic');
+  test('the topic is named at most once; whether one must be named is the daemon\u2019s to say, and a page of a topic needs one', () => {
+    expect(problem({ topic: undefined })).toBe('ACCEPTED');
+    expect(problem({ topic: undefined, tabs: [{ id: 'plan', 'from-topic': 'plan' }] })).toContain(
+      'it needs `topic: A12`',
+    );
     expect(problem({ newTopic: 'Another' })).toContain('not both');
   });
   test('a file never carries ticks', () => {

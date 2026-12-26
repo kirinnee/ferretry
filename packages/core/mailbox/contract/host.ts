@@ -57,6 +57,7 @@ export interface ClaudeChannel {
       readonly notice?: true;
       readonly agenda?: true;
       readonly loops?: true;
+      readonly board?: true;
     },
     fromName: string | undefined,
   ): string | undefined;

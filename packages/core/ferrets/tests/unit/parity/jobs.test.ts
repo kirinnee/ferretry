@@ -1,4 +1,4 @@
-import { PERSON_ORIGIN } from '../../../contract/index.ts';
+import { OWN_KILL_ENV, PERSON_ORIGIN } from '../../../contract/index.ts';
 /**
  * Parity rows J-0001, J-0260 (docs/design/rebuild-parity.tsv): the turn watch, mounted in Ferrets (U4); J-0240: the live
  * readout and the transcript signal on `GET /v1/events`, mounted in Ferrets (U5).
@@ -402,6 +402,16 @@ describe('the turn watch (U4, ruling #27 Q3: mounted in Ferrets)', () => {
     const id = await start(h, 'gale');
     const env = vault.asked.at(-1) ?? {};
     expect(env[MEDIA_FOLDER_VARIABLE]).toEndWith(`/sessions/${id}/media`);
+    await h.stop();
+  });
+
+  test('own-kill: when the daemon’s own PATH cannot be read (this host refuses the fact) the pane gets neither our folder nor a PATH of our making: the start of a host without the part', async () => {
+    const { h, vault } = await host();
+    await start(h, 'finch');
+    const env = vault.asked.at(-1) ?? {};
+    expect(env[OWN_KILL_ENV]).toBeUndefined();
+    expect(env['PATH'] ?? '').not.toContain('own-kill');
+    expect(env['PATH'] ?? '').not.toBe('/usr/local/bin:/usr/bin:/bin');
     await h.stop();
   });
 });

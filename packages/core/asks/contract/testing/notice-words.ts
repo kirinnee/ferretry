@@ -78,3 +78,71 @@ export function checkNoticeWords(words: CheckedWords): void {
   if (faults.length > 0)
     throw new Error(`the notice "${words.title}" is not understandable:\n- ${faults.join('\n- ')}`);
 }
+
+/** What the program never says on an item about a task: the item links the task, so its title names it, and the presses are the way to answer. */
+const NOT_ON_AN_ITEM: readonly (readonly [string, RegExp])[] = [
+  ['the id of a task or an ask', /(?<![\w-])[&^]?[A-Z][1-9]\d*(?![\w-])/u],
+  ['a command', /(?<![\w-])fy [a-z]/u],
+  ['a path', /(?:^|[\s`"'(])(?:~|\.{1,2})?\/[\w.~-]|[\w.-]+\/[\w./-]*\.[a-z]{1,6}\b|`[^`\s]*\/[^`\s]*`/u],
+  ['a file name', /(?<![\w/-])[\w-]+\.(?:[cm]?[jt]sx?|jsonl?|ya?ml|md|sh|toml|css|html|sqlite|lock)\b/u],
+];
+
+/** The words of an item by the place they stand in: every one the owner reads, and what follows a press too. */
+export type ItemTexts = Readonly<Record<string, string | undefined>>;
+
+/**
+ * What is wrong with the words of an item the program raises about a task, in sentences. It is stricter than {@link noticeWordFaults}: no id, no
+ * command, no path and no file name anywhere, in backticks or not. The task's own title is a person's or a ferret's, so a test gives it a plain one.
+ */
+export const itemWordFaults = (texts: ItemTexts): readonly string[] =>
+  Object.entries(texts).flatMap(([place, text]) => {
+    const said = NOT_ON_AN_ITEM.flatMap(([what, pattern]) => {
+      const found = pattern.exec(text ?? '')?.[0].trim();
+      return found === undefined ? [] : [`${place} holds ${what} ("${found}")`];
+    });
+    const id = idInWords(text ?? '');
+    return id === undefined ? said : [...said, `${place} holds an id ("${id}")`];
+  });
+
+/** Throws what {@link itemWordFaults} finds. The rigs of the Board's and Loops' tests run it on EVERY item that is raised in them. */
+export function checkItemWords(texts: ItemTexts): void {
+  const faults = itemWordFaults(texts);
+  if (faults.length > 0)
+    throw new Error(`the item "${texts.title}" is not in the owner's words:\n- ${faults.join('\n- ')}`);
+}
+
+/** The parts of an agenda item that hold words. */
+interface WordedAgenda {
+  readonly title: string;
+  readonly premise: string;
+  readonly context?: string | undefined;
+  readonly whereWeAre: string;
+  readonly rounds: readonly {
+    readonly after?: string | undefined;
+    readonly action: {
+      readonly type: string;
+      readonly why?: string | undefined;
+      readonly options?:
+        | readonly { readonly label?: string | undefined; readonly detail?: string | undefined }[]
+        | undefined;
+    };
+  }[];
+}
+
+/** Every text of an agenda item, by its place. */
+export const agendaTexts = (agenda: WordedAgenda): ItemTexts => ({
+  title: agenda.title,
+  premise: agenda.premise,
+  context: agenda.context,
+  'where we are': agenda.whereWeAre,
+  ...Object.fromEntries(
+    agenda.rounds.flatMap(({ after, action }, round) => [
+      [`after (${String(round + 1)})`, after],
+      [`why (${String(round + 1)})`, action.why],
+      ...(action.options ?? []).map((option, nth) => [
+        `press ${String(nth + 1)} (${String(round + 1)})`,
+        `${option.label ?? ''} ${option.detail ?? ''}`,
+      ]),
+    ]),
+  ),
+});

@@ -183,15 +183,36 @@ function setAddress(w: World, origin: string): void {
 const V4_ADDRESS = `https://ferretry${'.'}pages.dev`;
 
 describe('merge-check.sh', () => {
-  test('green: seven lines OK, the address read from the commit, shas printed, exit 0', () => {
+  test('green: eight lines OK, the address read from the commit, shas printed, exit 0', () => {
     const w = world();
     const r = run(w, w.candidate, w.record(w.live));
     expect(r.text).not.toContain('FAIL');
     expect(r.code).toBe(0);
-    expect(r.text.match(/^OK /gm)?.length).toBe(7);
+    expect(r.text.match(/^OK /gm)?.length).toBe(8);
     expect(r.text).toContain('OK   app address https://ferretry-v5.pages.dev');
     expect(r.text).toContain(`used: commit=${w.candidate}`);
     expect(r.text).toContain(`main=${git(w.work, 'rev-parse', 'main')}`);
+  });
+
+  test('red 7: a skip marker in the checked message, where GitHub would start nothing', () => {
+    const w = world();
+    const c = candidateWith(w, 'skips', () => mergeMainWith(w, 'Merge 5.0\n\nonly docs [skip ci]', () => {}));
+    const r = run(w, c, w.record(w.live));
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("FAIL the commit's message has [skip ci]");
+    expect(r.text.match(/^FAIL/gm)?.length).toBe(1);
+  });
+
+  test('red 7: a message that is empty or cannot be read is never "no marker"', () => {
+    const w = world();
+    const c = candidateWith(w, 'silent', () => {
+      mergeMainWith(w, 'Merge 5.0', () => {});
+      git(w.work, 'commit', '-q', '--amend', '--allow-empty-message', '-m', '');
+    });
+    const r = run(w, c, w.record(w.live));
+    expect(r.code).toBe(1);
+    expect(r.text).toContain("FAIL the commit's message could not be read for skip markers");
+    expect(r.text.match(/^FAIL/gm)?.length).toBe(1);
   });
 
   test('red 1: main is not an ancestor', () => {

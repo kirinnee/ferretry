@@ -31,7 +31,7 @@ describe('a runner trip reaches no Asks port', () => {
     const told = r.fakes.sent.at(-1)?.message ?? '';
     expect(told).toContain('F12 is now failed: the task failed on its deadline');
     expect(told).toContain('Nobody was asked and no item was raised');
-    expect(told).toContain('you decide what comes next');
+    expect(told).toContain('you decide (tell the owner, or write a new spec)');
     expect(told).not.toContain('one item on his agenda');
     expect(told).not.toContain('do not start the rounds again until he answers');
 

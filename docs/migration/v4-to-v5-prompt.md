@@ -93,7 +93,7 @@ Ferrets and terminals run on after a daemon stop, so **restarting the computer**
 > Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then `fy daemon install`, and Ferretry starts empty. Or point FY_HOME at another folder.
 > If it is a Ferretry 5 home whose home.json was lost, restore home.json from a backup.
 
-That is the order of "Replace 4 by 5 on this machine" above: `fy daemon uninstall`, restart the computer, move the folder (keep it, do not delete it), `fy daemon install`. A wrong jump loses no data. "Or point FY_HOME at another folder" is for a computer without a Ferretry 4 service; if Ferretry 4 runs as a service, follow the order. When the install line or Homebrew is what refuses, the last step reads "run it again" instead of `fy daemon install`: Ferretry 5 was not put in place, so `fy` is still version 4 and `fy daemon install` would start an empty version 4.
+That is the order of "Replace 4 by 5 on this machine" above: `fy daemon uninstall`, restart the computer, move the folder (keep it, do not delete it), `fy daemon install`. A wrong jump loses no data. "Or point FY_HOME at another folder" is for a computer without a Ferretry 4 service; if Ferretry 4 runs as a service, follow the order. When the install line is what refuses, the last step reads "run it again" instead of `fy daemon install`: Ferretry 5 was not put in place, so `fy` is still version 4 and `fy daemon install` would start an empty version 4. Homebrew says both, in this order: run the Homebrew command again, then `fy daemon install`.
 
 ## The way back to 4
 
@@ -119,13 +119,12 @@ Anything you did in 5.0 stays in the folder you moved away. Version 4 never sees
 
 ## Not run by the author of this page
 
-Walked on test Linux machines: 5.0 refusing a version 4 folder from the install line and from the deb, the install line run again after the folder was moved, and the way back to 4 that `fy` prints for the deb. Not on a Mac, not the rpm.
+Walked on test Linux machines: 5.0 refusing a version 4 folder from the install line and from the deb, the install line run again after the folder was moved, and the way back to 4 that `fy` prints for the deb. On GitHub's Macs: `ferretry@5` by its full name, its refusal of a version 4 folder, and the way back to `ferretry@4`. Not the rpm.
 
 Read from the version 4 and 5 code and docs, never run:
 
 - `sudo apt-mark hold fy` and `sudo dnf versionlock add fy` (standard tools; the package name `fy` is from INSTALLATION.md).
 - `nix profile list`, `nix profile remove`, `nix profile install` and `nix profile rollback` on a real profile.
 - `fy daemon uninstall|install|status|which`, the computer restart and every `mv` step for Homebrew and a Nix profile: the whole replace and the way back. (Read in both versions: `uninstall` takes the service away and may leave a daemon running that was started by hand, which is why the restart is needed; `install` installs the service and starts the daemon under it.)
-- The `brew uninstall` and `brew install --cask` lines for `ferretry`, `ferretry@4` and `ferretry@5`.
 
 Seen: the tag `v4.297.4` exists, and its `install.sh` answers HTTP 200.

@@ -126,6 +126,24 @@ describe('fy onboard: find before asking', () => {
     expect(plain.checked).toEqual([]);
   });
 
+  test('--yes says what is missing AND the command that gets it, though nothing is asked', async () => {
+    const tmux = {
+      id: 'tmux',
+      label: 'tmux',
+      state: 'missing',
+      needed: 'required',
+      line: 'Claude Code and Codex ferrets need tmux, and it is not on this machine.',
+      fix: 'Install it with `brew install tmux`.',
+    };
+    const daemon = new FakeDaemon([step('onboarding', 'host-tools', 'Tools on this machine', 10)], {
+      'GET /v1/onboarding/host-tools': { platform: 'darwin', tools: [tmux] },
+    });
+    const result = await run(daemon, { yes: true });
+    expect(result.questions).toEqual([]);
+    expect(result.reports[0]).toBe(`  - Tools on this machine  ${tmux.line} ${tmux.fix} Left for later.`);
+    expect(result.code).toBe(0);
+  });
+
   test('running it twice is the same as once', async () => {
     const daemon = new FakeDaemon([harness()], { [CLAUDE_ROUTE]: installedClaude });
     await run(daemon);

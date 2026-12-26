@@ -72,8 +72,8 @@ describe('fy harness claude-code status', () => {
   });
 
   test('each way a version can stand against the verified one has its own words', () => {
-    expect(lines({ verification: 'older' })).toContain(
-      '  Verified:   older than 2.1.220, the version Ferretry verified',
+    expect(lines({ verification: 'older', installed: { state: 'ok', version: '2.1.200' } })).toContain(
+      '  Verified:   2.1.200 is older than 2.1.220, the version Ferretry is tested with - update it as the Update line below says',
     );
     expect(lines({ verification: 'unknown' })).toContain('  Verified:   Ferretry verified 2.1.220');
     expect(lines({ verification: 'verified', installed: null })).toContain(

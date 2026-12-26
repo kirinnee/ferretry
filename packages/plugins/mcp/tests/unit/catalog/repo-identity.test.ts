@@ -39,9 +39,9 @@ describe('an origin address, normalized', () => {
 
 describe('the GitHub owner of an origin', () => {
   test('only github.com/<owner>/<name> has one', () => {
-    expect(githubOwner('github.com/liftoff/api')).toBe('liftoff');
-    expect(githubOwner('github.com/liftoff/api/extra')).toBeUndefined();
-    expect(githubOwner('gitlab.com/liftoff/api')).toBeUndefined();
+    expect(githubOwner('github.com/office/api')).toBe('office');
+    expect(githubOwner('github.com/office/api/extra')).toBeUndefined();
+    expect(githubOwner('gitlab.com/office/api')).toBeUndefined();
     expect(githubOwner(undefined)).toBeUndefined();
   });
 });
@@ -49,11 +49,11 @@ describe('the GitHub owner of an origin', () => {
 describe('a repository identity', () => {
   test('a clone is known by its origin, with the common directory and branch kept beside it', () => {
     expect(
-      repoIdentity({ common: '/w/app/.git', origin: 'git@github.com:Liftoff/App.git', branch: 'feature/x' }),
+      repoIdentity({ common: '/w/app/.git', origin: 'git@github.com:Office/App.git', branch: 'feature/x' }),
     ).toEqual({
-      key: 'github.com/liftoff/app',
+      key: 'github.com/office/app',
       common: '/w/app/.git',
-      origin: 'github.com/liftoff/app',
+      origin: 'github.com/office/app',
       branch: 'feature/x',
     });
   });

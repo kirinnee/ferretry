@@ -21,12 +21,19 @@ export interface JobsHandOff {
   readonly section: string | undefined;
   /** The finished jobs the section told the ferret about: record them with {@link markJobsTold} AFTER the relaunch. */
   readonly told: readonly string[];
+  /**
+   * Lets the attachments go. Call it only once the move can no longer be refused for a reason that leaves the ferret as it was
+   * (the relaunch's `committed` step): an attachment let go for a move that is then refused would be an attached job a working
+   * ferret has lost. Never throws; a keeper that fails or hangs is logged.
+   */
+  readonly detach: () => Promise<void>;
 }
 
 /**
  * THE JOBS HALF OF EVERY PANE-KILLING MOVE — a Restart and a move onto another login both run `relaunchInPlace`, which calls this, so neither can skip it.
  *
- * Run it after the gate passed and immediately BEFORE the old pane is killed. The jobs are kept, so the attachments let
+ * Run it after the gate passed. It LISTS the jobs and nothing else; the answer's `detach` lets the attachments go, and runs only
+ * when the relaunch commits (every refusal that leaves the ferret as it was has passed), immediately BEFORE the old pane is killed. The jobs are kept, so the attachments let
  * go first: each `fy job attach` prints its detach message and exits 75 while the old harness is alive to read it, instead
  * of being killed with the pane (which Claude would read as a stopped task). The jobs themselves are untouched. A keeper
  * that fails or hangs must not stop the move — the kill breaks the attachments anyway — so every failure is logged and
@@ -34,13 +41,15 @@ export interface JobsHandOff {
  */
 export async function handOffJobs(ports: JobsMovePorts, ferret: string, report: InflightReport): Promise<JobsHandOff> {
   const keeper = ports.keeper();
-  if (keeper === undefined) return { section: undefined, told: [] };
-  await detachAttachments(keeper, ferret, {
-    sleep: ports.sleep,
-    nowMs: ports.nowMs,
-    log: ports.log,
-    ...(ports.keeperTimeoutMs === undefined ? {} : { timeoutMs: ports.keeperTimeoutMs }),
-  });
+  if (keeper === undefined) return { section: undefined, told: [], detach: async () => {} };
+  const detach = async (): Promise<void> => {
+    await detachAttachments(keeper, ferret, {
+      sleep: ports.sleep,
+      nowMs: ports.nowMs,
+      log: ports.log,
+      ...(ports.keeperTimeoutMs === undefined ? {} : { timeoutMs: ports.keeperTimeoutMs }),
+    });
+  };
   try {
     const kept = await bounded(
       keeper.jobs(ferret),
@@ -48,10 +57,10 @@ export async function handOffJobs(ports: JobsMovePorts, ferret: string, report: 
       'the job keeper',
       ports.sleep,
     );
-    return { section: jobsHandover(kept, report, ports.nowMs()), told: toldAbout(kept) };
+    return { section: jobsHandover(kept, report, ports.nowMs()), told: toldAbout(kept), detach };
   } catch (error) {
     ports.log.warn("the hand-over could not list the ferret's jobs", { ferret, error: String(error) });
-    return { section: undefined, told: [] };
+    return { section: undefined, told: [], detach };
   }
 }
 

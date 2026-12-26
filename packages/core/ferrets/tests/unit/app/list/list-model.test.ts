@@ -148,15 +148,15 @@ describe('which ferrets the list lists', () => {
     const ferrets = [
       ferret('a', { folder: '/work/ferretry', stateAt: ago(5_000) }),
       ferret('b', { folder: '/work/ferretry/', state: 'working', stateAt: ago(1_000) }),
-      ferret('c', { folder: '/work/nitroso', mode: 'interactive', state: 'idle', stateAt: ago(2_000) }),
-      ferret('gone', { folder: '/work/nitroso', state: 'stopped', stateAt: ago(3 * DAY) }),
+      ferret('c', { folder: '/work/lantern', mode: 'interactive', state: 'idle', stateAt: ago(2_000) }),
+      ferret('gone', { folder: '/work/lantern', state: 'stopped', stateAt: ago(3 * DAY) }),
     ];
     const all = ferretListView(ferrets, SHOW_STOPPED);
     expect(all.counts).toEqual({ all: 4, auto: 3, interactive: 1 });
     // The busiest folder leads; a trailing slash is the same folder.
     expect(all.groups.map(group => [group.name, group.rows.map(row => String(row.id))])).toEqual([
       ['ferretry', ['b', 'a']],
-      ['nitroso', ['c', 'gone']],
+      ['lantern', ['c', 'gone']],
     ]);
 
     const interactive = ferretListView(ferrets, { ...SHOW_STOPPED, mode: 'interactive' });
@@ -236,11 +236,11 @@ describe('which ferrets the list lists', () => {
 
   test('the directory line is the folder, with a home directory written as ~', () => {
     const dir = (folder: string) => ferretDirectory(ferret('d', { folder }));
-    expect(dir('/home/kirin/Workspace/ferretry')).toBe('~/Workspace/ferretry');
-    expect(dir('/Users/erng/code')).toBe('~/code');
-    expect(dir('/home/kirin')).toBe('~');
+    expect(dir('/home/sam/Workspace/ferretry')).toBe('~/Workspace/ferretry');
+    expect(dir('/Users/sam/code')).toBe('~/code');
+    expect(dir('/home/sam')).toBe('~');
     expect(dir('/tmp/wt-session-layout')).toBe('/tmp/wt-session-layout');
-    expect(dir('/homestead/kirin')).toBe('/homestead/kirin');
+    expect(dir('/homestead/sam')).toBe('/homestead/sam');
   });
 
   test('an empty list says which kind found nothing, and how many stopped ones the tick would add', () => {

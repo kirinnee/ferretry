@@ -64,6 +64,12 @@ export interface PaneLimit {
   readonly spend: boolean;
   /** When the login is usable again, epoch milliseconds; absent when the harness gave no time. */
   readonly retryAt?: number | undefined;
+  /**
+   * When the limit began, epoch milliseconds: the instant its ferret's turn ended on it (the ferret's `stateAt`). Absent
+   * when no reader knows it (a row of Usage's feed) — and a limit with no start HOLDS: only a limit with no time, not a
+   * spend limit, whose start is known can give way to a reading taken after it (`quotaOf`).
+   */
+  readonly since?: number | undefined;
 }
 
 /**

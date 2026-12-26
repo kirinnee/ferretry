@@ -374,16 +374,31 @@ export type Loosens<Shape> = (before: Shape | undefined, after: Shape) => readon
 export type LoosensWithRemoval<Shape> = (before: Shape | undefined, after: Shape | undefined) => readonly string[];
 
 /**
+ * Where the judged file stands. Something may be in effect that no file holds (Runtimes makes a runtime for a login that has
+ * none), so "there was no file before" is not "there was nothing before": a def that has such things tells from the file's name
+ * and from which other files there are. Names only, never a value, so no plugin reads another's settings through it.
+ */
+export interface LooseningPlace {
+  /** The file's own name in its collection; absent for a single file. */
+  readonly name?: string;
+  /** The names of the files in a collection under `config/`, whichever plugin owns it: on the disk, or in effect. */
+  names(collection: string): readonly string[];
+  /** Whether a plugin says of itself that it is off without a line (`Manifest.startsOff`); absent, none is. */
+  startsOff?(plugin: string): boolean;
+}
+
+/**
  * The kernel's call of a def's `loosens`: a judgement that throws (a `loosens` written before `after` could be
  * `undefined`) is a loosening that waits for the owner, never an unjudged edit.
  */
 export function judgeLoosening<Shape>(
-  def: { loosens(before: Shape | undefined, after: Shape | undefined): readonly string[] },
+  def: { loosens(before: Shape | undefined, after: Shape | undefined, place?: LooseningPlace): readonly string[] },
   before: Shape | undefined,
   after: Shape | undefined,
+  place?: LooseningPlace,
 ): readonly string[] {
   try {
-    return def.loosens(before, after);
+    return def.loosens(before, after, place);
   } catch {
     return [
       after === undefined
@@ -391,6 +406,35 @@ export function judgeLoosening<Shape>(
         : 'This edit could not be judged, so it waits for the owner.',
     ];
   }
+}
+
+/**
+ * The judgement a def's `heldForAgents` makes, where a throw is a hold: what an AGENT's write, or a text that arrived on
+ * disk unacknowledged (a hand edit, a copied file), adds for the owner to read. Never asked of the owner's own write or of
+ * a plugin's own write, and never of a removal (`after` is always there).
+ */
+export function judgeHeldForAgents<Shape>(
+  def: { heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[] },
+  before: Shape | undefined,
+  after: Shape | undefined,
+): readonly HeldWords[] {
+  if (def.heldForAgents === undefined) return [];
+  try {
+    return def.heldForAgents(before, after);
+  } catch {
+    const words = 'This change could not be checked, so you cannot allow it here. Open the file and add it yourself.';
+    return [{ words, plain: words }];
+  }
+}
+
+/**
+ * One hold a def says for agents, twice: `words` is what will start or be reached (the program and its arguments, an
+ * address); `plain` is the program and nothing else, for when the kernel's masking will not clear `words` (a value in it
+ * may be a credential). The kernel adds the file to `plain`; neither carries a secret's value.
+ */
+export interface HeldWords {
+  readonly words: string;
+  readonly plain: string;
 }
 
 /** A sentence a def says about a file: a plain string (its fix is the default of its kind) or one that brings its own fix. */
@@ -422,7 +466,15 @@ interface ConfigBase<Shape> {
   /** The grant axis a remote editor needs; Gate applies it to `fy config write` and the app's editor. */
   readonly axis: CapabilityAxis;
   /** Method syntax on purpose: bivariant, so a typed `defineConfig` result is a `ConfigDef` (lead decision 4). */
-  loosens(before: Shape | undefined, after: Shape | undefined): readonly string[];
+  loosens(before: Shape | undefined, after: Shape | undefined, place?: LooseningPlace): readonly string[];
+  /**
+   * What an AGENT's write of this file, or a text that arrived on disk and nobody acknowledged (a hand edit, a copied
+   * file), is HELD for the owner for, in words; empty when it holds nothing. Asked ONLY for those: the owner's own write
+   * (the app, `fy`, `PUT /v1/config/file`), a plugin's own write on the owner's behalf (an install, an import) and a
+   * removal are never asked, so a def whose owner paths must stay as they are (no passkey, no prompt) says its hold here
+   * and keeps `loosens: neverLoosens`. Method syntax on purpose, as `loosens`.
+   */
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   /**
    * What a file that checks says is "not active yet": a key it may still NAME (so no file is refused) that nothing acts on.
    * `fy config check` shows each sentence as a warning on that file. Given the file as written, before defaults; never throws.
@@ -487,7 +539,8 @@ export function defineConfig<Shape>(spec: {
    * `undefined`) fits too. On a deletion with no defaults the kernel passes `undefined`, and a judgement that
    * throws on it is held for the owner (`judgeLoosening`), so an older inline one fails closed.
    */
-  loosens(before: Shape | undefined, after: Shape): readonly string[];
+  loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;
@@ -499,7 +552,8 @@ export function defineConfig<Shape>(spec: {
   readonly itemKind?: ItemKind;
   readonly schema: z.ZodType<Shape>;
   readonly axis: CapabilityAxis;
-  loosens(before: Shape | undefined, after: Shape): readonly string[];
+  loosens(before: Shape | undefined, after: Shape, place?: LooseningPlace): readonly string[];
+  heldForAgents?(before: Shape | undefined, after: Shape | undefined): readonly HeldWords[];
   notes?(written: unknown, name?: string): readonly ConfigNote[];
   refuses?(before: Shape | undefined, after: Shape, name?: string): readonly ConfigNote[];
   readonly personOnly?: true;

@@ -50,7 +50,7 @@ async function machine() {
   await mkdir(layout.assetsDirectory, { recursive: true });
   const home = path.join(layout.homesDirectory, ID_CLAUDE);
   const loginStores: LoginLaunchStore[] = [
-    { id: 'atomi', variables: { CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(world.parent, 'logins', 'atomi') } },
+    { id: 'acorn', variables: { CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(world.parent, 'logins', 'acorn') } },
   ];
   const fakeFy = path.join(world.parent, 'fakes', 'fy');
   await mkdir(path.dirname(fakeFy), { recursive: true });
@@ -63,7 +63,7 @@ async function machine() {
       profiles: new Map(),
       modelSets: new Map(),
       settings: undefined,
-      logins: [sampleLogin('atomi', { store: 'ferretry' })],
+      logins: [sampleLogin('acorn', { store: 'ferretry' })],
       templates: new Map(),
       components: {
         ...NO_COMPONENTS,

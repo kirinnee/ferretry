@@ -72,6 +72,10 @@ describe('the shell-level refusal hook', () => {
     // No chat is mounted: only the shell's own reads run.
     runtime.connection('refused');
     runtime.connection('fine');
+    // The refusal comes at the end of a real sealed handshake, whose cryptography a busy machine finishes late: wait for it, at most 400 looks (4 s, inside the limit of the test).
+    for (let look = 0; look < 400 && !runtime.isRefused('refused'); look += 1)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    // And some more turns, so a second announcement would be seen.
     await settle();
 
     expect(runtime.isRefused('refused')).toBe(true);

@@ -1,0 +1,25 @@
+✻ Churned for 0s · done 7:46 PM
+
+❯ PERMIT-TOOL: Write ##
+  {"file_path":"/home/dev/project/permit
+  -over.txt"
+  ,"content":"new"}
+
+● Write(permit-over.txt)
+
+────────────────────────────────────────
+ Overwrite file
+ permit-over.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 -old
+  1 +new
+    \ No newline at end of file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to overwrite
+ permit-over.txt?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · esc to cancel
+
+

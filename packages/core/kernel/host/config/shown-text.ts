@@ -23,9 +23,11 @@ import { checkReadConfigText, type ConfigIssue, MAX_CONFIG_ISSUES, moreIssues } 
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import {
   findFlagSecrets,
+  findKeysBesideWords,
   hiddenValue,
   HIDDEN_VALUE_TEXT,
   looksSecretShown,
+  mapEntryRanges,
   rawTextHoldsSecret,
   rawTextMayHold,
   shownWord,
@@ -131,7 +133,10 @@ function shownItem(value: string, before: string | undefined): string {
  */
 function shownCutter(value: string, key: string | undefined): string {
   if (key !== undefined && looksSecretShown(key, value)) return HIDDEN_VALUE_TEXT;
-  return shownItem(value, undefined);
+  // The value of a map entry the word names (`Authorization: Bearer …`): the key goes, the scheme word stays.
+  const [entry] = key === undefined ? [] : mapEntryRanges(key, value);
+  const cut = entry === undefined ? value : `${value.slice(0, entry[0])}${HIDDEN_VALUE_TEXT}${value.slice(entry[1])}`;
+  return shownItem(cut, undefined);
 }
 
 /**
@@ -276,7 +281,12 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
   // What the write rule calls a raw flag secret is never shown (every W finding is under the read mask): a text whose
   // mask leaves one is withheld whole, the safe answer, until the cutter learns that name. `‹hidden›` is 8 characters of
   // no entropy, so a cut word never trips it.
-  if (findFlagSecrets(value).length > 0 || findFlagSecrets(cutterTree).length > 0)
+  if (
+    findFlagSecrets(value).length > 0 ||
+    findFlagSecrets(cutterTree).length > 0 ||
+    findKeysBesideWords(value).length > 0 ||
+    findKeysBesideWords(cutterTree).length > 0
+  )
     return { kind: 'withheld', reason: 'unmaskable' };
   if (cuts.length === 0) return { kind: 'shown', text, hidden: [] };
   if (!isPlainObject(value)) return { kind: 'withheld', reason: 'unmaskable' };
@@ -308,3 +318,9 @@ export function shownConfigText(def: ConfigDef, path: string, text: string, bina
     hidden: cuts.map(cut => ({ line: (located.ok ? located.read.locate(cut.path)?.line : undefined) ?? 1 })),
   };
 }
+
+/** The parts of a document's texts that the app hides when it shows the file: the ONE mask, read back (`held-for-agents.ts`). */
+export const hiddenParts = (value: unknown): readonly string[] =>
+  maskedValue(value, true)
+    .cuts.flatMap(cut => removedParts(cut.original, cut.shown))
+    .filter(part => part !== '');

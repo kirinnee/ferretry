@@ -7,7 +7,8 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { goOnId } from '../../../app/lib/ferret-login.ts';
 import { HomeLogins } from '../../../app/lib/home-logins-store.ts';
 import { FerretSignInPanel, needsInputOf } from '../../../app/views/ferret-sign-in-panel.tsx';
-import { LoginSignedIn } from '../../../contract/index.ts';
+import { ShowSignInPanel } from '../../../app/views/show-sign-in-panel.tsx';
+import { LoginChanged, LoginSignedIn } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
 import { interact, mount, type Mounted, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
@@ -38,6 +39,7 @@ const ENDED = {
   explanation: 'The sign-in ended.',
   lastCheckInconclusive: false,
 };
+const CHECKING = { ...ENDED, word: 'checking', label: 'Checking', reason: 'check_in_flight' };
 const good = (extra: Record<string, unknown> = {}) =>
   login({ id: 'claude-work', label: 'work', email: undefined, usedBy: ['work'], ...extra });
 const ended = (extra: Record<string, unknown> = {}) => good({ status: ENDED, ...extra });
@@ -110,6 +112,10 @@ const world = (ferret: Record<string, unknown> = {}, first = ended()) => {
       put(id, over);
       await tell(FerretsChanged.name, { ferret: id, generation: 1 });
     },
+    loginMoved: async (next: ReturnType<typeof good>) => {
+      at.list = loginList(next);
+      await tell(LoginChanged.name, { loginId: 'claude-work', change: 'status' });
+    },
     signedIn: async (next = good()) => {
       at.list = loginList(next);
       await tell(LoginSignedIn.name, {});
@@ -179,7 +185,10 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(view.container.querySelectorAll('button')).toHaveLength(1);
     await settle();
     expect(w.writes()).toEqual([]);
-    expect(harnessPromptCardsOf('f1')).toEqual([{ kind: 'login', prompt: 'sign-in' }]);
+    expect(harnessPromptCardsOf('f1')).toEqual([
+      { kind: 'login', prompt: 'sign-in' },
+      { kind: 'sign-in', prompt: 'claude-work' },
+    ]);
   });
 
   it('starts no sign-in when the chat is opened again, on this page or another', async () => {
@@ -233,6 +242,33 @@ describe('the sign-in card above a chat’s message box', () => {
     expect(card(view)).toBeNull();
   });
 
+  it('a check of the login keeps the open box and what was typed in it, and calls nothing signed in', async () => {
+    const w = world({}, ended({ signInCounter: 1 }));
+    const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
+    w.at.routes = { [START]: flow, [FLOW]: flow };
+    const view = await show(w);
+    await press(view, 'Sign in');
+    const field = must(view.container.querySelector('input'), 'the code field');
+    await typeInto(field, 'half a code');
+    await w.loginMoved(good({ status: CHECKING, signInCounter: 1 }));
+    expect(kind(view)).toBe('needs');
+    expect(view.container.querySelector('input')).toBe(field);
+    expect(field.value).toBe('half a code');
+    // Signed in, and checked once more right after it: that one is known to work, so the card goes straight on.
+    await w.signedIn(good({ status: CHECKING, signInCounter: 2 }));
+    expect(kind(view)).toBe('go-on');
+  });
+
+  it('says nothing about a login that is checked when the chat opens, and looks again until it is known', async () => {
+    const stopped = { state: 'stopped', cause: { kind: 'login_ended' } };
+    const w = world(stopped, good({ status: CHECKING }));
+    const view = await show(w);
+    expect(card(view)).toBeNull();
+    w.at.list = loginList(ended());
+    await until(() => kind(view) === 'needs', 'the card, without an event');
+    expect(w.writes()).toEqual([]);
+  });
+
   it('opens the small form: the card’s own title is the only one on screen, and what the sign-in covers comes last', async () => {
     const w = world();
     const flow = { ...claudeFlow('awaiting-code'), loginId: 'claude-work' };
@@ -277,7 +313,7 @@ describe('the sign-in card above a chat’s message box', () => {
 
   it('is reported only while it is on screen, so the tool’s own “sign-in ended” card never stands back for nothing', async () => {
     const w = world({}, good());
-    const reported = (): number => harnessPromptCardsOf('f1').length;
+    const reported = (): number => harnessPromptCardsOf('f1').filter(each => each.kind === 'login').length;
     const view = await show(w);
     expect([card(view), reported()]).toEqual([null, 0]);
     w.at.prompt = { dialog: { kind: 'login-ended', title: 'Login expired' } };
@@ -773,5 +809,47 @@ describe('what the chat says the ferret’s tool asks for', () => {
     expect(needsInputOf({ needsInput: {} })).toBeUndefined();
     expect(needsInputOf({ needsInput: { harnessDialog: {} } })).toBe('');
     expect(needsInputOf({ needsInput: { harnessDialog: { title: 'Login expired' } } })).toBe('Login expired');
+  });
+});
+
+describe('the box above the message field and the card a ferret asked for, at the same time', () => {
+  afterEach(() => sessionStorage.clear());
+
+  const asked = {
+    id: 'row',
+    kind: 'tool',
+    text: '',
+    fyCommands: [{ key: 'a', ts: '2026-12-23T18:00:00.000Z', words: ['show', 'sign-in'], alone: true, state: 'ended' }],
+  };
+  const both = async (w: World): Promise<{ readonly box: Mounted; readonly card: Mounted }> => {
+    const box = await show(w);
+    const cardView = await mount(
+      <ShowSignInPanel client={w.client} entry={asked} ferret="f1" pollMs={10} store={w.store} />,
+    );
+    await settle();
+    return { box, card: cardView };
+  };
+  /** Every enabled "Sign in" button on the page: the box's and the card's. */
+  const signIns = (...views: Mounted[]): number =>
+    views
+      .flatMap(view => Array.from(view.container.querySelectorAll('button')))
+      .filter(each => each.textContent?.trim() === 'Sign in' && !each.disabled).length;
+
+  it('is exactly one "Sign in" for the same signed-out login, and it stays one when either of them goes', async () => {
+    const w = world();
+    const { box, card: cardView } = await both(w);
+    // The box has the button; the card points to it and has none.
+    expect(signIns(box, cardView)).toBe(1);
+    expect(cardView.container.textContent).toContain('Sign in above the message box.');
+    // The box goes: the card takes the button over.
+    await box.unmount();
+    expect(signIns(cardView)).toBe(1);
+    // The box comes back: the card gives the button up again.
+    const back = await show(w);
+    expect(signIns(back, cardView)).toBe(1);
+    // The card goes: the box still has its one.
+    await cardView.unmount();
+    expect(signIns(back)).toBe(1);
+    await back.unmount();
   });
 });

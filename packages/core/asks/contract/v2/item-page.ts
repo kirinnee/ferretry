@@ -6,6 +6,7 @@ import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AgendaAction,
   type AgendaBody,
+  AgendaCreateSchema,
   AgendaFieldSchema,
   type AgendaLinks,
   AgendaLinksSchema,
@@ -130,7 +131,10 @@ export const ItemFieldSchema = AgendaFieldSchema.refine(field => field.required 
 const ItemLinksSchema = AgendaLinksSchema.default({ tasks: [], artifacts: [] });
 
 const ItemShape = {
-  /** The topic this item is on. Exactly one of `topic` and `newTopic`. */
+  /**
+   * The topic this item is on; never together with `newTopic`. While topics are ON a new item names one of the two (the daemon refuses it
+   * otherwise: only it knows whether they are on); while they are off an item has none.
+   */
   topic: AskIdSchema.optional(),
   /** A topic to make with this item: one request makes both. */
   newTopic: oneLine(MAX_TITLE).optional(),
@@ -185,9 +189,7 @@ const TYPE_OWNS: Readonly<Record<ItemType, readonly ('options' | 'steps' | 'fiel
 export function itemProblems(item: ItemBase): readonly (readonly [path: string, message: string])[] {
   const problems: (readonly [string, string])[] = [];
   const both = item.topic !== undefined && item.newTopic !== undefined;
-  const neither = item.topic === undefined && item.newTopic === undefined;
   if (both) problems.push(['newTopic', 'name `topic: A12` or `newTopic: "<title>"`, not both']);
-  if (neither) problems.push(['topic', 'name the topic: `topic: A12`, or make one with it: `newTopic: "<title>"`']);
   if (item.about === NOT_NEEDED && item.where === NOT_NEEDED && item.need === NOT_NEEDED)
     problems.push(['about', `about, where and need are all ${NOT_NEEDED}: say at least one`]);
   const owned = TYPE_OWNS[item.type];
@@ -232,6 +234,8 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
     if (new Set(ids).size !== ids.length) problems.push(['tabs', 'tab ids must be unique']);
     if (item.newTopic !== undefined && item.tabs.some(tab => 'from-topic' in tab))
       problems.push(['tabs', 'a new topic has no pages yet: `from-topic` needs `topic: A12`']);
+    else if (item.topic === undefined && item.tabs.some(tab => 'from-topic' in tab))
+      problems.push(['tabs', '`from-topic` shows a page of a topic: it needs `topic: A12`']);
   }
   return problems;
 }
@@ -498,6 +502,8 @@ export function projectItem(item: ItemDocument, projection: ProjectionContext): 
 
 /** What a read of an item holds, in the words of the item file: enough to print the file and to draw the page. */
 export interface ItemRead {
+  /** The item's own id: given it, an item with no topic (its `topic` is its own id) is written without a topic line. */
+  readonly id?: string;
   readonly topic: string;
   readonly agenda: Pick<AgendaBody, 'title' | 'premise' | 'whereWeAre' | 'links'> & {
     readonly rounds: readonly AgendaRoundWrite[];
@@ -513,7 +519,7 @@ export function itemOfRead(read: ItemRead): Omit<ItemDocument, 'urgency' | 'newT
   const out = (name: 'about' | 'where' | 'need'): boolean => page.leftOut.includes(name);
   const choice = action.type === 'choice' ? action : undefined;
   return {
-    topic: read.topic as never,
+    ...(read.topic === read.id ? {} : { topic: read.topic as never }),
     title: agenda.title,
     type: page.type,
     about: out('about') ? NOT_NEEDED : agenda.premise,
@@ -712,3 +718,39 @@ export function mergeTicks(
 
 /** The page as stored: the projection's page with its ticks. */
 export const pageOf = (projection: Projection, ticks: PageTicks): ItemPage => ({ ...projection.page, ticks });
+
+// ─── an agenda a plugin raises with tabs ─────────────────────────────────────────────────────────────────────
+
+/** What a plugin raises: an agenda, and the long words as tabs of their own. With tabs, `context` is what the item needs from the owner. */
+export const AgendaRaiseSchema = AgendaCreateSchema.extend({
+  tabs: z
+    .array(OwnTabSchema)
+    .min(1)
+    .max(MAX_ITEM_TABS)
+    .refine(tabs => new Set(tabs.map(tab => tab.id)).size === tabs.length, 'tab ids must be unique')
+    .optional(),
+});
+export type AgendaRaise = z.infer<typeof AgendaRaiseSchema>;
+
+/** Such an agenda as it is stored: the page the app draws, and the same words in the plain `context` an older build reads. */
+export const raisedWithTabs = (
+  agenda: Pick<AgendaBody, 'context' | 'rounds'>,
+  tabs: NonNullable<AgendaRaise['tabs']>,
+): { readonly context: string; readonly page: ItemPage } => {
+  const need = agenda.context.trim();
+  const action = agenda.rounds[0]?.action.type;
+  return {
+    context: [
+      ...(need === '' ? [] : [`**What I need from you:** ${need}`]),
+      ...tabs.map(tab => `## ${tab.title}\n\n${tab.body}`),
+    ].join('\n\n'),
+    page: {
+      v: 1,
+      type: action === 'choice' || action === 'form' ? action : 'got-it',
+      ...(need === '' ? {} : { need }),
+      leftOut: need === '' ? ['need'] : [],
+      tabs,
+      ticks: { round: 1, done: {} },
+    },
+  };
+};

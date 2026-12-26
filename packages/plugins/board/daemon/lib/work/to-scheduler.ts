@@ -74,6 +74,11 @@ export interface PlanFacts {
    */
   readonly startFerrets?: ReadonlyMap<string, number>;
   /**
+   * The tasks whose rounds go on, also at a moment when none of their ferrets is live (the builder is done, its reviewers are not there yet).
+   * Such a task runs: it waits for no place and is never stalled, which would end its run.
+   */
+  readonly going?: ReadonlySet<string>;
+  /**
    * Whether a dispatcher acts on this plan (see the planner's `dispatching`): the plan then pauses nothing and a make or watch task
    * nobody holds waits, taking no place. Absent: a plain reading.
    */
@@ -249,7 +254,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     const holders = held.get(task.id) ?? [];
     const kept = facts.keep?.has(task.id) === true;
     // A task kept stalled is read as parked: nothing assigns it, nothing is paused for it, and its emergency lifts nothing.
-    const state = kept ? 'parked' : stateOfTask(task, holders.length > 0);
+    const state = kept ? 'parked' : stateOfTask(task, holders.length > 0 || facts.going?.has(task.id) === true);
     // ONE RULE: every card a LIVE ferret works is listed, whatever its stage (work, stalled, failed, dropped, superseded, a spec, a
     // build), one entry per ferret. The scheduler counts the DISTINCT ferrets of each project and of the machine, so a ferret on
     // two cards is one slot, and the slot belongs to the ferret until it stops, never to the stage of its task. A round ferret is a

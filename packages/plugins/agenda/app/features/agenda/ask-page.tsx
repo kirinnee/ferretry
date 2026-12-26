@@ -31,6 +31,7 @@ import {
 import { flushSync } from 'react-dom';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
+import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -66,6 +67,7 @@ import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   aboutOf,
   backgroundOf,
+  isLinksTab,
   isLong,
   isWhereTab,
   needOf,
@@ -243,6 +245,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   /** The field for a time of the owner's own is open. */
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
+  const topicsOff = useTopicsOff(daemon);
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
@@ -624,6 +627,19 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     );
   }
 
+  // A topic opens here from an old link, the Log or the search: while topics are off it says that, and shows nothing of the topic.
+  if (topicsOff && subject.type === 'topic')
+    return (
+      <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
+        <article className="kt-panel fy-ask-sheet">
+          <AskHead closeLabel={closeLabel} onClose={onBack} title="Topics are off" />
+          <p className="fy-ask-page__line" data-topics-off="" role="status">
+            {TOPICS_OFF_LINE}
+          </p>
+        </article>
+      </section>
+    );
+
   const open = subject.state === 'open';
   if (open) sawItOpen.current = true;
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
@@ -693,7 +709,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const about = shown === undefined || readyRound !== undefined ? undefined : aboutOf(shown);
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
   const where = tabs.tabs.filter(isWhereTab);
-  const more = tabs.tabs.filter(tab => !isWhereTab(tab));
+  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
+  const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
@@ -936,6 +953,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       ) : null}
     </>
   );
+  /** Something here answers the item: a held change is only opened, and Later is no answer. */
+  const answerable =
+    open &&
+    !heldChange &&
+    readyRound?.action.type !== 'later' &&
+    (choices.length > 0 ||
+      answersItself ||
+      itemAnswers ||
+      olderForm.state === 'ready' ||
+      readyRound?.action.type === 'form');
+  /** Asks sends an answer to the ferret only for an item the ferret raised itself; every other item answers its plugin. */
+  const answersGoTo = subject.raisedBy === 'agent' && subject.from !== undefined ? 'ferret' : 'plugin';
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined
       ? undefined
@@ -945,6 +974,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           onUsable: setUsable,
           onDraft,
           asked,
+          ...(answerable ? { answersGoTo } : {}),
           topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(
@@ -989,7 +1019,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
-          ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
+          ) : null}
+          {/* What the item says about its answer's delivery ("<name> is stopped, so your answer waits ..."): the daemon derives it, the page only draws it. */}
+          {!open && shown?.delivery !== undefined ? (
+            <p className="fy-ask-page__meta" data-ask-delivery="">
+              {shown.delivery}
+            </p>
+          ) : null}
+          {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
         </AskHead>
@@ -1108,6 +1145,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 label="Where we are"
                 onAsk={onAsk}
                 part="where"
+                text={tab.body}
+              />
+            ))}
+            {given.map(tab => (
+              <AskSection
+                docKey={`agenda:${id}:tab:${tab.name}`}
+                key={tab.name}
+                label="Links"
+                onAsk={onAsk}
+                part="links"
                 text={tab.body}
               />
             ))}

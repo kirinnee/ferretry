@@ -266,9 +266,8 @@ export function buildAssignedWardenPrompt(
     '```',
     '',
     '## What to understand first',
-    `- The task and conversation so far: read ${session.directory}, its turn documents in ferrets/sessions/${id}/turns/ and its transcript.`,
-    `- Live terminal: \`${cli} snapshot ${id}\` — take it twice, a minute apart, and compare.`,
-    `- Recent events: \`${cli} events ${id} --after -50\`.`,
+    `- What it said and did so far: \`${cli} logs ${id}\`.`,
+    `- How it is now: \`${cli} status ${id}\` — take it twice, a minute apart, and compare.`,
     ...(session.cwd === undefined
       ? []
       : [`- The workspace, READ ONLY: \`git -C ${session.cwd} diff --stat\` and file timestamps.`]),
@@ -351,7 +350,7 @@ export function buildWardenSweepPrompt(input: {
           '## ALLOWED actions',
           `- \`${cli} resume <id> [message]\` a session whose interruption is clearly transient (network, connection, timeout, overloaded, a dropped harness process). Read its conversation first.`,
           `- \`${cli} send <id> <nudge>\` a session that looks wedged but recoverable.`,
-          `- \`${cli} move <id> -a <agent>\` a QUOTA or rate-limited session onto a usable same-harness account. Pick only from that session's "Move candidates" list below, never a guess — the session keeps its conversation and continues on the new account.`,
+          `- \`${cli} ferret move <id> -a <agent>\` a QUOTA or rate-limited session onto a usable same-harness account. Pick only from that session's "Move candidates" list below, never a guess — the session keeps its conversation and continues on the new account.`,
           "- Answer a question ONLY when its answer is unambiguous from that session's OWN conversation. If you would have to guess, do not answer.",
           '',
           '## FORBIDDEN — never do these',

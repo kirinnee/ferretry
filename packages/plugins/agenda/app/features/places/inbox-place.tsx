@@ -7,7 +7,9 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
-import { agendaInPlace, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
+import { useJustAsked } from '../../hooks/use-just-asked.ts';
+import { useTopicsOff } from '../../hooks/use-topics-off.ts';
+import { agendaInPlace, opensFirst, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
@@ -34,6 +36,12 @@ const EMPTY: Readonly<Record<InboxFilter, string>> = {
   later: 'Nothing is put away for later.',
   done: 'Nothing is done yet.',
 };
+
+/** What stands in for "All done" while that is not known to be true: a ferret's question is an item only after its first minute. */
+const NOT_ALL_DONE = {
+  yes: 'A ferret just asked something. If it still needs you in a minute, it shows here.',
+  unknown: 'Checking what needs you…',
+} as const;
 
 export function InboxPlace({
   runtime,
@@ -70,9 +78,20 @@ export function InboxPlace({
   const rows = filter === 'done' ? doneOf(closed.list.rows) : inboxRows(open.list.rows, filter);
   const counts = inboxCounts(open.list.rows);
   const daemon = runtime.connection.daemonId;
+  const topicsOff = useTopicsOff(daemon);
+  // Asked only when "All done" is about to be said: a list that is read to its end and holds nothing for you.
+  const clear = filter === 'needs' && rows.length === 0 && open.list.complete && !open.list.held && !open.list.failed;
+  const justAsked = useJustAsked(runtime, clear);
+  const notDone = clear && justAsked !== 'no' ? NOT_ALL_DONE[justAsked] : undefined;
   // A row leaves the list the moment it is answered, so what the machine refused lives here, by the row's id.
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
   const sending = useRef(new Set<string>());
+
+  /** What a row says instead of an answer it must not give; it then opens the item. */
+  const insteadOf = (row: AskRow): ReturnType<typeof opensInstead> => {
+    const shown = topics.shown.get(row.id);
+    return opensInstead(row, shown !== undefined, opensFirst(row, shown));
+  };
 
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
@@ -82,7 +101,7 @@ export function InboxPlace({
     const agenda = agendaInPlace(row, shown);
     if (agenda !== undefined) return { key: 'agenda', label: agenda.label };
     // A raiser that does not act on the answer: the row opens the item instead of giving a button that changes nothing.
-    const opens = opensInstead(row, shown !== undefined);
+    const opens = insteadOf(row);
     return opens === undefined ? undefined : { key: 'open', label: opens };
   };
 
@@ -100,7 +119,7 @@ export function InboxPlace({
               runtime.store.settle(daemon, row.id);
               try {
                 // An agenda is answered with the round its button was drawn for, never the one it is at when the tap lands.
-                await replyToAgenda(runtime.client, row.id, topics.shown.get(row.id));
+                await replyToAgenda(runtime.client, row.id, topics.shown.get(row.id), topicsOff);
                 runtime.store.confirm(daemon, row.id);
                 await runtime.store.refresh(daemon, runtime.client);
               } catch (failure) {
@@ -118,7 +137,7 @@ export function InboxPlace({
         )
         .finally(() => sending.current.delete(row.id));
     },
-    [runtime, daemon, topics, onStale],
+    [runtime, daemon, topics, topicsOff, onStale],
   );
 
   return (
@@ -143,11 +162,17 @@ export function InboxPlace({
         <SortButton onSort={() => onSort(rows)} rows={rows.length} />
       ) : null}
       <PlaceStatus
-        empty={EMPTY[filter]}
+        empty={notDone ?? EMPTY[filter]}
         list={showing.list}
         none={rows.length === 0}
         // An open Request waits on the owner in its own place, so there is nothing to cheer (or to call done) beside it.
-        pose={requestsOf(open.list.rows).length > 0 ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
+        pose={
+          notDone !== undefined || requestsOf(open.list.rows).length > 0
+            ? undefined
+            : filter === 'needs'
+              ? 'cheer'
+              : 'sit'
+        }
       />
       <ul className="fy-asks__rows">
         {rows.map(row => (
@@ -156,7 +181,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
-            onAnswer={opensInstead(row, topics.shown.has(row.id)) === undefined ? answer : onOpen}
+            onAnswer={insteadOf(row) === undefined ? answer : onOpen}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}

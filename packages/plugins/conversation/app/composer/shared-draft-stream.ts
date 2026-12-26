@@ -90,6 +90,7 @@ export const openSharedDraftStream = async (
     SHARED_DRAFT_STREAM_ROUTE,
     { ferretId: scope.ferretId },
     {
+      extra: 'ask',
       onFrame: data => {
         if (ended || damaged) return;
         let parsed: DraftServerFrame | undefined;

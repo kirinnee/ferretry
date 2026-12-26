@@ -22,6 +22,56 @@ const evidenceOver = (entries: readonly TranscriptEntry[] | Error, harness = 'cl
   return { evidence, reads };
 };
 
+describe('whether the harness went on in another conversation (asked only when absence is about to be said)', () => {
+  const over = (newer: readonly string[] | Error | undefined) => {
+    const asked: string[] = [];
+    const evidence = new EntriesSendEvidence(async () => ({
+      harness: 'claude',
+      reader: {
+        read: async () => [user('u1', 'FIXTURE the send', '2026-11-09T10:00:30.000Z')],
+        ...(newer === undefined
+          ? {}
+          : {
+              newerConversations: async (since: Instant) => {
+                asked.push(since);
+                if (newer instanceof Error) throw newer;
+                return newer;
+              },
+            }),
+      },
+    }));
+    return { evidence, asked };
+  };
+
+  it('should say yes when another conversation of the ferret began since the send, looking a minute before it', async () => {
+    const { evidence, asked } = over(['conv-new']);
+
+    should(await evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+    should(asked).eql(['2026-11-09T09:59:00.000Z']);
+  });
+
+  it('should say no when none did, and no when the harness never moves by itself', async () => {
+    should(await over([]).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.false();
+    should(await over(undefined).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.false();
+  });
+
+  it('should say yes for every doubt: the look fails, the time is not a time, the ferret is not known', async () => {
+    should(await over(new Error('no folder')).evidence.movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+    should(await over([]).evidence.movedOn('f1', 'soon')).be.true();
+    should(await new EntriesSendEvidence(async () => undefined).movedOn('f1', '2026-11-09T10:00:00.000Z')).be.true();
+  });
+
+  it('should never ask at an ordinary look, which reads as before', async () => {
+    const { evidence, asked } = over(['conv-new']);
+
+    const reading = await evidence.read('f1', '2026-11-09T10:00:00.000Z');
+
+    should(reading.readable).be.true();
+    should(reading.unbound).be.undefined();
+    should(asked).be.empty();
+  });
+});
+
 describe('#45 BG-052 the tracker’s evidence over the harness plugin’s entries', () => {
   it('should read the whole conversation once and prove the inputs written since the oldest watched send', async () => {
     const { evidence, reads } = evidenceOver([

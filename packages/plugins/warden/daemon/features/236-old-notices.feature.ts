@@ -8,6 +8,9 @@ import { ReviveStateSchema } from '../lib/state.ts';
 import { instantMs } from '../lib/time.ts';
 import type { WardenFeature } from './types.ts';
 
+/** How often the clean-up looks again. Closing costs nobody a message, and a "died" notice of a ferret that runs again must not stand for long. */
+const OLD_NOTICES_EVERY = minutes(2);
+
 /** How soon after the Warden starts the first clean-up runs: Asks and Ferrets are up by then, and nothing waits for it. */
 const FIRST_LOOK_MS = 20_000;
 
@@ -99,7 +102,7 @@ export default {
       lifecycleOrder: 100,
       arm: stopped => {
         const first = kernel.clock.after(milliseconds(FIRST_LOOK_MS), () => look(stopped));
-        const every = kernel.clock.every(minutes(10), () => look(stopped));
+        const every = kernel.clock.every(OLD_NOTICES_EVERY, () => look(stopped));
         return {
           stopTick: () => {
             first();

@@ -236,6 +236,40 @@ describe('the update check', () => {
   });
 });
 
+describe('a stored answer of an earlier major (an older build ran on this folder)', () => {
+  const checkedAt = instantFromEpochMs(NOW - 1_000);
+  const lastKnown = { checkedAt, latest: LATEST };
+  const none: LatestReleaseAnswer = {
+    kind: 'failed',
+    reason: 'No 5.x release found yet. This looks like a test build.',
+  };
+  for (const [name, stored] of [
+    ['a good answer', { state: 'ok', checkedAt, latest: LATEST }],
+    ['a failed check that carries one', { state: 'failed', checkedAt, reason: 'GitHub answered 403', lastKnown }],
+  ] as const)
+    it(`should forget ${name}, ask at once and never name the 4.x release`, async () => {
+      const { service, documents, asked } = world({ current: '5.0.0', answers: [none] });
+      documents.store.set('latest', stored);
+      should((await service.view()).check).deepEqual({ state: 'never' });
+      await service.tick();
+      should(asked.count).equal(1);
+      const { check } = await service.view();
+      should(check).have.property('state', 'failed');
+      should(check).not.have.property('lastKnown');
+      should(JSON.stringify(documents.store.get('latest'))).not.containEql(LATEST.version);
+    });
+  it('should keep a stored answer of its own major, and of a later one, and not ask again before it is due', async () => {
+    for (const version of ['5.0.1', '6.0.0']) {
+      const { service, documents, asked } = world({ current: '5.0.0' });
+      const latest = { version, url: `https://github.com/kirinnee/ferretry/releases/tag/v${version}` };
+      documents.store.set('latest', { state: 'ok', checkedAt, latest });
+      await service.tick();
+      should(asked.count).equal(0);
+      should((await service.view()).check).have.property('latest', latest);
+    }
+  });
+});
+
 describe('starting an update', () => {
   it('neither offers, auto-installs nor starts a newer major', async () => {
     const nextMajor = { ...LATEST, version: '6.0.0' };

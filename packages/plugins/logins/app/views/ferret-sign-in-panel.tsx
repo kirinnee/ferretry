@@ -38,6 +38,7 @@ import { type Memory, memoryOf, remember } from '../lib/ferret-login-memory.ts';
 import { type HomeLogins, homeLoginsOf, useHomeLogins } from '../lib/home-logins-store.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { loginExplanation, loginTitles, refusedKey } from '../lib/logins-view.ts';
+import { settledLogins, useLookAgain } from '../lib/settled-logins.ts';
 import { Button } from '../ui.ts';
 
 type PanelClient = Pick<PluginClient, 'call' | 'subscribe'>;
@@ -165,12 +166,18 @@ function SignInCard({
 
   // An old list that is being read again draws no new card, and takes none away.
   const settled = read.kind === 'ready' && (read.checking !== true || drawn.current.kind !== 'none');
-  const list = settled ? read.list : undefined;
+  // A login that is being checked keeps what was known of it: an open box stays, with what was typed in it.
+  const logins = settled ? settledLogins(store, read.list) : undefined;
+  const list = logins?.list;
+  const own = list === undefined ? undefined : loginOfFerret(seen.facts, list)?.id;
+  const unsure = own !== undefined && logins?.unsure.has(own) === true;
+  useLookAgain(store, own !== undefined && logins?.checking.has(own) === true, pollMs);
   const { owed, pressed } = memory;
   const restartDone = owed !== undefined && seen.facts.launches > owed.launches;
   const now = chatSignInOf({
     ferret: seen.facts,
     list,
+    unsure: logins?.unsure,
     sawNeed: memory.sawNeed?.login,
     toolSaysEnded: seen.toolSaysEnded,
     wentOn: pressed?.moved === true,
@@ -181,7 +188,7 @@ function SignInCard({
   const sight = busy && drawn.current.kind !== 'none' ? drawn.current : now;
   const told = !busy && sight.kind === 'go-on' && pressed !== undefined;
   const need = now.kind === 'needs' ? now.login.id : undefined;
-  const loginGood = list !== undefined && now.kind !== 'needs';
+  const loginGood = list !== undefined && !unsure && now.kind !== 'needs';
   const waits = sight.kind === 'needs' || sight.kind === 'stuck';
   const open = waits && openFor === sight.login.id;
 
@@ -237,6 +244,8 @@ function SignInCard({
   // Said for exactly as long as this card is drawn: Claude Code's own "sign-in ended" card stands back for it, never for nothing.
   const shown = sight.kind !== 'none' && read.kind === 'ready';
   useReportHarnessPromptCard(ferret, 'login', shown ? 'sign-in' : undefined);
+  // Which login it is about, for the card of a `fy show sign-in` in the same chat.
+  useReportHarnessPromptCard(ferret, 'sign-in', shown ? sight.login.id : undefined);
 
   /** One write at a time. What it says when it did not work stands in the card, whose button then does the rest. */
   const act = useCallback(async (write: () => Promise<string | undefined>): Promise<void> => {

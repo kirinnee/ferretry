@@ -38,7 +38,10 @@ describe('the ask:loops renderer', () => {
 
   test('the raise key picks the card: a watch key the watch card, a held key the stopped-loop card', async () => {
     expect(loopsAskCardOf(watchAskKey('F12', DIGEST))?.kind).toBe('watch');
-    expect(loopsAskCardOf(heldAskKey('F12', 1, 3))?.kind).toBe('held');
+    for (const task of ['F12', 'B12', 'I3', 'C9']) {
+      expect(loopsAskCardOf(watchAskKey(task, DIGEST))).toMatchObject({ kind: 'watch', task });
+      expect(loopsAskCardOf(heldAskKey(task, 1, 3))).toMatchObject({ kind: 'held', task });
+    }
     const { client } = fakeClient({ 'GET /v1/watches/:task': () => watchRow() });
     const Card = loopsAskRenderer(client);
     mounted = await mount(<Card value={{ raiseKey: watchAskKey('F12', DIGEST), subject: 'x' }} />);

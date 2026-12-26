@@ -16,12 +16,12 @@ import {
   TwoFactorIdSchema,
 } from '../../contract/routes/index.ts';
 
-/** An account's handle (`SUDO_KIRIN_BOX`), checked before anything is sent. */
+/** An account's handle (`SUDO_STUDIO_BOX`), checked before anything is sent. */
 export function accountHandle(value: string): string {
   const parsed = AccountIdSchema.safeParse(value.trim());
   if (!parsed.success)
     throw new Error(
-      `"${value}" is not a usable account handle: use uppercase letters, digits and underscores, like SUDO_KIRIN_BOX (see \`account ls\`)`,
+      `"${value}" is not a usable account handle: use uppercase letters, digits and underscores, like SUDO_STUDIO_BOX (see \`account ls\`)`,
     );
   return parsed.data;
 }

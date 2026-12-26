@@ -87,7 +87,9 @@ async function stack() {
     clock: { now: () => new Date().toISOString() },
     publish: { changed: () => {} },
   };
-  const topics = new TopicsService({ ...deps, activity: () => 'unavailable' });
+  /** Whether the Topics plugin is on, asked at each call as the daemon asks it (`topicsLive`). */
+  let live = true;
+  const topics = new TopicsService({ ...deps, activity: () => 'unavailable', topicsLive: () => live });
   const fields = new TopicFieldsService({ ...deps, topics });
   /** One plugin's view of Asks, composed the way `core/asks/daemon/index.ts` does it. */
   const asksView = (plugin: string): AsksApiV2 => {
@@ -95,8 +97,16 @@ async function stack() {
     const extra: Partial<AsksApiV2> = {
       raiseAgenda: (agenda, meta) => topics.raiseAgenda(plugin, agenda, meta),
       standingTopic: input => topics.standingTopic(plugin, input),
-      topicFields: topic => fields.topicFields(topic),
-      setTopicAutonomy: (topic, autonomy, proof, meta) => fields.setTopicAutonomy(plugin, topic, autonomy, proof, meta),
+      // The permission gate as `core/asks/daemon/index.ts` wires it: topics off, a topic has no stored word to read (it counts as `ask`),
+      // and the owner's word cannot be recorded (absent, never a quiet no-op). THIS COPIES the gate of the daemon by hand, so it would stay green if the
+      // real one broke: the other half of the chain (a real host reads nothing while topics are off) is proved by core/asks tests/unit/daemon/topics-gate.test.ts.
+      topicFields: topic => (live ? fields.topicFields(topic) : Promise.resolve(undefined)),
+      get setTopicAutonomy() {
+        return live
+          ? (...args: Parameters<NonNullable<AsksApiV2['setTopicAutonomy']>>) =>
+              fields.setTopicAutonomy(plugin, ...args)
+          : undefined;
+      },
     };
     return new Proxy(view, {
       get: (from, property) => {
@@ -130,6 +140,8 @@ async function stack() {
 
   const boardAsks = asksView('board');
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: boardDb.store,
       clock: ports.clock,
@@ -196,7 +208,31 @@ async function stack() {
     ...requiredSections(record.kind, triageDepth(record))
       .filter(name => !SPEC.includes(`## ${name}`))
       .flatMap(name => [`## ${name}`, name === 'Decisions' ? '- as it was [rule]' : 'said', '']),
+    // An earlier task of the topic stands open, so the plan says how it fits (its own reader asks for it, not the list above).
+    '## Fits with the open work',
+    '- nothing fits: another place, with words of its own',
+    '',
   ].join('\n');
+  // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
+  // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
+  await seed(
+    boardTask({
+      id: 'F9' as TaskId,
+      owner: LEAD,
+      askedBy: 'person',
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: record,
+        topic: { ferret: 'lead', id: topic.id },
+        spec: workSpecOf({
+          version: 1,
+          markdown: '## Goal\n\nearlier\n',
+          approved: { via: 'owner', by: 'owner', at: '2026-12-01T00:00:00.000Z' },
+        }),
+      },
+    }),
+  );
   await wiring.service.write(TASK, { markdown: spec }, OWNER);
   await answer(`board.spec:${TASK}:v1`, 'approve');
 
@@ -210,6 +246,8 @@ async function stack() {
       serial: ports.serial,
       valid: requireValidTask,
       actorOf: (caller: never) => actorOf(caller, ports.names),
+      // Loops is not under test here: the rounds' pass is judged as it was, with no mark kept.
+      reviews: { standing: async () => ({ kind: 'off' }), mark: async () => undefined },
     } as never,
     service as never,
   );
@@ -225,7 +263,19 @@ async function stack() {
     files: [MergeClaimsState, MergeGrantsState, MergeRequestsState],
     fs: state.createNodeHostFs(),
   });
-  return { topic, wiring, answer, seed, api, folder, asksView };
+  return {
+    topic,
+    wiring,
+    answer,
+    seed,
+    api,
+    folder,
+    asksView,
+    /** Turns the Topics plugin on or off for the gate, with every row left where it is. */
+    topicsLive: (on: boolean): void => {
+      live = on;
+    },
+  };
 }
 
 describe('a ferret’s merge, decided over the real Board, Asks, Loops and state stores', () => {
@@ -309,6 +359,21 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     if (!granted.allowed) throw new Error('expected the grant');
     expect((await consent.dispatch(target(), granted.source)).allowed).toBe(true);
     expect((await consent.verify(target(), granted.source)).allowed).toBe(true);
+
+    // Topics off: the stored word `own` counts as `ask` (never as own, never an error that lets it through): the lead is refused and the
+    // owner is asked again; topics on again, nothing was lost, and the word holds.
+    made.topicsLive(false);
+    expect(await consent.decide(target())).toMatchObject({
+      allowed: false,
+      sentence: expect.stringContaining('has not let F12’s topic run on its own'),
+    });
+    // A grant taken BEFORE the switch does not carry through it: the dispatch and the last look both refuse while topics are off.
+    expect((await consent.dispatch(target(), granted.source)).allowed).toBe(false);
+    expect((await consent.verify(target(), granted.source)).allowed).toBe(false);
+    made.topicsLive(true);
+    expect((await consent.dispatch(target(), granted.source)).allowed).toBe(true);
+    expect((await consent.verify(target(), granted.source)).allowed).toBe(true);
+    expect(await consent.decide(target())).toMatchObject({ allowed: true, source: { kind: 'topic-grant' } });
 
     // A helper never merges, grant or not.
     expect(await consent.decide(target({ ferret: HELPER }))).toMatchObject({ allowed: false, reason: 'helper' });

@@ -62,7 +62,11 @@ export async function repointRuntime(
 
 /** The refusal's sentence when a derived runtime's name moved off the login a ferret started on: it picks a runtime. */
 const loginGoneSentence = (login: string): string =>
-  `the login ${login} this ferret used was removed or renamed; pick a runtime to continue`;
+  `this ferret ran on login ${login}, and its runtime no longer does; pick a runtime to continue`;
+
+/** The same while a file that says which login the name is on waits for the owner: a yes to it may put the ferret's login back. */
+const loginWaitsSentence = (login: string, now: string): string =>
+  `this ferret ran on login ${login}. A change that says which login its runtime uses waits for your yes under Needs you, and until then that is login ${now}. Answer it, or pick a runtime to continue`;
 
 /**
  * The harness and login a relaunch spends, from what Runtimes resolved. A DERIVED runtime (made from a ready login, no
@@ -76,7 +80,9 @@ export function accountOf<Failure>(
   refuse: (reason: string) => Result<never, Failure>,
 ): Result<Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model' | 'runtime'>, Failure> {
   if (answer.derived === true && stored !== undefined && stored !== answer.login)
-    return refuse(loginGoneSentence(stored));
+    return refuse(
+      answer.waiting === true ? loginWaitsSentence(stored, answer.login ?? 'none') : loginGoneSentence(stored),
+    );
   return ok({
     harness: answer.harness,
     login: answer.login,

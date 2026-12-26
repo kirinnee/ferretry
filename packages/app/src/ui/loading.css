@@ -152,6 +152,21 @@
   color: transparent;
   font-size: 0.95rem;
 }
+/* Said under a page loader's words when the wait is long (`shell/long-wait.tsx`). It hangs below the column, so the mark and the
+   words keep their place when it comes. */
+.fy-loading__long {
+  align-items: center;
+  animation: fy-loading-in var(--loading-fade, 160ms) var(--ease-out) both;
+  color: var(--fg-soft);
+  display: flex;
+  flex-direction: column;
+  font-size: 0.95rem;
+  gap: 12px;
+  height: 0;
+  margin-top: -18px;
+  overflow: visible;
+  transform: translateY(18px);
+}
 @keyframes fy-loading-shimmer {
   0% {
     background-position: 100% 0;

@@ -44,24 +44,20 @@ describe('warden wire schemas', () => {
     expect(wardenLoosens({}, { autoMove: { when: ['budget_exceeded'] } })).toEqual([]);
     expect(wardenNotes(named)).toEqual([expect.stringContaining('"budget_exceeded", which is not active yet')]);
     expect(wardenNotes({ autoMove: { when: ['rate_limited'] } })).toEqual([]);
-    // autoMove.waitMinutes: no reader (proved in auto-move-service.test.ts), so a changed value is named, once, in the same warning.
-    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([
-      expect.stringContaining(
-        'Not in effect yet: how long the Warden waits for background jobs (autoMove.waitMinutes). This version does not use it; a later update may, with the value that stands here. The Warden',
-      ),
-    ]);
-    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    // autoMove.waitMinutes is in effect (proved in auto-move-service.test.ts): changing it is never warned about.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30 } })).toEqual([]);
     expect(wardenNotes({ autoMove: { waitMinutes: 10 } })).toEqual([]);
-    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts); both keys together are still ONE warning.
+    expect(wardenNotes({ autoMove: { waitMinutes: 30, when: ['budget_exceeded'] } })).toHaveLength(1);
+    // forceStopBackground: true stops nothing (proved in auto-move-service.test.ts), and the warning says the wait still happens.
     expect(wardenNotes({ autoMove: { forceStopBackground: true } })).toEqual([
       expect.stringContaining(
-        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden',
+        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
       ),
     ]);
     expect(wardenNotes({ autoMove: { forceStopBackground: false } })).toEqual([]);
     expect(wardenNotes({ autoMove: { forceStopBackground: true, waitMinutes: 30 } })).toEqual([
       expect.stringContaining(
-        'waits for background jobs (autoMove.waitMinutes); stopping background jobs (autoMove.forceStopBackground). This version does not use them; a later update may, with the values that stand here. The Warden',
+        'Not in effect yet: stopping background jobs (autoMove.forceStopBackground). This version does not use it; a later update may, with the value that stands here. The Warden waits',
       ),
     ]);
     expect(wardenNotes({})).toEqual([]);
@@ -94,7 +90,7 @@ describe('warden wire schemas', () => {
 describe('warden loosening (§7.2)', () => {
   test('switching a layer on, letting it stop alone or raising a cap loosens', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true } })).toEqual([
-      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and may spend up to $0.50 a day',
+      'Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and may spend up to $0.50 a day',
     ]);
     expect(wardenLoosens(undefined, { mayActAlone: { stop: true } })).toEqual([
       'The Warden may stop a ferret by itself',
@@ -111,7 +107,7 @@ describe('warden loosening (§7.2)', () => {
   });
   test('the layer sentences carry the NEW daily cap, also when the switch and the cap change together', () => {
     expect(wardenLoosens(undefined, { layers: { jev: true }, caps: { jevUsdPerDay: 3 } })).toEqual([
-      'Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and may spend up to $3.00 a day',
+      'Jev (TypeSafe AI) gets the end of the screen of ferrets that look stuck, and a short note; it may act where the Warden may, and may spend up to $3.00 a day',
       'Jev may spend $3.00 a day (was $0.50)',
     ]);
     expect(wardenLoosens(undefined, { layers: { llm: true } })).toEqual([

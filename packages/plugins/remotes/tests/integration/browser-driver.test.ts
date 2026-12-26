@@ -96,7 +96,8 @@ describe('a browser channel through the real driver', () => {
     await until(() => false, far.pump).catch(() => undefined);
     await opening;
     m.mode.revoke(far.worker.deviceId);
-    await far.pump();
+    // One pump is not the end of the drop: on a busy box the close code and the kill arrive a few pumps later. Wait (bounded) for both, then the SAME strict expectations.
+    await until(() => far.client.end !== undefined && signals.length > 0, far.pump);
     expect(far.client.end?.code).toBe(4403);
     expect(signals).toEqual(['SIGTERM']);
     m.layer.close();

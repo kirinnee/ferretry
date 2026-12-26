@@ -182,7 +182,8 @@ export class BootRevive {
     const row = handoff(subject);
     const held = await this.check(subject);
     if (held !== undefined) return held;
-    if (this.ports.startsHeld?.()) return { reason: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' };
+    if (this.ports.startsHeld?.() && this.ports.startsCpuOnly?.() !== true)
+      return { reason: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' };
     await beforeStarting();
     const switched = await this.ports.autoResume().catch(() => undefined);
     if (switched !== true) {

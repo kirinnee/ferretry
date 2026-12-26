@@ -88,7 +88,7 @@ import { LOCATION_FENCE_LANGUAGE, parseLocationBlock } from '../shared/location-
 import { LocationChip } from '../shared/location-chip.tsx';
 import type { ClipboardWriter } from '../ui/copy-button.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
-import { fenceLanguage, highlightToHtml } from './highlight.ts';
+import { fenceLanguage, useHighlight } from './highlight.ts';
 import { CopyableFence, CopyableSpan } from './markdown-copy.tsx';
 import { MarkdownTable } from './markdown-table.tsx';
 import { remarkTableLabels } from './remark-table-labels.ts';
@@ -306,7 +306,8 @@ function MarkdownCode({ node: _node, className: fenceClassName, children, ...res
   const rendering = useMarkdownRendering();
   const language = fenceLanguage(fenceClassName);
   const source = language ? String(children ?? '').replace(/\n$/u, '') : '';
-  const html = language ? highlightToHtml(source, language) : null;
+  const highlight = useHighlight(language);
+  const html = language ? highlight(source, language) : null;
   // REFERENCES INSIDE CODE. The code text is decorated, never
   // rewritten: `decoratedCodeNodes` answers null unless it can slice
   // this exact source — and for a highlighted fence, unless the

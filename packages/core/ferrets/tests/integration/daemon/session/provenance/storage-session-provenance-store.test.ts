@@ -33,7 +33,7 @@ function sessionConfig(id: string): Record<string, unknown> {
     incarnation: `${id}-1`,
     runtimeGeneration: 1,
     name: 'zelda',
-    agent: 'claude-auto-atomi',
+    agent: 'claude-auto-acorn',
     harness: 'claude',
     modelHint: '',
     mode: 'auto',
@@ -92,7 +92,7 @@ describe('spawn provenance storage', () => {
     // Assert: a stamp written during a revive must not drop what another writer put there.
     const document = (await storage.readConfig(id)) as { label: string; turn: number; agent: string };
     should(document).have.property('turn', 4);
-    should(document).have.property('agent', 'claude-auto-atomi');
+    should(document).have.property('agent', 'claude-auto-acorn');
     // The label IS owned by this writer, because it is the other half of one spawn decision.
     should(document).have.property('label', 'fleet-warden');
     await storage.close();

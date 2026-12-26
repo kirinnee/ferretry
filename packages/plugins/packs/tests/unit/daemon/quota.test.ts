@@ -178,3 +178,98 @@ describe('quotaOf with a limit a pane proved', () => {
     should(over.state).equal('unknown');
   });
 });
+
+describe('quotaOf with a limit that has no time and a login that may have room again', () => {
+  // Claude's limit names no reset time. A ferret that sits at it after the reset, without going on, must not keep the
+  // whole login "exhausted": it gives way once the login's windows show room in a reading taken AFTER the limit began.
+  const SINCE = Date.parse('2026-10-22T09:00:00.000Z');
+  const open = { notice: 'You hit your limit', spend: false, since: SINCE };
+  const reading = (at: string, fiveHour: number, weekly: number, resets: { five?: string; week?: string } = {}) =>
+    credential('a', {
+      usage: {
+        at,
+        fiveHour: { usedPercent: fiveHour, resetsAt: resets.five ?? '2026-10-22T18:00:00.000Z' },
+        weekly: { usedPercent: weekly, resetsAt: resets.week ?? '2026-10-25T00:00:00.000Z' },
+      },
+    });
+  const after = '2026-10-22T10:00:00.000Z';
+  const before = '2026-10-22T08:00:00.000Z';
+
+  it('should hold on a reading taken BEFORE the limit, even one that shows room: an older reading never beats it', () => {
+    should(quotaOf(reading(before, 10, 20), NOW, open)).match({ state: 'exhausted', summary: 'hit its usage limit' });
+  });
+
+  it('should hold on a newer reading that is at 100 %, and offer the login again on a newer one with room', () => {
+    should(quotaOf(reading(after, 100, 30), NOW, open).state).equal('exhausted');
+    should(quotaOf(reading(after, 10, 20), NOW, open).state).equal('plenty');
+  });
+
+  it('should count a newer reading as room only at 90 % used or less: 99 % lags or is rounded, 91 % is not room', () => {
+    should(quotaOf(reading(after, 99, 20), NOW, open).state).equal('exhausted');
+    should(quotaOf(reading(after, 91, 20), NOW, open).state).equal('exhausted');
+    should(quotaOf(reading(after, 90, 90), NOW, open).state).equal('low');
+  });
+
+  it('should need EVERY whole-login window to show room, not just the 5h or the week', () => {
+    should(quotaOf(reading(after, 10, 99), NOW, open).state).equal('exhausted');
+    should(quotaOf(reading(after, 99, 10), NOW, open).state).equal('exhausted');
+  });
+
+  it('should offer the login when its windows have RESET since the limit began, though the ferret still stands', () => {
+    // An older reading, but both resets lie after the limit and have passed: that is not a reading, it is the clock.
+    const reset = reading(before, 100, 100, { five: '2026-10-22T10:00:00.000Z', week: '2026-10-22T11:00:00.000Z' });
+    should(quotaOf(reset, NOW, open).state).equal('plenty');
+    // A weekly reset passed, the 5h window showing room in a newer reading.
+    const weekly = reading(after, 10, 100, { week: '2026-10-22T10:30:00.000Z' });
+    should(quotaOf(weekly, NOW, open).state).equal('plenty');
+  });
+
+  it('should not count a reset from BEFORE the limit began, nor one still ahead', () => {
+    should(
+      quotaOf(
+        reading(before, 100, 100, { five: '2026-10-22T08:30:00.000Z', week: '2026-10-22T08:30:00.000Z' }),
+        NOW,
+        open,
+      ).state,
+    ).equal('exhausted');
+    should(quotaOf(reading(before, 100, 100), NOW, open).state).equal('exhausted');
+  });
+
+  it('should hold when the daemon restarted: the older reading does not win until a reading after stateAt', () => {
+    // The ferret's stateAt was written again at the restart (11:00), after the reading of 10:00 that showed room.
+    const restarted = { ...open, since: Date.parse('2026-10-22T11:00:00.000Z') };
+    should(quotaOf(reading(after, 10, 20), NOW, restarted).state).equal('exhausted');
+    should(quotaOf(reading('2026-10-22T11:30:00.000Z', 10, 20), NOW, restarted).state).equal('plenty');
+  });
+
+  it('should hold with no reading at all, with a window that has no share to judge, and when the clock is unknown', () => {
+    should(quotaOf(credential('a'), NOW, open).state).equal('exhausted');
+    const noShare = credential('a', {
+      usage: { at: after, fiveHour: { usedPercent: 10 }, weekly: { resetsAt: '2026-10-25T00:00:00.000Z' } },
+    });
+    should(quotaOf(noShare, NOW, open).state).equal('exhausted');
+    should(quotaOf(reading(after, 10, 20), undefined, open).state).equal('exhausted');
+  });
+
+  it('should hold a limit whose start nobody knows, as a row of the Usage feed is', () => {
+    should(quotaOf(reading(after, 10, 20), NOW, { notice: 'n', spend: false }).state).equal('exhausted');
+  });
+
+  it('should hold a spend limit, and one with a time, whatever a newer reading says', () => {
+    should(quotaOf(reading(after, 10, 20), NOW, { ...open, spend: true }).state).equal('exhausted');
+    should(quotaOf(reading(after, 10, 20), NOW, { ...open, retryAt: Date.parse(NOW) + 3_600_000 }).state).equal(
+      'exhausted',
+    );
+  });
+
+  it('should read the reading the provider took when the login has no stamp of its own', () => {
+    const provider = credential('a', {
+      usage: {
+        fiveHour: { usedPercent: 10 },
+        weekly: { usedPercent: 20 },
+        provider: { at: after, windows: [{ label: 'month', usedPercent: 5 }] },
+      } as never,
+    });
+    should(quotaOf(provider, NOW, open).state).equal('plenty');
+  });
+});

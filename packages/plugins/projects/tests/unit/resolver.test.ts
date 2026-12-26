@@ -22,8 +22,8 @@ const make = (id: string, path: string, extra: Partial<ProjectInfo> = {}): Proje
   ...extra,
 });
 
-const nitroso = make('11111111-1111-4111-8111-111111111111', '/work/nitroso', {
-  git: { commonDirectory: '/work/nitroso/.git' },
+const lantern = make('11111111-1111-4111-8111-111111111111', '/work/lantern', {
+  git: { commonDirectory: '/work/lantern/.git' },
   repos: [
     { path: 'argon', checkouts: 3, checkoutPaths: ['argon', 'argon-2', 'wt/argon-3'] },
     // A repository whose work tree points at a main checkout that lives outside the project folder.
@@ -32,17 +32,17 @@ const nitroso = make('11111111-1111-4111-8111-111111111111', '/work/nitroso', {
   extraRepos: [{ path: '/elsewhere/tool', commonDirectory: '/elsewhere/tool/.git', addedAt: AT }],
 });
 const other = make('22222222-2222-4222-8222-222222222222', '/work/other');
-const projects = [other, nitroso];
+const projects = [other, lantern];
 
 describe('the common directories a project owns', () => {
   test('a row stands for every clone it lists and every directory its scan recorded', () => {
-    expect(repoCommonDirectories('/work/nitroso', nitroso.repos![0]!)).toEqual([
-      '/work/nitroso/argon/.git',
-      '/work/nitroso/argon-2/.git',
-      '/work/nitroso/wt/argon-3/.git',
+    expect(repoCommonDirectories('/work/lantern', lantern.repos![0]!)).toEqual([
+      '/work/lantern/argon/.git',
+      '/work/lantern/argon-2/.git',
+      '/work/lantern/wt/argon-3/.git',
     ]);
-    expect(repoCommonDirectories('/work/nitroso', nitroso.repos![1]!)).toEqual([
-      '/work/nitroso/zinc/.git',
+    expect(repoCommonDirectories('/work/lantern', lantern.repos![1]!)).toEqual([
+      '/work/lantern/zinc/.git',
       '/main/zinc/.git',
     ]);
     // A row written before the scan recorded directories is its checkouts' own \`.git\`; a trailing slash is not a different directory.
@@ -50,13 +50,13 @@ describe('the common directories a project owns', () => {
   });
 
   test('a project owns its own repository, its rows, and the repositories from elsewhere', () => {
-    expect([...projectCommonDirectories(nitroso)].toSorted()).toEqual(
+    expect([...projectCommonDirectories(lantern)].toSorted()).toEqual(
       [
-        '/work/nitroso/.git',
-        '/work/nitroso/argon/.git',
-        '/work/nitroso/argon-2/.git',
-        '/work/nitroso/wt/argon-3/.git',
-        '/work/nitroso/zinc/.git',
+        '/work/lantern/.git',
+        '/work/lantern/argon/.git',
+        '/work/lantern/argon-2/.git',
+        '/work/lantern/wt/argon-3/.git',
+        '/work/lantern/zinc/.git',
         '/main/zinc/.git',
         '/elsewhere/tool/.git',
       ].toSorted(),
@@ -75,21 +75,21 @@ describe('the common directories a project owns', () => {
 
 describe('which project a folder is in, the same way on every surface', () => {
   test('a ferret in a repository from elsewhere, or in a work tree of one made anywhere, is the project’s', () => {
-    expect(projectOwningFolder(projects, '/elsewhere/tool/src', null)).toBe(nitroso);
-    expect(projectOwningFolder(projects, '/home/owner/scratch/tool-fix', '/elsewhere/tool/.git')).toBe(nitroso);
+    expect(projectOwningFolder(projects, '/elsewhere/tool/src', null)).toBe(lantern);
+    expect(projectOwningFolder(projects, '/home/owner/scratch/tool-fix', '/elsewhere/tool/.git')).toBe(lantern);
   });
 
   test('a second clone of a grouped repository, a work tree of one, and one whose main sits outside the folder are the project’s', () => {
-    expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/nitroso/argon-2/.git')).toBe(nitroso);
-    expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/nitroso/wt/argon-3/.git/')).toBe(nitroso);
-    expect(projectOwningFolder(projects, '/home/owner/scratch/zinc-fix', '/main/zinc/.git')).toBe(nitroso);
+    expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/lantern/argon-2/.git')).toBe(lantern);
+    expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/lantern/wt/argon-3/.git/')).toBe(lantern);
+    expect(projectOwningFolder(projects, '/home/owner/scratch/zinc-fix', '/main/zinc/.git')).toBe(lantern);
   });
 
   test('a folder nobody holds or names is nobody’s', () => {
     expect(projectOwningFolder(projects, '/home/owner/scratch/x', '/somewhere/else/.git')).toBeUndefined();
     expect(projectOwningFolder(projects, '/home/owner/scratch/x', null)).toBeUndefined();
     expect(projectOwningFolder(projects, '/home/owner/scratch/x', '')).toBeUndefined();
-    expect(projectOwningFolder([], '/work/nitroso', '/work/nitroso/.git')).toBeUndefined();
+    expect(projectOwningFolder([], '/work/lantern', '/work/lantern/.git')).toBeUndefined();
   });
 });
 

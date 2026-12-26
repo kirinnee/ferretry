@@ -12,8 +12,15 @@ const record = (fate: SendRecord['fate']): SendRecord =>
   ({ sendId: 's1', fate, acceptedAt: at('2026-11-06T09:00:00.000Z') }) as SendRecord;
 
 function parts(
-  options: { statuses?: (SendRecord | undefined)[]; result?: SendResult; parkFails?: boolean; after?: SendRecord } = {},
+  options: {
+    statuses?: (SendRecord | undefined)[];
+    result?: SendResult;
+    parkFails?: boolean;
+    after?: SendRecord;
+    startWait?: () => Promise<string | undefined>;
+  } = {},
 ) {
+  const startWaitAsked: string[] = [];
   const sent: SendRequest[] = [];
   const parked: unknown[] = [];
   const lines: string[] = [];
@@ -29,6 +36,14 @@ function parts(
       return statuses.length > 0 ? statuses.shift() : options.after;
     },
     upload: async () => ({ id: 'a1' }),
+    ...(options.startWait === undefined
+      ? {}
+      : {
+          startWait: async (ferret: string) => {
+            startWaitAsked.push(ferret);
+            return await options.startWait!();
+          },
+        }),
     parkUntilReply: async (caller, details) => {
       if (options.parkFails) throw new Error('daemon said no');
       parked.push({ caller, ...details });
@@ -41,7 +56,7 @@ function parts(
       { out: line => lines.push(line), note: line => lines.push(`note: ${line}`) },
       env,
     );
-  return { sent, parked, lines, controller, asked, gateway };
+  return { sent, parked, lines, controller, asked, gateway, startWaitAsked };
 }
 
 describe('SendMessageController', () => {
@@ -49,6 +64,55 @@ describe('SendMessageController', () => {
     const { sent, controller } = parts();
     await controller().execute('hadi', { message: 'hello', messageFile: 'm.txt', kind: 'fyi' });
     should(sent).deepEqual([{ message: 'hello\n\nfrom the file', attachmentIds: [], now: false, label: 'fyi' }]);
+  });
+
+  it('should say the start line’s reason for a message to a ferret that has not started, and today’s words when it cannot', async () => {
+    const queued = result({ disposition: 'queued', fate: 'accepted', waitReason: 'launching' });
+    const said = parts({
+      result: queued,
+      startWait: async () =>
+        'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+    });
+    await said.controller().execute('hadi', { message: 'hi' });
+    should(said.startWaitAsked).deepEqual(['hadi']);
+    should(
+      said.lines.some(line =>
+        line.includes(
+          'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+        ),
+      ),
+    ).be.true();
+    should(said.lines.some(line => line.includes('still starting'))).be.false();
+
+    for (const startWait of [
+      async () => undefined,
+      async (): Promise<string | undefined> => {
+        throw new Error('daemon said no');
+      },
+    ]) {
+      const old = parts({ result: queued, startWait });
+      await old
+        .controller()
+        .execute('hadi', { message: 'hi' })
+        .catch(() => undefined);
+      should(old.lines.some(line => line.includes('the agent is still starting'))).be.true();
+    }
+  });
+
+  it('should not ask the start line about a message that is not waiting for a start', async () => {
+    const busy = parts({
+      result: result({ disposition: 'queued', fate: 'accepted', waitReason: 'busy' }),
+      startWait: async () =>
+        'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+    });
+    await busy.controller().execute('hadi', { message: 'hi' });
+    should(busy.startWaitAsked).deepEqual([]);
+    const delivered = parts({
+      startWait: async () =>
+        'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+    });
+    await delivered.controller().execute('hadi', { message: 'hi' });
+    should(delivered.startWaitAsked).deepEqual([]);
   });
 
   it('should park the caller after a delivered ask, and say so', async () => {

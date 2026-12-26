@@ -6,6 +6,11 @@ export interface PaneLimit {
   readonly spend: boolean;
   /** When the login is usable again, epoch milliseconds; absent when the harness gave no time. */
   readonly retryAt?: number;
+  /**
+   * When the limit began, epoch milliseconds (its ferret's `stateAt`). Absent when unknown — a row of Usage's feed — and then
+   * the limit HOLDS: only a limit with no time, not a spend limit, whose start is known can give way (`quotaOf`).
+   */
+  readonly since?: number;
 }
 
 /** Whether a limit still holds at `nowMs`: one with a reset time ends there, one without ends with its sessions. */

@@ -30,7 +30,7 @@ export const CLAUDE_TIER_VARIABLES = {
 type ClaudeTierSlot = keyof typeof CLAUDE_TIER_VARIABLES;
 
 /** A slot's value without its context suffix: the catalog id it names. */
-const slotModelId = (value: string): string => value.replace(/\[[^\]]*\]$/u, '');
+export const slotModelId = (value: string): string => value.replace(/\[[^\]]*\]$/u, '');
 
 /** A catalog, read: its id (the file name) and where it came from. */
 export interface ModelCatalog extends ModelCatalogFile {

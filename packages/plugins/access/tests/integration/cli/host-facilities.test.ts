@@ -7,10 +7,11 @@ import should from 'should';
 import { hostFacilities } from '../../../cli/adapters/host.ts';
 import type { ShellTime } from '../../../cli/shell.ts';
 
-/** A terminal that records what it was told; `isTty` decides how progress is drawn. */
-const terminal = (isTty: boolean) => {
+/** A terminal that records what it was told. `isTty` is both ends; `stdoutIsTty` is the output alone, which decides how progress is drawn. */
+const terminal = (isTty: boolean, stdoutIsTty?: boolean) => {
   const err: string[] = [];
-  return { io: { out: () => undefined, err: (text: string) => err.push(text), isTty }, err };
+  const out = stdoutIsTty === undefined ? {} : { stdoutIsTty };
+  return { io: { out: () => undefined, err: (text: string) => err.push(text), isTty, ...out }, err };
 };
 
 describe('the access CLI host facilities', () => {
@@ -85,6 +86,23 @@ describe('the access CLI host facilities', () => {
     // Assert
     should(plain.err).eql(['- pairing\n', '✔ paired\n', '✖ refused\n']);
     should(tty.err).eql(['\r\u001b[2K- pairing', '\r\u001b[2K✔ paired\n', '\r\u001b[2K✖ refused\n']);
+  });
+
+  it('should rewrite one line when only the output is a terminal, as the installer runs it with its input closed', () => {
+    // Arrange
+    const closedInput = terminal(false, true);
+    const pipedOutput = terminal(false, false);
+
+    // Act
+    for (const { io } of [closedInput, pipedOutput]) {
+      const progress = hostFacilities(io, {}).progress;
+      progress.start('2:00 left');
+      progress.start('1:59 left');
+    }
+
+    // Assert
+    should(closedInput.err).eql(['\r\u001b[2K- 2:00 left', '\r\u001b[2K- 1:59 left']);
+    should(pipedOutput.err).eql(['- 2:00 left\n', '- 1:59 left\n']);
   });
 
   it('should answer FY_HOME when it is absolute, the product home when it is unset or blank, and refuse a relative one', () => {

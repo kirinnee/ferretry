@@ -19,9 +19,12 @@
  * Pure.
  */
 import type { LocalModels } from '@ferretry/plugin-logins/contract';
-import { displayNameOf } from '../harness-kind.ts';
-import type { ResolvedModelSet } from '../account/layering.ts';
+import { displayNameOf, modelOwnerOf, signInCatalogOf } from '../harness-kind.ts';
+import { credentialVariables } from '../account/halves.ts';
+import { builtinProfileName } from '../account/builtin-autonomous.ts';
+import type { ResolvedModelSet, ResolvedProfile } from '../account/layering.ts';
 import type { Credential } from '../account/schema.ts';
+import { CLAUDE_MODEL } from '../launch-model.ts';
 import type { HarnessKind } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from './catalog.ts';
 import {
@@ -34,6 +37,13 @@ import {
   type ModelCatalog,
   type ModelTier,
 } from './schema.ts';
+
+/** A `[1m]`-style selector at the end of a model name. */
+const WINDOW_SELECTOR = /\[[^\]]*\]$/u;
+/** What `[1m]` asks for, in tokens. */
+const LONG_WINDOW = 1_000_000;
+/** One word a CLI takes after `--model`: the catalog's own grammar, with an optional selector. Anything else is no model name. */
+const CLI_MODEL = /^[A-Za-z0-9~][A-Za-z0-9._:~/@+-]{0,159}(?:\[[a-z0-9]{1,8}\])?$/u;
 
 /** One model a runtime offers. `id` is the value the CLI is handed (with a context suffix). */
 interface RuntimeModelEntry {
@@ -76,7 +86,20 @@ export interface RuntimeModels {
 export interface RuntimeModelsInput {
   readonly harness: HarnessKind;
   readonly modelSet: ResolvedModelSet | undefined;
+  /**
+   * The model a `--model` flag or an `ANTHROPIC_MODEL` of the login or the profile fixes: Claude Code obeys it over every setting.
+   * `null` when something fixes it that cannot be read here (a secret): then nothing of the person's is weighed.
+   */
+  readonly fixedModel?: string | null;
+  /** The `model` of the harness settings the profile gives the runtime, when they name one. */
+  readonly settingsModel?: string;
   readonly catalog?: ModelCatalog;
+  /**
+   * The default of the login's own list, as the release or the published list gives it: the model the shipped set holds. A catalog laid
+   * over by the last published row (the first moment after a start) has the model the runtime last RAN on as its default, which says
+   * nothing of what Ferretry ships, so the shipped set is judged by this one. Absent: the default of `catalog`.
+   */
+  readonly starter?: string;
   /** Variables the login's preset declares as the person's: a catalog pin never replaces them. */
   readonly personOwned?: ReadonlySet<string>;
   /** The model ids the login can use (E23); absent when nobody knows. */
@@ -141,6 +164,43 @@ function withLocalModels(
 }
 
 /**
+ * The list with the model the person asked for in it, by the exact name a start uses. A `[1m]` they wrote is dropped where the
+ * catalog says the model holds a million tokens by itself: the window is the same (measured), and the mark alone makes Claude Code
+ * send a beta switch. Where the window is smaller or not stated, the marked name is a row BESIDE the plain one, which others still
+ * ask for. A model the catalog does not know is a row of its own, as a local model is, so it is shown and never swapped for another.
+ */
+function withAsked(
+  half: CatalogHalf,
+  models: readonly RuntimeModelEntry[],
+  asked: string,
+): { readonly models: readonly RuntimeModelEntry[]; readonly value: string } {
+  const known = catalogModelFor(half, asked);
+  if (known === undefined) return asWritten(models, asked);
+  const plain = catalogModelValue(known);
+  const mark = (known.context ?? 0) >= LONG_WINDOW ? undefined : WINDOW_SELECTOR.exec(asked)?.[0];
+  if (mark === undefined) return { models, value: plain };
+  const value = `${known.id}${mark}`;
+  const row = models.find(model => model.id === plain);
+  return row === undefined || models.some(model => model.id === value)
+    ? asWritten(models, value)
+    : { models: [...models, { ...row, id: value, label: `${row.label} ${mark}` }], value };
+}
+
+/**
+ * The list with a model exactly as somebody wrote it. A FIXED model is always taken so: Claude Code reads the flag or the variable
+ * itself, and what a nickname (`opus`) stands for there is its own version's to say.
+ */
+const asWritten = (
+  models: readonly RuntimeModelEntry[],
+  value: string,
+): { readonly models: readonly RuntimeModelEntry[]; readonly value: string } => ({
+  models: models.some(model => model.id === value)
+    ? models
+    : [...models, { id: value, label: value, efforts: [], available: true }],
+  value,
+});
+
+/**
  * Why a runtime that holds no model cannot launch, or `undefined` when it has one. It asks `runtimeModels` the way the launch
  * inventory does (`materialise.ts`), so the picker and a launch give ONE answer: a runtime with no model list is shown
  * refused with this sentence, never offered as launchable.
@@ -157,22 +217,113 @@ export function noModelReason(
     : undefined;
 }
 
+/** A value as the name of a model, or `undefined`: a secret reference, "default" and what no CLI takes are none. */
+const modelName = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== 'default' && CLI_MODEL.test(value) ? value : undefined;
+
+type OwnProfile = Pick<ResolvedProfile, 'applied' | 'env' | 'flags'>;
+/** What each settings component says, by name. */
+type SettingsBodies = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+/**
+ * What the settings say at `path` once the harness has merged them: it merges the items in NAME order, whatever order the profile
+ * layers them in, so the last one in the alphabet that says something counts.
+ */
+function settingAt(resolved: OwnProfile, bodies: SettingsBodies | undefined, path: readonly string[]): unknown {
+  const names = resolved.applied.filter(layer => layer.componentKind === 'settings').map(layer => layer.name);
+  return names.toSorted().reduce<unknown>((found, name) => {
+    const said = path.reduce<unknown>((at, key) => (at as Record<string, unknown> | undefined)?.[key], bodies?.[name]);
+    return said ?? found;
+  }, undefined);
+}
+
+/** What the items' launch flags give `name`: every flag is its own word, items in name order, and Claude Code takes the last one. */
+function flagValue(flags: OwnProfile['flags'], name: string): string | undefined {
+  const words = flags.toSorted((a, b) => (a.layer.name < b.layer.name ? -1 : Number(a.layer.name > b.layer.name)));
+  return words.reduce<string | undefined>((given, { flag }, at) => {
+    if (flag.startsWith(`${name}=`)) return flag.slice(name.length + 1);
+    const next = words[at + 1]?.flag;
+    return flag === name && next !== undefined && !next.startsWith('-') ? next : given;
+  }, undefined);
+}
+
+/** Whether a flag makes Claude Code read no settings of the person's own home, where the default of a start is written. */
+const leavesOutTheirs = (flags: OwnProfile['flags']): boolean =>
+  flagValue(flags, '--setting-sources')?.split(',').includes('user') === false;
+
+/**
+ * The models the person's own configuration names, as `runtimeModels` takes them. The fixed one is what the launch really obeys: a
+ * `--model` flag, then the `env` of the settings document, then the profile's variables, then the login's (measured). Where it is
+ * fixed by something that cannot be read here, the answer stays the one without the person's own (`null`).
+ */
+export const ownModelsOf = (
+  resolved: OwnProfile | undefined,
+  bodies: SettingsBodies | undefined,
+  credential?: Parameters<typeof credentialVariables>[0],
+): Pick<RuntimeModelsInput, 'fixedModel' | 'settingsModel'> => {
+  const unread = resolved !== undefined && leavesOutTheirs(resolved.flags);
+  const fixed =
+    (resolved === undefined
+      ? undefined
+      : (flagValue(resolved.flags, '--model') ??
+        (unread ? undefined : settingAt(resolved, bodies, ['env', CLAUDE_MODEL])) ??
+        resolved.env[CLAUDE_MODEL]?.value)) ??
+    (credential === undefined ? undefined : credentialVariables(credential)[CLAUDE_MODEL]);
+  const fixedModel = fixed === undefined || fixed === '' ? (unread ? null : undefined) : (modelName(fixed) ?? null);
+  const settingsModel = resolved === undefined ? undefined : modelName(settingAt(resolved, bodies, ['model']));
+  return {
+    ...(fixedModel === undefined ? {} : { fixedModel }),
+    ...(settingsModel === undefined ? {} : { settingsModel }),
+  };
+};
+
+/**
+ * Whether a model set is the one Ferretry ships for the harness: its name AND its one model, the `starter`. It is nobody's choice, so
+ * the person's own settings come before it. It is never written as a file, so a file of that name with another model is theirs.
+ */
+export const isShippedSet = (set: ResolvedModelSet, harness: HarnessKind, starter: string | undefined): boolean =>
+  set.source === 'model-set' &&
+  set.layer?.name === builtinProfileName(harness) &&
+  set.models.length === 1 &&
+  set.declaredDefault === starter;
+
+/** Whether a catalog is the own list of the harness that Claude's names belong to: only there does a Claude name mean something. */
+export const isOwnClaudeCatalog = (catalog: ModelCatalog, harness: HarnessKind): boolean =>
+  modelOwnerOf('opus') === harness && catalog.id === signInCatalogOf(harness);
+
 /** The runtime's models, default and pinned variables (module doc). */
 export function runtimeModels(input: RuntimeModelsInput): RuntimeModels {
   const half = input.catalog === undefined ? undefined : catalogHalf(input.catalog, input.harness);
   if (input.catalog === undefined || half === undefined) return fromModelSet(input.modelSet);
   const usable = input.availableModels === undefined ? undefined : new Set(input.availableModels);
-  const models = withLocalModels(
+  const listed = withLocalModels(
     half,
     half.models.map(model => entry(model, usable)),
     input.local,
   );
-  const isAvailable = (value: string) => models.some(model => model.id === value && model.available);
-  const declared =
-    input.modelSet?.source === 'model-set' ? catalogModelFor(half, input.modelSet.declaredDefault) : undefined;
-  const preferred = [declared, catalogDefault(half)].flatMap(model =>
-    model === undefined ? [] : [catalogModelValue(model)],
-  );
+  // WHICH DEFAULT WINS: a model a flag or a variable fixes, then the model set the person chose for this runtime, then the `model`
+  // in their own harness settings, then the model set Ferretry ships. The winner is THE default: the picker shows it and a start
+  // with no model runs on it, so the two cannot differ. On another company's list the person's Claude names mean nothing, and its
+  // own default stands as before.
+  const set = input.modelSet?.source === 'model-set' ? input.modelSet : undefined;
+  const own = isOwnClaudeCatalog(input.catalog, input.harness) && input.fixedModel !== null;
+  const chosenSet =
+    set === undefined || isShippedSet(set, input.harness, input.starter ?? catalogDefault(half).id)
+      ? undefined
+      : modelName(set.declaredDefault);
+  const asked = own ? (chosenSet ?? input.settingsModel) : undefined;
+  const { models, value } =
+    own && input.fixedModel !== undefined
+      ? asWritten(listed, input.fixedModel)
+      : asked === undefined
+        ? { models: listed, value: undefined }
+        : withAsked(half, listed, asked);
+  const isAvailable = (id: string) => models.some(model => model.id === id && model.available);
+  const declared = set === undefined ? undefined : catalogModelFor(half, set.declaredDefault);
+  const preferred = [
+    ...(value === undefined ? [] : [value]),
+    ...[declared, catalogDefault(half)].flatMap(model => (model === undefined ? [] : [catalogModelValue(model)])),
+  ];
   const chosen = preferred.find(isAvailable) ?? models.find(model => model.available)?.id;
   const personOwned = input.personOwned ?? new Set<string>();
   const { catalog } = input;

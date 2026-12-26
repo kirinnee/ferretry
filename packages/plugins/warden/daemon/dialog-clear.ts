@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ConfigPort } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi, HarnessForm } from '@ferretry/core-ferrets/contract';
 import { type DialogRule, WARDEN_DIALOG_RULES } from '../contract/dialog-rules.ts';
@@ -46,9 +47,34 @@ async function readFrame(seam: HarnessForm | undefined): Promise<ClearFrame | un
  * A ferret's own pane, through Ferrets' form seam (`FerretHarness.form`): the runner reads it masked and guards every key
  * with `kernel.act(<pane>, 'keys')`, so a Vault hold presses NOTHING and answers a refusal. Nothing here names a tmux pane.
  */
+/**
+ * Whether a key may have been typed. ONLY a closed refusal (`refused`: a hold, a changed launch, a declined confirmation) proves nothing
+ * was typed, and only that is `false` (so only that may be tried again). A rejection (a send-keys that timed out on a busy computer may
+ * HAVE typed the key) and `unconfirmed` are UNSURE and answer `true`: no caller ever types a second key for them; the caller reads the
+ * pane to see what happened.
+ */
+const mayHaveTyped = (typed: { readonly ok: boolean; readonly error?: unknown } | undefined): boolean =>
+  typed === undefined ||
+  typed.ok ||
+  !(typeof typed.error === 'object' && typed.error !== null && 'refused' in typed.error);
+
+/**
+ * The Warden's one way to say a word to a ferret after a decline: Conversation's verified send (its ledger drops a repeat of the same
+ * `sendId`, retries and queues a busy ferret's message, and answers a dead ferret with a refusal).
+ */
+export type SayHint = (sessionId: string, text: string, sendId: string) => Promise<unknown>;
+
+/**
+ * The send id of ONE hint: the ferret and a DIGEST of the hint's key (a rule id and a dialog id could pass 128 characters, which a send
+ * refuses, and a refusal is swallowed: no hint). No key: an id of its own.
+ */
+export const hintSendId = (sessionId: string, key: string | undefined): string =>
+  `warden-hint-${sessionId.slice(0, 64)}-${key === undefined ? crypto.randomUUID() : createHash('sha256').update(key).digest('hex').slice(0, 32)}`;
+
 export function ferretClearPane(
   ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
   mayNudge?: (sessionId: string) => Promise<boolean>,
+  say?: SayHint,
 ): Pick<DialogClearPorts, 'frame' | 'key' | 'nudge' | 'words'> {
   const form = async (sessionId: string) => (await ferrets.harness?.(sessionId as FerretId))?.form;
   const launch = async (id: string) => await ferrets.handle?.(id as FerretId).catch(() => undefined);
@@ -83,24 +109,24 @@ export function ferretClearPane(
             },
           })
           .catch(() => undefined);
-        return typed?.ok === true;
+        return mayHaveTyped(typed);
       }
       if (only?.required === true) return false;
       if (only !== undefined && !(await only.confirm())) return false;
       const live = await readFrame(seam);
       if (live === undefined || !stillOn(live)) return false;
-      const typed = await seam?.key(key).catch(() => undefined);
-      return typed?.ok === true;
+      if (seam === undefined) return false;
+      const typed = await seam.key(key).catch(() => undefined);
+      return mayHaveTyped(typed);
     },
     // Connectivity is checked after acquiring the harness, and again before a queued fallback.
-    nudge: (sessionId, text) => {
+    // ONE call, never a second: whether it was typed, queued, retried or refused is the verified send's own record. A hint with no
+    // key still gets one id of its own, so even a caller that forgot the key says it at most once per call.
+    nudge: (sessionId, text, key) => {
+      if (say === undefined) return;
       void (async () => {
-        const harness = await ferrets.harness?.(sessionId as FerretId);
         if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-        if ((await harness?.deliver({ text }))?.ok !== true) {
-          if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-          await harness?.queue(text);
-        }
+        await say(sessionId, text, hintSendId(sessionId, key));
       })().catch(() => undefined);
     },
   };

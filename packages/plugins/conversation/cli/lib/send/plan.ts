@@ -148,6 +148,7 @@ export function waitingInFerretryQueue(
  */
 export function describeSendResult(
   result: Pick<SendResult, 'disposition' | 'fate' | 'waitReason' | 'waitBehind' | 'label' | 'heldUntil' | 'path'>,
+  startWait?: string,
 ): string {
   // A channel send typed nothing: it was handed to the ferret's Ferretry channel, which it reads at its next step.
   if (result.path === 'channel') return CHANNEL_NOTE;
@@ -158,6 +159,12 @@ export function describeSendResult(
       `NOT delivered yet: it is waiting in Ferretry's queue behind an unconfirmed earlier send (${result.waitBehind}) ` +
       "whose text sits unsubmitted in the agent's input box. Ferretry attempted a re-submit (pressed Enter) and it " +
       'did not take; the Warden flags the ferret as stuck. Do not resend — it is typed as soon as the box clears'
+    );
+  // A ferret that waits in the start line says the true reason itself (the line's own words), not "still starting".
+  if (result.waitReason === 'launching' && startWait !== undefined)
+    return (
+      `NOT delivered yet: it is waiting in Ferretry's queue (not the agent's): ${startWait}. ` +
+      'It is typed as soon as the ferret has started; do not resend'
     );
   if (result.waitReason !== undefined)
     return (

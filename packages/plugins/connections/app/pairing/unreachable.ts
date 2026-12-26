@@ -28,10 +28,17 @@ export interface PairingLegFailure {
   readonly address: string;
   /** The WebSocket or session close code the attempt ended with, when it had one. */
   readonly code?: number;
+  /** The relay holds this machine and refused only because every place of it is taken. */
+  readonly placesTaken?: true;
 }
 
 /** Every carrier failed at transport. The code never reached the daemon, so it is probably still good. */
 export class PairingUnreachableError extends Error {
+  /** The sentence is the whole remedy: the page adds no advice about the machine or its network under it. */
+  get stated(): boolean {
+    return this.legs.some(leg => leg.placesTaken === true);
+  }
+
   constructor(readonly legs: readonly PairingLegFailure[]) {
     super(describePairingUnreachable(legs));
     this.name = 'PairingUnreachableError';
@@ -96,6 +103,10 @@ const relaySentence = (leg: PairingLegFailure): string => {
 const NO_RELAY_SENTENCE =
   "There was no relay to fall back to: this page could not find out where Ferretry's relay is. Check this device's internet connection.";
 
+/** The machine is there, so a tunnel or its network change nothing; a page that closes frees a place. The code was not used. */
+const PLACES_TAKEN_SENTENCE =
+  'Too many pages of this machine are open. Close Ferretry on another device, then try the same link again.';
+
 /** The heading line of the fix list; the screen reads it and the numbered lines under it as a list. */
 const MOST_LIKELY_FIX = 'Most likely fix:';
 
@@ -134,6 +145,7 @@ const fixesFor = (legs: readonly PairingLegFailure[]): readonly string[] => {
  * list. The pairing screen renders the numbered lines as a list; any other reader gets plain lines.
  */
 const describePairingUnreachable = (legs: readonly PairingLegFailure[]): string => {
+  if (legs.some(leg => leg.placesTaken === true)) return PLACES_TAKEN_SENTENCE;
   const tried = legs.map(leg => (leg.kind === 'direct' ? directSentence(leg) : `Then ${relaySentence(leg)}`));
   if (!legs.some(leg => leg.kind === 'relay')) tried.push(NO_RELAY_SENTENCE);
   const fixes = fixesFor(legs).map((fix, index) => `${index + 1}. ${fix}`);

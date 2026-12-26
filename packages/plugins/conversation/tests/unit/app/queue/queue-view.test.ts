@@ -51,6 +51,21 @@ const entry = (overrides: Partial<OutboxEntry> = {}): OutboxEntry => ({
 describe('queueRowOf', () => {
   test('a queued message is editable and says why it waits', () => {
     expect(queueRowOf('d1', 's1', 'Casen', message()).why).toBe('waiting for its turn');
+    const start = queueRowOf(
+      'd1',
+      's1',
+      'Casen',
+      Object.assign(message({ waitReason: 'launching' as never }), {
+        startWait:
+          'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      }),
+    );
+    expect(start.why).toBe(
+      `waiting — ${'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls'}`,
+    );
+    expect(queueRowOf('d1', 's1', 'Casen', message({ waitReason: 'launching' as never })).why).toBe(
+      'waiting — it is still starting',
+    );
     const row = queueRowOf('d1', 's1', 'Casen', message({ waitReason: 'busy' as never }));
     expect(row.why.startsWith('waiting — ')).toBe(true);
     expect(row.editable).toBe(true);

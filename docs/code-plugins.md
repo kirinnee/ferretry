@@ -284,7 +284,7 @@ security-path plugin. A built-in plugin's entry carries the hash of its client h
 generator, `scripts/gen/lib/client-hashes.ts`, writes it), so an app that holds that hash uses it at once.
 `PluginListChanged` (`plugin-host.list-changed`) is published whenever the list changes.
 
-**The client-capability descriptor.** A built-in entry may also carry `bridges: { consumes, routes, sockets, events }`: what the
+**The client-capability descriptor.** The list this daemon sends does NOT carry it any more: no app code read it, and it was about four fifths of the list's bytes, fetched on every app open and every reconnect. The field stays optional in the schema (a list from an older daemon is still read), the kernel's own inventory still describes every package, and the piece that first needs it asks for it separately. What follows is what an entry carried: a built-in entry may also carry `bridges: { consumes, routes, sockets, events }`: what the
 **running** version of that package declares in its own manifest, and the ids of the packages whose contracts it consumes. An app
 built before that version has no manifest for it; because `bridges` is inside the signed document, the app can open exactly those
 declared bridges to the fetched half. A half's authority is its own package's keys plus those of every id in `consumes`, each read

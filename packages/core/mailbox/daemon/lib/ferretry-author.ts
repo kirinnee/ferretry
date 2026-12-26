@@ -3,6 +3,7 @@ export interface FerretrySpeaker {
   readonly warden?: true | undefined;
   readonly agenda?: true | undefined;
   readonly loops?: true | undefined;
+  readonly board?: true | undefined;
   readonly notice?: true | undefined;
   readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
 }
@@ -22,8 +23,40 @@ export function ferretryAuthor(
         ? 'Agenda'
         : request.loops === true
           ? 'Loops'
-          : undefined;
+          : request.board === true
+            ? 'Board'
+            : undefined;
   return feature !== undefined || request.notice === true
     ? { kind: 'ferretry', feature: feature ?? named ?? 'Delivery' }
     : undefined;
 }
+
+/** The flag a queued or retried daemon send carries for the part of Ferretry that named itself in `by`; any other part is a daemon notice. */
+export function speakerFlagsOf(
+  by: { readonly kind: string; readonly feature?: string | undefined } | undefined,
+):
+  | { readonly warden: true }
+  | { readonly agenda: true }
+  | { readonly loops: true }
+  | { readonly board: true }
+  | { readonly notice: true } {
+  const feature = by?.kind === 'ferretry' ? by.feature : undefined;
+  return feature === 'Warden'
+    ? { warden: true }
+    : feature === 'Agenda'
+      ? { agenda: true }
+      : feature === 'Loops'
+        ? { loops: true }
+        : feature === 'Board'
+          ? { board: true }
+          : { notice: true };
+}
+
+/** Whether a send is a daemon's own voice (never a person's, and so never the owner's lane): every Ferretry part, a notice and a monitor's wake. */
+export const daemonVoice = (request: FerretrySpeaker & { readonly monitor?: true | undefined }): boolean =>
+  request.warden === true ||
+  request.agenda === true ||
+  request.loops === true ||
+  request.board === true ||
+  request.notice === true ||
+  request.monitor === true;

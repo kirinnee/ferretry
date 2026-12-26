@@ -57,23 +57,37 @@ export async function proveTwoListeners(directory: string): Promise<string> {
   });
   for (const server of [a, b]) server.on('tlsClientError', () => undefined);
   try {
-    await new Promise<void>((resolve, reject) => {
-      a.once('error', reject);
-      a.listen(0, '127.0.0.2', resolve);
-    });
-    const bound = a.address();
-    if (bound === null || typeof bound === 'string') throw new Error('checked listener did not bind');
-    await new Promise<void>((resolve, reject) => {
-      b.once('error', reject);
-      b.listen(bound.port, '127.0.0.1', resolve);
-    });
+    // B must take the port the system gave A, on the other loopback address. Another process may hold that port on 127.0.0.1 (EADDRINUSE
+    // 127.0.0.1:38043 on a busy server): then let A go and ask the system for a new port, at most five times, and only for EADDRINUSE.
+    const listenOn = (server: ReturnType<typeof createServer>, at: number, host: string) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(at, host, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+    let port = 0;
+    for (let attempt = 1; ; attempt += 1) {
+      await listenOn(a, 0, '127.0.0.2');
+      const bound = a.address();
+      if (bound === null || typeof bound === 'string') throw new Error('checked listener did not bind');
+      try {
+        await listenOn(b, bound.port, '127.0.0.1');
+        port = bound.port;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= 5) throw error;
+        await new Promise<void>(resolve => a.close(() => resolve()));
+      }
+    }
     const io = httpsWebIO(
       systemClock(),
-      options => connect({ ...options, port: bound.port, ca: cert }),
+      options => connect({ ...options, port, ca: cert }),
       options =>
         request({
           ...options,
-          port: bound.port,
+          port,
           family: 4,
           lookup: (_name, _options, done) => {
             dnsLookups++;

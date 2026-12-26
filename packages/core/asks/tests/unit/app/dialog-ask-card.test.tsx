@@ -42,7 +42,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const WHY = 'Answer it in its console window.';
+const WHY = 'It cannot go on until it gets an answer.';
 const hash = 'a'.repeat(40);
 /** The prompt's own id: the one the card's panel reports and the raise key ends in. */
 const ID = '0123456789abcdef';
@@ -54,7 +54,7 @@ const prompt = (kind: 'permission' | 'dialog' | 'prompt', title: string, id = ID
     kind: 'task' as const,
     title,
     why: WHY,
-    howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
+    howToResolve: 'Open its chat and answer there. Then this closes by itself.',
     about: { kind: 'ferret' as const, ref: 'f1' },
     from: 'f1',
     raisedBy: 'daemon' as const,

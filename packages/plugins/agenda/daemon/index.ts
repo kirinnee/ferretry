@@ -4,6 +4,7 @@ import {
   askBuzzPath,
   buzzBody,
   buzzTitle,
+  isOwner,
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
@@ -27,14 +28,20 @@ import { StateForgetter } from './adapters/state-forget.ts';
 import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
-import { agendaLaunchPart } from './lib/launch-parts.ts';
+import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
 import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
 import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
-import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
+import {
+  AGENDA_NUDGE_ID_PREFIX,
+  AgendaTurnNudge,
+  NudgeSendFailure,
+  sentByOwner,
+  sentSeveral,
+} from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
 import { AskReads } from './lib/ask-reads.ts';
 import { readRows } from './lib/find-pages.ts';
@@ -158,13 +165,38 @@ export default implementDaemon(manifest, {
               sendId: send.sendId,
               acceptedAt: send.acceptedAt,
               message: send.message,
+              ...(send.turn === undefined ? {} : { turn: send.turn }),
+              owner: sentByOwner(send),
+              ...(sentSeveral(send) ? { several: true as const } : {}),
               agenda:
                 send.by?.feature === 'Agenda' ||
                 send.sendId.startsWith(AGENDA_NUDGE_ID_PREFIX) ||
                 send.sendId.startsWith(AGENDA_REST_NUDGE_ID_PREFIX),
             }));
         },
+        turnDocuments: async ferret =>
+          ((await (await ferrets.turns?.(ferret as FerretId))?.list().catch(() => undefined)) ?? []).map(document => ({
+            turn: document.turn,
+            text: document.text,
+            author:
+              document.by === undefined
+                ? 'unrecorded'
+                : document.by.kind === 'owner' && document.by.feature === undefined
+                  ? 'owner'
+                  : 'other',
+          })),
+        // What the owner TYPED in their answer on one of this ferret's items (Asks' own record: an answer the owner gave, never a picked option).
+        typedOn: async (ferret, item) => {
+          const answered = await readRows(asks, { in: `ferret:${ferret}`, state: ['answered'] }, 1);
+          const row = answered.rows.find(each => each.ref === `^${item}`);
+          const full = row === undefined ? undefined : await asks.show(row.id);
+          const text = (full?.answer as { readonly text?: unknown } | undefined)?.text;
+          return full?.answeredBy !== undefined && isOwner(full.answeredBy) && typeof text === 'string'
+            ? text
+            : undefined;
+        },
         enabled: () => config().agendaNudge,
+        topicsLive: () => kernel.plugins.inventory().some(plugin => plugin.id === 'topics' && plugin.on),
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);
           if (summary === undefined || summary.state === 'stopped') return undefined;
@@ -316,12 +348,14 @@ export default implementDaemon(manifest, {
         // age; a board that cannot be read keeps that ferret live.
         'session.archive-keeps': () => [{ id: 'agenda', item: agendaArchiveKeeps(asks) }],
         // What a launch says about agenda mode: FY_AGENDA follows the ferret's switch (or the machine default).
-        'launch.parts': () => [
-          {
-            id: 'agenda',
-            item: agendaLaunchPart(async ferret => (await modeStore.recorded(ferret)) ?? config().agendaMode),
-          },
-        ],
+        'launch.parts': () => {
+          const enabled = async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode;
+          return [
+            { id: 'agenda', item: agendaLaunchPart(enabled) },
+            // What the ferret reads again after a compaction: its rules, and a lead its topics and items.
+            { id: 'agenda-compaction', item: agendaCompactionParts(enabled) },
+          ];
+        },
         // A ferret's round ended: only one that finished its work is checked (an interrupted or failed round said nothing).
         'turn.ended': ({ ferret, outcome }) => {
           if (outcome !== 'completed') return;

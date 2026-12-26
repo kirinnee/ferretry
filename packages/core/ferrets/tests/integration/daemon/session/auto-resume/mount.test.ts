@@ -851,9 +851,10 @@ describe('W2-a auto-resume, mounted', () => {
 
     for (const [status, quota] of [
       ['rate_limited', { atLimit: true, retryAt: PAST }],
+      ['rate_limited', { atLimit: true, limitNotice: 'The login hit its 5-hour usage limit' }],
       ['retrying', undefined],
     ] as const)
-      test(`W3-1 a converted ferret parked on ${status} (reset time past, where it has one) is settled terminal_gone at boot and auto-resumed, no handle needed`, async () => {
+      test(`W3-1 a converted ferret parked on ${status}${quota?.retryAt === undefined && status === 'rate_limited' ? ' with no reset time' : ''} (reset time past, where it has one) is settled terminal_gone at boot and auto-resumed, no handle needed`, async () => {
         let { h, runner } = await boot([fakeRuntimes(yes).plugin]);
         const id = await start(h, 'sumac');
         await dropHandle(h, id, 'working');
@@ -872,10 +873,7 @@ describe('W2-a auto-resume, mounted', () => {
         await h.stop();
       });
 
-    for (const [name, quota] of [
-      ['its reset time is still ahead', { atLimit: true, retryAt: FUTURE }],
-      ['it is at its limit with no reset time', { atLimit: true }],
-    ] as const)
+    for (const [name, quota] of [['its reset time is still ahead', { atLimit: true, retryAt: FUTURE }]] as const)
       test(`FX-W3-1 a rate_limited ferret is NOT resumed at boot while ${name}: nothing observed, settled or launched`, async () => {
         let { h, runner } = await boot([fakeRuntimes(yes).plugin]);
         const id = await start(h, 'sumac');

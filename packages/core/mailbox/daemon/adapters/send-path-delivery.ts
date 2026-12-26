@@ -9,6 +9,7 @@ import { type SessionId, tryParseSessionId } from '../../contract/index.ts';
 import { NOT_READY_SENTENCES, QuestionPending, UnreadableComposer } from '../../contract/lib/send/harness-seam.ts';
 import type { PaneNotReadyReason } from '@ferretry/core-ferrets/contract';
 import { SessionSendError } from '../lib/delivery/mounts/session-send.ts';
+import { speakerFlagsOf } from '../lib/ferretry-author.ts';
 
 /**
  * One delivery as the typing send takes it: the request the queue's message makes once its turn has come.
@@ -31,6 +32,7 @@ export interface QueuedSend {
   readonly warden?: true;
   readonly agenda?: true;
   readonly loops?: true;
+  readonly board?: true;
   readonly notice?: true;
   /** The session monitor's wake: a notice that never revives a stopped ferret. */
   readonly monitor?: true;
@@ -134,6 +136,9 @@ function originOf(delivery: QueueDelivery): LaunchOrigin {
   return from === undefined ? AGENT_ORIGIN : { kind: 'agent', ferret: from };
 }
 
+/** The name a turn of several messages is recorded under when one of them is a person's (it is no one person's words). */
+const SEVERAL_MESSAGES = 'Several';
+
 /** The typing send's request for one delivery: the send path's request, plus who it is for and what the daemon is. */
 export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
   const { senderReference, origin: _daemon, ...rest } = requestOf(delivery);
@@ -147,16 +152,17 @@ export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
     ...(first?.sender === 'daemon'
       ? {
           ...(first.by === undefined ? {} : { by: first.by }),
-          ...(feature === 'Warden'
-            ? { warden: true as const }
-            : feature === 'Agenda'
-              ? { agenda: true as const }
-              : feature === 'Loops'
-                ? { loops: true as const }
-                : { notice: true as const }),
+          ...speakerFlagsOf(first.by),
           ...(feature === 'Monitor' ? { monitor: true as const } : {}),
         }
-      : {}),
+      : // Several messages in ONE turn, one of them a person's: the ledger row holds the whole turn, and nothing in it says which
+        // sentence is whose (a ferret's, Board's or Asks' words can stand behind the owner's), so it is never the owner's own words.
+        // Each message keeps its own author in the queue, which is where the owner's part is read from.
+        delivery.members.length > 1 && delivery.members.some(member => member.sender === 'human')
+        ? { by: { kind: 'owner' as const, feature: SEVERAL_MESSAGES } }
+        : first?.sender === 'human' && first.by?.kind === 'owner' && first.by.feature !== undefined
+          ? { by: first.by }
+          : {}),
   };
 }
 

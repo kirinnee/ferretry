@@ -394,6 +394,23 @@ describe('PairingScreen exchange', () => {
     await screen.unmount();
   });
 
+  it('adds no advice about the network to a failure that says its own remedy', async () => {
+    const screen = await screenWith({
+      arrival: PREFILLED,
+      onPair: async () => {
+        throw Object.assign(new Error('Too many pages of this machine are open.'), { stated: true });
+      },
+    });
+
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
+
+    expect(must(screen.container.querySelector('[data-pairing-failure="stated"]'), 'the failure').textContent).toBe(
+      'Too many pages of this machine are open.',
+    );
+    expect(screen.container.textContent).not.toContain('Check that the machine is awake');
+    await screen.unmount();
+  });
+
   it('shows what was tried as short lines and the likely fixes as a numbered list', async () => {
     const screen = await screenWith({
       arrival: PREFILLED,

@@ -15,6 +15,12 @@ export class FleetWardenAgents implements WardenAgentInventory {
     readonly defaultRuntime: () => Promise<string | undefined>,
   ) {}
 
+  /** The sign-in a runtime runs on, from the inventory's own row (`credential`); `undefined` when the inventory does not say. */
+  async loginOf(runtime: string): Promise<string | undefined> {
+    const credential = (await this.inventory.accounts()).find(account => account.agent === runtime)?.credential;
+    return typeof credential === 'string' ? credential : undefined;
+  }
+
   async installed(): Promise<readonly string[]> {
     return selectableAutoAccounts(await this.inventory.accounts()).map(account => account.agent);
   }

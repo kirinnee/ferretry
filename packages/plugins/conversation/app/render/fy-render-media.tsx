@@ -76,6 +76,8 @@ export interface FyRenderMediaProps {
   readonly readWorkspaceMedia?: FyRenderWorkspaceReader;
   /** Told whether this stage is a compact file row rather than a picture or a player. */
   readonly onShape?: (row: boolean) => void;
+  /** Told whether a file of this session could not be read just now: it is not drawn, and asking again may bring it. */
+  readonly onUnread?: (unread: boolean) => void;
 }
 
 const noun: Record<FyRenderMediaBlock['type'], string> = {
@@ -147,7 +149,7 @@ const fallbackSentence = (block: FyRenderMediaBlock, reason: FyRenderMediaFallba
   }
 };
 
-export function FyRenderMedia({ block, readWorkspaceMedia, onShape }: FyRenderMediaProps) {
+export function FyRenderMedia({ block, readWorkspaceMedia, onShape, onUnread }: FyRenderMediaProps) {
   const [stage, setStage] = useState<Stage>({ phase: 'loading' });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the source is the identity; Reload is a new key
@@ -225,6 +227,12 @@ export function FyRenderMedia({ block, readWorkspaceMedia, onShape }: FyRenderMe
   const link = block.src.kind === 'https' ? block.src.url : null;
   const row = block.type === 'pdf' || stage.phase === 'fallback' || stage.phase === 'link';
   useEffect(() => onShape?.(row), [onShape, row]);
+  const unread = link === null && stage.phase === 'fallback' && stage.reason === 'unavailable';
+  useEffect(() => {
+    if (!unread) return;
+    onUnread?.(true);
+    return () => onUnread?.(false);
+  }, [onUnread, unread]);
 
   /**
    * A FILE ROW, the shape an attachment already has in this transcript: an icon,

@@ -52,6 +52,6 @@ describe('settings model (B5-19 S11)', () => {
     expect(needsSetup({ setup: {} })).toBe(true);
     expect(needsSetup({ defaults: { runtime: 'x' } })).toBe(true);
     expect(needsSetup({ setup: { completedAt: '2026-12-12T10:00:00.000Z' as never } })).toBe(false);
-    expect(bannerLine('nitroso')).toBe('Finish setting up nitroso');
+    expect(bannerLine('lantern')).toBe('Finish setting up lantern');
   });
 });

@@ -22,7 +22,9 @@ export interface AgendaTable {
   /** What the outbox has stored on this device. */
   readonly backend: MemoryAgendaOutboxBackend;
   /** The ferrets `GET /v1/ferrets` answers. */
-  ferrets: { id: string; name?: string; folder?: string }[];
+  ferrets: { id: string; name?: string; folder?: string; state?: string; stateAt?: string; parent?: string }[];
+  /** While set, the ferret list refuses with this status. */
+  refuseFerrets?: number | undefined;
   /** The files the ferret's folder lists (`GET /v1/ferrets/:ferretId/fs`). */
   files: string[];
   /** What `GET /v1/ferrets/:ferretId/agenda-mode` answers, by ferret (absent: refused). */
@@ -45,6 +47,7 @@ export const tableOf = (
     ferrets: AgendaTable['ferrets'];
     files: string[];
     modes: AgendaTable['modes'];
+    refuseFerrets?: number | undefined;
     routes: string[];
   };
   const client = {
@@ -63,9 +66,14 @@ export const tableOf = (
     conditional: (async (route: string, params: unknown, init?: { ifNoneMatch?: string }) => {
       routes.push(route);
       if (route === 'GET /v1/ferrets') {
+        if (table.refuseFerrets !== undefined)
+          throw Object.assign(new Error('refused'), { status: table.refuseFerrets, code: 'refused' });
         const body = table.ferrets.map(f => ({
           id: f.id,
           name: f.name ?? f.id,
+          ...(f.state === undefined ? {} : { state: f.state }),
+          ...(f.stateAt === undefined ? {} : { stateAt: f.stateAt }),
+          ...(f.parent === undefined ? {} : { parent: f.parent }),
           ...(f.folder === undefined ? {} : { folder: f.folder }),
         }));
         return { status: 200, etag: '"ferrets"', body };

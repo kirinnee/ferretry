@@ -36,14 +36,17 @@ export function typingSenderOf(request: {
   readonly warden?: boolean | undefined;
   readonly agenda?: boolean | undefined;
   readonly loops?: boolean | undefined;
+  readonly board?: boolean | undefined;
   readonly notice?: boolean | undefined;
   readonly monitor?: boolean | undefined;
 }): SendSenderKind {
   if (request.senderSessionId !== undefined) return 'agent';
-  return request.by !== undefined ||
+  // A part of Ferretry that sends in the owner's name (`by.kind === 'owner'`: Board, Asks…) is a person's send for this hold, as it always was.
+  return (request.by !== undefined && (request.by as { readonly kind?: unknown }).kind !== 'owner') ||
     request.warden ||
     request.agenda ||
     request.loops ||
+    request.board ||
     request.notice ||
     request.monitor
     ? 'daemon'

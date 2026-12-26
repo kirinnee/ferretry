@@ -26,6 +26,7 @@ export function runtimesWardenAgents(
         agent: runtime.name,
         mode: 'auto' as const,
         available: runtime.disabled === undefined,
+        credential: runtime.credential.id,
       }));
     },
   };

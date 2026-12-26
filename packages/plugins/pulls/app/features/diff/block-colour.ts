@@ -7,7 +7,7 @@
  * PURE over the app's highlighter: markup in, markup out. The only markup this ever holds is what that highlighter
  * made (its `span` tags around text it escaped), so what it returns is as safe as one line of it would be.
  */
-import { highlightToHtml } from '@ferretry/app';
+import type { Highlight } from '@ferretry/app';
 import type { DiffHunk, DiffLine } from '../../../contract/diff-hunks.ts';
 
 /** The highlighter's tags are `span`s and nothing else; text between them is escaped. A newline ends a line. */
@@ -37,9 +37,13 @@ export function splitHighlighted(html: string): readonly string[] {
 }
 
 /** The markup of each line of `texts`, highlighted together; `undefined` where the language is unknown or it did not fit. */
-export function highlightBlock(texts: readonly string[], lang: string | undefined): readonly string[] | undefined {
+export function highlightBlock(
+  texts: readonly string[],
+  lang: string | undefined,
+  highlight: Highlight,
+): readonly string[] | undefined {
   if (texts.length === 0) return undefined;
-  const html = highlightToHtml(texts.join('\n'), lang);
+  const html = highlight(texts.join('\n'), lang);
   if (html === null) return undefined;
   const lines = splitHighlighted(html);
   // A highlighter that did not keep the line breaks leaves no way to tell which text is which: plain text, never a guess.
@@ -52,25 +56,32 @@ export interface HunkColour {
   readonly new: ReadonlyMap<DiffLine, string>;
 }
 
-const sideOf = (lines: readonly DiffLine[], lang: string | undefined): ReadonlyMap<DiffLine, string> => {
+const sideOf = (
+  lines: readonly DiffLine[],
+  lang: string | undefined,
+  highlight: Highlight,
+): ReadonlyMap<DiffLine, string> => {
   const marked = highlightBlock(
     lines.map(line => line.text),
     lang,
+    highlight,
   );
   return new Map(marked === undefined ? [] : lines.map((line, index) => [line, marked[index] as string] as const));
 };
 
-/** Highlights the old side and the new side of a hunk, each as one block. */
-export function hunkColour(hunk: DiffHunk, lang: string | undefined): HunkColour {
+/** Highlights the old side and the new side of a hunk, each as one block, with the component's highlighter (`useHighlight`). */
+export function hunkColour(hunk: DiffHunk, lang: string | undefined, highlight: Highlight): HunkColour {
   if (lang === undefined) return { old: new Map(), new: new Map() };
   return {
     old: sideOf(
       hunk.lines.filter(line => line.kind !== 'add'),
       lang,
+      highlight,
     ),
     new: sideOf(
       hunk.lines.filter(line => line.kind !== 'del'),
       lang,
+      highlight,
     ),
   };
 }

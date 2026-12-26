@@ -50,11 +50,22 @@ export class SendMessageController {
       label: plan.label,
     });
 
-    this.output.note(describeSendResult(result));
+    // Only a message that waits for a ferret still starting asks the one extra read; any failure of it is today's words.
+    const startWait = result.waitReason === 'launching' ? await this.startWait(ferret) : undefined;
+    this.output.note(describeSendResult(result, startWait));
     if (plan.park !== undefined)
       await this.park(plan.park, { disposition: result.disposition, peerId: result.ferret, peerName: ferret });
     if (flags.wait === true) await this.wait(result, ferret);
     this.output.out(flags.json === true ? JSON.stringify(result, null, 2) : `${ferret}: ${result.disposition}`);
+  }
+
+  /** The start line's sentence for the ferret; any failure of the read is `undefined` — it never fails a send that was accepted. */
+  private async startWait(ferret: string): Promise<string | undefined> {
+    try {
+      return await this.gateway.startWait?.(ferret);
+    } catch {
+      return undefined;
+    }
   }
 
   /**

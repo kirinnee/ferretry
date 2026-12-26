@@ -7,7 +7,7 @@
  * - On unless the owner wrote `autoMove.enabled: false`, and only for the triggers listed ({@link moveTriggers}).
  * - A non-empty `targets` is a HARD list: the ferret goes to a login on it or nowhere, however much room another login has
  *   ({@link rankMoveTargets}, {@link chooseFailoverTarget}).
- * - Only to a login of the SAME harness. A move is the move `fy move` makes, and crossing harnesses
+ * - Only to a login of the SAME harness. A move is the move `fy ferret move` makes, and crossing harnesses
  *   would be a conversion nobody asked for ({@link chooseMoveTarget}).
  * - Only to a login that is ready: an agent runtime, its CLI installed, signed in, not switched off, not
  *   holding spend, not out of quota. That is `fy recommend`'s own readiness check (`runtimeRefusal`), so a
@@ -46,6 +46,7 @@ import {
   type WardenConfig,
 } from './protocol.ts';
 import { z } from 'zod';
+import type { NearLimit } from './auto-move-near.ts';
 import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
@@ -74,16 +75,20 @@ export interface AutoMoveSubject {
   readonly model?: string;
   readonly effort?: string;
   readonly mode: 'auto' | 'interactive';
+  /** The ferret's callsign, when it has one (what a person reads instead of its id). */
+  readonly name?: string;
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
   readonly resetAt?: number;
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
+  /** `rate_limited` only, before the cut: its login is NEAR its limit (`auto-move-near.ts`). Absent: it sits on a limit. */
+  readonly near?: NearLimit;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
-function isWardenWork(view: WardenSessionView): boolean {
+export function isWardenWork(view: WardenSessionView): boolean {
   return view.config.label?.trim() === WARDEN_LABEL || view.config.wardenLineage === true;
 }
 
@@ -111,6 +116,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     harness,
     ...(view.config.model === undefined ? {} : { model: view.config.model }),
     mode: view.config.mode,
+    ...(view.config.teammate === undefined ? {} : { name: view.config.teammate }),
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
   };

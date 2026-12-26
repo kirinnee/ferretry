@@ -992,32 +992,37 @@ describe('the output is bounded where it is read, and a token split at the cut n
     expect(body).toEqual({ exitCode: 0, stdout: 'a'.repeat(MAX_OUTPUT), stderr: 'warn' });
   });
 
-  test("the account's own token cut at any point inside it never appears, whole or in part", async () => {
-    for (let kept = 1; kept < FAKE_TOKEN.length; kept++) {
-      const { body } = await run(`${'a'.repeat(MAX_OUTPUT - kept)}${FAKE_TOKEN}`);
-      // Short of 16 characters after the prefix it is dropped; from there the pattern masks it. Never a character of it.
-      const rest = body.stdout.replace(/^a+/u, '');
-      expect(rest === CUT || rest === `[redacted]${CUT}`).toBe(true);
-      expect(body.stdout.startsWith('a'.repeat(MAX_OUTPUT - kept))).toBe(true);
-    }
-  });
+  // Each of these cases builds a 4 MiB answer and a world for every cut it tries. All the cuts of the token were ONE case (about 5 s on a busy
+  // box, past Bun's 5000 ms) and all eight shapes another (2 s): each is now dealt over small cases, every cut and every shape kept and judged
+  // exactly as before, and a red names the cut or the shape.
+  const CUTS_PER_CASE = 3;
+  for (let first = 1; first < FAKE_TOKEN.length; first += CUTS_PER_CASE) {
+    const last = Math.min(first + CUTS_PER_CASE, FAKE_TOKEN.length) - 1;
+    test(`the account's own token cut at any point inside it never appears, whole or in part (cuts keeping ${String(first)} to ${String(last)} of its characters)`, async () => {
+      for (let kept = first; kept <= last; kept++) {
+        const { body } = await run(`${'a'.repeat(MAX_OUTPUT - kept)}${FAKE_TOKEN}`);
+        // Short of 16 characters after the prefix it is dropped; from there the pattern masks it. Never a character of it.
+        const rest = body.stdout.replace(/^a+/u, '');
+        expect(rest === CUT || rest === `[redacted]${CUT}`).toBe(true);
+        expect(body.stdout.startsWith('a'.repeat(MAX_OUTPUT - kept))).toBe(true);
+      }
+    });
+  }
 
-  test('a GitHub-shaped token the cut left too short for the pattern to see is dropped too', async () => {
-    const shapes = [
-      'ghp_',
-      'ghs_abc',
-      'ghu_0123456789abcde',
-      'github_pat_',
-      'github_pat_0123456789abcdefghi',
-      'gh',
-      'g',
-      'githu',
-    ];
-    for (const shape of shapes) {
+  for (const shape of [
+    'ghp_',
+    'ghs_abc',
+    'ghu_0123456789abcde',
+    'github_pat_',
+    'github_pat_0123456789abcdefghi',
+    'gh',
+    'g',
+    'githu',
+  ])
+    test(`a GitHub-shaped token the cut left too short for the pattern to see is dropped too (${shape})`, async () => {
       const { body } = await run(`${'a'.repeat(MAX_OUTPUT - shape.length)}${shape}zzzz`);
       expect(body.stdout).toBe(`${'a'.repeat(MAX_OUTPUT - shape.length)}${CUT}`);
-    }
-  });
+    });
 
   test('a whole token inside the kept text is masked, and what the cut left after it is kept', async () => {
     const { body } = await run(`${FAKE_TOKEN} ghp_${'Z'.repeat(30)} ${'a'.repeat(MAX_OUTPUT)}`);

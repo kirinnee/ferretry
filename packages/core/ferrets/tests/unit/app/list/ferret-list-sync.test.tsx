@@ -258,6 +258,8 @@ describe('rows that did not change are not drawn again', () => {
     expect(sameRow(props, { ...props, onPin: () => undefined })).toBe(false);
     expect(sameRow(props, { ...props, onNavigate: () => undefined })).toBe(false);
     expect(sameRow(props, { ...props, daemon: 'beta' })).toBe(false);
+    expect(sameRow(props, { ...props, asking: true })).toBe(false);
+    expect(sameRow({ ...props, asking: true }, { ...props, asking: true })).toBe(true);
     expect(
       sameRow(
         { ...props, branch: { count: 1, open: true, toggle: () => undefined } },

@@ -6,85 +6,139 @@
  * agenda items, its topics and the messages it still owes a reply to. These are the two texts every harness hands its ferret, written
  * once: Claude prints them from hooks (`plugin-claude-code`), Codex carries them in its compact prompt (`plugin-codex`).
  *
- * Core's own words name only core verbs. A ferret's board task is Board's: while Board is on (the `work` switch) it hands
- * the launch a `compaction` part ({@link CompactionExtras}, in Board's own words) and the texts below carry them; with
- * Board off no verb the switch can turn off is named. The verbs are the ones the 5.0 CLI manifests declare. `%s` stands
- * for the ferret's session id (`FY_SESSION_ID`, which every launch hands the pane); each harness fills it in its own way.
+ * CORE NAMES NO PLUGIN. What a ferret has to read again of its tasks, its agenda or its topics is said by the plugin that has them, in its own
+ * words, as a `compaction` launch part ({@link CompactionExtras}), and only to a ferret it concerns: a plugin that is off says nothing here, as it
+ * says nothing in the start text. Core has the frame, the assignment and the messages the ferret owes a reply to. {@link COMPACTION_SESSION_PLACEHOLDER} stands for the ferret's
+ * session id (`FY_SESSION_ID`, which every launch hands the pane); each harness fills it in its own way.
  */
 
 import type { LaunchPart } from './kinds/launch.ts';
-
-/** The session id placeholder in {@link COMPACTION_REABSORB_LINES}: a `printf` conversion, replaced by the harness. */
-export const COMPACTION_SESSION_PLACEHOLDER = '%s';
+import {
+  FERRET_CHANNEL_FOLDER,
+  FERRET_SESSIONS_FOLDER,
+  FERRET_TURNS_FOLDER,
+  ferretTurnFile,
+  ferretTurnFileName,
+} from './sessions-root.ts';
 
 /**
- * What a plugin adds to the two texts while it is on, in its own words (Board: a ferret's task, which the `work` switch
- * can turn off). It reaches a launch as the `compaction` launch part, so a harness composes the texts for THIS launch;
- * core owns the frame and never a plugin's words.
+ * The session id placeholder in {@link COMPACTION_REABSORB_LINES}, replaced by the harness. It and the folder's are private-use characters, which no
+ * rule of the owner and no plugin's words may hold: everything else in a line is literal, whatever quote or percent sign it has.
+ */
+export const COMPACTION_SESSION_PLACEHOLDER = '\uE0F0';
+
+/**
+ * The placeholder for the ferret's own session folder (absolute), where its turn documents and queued messages are files it may
+ * read. Each harness fills it its own way: Claude's hook from `FY_HOME` and `FY_SESSION_ID`, Codex's prompt from the launch's readable
+ * folders. `fy logs --turn` is not how a ferret reads its first turn again: the reader finds a turn only where the transcript says
+ * one STARTED, which Claude's does not, and counts from zero where Codex's does.
+ */
+export const COMPACTION_FOLDER_PLACEHOLDER = '\uE0F1';
+
+const FOLDER = COMPACTION_FOLDER_PLACEHOLDER;
+const SESSION = COMPACTION_SESSION_PLACEHOLDER;
+
+/**
+ * The assignment item: the first turn is a file in the ferret's own session folder. After a `/clear` the ferret also does not know what it
+ * already did, so it is told to look at its branch, PR and messages before it starts the work again.
+ */
+const assignmentItem = (cause: ContextLoss): string =>
+  `Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.${cause === 'clear' ? ' It may be done already, in part or whole: look at your branch, PR and messages first.' : ''}`;
+
+/** The owed-messages item. After a `/clear` the transcript is the NEW conversation, so the long messages sent since are named as files. */
+const owedItem = (cause: ContextLoss): string =>
+  cause === 'clear'
+    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` if that folder exists (list them, read the newest first); \`fy transcript ${SESSION} --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere. If you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
+    : `Messages you still owe a reply to: \`fy transcript ${SESSION} --tail\`, then answer with \`fy reply <id> <text>\`.`;
+
+/**
+ * What a plugin adds to the two texts while it is on, in its own words. It reaches a launch as a `compaction` launch part, one for each thing to
+ * read again, so a harness composes the texts for THIS launch; core owns the frame and never a plugin's words.
  */
 export interface CompactionExtras {
   /** One more thing to take back in after a compaction, without its number (core numbers the list). */
   readonly reabsorb: string;
   /** One more thing the summary must keep, as a phrase that fits a list separated by `;`. */
-  readonly keep: string;
-  /** What the ferret is told it will read again, as a phrase that fits `the assignment, <reread>, the agenda`. */
-  readonly reread: string;
+  readonly keep?: string;
+  /** What the ferret is told it will read again, as a phrase that fits `the assignment, <reread>, <reread>`. */
+  readonly reread?: string;
+  /**
+   * The words in place of `reabsorb` where Ferretry prints the page of `fy agenda all` itself, right below the list; empty = the page says it whole.
+   * The page is asked for only in a launch where a part has words here.
+   */
+  readonly page?: string;
+  /** Its place in the lists, small first; parts with the same one stand as they came. Board's task is 10, the agenda 50. */
+  readonly order?: number;
+  /** This part says how the ferret reads its rules. In a launch where none does, core prints the rules in force themselves (`standing-rules.ts`). */
+  readonly says?: 'rules';
 }
 
-/** The additions a launch's parts carry (the last `compaction` part wins), or none. */
-export const compactionExtrasOf = (parts: readonly LaunchPart[]): CompactionExtras | undefined => {
-  const part = parts.findLast(candidate => candidate.kind === 'compaction');
-  return part === undefined || part.kind !== 'compaction'
-    ? undefined
-    : { reabsorb: part.reabsorb, keep: part.keep, reread: part.reread };
-};
+/** The additions a launch's parts carry, in their order. */
+export const compactionExtrasOf = (parts: readonly LaunchPart[]): readonly CompactionExtras[] =>
+  parts
+    .flatMap(part => {
+      if (part.kind !== 'compaction') return [];
+      const { kind: _, ...extras } = part;
+      return [extras];
+    })
+    .toSorted((one, other) => (one.order ?? 0) - (other.order ?? 0));
 
-/** The re-read lines for one launch, the placeholder still in them: core's, with a plugin's item after the assignment. */
-export const compactionReabsorbTemplate = (extras?: CompactionExtras): readonly string[] => [
-  'You were just compacted, so part of your earlier context is gone. This is session %s.',
-  'Before you continue, take back in everything you still owe:',
-  ...[
-    'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
-    ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
-    'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
-    'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
-  ].map((item, at) => `${at + 1}. ${item}`),
-  'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
+/**
+ * What cleared the ferret's context: a compaction (it keeps a summary) or `/clear` (it keeps nothing). The lines say which, so the first
+ * sentence is true; everything after it is the same, because the ferret owes the same things either way.
+ */
+export type ContextLoss = 'compact' | 'clear';
+
+/** The first sentence of the re-read text, true for the cause. {@link COMPACTION_SESSION_PLACEHOLDER} is the session id. */
+const compactionOpening = (cause: ContextLoss): string =>
+  cause === 'clear'
+    ? `Your context was cleared, so all of your earlier context is gone. This is session ${SESSION}.`
+    : `You were just compacted, so part of your earlier context is gone. This is session ${SESSION}.`;
+
+const HEAD = 'Before you continue, take back in everything you still owe:';
+const GO_ON = 'Then carry on with your next step. Do not ask the owner for what you have just read.';
+
+const numbered = (items: readonly string[]): readonly string[] =>
+  items.filter(item => item !== '').map((item, at) => `${at + 1}. ${item}`);
+
+/** The re-read lines for one launch, the placeholder still in them: the assignment, each plugin's items, the messages owed. */
+export const compactionReabsorbTemplate = (
+  extras: readonly CompactionExtras[] = [],
+  cause: ContextLoss = 'compact',
+): readonly string[] => [
+  compactionOpening(cause),
+  HEAD,
+  ...numbered([assignmentItem(cause), ...extras.map(extra => extra.reabsorb), owedItem(cause)]),
+  GO_ON,
 ];
 
 /**
  * The re-read lines when Ferretry prints the ferret's topics and items itself (`fy agenda all`): the same text, cut in two
- * where the page goes, with the two items the page replaces (topics, other items) said in one. The harness prints
+ * where the page goes, with what the page replaces said short (`CompactionExtras.page`). The harness prints
  * `before`, then the page, then `after`; when the page cannot be had it prints {@link compactionReabsorbTemplate} instead.
+ * `undefined` in a launch where no plugin has a page: none is asked for.
  */
 export const compactionPageTemplate = (
-  extras?: CompactionExtras,
-): { readonly before: readonly string[]; readonly after: readonly string[] } => {
-  const items = [
-    'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
-    ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your topics and your open agenda items are printed below, as of now; `fy agenda all` prints them again.',
-    'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
-  ].map((item, at) => `${at + 1}. ${item}`);
+  extras: readonly CompactionExtras[] = [],
+  cause: ContextLoss = 'compact',
+): { readonly before: readonly string[]; readonly after: readonly string[] } | undefined => {
+  if (!extras.some(extra => (extra.page ?? '') !== '')) return undefined;
+  const items = numbered([
+    assignmentItem(cause),
+    ...extras.map(extra => extra.page ?? extra.reabsorb),
+    owedItem(cause),
+  ]);
   return {
-    before: [
-      'You were just compacted, so part of your earlier context is gone. This is session %s.',
-      'Before you continue, take back in everything you still owe:',
-      ...items.slice(0, -1),
-    ],
-    after: [
-      items.at(-1) as string,
-      'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
-    ],
+    before: [compactionOpening(cause), HEAD, ...items.slice(0, -1)],
+    after: [items.at(-1) as string, GO_ON],
   };
 };
 
 /** What the summary of a compaction must keep, for one launch. */
-export const compactionKeepLines = (extras?: CompactionExtras): readonly string[] => [
-  `When you summarise this conversation, keep: your assignment and how far you are;${extras === undefined ? '' : ` ${extras.keep};`} your topic ids and open agenda item ids;`,
+export const compactionKeepLines = (extras: readonly CompactionExtras[] = []): readonly string[] => [
+  `When you summarise this conversation, keep: ${['your assignment and how far you are', ...extras.flatMap(extra => extra.keep ?? [])].join('; ')};`,
   'every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction',
-  `you will be told to read ${['the assignment', ...(extras === undefined ? [] : [extras.reread]), 'the agenda'].join(', ')} and the owed messages again, so the summary must name where each one is.`,
+  `you will be told to read ${['the assignment', ...extras.flatMap(extra => extra.reread ?? [])].join(', ')} and the owed messages again, so the summary must name where each one is.`,
 ];
 
 /** What the ferret reads again after a compaction with nothing added (every plugin off). */
@@ -94,5 +148,13 @@ export const COMPACTION_REABSORB_LINES = compactionReabsorbTemplate();
 export const COMPACTION_KEEP_LINES = compactionKeepLines();
 
 /** The re-read lines with the placeholder replaced by `session`. */
-export const compactionReabsorbLines = (session: string, extras?: CompactionExtras): readonly string[] =>
-  compactionReabsorbTemplate(extras).map(line => line.replaceAll(COMPACTION_SESSION_PLACEHOLDER, session));
+export const compactionReabsorbLines = (
+  session: string,
+  extras?: readonly CompactionExtras[],
+  folder?: string,
+): readonly string[] =>
+  compactionReabsorbTemplate(extras).map(line =>
+    line
+      .replaceAll(COMPACTION_FOLDER_PLACEHOLDER, folder ?? `<your Ferretry home>/${FERRET_SESSIONS_FOLDER}/${session}`)
+      .replaceAll(COMPACTION_SESSION_PLACEHOLDER, session),
+  );

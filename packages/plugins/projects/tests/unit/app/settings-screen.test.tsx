@@ -565,8 +565,8 @@ describe('ProjectSettings (B5-19 S11)', () => {
     const withRepos = {
       ...PROJECT,
       repos: [
-        { path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' },
-        { path: 'b', remote: 'https://github.com/AtomiCloud/two', provider: 'github' },
+        { path: 'a', remote: 'https://github.com/AcmeHarbor/one', provider: 'github' },
+        { path: 'b', remote: 'https://github.com/AcmeHarbor/two', provider: 'github' },
       ],
     };
     const { client } = daemon(
@@ -600,7 +600,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
   it('a refused link shows the daemon’s sentence beside the button', async () => {
     const withRepos = {
       ...PROJECT,
-      repos: [{ path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' }],
+      repos: [{ path: 'a', remote: 'https://github.com/AcmeHarbor/one', provider: 'github' }],
     };
     const { client } = daemon({
       [LIST]: () => [withRepos],

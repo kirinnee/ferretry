@@ -169,6 +169,8 @@ export interface SqliteTaskStoreOptions {
   readonly now: () => string;
   /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
   readonly attached?: (topicAskId: string) => Promise<void>;
+  /** Which tasks have a round run now: a task at work with one is written under Doing (`round-runs.ts`). Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 interface Loaded {
@@ -659,7 +661,7 @@ export class SqliteTaskStore implements BoardStore {
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
   private cardStatements(task: Task, loaded: Loaded | undefined) {
-    const row = cardRow(task, this.local, loaded?.closedAt ?? null);
+    const row = cardRow(task, this.local, loaded?.closedAt ?? null, this.options.rounds?.has(task.id) === true);
     requireRowBudget(task, row);
     return [
       loaded === undefined
