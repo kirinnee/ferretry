@@ -296,8 +296,11 @@ export class WardenReviveService {
       if (armed !== undefined && finished < armed) continue;
       const mark = `offline:${id}@${view.state.finishedAt}`;
       if (state.refused[mark] !== undefined) continue;
-      // A read that fails says nothing (no row, no mark: it is tried again at the next look); one that comes back is marked
-      // either way, so a ferret that is not to be revived is not read again at every look.
+      // The mark is set ONLY together with the row, never for anything else: all of it is true only for a moment (the end line is
+      // not written yet, or an older stop is the last one read; the core has not handed the ferret to the boot ledger yet; the cause
+      // record or the boot id could not be read; the brake is open, the hour is used up, the parent is still stopped) and passes by
+      // itself. Not marked, the events are read again at each look inside the window, as the ordinary pass does. (Marked too early,
+      // the first round of a new daemon, which runs before the ledger has the ferret, hid the row for good.)
       let events: readonly ReviveEvent[];
       try {
         events = await this.ports.events.read(id);
@@ -305,7 +308,6 @@ export class WardenReviveService {
         continue;
       }
       if (events.length === 0) continue;
-      state = { ...state, refused: { ...state.refused, [mark]: at } };
       const verdict = classifyEnd(view.state.status, events);
       if (verdict.kind !== 'revive') continue;
       // A ferret in the boot ledger is brought back by the boot pass. Any other only when its cause record shows no restart (the
@@ -334,8 +336,12 @@ export class WardenReviveService {
         config.revive,
       );
       if (plan.refused.length > 0) continue;
-      // ONE row in total for this death: the held word of the pass that runs when the internet is back (key busy:) is marked as said.
-      state = { ...state, refused: { ...state.refused, [`busy:${deathKey(subject)}`]: at } };
+      // ONE row in total for this death: its mark, and the held word of the pass that runs when the internet is back (key busy:)
+      // marked as said.
+      state = {
+        ...state,
+        refused: { ...state.refused, [mark]: at, [`busy:${deathKey(subject)}`]: at },
+      };
       rows.push({
         at,
         sessionId: id,
