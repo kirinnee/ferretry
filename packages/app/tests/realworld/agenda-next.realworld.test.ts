@@ -227,7 +227,7 @@ test('an item rewritten while the line was dead comes back first, and says why w
   expect(edited.status, edited.text.slice(0, 300)).toBe(200);
   world.endBlackout();
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`);
-  const back = page.locator(`[data-ask="${drinks}"]`, { hasText: 'changed' });
+  const back = page.locator(`[data-ask="${drinks}"]`, { hasText: 'This changed after you answered' });
   await back.waitFor({ timeout: 90_000 });
   await picture('refused-list');
   expect(await page.locator('[data-ask]').first().getAttribute('data-ask')).toBe(drinks);

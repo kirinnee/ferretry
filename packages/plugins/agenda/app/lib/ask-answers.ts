@@ -48,7 +48,7 @@ export interface PostedAnswer {
 /** What the owner answers: the item, as its row says it. */
 type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
 
-/** The words for an answer to a round that was rewritten after the owner read it. */
+/** The words for an answer to an item that was rewritten after the owner read it. */
 export const CHANGED_SINCE = 'This changed after you answered. Look at it again.';
 
 /** Whether an answer takes its item out of the lists: every one but the Undo of a Later. */
@@ -139,27 +139,17 @@ export class AgendaAnswers {
   async #send(entry: AgendaOutboxEntry, signal?: AbortSignal): Promise<unknown> {
     const client = this.clientFor(entry.daemonId as DaemonId);
     const headers = requestIdHeaders(entry.id);
-    if (entry.request.route === 'round') {
-      const id = entry.itemId ?? '';
-      try {
-        return await agendaCall(client, AGENDA_ANSWER, {
-          params: { id },
-          body: entry.request.body,
-          headers,
-          signal,
-        });
-      } catch (failure) {
-        throw await inWords(client, id, failure);
-      }
+    const { request, itemId: id = '', ferretId } = entry;
+    const { body } = request;
+    try {
+      if (request.route === 'round')
+        return await agendaCall(client, AGENDA_ANSWER, { params: { id }, body, headers, signal });
+      return ferretId === MACHINE_AGENDA_ID
+        ? await agendaCall(client, MACHINE_AGENDA_ACT, { body, headers, signal })
+        : await agendaCall(client, SESSION_AGENDA_ACT, { params: { ferretId }, body, headers, signal });
+    } catch (failure) {
+      throw await inWords(client, request.route === 'round' ? id : undefined, failure);
     }
-    return entry.ferretId === MACHINE_AGENDA_ID
-      ? agendaCall(client, MACHINE_AGENDA_ACT, { body: entry.request.body, headers, signal })
-      : agendaCall(client, SESSION_AGENDA_ACT, {
-          params: { ferretId: entry.ferretId },
-          body: entry.request.body,
-          headers,
-          signal,
-        });
   }
 
   /** The owner's reply to the round that was on screen, under its etag. Done when it is on this device ({@link PostedAnswer}). */
@@ -246,12 +236,12 @@ export class AgendaAnswers {
 }
 
 /** A refused reply in words of the owner's: who answered it first, or that it was rewritten. Every other failure as it came. */
-const inWords = async (client: AgendaCall, id: string, failure: unknown): Promise<unknown> => {
+const inWords = async (client: AgendaCall, round: string | undefined, failure: unknown): Promise<unknown> => {
   if (!(failure instanceof DaemonResponseError)) return failure;
   if (failure.code === 'ask_changed') return new DaemonResponseError(failure.status, CHANGED_SINCE, failure.code);
-  if (failure.code !== 'closed') return failure;
+  if (failure.code !== 'closed' || round === undefined) return failure;
   // This very answer cannot be the one that closed it: the machine answers a repeat of it from its first result.
-  const now = await readAgendaRound(client, id).catch(() => undefined);
+  const now = await readAgendaRound(client, round).catch(() => undefined);
   return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
 };
 

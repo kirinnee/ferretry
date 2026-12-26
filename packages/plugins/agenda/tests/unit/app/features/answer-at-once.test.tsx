@@ -193,10 +193,12 @@ describe('an answer the machine does not take', () => {
     await click(root, '[data-ask-close]');
     const rows = [...root.querySelectorAll('[data-ask]')].map(each => each.getAttribute('data-ask'));
     expect(rows).toEqual(['A1', 'A3']);
-    expect(root.textContent).toContain('It changed.');
+    expect(root.textContent).toContain('This changed after you answered. Look at it again.');
     await click(root, '[data-ask="A1"] button');
     expect(shown(root)).toBe('A1');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('It changed.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain(
+      'This changed after you answered. Look at it again.',
+    );
     expect(slow.table.runtime.answers.outbox.refusals()).toEqual([]);
     // It can be answered again, and that is a new press with a new id.
     await click(root, '[data-answer="choice-0"]');

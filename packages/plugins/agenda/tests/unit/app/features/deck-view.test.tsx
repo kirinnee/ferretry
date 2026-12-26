@@ -326,12 +326,12 @@ describe('the deck', () => {
     // The card under the thumb stays; the refused one is behind it.
     expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A2');
     expect(root.querySelector('[data-deck-notice]')?.textContent).toBe(
-      '“Ask 1” was not taken. It moved. It comes again at the end.',
+      '“Ask 1” was not taken. This changed after you answered. Look at it again. It comes again at the end.',
     );
     await settle();
     await skipFrom(root);
     expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('It moved.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('This changed after you answered');
   });
 
   it('while a Later is on its way a pressed answer sends nothing (one act at a time)', async () => {

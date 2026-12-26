@@ -359,7 +359,14 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   expect(read.status, read.text.slice(0, 300)).toBe(200);
   const { document } = JSON.parse(read.text) as { document: Record<string, unknown> };
   const rewritten = JSON.parse(
-    JSON.stringify(document).replaceAll('Apples', 'Figs').replaceAll('Pears', 'Dates').replaceAll('Plums', 'Grapes'),
+    JSON.stringify(document)
+      .replaceAll('Apples', 'Figs')
+      .replaceAll('Pears', 'Dates')
+      .replaceAll('Plums', 'Grapes')
+      // The machine refuses a rewrite whose words are the old ones.
+      .replaceAll('Made-up words for a picture of the deck.', 'Other made-up words for a picture of the deck.')
+      .replaceAll('The family trip is almost planned.', 'The family trip is planned.')
+      .replaceAll('Nothing else waits on it.', 'The shop closes at noon.'),
   );
   const edited = await asTalk('PUT', `/v1/ferrets/${TALK_FERRET}/agenda/${ids.r}`, rewritten);
   expect(edited.status, edited.text.slice(0, 300)).toBe(200);
