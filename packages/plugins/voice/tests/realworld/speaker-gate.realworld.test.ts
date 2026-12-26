@@ -1,13 +1,14 @@
 // Realworld: the speaker lock measured on the real speech engine and the real voiceprint model, in real time. Opt-in: FY_SPEAKER_GATE=1.
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { turnDetails } from './speaker-gate/score.ts';
 import { runCall } from './speaker-gate/call-run.ts';
 import { openLibrary } from './speaker-gate/clips.ts';
-import { callsCell, latencyCell, ownersOf, tvCell, tvFirstCell, type Env } from './speaker-gate/cells.ts';
+import { callsCell, latencyCell, ownersOf, replyCell, tvCell, tvFirstCell, type Env } from './speaker-gate/cells.ts';
+import { replyDetail, replyTables } from './speaker-gate/reply-report.ts';
 import { ENROL_S, renderDistributions, scoreOwner, type ScoreRow } from './speaker-gate/distributions.ts';
 import { renderLookalikes, renderWindows, scoreWindows, type WindowScore } from './speaker-gate/windows.ts';
 import type { ReplayTurn } from './speaker-gate/replay.ts';
@@ -33,7 +34,7 @@ import { startEngines } from './voice-rig/world.ts';
  *   FY_SPEAKER_GATE=1 FY_SPEAKER_CLIPS=<folder> FY_NATIVE_LD=<libstdc++ folder> FY_VOICE_ENGINE_DIR=<copy of the speech engine folder> \
  *   FY_REPLY_VOICE_DIR=<copy of the reply voice folder> bun test --config=bunfig.realworld.toml packages/plugins/voice/tests/realworld/speaker-gate.realworld.test.ts
  *
- * Knobs: FY_SPEAKER_GATE_CELLS (comma list of scores, windows, replay, explain, stage2, drops, calls, tv, tvfirst, latency; default all), FY_SPEAKER_GATE_OWNERS (calls, default 6),
+ * Knobs: FY_SPEAKER_GATE_CELLS (comma list of scores, windows, replay, explain, stage2, drops, calls, tv, tvfirst, reply, latency; default all), FY_SPEAKER_GATE_OWNERS (calls, default 6),
  * FY_SPEAKER_GATE_PARALLEL (calls at once, default 3), FY_SPEAKER_GATE_TV_DB (how far below the person the TV plays, default 12),
  * FY_SPEAKER_GATE_OUT (where `results.md` and `results.json` go). It prints, writes the tables, then asserts the targets.
  */
@@ -42,7 +43,7 @@ const opened = ASKED ? openLibrary(process.env.FY_SPEAKER_CLIPS) : undefined;
 if (opened !== undefined && 'missing' in opened) console.log(`speaker-gate skipped: ${opened.missing}`);
 const library = opened !== undefined && 'library' in opened ? opened.library : undefined;
 const CELLS = (
-  process.env.FY_SPEAKER_GATE_CELLS ?? 'scores,windows,replay,explain,stage2,drops,calls,tv,tvfirst,latency'
+  process.env.FY_SPEAKER_GATE_CELLS ?? 'scores,windows,replay,explain,stage2,drops,calls,tv,tvfirst,reply,latency'
 )
   .split(',')
   .filter(each => each !== '');
@@ -93,6 +94,7 @@ describe.skipIf(library === undefined)('the speaker lock on the stream tier', ()
         embedder,
         log,
         parallel: PARALLEL,
+        replyEngine: engines.reply,
         transcribe: async samples => (await engines.speech.transcribe(samples)).text,
         run: async call => {
           const result = await runCall({ ...call, engines, parts: { speaker: embedder }, log });
@@ -405,6 +407,43 @@ describe.skipIf(library === undefined)('the speaker lock on the stream tier', ()
             for (const failure of tvFirstFailures(first))
               failures.push(`tvfirst (${name}, owner ${tvOwner}): ${failure}`);
           }
+      }
+      if (CELLS.includes('reply')) {
+        log("reply: the machine's reply is playing while the owner, a second person and a TV talk over it");
+        // What the engine heard in each cut phrase is kept between runs (FY_SPEAKER_PHRASES): a phrase is read once.
+        const heardFile = process.env.FY_SPEAKER_PHRASES;
+        const heard = new Map<string, string>(
+          heardFile !== undefined && existsSync(heardFile)
+            ? (Object.entries(JSON.parse(readFileSync(heardFile, 'utf8')) as Record<string, string>) as [
+                string,
+                string,
+              ][])
+            : [],
+        );
+        const cell = await replyCell(
+          env,
+          owners.slice(0, Number(process.env.FY_SPEAKER_REPLY_OWNERS ?? owners.length)),
+          900,
+          heard,
+        );
+        if (heardFile !== undefined) writeFileSync(heardFile, JSON.stringify(Object.fromEntries(heard)));
+        const table = replyTables(cell);
+        sections.push(
+          '## 7. The reply is playing: the owner, a second person and a TV talk over it',
+          '',
+          table.markdown,
+          '',
+          '<details><summary>Every phrase over a reply</summary>',
+          '',
+          replyDetail(cell),
+          '',
+          '</details>',
+          '',
+        );
+        json.reply = cell.scores;
+        for (const call of cell.calls)
+          await writeFile(join(OUT, `turns-${call.label}.md`), `${turnDetailTable(call.label, turnDetails(call))}\n`);
+        failures.push(...table.failures);
       }
       if (CELLS.includes('latency')) {
         log('latency: lock on against lock off');
