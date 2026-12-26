@@ -361,6 +361,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     readonly open: number;
     readonly rejected: boolean;
     readonly approval?: NonNullable<AutoMoveSessionMemory['proposed']>;
+    readonly answeredYes?: { readonly askId: string; readonly raiseKey: string; readonly at: string };
   }> {
     const rows =
       askId === undefined
@@ -368,6 +369,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         : [{ id: askId as AskId }];
     let open = 0;
     let approval: NonNullable<AutoMoveSessionMemory['proposed']> | undefined;
+    let answeredYes: { askId: string; raiseKey: string; at: string } | undefined;
     for (const row of rows) {
       const full = await this.asks.show(row.id);
       if (full === undefined) throw new Error('a move approval could not be read');
@@ -381,6 +383,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       if (raised < sinceMs) continue;
       let rejected = false;
       let rejectedAt: string | undefined;
+      let yes = false;
       if (full.state !== 'open') {
         // Clear has a distinct act in Asks, including its actual actor; closeReason alone cannot distinguish a lead.
         const answers = await this.asks.answers({ ask: row.id });
@@ -389,12 +392,14 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         if (answer !== undefined) {
           rejected = isOwner(answer.by) && (answer.answer.effect === 'reject' || answer.answer.effect === 'dismiss');
           if (rejected) rejectedAt = answer.at;
+          yes = isOwner(answer.by) && answer.answer.effect === 'approve';
         } else if (full.answeredBy !== undefined && full.answer !== undefined) {
           const effect = (full.answer as { readonly effect?: unknown }).effect;
           if (effect !== 'approve' && effect !== 'reject' && effect !== 'dismiss')
             throw new Error('the stored move approval answer is ambiguous');
           rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss');
           if (rejected) rejectedAt = full.closedAt;
+          yes = isOwner(full.answeredBy) && effect === 'approve';
         } else if (
           full.closeReason !== 'source-gone' &&
           full.closeReason !== 'withdrawn' &&
@@ -407,6 +412,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       if (rejected && (rejectedAt === undefined || !Number.isFinite(Date.parse(rejectedAt))))
         throw new Error('the owner rejection time could not be read');
       if (full.state === 'open') open += 1;
+      if (yes && askId !== undefined && full.raiseKey !== undefined)
+        answeredYes = { askId: full.id, raiseKey: full.raiseKey, at: full.at };
       if (
         (full.state === 'open' || rejected) &&
         (approval === undefined ||
@@ -423,7 +430,12 @@ export class AsksWardenAgenda implements WardenAgendaPort {
           ...(rejected ? { rejected: true, rejectedAt } : {}),
         };
     }
-    return { open, rejected: approval?.rejected === true, ...(approval === undefined ? {} : { approval }) };
+    return {
+      open,
+      rejected: approval?.rejected === true,
+      ...(approval === undefined ? {} : { approval }),
+      ...(answeredYes === undefined ? {} : { answeredYes }),
+    };
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */

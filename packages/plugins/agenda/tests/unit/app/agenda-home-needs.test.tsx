@@ -5,11 +5,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { NeedsBoard, publishRequestCards, useNeeds, useNeedsTotal } from '@ferretry/app';
 import { ensureDom, interact as act, type Mounted } from '@ferretry/app/testing';
 import { createAgendaHomeNeedsPanel } from '../../../app/views/agenda-home-needs-panel.tsx';
 import { HOME_NEEDS_CAP, homeNeedLines, homeNeedsAnswer } from '../../../app/lib/home-needs.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, machineRow, page, row, sortedPages } from '../../support/app/ask-world.ts';
 import {
   AGENDA_SCREENS,
   click,
@@ -20,6 +20,7 @@ import {
   tableOf,
 } from '../../support/app/agenda-mount.tsx';
 import { ME_QUERY } from '../../../app/lib/ask-find.ts';
+import { readWaiting } from '../../../app/lib/waiting-lists.ts';
 
 ensureDom();
 
@@ -36,6 +37,12 @@ const Total = () => {
   return <output data-total={`${String(count)}|${reading ? 'reading' : 'read'}|${failed.join(',')}`} />;
 };
 
+/** Asks' own place on the page, saying what a test wants it to say. */
+const Cards = ({ said }: { readonly said: number | undefined }) => {
+  useNeeds('asks.home-needs', said);
+  return null;
+};
+
 const draw = async (
   rows: ReturnType<typeof row>[],
   configure?: (world: ReturnType<typeof askWorld>) => void,
@@ -47,6 +54,8 @@ const draw = async (
     /** The later pages the machine serves, by cursor. */
     readonly pages?: Record<string, ReturnType<typeof page>>;
     readonly firstNext?: string;
+    /** What Asks' own place on the page says, when it is there. */
+    readonly cards?: number | undefined;
   } = {},
 ) => {
   const world = askWorld({ '': page(rows, options.firstNext ?? null), ...options.pages });
@@ -69,6 +78,7 @@ const draw = async (
   mounted = await mountShell(
     <NeedsBoard>
       <Total />
+      {'cards' in options ? <Cards said={options.cards} /> : null}
       <Panel />
     </NeedsBoard>,
     AGENDA_SCREENS,
@@ -383,17 +393,126 @@ describe('the panel', () => {
     expect(view.total()).toBe('0|read|questions');
   });
 
-  it('adds NO request when the list was already read, and asks once when nobody has', async () => {
+  it('adds NO call when the two lists were already read, and asks once for each when nobody has', async () => {
     const readOnce = await draw([row(1, { from: 'ferret-1' })], undefined, async table => {
-      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+      await readWaiting(table.runtime.store, table.runtime.connection.daemonId, table.runtime.client);
     });
-    expect(listRequests(readOnce.table)).toBe(1);
+    expect(listRequests(readOnce.table)).toBe(2);
     expect(readOnce.titles()).toEqual(['Ms-98']);
     await mounted?.unmount();
     const unread = await draw([row(1, { from: 'ferret-1' })]);
-    expect(listRequests(unread.table)).toBe(1);
+    expect(listRequests(unread.table)).toBe(2);
     // It never asks for the ferret names itself, and a first page that draws a line walks no further.
     expect(unread.table.routes.filter(route => route === 'GET /v1/ferrets')).toHaveLength(0);
+  });
+});
+
+describe('a Request nobody else on the page says (the machine keeps Requests in a list of their own)', () => {
+  const COMMAND = machineRow(1, 'conversation', 'conversation.prompt:p:permission:ferret-1:x', {
+    type: 'permission',
+    title: 'Run the watering script',
+    from: 'ferret-1',
+    about: { kind: 'ferret', ref: 'ferret-1' },
+  });
+  const PAID = machineRow(2, 'create', 'create-spend:x', {
+    type: 'permission',
+    title: 'Make one picture for 4 cents?',
+    from: 'ferret-2',
+    about: { kind: 'ferret', ref: 'ferret-2' },
+  });
+  const MOVE = machineRow(3, 'warden', 'f.ferret-2.warden-auto-move:x', {
+    type: 'permission',
+    title: 'Move Zoe to Claude 2?',
+    from: undefined,
+    about: { kind: 'ferret', ref: 'ferret-2' },
+  });
+  const SIGNED_OUT = machineRow(4, 'git-accounts', 'git-accounts.signed-out:x', {
+    type: 'notice',
+    title: 'GitHub @garden needs signing in',
+    from: undefined,
+  });
+  const PASSWORD = machineRow(5, 'vault', 'vault.input:x', {
+    type: 'input',
+    title: 'Type the garden password',
+    from: 'ferret-1',
+    about: { kind: 'ferret', ref: 'ferret-1' },
+  });
+  type Rows = ReturnType<typeof row>[];
+  const drawn = async (rows: Rows, options: Parameters<typeof draw>[3] = {}) =>
+    await draw(
+      [],
+      world => {
+        world.daemon.pagesFor = sortedPages(() => rows);
+      },
+      undefined,
+      options,
+    );
+  afterEach(() => publishRequestCards(DAEMON, []));
+
+  it.each([
+    ['a command to allow', COMMAND, 'Ms-98', '/agenda/ferret-1/A1'],
+    ['a paid call', PAID, 'Zoe', '/agenda/ferret-2/A2'],
+    ['a move the Warden proposes', MOVE, 'Move Zoe to Claude 2?', '/agenda/ferret-2/A3'],
+  ])('%s is a line with its Answer, so the page is no all-clear', async (_what, request, title, path) => {
+    expect(request.request).toBe('own');
+    const view = await drawn([request], { cards: 0 });
+    expect(view.titles()).toEqual([title]);
+    expect(view.total()).toBe('1|read|');
+    await click(view.root, { text: 'Answer' });
+    expect(here()).toBe(`/d/${DAEMON}${path}`);
+  });
+
+  it('a GitHub account that is signed out is a line too: its own place is silent while the Agenda is on', async () => {
+    const view = await drawn([SIGNED_OUT], { cards: 0 });
+    expect(view.titles()).toEqual(['GitHub @garden needs signing in']);
+  });
+
+  it('a password to type has a card, so it is said once, by Asks: with an item of the same ferret only the item is here', async () => {
+    publishRequestCards(DAEMON, ['A5']);
+    const alone = await drawn([PASSWORD], { cards: 1 });
+    expect(alone.titles()).toEqual([]);
+    expect(alone.total()).toBe('1|read|');
+    await mounted?.unmount();
+    const both = await drawn([PASSWORD, row(6, { title: 'Pick a colour', from: 'ferret-1' })], { cards: 1 });
+    expect(both.titles()).toEqual(['Ms-98']);
+    expect(both.whys()).toEqual(['Pick a colour']);
+  });
+
+  it('waits for Asks to say which have a card: no line that would go again, and no all-clear', async () => {
+    const view = await drawn([PASSWORD], { cards: undefined });
+    expect(view.titles()).toEqual([]);
+    expect(view.total()).toBe('0|reading|');
+  });
+
+  it('is no all-clear while one of the two lists is not read, and says so when one failed', async () => {
+    const open = async (requests: 'hang' | 'refuse', rows: Rows) =>
+      await draw([], world => {
+        const lists = sortedPages(() => rows);
+        const client = world.client.bind(world);
+        world.daemon.pagesFor = query => {
+          if (query.requests === 'only' && requests === 'refuse')
+            throw Object.assign(new Error('refused'), { status: 500, code: 'refused' });
+          return lists(query);
+        };
+        if (requests === 'hang')
+          (world as { client: typeof world.client }).client = () => {
+            const made = client();
+            const conditional = made.conditional as (...args: unknown[]) => Promise<unknown>;
+            return {
+              ...made,
+              conditional: (async (...args: unknown[]) =>
+                (args[2] as { query?: Record<string, string> } | undefined)?.query?.requests === 'only'
+                  ? await new Promise(() => undefined)
+                  : await conditional(...args)) as typeof made.conditional,
+            };
+          };
+      });
+    expect((await open('hang', [])).total()).toBe('0|reading|');
+    await mounted?.unmount();
+    const item = await open('hang', [row(6, { title: 'Pick a colour', from: 'ferret-1' })]);
+    expect([item.titles(), item.total()]).toEqual([['Ms-98'], '1|reading|']);
+    await mounted?.unmount();
+    expect((await open('refuse', [])).total()).toBe('0|read|questions');
   });
 });
 
@@ -562,10 +681,10 @@ describe('an answer kept from an earlier visit is not "now" (round 4)', () => {
 
   it('a read within a few seconds counts as now: no second read, a plain number', async () => {
     const view = await draw([row(1, { title: 'Pick a colour', from: 'ferret-1' })], undefined, async table => {
-      await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ME_QUERY);
+      await readWaiting(table.runtime.store, table.runtime.connection.daemonId, table.runtime.client);
     });
     expect(view.total()).toBe('1|read|');
-    expect(listRequests(view.table)).toBe(1);
+    expect(listRequests(view.table)).toBe(2);
   });
 
   it('says so in the answer: a number from an old read is reading with its lines', () => {
