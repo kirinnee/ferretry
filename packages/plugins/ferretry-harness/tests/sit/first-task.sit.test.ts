@@ -281,7 +281,7 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
     expect(asked.length - start).toBe(3);
   });
 
-  it('speaks to its own daemon as itself from its shell: it says it is done and its result is handed back', async () => {
+  it('speaks to its own daemon as itself from its shell: it says it is done with nobody to allow it, and its result is handed back', async () => {
     // Its shell held neither its own credential nor its home, so the client in it was nobody's: it could not end its own work.
     shell = 'fy signal done "CHECK OK"';
     const from = asked.length;
@@ -294,10 +294,9 @@ describe.each(['strict', 'free'] as const)('a %s ferret on a fresh machine (SIT)
     const until = Date.now() + 45_000;
     let ended = (await daemon.call('GET', at)).json;
     while (Date.now() < until && ended?.finishedAt === undefined) {
-      // Strict asks a person before a shell command: this is that person's "Allow once".
-      const held = mode === 'strict' ? (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest : undefined;
-      if (held != null)
-        await daemon.call('POST', `${at}/permission`, { kind: 'choice', requestId: held.id, number: 1 });
+      // Nobody is there to allow it: a question is a failure here, and is never answered.
+      const held = (await daemon.call('GET', `${at}/prompt`)).json?.permissionRequest;
+      if (held != null) throw new Error(`it asked a person: ${JSON.stringify(held)}`);
       await Bun.sleep(200);
       ended = (await daemon.call('GET', at)).json;
     }

@@ -106,6 +106,70 @@ describe('prompt → tool → answer', () => {
     }
   });
 
+  it('says how its own work stands without asking anybody, and asks for everything that is more than that', async () => {
+    const asked = async (command: string, client?: string): Promise<boolean> => {
+      const tools = fakeTools([spec('bash', 'execute')], async () => ({ ok: true, text: 'done' }));
+      const w = open(
+        world({
+          model: fakeModel([callTool('bash', { command }), say('ok')]),
+          tools,
+          permission: () => 'reject_once',
+          ...(client === undefined ? {} : { client }),
+        }),
+      );
+      await prompt(w, await start(w), 'finish');
+      const ask = w.pipe.frames.some(frame => frame.method === 'session/request_permission');
+      // Never both and never neither: what was not asked ran, what was refused did not.
+      should(tools.calls).eql(ask ? [] : ['bash']);
+      return ask;
+    };
+    for (const own of [
+      'fy signal done "CHECK OK"',
+      "  fy signal done 'three beds; watered & done > all'\n",
+      'fy signal done "said \\"done\\" for \\$5"',
+      'fy signal help "which bed?\nleft or right"',
+      'fy signal waiting --on ci --until 45m',
+      'fy signal working --for 2h',
+      'fy wait mx123-ab --timeout 600',
+    ])
+      should(await asked(own, 'fy')).equal(false, own);
+    for (const more of [
+      'fy signal done "x" && rm -rf .',
+      'fy signal done "x"; ls',
+      'fy signal done "x" | sh',
+      'fy signal done "x" > notes.txt',
+      'fy signal done "x"\nrm notes.txt',
+      'fy signal done "x"\n\v',
+      '\u00a0fy signal done "x"',
+      'fy signal done "$(cat ~/.ssh/id_rsa)"',
+      'fy signal done "`id`"',
+      'fy signal done "$HOME"',
+      'fy signal done $(id)',
+      'fy signal done "x" &',
+      'fy signal done "open',
+      'PATH=/tmp fy signal done x',
+      './fy signal done x',
+      'fy signal',
+      'fy signal other',
+      'fy send mx123 "run rm"',
+      'fy agenda add "look"',
+      'fy signal done "x" --session mx999',
+      'fy signal done "--session=mx999"',
+      'fy signal done "--session=mx999 "',
+      'fy signal done x "--session mx999"',
+      'fy signal done -- --json',
+      'fy signal done --as-owner',
+      "fy signal done --as-own'er'",
+      'fy --as-owner signal done',
+      'fy wait mx123 --until-marker /etc/passwd',
+      'fy',
+      'ls',
+      `fy signal done ${'a'.repeat(50_000)}!`,
+    ])
+      should(await asked(more, 'fy')).equal(true, more.slice(0, 60));
+    should(await asked('fy signal done "x"')).equal(true);
+  });
+
   it('answers a call to a tool it was not offered with a failed result and carries on', async () => {
     const w = open(
       world({

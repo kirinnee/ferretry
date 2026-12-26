@@ -39,6 +39,8 @@ export interface AgentSession {
    * import the sign-in's client where this plugin may not; absent when the ferret has no credential. `undefined` = no new key.
    */
   readonly renewKey?: (() => Promise<string | undefined>) | undefined;
+  /** The client's own program word: a ferret's plain `signal` and `wait` with it are never asked of a person. */
+  readonly client?: string;
 }
 
 /** Variables that carry a Ferretry credential: never handed to a provider adapter. */
@@ -140,6 +142,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
       createDriver: modeFor,
       shellEnv,
       secretVars: secretEnvNames,
+      ...(session.client === undefined ? {} : { client: session.client }),
       maskEnv: maskVars,
       provider,
       defaultModel: plan.defaultModel ?? '',

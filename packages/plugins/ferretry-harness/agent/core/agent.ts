@@ -71,6 +71,8 @@ export interface AgentDeps {
   /** What a tool's shell may see, and the NAMES of the variables whose values are masked: handed to every mode (`ModeDeps`). */
   readonly shellEnv: Readonly<Record<string, string>>;
   readonly secretVars: readonly string[];
+  /** The client's own program word (`TurnDeps.client`). */
+  readonly client?: string;
   /** A live record of values to mask (`ModeDeps.maskEnv`). */
   readonly maskEnv?: Readonly<Record<string, string>>;
   readonly compactAt?: number;
@@ -320,6 +322,7 @@ export class AcpAgent implements RpcHandlers {
           provider: this.deps.provider,
           tools,
           limits: this.deps.limits,
+          ...(this.deps.client === undefined ? {} : { client: this.deps.client }),
           ...(this.deps.flushMs === undefined ? {} : { flushMs: this.deps.flushMs }),
           now: () => this.deps.now().getTime(),
           ask: (toolCall, signal) =>

@@ -8,7 +8,7 @@
  */
 import { withoutPictures } from './handoff.ts';
 import { historyBody } from './history-diff.ts';
-import { allowed, needsAsk, titleOf } from './permission.ts';
+import { allowed, needsAsk, speaksForItself, titleOf } from './permission.ts';
 import { boundInput } from './updates.ts';
 import type { ToolCall } from './conversation.ts';
 import type { EventBody } from './events.ts';
@@ -52,6 +52,8 @@ export interface TurnDeps {
   readonly limits: TurnLimits;
   /** `session/request_permission` for one call; resolves `cancelled` when `signal` aborts. */
   readonly ask: (toolCall: Record<string, unknown>, signal: AbortSignal) => Promise<RpcAnswer | 'cancelled'>;
+  /** The client's own program word, whose `signal` and `wait` are never asked (`speaksForItself`); absent, every shell call is asked. */
+  readonly client?: string;
   /** How long a run of text waits for more before it is sent (ms). */
   readonly flushMs?: number;
   /** The clock, epoch ms (the elapsed time a mode's status line shows). */
@@ -414,7 +416,7 @@ async function runTool(deps: TurnDeps, call: ToolCall, signal: AbortSignal): Pro
   if (spec === undefined) return finish(false, `there is no tool called "${call.name}"`);
   if (call.invalid !== undefined) return finish(false, `the call was not made: ${call.invalid}`);
   if (signal.aborted) return finish(false, TOOL_CANCELLED);
-  if (needsAsk(toolKind)) {
+  if (needsAsk(toolKind) && !speaksForItself(deps.client, call.name, call.input)) {
     const answer = await deps.ask(
       {
         toolCallId: call.id,
