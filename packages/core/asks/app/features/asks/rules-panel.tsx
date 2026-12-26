@@ -154,7 +154,12 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         ? mine?.querySelector<HTMLElement>('textarea')
         : want.to === 'keep'
           ? mine?.querySelector<HTMLElement>('[data-keep]')
-          : mine?.querySelector<HTMLElement>('button');
+          : // Back on the row: the Change beside the words, or on a phone (where the acts stand behind the "…") the "…" itself.
+            mine?.querySelector<HTMLElement>(
+              window.matchMedia?.('(min-width: 640px)').matches === false
+                ? '[data-rule-more]'
+                : '[data-rule-acts] > div button',
+            );
     (target ?? box.current)?.focus();
   });
 

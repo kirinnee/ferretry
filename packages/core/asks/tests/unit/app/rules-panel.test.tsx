@@ -362,8 +362,7 @@ describe('Rules you gave', () => {
       },
     );
     const root = await show(client);
-    const change = (id: string) =>
-      must(root.querySelector<HTMLButtonElement>(`[data-rule="${id}"] button`), `Change of ${id}`);
+    const change = (id: string) => must(actOf(root, id, 'Change'), `Change of ${id}`);
     await interact(() => change('R1').click());
     await settle();
     expect(document.activeElement?.tagName).toBe('TEXTAREA');
