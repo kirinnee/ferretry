@@ -43,6 +43,12 @@ while :; do
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
-  printf 'working\n> '
+  case "${line}" in *WALK-BUSY*) busy=1 ;; esac
+  if [ "${busy:-0}" = 1 ]; then
+    # The frame of a working Claude: its status, the box between two rules, the footer; the cursor stands in the box.
+    printf '\r\033[J\n✽ Pontificating… (42s · ↓ 3.1k tokens · esc to interrupt)\n\n──────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · esc to interrupt\033[2A\033[3G'
+  else
+    printf 'working\n> '
+  fi
 done
 exec sleep 600
