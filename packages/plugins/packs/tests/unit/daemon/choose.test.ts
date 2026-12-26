@@ -51,6 +51,16 @@ describe('which model --auto starts on', () => {
         },
       ],
     });
+    // Two passed over are said in the order the prompt names them, whatever order the rows come in.
+    const two = choose([
+      option('b', { named: 2, ready: false, refusal: { code: 'not_logged_in', message: 'b-rt needs signing in.' } }),
+      option('a', { named: 1, ready: false, refusal: { code: 'not_logged_in', message: 'a-rt needs signing in.' } }),
+      option('c', { named: 3 }),
+    ]);
+    expect(two).toMatchObject({
+      ok: true,
+      why: 'Chosen: C on c-rt: the first ready model the routing prompt names. Passed over: A (a-rt needs signing in); B (b-rt needs signing in).',
+    });
     // A refusal with no message still says the model was passed over, and a forbidden or unnamed one never is.
     const bare = choose([
       option('a', { named: 1, ready: false }),

@@ -13,7 +13,7 @@ This page is the contract. The wire shapes are `packages/protocol/src/lib/pack.t
 
 | Switch          | Where                                                               | Default |
 | --------------- | ------------------------------------------------------------------- | ------- |
-| The machine's   | `pack.yaml` `enabled`; Settings › Pack mode                         | on      |
+| The machine's   | `packs.yaml` `enabled`; Settings › Pack mode                        | on      |
 | One ferret's    | `config.pack` on its session document (absent = on); `PATCH …/pack` | on      |
 | What it is told | `FY_PACK=1` or `0` in its launch environment, written at its start  | —       |
 
@@ -254,11 +254,12 @@ at most **4,000 characters** (one constant, `MAX_ROUTING_PROMPT_CHARS`, which th
 - **`fy new --auto`** starts on the first ready model it **names**, in the order it names them, and on no other: a model the prompt never names, or says "never" about (the prompt is read by clause — a clause ends at a semicolon, a full stop or a line that does not lead into a list — and every model or family after a negation such as never, not, no, cannot, any "n't", avoid, without or except is ruled out until a word that gives permission again, so "never Astra models" rules them out; a name with a negation after it ("X: never", "X is too expensive, don't use it") is ruled out too, while "never at max" and "if X is not ready" rule out nothing. In doubt a name is ruled out. The reading is a help, not a proof: look at the line `fy recommend` and `fy new --auto` show first, which names what auto will use, what it never uses and what it did not understand. Known limits, deliberately left: "X is too expensive" and "Y rather than X" do not rule X out. A condition Auto cannot meet by itself — "only with my yes", "needs my approval", "with my approval", "ask me first", "only if I say so", "only when I ask", "only on my request" — ties the model (or family) to the owner's yes. It ties the list of names (models and family words, joined by a comma, "and" or "or") right BEFORE the words, or, when the words lead straight to a name ("ask me first before X", "only with my yes X"), the list right after them; standing alone in a sentence of its own ("Use X. Only with my yes.") it ties to the last names of the sentence before; in the turned order ("Before you use X, ask me") it ties the names between the two; words that only lead to the name ("you use", "before taking", "if you want to") do not end the list, but a bare "use Y" right after the words, with a name already before them, is a new permission; tied to nothing it is told as not understood and Auto starts nothing ("Not understood: \"ask me first\" (it ties to no model), so Auto starts nothing."). With it: Auto never takes it and the line says why (`GPT-6 Astra: the prompt asks for your yes first, so Auto does not take it.`); a person who names the model starts it as before. A dashed word that names no model here ("nova-9-old") bans only the models that carry ALL its parts, and is told as not understood when none does. The prompt is read whole or not at all: one longer than the limit (an old or hand-made text; a saved one cannot be) makes `--auto` start nothing and say so — "The prompt is longer than 4,000 characters, so Auto cannot read all of it. Shorten it, or name a model." — while a start that NAMES a model is not touched), is never started by it, only listed by `fy recommend` with its command. The daemon asks Packs (the `start.choose` hook); `--model`, `--harness` and `--effort` only narrow that choice and are never changed, `--login` is refused with it, and nothing ready is a refusal that says why: it never falls back to the default runtime. When the runtime it chose is refused for its own sake (no quota, a login that needs signing in, a model not offered), the NEXT model the prompt names is tried, each once, only before anything is written or launched, and the answer lists every one it skipped and why. A refusal about the caller, the project or the run (a limited helper, a budget, a money stop, a grant) ends the start at once with its own sentence, as does a check that failed or timed out. A model is tried on the one runtime with the most quota left; the same model on another login is not tried before the next named model (use `--runtime` to pick that one by hand). The default prompt a machine gets lists everyday coding first, so `--auto` takes the balanced model unless the owner writes a prompt of their own.
 
 ```yaml
-# yaml-language-server: $schema=.schema/modelsGuide.json
-prompt: |
-  Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
-  Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
-  When claude-work is low on quota, prefer glm-5.3.
+# yaml-language-server: $schema=schemas/packs.json
+routing:
+  prompt: |
+    Planning, review and security-sensitive code: claude-opus-5-6 at max; gpt-6-astra for a second opinion.
+    Everyday coding: claude-sonnet-5-5. Chores and bulk edits: claude-haiku-5-5 at low.
+    When claude-work is low on quota, prefer glm-5.3.
 ```
 
 - **A model is named** by its id or its catalog label, ignoring case — `claude-opus-5-6`, `Claude Opus 5.6` —
@@ -281,24 +282,9 @@ prompt: |
   version stays in effect. An OLDER build (limit 1,200) that reads a text over 1,200 characters does not check the WHOLE `packs.yaml`, and its last good copy is the same long text: nothing of the file is in effect there, so every Pack setting falls back to its default (Pack mode on, 20 / 4 / depth 2) until the text is shortened to 1,200 characters or the build is updated, and the app cannot save a Pack setting there meanwhile. The file itself stays whole. Shorten a long routing prompt before going back a version. A routing prompt never loosens anything (it widens nothing a ferret may do or
   spend), so an edit is never held.
 
-### Migration
+### Older files
 
-The prompt replaced a **models guide** of use cases (each with ranked candidates, keywords and reasons),
-per-model descriptions, the builder's `routingPreferences` in `pack.yaml` and a one-line `routing.short`. The
-first daemon start with this version renders an old guide into one prompt, **once**:
-
-1. Both files are copied whole, as they were, into `state/pack-routing-migration-<when>.json` — first, so
-   nothing is lost even if a write after it fails.
-2. `packs.yaml` gets `routing` › `prompt`: the old use cases, each with its first three candidates and their
-   efforts, best first (a guide that named none ran on the catalogs' guide, so the default prompt stands in),
-   then the old routing prompt, then the routing preferences. When that is longer than 4,000 characters the
-   use cases are kept whole and the prose is cut at a sentence, and the daemon's log says so. The old keys
-   (`useCases`, `routing`, `models`) and the old `suggested` are removed.
-3. `pack.yaml` loses `routingPreferences`.
-
-Until it runs, an old file still loads (the old keys are read, never written) and is rendered the same way on
-the fly. A start that finds none of the old keys does nothing. An undo kept from an accepted use-case guide no
-longer reads and is dropped. Clean up turns a migrated prompt into a short one.
+5.0 reads only `packs.yaml`. A `models-guide.yaml` or `pack.yaml` from before is not read and not converted: say the routing prompt again under `routing` › `prompt`.
 
 ## `fy recommend ["<task>"]`
 
@@ -415,7 +401,7 @@ refusal (a failure of the command itself is 1).
 
 ## Who decides
 
-`pack.yaml` `decision`:
+`packs.yaml` `decision`:
 
 - **`agent`** (default) — the asking ferret picks, reading the routing prompt in its system prompt and the live
   list from `fy recommend`, and names `--runtime/--model/--effort`. `--auto` takes the routing prompt's order.
@@ -444,7 +430,7 @@ adopting a conversation, a Warden investigation or a run with `spawn`, a learnin
 ([agent-tools.md](agent-tools.md#who-a-ferret-may-be-every-route-says)). A sub-ferret never inherits its
 parent's credential: it is minted its own.
 
-| Limit                                           | `pack.yaml`                  | Default |
+| Limit                                           | `packs.yaml`                 | Default |
 | ----------------------------------------------- | ---------------------------- | ------- |
 | Running sub-ferrets of an interactive ferret    | `limits.interactiveChildren` | 20      |
 | Running sub-ferrets of an unattended ferret     | `limits.autoChildren`        | 4       |

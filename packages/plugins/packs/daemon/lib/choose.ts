@@ -110,14 +110,16 @@ export function autoSentence(
 
 /** The models the prompt names BEFORE this one that could not run, and why: ` Passed over: A (reason); B (reason).` */
 function passedOver(offers: readonly PackModelOption[], chosen: PackModelOption): string {
-  const earlier = offers.filter(
-    option =>
-      !option.ready &&
-      option.forbidden !== true &&
-      option.named !== undefined &&
-      chosen.named !== undefined &&
-      option.named < chosen.named,
-  );
+  const earlier = offers
+    .filter(
+      option =>
+        !option.ready &&
+        option.forbidden !== true &&
+        option.named !== undefined &&
+        chosen.named !== undefined &&
+        option.named < chosen.named,
+    )
+    .toSorted((left, right) => (left.named ?? 0) - (right.named ?? 0));
   if (earlier.length === 0) return '';
   const each = earlier.map(
     option => `${option.modelLabel} (${(option.refusal?.message ?? 'not ready').replace(/[.\s]+$/u, '')})`,
