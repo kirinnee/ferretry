@@ -24,7 +24,7 @@ export interface NearCandidate extends NearText {
   readonly card: string | undefined;
   /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy agenda doc`. */
   readonly page?: boolean;
-  /** The owner answered it (it sleeps, with or without a result on it): only the same question is near, whatever topic both stand on. */
+  /** The owner answered it (it sleeps, with or without a result on it): near only when the new one is the very same question ({@link sameQuestion}). */
   readonly answered?: boolean;
 }
 
@@ -88,6 +88,35 @@ export function differByOneWord(left: readonly string[], right: readonly string[
   return onlyLeft === 1 && onlyRight === 1 && left.length - onlyLeft >= 1;
 }
 
+const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every(entry => right.includes(entry));
+
+/** What a title NAMES and {@link wordsOf} leaves out: numbers, versions, ids, backticked text, words not in plain letters. */
+function namesOf(title: string): readonly string[] {
+  const text = title.toLowerCase();
+  const quoted = text.match(/`[^`]*`/gu) ?? [];
+  const tokens = text.match(/[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)*/gu) ?? [];
+  return [...new Set([...quoted, ...tokens.filter(token => /[^a-z._-]/u.test(token))])];
+}
+
+/** The tasks, items and pull requests a text points at. */
+const pointsAt = (text: string): readonly string[] =>
+  (text.toLowerCase().match(/[\^&#!][a-z]?\d+|pull\/\d+/gu) ?? []).map(id => id.replace(/^(?:pull\/|[#!])/u, '#'));
+
+/**
+ * The very same question, asked again: the same meaningful words AND the same numbers and ids in the title ("Merge PR 5143?" is not
+ * "Merge PR 5144?", "Delete the backup" is not "Delete the old backup"), and not one title about two things (each ask points at tasks or
+ * pull requests and they share none). No score: a reworded repeat gets through, a real new question is never refused for its likeness.
+ */
+export function sameQuestion(left: NearText, right: NearText): boolean {
+  const words = wordsOf(left.title);
+  if (words.length === 0 || !sameSet(words, wordsOf(right.title))) return false;
+  if (!sameSet(namesOf(left.title), namesOf(right.title))) return false;
+  const mine = pointsAt(left.ask);
+  const theirs = pointsAt(right.ask);
+  return mine.length === 0 || theirs.length === 0 || mine.some(id => theirs.includes(id));
+}
+
 /** The score of two texts: the better of the titles alone and title + the start of the ask. */
 export function nearScore(left: NearText, right: NearText): number {
   const titles = overlap(wordsOf(left.title), wordsOf(right.title));
@@ -100,7 +129,7 @@ export function nearScore(left: NearText, right: NearText): number {
  * 1. same card: near from {@link NEAR_SCORE_SAME_CARD}, or when one title's words are all in the other's;
  * 2. otherwise near from {@link NEAR_SCORE}, except that two titles differing in exactly one meaningful word on each side are
  *    different questions (unless they are on the same card, rule 1).
- * An item the owner answered is compared by rule 2 alone: a topic goes on with questions that share its words, and a real one is not refused.
+ * An item the owner answered is compared by {@link sameQuestion} alone: the next question of a kind (the next pull request) is a new one.
  */
 export function nearItem(created: NearNew, open: readonly NearCandidate[]): NearVerdict | undefined {
   const mine = wordsOf(created.title);
@@ -108,15 +137,16 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
   for (const item of open) {
     const theirs = wordsOf(item.title);
     const score = nearScore(created, item);
-    const sameCard = item.answered !== true && created.card !== undefined && created.card === item.card;
+    const sameCard = created.card !== undefined && created.card === item.card;
     const subset =
       sameCard &&
       mine.length > 0 &&
       theirs.length > 0 &&
       (mine.every(word => theirs.includes(word)) || theirs.every(word => mine.includes(word)));
-    const near = sameCard
+    const likely = sameCard
       ? score >= NEAR_SCORE_SAME_CARD || subset
       : score >= NEAR_SCORE && !differByOneWord(mine, theirs);
+    const near = item.answered === true ? sameQuestion(created, item) : likely;
     if (!near) continue;
     if (best === undefined || score > best.score) best = { item, score, own: item.from === created.from };
   }
