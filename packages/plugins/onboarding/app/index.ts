@@ -29,6 +29,7 @@ const shellPanel =
       | 'createSignInPanel'
       | 'createPermissionsPanel'
       | 'createHostToolsPanel'
+      | 'createToolsLinePanel'
       | 'createMcpPanel',
   ) =>
   (client: PluginClient): AppComponent<PanelProps> =>
@@ -74,6 +75,8 @@ export default provideToShell(
           'name-step': forSubject('onboarding.name', shellPanel('createNamePanel')(client)),
           'permissions-step': forSubject('onboarding.permissions', shellPanel('createPermissionsPanel')(client)),
           'host-tools-step': forSubject('onboarding.host-tools', shellPanel('createHostToolsPanel')(client)),
+          // A computer's first page: no ferret can start while tmux is missing (one line, gone when tmux is there).
+          'tools-line': shellPanel('createToolsLinePanel')(client),
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
           'mcp-step': forSubject('onboarding.mcp', shellPanel('createMcpPanel')(client)),
         },

@@ -31,8 +31,24 @@ A plugin that is off leaves its place empty and the page closes over it.
 - At most six lines stand (`NEEDS_VISIBLE`), the loudest first to stay (blocked work, then questions, then the rest) in the page's own
   order; "Show 4 more" opens the others in place. A new device is never folded away (`keep`).
 
+- **Install as an app** is one quiet line, drawn by Updates' panel (`updates.updates-needs`) on a phone that is set up already, only by the
+  FIRST paired computer, and **only when nothing else waits for the person**: every other place of "Needs you" has answered with no line
+  (`useNeedsAnswers`, this panel's own id left out; none still reading, held or failed, and a place the page waits for that has not spoken
+  counts as waiting), the update read is settled and there is no update line. It goes away when something comes. Any answer (Install,
+  Not now, Got it) puts it away for good (`fy-install-dismissed-v1`); the same answer is asked once on the setup's last page, and the
+  shell's `useInstallOffer` holds it for both.
 - An answer is sure only NOW: one from before the page was left, the tab was hidden (over 10 seconds) or the link dropped keeps its
   lines but says `reading` until its fresh read is in, and `failed` when that read fails (`computer-back.ts`). No timer is added for it.
+
+## The tools line
+
+While tmux is missing, "Needs you" holds ONE line, "No ferret can start yet: tmux is missing.", with an Install button that opens Settings ›
+Computer tools. git and Google Chrome are named in its second sentence only when they are missing too; Chrome or git alone make no line.
+Onboarding draws it (`onboarding.tools-line`) and `fy daemon status` prints the same sentence and the line to run, from one pure function
+(`toolsLine`, [`packages/std/src/tools-line.ts`](../packages/std/src/tools-line.ts)) over
+`GET /v1/onboarding/tools`. It reads that route once on opening and again when the computer or the tab comes back, with no timer, so a
+tmux installed meanwhile is seen at the next visit. A computer without the route, and a device that may not read it, get no line; there is
+nothing to dismiss, because the line goes by itself when tmux is there.
 
 ## Widths
 
@@ -102,8 +118,8 @@ line, none of them said twice:
   `permission`, a code is `input`, a Request is `agenda`) **minus the asks the requests drawn on this page stand for** (one
   already answered, or raised as a notice, stands for none of them). The summary holds only counts,
   so it cannot say which are ferrets: the words stay general. Never 0 while something is above what the requests explain. Notices ask nothing and are not counted.
-  The small agenda of a one-off request (its raise key starts with `oneoff:`) is counted as a kind of its own, `oneoff`: the request has its own
-  line here, so it is said only when no line stands at all.
+  A request that is stored as a notice (an approval on the phone, a login that ended) is counted as a kind of its own, `oneoff`: it has its own
+  line here, so it is said only when no line stands at all (a device that may not read the codes, say).
 - "Some requests could not be checked": a kind of request that failed while others showed some. With none at all, a kind still being read is
   "reading" and one that failed is `{ failed: 'requests' }`; "nothing" is only every kind answering with none.
 
@@ -119,8 +135,12 @@ nothing to draw and more pages behind it is not an all-clear: the panel walks on
 draws its own line (its `signed-out` panel placed and allowed here), and kept where it cannot. Its reminders (a token or a subscription
 about to end) always stay: nobody else says them.
 
-A code to type or a sign-in to approve is raised with a small agenda beside it, under the same title. The request is the line; its agenda
-is a line only when the request itself is no longer open (the notice was put away while the code still waits).
+**A Request is said once.** The machine keeps Requests in a list of their own, so the panel reads two lists, the items and the Requests, and
+says "nothing" only when both are read. (The small agenda an older build made beside a Request is said only when the Request itself is no
+longer open.) A Request that opens a box on top (a code or password to type, a sign-in to approve, a held setting)
+is Asks' line; every other one is Agenda's: a command to allow, a helper that waits for one, a paid call, a repository's commands, a move the
+Warden proposes, a GitHub account that is signed out. While Asks has not said which have a box, no Request is drawn and the page is "reading".
+`ferrets.needs-you` reads the same two lists and says every ferret that stands at either.
 
 Warden's open notices about ONE ferret (a trust prompt, a ferret left dead at the revive cap) are Warden's own lines, with Agenda on or
 off: its status carries the newest 20 (`ferretNotices`), a flag or not, because a flag that is queued or left alone is not drawn. "Dismiss"
@@ -128,8 +148,7 @@ closes one. A ferret has one line of Warden's, never two. It is headed by the ti
 under it (it starts with "It": the callsign is a second name nothing else on the page says); the list is read only when there is such a line. Agenda draws Warden's notices only where Warden's panel cannot run.
 
 With Agenda off, a GitHub account that GitHub no longer accepts is Git accounts' line (`signed-out`); with Agenda on, Agenda draws its notice
-and Git accounts reads nothing. A phone approval or a sign-in code that waits is a line both ways: Agenda's when it is on, one of the
-Requests modal when it is off.
+and Git accounts reads nothing. A phone approval or a sign-in code that waits is Asks' line both ways.
 
 Known limit with Agenda off: a notice nobody above draws (a token or a subscription about to end, a budget told once) is not on this
 page. So after a spend limit resets, nothing here says that the ferrets it stopped stay stopped until someone resumes them.

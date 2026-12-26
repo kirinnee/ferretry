@@ -501,6 +501,27 @@ describe('the machine keeps its LAST job until the next press (what the daemon d
     expect(find('[data-express-installing]')?.textContent).toBe('tmux and git are installing. You can go on.');
   });
 
+  it('after a wrong password the cursor is in the field again (the field stayed drawn while sudo was asked)', async () => {
+    const { client, state } = asks();
+    state.onPress = () =>
+      job(
+        'finished',
+        MISSING.map(item => ({ id: item.id, state: 'failed' }) as never),
+        {
+          id: 'tools-1',
+          refused: 'wrong-password',
+          triesLeft: 2,
+        },
+      );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('wrong');
+    await pressLabel('Install');
+    expect(find('[data-tools-wrong-password]')).not.toBeNull();
+    expect(field()).not.toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
   it('any older finished job is not an answer either, and the ten seconds start when the press is accepted', async () => {
     const { client, state } = machineWithTools(
       viewOf(MISSING, { password: PASSWORD, job: job('finished', [{ id: 'git', state: 'here' }], { id: 'tools-0' }) }),

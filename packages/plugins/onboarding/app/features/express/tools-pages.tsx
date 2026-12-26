@@ -6,7 +6,7 @@
 import { CodeBlock } from '@ferretry/app';
 import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { byHandAll, type ToolsView } from '../../../contract/index.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
@@ -69,6 +69,14 @@ export function AskPage({
     onRead,
     onOver,
   });
+  // The field stays drawn while sudo is asked, so it is not drawn new when the answer is a no: the cursor goes back into it then.
+  const wasAsking = useRef(asking);
+  const fieldRef = field.ref;
+  const fieldOpen = !paused && !field.timedOut;
+  useEffect(() => {
+    if (wasAsking.current && !asking && fieldOpen) fieldRef.current?.focus();
+    wasAsking.current = asking;
+  }, [asking, fieldOpen, fieldRef]);
   const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = (): void => {

@@ -235,7 +235,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
   // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
-  await page.setViewportSize({ width: 360, height: 480 });
+  await page.setViewportSize({ width: 360, height: 320 });
   await sleep(700);
   const places = () =>
     page.evaluate(() => {
@@ -253,7 +253,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   const before = await places();
   if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
   expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
-  expect(before.box.bottom - before.box.top, 'one line of message box').toBeLessThanOrEqual(64);
+  expect(before.box.bottom - before.box.top, 'one line of message box and its row').toBeLessThanOrEqual(116);
   expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
   expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
   for (let pull = 0; pull < 4; pull += 1) {
@@ -911,6 +911,7 @@ const MORE_ALL = [
   'Later: 4 hours',
   'Later: Tomorrow 9 AM',
   'Later: my own time…',
+  'Ask about this',
   'Copy link',
   'Not needed',
 ];
