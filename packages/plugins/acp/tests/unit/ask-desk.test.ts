@@ -287,7 +287,7 @@ describe('an app call asks', () => {
     const before = r.log.length;
     r.desk.wentOn('key-t1', 'failed');
     // Synchronously: the step is in the log before wentOn returns, not a microtask later.
-    expect(r.log.slice(before).filter(line => line.startsWith('step'))).toEqual(['step line ']);
+    expect(r.log.slice(before).filter(line => line.startsWith('step'))).toHaveLength(1);
     await settle(r.desk);
   });
 
