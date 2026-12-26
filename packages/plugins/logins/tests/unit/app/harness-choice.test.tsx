@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
 import { HarnessChoice } from '../../../app/features/harness-choice.tsx';
 import type { HarnessKind } from '../../../app/lib/logins-view.ts';
-expect(calls.map(call => call.route).filter(route => route.startsWith('POST'))).toEqual([]);
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 
