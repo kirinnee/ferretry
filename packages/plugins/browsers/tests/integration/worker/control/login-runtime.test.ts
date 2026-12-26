@@ -986,6 +986,7 @@ describe('NodeBrowserLoginRuntime', () => {
     await mkdir(profile, { recursive: true });
     let polls = 0;
     const subject = lockRuntime(root, {
+      alive: [4242],
       sleep: async () => {
         polls += 1;
         if (polls === 1) await symlink('host-4242', join(profile, 'SingletonLock'));
