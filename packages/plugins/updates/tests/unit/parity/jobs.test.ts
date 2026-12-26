@@ -25,6 +25,8 @@ const refusingHost: UpdateHostPort = {
     throw new Error('updates did not declare permissions.updateHost.');
   },
   launchUpdate: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
+  launchPreview: async () => ({ kind: 'started' }),
+  previewRun: async () => undefined,
   launchRestart: async () => ({ kind: 'failed', reason: 'updates did not declare permissions.updateHost.' }),
 };
 
