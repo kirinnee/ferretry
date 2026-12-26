@@ -644,3 +644,49 @@ describe('where tmux stands', () => {
     expect(tmuxOf(old)).toBe('here');
   });
 });
+
+describe('the password page opened from the working page (the place "ask" with "from")', () => {
+  const opened = () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    return machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+  };
+
+  it('a refused press (the passkey was not given) stays on the page, with the sentence, and keeps the company, the login and the key', async () => {
+    const { client, state, machine } = opened();
+    machine.logins.add('deepseek');
+    machine.secrets.add('DEEPSEEK_API_KEY');
+    state.onPress = () => {
+      throw new Error('A passkey is needed for this.');
+    };
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('Your computer’s password');
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(300);
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-refused]')?.textContent).toBe('A passkey is needed for this.');
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toMatchObject({ at: 'ask', from: READY });
+    expect(machine.logins.has('deepseek')).toBe(true);
+    expect(machine.secrets.has('DEEPSEEK_API_KEY')).toBe(true);
+    // a new press clears the sentence
+    state.onPress = () => installingJob('tools-2');
+    await typeInto('right');
+    await pressLabel('Install');
+    expect(find('[data-express-refused]')).toBeNull();
+  });
+
+  it('Back goes to "What do you have?" and leaves nothing of the try behind: its login and key are taken away, so no second login is made', async () => {
+    const { client, machine } = opened();
+    machine.logins.add('deepseek');
+    machine.secrets.add('DEEPSEEK_API_KEY');
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('Your computer’s password');
+    await press('[data-step-back]');
+    await wait(500);
+    expect(text()).toContain('What do you have?');
+    expect(machine.logins.has('deepseek')).toBe(false);
+    expect(machine.secrets.has('DEEPSEEK_API_KEY')).toBe(false);
+  });
+});
