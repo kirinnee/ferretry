@@ -46,3 +46,22 @@ export function UpdatesBehind({
     </div>
   );
 }
+
+/**
+ * SETTINGS › UPDATES ON A LOCKED BROWSER: the page itself waits for the unlock, but the update door is given while the computer is locked
+ * (`unlockExempt`; the owner, 2026-12-26: "no passkey for an update"), so the one press is drawn UNDER the lock line, from the door alone.
+ * Only when the door says it can press and a newer version is there (or a press is under way): up to date, a door that cannot press, and no
+ * door add nothing at all, not even a command. Who may press is the computer's to decide, as ever. After "done" nothing reloads: the page
+ * stays as it is until the person unlocks or reloads.
+ */
+export function UpdatesLocked({ calls }: { readonly calls: UpdateDoorCalls }) {
+  const hold = useUpdateDoor(calls);
+  const { view } = hold;
+  const under = view.phase !== 'looking' && view.phase !== 'closed' && view.phase !== 'open';
+  if (view.door?.can !== 'press' || !(view.door.behind === true || under)) return null;
+  return (
+    <div className="fy-shell-line fy-shell-line--warn" data-updates-locked="">
+      <UpdateNow hold={hold} />
+    </div>
+  );
+}

@@ -21,7 +21,7 @@ import { useDaemonChooser } from './daemon-chooser.tsx';
 import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
 import type { ShellRuntime } from './runtime.ts';
-import { UpdatesBehind } from './updates-behind.tsx';
+import { UpdatesBehind, UpdatesLocked } from './updates-behind.tsx';
 import type { UpdateDoorCalls } from './update-now.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
@@ -47,6 +47,20 @@ function updatesBehindCalls(
   if (standing.state !== 'blocked' || (standing.reason !== 'different' && standing.reason !== 'missing'))
     return undefined;
   if (runtime.remedy(daemon) !== 'update-daemon') return undefined;
+  const connection = runtime.connection(daemon);
+  return connection.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
+}
+
+/** The door's calls when this is Settings › Updates of a connected computer that waits for this device's unlock; else `undefined`. */
+function lockedUpdatesCalls(
+  runtime: ShellRuntime,
+  daemon: string,
+  plugin: string,
+  section: string,
+): UpdateDoorCalls | undefined {
+  if (plugin !== 'updates' || section !== 'settings') return undefined;
+  if (runtime.standing(daemon, plugin).state !== 'allowed') return undefined;
+  if (!runtime.isLocked(daemon) && runtime.unaskedNeed(daemon)?.kind !== 'unlock') return undefined;
   const connection = runtime.connection(daemon);
   return connection.kind === 'connected' ? connection.client.forPackage('updates') : undefined;
 }
@@ -169,7 +183,23 @@ interface PluginViewProps {
   readonly onUnavailable?: (reason: string) => void;
 }
 
-export function PluginView({
+/**
+ * Settings › Updates on a LOCKED browser keeps its lock line and everything behind the lock, and gains the one press under it
+ * (`UpdatesLocked`): the update door is the only thing of the page given while locked. A fragment either way, so the page never remounts.
+ */
+export function PluginView(props: PluginViewProps) {
+  const { runtime } = useShell();
+  useRuntimeVersion(runtime);
+  const calls = lockedUpdatesCalls(runtime, props.daemon, props.plugin, props.section);
+  return (
+    <>
+      <PluginViewBody {...props} />
+      {calls === undefined ? null : <UpdatesLocked calls={calls} />}
+    </>
+  );
+}
+
+function PluginViewBody({
   daemon,
   plugin,
   section,
