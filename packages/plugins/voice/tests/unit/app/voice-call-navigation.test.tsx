@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
-import { PageCoveredProvider } from '@ferretry/app/testing/router';
+import { OverlayOwnChatProvider, PageCoveredProvider } from '@ferretry/app/testing/router';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { PageStripPlace, ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_FOLLOW_FERRET_HOOK,
@@ -162,7 +162,26 @@ const rig = () => {
     },
   };
   /** The app with `open` on screen: the call host outside the page, and that ferret's chat (or no chat: another page). */
-  const app = (open: string | null, covered = false): ReactElement => (
+  /** An agenda item of `open` over its chat, with a message box of its own that holds a half-written answer. */
+  const item = (ferret: string, onSubmit: () => void): ReactElement => (
+    <OverlayOwnChatProvider value={`d1/${ferret}`}>
+      <PageStripPlace />
+      <form
+        className="fy-composer"
+        data-item=""
+        onSubmit={event => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <textarea defaultValue="Half an answer" />
+        <input type="file" />
+        <surfaces.VoiceModeButtonPanel subject={ferret} />
+        <button data-composer-send="" title="lake.png" type="submit" />
+      </form>
+    </OverlayOwnChatProvider>
+  );
+  const app = (open: string | null, covered = false, over: ReactElement | null = null): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
       <VoiceClientProvider client={client as unknown as VoicePluginClient}>
         <LiveVoiceSettingsProvider store={settings}>
@@ -184,6 +203,7 @@ const rig = () => {
                 </div>
               </PageCoveredProvider>
             )}
+            {over}
           </ReadAloudProvider>
         </LiveVoiceSettingsProvider>
       </VoiceClientProvider>
@@ -191,6 +211,7 @@ const rig = () => {
   );
   return {
     app,
+    item,
     board,
     ferrets,
     /** How many listeners are following a ferret's changes now. */
@@ -417,6 +438,71 @@ describe('a voice call goes on when the person opens another page', () => {
     await click('[data-call-bar-end]');
     expect(r.store.get(A).active).toBe(false);
     expect(r.micStops()).toBeGreaterThan(0);
+  });
+
+  test('a picture or an Enter in the box of an item over a running call sends nothing: the box has no keys of the call', async () => {
+    const r = await onCall();
+    let submitted = 0;
+    await mounted?.render(
+      r.app(
+        A,
+        true,
+        r.item(A, () => (submitted += 1)),
+      ),
+    );
+    await settle();
+    expect(q('[data-item] [data-voice-mode-controls]')).toBeNull();
+    expect(q('[data-item] [data-voice-mode-start]'), 'no second start either').toBeNull();
+    expect(q(`[data-call-bar="${A}"]`), 'Mute and End are in the bar').not.toBeNull();
+    const input = must(q('[data-item] input'), 'the file input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['x'], 'lake.png')] });
+    await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+    await clockWait(200);
+    const words = must(q('[data-item] textarea'), 'the words');
+    await interact(() => words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    await settle();
+    expect(submitted).toBe(0);
+  });
+
+  test('Talk in the box of an item starts ONE call, with this ferret, and its keys go to the call bar', async () => {
+    const r = rig();
+    mounted = await mount(
+      r.app(
+        A,
+        true,
+        r.item(A, () => undefined),
+      ),
+    );
+    await click('[data-item] [data-voice-mode-start]');
+    expect(r.store.get(A).active).toBe(true);
+    expect(r.opened()).toBe(1);
+    expect(r.followed).toEqual([A]);
+    expect(q('[data-item] [data-voice-mode-start]')).toBeNull();
+    expect(q(`[data-call-bar="${A}"]`)).not.toBeNull();
+    await click('[data-call-bar-end]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(q('[data-item] [data-voice-mode-start]')).not.toBeNull();
+  });
+
+  test('what Talk has to say is seen over the item, once, and is back in the chat when the item closes', async () => {
+    const r = rig();
+    r.engine.push(Promise.resolve('installing'));
+    mounted = await mount(
+      r.app(
+        A,
+        true,
+        r.item(A, () => undefined),
+      ),
+    );
+    await click('[data-item] [data-voice-mode-start]');
+    expect(r.store.get(A).offer).toBeDefined();
+    const seen = () => [...(mounted?.container.querySelectorAll('.fy-voice-mode-notice') ?? [])];
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0]?.closest('[data-page-strip]')).not.toBeNull();
+    await mounted.render(r.app(A));
+    await settle();
+    expect(seen()).toHaveLength(1);
+    expect(seen()[0]?.closest('[data-chat]')).not.toBeNull();
   });
 
   test('Talk on the new ferret is one press with no question', async () => {
