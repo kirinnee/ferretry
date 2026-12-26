@@ -3,19 +3,24 @@
  * the words and the order are `home-logins-model.ts`'s, and the read is the store's (one `GET /v1/logins` shared with the
  * signed-out lines).
  */
-import { daemonOfClient, daemonSettingsHref, HomeCard } from '@ferretry/app';
-import { LoginUsage, RouteLink } from '@ferretry/app/ui';
+import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
+import { LoginUsage, QuotaTogether, RouteLink } from '@ferretry/app/ui';
 import { useState } from 'react';
+import { quotaTogether } from '../../contract/quota-together.ts';
 import { LEFT_VISIBLE, leftCard, type LeftRow, unmeasuredWords } from '../lib/home-logins-model.ts';
 import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
 import { Button } from '../ui.ts';
 
-function Row({ row }: { readonly row: LeftRow }) {
+/** How many coming refreshes the card shows before "Show all N". */
+const COMING_VISIBLE = 3;
+
+function Row({ row, fiveHour }: { readonly row: LeftRow; readonly fiveHour?: string }) {
   return (
     <li>
       <LoginUsage
         name={row.name}
         tightest
+        {...(fiveHour === undefined ? {} : { detail: fiveHour })}
         {...(row.fiveHour === undefined ? {} : { fiveHour: row.fiveHour })}
         {...(row.week === undefined ? {} : { week: row.week })}
         {...(row.money === undefined ? {} : { money: row.money })}
@@ -76,12 +81,21 @@ export function HomeLeftPanel({
       </HomeCard>
     );
   const shown = all ? card.rows : card.rows.slice(0, LEFT_VISIBLE);
+  const together = quotaTogether(read.list.logins, now(), viewerZoneName());
+  const fiveHours = new Map(
+    together.kinds.flatMap(kind => kind.members.map(member => [member.id, member.fiveHour] as const)),
+  );
+  const fiveHourOf = (id: string): { readonly fiveHour?: string } => {
+    const words = fiveHours.get(id);
+    return words === undefined ? {} : { fiveHour: words };
+  };
   return (
     <HomeCard title="What is left" {...link}>
+      <QuotaTogether comingLimit={COMING_VISIBLE} kinds={together.kinds} note={together.note} />
       {shown.length === 0 ? null : (
         <ul className="fy-hm__rows fy-hm__logins">
           {shown.map(row => (
-            <Row key={row.id} row={row} />
+            <Row key={row.id} row={row} {...fiveHourOf(row.id)} />
           ))}
         </ul>
       )}

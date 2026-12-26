@@ -288,7 +288,8 @@ describe('the time words', () => {
 
   it('add the date past six days', () => {
     expect(one(6 * DAY)).toBe('Saturday 10:00 AM');
-    expect(one(6 * DAY + HOUR)).toBe('Sunday Nov 8 11:00 AM');
+    expect(one(6 * DAY + HOUR)).toBe('Saturday Nov 7 11:00 AM');
+    expect(one(7 * DAY)).toBe('Sunday Nov 8 10:00 AM');
   });
 
   it('use the zone it is given', () => {

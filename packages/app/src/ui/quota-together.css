@@ -1,0 +1,151 @@
+/* WHAT IS LEFT, ALL LOGINS TOGETHER (quota-together.tsx). The number is the first thing seen, its refresh the second. Tokens only, no
+   new colours; no text under 12 px; the one button is 44 px high. Blocks stand under each other on a phone and side by side where the
+   container is wide enough for two (it measures itself, never the window). */
+.fy-together {
+  container: fy-together / inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.fy-together__computer {
+  margin-bottom: 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__kinds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@container fy-together (min-width: 560px) {
+  .fy-together__kinds {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+}
+.fy-together__kind {
+  min-width: 0;
+}
+.fy-together__kind + .fy-together__kind {
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+@container fy-together (min-width: 560px) {
+  .fy-together__kind + .fy-together__kind {
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+.fy-together__label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__big {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.fy-together__num {
+  font-size: max(32px, calc(var(--text-display) * 1.9));
+  font-weight: var(--weight-strong);
+  line-height: 1.1;
+}
+.fy-together__big[data-tone='warn'] .fy-together__num {
+  color: var(--warn);
+}
+.fy-together__big[data-tone='err'] .fy-together__num {
+  color: var(--err);
+}
+.fy-together__left {
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+}
+.fy-together__stands {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__none,
+.fy-together__note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__note {
+  margin-top: 12px;
+}
+.fy-together__next {
+  margin: 4px 0 0;
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.fy-together__next-tag {
+  margin-inline-end: 4px;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-transform: uppercase;
+}
+.fy-together__coming {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  line-height: 1.45;
+}
+.fy-together__coming > li {
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+.fy-together__more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: max(13px, var(--text-sm));
+  font-weight: var(--weight-medium);
+}
+.fy-together__more:hover {
+  text-decoration: underline;
+}
+.fy-together__out {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__out > li {
+  display: flex;
+  gap: 4px 8px;
+  padding-block: 2px;
+}
+.fy-together__out-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__out-why {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

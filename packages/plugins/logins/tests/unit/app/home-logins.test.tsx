@@ -326,6 +326,31 @@ describe('What is left (home.left)', () => {
     return { view, text: () => view.container.textContent ?? '' };
   };
 
+  it('puts one number per kind first, then its next refresh and the coming ones, over the rows', async () => {
+    const week = (usedPercent: number, days: number) => ({
+      fiveHour: {},
+      weekly: { usedPercent, resetsAt: iso(NOW + days * 86_400_000) },
+    });
+    const { view, text } = await left(
+      loginList(
+        used('a', undefined, undefined, { store: 'ferretry', label: 'ada', usage: week(60, 1) }),
+        used('b', undefined, undefined, { store: 'ferretry', label: 'bea', usage: week(20, 2) }),
+        used('c', undefined, undefined, { store: 'ferretry', label: 'cy', usage: week(50, 3) }),
+        used('d', undefined, undefined, { store: 'ferretry', label: 'dee', usage: week(50, 4) }),
+        out('e'),
+      ),
+    );
+    await settle();
+    expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('55%');
+    expect(text()).toContain('4 of 5 logins');
+    expect(view.container.querySelector('.fy-together__next')?.textContent).toMatch(/Claude · ada · \+\d+$/);
+    expect(view.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(3);
+    expect(text()).toContain('Every login counts the same. Plan sizes are not known.');
+    // The rows are still there, under the number.
+    expect(view.container.querySelectorAll('.fy-hm__logins > li').length).toBeGreaterThan(0);
+    await view.unmount();
+  });
+
   it('says it is reading before the first answer', async () => {
     const client = scripted({ 'GET /v1/logins': () => new Promise(() => undefined) }) as never;
     const view = await mount(
