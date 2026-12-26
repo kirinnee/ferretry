@@ -332,7 +332,8 @@ export function InstallHarness({
     ) : null;
   // The ONE outer element in every state: only its classes change, so a running install never loses its state to another element.
   // A bare card names no frame and no title above a plan; a look that did not come out keeps its title.
-  const showTitle = plan.kind === 'unread' || !bare;
+  // While steps run the card's own steps say what is going on, so "Not on this computer yet" is not said above them.
+  const showTitle = plan.kind === 'unread' || (!bare && !(plan.kind === 'runnable' && live.length > 0));
   return (
     <div
       className={bare ? 'flex min-w-0 flex-col gap-2' : 'kt-panel flex min-w-0 flex-col gap-2 p-panel'}

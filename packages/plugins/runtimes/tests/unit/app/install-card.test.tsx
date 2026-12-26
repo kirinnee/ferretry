@@ -510,6 +510,22 @@ describe('the size a plan names', () => {
   });
 });
 
+describe('while the steps run the card does not say "Not on this computer yet" above them', () => {
+  it('with or without bare: the steps stand, the title does not; once they have ended the title is back', async () => {
+    const running = {
+      running: true,
+      items: [{ harness: 'antigravity', how: 'Downloading Google Antigravity', stage: 'installing' }],
+    };
+    for (const bare of [false, true]) {
+      const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: running }, { bare });
+      expect(text(view)).toContain('Installing');
+      expect(view.container.querySelector('[data-install-title]')).toBeNull();
+    }
+    const idle = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });
+    expect(idle.view.container.querySelector('[data-install-title]')?.textContent).toBe('Not on this computer yet');
+  });
+});
+
 describe('a bare card: a row of a list says "not installed" itself, so the card brings no frame and no second title', () => {
   const frame = (view: Mounted) => view.container.querySelector('[data-install-panel]');
   const failedAnswer = {
