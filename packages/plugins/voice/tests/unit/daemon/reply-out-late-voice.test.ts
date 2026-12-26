@@ -123,20 +123,44 @@ describe('a reply voice that is late or that failed once', () => {
     expect(r.out.nextSound()?.audio.failed).toBe('reply_voice_absent');
   });
 
-  test('(f) a voice that is installing at the first look and ready at the second line: that line is spoken', async () => {
-    const r = rig({ looks: ['installing', 'ready'], warm: async () => undefined });
+  test('(f) a voice that is installing at the first look and cannot load yet: the next line tries again and is spoken', async () => {
+    let calls = 0;
+    const r = rig({
+      looks: ['installing', 'installing'],
+      warm: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('nothing to load yet');
+      },
+    });
     r.out.begin();
     await settle();
     expect(r.out.state).toBe('absent');
-    expect(r.counts.warm).toBe(0);
     await r.line(0, 'Hello there.');
-    expect(r.counts.warm).toBe(1);
+    expect(r.counts.warm).toBe(2);
     expect(r.out.state).toBe('ready');
     expect(r.spoken).toEqual(['Hello there.']);
   });
 
-  test('(f2) a voice that FAILED at the first look is tried again by the next line too, and a not installed one is not', async () => {
-    const failed = rig({ looks: ['failed', 'ready'], warm: async () => undefined });
+  test('(g) a call opened while the fast voice downloads loads the voice that is on the disk: the first line is spoken', async () => {
+    const r = rig({ looks: ['installing', 'installing', 'installing'], warm: async () => undefined });
+    r.out.begin();
+    await settle();
+    expect(r.out.state).toBe('ready');
+    await r.line(0, 'Hello there.');
+    expect(r.spoken).toEqual(['Hello there.']);
+    expect(r.counts.warm).toBe(1);
+    expect(r.out.nextSound()?.audio.failed).toBeUndefined();
+  });
+
+  test('(f2) a voice that FAILED at the first look and cannot load is tried again by the next line, and a not installed one is not', async () => {
+    let calls = 0;
+    const failed = rig({
+      looks: ['failed', 'ready'],
+      warm: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('stopped');
+      },
+    });
     failed.out.begin();
     await settle();
     await failed.line(0, 'Hello there.');
