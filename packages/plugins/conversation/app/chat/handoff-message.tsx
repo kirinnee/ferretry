@@ -186,30 +186,49 @@ export function HandoffView({
   );
 }
 
+/** What a file list needs of a session to fetch from it: the daemon and the ferret. */
+export type HandoffFileSource = Pick<HandoffSource, 'daemon' | 'sessionId'>;
+
+/** One listed file of a message: fetchable when it has an `attachmentId`, a named chip otherwise. */
+interface ListedFile {
+  readonly attachmentId?: string | undefined;
+  readonly filename: string;
+  readonly mime: string;
+}
+
 export function HandoffBody({
   handoff,
   source,
   peer = false,
   own,
 }: {
-  readonly handoff: {
-    readonly message: string;
-    readonly attachments: readonly {
-      readonly attachmentId?: string | undefined;
-      readonly filename: string;
-      readonly mime: string;
-    }[];
-  };
+  readonly handoff: { readonly message: string; readonly attachments: readonly ListedFile[] };
   /** Null: no daemon to read from, so every file keeps its name as a chip. */
-  readonly source: HandoffSource | null;
+  readonly source: HandoffFileSource | null;
   /** Another ferret's message: plain Markdown, never offered to the owner's-words slot (see {@link HandoffView}). */
   readonly peer?: boolean;
   /** The reader's own typed message: its words stay literal, named for their row, and are offered to the panels as that row. */
   readonly own?: { readonly id: string; readonly onItsWay: boolean };
 }) {
+  return (
+    <>
+      {handoff.message.trim() === '' ? null : <HandoffText own={own} peer={peer} text={handoff.message} />}
+      <HandoffFiles attachments={handoff.attachments} source={source} />
+    </>
+  );
+}
+
+/** The files of a message: a thumbnail or card for each the daemon can serve, a quiet chip with the name for the rest. */
+export function HandoffFiles({
+  attachments,
+  source,
+}: {
+  readonly attachments: readonly ListedFile[];
+  readonly source: HandoffFileSource | null;
+}) {
   const stored = useMemo(
     () =>
-      handoff.attachments.flatMap((attachment): StoredTranscriptAttachment[] =>
+      attachments.flatMap((attachment): StoredTranscriptAttachment[] =>
         attachment.attachmentId === undefined || source === null
           ? []
           : [
@@ -222,14 +241,13 @@ export function HandoffBody({
               },
             ],
       ),
-    [handoff.attachments, source],
+    [attachments, source],
   );
   // A listed file that is not one of this session's stored attachments cannot be fetched, so it keeps
   // its name as a plain chip rather than becoming a thumbnail that would ask for somebody else's file.
-  const named = handoff.attachments.filter(attachment => attachment.attachmentId === undefined || source === null);
+  const named = attachments.filter(attachment => attachment.attachmentId === undefined || source === null);
   return (
     <>
-      {handoff.message.trim() === '' ? null : <HandoffText own={own} peer={peer} text={handoff.message} />}
       {stored.length === 0 || source === null ? null : (
         <TapToLoad what="attachment">
           <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
@@ -421,13 +439,18 @@ export function OwnMessageBody({
 }
 
 /** The files an own message names that are ours to draw (see {@link readOwnMessageFiles}), or null when it names none. */
-function useOwnMessageFiles(
+export function useOwnMessageFiles(
   text: string,
   record: LedgerSendRecord | undefined,
 ): ReturnType<typeof readOwnMessageFiles> {
   const ferretId = useHandoffSource()?.sessionId;
   const attachmentIds = record?.attachmentIds;
-  return useMemo(() => readOwnMessageFiles(text, { ferretId, attachmentIds }), [text, ferretId, attachmentIds]);
+  // The first moment: only this device holds the message, so the files come from the ids its outbox uploaded.
+  const uploaded = record?.outbox?.uploaded;
+  return useMemo(
+    () => readOwnMessageFiles(text, { ferretId, attachmentIds, uploaded }),
+    [text, ferretId, attachmentIds, uploaded],
+  );
 }
 
 /** The words of an own message WITHOUT the file list: what is copied or quoted from it. */

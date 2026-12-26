@@ -7,6 +7,7 @@
 import { relativeTime } from '@ferretry/app';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { type OutboxEntry, WAITING_REASON } from '../composer/send-outbox.ts';
+import type { UploadedFile } from '../chat/own-message-files.ts';
 import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
 
 /** How urgent the sender said it is (`fy send --kind`); a message with no label is an `action`. */
@@ -22,6 +23,10 @@ export interface QueueRow {
   /** What the person calls the ferret. */
   readonly ferret: string;
   readonly text: string;
+  /** The ids of the files it carries; the words name them in a list the page reads (`own-message-files.ts`). */
+  readonly attachmentIds?: readonly string[];
+  /** Files only this device holds so far (the outbox), whose list the machine has not written yet. */
+  readonly uploaded?: readonly UploadedFile[];
   readonly state: QueueRowState;
   /** The plain sentence for where it is and why it waits. */
   readonly why: string;
@@ -79,6 +84,7 @@ export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, m
     ferretId,
     ferret,
     text: message.text,
+    ...(message.attachmentIds === undefined ? {} : { attachmentIds: message.attachmentIds }),
     state: message.state,
     why: message.state === 'queued' ? queuedWhy(message) : (message.failure ?? WHY[message.state]),
     at: message.enqueuedAt,
@@ -99,6 +105,10 @@ export const outboxRowOf = (ferret: string, entry: OutboxEntry): QueueRow => ({
   ferretId: entry.ferretId,
   ferret,
   text: entry.message,
+  attachmentIds: entry.attachmentIds,
+  ...(entry.uploaded === undefined || entry.uploaded.length === 0
+    ? {}
+    : { uploaded: entry.uploaded.map(file => ({ id: file.id, filename: file.name, mime: file.type })) }),
   state: 'saved',
   why: entry.reason ?? WAITING_REASON,
   at: entry.createdAt,

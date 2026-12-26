@@ -6,6 +6,7 @@
 // ledger rows, so one message is one bubble for its whole life.
 
 import { DaemonCallError } from '@ferretry/app';
+import type { UploadedFile } from '../chat/own-message-files.ts';
 import { z } from 'zod';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
@@ -358,6 +359,8 @@ export interface OutboxView {
   readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
+  /** The files it carries that ARE uploaded: the words alone do not name them (the machine writes the list), so the bubble draws them from these. */
+  readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
   readonly kept?: true;
 }
@@ -425,6 +428,9 @@ export const joinOutbox = (
           position: waiting.indexOf(entry) + 1,
           of: waiting.length,
           ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name) }),
+          ...(entry.uploaded === undefined || entry.uploaded.length === 0
+            ? {}
+            : { uploaded: entry.uploaded.map(file => ({ id: file.id, filename: file.name, mime: file.type })) }),
         },
       };
     }),
