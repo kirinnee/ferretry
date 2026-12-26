@@ -2079,6 +2079,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
     version: 1,
     indexedAt: ago(1),
   }),
+  // The machine's own Requests (a held setting, a login that ended): none on this fake machine, so the Inbox without an Agenda reads them as none, not as a failure.
+  'GET /v1/requests/rows': () => ({ open: [], ended: [], later: [] }),
   'GET /v1/usage/system': () => SYSTEM_VIEW,
   'GET /v1/board': boardAnswer,
   'GET /v1/board/find': (request: TransportRequest) =>

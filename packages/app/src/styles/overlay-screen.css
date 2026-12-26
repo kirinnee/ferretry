@@ -73,6 +73,10 @@
   color: inherit;
   cursor: pointer;
 }
+/* A screen that brings its own head line goes edge to edge: it marks its root `data-edge-to-edge` and keeps the margins of its rows itself. */
+.fy-overlay__body:has(> [data-edge-to-edge]) {
+  padding: 0;
+}
 .fy-overlay__body {
   flex: 1;
   min-height: 0;
