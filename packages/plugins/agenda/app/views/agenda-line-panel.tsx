@@ -76,7 +76,10 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           groups={groups}
           id={sheet}
           onClose={close}
-          onOpen={(row, board) => openItem({ daemon, ferret: board, ask: row.id, alone: true })}
+          onOpen={(row, board) => {
+            close();
+            openItem({ daemon, ferret: board, ask: row.id, alone: true });
+          }}
         />
       ) : null}
       <div className="fy-agenda-chip-row">

@@ -13,13 +13,15 @@ import { openedFromChat, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
-import { useCloseOverlay, useRouter } from '../shell.ts';
+import { useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
   return function AgendaAskScreen({ params }: ScreenProps) {
     const { navigate, back: stepBack, previousPath } = useRouter();
     const closeOverlay = useCloseOverlay();
+    // The item page has its own head row and X; over a page the frame draws none beside it.
+    useOwnOverlayHead();
     const links = useAgendaLinks();
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
     const ask = AskIdSchema.safeParse(params.ask);

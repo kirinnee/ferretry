@@ -182,7 +182,7 @@ export function Frame() {
   return (
     <FrameRootContext.Provider value={frameRoot}>
       <UnderPage under={under}>
-        <UnsavedChangesGuard>
+        <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
             className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}

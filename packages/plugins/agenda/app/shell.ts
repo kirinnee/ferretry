@@ -57,6 +57,7 @@ export {
   useProjectReferences,
   useHarnessPromptCards,
   useCloseOverlay,
+  useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,
   useRouter,
