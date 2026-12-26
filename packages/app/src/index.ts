@@ -106,7 +106,13 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
-export { useCloseOverlay, useOverlayOwnChat, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
+export {
+  useCloseOverlay,
+  useOverlayOwnChat,
+  useOverlayRoute,
+  useOwnOverlayHead,
+  usePageCovered,
+} from './shell/overlay-layers.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,

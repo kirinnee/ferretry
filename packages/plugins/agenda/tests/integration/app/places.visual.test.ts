@@ -27,6 +27,20 @@ describe('the agenda inbox (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         'nothing scrolls sideways',
       ).toBe(true);
+      // And the number on a place's tab is whole: nothing of it is cut away.
+      const cut = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
+          const box = tab.getBoundingClientRect();
+          const nav = (tab.parentElement as HTMLElement).getBoundingClientRect();
+          return [...tab.querySelectorAll('span')].flatMap(part => {
+            const inner = part.getBoundingClientRect();
+            const inside =
+              inner.top >= Math.max(box.top, nav.top) && inner.bottom <= Math.min(box.bottom, nav.bottom) + 0.5;
+            return inside ? [] : [`${tab.getAttribute('data-place')}: ${part.textContent}`];
+          });
+        }),
+      );
+      expect(cut).toEqual([]);
       expect(run.errors).toEqual([]);
     }));
 });

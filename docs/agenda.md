@@ -31,7 +31,9 @@ The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`
 
 **The Agenda page is four places: Requests, Inbox, Topics and Log.** One tab strip, one place at a time, the place in the
 address (`?place=requests|inbox|topics|log`; the Inbox is the bare page). Requests and the Inbox wear different icons.
-Nothing is stored twice: every place reads what the daemon already holds.
+Nothing is stored twice: every place reads what the daemon already holds. A list is read in pages of 25 and **never ends in silence**: while more
+wait behind what was read its numbers say `n+` and it ends in Show more, or in the way to the whole Agenda (the list above the message box, Needs
+you in the menu, a computer's first page).
 
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |

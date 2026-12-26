@@ -137,6 +137,18 @@ describe('the lines Agenda draws', () => {
     expect(homeNeedLines([1, 2, 3, 4, 5].map(own), name).at(-1)?.title).toBe('1 more notice waits for you');
   });
 
+  it('gives no exact number, and never ends in silence, when more pages wait behind the rows', () => {
+    const last = (rows: Parameters<typeof homeNeedLines>[0]) =>
+      homeNeedLines(rows, name, { loginsDraws: false, wardenDraws: true, cut: true }).at(-1)?.title;
+    const ferret = (n: number) => row(n, { from: `ferret-${String(n)}` });
+    const notice = (n: number) => row(n, { from: undefined, type: 'notice' });
+    expect(last([1, 2, 3, 4, 5].map(ferret))).toBe('1+ more ferrets ask you');
+    expect(last([1, 2, 3, 4, 5].map(notice))).toBe('1+ more notices wait for you');
+    expect(last([ferret(1)])).toBe('More waits in the Agenda');
+    // Nothing drawn: the panel looks further by itself before anyone says anything.
+    expect(last([])).toBeUndefined();
+  });
+
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
     const own = (n: number, over = {}) => row(n, { from: undefined, type: 'notice', ...over });
     const lines = homeNeedLines(
