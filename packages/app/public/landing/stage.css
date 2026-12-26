@@ -191,23 +191,23 @@
   background: var(--ink);
   color: var(--paper);
 }
-.pair {
+.prow {
   display: none;
   width: 100%;
   align-items: center;
   justify-content: center;
   gap: 10px;
 }
-.scene.pairs:not([data-show='codex']) .pair[data-pair='claude'],
-.scene.pairs[data-show='codex'] .pair[data-pair='codex'] {
+.scene.pairs:not([data-show='codex']) .prow[data-pair='claude'],
+.scene.pairs[data-show='codex'] .prow[data-pair='codex'] {
   display: flex;
 }
-.pair figure {
+.prow figure {
   margin: 0;
   flex: 1 1 0;
   min-width: 0;
 }
-.pair figcaption {
+.prow figcaption {
   font:
     600 15px / 1.3 system-ui,
     -apple-system,
@@ -216,7 +216,7 @@
     sans-serif;
   margin: 0 0 8px 4px;
 }
-.pair .arrow {
+.prow .arrow {
   flex: none;
   width: 22px;
   height: 22px;
@@ -233,17 +233,626 @@
   width: 100%;
 }
 @media (max-width: 760px) {
-  .pair {
+  .prow {
     flex-direction: column;
     gap: 6px;
   }
-  .pair .arrow {
+  .prow .arrow {
     transform: rotate(135deg) scale(0.6);
   }
-  .pair figcaption {
+  .prow figcaption {
     margin-bottom: 4px;
   }
   .scene.duo {
     flex-direction: column;
+  }
+}
+
+/* round fixes: grid items may shrink; a pair's figures start at the same top */
+.part-copy,
+.part-scene,
+.scene,
+.scene figure {
+  min-width: 0;
+}
+.part-copy .cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: clamp(14px, 3vh, 26px);
+}
+.prow {
+  align-items: flex-start;
+}
+.prow .arrow {
+  align-self: center;
+}
+.scene.pairs {
+  justify-content: flex-start;
+}
+@media (max-width: 760px) {
+  .part-copy .cta .btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+/* scene 1 is plain blocks: the switch, then the pair */
+.scene.pairs[data-on] {
+  display: block;
+}
+.scene.pairs .pairsw {
+  display: flex;
+  width: max-content;
+  margin: 0 auto 14px;
+}
+
+/* part buttons: left under the names on a laptop, left out of the one-screen phone view (the opening has them) */
+.part-copy .cta {
+  justify-content: flex-start;
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .part-copy .cta {
+    display: none;
+  }
+  .prow .arrow {
+    display: none;
+  }
+}
+
+/* ===== The ground of a part: the app's Paint world (paper grain + mottle + four soft glows), hills at the foot.
+   Each part takes another colour set of the same palette (--g1..--g4 are the four glows). ===== */
+.part,
+.logos {
+  --g1: rgba(250, 208, 176, 0.6);
+  --g2: rgba(206, 218, 238, 0.7);
+  --g3: rgba(246, 200, 188, 0.5);
+  --g4: rgba(218, 206, 236, 0.6);
+  --hill-a: rgb(216 208 234 / 69%);
+  --hill-b: rgb(198 204 230 / 69%);
+  --hill-1: #d8d0ea;
+  --hill-2: #c6cce6;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-bottom: clamp(70px, 13vh, 150px);
+  background-color: #faf5ec;
+  background-image:
+    url(paint/mottle-light.webp),
+    radial-gradient(58% 34% at 12% 22%, rgb(63 75 156 / 9%), transparent),
+    radial-gradient(62% 56% at 90% 16%, var(--g1), transparent 74%),
+    radial-gradient(60% 52% at 8% 34%, var(--g2), transparent 74%),
+    radial-gradient(70% 46% at 62% 70%, var(--g3), transparent 72%),
+    radial-gradient(80% 44% at 24% 88%, var(--g4), transparent 74%);
+  background-size:
+    512px 512px,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto;
+  background-blend-mode: overlay, normal, normal, normal, normal, normal;
+  color: #23264f;
+}
+.part::after,
+.logos::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: clamp(100px, 20vh, 230px);
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--hill-a) 18%, rgb(205 207 231 / 69%) 55%, var(--hill-b) 100%),
+    url(paint/grain-light.webp) 0 0 / 256px 256px, url(paint/mottle-light.webp) 0 0 / 512px 512px,
+    linear-gradient(180deg, var(--hill-1) 18%, #cdcfe7 55%, var(--hill-2) 100%);
+  background-blend-mode: normal, overlay, overlay, normal;
+  -webkit-mask: url(paint/hills.webp) 50% 100% / max(100%, 1100px) 100% no-repeat;
+  mask: url(paint/hills.webp) 50% 100% / max(100%, 1100px) 100% no-repeat;
+  mask-mode: luminance;
+}
+/* each part its own colour of the same palette */
+#pack {
+  --g1: rgba(196, 232, 214, 0.6);
+  --g2: rgba(214, 208, 240, 0.7);
+  --g3: rgba(250, 226, 188, 0.5);
+  --g4: rgba(190, 220, 236, 0.6);
+}
+#hands {
+  --g1: rgba(244, 200, 214, 0.6);
+  --g2: rgba(200, 214, 244, 0.7);
+  --g3: rgba(250, 218, 196, 0.5);
+  --g4: rgba(226, 204, 238, 0.6);
+}
+@media (prefers-color-scheme: dark) {
+  .part,
+  .logos {
+    --g1: rgba(98, 58, 96, 0.5);
+    --g2: rgba(38, 62, 108, 0.6);
+    --g3: rgba(62, 56, 122, 0.6);
+    --g4: transparent;
+    --hill-a: rgb(47 42 85 / 69%);
+    --hill-b: rgb(55 61 102 / 69%);
+    --hill-1: #2f2a55;
+    --hill-2: #373d66;
+    background-color: #14152c;
+    background-image:
+      url(paint/mottle-dark.webp),
+      radial-gradient(58% 34% at 12% 22%, rgb(169 182 242 / 9%), transparent),
+      radial-gradient(62% 56% at 90% 14%, var(--g1), transparent 74%),
+      radial-gradient(60% 52% at 8% 34%, var(--g2), transparent 74%),
+      radial-gradient(80% 44% at 40% 88%, var(--g3), transparent 74%);
+    color: #f6f0e3;
+  }
+  .part::after,
+  .logos::after {
+    background:
+      linear-gradient(180deg, var(--hill-a) 18%, rgb(50 54 95 / 69%) 55%, var(--hill-b) 100%),
+      url(paint/grain-dark.webp) 0 0 / 256px 256px, url(paint/mottle-dark.webp) 0 0 / 512px 512px,
+      linear-gradient(180deg, var(--hill-1) 18%, #32365f 55%, var(--hill-2) 100%);
+    background-blend-mode: normal, soft-light, soft-light, normal;
+  }
+  #pack {
+    --g1: rgba(30, 80, 82, 0.5);
+    --g2: rgba(64, 52, 112, 0.6);
+    --g3: rgba(70, 62, 40, 0.5);
+  }
+  #hands {
+    --g1: rgba(98, 50, 70, 0.5);
+    --g2: rgba(40, 58, 112, 0.6);
+    --g3: rgba(80, 52, 110, 0.6);
+  }
+}
+.names button[aria-selected='true'],
+.pairsw button[aria-pressed='true'] {
+  color: #fffdf8;
+}
+
+/* ===== part 1, scene 1: ONE large window, the raw terminal in front of it, a ferret on its edge ===== */
+.part-in {
+  max-width: 1320px;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+}
+.part h2 {
+  font-size: clamp(30px, 3.2vw, 44px);
+}
+.scene.pairs[data-on] {
+  display: block;
+  padding: 44px 0 70px;
+}
+.stack {
+  position: relative;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+.winw picture,
+.winw img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+}
+.winw img {
+  border-radius: 14px;
+  box-shadow: 0 30px 70px rgb(35 38 79 / 24%);
+}
+.scene.pairs:not([data-show='codex']) [data-pair='codex'],
+.scene.pairs[data-show='codex'] [data-pair='claude'] {
+  display: none;
+}
+.term {
+  position: absolute;
+  left: -28px;
+  bottom: -52px;
+  width: min(48%, 420px);
+}
+.term picture,
+.term img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+}
+.term img {
+  border-radius: 12px;
+  box-shadow: 0 22px 50px rgb(8 8 22 / 40%);
+}
+.scene.pairs .term .pairsw {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  gap: 2px;
+  background: transparent;
+  width: auto;
+}
+.scene.pairs .term .pairsw button {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: #cfd4f4;
+  border: 1px solid rgb(207 212 244 / 30%);
+  border-radius: 999px;
+  min-width: 44px;
+}
+.scene.pairs .term .pairsw button[aria-pressed='true'] {
+  background: #a9b6f2;
+  color: #14152c;
+  border-color: #a9b6f2;
+}
+.sitter {
+  right: 36px;
+  top: -62px;
+  width: 78px;
+  z-index: 2;
+}
+@media (max-width: 760px) {
+  .scene.pairs[data-on] {
+    padding: 8px 0 50px;
+  }
+  .term {
+    left: -6px;
+    bottom: -40px;
+    width: min(86%, 340px);
+  }
+  .sitter {
+    width: 58px;
+    top: -46px;
+    right: 14px;
+  }
+}
+
+.scene .sitter img {
+  box-shadow: none;
+  border-radius: 0;
+  max-height: none;
+}
+@media (prefers-color-scheme: dark) {
+  .part {
+    background-blend-mode: soft-light, normal, normal, normal, normal;
+  }
+  .names button[aria-selected='true'],
+  .pairsw button[aria-pressed='true'] {
+    background: #a9b6f2;
+    color: #14152c;
+  }
+}
+
+/* ===== the logo row: one painted band, plain chips (no outline), a label on the left, the names in a flowing line ===== */
+.logos {
+  --g1: rgba(196, 232, 214, 0.6);
+  --g2: rgba(206, 218, 238, 0.7);
+  --g3: rgba(250, 226, 188, 0.5);
+  --g4: rgba(218, 206, 236, 0.6);
+  box-sizing: border-box;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: clamp(34px, 6vh, 64px) clamp(16px, 4vw, 40px) clamp(80px, 14vh, 150px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 2.4vh, 26px);
+}
+.logos .grp {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+}
+.logos .grp > b {
+  font: 700 15px / 1.3 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.logos ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 12px 14px;
+  margin: 0;
+  padding: 0;
+}
+.logos .tile {
+  border: 0;
+  border-radius: 16px;
+  background: rgb(255 253 248 / 88%);
+  box-shadow: 0 10px 28px rgb(35 38 79 / 10%);
+}
+.logos .note,
+.logos .legal {
+  font-size: 15px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0;
+  text-align: left;
+  opacity: 0.85;
+}
+.logos .grp .note {
+  grid-column: 2;
+  margin-top: -6px;
+}
+@media (prefers-color-scheme: dark) {
+  .logos .tile {
+    background: rgb(246 240 227 / 92%);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+  }
+  .logos .nm:not(.tx) {
+    color: #f6f0e3;
+  }
+}
+@media (max-width: 760px) {
+  .logos {
+    gap: 12px;
+    padding-bottom: 90px;
+  }
+  .logos .grp {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .logos .grp .note {
+    grid-column: 1;
+    margin-top: 0;
+  }
+  .logos .tile img {
+    height: 28px;
+  }
+  .logos .tile {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .logos ul {
+    gap: 8px;
+  }
+  .logos li,
+  .logos .first li,
+  .logos li.wide {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+  }
+  .logos .tile,
+  .logos .first .tile,
+  .logos li.wide .tile {
+    width: auto;
+    min-width: 64px;
+    height: 44px;
+    padding: 6px 10px;
+    border-radius: 12px;
+  }
+  .logos .tile img {
+    height: auto;
+    max-height: 26px;
+    width: auto;
+    max-width: 118px;
+  }
+  .logos .tile .tx {
+    font-size: 16px;
+  }
+  .logos .nm {
+    font-size: 14px;
+  }
+  .logos .grp > b {
+    font-size: 13px;
+  }
+  .logos .note,
+  .logos .legal {
+    font-size: 14px;
+  }
+  .logos {
+    padding-top: 24px;
+  }
+}
+
+/* round 7 fit: wider copy column (heading in three lines), terminal pushed down-left off the message box, ferret on the top edge */
+.part-in {
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: clamp(24px, 3.6vw, 56px);
+}
+.part h2 {
+  font-size: clamp(30px, 2.9vw, 42px);
+}
+.term {
+  left: -96px;
+  bottom: -72px;
+}
+.sitter {
+  right: auto;
+  left: 52%;
+  top: -60px;
+}
+.scene.pairs[data-on] {
+  padding: 40px 0 64px;
+}
+@media (max-width: 760px) {
+  .sitter {
+    left: auto;
+    right: 14px;
+    top: -46px;
+  }
+  .term {
+    left: -6px;
+    bottom: -40px;
+  }
+}
+.sitter {
+  left: 75%;
+  top: -68px;
+}
+.term {
+  width: min(50%, 440px);
+}
+.scene.pairs .term .pairsw button {
+  padding: 0 10px;
+}
+@media (max-width: 760px) {
+  .scene.pairs .term .pairsw {
+    position: static;
+    height: auto;
+    margin: 0 0 8px;
+    justify-content: flex-start;
+  }
+  .scene.pairs .term .pairsw button {
+    color: inherit;
+    border-color: currentColor;
+  }
+  .scene.pairs .term .pairsw button[aria-pressed='true'] {
+    color: #14152c;
+  }
+  .term {
+    width: min(92%, 340px);
+  }
+}
+@media (max-width: 760px) {
+  .scene.pairs .term {
+    display: flex;
+    flex-direction: column;
+  }
+  .scene.pairs .term .pairsw {
+    order: -1;
+  }
+}
+
+/* round 8: terminal clear of the message box, switch INSIDE the 28 px bar (44 px hit area, 24 px pill), bigger ferret, light edge in dark */
+.term {
+  left: -160px;
+  bottom: -100px;
+  width: min(46%, 400px);
+}
+.scene.pairs .term .pairsw {
+  top: 0;
+  height: 28px;
+  right: 6px;
+  align-items: flex-start;
+  gap: 0;
+}
+.scene.pairs .term .pairsw button {
+  position: relative;
+  height: 44px;
+  min-height: 44px;
+  margin-top: -8px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 44px;
+  z-index: 0;
+}
+.scene.pairs .term .pairsw button::before {
+  content: '';
+  position: absolute;
+  inset: 10px 2px;
+  border-radius: 999px;
+  border: 1px solid rgb(207 212 244 / 35%);
+  z-index: -1;
+}
+.scene.pairs .term .pairsw button[aria-pressed='true'] {
+  background: transparent;
+  color: #14152c;
+}
+.scene.pairs .term .pairsw button[aria-pressed='true']::before {
+  background: #a9b6f2;
+  border-color: #a9b6f2;
+}
+.sitter {
+  width: 150px;
+  left: 70%;
+  top: -118px;
+  z-index: 3;
+}
+@media (prefers-color-scheme: dark) {
+  .winw img {
+    box-shadow:
+      0 0 0 1px rgb(246 240 227 / 24%),
+      0 30px 70px rgb(0 0 0 / 55%);
+  }
+}
+@media (max-width: 760px) {
+  .scene.pairs .term .pairsw button {
+    margin-top: 0;
+    color: inherit;
+    line-height: 44px;
+  }
+  .scene.pairs .term .pairsw button::before {
+    border-color: currentColor;
+    opacity: 0.5;
+  }
+  .scene.pairs .term .pairsw button[aria-pressed='true']::before {
+    opacity: 1;
+  }
+  .sitter {
+    width: 96px;
+    left: auto;
+    right: 6px;
+    top: -76px;
+  }
+  .term {
+    left: -6px;
+    bottom: -40px;
+    width: min(92%, 340px);
+  }
+}
+
+/* one column on a phone (must come after the laptop columns above) */
+@media (max-width: 760px) {
+  .part-in {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .part h2 {
+    font-size: clamp(26px, 7.4vw, 32px);
+  }
+  .part-lead {
+    margin-top: 8px;
+  }
+}
+.scene.pairs .term .pairsw button {
+  padding: 0 9px;
+}
+.sitter {
+  left: 60%;
+}
+
+/* phone, scene 1: the terminal on top, the window under it (its top row covered), the ferret on the terminal's edge */
+@media (max-width: 760px) {
+  .scene.pairs[data-on] {
+    padding: 52px 0 12px;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+  }
+  .scene.pairs .term {
+    position: relative;
+    left: 0;
+    bottom: auto;
+    width: 94%;
+    margin-bottom: -108px;
+    z-index: 2;
+  }
+  .stack .winw {
+    order: 2;
+  }
+  .sitter {
+    left: auto;
+    right: 10px;
+    top: -58px;
+    width: 92px;
   }
 }
