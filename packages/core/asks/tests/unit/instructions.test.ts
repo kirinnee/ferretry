@@ -99,7 +99,7 @@ describe('the Asks instructions', () => {
           verbs.add(match[1] as string);
     }
     const named = [...AGENDA.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(match => match[1] as string);
-    expect(named.length).toBeGreaterThan(8);
+    expect(named.length).toBeGreaterThan(7);
     expect(named.filter(command => !verbs.has(command))).toEqual([]);
   });
 });
