@@ -120,6 +120,7 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       delivered:
         sent.value.fate === 'delivered' || (sent.value.fate === undefined && sent.value.disposition === 'delivered'),
       ...(sent.value.sendId === undefined ? {} : { sendId: sent.value.sendId }),
+      ...(sent.value.waitReason === undefined ? {} : { waitReason: sent.value.waitReason }),
     };
   };
 

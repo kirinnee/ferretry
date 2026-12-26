@@ -7,12 +7,14 @@ const textOf = (name: string): string =>
   readFileSync(new URL(`../../instructions/${name}.md`, import.meta.url), 'utf8');
 const TOPICS = textOf('topics');
 const TOGETHER = textOf('agenda-topics');
+const BEFORE = textOf('topics-chat');
 
 describe('the Topics instructions', () => {
-  test('are for leads only, and the one about items is given only where the agenda runs', () => {
+  test('are for leads only, the one about items only where the agenda runs, the one about the end of a turn only where it does not', () => {
     expect(manifest.instructions).toEqual([
       { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
       { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+      { id: 'topics-chat', text: 'instructions/topics-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     ]);
   });
 
@@ -25,6 +27,16 @@ describe('the Topics instructions', () => {
       "only on the owner's yes",
     ])
       expect(TOPICS).toContain(word);
+  });
+
+  // A real try with only topics on: a wish for later was quoted in the chat and written nowhere.
+  test('with the agenda off a ferret is told WHEN unfinished work is written down: before the turn ends', () => {
+    for (const word of [
+      'Before you end a turn:',
+      'what you leave undone, also a wish for later, goes on a topic first',
+      'unless it has a better place; none fits: a new one.',
+    ])
+      expect(BEFORE).toContain(word);
   });
 
   test('the text for both says that an item names its topic', () => {

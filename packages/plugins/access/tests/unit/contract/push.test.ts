@@ -100,12 +100,14 @@ describe('push schemas', () => {
     for (const value of payloads) should(push.PushNotificationPayloadSchema.parse(value)).deepEqual(value);
   });
 
-  it('should let a push about no session carry the PR and CI kinds, and never a session kind', () => {
-    for (const kind of ['pr', 'ci'] as const) {
+  it('should let a push about no session carry the PR, CI, Request and agenda kinds, and never another session kind', () => {
+    for (const kind of ['pr', 'ci', 'request'] as const) {
       should(push.PushNotificationPayloadSchema.safeParse({ ...payloadBase, kind }).success).be.true();
       // The same kinds on a session payload are refused: they narrate no ferret.
       should(push.PushNotificationPayloadSchema.safeParse({ ...sessionPayload, kind }).success).be.false();
     }
+    // An ask is about a ferret, a task or the machine: its kind goes with and without a session.
+    should(push.PushNotificationPayloadSchema.safeParse({ ...payloadBase, kind: 'agenda' }).success).be.true();
     should(push.PushNotificationPayloadSchema.safeParse({ ...payloadBase, kind: 'failed' }).success).be.false();
   });
 
@@ -406,7 +408,7 @@ describe('push schemas', () => {
       {
         name: 'kind without a session id',
         schema: push.PushNotificationPayloadSchema,
-        value: { ...payloadBase, kind: 'agenda' },
+        value: { ...payloadBase, kind: 'completed' },
       },
       {
         name: 'empty session id',

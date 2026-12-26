@@ -38,8 +38,9 @@
  * The rules are always on and spend nothing; Jev and investigations are each an opt-in LAYER with a
  * daily cap counted per UTC day. A cap that is reached turns off its own layer until midnight, and the
  * status says so. An investigation is priced from its own transcript after it finishes, so while one is
- * still unpriced its cost is estimated from the average of the ones that were — an estimate used only
- * to GATE, never shown as spend.
+ * still unpriced its cost is estimated at the DEAREST one ever priced, and at least {@link UNPRICED_FLOOR_USD}
+ * — an estimate used only to GATE, never shown as spend (the savings line keeps the honest average). The real
+ * price replaces the estimate the moment it lands.
  *
  * ═══ JEV IS ASKED ONCE PER FLAG ═══
  *
@@ -135,6 +136,8 @@ export interface WardenInvestigationRecord {
 export interface WardenCostAverage {
   readonly count: number;
   readonly totalUsd: number;
+  /** The dearest priced investigation ever (an unpriced one is gated at it). Absent before the first one is priced after this field came. */
+  readonly maxUsd?: number;
 }
 
 /** The guard's own health: the last failure, and a back-off a rate limit or an overload asked for. */
@@ -157,6 +160,24 @@ export function triageDayFor(stored: WardenTriageDay | undefined, nowMs: number)
   return stored?.day === day ? stored : EMPTY_TRIAGE_DAY(day);
 }
 
+/**
+ * What an investigation WITHOUT a price counts as, at the least: a look whose cost never got a price must never count as nothing, and
+ * a first one with nothing to compare with is gated at a dollar.
+ */
+const UNPRICED_FLOOR_USD = 1;
+
+/**
+ * What one investigation with no price is gated at: the dearest look ever priced (the stored maximum, or a priced record still in the
+ * list when the maximum was not stored yet), and never less than {@link UNPRICED_FLOOR_USD}. Used only to GATE; never shown as spend.
+ */
+function unpricedInvestigationUsd(
+  average: WardenCostAverage | undefined,
+  records: readonly WardenInvestigationRecord[],
+): number {
+  const dearestOfRecords = records.reduce((most, record) => Math.max(most, record.costUsd ?? 0), 0);
+  return Math.max(UNPRICED_FLOOR_USD, average?.maxUsd ?? 0, dearestOfRecords);
+}
+
 /** The average priced investigation, or `undefined` when none has ever been priced. */
 export function averageInvestigationUsd(average: WardenCostAverage | undefined): number | undefined {
   return average === undefined || average.count === 0 ? undefined : average.totalUsd / average.count;
@@ -175,9 +196,42 @@ export function jevUsdThisHour(today: WardenTriageDay, nowMs: number): number {
   return today.jevHour === utcHour(nowMs) ? (today.jevHourUsd ?? 0) : 0;
 }
 
-/** Whether Jev may be called now: under its daily cap, and under its share of it for this hour. */
-export function jevWithinBudget(today: WardenTriageDay, caps: WardenCaps, nowMs: number): boolean {
-  return today.jevUsd < caps.jevUsdPerDay && jevUsdThisHour(today, nowMs) < caps.jevUsdPerDay * HOURLY_CAP_SHARE;
+/**
+ * What an ask to Jev is expected to cost BEFORE it is sent: the length of what will be sent (characters / 3, rounded up, the same
+ * count a reply without a number is charged by) at the guard's price. Every Jev ask is checked with this, in {@link jevAskFits}.
+ */
+export function estimateAskUsd(chars: number, usdPerMillionInputTokens: number): number {
+  return (Math.ceil(chars / 3) / 1_000_000) * usdPerMillionInputTokens;
+}
+
+/**
+ * THE ONE PLACE that says whether an ask fits the stop: what is spent today, in this hour, and on its way, PLUS this ask's own
+ * estimate, must stay within the day's dollars, and within the hour's share of them. An ask is never let through because the
+ * day was still under the stop BEFORE it: the worst day is the stop itself. With an estimate of nothing it is the old rule
+ * (strictly under both).
+ */
+export function jevAskFits(
+  spent: { readonly dayUsd: number; readonly hourUsd: number },
+  capUsd: number,
+  estimateUsd: number,
+): boolean {
+  const hourCap = capUsd * HOURLY_CAP_SHARE;
+  return (
+    spent.dayUsd < capUsd &&
+    spent.hourUsd < hourCap &&
+    spent.dayUsd + estimateUsd <= capUsd &&
+    spent.hourUsd + estimateUsd <= hourCap
+  );
+}
+
+/** Whether an ask could not be sent even on an empty day: it is bigger than the hour's share of the stop (the smaller bound). */
+export function jevAskNeverFits(capUsd: number, estimateUsd: number): boolean {
+  return estimateUsd > capUsd * HOURLY_CAP_SHARE;
+}
+
+/** Whether Jev may be called now: under its daily cap, and under its share of it for this hour; with `estimateUsd`, this ask's own cost fits as well. */
+export function jevWithinBudget(today: WardenTriageDay, caps: WardenCaps, nowMs: number, estimateUsd = 0): boolean {
+  return jevAskFits({ dayUsd: today.jevUsd, hourUsd: jevUsdThisHour(today, nowMs) }, caps.jevUsdPerDay, estimateUsd);
 }
 
 /** Investigations started within the hour before `nowMs`. */
@@ -199,15 +253,15 @@ export interface WardenSpendInput {
 /**
  * Today's spend against both caps. Either, both or neither may be hit: each is its own layer's.
  *
- * An unpriced investigation is gated at the average priced one: it has happened and it will cost
- * something, and gating it at zero would let a run of unpriced investigations walk straight past the
- * cap. With no priced investigation ever, it gates at zero and the hourly limit is what bounds it.
+ * An unpriced investigation is gated at the DEAREST priced one, and at least a dollar: it has happened and it will cost
+ * something, and gating it at zero (or at an average) would let a run of unpriced investigations walk straight past the
+ * cap. It holds back the NEXT looks only: a look that already runs is never stopped by it.
  */
 export function wardenSpend(input: WardenSpendInput): WardenSpend {
   const today = startedOn(input.records, input.today.day);
   const investigationUsd = today.reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
   const pending = today.filter(record => record.costUsd === undefined).length;
-  const average = averageInvestigationUsd(input.average) ?? 0;
+  const average = unpricedInvestigationUsd(input.average, input.records);
   const estimate = investigationUsd + pending * average;
   const hour = utcHour(input.nowMs);
   const hourEstimate = today
@@ -483,6 +537,12 @@ export function recordJevSpend(today: WardenTriageDay, costUsd: number, nowMs: n
     jevHour: utcHour(nowMs),
     jevHourUsd: jevUsdThisHour(today, nowMs) + costUsd,
   };
+}
+
+/** The decision as the day counts it when the one stop books the cost (`spend-stop.ts`): everything but the dollars, which are booked once, there. */
+export function withoutCost(decision: TriageDecision): TriageDecision {
+  const { costUsd, ...rest } = decision;
+  return costUsd === undefined ? decision : rest;
 }
 
 /** Count one act Jev carried out alone into today's counters. */

@@ -72,6 +72,11 @@ describe('the words of a loop state', () => {
     expect(nowWords({ ...seat, role: 'redesign', waitsFor: 'the loops to go on' }, nobody)).toBe(
       'Round 1 of 5. Waits for the loops to go on',
     );
+    // a dampener or a checkpointer that still waits for its place does not work yet
+    expect(nowWords({ ...seat, role: 'dampener', waitsFor: 'memory: you are next' }, nobody)).toBe(
+      'Round 1 of 5. Waits for memory: you are next',
+    );
+    expect(nowWords({ ...seat, role: 'checkpointer' }, nobody)).toBe('Round 1 of 5. The checkpointer comes next');
     // a reason that names an id is not said; the judge has no seat and says what it did
     expect(nowWords({ ...seat, waitsFor: 'the lead mx000000-00000000' }, nobody)).toBe(
       'Round 1 of 5. The builder comes next',

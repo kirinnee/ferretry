@@ -50,6 +50,7 @@ const rig = (task: Partial<Task> = {}) => {
     committed: committed(SHA),
     looks: 0,
     otherwise: undefined as Error | undefined,
+    held: undefined as string | undefined,
     raiseFails: false,
     moveFails: undefined as Error | undefined,
     openFails: false,
@@ -72,6 +73,7 @@ const rig = (task: Partial<Task> = {}) => {
     },
     change: async () => world.committed,
     otherwiseRefused: async () => world.otherwise,
+    held: async () => world.held,
     items: {
       raise: async (entry, _task, why) => {
         if (world.raiseFails) throw new Error('asks is down');
@@ -504,6 +506,17 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     should(world.raised).deepEqual([{ entry: ENTRY, why: 'unseen' }]);
     should(world.looks).equal(0);
     should(service.owned(id)).be.undefined();
+  });
+
+  it('should ask nothing while somebody still works on it, and say their words; and ask once it is over', async () => {
+    const { world, service } = four();
+    world.held = 'its loop still runs: wait for it';
+    should(await service.beforeRefusal(id).catch((error: unknown) => String(error))).containEql('its loop still runs');
+    should(await service.askedInstead(id)).be.true();
+    should(world.raised).be.empty();
+    world.held = undefined;
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.raised).have.length(1);
   });
 
   it('should ask at a ferret’s done of an act, and leave the done of a make task to its own rule', async () => {
