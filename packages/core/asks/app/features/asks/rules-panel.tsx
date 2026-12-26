@@ -205,22 +205,24 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
           {editing || asking ? null : (
             // On a phone the two acts stand behind ONE "…" (a 44 px finger) so the words keep the width; they open beneath it. From the small width up they stand beside the rule as before.
             <div className="relative -mr-3 flex shrink-0 items-start" data-rule-acts="">
-              <Button
-                aria-expanded={menu === rule.id}
-                aria-label={`Change or remove ${rule.id}`}
-                className="min-h-[44px] min-w-[44px] px-0 sm:hidden"
-                data-rule-more=""
-                disabled={busy}
-                onClick={() => setMenu(menu === rule.id ? undefined : rule.id)}
-                type="button"
-                variant="ghost"
-              >
-                <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 18 18" width="18">
-                  <circle cx="3" cy="9" r="1.6" />
-                  <circle cx="9" cy="9" r="1.6" />
-                  <circle cx="15" cy="9" r="1.6" />
-                </svg>
-              </Button>
+              <span className="sm:hidden">
+                <Button
+                  aria-expanded={menu === rule.id}
+                  aria-label={`Change or remove ${rule.id}`}
+                  className="min-h-[44px] min-w-[44px] px-0"
+                  data-rule-more=""
+                  disabled={busy}
+                  onClick={() => setMenu(menu === rule.id ? undefined : rule.id)}
+                  type="button"
+                  variant="ghost"
+                >
+                  <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 18 18" width="18">
+                    <circle cx="3" cy="9" r="1.6" />
+                    <circle cx="9" cy="9" r="1.6" />
+                    <circle cx="15" cy="9" r="1.6" />
+                  </svg>
+                </Button>
+              </span>
               <div
                 className={`${menu === rule.id ? 'flex' : 'hidden'} absolute right-3 top-11 z-10 flex-col rounded-lg border border-solid border-border-soft bg-bg p-1 sm:static sm:flex sm:flex-row sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0`}
               >
