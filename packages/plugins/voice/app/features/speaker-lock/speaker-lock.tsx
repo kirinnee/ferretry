@@ -85,7 +85,7 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
     });
   }, [stream]);
 
-  // A change of the level during the call (Settings, or the small lock) goes to the machine, which counts it from the next sentence.
+  // A change of the level during the call (Settings, or the small lock) goes to the machine, which counts it at once.
   // The stream's own start record carried the level it began with, so only a later change is sent.
   const level = settings.lockLevel;
   const levelSeen = useRef<{ readonly stream: unknown; readonly level: SpeakerLevel } | null>(null);
