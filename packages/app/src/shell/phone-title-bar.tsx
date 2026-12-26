@@ -36,22 +36,41 @@ export function phoneTitleOf(
   }
 }
 
+/** The attribute that makes a page heading screen-reader-only (shell.css): the bar already names the page on screen. */
+const DUPLICATE_MARK = 'data-phone-title-duplicate';
+
+const sameWords = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /**
- * Does the page under the bar already draw its own `<h1>`? Projects, Insights, Settings and the daemon list do, and a second
- * one names the page twice to a screen reader (one h1 per page). Read from the page's own region after each render, since
- * the page is a plugin's and the shell cannot know what it draws; the bar's words stay on screen either way.
+ * Does the page under the bar already draw its own heading with the bar's words? Projects, Insights, Settings and the
+ * daemon list do, and a second visible "Projects" 40 px under the bar wastes the first lines of a phone (J12). Read from
+ * the page's own region after each render, since the page is a plugin's and the shell cannot know what it draws. Such a
+ * heading is marked (the one place for every page) so shell.css keeps it for screen readers only; the bar's words stay on
+ * screen. A heading that is already screen-reader-only (the Inbox's) is left alone, and so is any heading with other words
+ * (an opened item). Returns whether the page has an h1 at all (then the bar's name is a plain line, one h1 per page).
  */
-function usePageDrawsOwnH1(): boolean {
+function usePageDrawsOwnH1(title: string | undefined): boolean {
   const [own, setOwn] = useState(false);
   useLayoutEffect(() => {
     const main = document.querySelector('[data-slot="main"]');
     if (main === null) return undefined;
-    const read = (): void => setOwn(main.querySelector('h1') !== null);
+    const read = (): void => {
+      setOwn(main.querySelector('h1') !== null);
+      for (const heading of main.querySelectorAll('h1, h2')) {
+        const same =
+          title !== undefined && !heading.classList.contains('sr-only') && sameWords(heading.textContent ?? '', title);
+        if (same) heading.setAttribute(DUPLICATE_MARK, '');
+        else heading.removeAttribute(DUPLICATE_MARK);
+      }
+    };
     read();
     const watch = new MutationObserver(read);
-    watch.observe(main, { childList: true, subtree: true });
-    return () => watch.disconnect();
-  }, []);
+    watch.observe(main, { childList: true, subtree: true, characterData: true });
+    return () => {
+      watch.disconnect();
+      for (const heading of main.querySelectorAll(`[${DUPLICATE_MARK}]`)) heading.removeAttribute(DUPLICATE_MARK);
+    };
+  }, [title]);
   return own;
 }
 
@@ -71,9 +90,10 @@ function Title({
 export function PhoneTitleBar() {
   const { viewport } = useShell();
   const { route } = useRouter();
-  const pageHasH1 = usePageDrawsOwnH1();
-  if (viewport !== 'phone') return null;
   const named = phoneTitleOf(route);
+  const phone = viewport === 'phone';
+  const pageHasH1 = usePageDrawsOwnH1(phone ? named?.title : undefined);
+  if (!phone) return null;
   if (named === undefined) return null;
   return (
     <div className="fy-phone-title" data-slot="phone-title">

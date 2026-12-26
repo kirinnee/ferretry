@@ -181,6 +181,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* J12: a page heading that says what the phone title bar already says is for screen readers only (phone-title-bar.tsx marks it). */
+[data-phone-title-duplicate] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 /* A phone has no Ctrl or Cmd key: the shortcut hint is for a keyboard, so a touch screen or a phone-width window leaves it out. */
 @media (pointer: coarse), (max-width: 767px) {
   .fy-search kbd {
