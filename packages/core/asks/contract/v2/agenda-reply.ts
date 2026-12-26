@@ -9,8 +9,10 @@
  *      `[discuss …]` — read by `parseAgendaMessage`, the reader that belongs to the writer of them.
  *   2. the ask's own delivery (`deliveryText`): `The owner answered ^A2 (title): chose\n<option>\n<typed words>`, or
  *      `The owner dismissed ^A2 (title); no answer is needed.`
- *   3. the owner's chat message that names items at its start: `^A6 words` (the composer puts the reference there).
- *   4. a burst of the delivered replies (2), joined by a blank line, in the order they arrived.
+ *   3. the Board's own result item: `The owner pressed "Commit it" on the result of &F2[ and wrote: words]. <the standing order> …` — it names a
+ *      TASK, not an item (`task` on the part), and what follows the owner's own words is the ferret's instruction, not theirs.
+ *   4. the owner's chat message that names items at its start: `^A6 words` (the composer puts the reference there).
+ *   5. a burst of the delivered replies (2), joined by a blank line, in the order they arrived.
  *
  * DEGRADE DIRECTION, as for every reader here: a text not recognised IN FULL is not a reply card and is drawn as the words it is. The
  * owner's words are never cut short, attributed to another item or hidden; a lead's act (`Your lead …`) is never the owner's.
@@ -33,6 +35,8 @@ export interface OwnerReplyItem {
 export interface OwnerReplyPart {
   readonly kind: OwnerReplyKind;
   readonly items: readonly OwnerReplyItem[];
+  /** The task (`F2`) a Board result item's press is about, when the reply is about a task and not an agenda item. */
+  readonly task?: string;
   /** The option the owner PICKED, drawn as a selected choice; absent when they typed or pressed nothing of a list. */
   readonly choice?: string;
   /** What the owner typed. Empty when they said nothing of their own. */
@@ -70,6 +74,16 @@ const EACH_ID = new RegExp(String.raw`${ASK_REFERENCE_SIGIL_CLASS}${ID}`, 'gu');
 /** The press "Commit it" is stored as its id and told as a fixed order: the card says the press, not the order. */
 const COMMIT_LABEL = 'Commit it';
 
+/** An option's id (`commit-it`, `send_back`) made readable when no label is known for it; a plain word is left as it is. */
+const readable = (picked: string): string =>
+  /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/u.test(picked)
+    ? `${picked.charAt(0).toUpperCase()}${picked.slice(1).replace(/[-_]/gu, ' ')}`
+    : picked;
+
+/** `The owner pressed "<label>" on the result of &F2`, then ` and wrote: <words>` when they wrote any, then the sentence's end. */
+const BOARD_PRESS =
+  /^The owner pressed "([^"\n]+)" on the result of &([BFIC][1-9][0-9]{0,8})(?: and wrote: ([\s\S]*))?(?:\.|$)/u;
+
 const readDelivered = (form: string): OwnerReplyPart | undefined => {
   const dismissed = DISMISSED.exec(form);
   if (dismissed !== null)
@@ -87,7 +101,7 @@ const readDelivered = (form: string): OwnerReplyPart | undefined => {
     const [picked, ...rest] = lines as [string, ...string[]];
     const press = picked === COMMIT_PRESS;
     const typed = (press && rest[0] === COMMIT_ORDER ? rest.slice(1) : rest).join('\n').trim();
-    return { kind: 'answer', items: [item], choice: press ? COMMIT_LABEL : picked, words: typed };
+    return { kind: 'answer', items: [item], choice: press ? COMMIT_LABEL : readable(picked), words: typed };
   }
   const words = lines.join('\n').trim();
   if (effect === 'done') return { kind: 'done', items: [item], words };
@@ -118,6 +132,15 @@ const fromDelivered = (text: string): OwnerReply | undefined => {
   return { parts };
 };
 
+/** The Board's own result item: one press about a task, the owner's words (if any) cut before the ferret's standing order. */
+const fromBoardPress = (text: string): OwnerReply | undefined => {
+  const match = BOARD_PRESS.exec(text.trim());
+  if (match === null) return undefined;
+  const wrote = match[3];
+  const words = wrote === undefined ? '' : (wrote.split(`. ${COMMIT_ORDER}`)[0] ?? wrote).trim();
+  return { parts: [{ kind: 'answer', items: [], task: match[2] as string, choice: match[1] as string, words }] };
+};
+
 const fromLeadingReference = (text: string): OwnerReply | undefined => {
   const match = LEADING.exec(text);
   if (match === null) return undefined;
@@ -127,5 +150,5 @@ const fromLeadingReference = (text: string): OwnerReply | undefined => {
 
 /** A text read as the owner's reply on agenda items, or `undefined` when it is anything else. */
 export function readOwnerReply(text: string): OwnerReply | undefined {
-  return fromBoardForm(text) ?? fromDelivered(text) ?? fromLeadingReference(text);
+  return fromBoardForm(text) ?? fromDelivered(text) ?? fromBoardPress(text) ?? fromLeadingReference(text);
 }

@@ -139,6 +139,41 @@ describe("readOwnerReply: the ask's own delivery", () => {
   });
 });
 
+describe("readOwnerReply: the Board's own result item (a press about a TASK)", () => {
+  // Word for word from a real ferret's record (the Board writes it; Asks may not import the Board), with invented names.
+  const ORDER = `${COMMIT_ORDER} Then tell the owner here what you committed.`;
+
+  test('"Commit it" names the task, the press as the choice, and not the ferret\'s standing order', () => {
+    const read = readOwnerReply(`The owner pressed "Commit it" on the result of &F2. ${ORDER}`);
+    expect(read?.parts).toEqual([{ kind: 'answer', items: [], task: 'F2', choice: 'Commit it', words: '' }]);
+  });
+
+  test("the owner's own words, which may hold full stops, are kept whole and stop before the order", () => {
+    const read = readOwnerReply(
+      `The owner pressed "Commit it" on the result of &F12 and wrote: Only the docs. Leave the lid alone.. ${ORDER}`,
+    );
+    expect(read?.parts[0]).toMatchObject({
+      task: 'F12',
+      choice: 'Commit it',
+      words: 'Only the docs. Leave the lid alone.',
+    });
+  });
+
+  test("another sentence of the Board's is not read", () => {
+    expect(readOwnerReply('The owner approved the plan of &F2: the board starts it.')).toBeUndefined();
+    expect(readOwnerReply('The owner wrote about &F2, which you finished: looks fine')).toBeUndefined();
+  });
+});
+
+describe("readOwnerReply: an option's id with no label is made readable", () => {
+  test('commit-it style ids, but never a plain word', () => {
+    const id = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'send_back' }, 'host');
+    expect(readOwnerReply(id)?.parts[0]?.choice).toBe('Send back');
+    const word = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'pumpkin' }, 'host');
+    expect(readOwnerReply(word)?.parts[0]?.choice).toBe('pumpkin');
+  });
+});
+
 describe("readOwnerReply: the board's forms", () => {
   test('an answer with its note, and a reply naming two items', () => {
     const answer = readOwnerReply(agendaAnswerMessage({ id: 'A5', quote: TITLE }, 'Blue', 'Matches the spout.'));
