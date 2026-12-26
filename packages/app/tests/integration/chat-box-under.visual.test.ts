@@ -307,6 +307,42 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         } else process.stdout.write(`LOOK ${width}: no dictation button found\n`);
       }));
 
+  for (const width of [390, 344])
+    it(`${width}: an opened item's own box (inside [data-ask-reply]) keeps its one row, the buttons beside the text; the chat's box keeps them under it`, () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        const chat = await read(page);
+        expect(
+          chat.buttons.every(b => b.y >= chat.field.y + chat.field.h - 2),
+          'the chat box: buttons under the text',
+        ).toBe(true);
+        // The item's box is the same composer inside the item's [data-ask-reply]: move the form there, as the item page holds it.
+        await page.evaluate(() => {
+          const form = document.querySelector('.fy-composer');
+          if (form === null) throw new Error('no message box');
+          const reply = document.createElement('div');
+          reply.setAttribute('data-ask-reply', '');
+          form.parentElement?.insertBefore(reply, form);
+          reply.appendChild(form);
+        });
+        await settled(page);
+        const item = await read(page);
+        // The old layout: one row, the text between the buttons: every button overlaps the text's own height range.
+        expect(
+          item.buttons.every(b => b.y < item.field.y + item.field.h && b.y + b.h > item.field.y),
+          "the item's box: buttons beside the text",
+        ).toBe(true);
+        expect(item.field.w, "the item's box: the text is narrower than the row (buttons beside it)").toBeLessThan(
+          item.row.w - 40,
+        );
+        await run.shot(page, `item-${width}`);
+        process.stdout.write(
+          `ITEMBOX ${width}: row ${Math.round(item.row.h)} px (the chat box ${Math.round(chat.row.h)} px)\n`,
+        );
+      }));
+
   it('the big screen keeps its one row: the buttons stand beside the text', () =>
     scene.open({ width: 1_440, height: 900, scheme: 'dark' }, async (page, run) => {
       await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');

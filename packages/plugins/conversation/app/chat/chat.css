@@ -1531,8 +1531,10 @@ button.fy-receipt {
    Interrupt & send and Send at the right. Nothing switches while typing (no measuring, no state): it is a grid over the same three children,
    so the text element, the keyboard order, the cursor and focus are exactly what they were. This is the "One row" Button layout, the default;
    Stacked and Auto keep their own looks (the setting is still the reader's). Five 44px targets are 220px, so a folded cover's 312px holds
-   them in one line too: the old rule that stacked each side at 340px and less does not apply here. The big screen is not touched. */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-row {
+   them in one line too: the old rule that stacked each side at 340px and less does not apply here. The big screen is not touched.
+   TONIGHT an opened item's own message box (inside [data-ask-reply]) keeps the layout it had: one row, the old rules (the 340px one too) count there
+   again. Every rule of this block, the call's too, leaves that box out; the item follows the chat's box on Sunday (feat/dock-item). */
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *) .fy-composer-row {
   align-items: end;
   display: grid;
   gap: 0 2px;
@@ -1541,24 +1543,26 @@ button.fy-receipt {
     'start . end';
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
   .fy-composer-row
   > .fy-composer-input-layer {
   align-self: stretch;
   grid-area: field;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'][data-composer-dock-layout]
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(
+    [data-ask-reply] *
+  )[data-composer-dock-layout]
   .fy-composer-row
   > .fy-composer-dock {
   align-items: flex-end;
   flex-direction: row;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock='start'] {
   grid-area: start;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock=''] {
   grid-area: end;
@@ -1568,7 +1572,7 @@ button.fy-receipt {
    group to the right end). In One row the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end dock
    (the call's group, then Send) is the row's middle and end cells, the group stands at the LEFT of the middle cell, and Send is the end cell
    (it is not drawn while the box is empty, and its cell then stays empty). The group keeps its four parts whole (voice-mode.css). */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock='']:has(.fy-voice-talk-group) {
   display: flex;
@@ -1577,17 +1581,20 @@ button.fy-receipt {
   justify-content: flex-start;
   min-width: 0;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group {
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
+  .fy-voice-talk-group {
   flex: 0 0 auto;
   margin-inline: 0 auto;
   order: 0;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group .fy-voice-wave {
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
+  .fy-voice-talk-group
+  .fy-voice-wave {
   flex: 0 1 72px;
   margin-inline-end: 0;
   width: 72px;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not([data-ask-reply] *)
   .fy-composer-dock:has(.fy-voice-talk-group)
   > [data-composer-send] {
   order: 1;
