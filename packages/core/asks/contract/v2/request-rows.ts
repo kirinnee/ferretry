@@ -99,11 +99,33 @@ export const REQUEST_ROW_SQL: string = `(raised_by = 'daemon' AND (${[
 /** How a Request and its twins name each other in a list: a short name of the key they share (it says nothing of the key). */
 const sharedName = (raiseKey: string): string => oneOffHash(raiseKey.replace(/^oneof[ft]:/u, '')).slice(0, 16);
 
-/** A list row's fields for a Request: its mark and, when it has a raise key, the name it shares with its twins. Nothing for any other row. */
-export function requestFlag(row: RequestRowFacts): Pick<AskRow, 'request' | 'requestKey'> {
+/**
+ * WHAT THE OWNER MAY PUT AWAY from the Requests page, by who raised it and how its key reads: an ended login and a signed-out GitHub account.
+ * They are notices with no request fields, so `/end` refuses them, and nobody answers them: a login he deleted would stand for ever.
+ * Everything else (first of all an approval on the phone and a device code, which the ferret still waits for) is not offered, and the route
+ * refuses it too.
+ */
+const PUT_AWAY_KEYS: Readonly<Record<string, string>> = {
+  logins: 'logins.login-ended:',
+  'git-accounts': 'git-accounts.signed-out:',
+};
+export function canPutAway({ raiser, raiseKey }: Pick<RequestRowFacts, 'raiser' | 'raiseKey'>): boolean {
+  const prefix = PUT_AWAY_KEYS[raiser];
+  return prefix !== undefined && raiseKey !== null && raiseKey.startsWith(prefix);
+}
+
+/**
+ * A list row's fields for a Request: its mark, the name it shares with its twins when it has a raise key, and `putAway` when the owner may
+ * take it off the page himself. Nothing for any other row.
+ */
+export function requestFlag(row: RequestRowFacts): Pick<AskRow, 'request' | 'requestKey' | 'putAway'> {
   const request = requestMark(row);
   if (request === undefined) return {};
-  return row.raiseKey === null ? { request } : { request, requestKey: sharedName(row.raiseKey) };
+  return {
+    request,
+    ...(row.raiseKey === null ? {} : { requestKey: sharedName(row.raiseKey) }),
+    ...(request === 'own' && canPutAway(row) ? { putAway: true as const } : {}),
+  };
 }
 
 /** Requests as the owner reads them: a twin is left out while the Request it repeats is in `rows`, and stays when it is the only one that says it. */

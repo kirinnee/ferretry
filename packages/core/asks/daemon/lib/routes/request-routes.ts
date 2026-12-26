@@ -6,13 +6,50 @@ import {
   jsonResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { AskIdSchema, EndReasonSchema, PromoteSchema, isOwner } from '../../../contract/v2/index.ts';
+import {
+  type AskFindQuery,
+  type AskRow,
+  type CloseInput,
+  type RequestMeta,
+  type SnoozeInput,
+  SnoozeInputSchema,
+  canPutAway,
+  requestMark,
+  AskIdSchema,
+  EndReasonSchema,
+  type Page,
+  PromoteSchema,
+  isOwner,
+  withoutTwins,
+} from '../../../contract/v2/index.ts';
 import { z } from 'zod';
 import type { RequestsService } from '../requests/service.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
 import { parseBody } from './body.ts';
 
 type Call = CallContext;
+
+/** What the Requests page reads and does: the one core list of the owner's Requests, and the two things it does with one that no other core route does. */
+export interface RequestRows {
+  find(query: AskFindQuery): Promise<Page<AskRow>>;
+  /** The stored row of an ask (what the machine's mark reads), or nothing. */
+  row(ref: string): Promise<
+    | {
+        readonly kind: AskRow['type'];
+        readonly raised_by: AskRow['raisedBy'];
+        readonly raiser: string;
+        readonly raise_key: string | null;
+      }
+    | undefined
+  >;
+  snooze(ref: never, input: SnoozeInput, meta: RequestMeta): Promise<void>;
+  close(ref: never, input: CloseInput, meta: RequestMeta): Promise<void>;
+}
+
+/** How many ended Requests the page lists after the open ones (the newest). */
+export const ENDED_REQUESTS_LISTED = 20;
+/** The most open Requests one read gives (a page of the list; more than this is never really waiting at once). */
+export const OPEN_REQUESTS_LISTED = 200;
 
 const EndSchema = z.strictObject({ reason: EndReasonSchema });
 
@@ -27,7 +64,7 @@ const pathId = (call: Call): string => {
  * and the end of a Request whose cause ended. `service` acts as the `asks` transport; the rules (who may promote, who may close) are the
  * service's and the store's own.
  */
-export function requestRoutes(service: RequestsService) {
+export function requestRoutes(service: RequestsService, reads?: RequestRows) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -42,11 +79,61 @@ export function requestRoutes(service: RequestsService) {
       if (!isOwner(actorId(call))) throw new NoEffectError(404, 'not found', 'not-found');
       return jsonResponse({ rows: await service.list() });
     }),
+    // The Requests PAGE's list, in the core so it works with the Agenda off: the open Requests that wait on the owner (each once: a twin only
+    // when it is the only one that says it) and the ones that ended or were answered lately, newest first. The machine's own mark decides what
+    // a Request is (`request-rows.ts`); nothing here reads a title.
+    'GET /v1/requests/rows': guarded(async call => {
+      if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
+      const [open, closed] = await Promise.all([
+        reads.find({ requests: 'only', state: ['open'], in: 'me', sort: '-urgency', limit: OPEN_REQUESTS_LISTED }),
+        reads.find({
+          requests: 'only',
+          state: ['answered', 'dismissed'],
+          sort: '-at',
+          limit: ENDED_REQUESTS_LISTED * 2,
+        }),
+      ]);
+      return jsonResponse({
+        open: withoutTwins(open.rows),
+        ended: withoutTwins(closed.rows).slice(0, ENDED_REQUESTS_LISTED),
+        ...(open.next === null ? {} : { moreOpen: true }),
+      });
+    }),
     'POST /v1/agendas/:id/promote': guarded(async call => {
       const body = await parseBody(call.request, PromoteSchema);
       return jsonResponse(
         await service.promote('asks', pathId(call) as never, body, { requestId: requestIdOf(call), by: actorId(call) }),
       );
+    }),
+    // LATER, for every Request (an approval, a device code and an ended login are notices: the agenda's answer takes only agenda rows). Until a
+    // future instant, or `null` to take it back. The owner's, and only where the machine's mark says the row is a Request.
+    'POST /v1/requests/:id/later': guarded(async call => {
+      if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
+      const body = await parseBody(call.request, SnoozeInputSchema);
+      const id = pathId(call);
+      const row = await reads.row(id);
+      if (row === undefined) throw new NoEffectError(404, 'no such Request', 'not-found');
+      if (
+        requestMark({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }) !== 'own'
+      )
+        throw new NoEffectError(409, 'that is not a Request', 'not-a-request');
+      await reads.snooze(id as never, body, { requestId: requestIdOf(call), by: actorId(call) });
+      return jsonResponse({ later: body.until });
+    }),
+    // PUT AWAY: the owner takes an ended login or a signed-out GitHub account off the page. Nothing else: the ferret still waits for the rest.
+    'POST /v1/requests/:id/put-away': guarded(async call => {
+      if (!isOwner(actorId(call)) || reads === undefined) throw new NoEffectError(404, 'not found', 'not-found');
+      const id = pathId(call);
+      const row = await reads.row(id);
+      if (row === undefined) throw new NoEffectError(404, 'no such Request', 'not-found');
+      if (!canPutAway({ raiser: row.raiser, raiseKey: row.raise_key }))
+        throw new NoEffectError(
+          409,
+          'only an ended login or a signed-out GitHub account can be put away',
+          'not-put-away',
+        );
+      await reads.close(id as never, { reason: 'dismissed' }, { requestId: requestIdOf(call), by: actorId(call) });
+      return jsonResponse({ putAway: true });
     }),
     'POST /v1/requests/:id/end': guarded(async call => {
       const body = await parseBody(call.request, EndSchema);

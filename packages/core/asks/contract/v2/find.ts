@@ -94,6 +94,8 @@ export const AskRowSchema = z.strictObject({
   harnessPromptId: z.string().max(200).optional(),
   /** Present only on a Request (`own`) and on what was made beside one (`twin`): `requestMark`. Absent: an item or a notice. */
   request: z.enum(['own', 'twin']).optional(),
+  /** Present (`true`) on a Request the owner may put away himself (an ended login, a signed-out GitHub account): `canPutAway`. */
+  putAway: z.literal(true).optional(),
   /** With `request`: the short name a Request and its twins share (`withoutTwins`); absent when it was raised with no key. */
   requestKey: z
     .string()

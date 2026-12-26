@@ -16,7 +16,8 @@ import {
 import type { ReactNode } from 'react';
 import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
-import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
+import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
+import { KINDS, rowsWorld } from './request-fixtures.ts';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
 let mounted: Mounted | undefined;
@@ -262,7 +263,7 @@ describe('Waiting on you', () => {
     // Act
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <WaitingScreen client={w.client} daemon="alpha" />
+        <RequestsScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
@@ -284,7 +285,7 @@ describe('Waiting on you', () => {
     await w.raise('f2', PERMISSION);
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <WaitingScreen client={w.client} daemon="alpha" />
+        <RequestsScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
@@ -312,7 +313,7 @@ describe('Waiting on you', () => {
     // Act
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <WaitingScreen client={w.client} daemon="alpha" />
+        <RequestsScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
@@ -334,7 +335,7 @@ describe('Waiting on you', () => {
       await mounted?.unmount();
       mounted = await mount(
         <OfferShell standing={standing} hooks={hooks}>
-          <WaitingScreen client={w.client} daemon="alpha" />
+          <RequestsScreen client={w.client} daemon="alpha" />
         </OfferShell>,
       );
       await settle();
@@ -369,7 +370,7 @@ describe('Waiting on you', () => {
     // Act
     mounted = await mount(
       <WithAppHooks provided={{}}>
-        <WaitingScreen client={w.client} daemon="alpha" />
+        <RequestsScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
@@ -383,13 +384,19 @@ describe('Waiting on you', () => {
     const before = w.calls.length;
     mounted = await mount(
       <WithAppHooks provided={AGENDA_ON}>
-        <WaitingScreen client={w.client} daemon="alpha" />
+        <RequestsScreen client={w.client} daemon="alpha" />
       </WithAppHooks>,
     );
     await settle();
-    expect(mounted.container.querySelector('[data-waiting-on-you="agenda"]')?.textContent).toContain('Agenda is on');
+    // With the Agenda on the page is the Requests alone: no board and no question is read, and no ask is drawn.
+    expect(mounted.container.querySelector('[data-requests-page="agenda"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
-    expect(w.calls.length).toBe(before);
+    expect(
+      w.calls
+        .slice(before)
+        .map(call => call.route)
+        .filter(route => route.includes('/agenda') || route === 'GET /v1/questions'),
+    ).toEqual([]);
   });
 });
 
@@ -522,11 +529,12 @@ describe('a standing recovery task', () => {
 describe('Open Agenda', () => {
   it('moves the browser to Agenda when Agenda is on', async () => {
     // Arrange
-    const w = await world();
+    // A Request with no card on top opens in the Agenda, on its own item.
+    const w = rowsWorld({ open: [KINDS.allow], ended: [] });
     mounted = await mount(
       <RouterProvider>
         <WithAppHooks provided={AGENDA_ON}>
-          <WaitingScreen client={w.client} daemon="alpha" />
+          <RequestsScreen client={w.client} daemon="alpha" />
         </WithAppHooks>
       </RouterProvider>,
     );
@@ -534,12 +542,13 @@ describe('Open Agenda', () => {
     const home = daemonHomeHref('alpha');
 
     // Act
-    const link = must(mounted.container.querySelector('a'), 'the Open Agenda link');
+    const link = must(mounted.container.querySelector('a'), 'the Open link');
     await interact(() => link.click());
     await settle();
 
     // Assert
-    expect(link.textContent).toBe('Open Agenda');
+    expect(link.textContent).toBe('Open');
     expect(window.location.pathname).toBe(`${home}/agenda`);
+    expect(window.location.search).toBe(`?ask=${KINDS.allow.id}`);
   });
 });

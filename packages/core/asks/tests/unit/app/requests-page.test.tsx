@@ -1,0 +1,161 @@
+/**
+ * The Requests page (it was "Waiting on you"): what a ferret or this machine stands still for, drawn from the core's own list, with the Agenda on
+ * AND off, on a home with no twins. Each kind of Request stands once, with what opens it and Later, and nothing the owner could mistake for
+ * having answered.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
+import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
+import { KINDS, requestRow, rowsWorld } from './request-fixtures.ts';
+
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+
+const AGENDA_ON = {
+  'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
+};
+
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 60; turn += 1) await new Promise(resolve => setImmediate(resolve));
+  });
+};
+
+const ALL = Object.values(KINDS);
+
+const draw = async (agenda: 'on' | 'off', open = ALL, ended: typeof ALL = []) => {
+  const world = rowsWorld({ open, ended });
+  noteClientDaemon(world.client, 'alpha');
+  mounted = await mount(
+    <WithAppHooks provided={agenda === 'on' ? AGENDA_ON : {}}>
+      <RequestsScreen client={world.client} daemon="alpha" />
+    </WithAppHooks>,
+  );
+  await settle();
+  return { world, root: mounted.container };
+};
+
+const countOf = (root: Element): string | null | undefined =>
+  root.querySelector('[data-requests-count]')?.getAttribute('data-requests-count');
+
+const rowOf = (root: Element, id: string): Element =>
+  must(root.querySelector(`[data-request="${id}"]`), `the row of ${id}`);
+const buttons = (row: Element): string[] =>
+  [...row.querySelectorAll('button')].map(each => each.textContent?.trim() ?? '');
+
+for (const agenda of ['on', 'off'] as const) {
+  describe(`the Requests page with the Agenda ${agenda}`, () => {
+    it('shows a code, an approval on the phone, a device code, an ended login, a held setting, a command to allow and a signed-out GitHub account: each once, each counted once', async () => {
+      const { root } = await draw(agenda);
+      for (const row of ALL) expect(root.querySelectorAll(`[data-request="${row.id}"]`), row.title).toHaveLength(1);
+      expect(root.querySelectorAll('[data-requests-open] [data-request]')).toHaveLength(ALL.length);
+      expect(countOf(root)).toBe(String(ALL.length));
+    });
+
+    it('offers Later on every Request, put away only on an ended login and a signed-out GitHub account, and never a one-tap Got it', async () => {
+      const { root } = await draw(agenda);
+      for (const row of ALL) expect(buttons(rowOf(root, row.id)), row.title).toContain('Later');
+      const away = ALL.filter(row => buttons(rowOf(root, row.id)).includes('Put away')).map(row => row.id);
+      expect(away).toEqual([KINDS.endedLogin.id, KINDS.github.id]);
+      expect(root.textContent).not.toContain('Got it');
+      // An approval on the phone and a device code offer what opens it and Later, nothing that would let him think he approved.
+      for (const row of [KINDS.phone, KINDS.deviceCode]) {
+        expect(
+          buttons(rowOf(root, row.id)).filter(each => each !== 'Open' && each !== 'Later'),
+          row.title,
+        ).toEqual([]);
+      }
+    });
+
+    it('Later takes the Request off the page and out of the count, until tomorrow 9 AM, and says it to the daemon once', async () => {
+      const { world, root } = await draw(agenda);
+      await interact(() =>
+        must(
+          [...rowOf(root, KINDS.phone.id).querySelectorAll('button')].find(
+            each => each.textContent?.trim() === 'Later',
+          ),
+          'Later',
+        ).click(),
+      );
+      await settle();
+      const sent = world.calls.filter(call => call.route === 'POST /v1/requests/:id/later');
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.params).toEqual({ id: KINDS.phone.id });
+      const asked = sent[0]?.body as { until: string } | undefined;
+      const until = asked?.until ?? '';
+      expect(new Date(until).getHours()).toBe(9);
+      expect(Date.parse(until)).toBeGreaterThan(Date.now());
+      expect(root.querySelector(`[data-request="${KINDS.phone.id}"]`)).toBeNull();
+      expect(countOf(root)).toBe(String(ALL.length - 1));
+    });
+
+    it('put away takes an ended login off the page and says so to the daemon', async () => {
+      const { world, root } = await draw(agenda);
+      await interact(() =>
+        must(
+          [...rowOf(root, KINDS.endedLogin.id).querySelectorAll('button')].find(
+            each => each.textContent?.trim() === 'Put away',
+          ),
+          'Put away',
+        ).click(),
+      );
+      await settle();
+      expect(
+        world.calls.filter(call => call.route === 'POST /v1/requests/:id/put-away').map(call => call.params),
+      ).toEqual([{ id: KINDS.endedLogin.id }]);
+      expect(root.querySelector(`[data-request="${KINDS.endedLogin.id}"]`)).toBeNull();
+    });
+
+    it('shows an ended Request as ended, open to read, and never in the count', async () => {
+      const gone = requestRow('A30', {
+        state: 'answered',
+        title: 'Approve the sign-in on your phone (old)',
+        summary: 'It ran out.',
+      });
+      const { root } = await draw(agenda, [KINDS.code], [gone]);
+      const row = rowOf(root, 'A30');
+      expect(row.getAttribute('data-request-state')).toBe('ended');
+      expect(row.textContent).toContain('Answered');
+      expect(buttons(row)).toEqual(['Read']);
+      expect(countOf(root)).toBe('1');
+    });
+
+    it('says one quiet sentence when nothing waits, and keeps a more-than-listed floor honest', async () => {
+      const { root } = await draw(agenda, []);
+      expect(root.textContent).toMatch(/No Request is waiting on you\.|Nothing is waiting on you\./u);
+      await mounted?.unmount();
+      const world = rowsWorld({ open: [KINDS.code], ended: [], moreOpen: true });
+      noteClientDaemon(world.client, 'alpha');
+      mounted = await mount(
+        <WithAppHooks provided={agenda === 'on' ? AGENDA_ON : {}}>
+          <RequestsScreen client={world.client} daemon="alpha" />
+        </WithAppHooks>,
+      );
+      await settle();
+      expect(mounted.container.querySelector('[data-requests-more]')).not.toBeNull();
+    });
+  });
+}
+
+describe('the page of the Agenda on reads Requests only', () => {
+  it('asks no board and no question, and says nothing of notices', async () => {
+    const { world, root } = await draw('on');
+    expect(world.calls.map(call => call.route).filter(route => route !== 'GET /v1/requests/rows')).toEqual([]);
+    expect(root.querySelector('[data-notices-need-agenda]')).toBeNull();
+  });
+});
+
+describe('an announced change reads the list again, without a reload', () => {
+  it('a new Request appears and the count rises', async () => {
+    const { world, root } = await draw('on', [KINDS.code]);
+    expect(countOf(root)).toBe('1');
+    world.rows = { ...world.rows, open: [KINDS.code, KINDS.allow] };
+    await interact(() => world.announce());
+    await settle();
+    expect(root.querySelector(`[data-request="${KINDS.allow.id}"]`)).not.toBeNull();
+    expect(countOf(root)).toBe('2');
+  });
+});
