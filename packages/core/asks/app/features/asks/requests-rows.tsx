@@ -125,8 +125,11 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
     questions.refresh(false);
   }, [a.status, q, retried, questions]);
   if (a.status === 'confirm') return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => asks.refresh(true)} />;
-  if (q.status === 'confirm' && retried !== null && retried !== q)
-    return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => questions.refresh(true)} />;
+  // The questions were refused even after the asks were read: their own button stands above the rows, and the rows still show.
+  const confirmQuestions =
+    q.status === 'confirm' && retried !== null && retried !== q ? (
+      <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => questions.refresh(true)} />
+    ) : null;
   if (a.status === 'loading') return <Loading kind="page" compact label="Reading what waits on you" />;
   const failures = [
     a.status === 'failed' ? `Could not read your asks: ${a.message}` : '',
@@ -158,12 +161,13 @@ export function RequestRows({ asks, questions, ferretLink }: RequestRowsProps) {
   ].sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
   return (
     <div className="flex min-w-0 flex-col gap-2" data-asks-list="" data-questions="">
+      {confirmQuestions}
       {failures.map(line => (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-err" key={line} role="alert">
           {line}
         </p>
       ))}
-      {entries.length === 0 && failures.length === 0 ? (
+      {entries.length === 0 && failures.length === 0 && confirmQuestions === null ? (
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-asks-empty="">
           Nothing is waiting on you.
         </p>

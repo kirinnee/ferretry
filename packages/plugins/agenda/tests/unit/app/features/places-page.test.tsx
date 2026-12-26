@@ -158,7 +158,7 @@ describe('Requests', () => {
   it('lists the open Requests with their clock, and a secure entry opens the one shared modal', async () => {
     const { root, opened } = await draw({ open: [...OPEN, row(7, { title: 'Server is down', urgency: 3 })] });
     expect(titles(root, 'requests')).toEqual(['Enter the code', 'Server is down']);
-    expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/^Waiting |^Just raised/u);
+    expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/ · (now|\d+[smhd])$/u);
     expect([...root.querySelectorAll('[data-request-open]')].map(b => b.textContent)).toEqual(['Enter', 'Open']);
     await click(root, '[data-ask="A2"] button');
     expect(requestOpens.take(DAEMON)).toBe('A2');
