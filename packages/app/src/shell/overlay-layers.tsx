@@ -169,28 +169,36 @@ export function OverlayFrame({
   );
 }
 
-const OverlayDaemon = createContext<string | undefined>(undefined);
+const OverlayDaemon = createContext<{ readonly daemon: string; readonly entryKey: string } | undefined>(undefined);
 /**
  * The computer the overlay over this page is about (an item of ANOTHER computer stands over this one's page). What asks the person for
  * something on behalf of "the computer on screen" (the passkey prompt, the unlock line) asks for THAT computer while an overlay is open.
  */
-export const useOverlayDaemon = (): string | undefined => useContext(OverlayDaemon);
+export const useOverlayDaemon = (): string | undefined => useContext(OverlayDaemon)?.daemon;
+/** The overlay's own history entry while one is open over this page (the page's own entry does not change when an item opens over it). */
+export const useOverlayEntry = (): string | undefined => useContext(OverlayDaemon)?.entryKey;
 
 /** The held page's route and entry, whether an overlay covers it and for which computer, handed to everything drawn as the page. */
 export const UnderPage = ({
   under,
   covered,
   overDaemon,
+  overKey,
   children,
 }: {
   readonly under: HeldPage;
   readonly covered: boolean;
   readonly overDaemon?: string | undefined;
+  readonly overKey?: string | undefined;
   readonly children: ReactNode;
 }) => (
   <HeldRoute entryKey={under.entryKey} route={under.route}>
     <PageCovered.Provider value={covered}>
-      <OverlayDaemon.Provider value={overDaemon}>{children}</OverlayDaemon.Provider>
+      <OverlayDaemon.Provider
+        value={overDaemon === undefined ? undefined : { daemon: overDaemon, entryKey: overKey ?? '' }}
+      >
+        {children}
+      </OverlayDaemon.Provider>
     </PageCovered.Provider>
   </HeldRoute>
 );

@@ -4,7 +4,7 @@ import { useOptionalRouter } from '../router/router.tsx';
 import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
-import { useOverlayDaemon } from './overlay-layers.tsx';
+import { useOverlayDaemon, useOverlayEntry } from './overlay-layers.tsx';
 
 /** What the bar says for each passkey a machine wants, and the words on its one button. */
 const WORDS: Readonly<Record<PasskeyNeed['kind'], { readonly line: string; readonly press: string }>> = {
@@ -31,12 +31,14 @@ export function PasskeyBar() {
   useRuntimeVersion(runtime);
   const router = useOptionalRouter();
   const route = router?.route;
-  const entry = router?.entryKey;
+  // An item opening OVER a page is a navigation too: the page's own entry does not change, the overlay's does (A555 r7).
+  const pageEntry = router?.entryKey;
+  const overEntry = useOverlayEntry();
   // Every navigation is told to the runtime BEFORE the new page's effects read (a layout effect runs first): those
   // reads are the page's, never the click's, so none of them opens the prompt (`ShellRuntime.noteNavigation`).
   useLayoutEffect(() => {
-    if (entry !== undefined) runtime.noteNavigation();
-  }, [runtime, entry]);
+    if (pageEntry !== undefined || overEntry !== undefined) runtime.noteNavigation();
+  }, [runtime, pageEntry, overEntry]);
   const busy = useRef(false);
   // An item of ANOTHER computer over this page: its unlock is the one asked for, not the page under it.
   const overDaemon = useOverlayDaemon();

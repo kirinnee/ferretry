@@ -11,6 +11,11 @@
   justify-content: flex-end;
   min-height: 0;
 }
+/* The panel is focused when it opens, only so keys and the Tab trap are in it: no ring round the whole panel (the general :focus-visible rule
+   has the same weight and comes later). */
+.fy-overlay__panel:focus-visible {
+  outline: none;
+}
 .fy-overlay__scrim {
   position: absolute;
   inset: 0;
@@ -67,7 +72,7 @@
     z-index: 60;
   }
   /* No bottom bar draws the phone's home indicator while the sheet is open, so the sheet's own end does. */
-  .fy-overlay__body {
+  .fy-overlay__body:not(:has([data-safe-bottom])) {
     padding-bottom: max(16px, var(--safe-bottom, 0px));
   }
   .fy-overlay__panel {

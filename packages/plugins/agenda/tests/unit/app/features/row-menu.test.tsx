@@ -175,7 +175,7 @@ describe('what the menu offers', () => {
     );
     expect(keys()).toEqual([]);
     await click(mounted.container, '[data-ask="A1"] .fy-ask-row__open');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
   });
 });
 
