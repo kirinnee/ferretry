@@ -940,7 +940,7 @@ describe('words typed on an item a ferret raised', () => {
 
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
-    ['it is a Request', {}, { request: { place: 'request' } }],
+    ['it is a Request', {}, { request: { place: 'request', yes: [] } }],
   ])('are a message where only a press counts (%s), and the page says so', async (_case, ask, round) => {
     const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.answerForm).toBeUndefined();
