@@ -326,6 +326,19 @@ describe('update', () => {
       expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
     });
 
+  test('the build fails: nix says why, then its own line, then the verdict, and nothing was touched', () => {
+    const it = machine({ before: { 'nix build': 'echo "error: builder for foo failed" >&2; exit 1' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    const lines = ran.err.trimEnd().split('\n');
+    const own = lines.indexOf('❌ the new version could not be built');
+    expect(own).toBeGreaterThan(lines.findIndex(line => line.includes('builder for foo failed')));
+    expect(lines.at(-1)).toBe('❌ NOT done. Nothing was changed.');
+    expect(own).toBeLessThan(lines.length - 1);
+    expect(it.calls()).not.toContain('fy daemon stop');
+    expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
+  });
+
   describe('never backwards: FY_UPDATE_STAMP is the time of the programs it comes from', () => {
     const STAMP = 1_800_000_000;
     const unchanged = (it: ReturnType<typeof machine>): void => {
@@ -545,7 +558,8 @@ describe('update', () => {
     Bun.sleepSync(300);
     const ran = it.run(['update']);
     lock.kill();
-    expect(ran.err).toContain('runs already in another terminal');
+    expect(ran.err).toContain('❌ an update runs already');
+    expect(ran.err).not.toContain('another terminal');
     expect(touched(it.calls())).toEqual([]);
   });
 

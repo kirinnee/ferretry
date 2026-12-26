@@ -80,7 +80,7 @@ main() {
 
   # Two runs at once would copy each other's halves. The lock goes when this shell ends; the daemon it starts never keeps it.
   exec 9<"${home}/home.json"
-  flock -n 9 || fail "this line runs already in another terminal"
+  flock -n 9 || fail "an update runs already"
 
   stamp="$(date +%Y%m%d-%H%M%S)"
   "${mode}"
@@ -235,7 +235,8 @@ update() {
       return 0
     fi
   fi
-  built="$(nix build --no-link --print-out-paths --refresh "${flake}")"
+  # Nix says why on its own; the line after it says what that means, before the verdict.
+  built="$(nix build --no-link --print-out-paths --refresh "${flake}")" || fail "the new version could not be built"
   if [ "${built}" = "${held}" ]; then
     # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
     is_running || off=yes
