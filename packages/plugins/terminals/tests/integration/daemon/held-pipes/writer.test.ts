@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
+import { closeSync, openSync } from 'node:fs';
+import { dlopen, FFIType, suffix } from 'bun:ffi';
 import { mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,6 +65,39 @@ test('it opens only a real pipe, and never follows a link', async () => {
   await holder.close();
   // Nobody holds the pipe any more: a non-blocking open says so at once.
   expect(HeldWriter.open(path, realClock, timings, limits, true)).toBeUndefined();
+});
+
+test('a pipe nobody reads any more breaks the writer for good: later sends are refused', async () => {
+  const { path } = await fifo();
+  const reader = openSync(path, 0o4000 /* O_NONBLOCK */);
+  const writer = HeldWriter.open(path, realClock, timings, limits, true);
+  if (writer === undefined) throw new Error('no writer');
+  closeSync(reader);
+  writer.send('{"id":1}\n');
+  expect(() => writer.send('{"id":2}\n')).toThrow();
+});
+
+test('a turn is bounded: a message bigger than one turn goes on at the next look, not in one long loop', async () => {
+  const { path } = await fifo();
+  const holder = await open(path, 'r+');
+  // A bigger pipe (1 MiB, F_SETPIPE_SZ) takes more than one turn's worth in a single look.
+  const { symbols } = dlopen(`libc.${suffix}.6`, {
+    fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  });
+  expect(symbols.fcntl(holder.fd, 1031, 1_048_576)).toBeGreaterThan(0);
+  const { clock, waits, fire } = manualClock();
+  const writer = HeldWriter.open(path, clock, timings, limits, true);
+  if (writer === undefined) throw new Error('no writer');
+  writer.send('x'.repeat(600_000));
+  // The first turn gave up its budget (256 KiB) and asked to be called again at once.
+  expect(waits).toContain(0);
+  fire();
+  fire();
+  const buffer = new Uint8Array(1_100_000);
+  const { bytesRead } = await holder.read(buffer, 0, buffer.length, null);
+  expect(bytesRead).toBeGreaterThan(256 * 1024);
+  writer.close();
+  await holder.close();
 });
 
 test('the first start sends no fence: the agent sees its first message and nothing before it; a reattach does fence', async () => {

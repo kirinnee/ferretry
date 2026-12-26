@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
+import { loadPunchHole } from '../../../../daemon/adapters/held-pipes/punch-hole.ts';
 import { heldWorld, hostProof, Lines, reattached, type Held } from '../support/held-fixture.ts';
 import { waitFor } from '../support/wait-for.ts';
 
@@ -135,6 +136,44 @@ test('a disk that cannot give bytes back refuses the launch with its own word', 
   expect(await w.pipes.launch(w.spec())).toEqual({ ok: false, error: 'no-erase' });
   // Nothing runs: the folder holds no agent.
   expect(await w.pipes.alive(w.ferret)).toBe(false);
+});
+
+test('a disk that throws at the try is refused the same way', async () => {
+  const w = await world(
+    {},
+    {
+      punch: {
+        punch: () => {
+          throw new Error('no such call');
+        },
+      },
+    },
+  );
+  expect(await w.pipes.launch(w.spec())).toEqual({ ok: false, error: 'no-erase' });
+});
+
+test('an erase that fails later says so and keeps the agent running', async () => {
+  const real = loadPunchHole();
+  let calls = 0;
+  const w = await world(
+    {},
+    {
+      punch: {
+        punch: (fd, to) => {
+          calls += 1;
+          // The first call is the launch-time try; every later one is a real erase.
+          if (calls > 1) throw new Error('the disk went away');
+          return real.punch(fd, to);
+        },
+      },
+    },
+  );
+  const pipe = await launch(w);
+  const sink = new Lines(pipe);
+  pipe.write('{"burst":50}\n');
+  await waitFor(() => sink.lines.length === 50, 'lines');
+  expect(await pipe.erase(sink.offset)).toEqual({ ok: false, error: 'failed' });
+  expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
 });
 
 test('a disk whose hole does not free a block is also refused', async () => {
