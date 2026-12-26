@@ -154,9 +154,9 @@ beforeAll(async () => {
 const keep = process.env.FY_SECRET_SET_KEEP_HOME;
 afterAll(async () => {
   if (keep !== undefined && world !== undefined) {
-    await world.daemon.host.stop();
     await rm(keep, { recursive: true, force: true });
-    await cp(world.daemon.home, keep, { recursive: true });
+    // The daemon is still up (its own stop ends the private tmux); a socket is not copied, and the terminals folder holds only that.
+    await cp(world.daemon.home, keep, { recursive: true, filter: source => !source.includes('/state/terminals') });
   }
   await world?.stop().catch(() => undefined);
 });
@@ -202,7 +202,7 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   await fillBox('d', VALUES.d);
   await fillBox('e', VALUES.e);
   await card$().locator('[data-input-row="region"] [role="radio"]').first().click();
-  await fillBox('note', NOTE);
+  await card$().locator('[data-input-row="note"] input').fill(NOTE);
   // THE POINT: with the keyboard still open (the box has focus), scroll to Send and prove it is whole inside the window.
   const send = card$().locator('[data-input-send]');
   await send.scrollIntoViewIfNeeded();
