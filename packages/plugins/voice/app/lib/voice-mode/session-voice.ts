@@ -37,7 +37,7 @@ export interface SessionVoice {
    * The start of the call: whether the machine has a reply voice installed (`undefined`: the read failed, so the first reply state
    * decides). Decides once; a later call changes nothing.
    */
-  settle(installed: boolean | undefined): void;
+  settle(installed: boolean | undefined, installing?: boolean): void;
   /** Feed every reply state of the stream here. */
   onReply(state: ReplyState): void;
   /** Feed every `onSpeech` event of the stream here. */
@@ -54,6 +54,8 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
   let asked = false;
   let first: ReplyState | undefined;
   let broken = false;
+  /** The read said the machine is installing a voice (a first install, or a switch): a broken voice then says it is still installing. */
+  let installing = false;
   const waiters = new Set<() => void>();
   const release = (): void => {
     const now = [...waiters];
@@ -63,7 +65,7 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
   const breaks = (reason: string): void => {
     if (locked !== 'machine' || broken) return;
     broken = true;
-    onBroken(true, reason);
+    onBroken(true, installing ? 'installing' : reason);
   };
   return {
     decided: () => asked || locked !== undefined,
@@ -80,9 +82,10 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
       }
       return locked === 'device' ? 'device' : 'machine';
     },
-    settle: installed => {
+    settle: (installed, isInstalling = false) => {
       if (asked || locked !== undefined) return;
       asked = true;
+      installing = isInstalling;
       if (installed === true) locked = 'machine';
       else if (installed === false) locked = 'device';
       else if (first !== undefined) locked = first === 'absent' ? 'device' : 'machine';

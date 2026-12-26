@@ -325,8 +325,10 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const stopsBefore = r.player.stops;
     // The live voice reader is told of a cut by this: a cut that falls on the NEW turn would silence its whole answer.
     let cuts = 0;
-    r.store.onCut('ferret-1', () => {
-      cuts += 1;
+    const kinds: (string | undefined)[] = [];
+    r.store.onCut('ferret-1', kind => {
+      kinds.push(kind);
+      if (kind !== 'retire') cuts += 1;
     });
     await talk(r, SPEECH, 10);
     expect(r.player.pauses).toBe(1);
@@ -344,6 +346,8 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const hushes = r.lineFrames().filter(frame => frame.t === 'hush');
     expect(hushes).toEqual([{ t: 'hush' }]);
     expect(cuts).toBe(0);
+    // The live reader hears it as a plain retire, once.
+    expect(kinds).toEqual(['retire']);
   });
 
   test('late words of a turn that opened before the reply was heard never cut it (review 3358 fix1, 1)', async () => {

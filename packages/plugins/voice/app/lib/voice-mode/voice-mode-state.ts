@@ -131,8 +131,11 @@ export interface VoiceModeStore {
   /** The machine voice live lines go to, while the panel has one. */
   live(ferretId: string): LiveSink | undefined;
   /** The person cut the voice off (talked over it, typed, or muted it): everything the turn still had to say is dropped, on every listener. */
-  cutLive(ferretId: string): void;
-  /** Hears {@link cutLive} for this ferret. Returns how to stop. */
-  onCut(ferretId: string, listener: () => void): () => void;
+  cutLive(ferretId: string, kind?: 'retire'): void;
+  /**
+   * Hears {@link cutLive} for this ferret. Returns how to stop. `retire`: a turn the person SENT ended the answer (a plain stop: no cut note, and it
+   * marks nothing in a turn that has no speaker yet), not the person cutting in.
+   */
+  onCut(ferretId: string, listener: (kind?: 'retire') => void): () => void;
   subscribe(listener: () => void): () => void;
 }

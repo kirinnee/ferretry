@@ -418,6 +418,7 @@ export function VoiceModeSession({
           view.state === 'ready' ||
             view.state === 'installing' ||
             (view.state === 'failed' && view.failure?.code === 'load_failed'),
+          view.state === 'installing',
         );
       },
       () => {
@@ -538,6 +539,8 @@ export function VoiceModeSession({
       reader.stop('automatic');
       lines?.quiet();
       deviceLive.quiet();
+      // The page's live reader marks the answer as over (what stands before the next user row is never said), with no cut note to the ferret.
+      store.cutLive(ferretId, 'retire');
     };
     const barge = createBargeWiring({
       retire: retireSpeech,
