@@ -40,6 +40,7 @@ const setupManifest = {
     screens: [
       { id: 'flow', path: 'flow', chrome: 'none' },
       { id: 'plain', path: 'plain' },
+      { id: 'over', path: 'over', layer: 'overlay' },
       { id: 'name', path: 'name', chrome: 'none' },
     ],
   },
@@ -80,6 +81,7 @@ const setupApp = implementApp(setupManifest, {
     screens: {
       flow: () => <p data-testid="flow">the flow</p>,
       plain: () => <PlainPage />,
+      over: () => <p data-testid="over">an item</p>,
       name: () => <NameFlowPage />,
     },
   }),
@@ -415,6 +417,30 @@ describe('Name this machine', () => {
       await open.view.unmount();
     }
     open = undefined;
+  });
+
+  test('under an overlay there is no naming card: a link opened cold keeps the cursor, and the card is on Home after it closes', async () => {
+    open = await boot({ path: '/d/ws/over', pairing: { askName: true } });
+    expect(open.view.container.querySelector('[data-testid="over"]')).not.toBeNull();
+    expect(open.step()).toBeNull();
+    expect(new DaemonList({ storage: open.pairedStorage, now: () => 2 }).namePending('ws')).toBe(true);
+    await open.press('[data-overlay-close]');
+    expect(window.location.pathname).toBe('/d/ws');
+    expect(open.step()?.textContent).toContain('Name this machine');
+  });
+
+  test('an overlay takes away the card the person pressed for, and the button for it, until it closes', async () => {
+    open = await boot({ path: '/d/ws/plain' });
+    const offer = (): HTMLElement | null => open?.view.container.querySelector('[data-name-machine-offer]') ?? null;
+    await open.go('/d/ws/over');
+    expect(offer(), 'a press could open nothing here').toBeNull();
+    await open.go('/d/ws/plain');
+    await open.press('[data-name-machine-offer]');
+    expect(open.step()).not.toBeNull();
+    await open.go('/d/ws/over');
+    expect([open.step(), offer()]).toEqual([null, null]);
+    await open.go('/d/ws/plain');
+    expect(open.step()).not.toBeNull();
   });
 
   test('a typed name that could not be saved waits for Home too, and is still there', async () => {

@@ -114,7 +114,16 @@ function useReach(daemon: string | undefined): Reach | undefined {
  * nothing is drawn; with two or more it is a small item (the machine's name and a status dot) that opens the menu. In the slim
  * rail it is the dot alone, named for assistive tech. A machine that goes by its host name is offered "Name this machine".
  */
-export function MachineItem({ daemon, rail }: { readonly daemon: string | undefined; readonly rail: boolean }) {
+export function MachineItem({
+  covered,
+  daemon,
+  rail,
+}: {
+  /** An overlay screen lies over the page: the naming step cannot open under it, so it is not offered. */
+  readonly covered: boolean;
+  readonly daemon: string | undefined;
+  readonly rail: boolean;
+}) {
   const { runtime } = useShell();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -145,7 +154,7 @@ export function MachineItem({ daemon, rail }: { readonly daemon: string | undefi
         {reach === undefined ? null : <span aria-hidden="true" className="fy-dot" data-reach={reach} />}
         {rail ? null : <span className="fy-daemon-picker__name">{name}</span>}
       </button>
-      {goesByHostName && !rail && daemon !== undefined ? (
+      {goesByHostName && !rail && !covered && daemon !== undefined ? (
         <button
           className="fy-name-machine"
           data-name-machine-offer=""

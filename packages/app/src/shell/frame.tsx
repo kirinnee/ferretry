@@ -197,6 +197,7 @@ export function Frame() {
                 route={route}
                 findRef={findRef}
                 onFind={openBar}
+                covered={over !== undefined}
               />
             )}
             <div className="fy-body">
@@ -215,10 +216,14 @@ export function Frame() {
                   <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
                 )}
                 {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable),
-      on its Home only: not mounted elsewhere, the offer is not used up unseen and holds no other banner back. */}
+      on its Home only: not mounted elsewhere, the offer is not used up unseen and holds no other banner back. Not under an
+      overlay either: it takes the cursor, which on a phone opens the keyboard over the item. */}
                 {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
       so the strip would be a second name form above it, pushing Back/Next off screen. */}
-                {daemon !== undefined && !bare && showsNameStep(runtime.daemons, daemon, route) ? (
+                {daemon !== undefined &&
+                !bare &&
+                over === undefined &&
+                showsNameStep(runtime.daemons, daemon, route) ? (
                   <NameThisMachine key={daemon} daemon={daemon} />
                 ) : null}
               </div>
