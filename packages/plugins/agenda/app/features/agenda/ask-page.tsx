@@ -967,7 +967,7 @@ export function AskPage({
         onOwnTime={() => undefined}
       />
     ) : undefined;
-  // What the answer brings, above the buttons. Nothing is replied to a held change, so it has no such line.
+  // What the answer brings, right under the buttons. Nothing is replied to a held change, so it has no such line.
   const after = heldChange || !open ? undefined : afterLine(readyRound?.agenda.rounds.at(-1)?.after);
   /**
    * An empty box "What I need from you" is never drawn (owner, 25 Dec 2026): a topic asks for nothing, and an item whose round is not read yet
@@ -1364,6 +1364,7 @@ export function AskPage({
               </>
             ) : (
               <AskNeed
+                after={itemAnswers ? undefined : after}
                 asksNothing={shown.type === 'notice'}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
@@ -1406,11 +1407,6 @@ export function AskPage({
                   <div className="fy-ask-need__words">
                     <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
                   </div>
-                )}
-                {after === undefined || itemAnswers ? null : (
-                  <p className="fy-ask-page__line" data-agenda-after="">
-                    {after}
-                  </p>
                 )}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (

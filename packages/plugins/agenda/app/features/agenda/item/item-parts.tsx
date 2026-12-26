@@ -17,6 +17,7 @@ import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../..
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
 import { PageTabs, PanelSlot, pagePanelId, pageTabId, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
+import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
@@ -171,11 +172,6 @@ export function ItemAsk({
           text={need}
         />
       )}
-      {after === undefined ? null : (
-        <p className="fy-ask-page__line" data-agenda-after="">
-          {after}
-        </p>
-      )}
       {page.type === 'todo' ? (
         <ItemTodo
           canTick={canTick}
@@ -204,6 +200,7 @@ export function ItemAsk({
           wordsStay={wordsStay === true}
         />
       ) : null}
+      {after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : <AfterLine words={after} />}
     </div>
   );
 }

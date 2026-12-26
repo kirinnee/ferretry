@@ -45,6 +45,8 @@ export interface AskNeedProps {
   readonly whyLabel?: string;
   /** The controls of the plugin that owns the answer, in place of the choices. */
   readonly owned?: ReactNode;
+  /** What follows the answer ("Then: ..."): small and quiet, right under the answers. */
+  readonly after?: string | undefined;
   /** "Close it without an answer?", asked once, in the page, after Not needed. */
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
   /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
@@ -64,6 +66,13 @@ export interface AskNeedProps {
   readonly asksNothing?: boolean;
 }
 
+/** What follows the answer, in one quiet line under the answers: the question and its answers belong together (the owner's side, 2026-12-26). */
+export const AfterLine = ({ words }: { readonly words: string }) => (
+  <p className="fy-ask-page__line" data-agenda-after="">
+    {words}
+  </p>
+);
+
 export function AskNeed({
   children,
   choices,
@@ -72,6 +81,7 @@ export function AskNeed({
   why: reason,
   whyLabel = 'Why:',
   owned,
+  after,
   closing,
   confirm,
   note,
@@ -169,6 +179,7 @@ export function AskNeed({
           <strong>{picked.label}</strong>, because {because(why)}
         </p>
       )}
+      {after === undefined || choices.length + (owned === undefined ? 0 : 1) === 0 ? null : <AfterLine words={after} />}
       {note}
       {closing === undefined ? null : (
         <div className="fy-ask-page__tools" data-ask-closing="">

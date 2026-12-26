@@ -1,4 +1,4 @@
-/** WHAT HAPPENS AFTER THE ANSWER, as one line above the buttons ("Then: I install it."); nothing when the words say that nothing does. */
+/** WHAT HAPPENS AFTER THE ANSWER, as one line under the buttons ("Then: I install it."); nothing when the words say that nothing does. */
 
 /** Whole sentences that say nothing happens: what a ferret writes when the field must hold something. */
 const SAYS_NOTHING =
