@@ -65,12 +65,12 @@ export function usePasswordField({ open }: { readonly open: boolean }): Password
     [restartIdle],
   );
 
-  // two minutes: only while the field is open
+  // two minutes: only while the field is open and not timed out; "Try again" (timedOut false) starts them anew
   useEffect(() => {
-    if (!open) return;
+    if (!open || timedOut) return;
     restartIdle();
     return () => clearTimeout(idle.current);
-  }, [open, restartIdle]);
+  }, [open, timedOut, restartIdle]);
   // the page goes to the background
   useEffect(() => {
     const hide = (): void => {
