@@ -366,6 +366,45 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       expect(r.buttons.every(b => b.y + b.h > r.field.y && b.y < r.field.y + r.field.h)).toBe(true);
     }));
 
+  // THE ROW'S FINGER BANDS STAY WHERE THEIR KEY IS (pasquale, for the join with the rings): a band that slid up or left would put a press on the box's
+  // lower edge, or on the chip beside it, into the readout. Under every ring (the rings and the single context ring, when the page draws them) a point
+  // 6 px above the box's lower edge answers with the box, never with the ring; and the middle of every runtime chip answers with that chip.
+  for (const width of [390, 344])
+    it(`${width}: a press just above the row, over a ring, is the box's; the middle of a chip is the chip's`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        const read = await page.evaluate(() => {
+          const boxBottom = document.querySelector('.fy-composer-row')?.getBoundingClientRect().bottom ?? 0;
+          const rings = [
+            ...document.querySelectorAll<HTMLElement>('.fy-composer-actions :is(.fy-ring, .fy-context-ring)'),
+          ].filter(el => el.getBoundingClientRect().width > 0);
+          const chips = [...document.querySelectorAll<HTMLElement>('.fy-composer-actions [data-runtime-chip]')].filter(
+            el => el.getBoundingClientRect().width > 0,
+          );
+          const over = rings.map(ring => {
+            const r = ring.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, boxBottom - 6);
+            return {
+              ring: ring.className,
+              inRing: hit !== null && (ring.contains(hit) || hit.closest('.fy-composer-actions') !== null),
+            };
+          });
+          const middles = chips.map(chip => {
+            const r = chip.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return { chip: chip.getAttribute('data-runtime-chip'), own: hit !== null && chip.contains(hit) };
+          });
+          return { over, middles, rings: rings.length, chips: chips.length };
+        });
+        expect(read.chips, 'the runtime chips are in the row').toBeGreaterThan(0);
+        for (const m of read.middles) expect(m.own, `the middle of the ${m.chip} chip is the chip`).toBe(true);
+        for (const o of read.over)
+          expect(o.inRing, `6 px above the box's lower edge over ${o.ring} is the box's`).toBe(false);
+        process.stdout.write(`FINGERBANDS ${width}: ${read.rings} ring(s), ${read.chips} chips\n`);
+      }));
+
   // D16: THE SIZE OF THE BOX. A phone starts Large (the tests above); a device that chose Compact has ONE row until its text takes two lines.
   const SIZE_KEY = 'fy:conversation:composer-size';
   const tallOf = (page: Page): Promise<{ size: string | null; tall: boolean }> =>
