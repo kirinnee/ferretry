@@ -4,7 +4,7 @@ import { TunnelOriginSchema } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 import type { TunnelHolding, TunnelHoldingPort } from '../../lib/tunnel/carrier.ts';
 
-/** @public The document this file holds (named by `scripts/validate/store-schemas.ts`). */
+/** The document this file holds (named by `scripts/validate/store-schemas.ts`). */
 export const HoldingSchema = z.strictObject({ origin: z.string().min(1).max(2048), tunnelUrl: TunnelOriginSchema });
 
 /** The kernel stamps format:1 and writes atomically with owner-only permissions. Never stores the connector token. */

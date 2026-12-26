@@ -3,7 +3,7 @@ import { PasteRuleSchema, PasteRuleSettingsSchema } from '../../../contract/rout
 import type { PasteRuleDocument, PasteRuleStore } from '../../lib/secure-copy/rules.ts';
 import type { StateDocument } from '../state-document.ts';
 
-/** @public The document this file holds, as its reader parses it (named by `scripts/validate/store-schemas.ts`). */
+/** The document this file holds, as its reader parses it (named by `scripts/validate/store-schemas.ts`). */
 export const RulesDocumentSchema = z.strictObject({
   v: z.literal(1),
   rules: z.array(PasteRuleSchema),

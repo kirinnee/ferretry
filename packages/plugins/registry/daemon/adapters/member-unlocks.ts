@@ -21,7 +21,7 @@ const documentSchema = (owner: z.ZodType<string>) =>
     unlocks: z.array(z.strictObject({ deviceId: owner, unlockedAt: InstantSchema })).max(10_000),
   });
 
-/** @public The document this file holds (named by `scripts/validate/store-schemas.ts`). */
+/** The document this file holds (named by `scripts/validate/store-schemas.ts`). */
 export const MemberUnlocksDocumentSchema = documentSchema(RegistryMemberKeyIdSchema);
 
 /** The unlock ledger could not be read as unlocks. */
