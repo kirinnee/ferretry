@@ -2,11 +2,14 @@ import { describe, expect, it } from 'bun:test';
 import { groupAsks, groupOf, needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
-describe('the three groups', () => {
-  it('puts an ask on the owner in Needs you, one on its ferret or snoozed in Waiting, and a notice in For your information', () => {
+describe('the groups', () => {
+  it('puts an ask on the owner in Needs you, one on its ferret in Waiting, one put off in Later, and a notice in For your information', () => {
     expect(groupOf(row(1))).toBe('needs-you');
     expect(groupOf(row(2, { waiting: 'ferret' }))).toBe('waiting');
-    expect(groupOf(row(3, { waiting: 'snoozed', snoozedUntil: '2026-12-10T00:00:00.000Z' }))).toBe('waiting');
+    expect(groupOf(row(3, { waiting: 'snoozed', snoozedUntil: '2026-12-10T00:00:00.000Z' }))).toBe('later');
+    expect(groupOf(row(6, { type: 'agenda', waiting: 'ferret' })), 'answered, and the ferret wrote since').toBe(
+      'answers',
+    );
     expect(groupOf(row(4, { type: 'notice' }))).toBe('info');
     expect(groupOf(row(5, { type: 'notice', waiting: 'ferret' }))).toBe('info');
   });
@@ -17,10 +20,12 @@ describe('the three groups', () => {
       row(2, { waiting: 'ferret' }),
       row(3),
       row(4, { state: 'answered' }),
+      row(5, { waiting: 'snoozed' }),
     ]);
     expect(groups.map(group => [group.id, group.title, group.rows.map(each => String(each.id))])).toEqual([
       ['needs-you', 'Needs you', ['A3']],
       ['waiting', 'Waiting on a ferret', ['A2']],
+      ['later', 'Later', ['A5']],
       ['info', 'For your information', ['A1']],
     ]);
     expect(groupAsks([])).toEqual([]);
