@@ -12,10 +12,13 @@ describe('the size of the message box', () => {
 
 describe('a compact phone box with two lines', () => {
   let mounted: Mounted | null = null;
+  // The DOM the suite runs in has its own ResizeObserver: put it back, never leave the next file without one.
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
   afterEach(async () => {
     await mounted?.unmount();
     mounted = null;
-    Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    else Object.defineProperty(globalThis, 'ResizeObserver', original);
   });
 
   /**

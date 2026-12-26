@@ -22,6 +22,7 @@ import { unreadChatSession } from '../../../../app/chat/chat-session.ts';
 import { AboutAskChip } from '../../../../app/chat/about-ask-chip.tsx';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
+import { DockWorkPlace } from '../../../../app/chat/dock-work-place.tsx';
 import { LiveActivityLine } from '../../../../app/transcript/live-activity.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
@@ -174,13 +175,14 @@ describe('SessionChatPage', () => {
     expect(slots).toContain('conversation.above-composer');
   });
 
-  test('offers the above-composer slot for this ferret, in the input column directly before the composer slot', () => {
+  test("offers the above-composer slot for this ferret, in the input column, then the dock's work place, then the composer slot", () => {
     const page = draw();
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
     // The notice row a failed dialog (the fork form) says so in comes first: a row in the flow, covering no control.
-    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, PanelReplace]);
+    // The work line stands under every notice and touches the box: above-composer panels, the work place, the box.
+    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, DockWorkPlace, PanelReplace]);
     expect(drawn[0]?.props).toMatchObject({ ferret: 'shared' });
     expect(drawn[1]?.props).toMatchObject({
       daemon: 'alpha',
