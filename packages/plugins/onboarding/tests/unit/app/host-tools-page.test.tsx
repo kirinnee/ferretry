@@ -759,6 +759,60 @@ describe('ToolsList in the first run', () => {
       expect(field()).toBeNull();
     });
 
+    /** True when `first` stands before `second` in the page (the field must be seen before the tools it is for). */
+    const before = (first: Element | null, second: Element | null): boolean =>
+      first !== null &&
+      second !== null &&
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+    it('the field stands ABOVE the list of tools, so a dead button is explained where the eye is', async () => {
+      view = await mount(<ToolsList read={async () => asks()} install={async () => job('running', [])} />);
+      const firstTool = view.container.querySelector('input[type="checkbox"], [data-tools-rows]');
+      expect(firstTool).not.toBeNull();
+      expect(before(field(), firstTool)).toBe(true);
+      // the own-terminal way and What runs stay BELOW the list
+      expect(before(firstTool, view.container.querySelector('[data-tools-own-terminal]'))).toBe(true);
+      expect(before(firstTool, view.container.querySelector('[data-tools-what-runs]'))).toBe(true);
+    });
+
+    it('after a wrong password the sentence and the field stand above the rows, the sentence ONCE, and the rows only say Not installed', async () => {
+      const harness = stepHarness();
+      const wrong: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'wrong-password',
+        triesLeft: 2,
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      const rows = view.container.querySelector('[data-tools-rows]');
+      expect(rows).not.toBeNull();
+      expect(before(view.container.querySelector('[data-tools-wrong-password]'), field())).toBe(true);
+      expect(before(field(), rows)).toBe(true);
+      expect(text().split('That password was not accepted').length - 1).toBe(1);
+      expect(rows?.textContent).not.toContain('not accepted');
+      expect(rows?.textContent?.toLowerCase()).toContain('not installed');
+    });
+
+    it('the pause sentence stands above the list of tools', async () => {
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      view = await mount(
+        <ToolsList read={async () => asks(undefined, until)} install={async () => job('running', [])} />,
+      );
+      const firstTool = view.container.querySelector('input[type="checkbox"], [data-tools-rows]');
+      expect(before(view.container.querySelector('[data-tools-paused]'), firstTool)).toBe(true);
+    });
+
     it('after a wrong password "What runs" stays, for exactly the ids Try again will send, with the field', async () => {
       const harness = stepHarness();
       const sent: ToolId[][] = [];

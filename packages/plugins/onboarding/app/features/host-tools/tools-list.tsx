@@ -450,7 +450,13 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       : job.tools.map(tool => ({
           id: tool.id,
           title: label(tool.id),
-          value: tool.state === 'failed' ? tool.why : (tool.why ?? use(tool.id)),
+          // after a wrong password the ONE sentence stands at the top of the page; the rows then only say "Not installed"
+          value:
+            tool.state === 'failed'
+              ? job.refused === 'wrong-password'
+                ? undefined
+                : tool.why
+              : (tool.why ?? use(tool.id)),
           state: tool.state,
         }));
   // Settings lists what is installed too, with the same word, as a list.
@@ -539,56 +545,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           {RESTARTED_WORDS}
         </p>
       ) : null}
-      {lacksTmux(view) && phase !== 'running' ? (
-        <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
-          {NO_TMUX_WORDS}
-        </p>
-      ) : null}
-      {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
-      {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
-      {jobRows === undefined && pickGroups.length > 0 ? (
-        <ChoiceList
-          label="Tools"
-          mode="many"
-          value={ticked}
-          onChange={ids => setTicked(ids as readonly ToolId[])}
-          groups={pickGroups}
-          disabled={pressing}
-        />
-      ) : null}
-      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
-      {said === undefined ? null : (
-        <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
-          {said}
-        </p>
-      )}
-      {wordEntries.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand-words="">
-          {wordEntries.map(entry => (
-            <p key={entry.id} className="m-0 text-cell text-fg" data-tool={entry.id}>
-              {entry.line}
-            </p>
-          ))}
-        </div>
-      ) : null}
-      {byHand.length === 0 || view.manager === 'none' ? null : (
-        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
-          {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
-          {byHand.map(entry => (
-            <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
-              <div className="min-w-0 flex-1">
-                {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
-                <CodeBlock code={entry.line} lang="bash" />
-              </div>
-              <CopyButton
-                text={entry.line}
-                label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
-                write={writer}
-              />
-            </div>
-          ))}
-        </div>
-      )}
       {finished?.refused === 'wrong-password' ? (
         <p className="m-0 text-cell text-err" role="alert" data-tools-wrong-password="">
           {wrongPasswordWords(finished.triesLeft)}
@@ -644,15 +600,65 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
               }
             }}
           />
-          {job !== undefined || ownLine === '' ? null : (
-            <div className="flex min-w-0 items-start gap-2" data-tools-own-terminal="">
+        </div>
+      ) : null}
+      {lacksTmux(view) && phase !== 'running' ? (
+        <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
+          {NO_TMUX_WORDS}
+        </p>
+      ) : null}
+      {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
+      {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
+      {jobRows === undefined && pickGroups.length > 0 ? (
+        <ChoiceList
+          label="Tools"
+          mode="many"
+          value={ticked}
+          onChange={ids => setTicked(ids as readonly ToolId[])}
+          groups={pickGroups}
+          disabled={pressing}
+        />
+      ) : null}
+      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
+      {said === undefined ? null : (
+        <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
+          {said}
+        </p>
+      )}
+      {wordEntries.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand-words="">
+          {wordEntries.map(entry => (
+            <p key={entry.id} className="m-0 text-cell text-fg" data-tool={entry.id}>
+              {entry.line}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {byHand.length === 0 || view.manager === 'none' ? null : (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
+          {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
+          {byHand.map(entry => (
+            <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
               <div className="min-w-0 flex-1">
-                <p className="m-0 text-meta text-muted">{OWN_TERMINAL_WORDS}</p>
-                <CodeBlock code={ownLine} lang="bash" />
+                {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
+                <CodeBlock code={entry.line} lang="bash" />
               </div>
-              <CopyButton text={ownLine} label="Copy this line" write={writer} />
+              <CopyButton
+                text={entry.line}
+                label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
+                write={writer}
+              />
             </div>
-          )}
+          ))}
+        </div>
+      )}
+      {fieldShown && job === undefined && ownLine !== '' ? (
+        <div className="flex min-w-0 items-start gap-2" data-tools-own-terminal="">
+          <div className="min-w-0 flex-1">
+            <p className="m-0 text-meta text-muted">{OWN_TERMINAL_WORDS}</p>
+            <CodeBlock code={ownLine} lang="bash" />
+          </div>
+          <CopyButton text={ownLine} label="Copy this line" write={writer} />
         </div>
       ) : null}
       {runs === undefined || (job !== undefined && !fieldShown) ? null : (
