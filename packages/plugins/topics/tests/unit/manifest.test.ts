@@ -36,7 +36,7 @@ describe('the Topics manifest', () => {
   test('has one tab beside a ferret’s chat', () => {
     expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
   });
-  test('needs Asks, declares the eight topic verbs, and has no capability of its own yet', () => {
+  test('needs Asks and declares the eight topic verbs', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
     expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
       'topic autonomy <id> <value>',
@@ -48,6 +48,14 @@ describe('the Topics manifest', () => {
       'topic show <id>',
       'topic unpin <id> <pin-id>',
     ]);
-    expect(manifest.actions.routes.every(route => route.capability === undefined)).toBe(true);
+  });
+  test('the two doors that write a topic ask for the grant alone, and reading asks for nothing', () => {
+    expect(manifest.actions.routes.filter(route => route.capability !== undefined).map(route => route.key)).toEqual([
+      'POST /v1/topics',
+      'PUT /v1/topics/:id',
+    ]);
+    for (const route of manifest.actions.routes)
+      if (route.capability !== undefined)
+        expect(route.capability).toMatchObject({ capability: 'fleet', axis: 'configure', grantOnly: true });
   });
 });

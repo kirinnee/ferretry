@@ -6,6 +6,8 @@ import { LESSONS_CONFIG, LESSONS_STATE, LessonsChanged, LessonsPort } from './co
 
 const fleetUse = cap('fleet', 'use');
 const fleetConfigure = cap('fleet', 'configure');
+/** Accepting or rejecting a lesson decides: a device that only reads and chats is refused by the grant alone, nobody else is asked more. */
+const fleetAnswers = cap('fleet', 'configure', { grantOnly: true });
 const fleetStart = cap('fleet', 'configure', { promptsAsUse: true });
 const configured = audit('fleet.configured');
 
@@ -92,6 +94,7 @@ export default definePlugin({
       route('POST /v1/lessons/proposals/:id', {
         minimum: 'operator',
         caller: 'any',
+        capability: fleetAnswers,
         noStore: true,
         audit: NOT_RECORDED,
         guard: QUOTES,

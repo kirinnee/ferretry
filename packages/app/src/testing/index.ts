@@ -75,3 +75,5 @@ export { WorkspaceInstances } from '../shell/workspace-instances.ts';
 export { WorkspaceInstancesProvider } from '../shell/workspace-instances-context.tsx';
 /** The shell's tab row and the tab it draws: a plugin suite proves what its instance tabs look like on the real row. */
 export { type NewTabChoice, type PhoneTab, SideTabRow } from './shell.ts';
+/** A suite forgets the install answer a hook held, so the next read starts from storage again. */
+export { forgetInstallAnswer } from '../shell/install-offer.ts';

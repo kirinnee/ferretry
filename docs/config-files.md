@@ -459,17 +459,19 @@ left out.
 
 ## Routes
 
-| Route                          | Grant                                                                                                                                                                      | Does                                                   |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `GET /v1/config/status`        | `fleet.use`                                                                                                                                                                | every file, its state, every issue, every held edit    |
-| `GET /v1/config/file?path=`    | the file's capability, `use`                                                                                                                                               | one file (or the starter a new one begins with) + etag |
-| `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                                                                     | write a file that checks; a loosening may be held      |
-| `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                                                              | remove one declared file; a loosening removal is held  |
-| `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                                                                 | confirm one held edit by its etag                      |
-| `POST /v1/config/discard`      | the file's capability, `configure`; no passkey of its own (it only tightens); never an agent                                                                               | drop one held edit by its etag                         |
-| `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line      |
-| `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account    |
-| `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                   |
+| Route                          | Grant                                                                                                                                                                      | Does                                                        |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `GET /v1/config/status`        | `fleet.use`                                                                                                                                                                | every file, its state, every issue, every held edit         |
+| `GET /v1/config/file?path=`    | the file's capability, `use`                                                                                                                                               | one file (or the starter a new one begins with) + etag      |
+| `PUT /v1/config/file`          | the file's capability, `configure`; `If-Match: <etag>`                                                                                                                     | write a file that checks; a loosening may be held           |
+| `DELETE /v1/config/file?path=` | the file's capability, `configure`; `If-Match: <etag>` (or `?etag=`) required                                                                                              | remove one declared file; a loosening removal is held       |
+| `POST /v1/config/confirm`      | the file's capability, `configure`; fresh passkey remotely                                                                                                                 | confirm one held edit by its etag                           |
+| `POST /v1/config/discard`      | the file's capability, `configure`; no passkey of its own (it only tightens); never an agent                                                                               | drop one held edit by its etag                              |
+| `POST /v1/config/confirm-set`  | each file's capability, `configure`; ONE fresh passkey proved for this list (`loosen-config`, bound to the list's digest)                                                  | confirm up to twelve held edits by path and etag, one touch |
+| `POST /v1/config/discard-set`  | each file's capability, `configure`; no passkey of its own; never an agent                                                                                                 | drop a list of held edits by path and etag                  |
+| `PUT /v1/accounts/defaults`    | `secrets.configure`, and the file's `configure` (fleet); fresh passkey remotely to set or change a line, none to remove one (!A243)¹                                       | the owner sets or clears one default account line           |
+| `PUT /v1/accounts/:id/switch`  | `secrets.configure`, and the file's `configure`; fresh passkey remotely (and refused to the machine's admin token) only to turn an account to `auto`, none to turn it down | the owner sets what ferrets may do with one account         |
+| `POST /v1/agent/config`        | the agent's session credential; Ferretry settings on                                                                                                                       | the `config.*` tools                                        |
 
 **What `GET /v1/config/file` says differs in three values from the fixed file-kind list it replaces**: `kind` is the id of the
 plugin that declares the file (it was a file-kind name such as `machine`), `schema` is the schema file's name
@@ -477,6 +479,46 @@ plugin that declares the file (it was a file-kind name such as `machine`), `sche
 (there are no per-kind starter texts). The members, their types and the other values are unchanged, and no consumer reads
 `kind` or `schema`. A confirmation names the held edit by its path and its FULL etag, and the daemon compares that etag
 with the disk inside its write queue, so a file that changed after the review is never confirmed.
+
+### One approval for several changes
+
+A ferret that adds a model writes a login, a profile and a runtime one file at a time, and each file that loosens is held.
+They are asked about **once, and approved with one passkey touch** (the owner's ask, 2026-12-25: "make many changes at once and
+make 1 request for all the changes, instead of unlocking the passkey like 10 times").
+
+- **One item for one job.** The held files **one ferret** made (named by the session credential that claimed each write)
+  are one Request, raised once the ferret has been quiet for 20 seconds (at most 2 minutes after its first file), so the
+  owner's phone is called once. A file that joins an open item adds nothing to the agenda; it is on the page, which draws the
+  machine's held files of that maker as they are now (`GET /v1/config/status`, each pending file says its `set`). If the
+  owner closed the item, a file it did not cover is a new item (key `.<n>`). Who made which file is kept across a restart in
+  `state/kernel/held-makers.json` (path, etag and ferret id, at most 200; no sentence, no value); a file that cannot be read
+  leaves each file alone, its maker not known, never a guessed one.
+- **Some stay alone.** `accounts.yaml` (a lasting choice in the owner's name), an edit with the owner's own save in it, one with
+  a later change nobody claimed, one whose maker is not known, and every file past the twelfth of one maker.
+- **Nothing that loosens is hidden.** The page draws every sentence of every file, whole, above "Approve", with who made it;
+  a count over a closed list is never what the owner decides on. A file that moved while the owner looked is marked "edited
+  since you opened it", a file that joined "added while you were reading", and neither is ticked until the owner has looked at
+  it again. A file that says it cannot be allowed here has no tick.
+- **One touch for exactly this list.** `POST /v1/config/confirm-set {items: [{path, etag}]}` (one to twelve, each path once). The
+  daemon makes the subject itself from the sorted `path@etag` list (`confirm-set:v1:<sha-256>`), never from the body, and
+  Gate opens one loosening act bound to it (`Admission.openConfigSetAct`: the kernel is a leaf and does not open Gate's act).
+  A passkey proved for that subject opens this list and nothing else: a proof for one file does not open it and a proof for
+  the list does not open a single confirm. A device without one is answered `403 grant_step_up_required` whose demand names
+  the subject; the app proves it and sends the same list again.
+- **Look first, then claim.** Each file is looked at before any proof is taken: still held at this etag, may this device change
+  it (the file's own grant, as today: `warden.yaml` asks `warden`, `browsers.yaml` asks `browser`), not a file that is
+  only confirmed alone. With nothing left, no touch is asked and none is spent. Inside the act each file goes through the
+  same `confirm` as alone, by path and FULL etag in the writer's queue, a login before the profile that names it and the
+  runtime last, so a half that stays is the harmless half.
+- **One refusal never stops the others.** The answer is one line per file: `confirmed`, `changed` (it moved after the page was
+  drawn: still held), `gone`, `alone`, `cannot`, `refused`. Nothing is rolled back. `discard-set` is the same list dropped:
+  no passkey, the same etag rule, never a ferret.
+- **Audit.** One record per call (`config-confirm-set` / `config-discard-set`) naming the paths put into effect, never what changed.
+- **The ferret hears ONE message.** After Approve all or Refuse all, Asks' kernel view tells each maker once (paths and what became of
+  each, never a value or a sentence; the send id is made from the results, so the same results are one message).
+- **GAP:** only a FERRET's changes are one touch. The Runtimes / Logins "apply all" for the app's own changes follows; each change
+  made in the app still asks for its own touch until then. With a passkey for each act turned on, a file in a list answers
+  "cannot be changed from this device", which is not true.
 
 ¹ Removing one default can still change which account an input offers first: a narrower line (a project or a folder)
 that is removed lets a broader `sites` line for the same place apply. Removing never adds an account or a line, and
@@ -919,8 +961,9 @@ turning it back on from off is held for the owner); with it off the lead is only
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: while
-> jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
-> ended. `waitMinutes` does not delay an approved move, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
+> jobs that block the move are running, your Yes is **kept** (`state/warden/approved-waits.json`, written before the Yes is answered), the row says
+> "It moves to <login> as soon as its background jobs end (at most 60 minutes; none for a login that ended)", and the move is made without a second Yes once they have ended.
+> The 60 minutes are fixed and count from your click; `waitMinutes` does not change them, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -997,7 +1040,18 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the ferret stays where it is, the lead is told once with the names of the jobs, and the Warden
   checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **A move you
-  approved does not wait:** if jobs are running when you approve it is refused at once, and you approve it again once they have ended.
+  approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the
+  jobs again, and the ferret is moved once, with no second Yes, when they are gone. Nothing else moves, or asks about, that ferret meanwhile.
+  The Yes ends with one row saying why when the ferret is gone or was moved by a person, a No came after it, or the 60 minutes ran out
+  (the Warden switched off only pauses it: nothing moves, the time runs on); after a run-out the Warden asks again with a NEW question that says
+  "Your earlier Yes ran out after 60 minutes". For a ferret at or near a **limit** the Yes also ends when the limit is over, and only with proof: its
+  reset has passed (looked at first, even while the status still reads rate_limited), or for a near one a young number below the threshold, or for a
+  full one five minutes of work without the limit coming back; anything unknown keeps waiting, and a near Yes is carried out at a quiet prompt (not
+  when the login is full). A Yes for a login that **ended** has **no 60 minutes**: it is for every ferret of that login (kept two days), so the row says
+  it moves when the background jobs end, however long that takes; it ends only when the login signs in again ("it works again"), a later No (also one for the same end on ANOTHER ferret's question), a
+  person's move, the ferret is gone or the two days are over, and when the login of the Yes cannot take it any more the Warden asks ONE new question
+  and moves it to no other login by itself. A move that was being made when the daemon stopped is looked at, never repeated: on the new login it
+  is done, on the old one the row tells you to move it yourself (`fy ferret move <id> -a <login>`). A damaged file keeps no Yes: move it by hand.
   A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer. **Not in effect yet:**
   `forceStopBackground` is read but the part that stops a job is not built, so `true`
   and `false` give the same result (one warning says so when it is not at its default).
