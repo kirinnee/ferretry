@@ -34,7 +34,8 @@ const PLACES: Readonly<Record<string, (word: string) => string>> = {
   'in an unknown container': word => `:::note\n${FENCE}${word}\n- a\n${FENCE}\n:::`,
 };
 
-const drawn = (text: string): string => JSON.stringify(readMessage(text, 'p-', false, undefined, true)?.doc ?? null);
+const drawn = (text: string, arriving = false): string =>
+  JSON.stringify(readMessage(text, 'p-', arriving, undefined, true)?.doc ?? null);
 
 describe('the word a fence is given for Durian', () => {
   for (const [place, write] of Object.entries(PLACES))
@@ -65,8 +66,25 @@ describe('the word a fence is given for Durian', () => {
       ),
     ].map(path => ({ path, text: readFileSync(path, 'utf8') }));
     expect(texts.length).toBeGreaterThan(200);
+    const ours = texts.filter(({ text }) => !text.includes(HIDDEN));
+    expect(ours.filter(({ text }) => drawn(text).includes(HIDDEN)).map(({ path }) => path)).toEqual([]);
+    // And while such a text is still being written: cut inside the first word of a fence, after it, and inside the fence.
+    const cuts = (text: string): number[] =>
+      [...text.matchAll(/^[ >]*(?:`{3,}|~{3,})[a-z]+/gmu)].slice(0, 4).flatMap(({ index, 0: line }) => {
+        const end = index + line.length;
+        return [end - 1, end, end + 1, end + 25];
+      });
+    const partial = ours.flatMap(({ path, text }) => cuts(text).map(cut => ({ path, cut, text: text.slice(0, cut) })));
+    expect(partial.length).toBeGreaterThan(200);
     expect(
-      texts.filter(({ text }) => !text.includes(HIDDEN) && drawn(text).includes(HIDDEN)).map(({ path }) => path),
+      partial.filter(each => drawn(each.text, true).includes(HIDDEN)).map(({ path, cut }) => `${path}:${cut}`),
     ).toEqual([]);
+  });
+
+  it('draws no part of a fence that is still being written: its text is code', () => {
+    for (const word of ['terminal', 'alignment', 'filetree', 'editor', 'tierlist', 'mermaid', 'references']) {
+      const read = readMessage(`Before.\n\n${FENCE}${word}\n$ one\n`, 'p-', true)?.doc;
+      expect({ word, kinds: read?.blocks.map(block => block.type) }).toEqual({ word, kinds: ['markdown'] });
+    }
   });
 });

@@ -204,6 +204,28 @@ const LEFT_OUT =
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
 export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys()];
+
+/**
+ * THE BLOCK "HOLD, THEN SHOW" OF `parts.css` IS LEFT OUT, WHOLE (new in 0.12.0). Its rules end in "any child but `.dh-turn`", which can be
+ * any element, so from 768 px on, where the app's own layout looks below a chat's row with `:has()`, each row put in or taken out made the
+ * browser style the whole chat again: scrolling up through 20,000 rows took 6.0 s of style work instead of 0.6 s.
+ * It hides a drawing the SERVER made until the page has redrawn it. Nothing here is drawn on a server, and a fence still arriving is code
+ * (`fence-boundaries.ts`): a terminal or an alignment grid stands there at once, as in the release before. Whole, because one of its
+ * rules is the safety net of the others. The five pieces are matched as they stand, once: a release that changes them stops the build.
+ */
+const HOLD_THEN_SHOW =
+  /^@media \(scripting: enabled\) \{\n(?:(?!\}$).*\n)*\}\n@media print \{\n(?:(?!\}$).*\n)*\}\n@media \(prefers-reduced-motion: reduce\) \{\n(?:(?!\}$).*\n)*\}\n@keyframes dh-late \{.*\}\n@keyframes dh-show \{.*\}$/gmu;
+
+function withoutHoldThenShow(css: string): string {
+  const pieces = css.split(HOLD_THEN_SHOW);
+  const rest = pieces.join('');
+  if (pieces.length !== 2 || /data-dh-shown|\bdh-(?:late|show)\b/u.test(rest))
+    throw new Error(
+      `Durian's block "hold, then show" (parts.css) changed: found ${pieces.length - 1} times. Read it again and decide in app/vite-durian.ts.`,
+    );
+  return rest;
+}
+
 export function drawnStyles(css: string): string {
   const marks = [...css.matchAll(SHEET_MARK)];
   const names = marks.map(mark => mark[1] ?? '');
@@ -213,10 +235,10 @@ export function drawnStyles(css: string): string {
     throw new Error(
       `Durian's stylesheet changed: new sheets [${unknown.join(', ')}], missing sheets [${gone.join(', ')}]. Decide about each in app/vite-durian.ts.`,
     );
-  return marks
-    .flatMap((mark, at) => (SHEETS.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
-    .join('')
-    .replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
+  const kept = marks.flatMap((mark, at) =>
+    SHEETS.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : [],
+  );
+  return withoutHoldThenShow(kept.join('')).replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
 }
 
 /**

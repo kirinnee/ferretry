@@ -15,6 +15,7 @@ import * as pageMarkdown from '../../../app/hypermedia/durian-shims/page-markdow
 import * as textWidth from '../../../app/hypermedia/durian-shims/text-width.ts';
 import * as undrawnParts from '../../../app/hypermedia/durian-shims/undrawn-parts.ts';
 import { drawnStyles, partList, redirectedImport } from '../../../app/vite-durian.ts';
+import { anyButEndings } from '../../support/css-endings.ts';
 
 const root = dirname(
   createRequire(join(import.meta.dir, '../../../package.json')).resolve('durian-markdown/package.json'),
@@ -187,8 +188,25 @@ describe('drawnStyles', () => {
     'phones: nothing pushes the page sideways',
     'styles/data-type.css (the data type layer, scoped)',
   ];
-  const sheet = (names: readonly string[]): string =>
-    names.map(name => `${mark(name)}\n.x{y:${name.length}}`).join('\n');
+  /** The block "hold, then show" in the shape the package's own script prints it. */
+  const hold = [
+    '@media (scripting: enabled) {',
+    '.dh-doc figure.part:not([data-dh-shown]) .dh-hold { visibility: hidden; }',
+    '.dh-doc figure.part:not([data-dh-shown]) > :not(.dh-turn) { animation: dh-late 0s 8s forwards; }',
+    '}',
+    '@media print {',
+    '.dh-doc figure.part > :not(.dh-turn) { visibility: visible !important; }',
+    '}',
+    '@media (prefers-reduced-motion: reduce) {',
+    '.dh-doc figure.part[data-dh-shown] > :not(.dh-turn) { animation: none; }',
+    '}',
+    '@keyframes dh-late { to { visibility: visible; } }',
+    '@keyframes dh-show { from { opacity: 0; } to { opacity: 1; } }',
+  ].join('\n');
+  const sheet = (names: readonly string[], held = hold): string =>
+    names
+      .map(name => `${mark(name)}\n.x{y:${name.length}}${name === 'parts.css (scoped)' ? `\n${held}` : ''}`)
+      .join('\n');
   const all = [...kept, ...more, ...last];
 
   it('keeps the sheets of what is drawn and drops the others and every font face', () => {
@@ -205,5 +223,40 @@ describe('drawnStyles', () => {
       'new sheets [brand-new.css (scoped)]',
     );
     expect(() => drawnStyles(sheet(all.slice(1)))).toThrow('missing sheets [theme.css (scoped)]');
+  });
+
+  it('leaves the block "hold, then show" out whole, and what stands around it in', () => {
+    const drawn = drawnStyles(sheet(all, `@media print {\n.a{b:c}\n}\n${hold}\n.after{a:b}`));
+    expect(drawn).toContain('@media print {\n.a{b:c}\n}\n');
+    expect(drawn).toContain('.after{a:b}');
+    expect(drawn).not.toMatch(/scripting|dh-turn|dh-shown|dh-late|dh-show|visibility/u);
+  });
+
+  it('stops the build when that block is gone, comes twice, or has a rule more outside it', () => {
+    for (const held of ['', `${hold}\n${hold}`, `${hold}\n.dh-doc figure[data-dh-shown] { opacity: 1; }`])
+      expect(() => drawnStyles(sheet(all, held))).toThrow('"hold, then show" (parts.css) changed');
+  });
+
+  it('finds the rules that can match any element but one, and only those', () => {
+    const rules = [
+      '.dh-doc figure > :not(.dh-turn)',
+      '.dh-doc figure:is([a="x"], [b]) > *:not(.a, .b):not(:first-child)',
+      '.dh-doc .named:not(.b)',
+      '.dh-doc li > p:not(.b)',
+      '.dh-doc .stack > [data-x]:not(.b)',
+      '.other > :not(.b)',
+    ];
+    expect(anyButEndings(`@media print { ${rules.join(', ')} { a: b } }`)).toEqual([
+      '.dh-doc figure>:not(.dh-turn)',
+      '.dh-doc figure:is([a=""], [b])>*:not(.a, .b):not(:first-child)',
+    ]);
+  });
+
+  it('holds no new rule that can match any element but one, in the stylesheet the installed package makes', async () => {
+    const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
+    const whole = buildCss();
+    expect(anyButEndings(whole).some(each => each.endsWith('>:not(.dh-turn)'))).toBe(true);
+    // The one the release before had too: measured as fast.
+    expect(anyButEndings(drawnStyles(whole))).toEqual(['.dh-doc .stack>:not(.is-active)']);
   });
 });
