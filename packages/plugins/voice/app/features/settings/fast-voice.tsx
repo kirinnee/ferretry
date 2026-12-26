@@ -59,7 +59,7 @@ export const fastVoiceOf = (engine: PartView | null, reply: PartView | null): Fa
 
 export const SLOW_SENTENCE = 'This computer uses the slow voice.';
 export const switchSentence = (bytes: number): string =>
-  `${SLOW_SENTENCE} The fast one is about ten times faster (${megabytes(bytes)}).`;
+  `${SLOW_SENTENCE} The fast one is much faster (${megabytes(bytes)}).`;
 
 /** What the person may need to know after a press: the part that did not switch, in plain words. The slow one keeps working. */
 export const failureWords = (engine: PartView | null, reply: PartView | null): string | null => {

@@ -26,7 +26,7 @@ const LOCK_SENTENCES = {
 const RELEARN_SENTENCE = 'Learning your voice — say a sentence';
 
 /** The note for a machine that cannot run the lock: said once per voice-mode session (the machine logs why). */
-export const UNAVAILABLE_SENTENCE = "Only my voice can't run on this machine, so every voice is heard.";
+export const UNAVAILABLE_SENTENCE = '"Only my voice" can\'t run on this machine, so every voice is heard.';
 
 /** Why, on the chip of a turn that was not sent. */
 export const NOT_SENT_LABELS: Readonly<Record<NotSentCode, string>> = {

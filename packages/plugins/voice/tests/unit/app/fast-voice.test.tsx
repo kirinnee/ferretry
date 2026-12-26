@@ -67,7 +67,7 @@ describe('Settings: the one row', () => {
   test('slow hearing and a slow reply voice: the sentence with the size, and ONE button that presses both installs', async () => {
     const calls: string[] = [];
     mounted = await mount(row(engineOf(), replyOf(), calls));
-    expect(text()).toContain('This computer uses the slow voice. The fast one is about ten times faster (863 MB).');
+    expect(text()).toContain('This computer uses the slow voice. The fast one is much faster (863 MB).');
     expect(mounted.container.querySelectorAll('[data-fast-voice-switch]')).toHaveLength(1);
     expect(calls, 'nothing is downloaded before the press').toEqual([]);
     await interact(() => (must(q('[data-fast-voice-switch]'), 'button') as HTMLButtonElement).click());

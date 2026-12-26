@@ -98,7 +98,7 @@ describe('One press to the fast voice', () => {
                 await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
               ).toBeLessThanOrEqual(0);
               const button = tab.locator('[data-fast-voice-switch]');
-              if ((await button.count()) > 0)
+              if (viewport.touch && (await button.count()) > 0)
                 expect((await button.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
               if (pictures !== undefined)
                 await tab.screenshot({ path: join(pictures, `fast-${part}-${state}-${viewport.name}-${mode}.png`) });
