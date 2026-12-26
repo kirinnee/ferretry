@@ -140,7 +140,7 @@ describe('wardenHomeNeeds', () => {
     it('does not ask for an OK when the flag standing now is of another kind than the held act', () => {
       const status = wardenStatus({
         flags: [wardenFlag({ kind: 'dead_monitor' })],
-        actions: [wardenAction({ outcome: 'held', anomalyKind: 'rate_limited' })],
+        actions: [wardenAction({ outcome: 'held', anomalyKind: 'agent_frozen' })],
       });
       expect(wardenHomeNeeds(status).map(line => line.title)).toEqual(['A ferret looks stuck']);
     });
@@ -157,6 +157,33 @@ describe('wardenHomeNeeds', () => {
           why: 'The Warden wants to act on it, and needs you to say yes.',
         },
       ]);
+    });
+
+    it('still shows a ferret a person DRIVES that really waits at a question left for the owner: ONE line, the Warden notice’s own words (a ferret that works alone has no Warden notice: Conversation’s own task keeps it on Home)', () => {
+      // "Left for you: ..." and the unread question are held rows of refuse_command with no kind; the daemon hands the same prompt to the
+      // notice path (tell: true), which raises the ferret notice. The vague line must not stand in front of it, and must not say it twice.
+      const notice = {
+        id: 'ferret-notice-1',
+        ferret: 'sess-1',
+        title: 'Zoe waits at a permission question',
+        why: 'Open its terminal and answer it.',
+        since: InstantSchema.parse('2026-07-31T10:00:00.000Z'),
+      };
+      for (const detail of [
+        'Left for you: not on the short list.',
+        'Left for you: on the short list, but the screen is not one it may press Yes on.',
+        'Left for you: the Warden has said no to this ferret too often.',
+        'Left for you: the key was sent and the question is still on screen.',
+        'The question on this ferret’s screen could not be read; it stays for you.',
+      ]) {
+        const status = wardenStatus({
+          actions: [wardenAction({ action: 'refuse_command', outcome: 'held', detail })],
+          ferretNotices: [notice],
+        });
+        expect(wardenHomeNeeds(status)).toMatchObject([
+          { kind: 'ferret-notice', ferret: 'sess-1', title: 'Zoe waits at a permission question' },
+        ]);
+      }
     });
   });
 
