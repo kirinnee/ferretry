@@ -18,13 +18,11 @@ export function passwordLine(computer: string, user: string | undefined, names: 
 
 export function PasswordAsk({
   secret,
-  user,
   onInput,
   onEnter,
   runs,
 }: {
   readonly secret: RefObject<HTMLInputElement | null>;
-  readonly user: string | undefined;
   /** Whatever is typed: the page keeps only whether the field is filled, and restarts its two minutes. */
   readonly onInput: (filled: boolean) => void;
   /** Enter in a filled field. */
@@ -35,7 +33,7 @@ export function PasswordAsk({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-tools-password="">
       <label className="text-cell font-medium text-fg" htmlFor="tools-password-field">
-        {user === undefined ? PASSWORD_LABEL : `${PASSWORD_LABEL} of ${user}`}
+        {PASSWORD_LABEL}
       </label>
       <input
         id="tools-password-field"

@@ -660,7 +660,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       {askView && fieldShown && view.password !== undefined ? (
         <PasswordAsk
           secret={secret}
-          user={view.password.user}
           onInput={isFilled => {
             setFilled(isFilled);
             restartIdle();
