@@ -18,6 +18,7 @@ import { ACP_RUN_SECRETS } from '../contract/index.ts';
 import { StateRunJournals } from './adapters/run-journal.ts';
 import { RunSecrets } from './adapters/run-secrets.ts';
 import { LazyJournals } from './held-runs.ts';
+import { auditKind } from '@ferretry/core-gate/contract';
 
 export default implementDaemon(manifest, {
   build({ kernel, uses, hooks }) {
@@ -66,6 +67,19 @@ export default implementDaemon(manifest, {
     };
     const runner: AcpRunner = new AcpRunner({
       held: { pipes: () => uses.heldPipes.current(), journals: new LazyJournals(journalsOnceSealed) },
+      // An agent that went on without our yes: one line in the security log, names and ids only (docs/audit.md, "A yes nobody gave").
+      audit: ({ ferret, requestId }) => {
+        void uses.gate
+          .current()
+          ?.audit({
+            event: auditKind('agent.went-on-without-yes'),
+            actor: { kind: 'host' },
+            subject: ferret,
+            outcome: 'refused',
+            detail: { requestId },
+          })
+          .catch(() => undefined);
+      },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,
