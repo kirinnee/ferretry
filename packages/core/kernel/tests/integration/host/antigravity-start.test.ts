@@ -98,7 +98,9 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
     expect(specs[0]?.command.join(' ')).toContain('--model gemini-3.8-flash-medium');
     expect(JSON.stringify(started.body)).not.toContain('"login"');
     // Several runtimes may use the one sign-in of this computer: the hand-written second one starts, on the same harness, with no login.
-    const before = (await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).text;
+    const before = (await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).body;
+    // A guard against comparing two empty answers.
+    expect(before).toContain('agy');
     const again = await start({ runtime: 'agy-two', name: 'fern2' });
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(specs).toHaveLength(2);
@@ -108,7 +110,7 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
     expect(
       host.rootText('agent-homes', 'fern2/home/.gemini/antigravity-cli/antigravity-oauth-token-unified'),
     ).toBeUndefined();
-    expect((await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).text).toBe(before);
+    expect((await host.request('GET', '/v1/config/file?path=runtimes/agy-two.yaml')).body).toBe(before);
     // A second runtime is also an ordinary proposal now, and its row says whose account it uses, not which program it ran through.
     const second = await host.request('POST', '/v1/runtimes/proposals', {
       body: {

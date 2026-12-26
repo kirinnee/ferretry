@@ -408,7 +408,12 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
           <PanelSlot
             daemon={daemon}
             slot={WORKS_WITH_SLOT}
-            props={{ harnesses: login.harnesses, loginId: login.id, name }}
+            props={{
+              harnesses: login.harnesses,
+              loginId: login.id,
+              name,
+              ...(login.offeredFor === undefined ? {} : { offeredFor: login.offeredFor }),
+            }}
           />
         </div>
       ) : (

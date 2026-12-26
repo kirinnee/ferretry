@@ -84,6 +84,7 @@ import {
   type LoginUsageWindow,
   type LoginView,
   LoginViewSchema,
+  offeredFor,
   type LoginBudget,
   type LoginDisabled,
   type LoginLaunchStore,
@@ -1068,10 +1069,17 @@ export class FleetCredentialsService {
   ): LoginView {
     const email = emails.get(entry.id);
     const status = view.status;
+    const harnesses = [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)];
+    const offered = offeredFor({
+      harnesses,
+      catalog: environment?.presets.find(preset => preset.id === entry.credential.preset)?.catalog,
+      provider: entry.credential.provider,
+    });
     return LoginViewSchema.parse({
       id: entry.id,
       harness: harnessKey(entry.credential.harness),
-      harnesses: [...credentialHarnessKeys(entry.credential), ...ferretryHarnessKeys(entry.credential)],
+      harnesses,
+      ...(offered === undefined ? {} : { offeredFor: offered }),
       store: entry.credential.store,
       ...(email === undefined ? {} : { email }),
       ...(entry.credential.label === undefined ? {} : { label: entry.credential.label }),
