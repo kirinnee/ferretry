@@ -514,8 +514,11 @@ make 1 request for all the changes, instead of unlocking the passkey like 10 tim
   drawn: still held), `gone`, `alone`, `cannot`, `refused`. Nothing is rolled back. `discard-set` is the same list dropped:
   no passkey, the same etag rule, never a ferret.
 - **Audit.** One record per call (`config-confirm-set` / `config-discard-set`) naming the paths put into effect, never what changed.
-- **GAP:** the ferret's one message with the result (not one per file) and the Runtimes / Logins "apply all" for the app's own
-  changes follow; each change made in the app still asks for its own touch until then.
+- **The ferret hears ONE message.** After Approve all or Refuse all, Asks' kernel view tells each maker once (paths and what became of
+  each, never a value or a sentence; the send id is made from the results, so the same results are one message).
+- **GAP:** only a FERRET's changes are one touch. The Runtimes / Logins "apply all" for the app's own changes follows; each change
+  made in the app still asks for its own touch until then. With a passkey for each act turned on, a file in a list answers
+  "cannot be changed from this device", which is not true.
 
 ¹ Removing one default can still change which account an input offers first: a narrower line (a project or a folder)
 that is removed lets a broader `sites` line for the same place apply. Removing never adds an account or a line, and
