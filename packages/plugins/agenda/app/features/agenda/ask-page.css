@@ -449,6 +449,12 @@
 .fy-overlay--over-chat .fy-ask-reply {
   padding: 0;
 }
+/* A phone's keyboard makes the sheet take the whole screen: the box keeps its edges then too. */
+@media (max-width: 767.98px) {
+  .fy-overlay__body .fy-ask-reply.fy-ask-reply {
+    padding: 0;
+  }
+}
 .fy-dock-answers {
   display: flex;
   gap: var(--gap-sm);

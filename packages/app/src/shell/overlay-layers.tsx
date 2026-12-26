@@ -34,7 +34,8 @@ import { PageStripPlace } from './page-strip.tsx';
 import { ScreenView } from './views.tsx';
 
 /** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
-const MIN_OWN_CHAT_ROOM = 360;
+// A phone of 844 px with its keyboard up leaves about 370 under the chat's head: too little for an item, its answers and its box.
+const MIN_OWN_CHAT_ROOM = 420;
 
 /**
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
