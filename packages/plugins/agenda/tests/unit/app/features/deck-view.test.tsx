@@ -239,6 +239,34 @@ describe('the deck', () => {
     expect(root.querySelector('[data-ask-later]')).toBeNull();
   });
 
+  it('in the sheet of the Agenda, which is a dialog, the arrow keys and a swipe work on every card, not only the first', async () => {
+    const restore = wide();
+    try {
+      const root = await open(worldOf(choice(1), choice(2)));
+      root.setAttribute('role', 'dialog');
+      await key(root, 'ArrowLeft');
+      await settle();
+      expect(count(root)).toBe('2 of 2');
+      // The new card has the focus, and it stands in the dialog: that is not a field somebody types in.
+      expect(root.contains(document.activeElement)).toBe(true);
+      const stage = root.querySelector<HTMLElement>('[data-deck-stage]');
+      const at = (type: string, x: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          pointerType: 'touch',
+          pointerId: 1,
+          clientX: x,
+          clientY: 200,
+        });
+      await interact(() => void stage?.dispatchEvent(at('pointerdown', 200)));
+      await interact(() => void stage?.dispatchEvent(at('pointermove', 140)));
+      expect(root.querySelector('.fy-deck__ground')).not.toBeNull();
+      await interact(() => void stage?.dispatchEvent(at('pointercancel', 140)));
+      root.removeAttribute('role');
+    } finally {
+      restore();
+    }
+  });
+
   it('shows one card at a time, "1 of 2", and the card is the ask page', async () => {
     const root = await open(worldOf(choice(1), choice(2)));
     expect(count(root)).toBe('1 of 2');
