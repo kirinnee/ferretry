@@ -131,7 +131,7 @@ const daemonlessPorts: DaemonlessPorts = {
 };
 // The REAL passkey prompt (Access's), over a browser that has no passkey for this machine.
 const passkey = registeredPasskey(surfaces, {
-  clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+  clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
   daemons: list,
   origin: window.location.origin,
   credentials: {
