@@ -219,3 +219,63 @@ describe('what cannot be joined', () => {
     expect(await next.attach(handle, undefined, undefined, FERRET)).toEqual({ ok: false, error: 'gone' });
   });
 });
+
+const FULL = [
+  { optionId: 'yo', name: 'Allow once', kind: 'allow_once' },
+  { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+];
+const asking = (tool: string) => ({
+  toolCall: { toolCallId: tool, title: `Run ${tool}`, kind: 'execute', rawInput: { command: tool } },
+  options: FULL,
+});
+const said = (journals: MemoryRunJournals) =>
+  (journals.chat.get(FERRET) ?? []).flatMap(record => (record.kind === 'assistant' ? [record.text] : []));
+
+describe('a line and its place are ONE commit', () => {
+  const script = {
+    prompts: [
+      [{ update: text('before ') }, { permissions: [asking('t1')] }, { update: text('after') }, { end: 'end_turn' }],
+    ],
+  };
+
+  test('a line that closes a message with a question: the words, the card and the place are one commit', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, script);
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const closing = journals.steps.filter(step =>
+      step.records.some(record => record.kind === 'assistant' && record.text === 'before '),
+    );
+    expect(closing).toHaveLength(1);
+    expect(closing[0]?.run.asks).toHaveLength(1);
+    // The place stands behind the question's line in that same commit, not in a later one.
+    const after = journals.steps.slice(journals.steps.indexOf(closing[0] as never) + 1);
+    expect(after.filter(step => step.records.length === 0 && step.run.place !== closing[0]?.run.place)).toHaveLength(0);
+  });
+
+  test('the daemon dies right after that commit: joined again, the reply stands once', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, script);
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const at = journals.steps.findIndex(step =>
+      step.records.some(record => record.kind === 'assistant' && record.text === 'before '),
+    );
+    const kept = journals.steps.slice(0, at + 1);
+    await w.runner.shutdown();
+    // What the disk held at the moment of the kill: nothing after that commit.
+    journals.runs.set(FERRET, (kept.at(-1) as (typeof kept)[number]).run);
+    journals.chat.set(
+      FERRET,
+      kept.flatMap(step => [...step.records]),
+    );
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await until(async () => (await next.look(handle))?.permission === true);
+    const request = (await next.look(handle))?.request as { id: string };
+    expect(await next.answerRequest?.(handle, request.id, { kind: 'choice', number: 1 })).toBe('answered');
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect(said(journals)).toEqual(['before ', 'after']);
+  });
+});

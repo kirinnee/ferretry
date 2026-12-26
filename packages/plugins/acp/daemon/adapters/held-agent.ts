@@ -45,6 +45,7 @@ export class RunSteps {
   #changes: Array<(run: AcpRun) => AcpRun> = [];
   #tail: Promise<void> = Promise.resolve();
   #scheduled = false;
+  #gathering = false;
 
   constructor(private readonly failed: (error: unknown) => void) {}
 
@@ -74,6 +75,16 @@ export class RunSteps {
     this.#schedule();
   }
 
+  /**
+   * While one line of the agent is being handled nothing is committed by itself: its records and the changes it makes only gather,
+   * and the end of the line (or a commit the line asks for, with the place in it) is the ONE commit. Off again: what gathered
+   * goes in at the next microtask.
+   */
+  gather(on: boolean): void {
+    this.#gathering = on;
+    if (!on) this.#schedule();
+  }
+
   /** Everything gathered so far is ONE commit; resolves when it is on the disk. Nothing gathered: waits for the earlier ones. */
   commit(): Promise<void> {
     const journal = this.#journal;
@@ -95,7 +106,7 @@ export class RunSteps {
   }
 
   #schedule(): void {
-    if (this.#journal === undefined || this.#scheduled) return;
+    if (this.#journal === undefined || this.#scheduled || this.#gathering) return;
     this.#scheduled = true;
     queueMicrotask(() => {
       this.#scheduled = false;
@@ -125,6 +136,9 @@ export class HeldAgentChild implements AgentPeer {
   #stopped = false;
   #stopping = false;
   #after: ((line: HeldLine) => Promise<void>) | undefined;
+  #begin: ((line: HeldLine) => void) | undefined;
+  /** The line being handled now (read, not yet settled), if any. */
+  current: HeldLine | undefined;
   #gate: Promise<void> = Promise.resolve();
   #release: () => void = () => undefined;
   #dispatchedEnd: number;
@@ -160,8 +174,9 @@ export class HeldAgentChild implements AgentPeer {
   }
 
   /** From here every line is a step: `after` is awaited before the next line is read. */
-  steps(after: (line: HeldLine) => Promise<void>): void {
+  steps(after: (line: HeldLine) => Promise<void>, begin?: (line: HeldLine) => void): void {
     this.#after = after;
+    this.#begin = begin;
   }
 
   /** The next line is not read until {@link release}; answers where the first unread line begins. */
@@ -238,7 +253,15 @@ export class HeldAgentChild implements AgentPeer {
   kill(_signal: 'SIGTERM' | 'SIGKILL'): void {
     if (this.#ended || this.#stopping) return;
     this.#stopping = true;
-    void this.pipe.stop().catch(() => undefined);
+    // Not proved ended: a second stop tries again (the first answer is not thrown away).
+    void this.pipe.stop().then(
+      stopped => {
+        if (!stopped.ok) this.#stopping = false;
+      },
+      () => {
+        this.#stopping = false;
+      },
+    );
   }
 
   /** The holder ended the group at the agent's end already; the rest of the slice is left to the ferret's limits. */
@@ -295,6 +318,9 @@ export class HeldAgentChild implements AgentPeer {
         if (this.#stopped) return;
         const start = record.offset - record.bytes.byteLength;
         const text = decoder.decode(record.bytes);
+        const line: HeldLine = { start, end: record.offset };
+        this.current = line;
+        this.#begin?.(line);
         let wait: void | Promise<void> = undefined;
         if (text.trim() !== '') {
           const frame = decodeFrame(text);
@@ -309,7 +335,8 @@ export class HeldAgentChild implements AgentPeer {
         // finds the line again and the same card (never a second one), where the other order would lose the question.
         await wait;
         this.#dispatchedEnd = record.offset;
-        await this.#after?.({ start, end: record.offset });
+        await this.#after?.(line);
+        this.current = undefined;
       }
     } catch {
       // A reader that cannot go on (erased bytes, a refused commit) stops reading; the agent itself is not touched here.

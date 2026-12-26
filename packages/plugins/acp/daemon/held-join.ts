@@ -113,7 +113,12 @@ export class HeldJoins {
     const { clock } = this.deps;
     const run = journal.run;
     if (pipe.pid !== run.pid || pipe.start !== run.start) {
-      await pipe.stop().catch(() => undefined);
+      // Another agent than the run names: this one is ended first, proved; not proved = nothing more happens to it.
+      const stopped = await pipe.stop().catch(() => undefined);
+      if (stopped?.ok !== true) {
+        this.stuck.set(ferret, run);
+        return;
+      }
       return this.#ended(ferret, run, await endThen(this.deps, ferret, journal, SAID.unreadable, false));
     }
     const toolIds = await this.deps.transcripts.toolIds(ferret).catch(() => undefined);
@@ -143,11 +148,16 @@ export class HeldJoins {
     const keeper = new HeldAgentChild(pipe, this.host.events(live), clock, life, run.place);
     live.keeper = keeper;
     live.child = keeper;
-    keeper.steps(line => this.host.stepEnd(live, line));
+    keeper.steps(
+      line => this.host.stepEnd(live, line),
+      () => live.steps?.gather(true),
+    );
     this.host.register(live);
     this.deps.log.info('a held ACP agent was joined', { ferret, life });
     // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
     live.desk.reopen();
+    // A question of an app call that was open over the restart: the call died with the old daemon, nobody waits for its card.
+    live.desk.extensionEnded();
     if (run.prompt !== undefined) {
       const running = this.host.resumePrompt(live, keeper, run.prompt.id).finally(() => {
         if (live.prompting === running) live.prompting = undefined;

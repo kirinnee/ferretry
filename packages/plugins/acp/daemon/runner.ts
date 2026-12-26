@@ -317,8 +317,10 @@ export class AcpRunner implements Runner, AcpApi {
       const kept = this.deps.held === undefined ? [] : await this.deps.held.journals.list().catch(() => undefined);
       if (kept === undefined) {
         this.#held.unlisted = true;
+        this.#reaped = undefined;
         return;
       }
+      this.#held.unlisted = false;
       const ferrets = await this.deps.children.reap(new Set(kept));
       for (const ferret of ferrets) this.#leftovers.add(ferret);
       if (ferrets.length > 0)
@@ -400,6 +402,7 @@ export class AcpRunner implements Runner, AcpApi {
       return err('failed');
     }
     await this.reap();
+    if (this.#held.unlisted) await this.reap();
     await this.#settleCutOff(spec.ferret);
     const opened = await this.deps
       .mcp(spec.ferret, launch.data.mcpServers)
@@ -591,7 +594,12 @@ export class AcpRunner implements Runner, AcpApi {
       const ran = await this.#openRun(live, live.keeper, pipe, secretValues(opened.value));
       if (ran === 'unavailable') {
         // No run file can be written: this agent is ended and started again the old way (it has heard nothing yet).
-        await pipe.stop().catch(() => undefined);
+        const stopped = await pipe.stop().catch(() => undefined);
+        if (stopped?.ok !== true) {
+          // Not proved gone: nothing is started beside it, and the record of its pid stays.
+          this.#held.stuck.set(spec.ferret, undefined);
+          return err('failed');
+        }
         this.#owned.delete(live);
         void this.deps.children.retire(spec.ferret, pipe.pid);
         return await this.#launchOnce(spec, conversation, used, true);
@@ -683,7 +691,10 @@ export class AcpRunner implements Runner, AcpApi {
       return 'unavailable';
     }
     steps.attach(journal);
-    keeper.steps(line => this.#stepEnd(live, line));
+    keeper.steps(
+      line => this.#stepEnd(live, line),
+      () => live.steps?.gather(true),
+    );
     keeper.release();
     return 'ok';
   }
@@ -693,14 +704,22 @@ export class AcpRunner implements Runner, AcpApi {
    * the line, or the start of the message still being merged, so a restart reads that message again from its first word. A line that
    * makes no record and moves nothing makes no commit. A question closes the message that was merging, in this same step.
    */
-  async #stepEnd(live: Live, line: HeldLine): Promise<void> {
-    const steps = live.steps;
-    if (steps === undefined) return;
+  /** The place behind a line: the start of the block still being merged, else its end (the same rule for the line's own commit and for a question's). */
+  #placeBehind(live: Live, line: HeldLine): number {
     const merging = live.view.merging;
     if (merging === undefined) live.mergeFrom = undefined;
     else if (live.mergeFrom?.block !== merging.started) live.mergeFrom = { block: merging.started, at: line.start };
-    const place = live.mergeFrom?.at ?? line.end;
+    return live.mergeFrom?.at ?? line.end;
+  }
+
+  async #stepEnd(live: Live, line: HeldLine): Promise<void> {
+    const steps = live.steps;
+    if (steps === undefined) return;
+    // A word of this line that closes a card goes through the desk's own chain: its commit (with the place) is made before this one.
+    await live.desk.settled();
+    const place = this.#placeBehind(live, line);
     if (steps.run !== undefined && steps.run.place !== place) steps.change(run => ({ ...run, place }));
+    steps.gather(false);
     await steps.commit();
     this.#erase(live);
   }
@@ -804,7 +823,11 @@ export class AcpRunner implements Runner, AcpApi {
         const now = live();
         if (event !== undefined) this.#record(now, event);
         if (now.steps === undefined) return;
-        now.steps.change(run => ({ ...run, asks: line.all() }));
+        // A question inside a line: the place behind that line goes in the SAME commit, never a later one (a kill between two would read
+        // a message again from its first word).
+        const inLine = now.keeper?.current;
+        const place = inLine === undefined ? undefined : this.#placeBehind(now, inLine);
+        now.steps.change(run => ({ ...run, asks: line.all(), ...(place === undefined ? {} : { place }) }));
         await now.steps.commit();
       },
       respond: (rpcId, result) => live().child?.respond(rpcId, result),
@@ -966,12 +989,28 @@ export class AcpRunner implements Runner, AcpApi {
     // A new prompt ends whatever a restart cut off: the cached reading of it goes with it.
     this.#interrupts.delete(live.ferret);
     this.#record(live, { t: 'prompt-begun', at: this.deps.clock.now() });
-    // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
-    if (live.transcript !== undefined) {
-      live.sending = this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
-      await live.sending;
-      live.sending = undefined;
+    // `sending` stays set until the prompt is WRITTEN (or given up): a Stop in between waits for it and cancels after, never before.
+    let wrote: () => void = () => undefined;
+    const sending = new Promise<void>(resolve => {
+      wrote = () => {
+        if (live.sending === sending) live.sending = undefined;
+        resolve();
+      };
+    });
+    live.sending = sending;
+    try {
+      return await this.#promptSent(live, text, wrote);
+    } finally {
+      wrote();
     }
+  }
+
+  async #promptSent(live: Live, text: string, wrote: () => void): Promise<void> {
+    const child = live.child;
+    if (child === undefined || live.sessionId === undefined) return;
+    // Written BEFORE the prompt is sent: a restart that cuts this turn off finds it, however long the transcript has grown.
+    if (live.transcript !== undefined)
+      await this.deps.pending.mark(live.ferret, live.transcript, this.deps.clock.now());
     const params = { sessionId: live.sessionId, prompt: [{ type: 'text', text }] };
     // A held agent: the run says "a prompt of this number and size is on its way" BEFORE a byte of it is written.
     const id = live.keeper?.nextId();
@@ -993,6 +1032,7 @@ export class AcpRunner implements Runner, AcpApi {
       undefined,
       () => {
         this.#record(live, { t: 'prompt-sent', text, at: this.deps.clock.now() });
+        wrote();
         live.steps?.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, sent: true } }));
       },
       id,
@@ -1241,6 +1281,8 @@ export class AcpRunner implements Runner, AcpApi {
     }
     // A stop is done when the agent's last records are in its file: whoever stopped it (a route switch) reads the file next.
     await bounded(live.ended, clock, SETTLE_WRITES_MS);
+    // A held agent that is still there was not proved ended: it stays named, and a second Stop tries again.
+    if (live.keeper !== undefined && !exited()) return;
     this.#byHandle.delete(handle);
     if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
   }
@@ -1258,6 +1300,8 @@ export class AcpRunner implements Runner, AcpApi {
     const saved = stuck === undefined ? undefined : this.#held.stuck.get(stuck);
     if (live === undefined && saved !== undefined && saved.handle === handle)
       return ok({ handle, pid: saved.pid, startedAt: saved.startedAt as RunningFerret['startedAt'] });
+    // Stuck and its run unreadable: still not "gone" (only a proved stop ends it); it cannot be attached, either.
+    if (live === undefined && stuck !== undefined && this.#held.stuck.has(stuck)) return err('unsupported');
     if (live === undefined || live.view.phase === 'exited' || live.child === undefined) return err('gone');
     if (ferret !== undefined && live.ferret !== ferret) return err('mismatch');
     return ok({ handle, pid: live.child.pid, startedAt: live.startedAt });
@@ -1272,6 +1316,7 @@ export class AcpRunner implements Runner, AcpApi {
   async gone(ferret: FerretId): Promise<boolean> {
     await this.#held.ready(ferret);
     await this.reap();
+    if (this.#held.unlisted) await this.reap();
     return !this.#byFerret.has(ferret) && !this.#held.stuck.has(ferret) && !this.#held.unlisted;
   }
 
