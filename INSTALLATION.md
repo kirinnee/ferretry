@@ -311,19 +311,24 @@ Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the
 
 What it may change on your machine, and only after a yes:
 
-- **curl and tmux, when missing.** One question, `Install tmux now? [Y/n]` (only the names that are missing). The
-  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
-  installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
-  (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
-  before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
+- **Packages, in ONE question.** `curl` and `tmux` when missing (the install cannot go on without them) and, on a first
+  install only, the recommended ones: `git`, Google Chrome, a sign-in window (Xvfb and x11vnc) and, on Linux, fonts. For
+  example `Install tmux, git, Google Chrome now? [Y/n]` (only the names that are missing). One line before it says where they
+  come from (this computer's own packages; Chrome from Google's signed source, dl.google.com), and the commands are printed in
+  full before anything asks for a password: they are the same text the app's Computer tools page runs. The
+  answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no. A no to
+  `curl` or `tmux` prints the command to run yourself and stops; a no when only the recommended ones were asked lets the
+  install go on. On yes it runs your package manager in plain view — `apt-get`
+  (after `apt-get update`) or `dnf` for the recommended ones; `apt-get`, `dnf`, `yum`, `pacman`, `zypper` or `apk` for tmux — with `sudo` unless you are root, and checks again
+  before it goes on. On a Mac, tmux and the recommended ones come from Homebrew when you have it (the installer does not install Homebrew, and never
   runs it with `sudo`). With no
-  `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
+  `sudo`, no known package manager or no terminal, it only prints the lines. A computer with Nix is only told the line: nothing is installed behind its configuration. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
-- `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
+- `FY_INSTALL_YES=1` answers every question yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
-- **git is never asked for.** It is optional: only branches, worktrees and pull requests need it, and projects, the board and chat work without it. When it is missing, the last lines say so and offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
+- **The recommended ones never stop the install, and an update does not ask again.** `git`, Chrome, the sign-in window and fonts are optional: only branches, worktrees and pull requests need git, and projects, the board and chat work without it. `FY_INSTALL_EXTRAS=0` never asks about them; a run that is an update (Ferretry is already installed there), a Nix computer, an unknown package manager, no `sudo` and no terminal never ask either. In every such case the last lines say what is missing and, for git, offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
 - It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
 
 Or grab a specific archive manually from the

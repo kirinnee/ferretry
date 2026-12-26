@@ -22,12 +22,17 @@ set -eu
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - a missing curl or tmux is installed with the host's package manager ("Install tmux now? [Y/n]"). The
-#     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
-#     never passes through this script. Homebrew is never run with sudo, and Homebrew itself is never installed.
-#   git is NOT asked for and never stops the install: only branches, worktrees and pull requests need it. When it is
-#   missing the last lines say so, with the command for this system. On a Mac that means the installer never waits for
-#   Apple's Command Line Tools (their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
+#   - packages, in ONE question ("Install tmux, git, Google Chrome now? [Y/n]"): a missing curl or tmux (the install cannot go on
+#     without them) and, on a FIRST install only, the recommended ones too: git, Google Chrome, a sign-in window (Xvfb and x11vnc) and,
+#     on Linux, fonts. One line before the question says where they come from (the computer's own packages; Google Chrome from Google's
+#     signed source, dl.google.com). The commands are printed in full, before anything asks for a password, and are the same text the
+#     app's Computer tools page runs (scripts/release/tests/tools-script.test.ts holds the two equal); they run in plain view and sudo
+#     asks for its password itself, on its own terminal, so a password never passes through this script. Homebrew is never run with
+#     sudo, and Homebrew itself is never installed. A "no" when only recommended ones were asked lets the install go on. The
+#     recommended ones never stop the install: an UPDATE (Ferretry is already installed here), a Nix computer (nothing is installed
+#     behind its configuration), a manager this script does not know, no sudo, no terminal and FY_INSTALL_EXTRAS=0 only get the closing
+#     lines, which say what is missing and how to get it (git: the command for this system; on a Mac the installer never waits for
+#     Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
