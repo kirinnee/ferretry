@@ -649,7 +649,7 @@ describe('every block is said once, as soon as it is final (review 4015, round 1
     expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a0', text: '<voice>Old.</voice>' }] })).toBe('');
   });
 
-  test("a block that closes in the same look as the person's next message is the turn before's last words: said, in order, and reported as earlier", () => {
+  test("a block that closes in the same look as the person's next message is the turn before's: it is NEVER said (the person's message stops it)", () => {
     const reader = createLiveReader();
     reader.observe([person('u0')], LIVE);
     const ask = person('u1');
@@ -658,21 +658,18 @@ describe('every block is said once, as soon as it is final (review 4015, round 1
     ).toEqual([{ id: 'a1#0', text: 'Part one.', kind: 'first' }]);
     const closed = ferret('<voice>Part one.</voice>\n\n<voice>Final bit.</voice>');
     const looked = reader.observe([person('u0'), ask, closed, person('u2')], LIVE);
-    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'Final bit.', kind: 'line' }]);
-    expect(looked.earlier).toEqual(['a1#1']);
+    expect(looked.lines).toEqual([]);
     expect(looked.newTurn).toBe(true);
 
-    // A whole reply that arrives together with the next message is said too, and the new turn's first line is first again.
+    // A whole reply that arrives together with the next message is not said either; the new turn's first line is first again.
     const fresh = createLiveReader();
     fresh.observe([person('u0')], LIVE);
     const both = fresh.observe(
       [person('u0'), ask, ferret('<voice>All of it.</voice>'), person('u2'), ferret('<voice>Next.</voice>', 'a2')],
       LIVE,
     );
-    expect(both.lines).toEqual([
-      { id: 'a1#0', text: 'All of it.', kind: 'line' },
-      { id: 'a2#0', text: 'Next.', kind: 'first' },
-    ]);
+    expect(both.lines).toEqual([{ id: 'a2#0', text: 'Next.', kind: 'first' }]);
+    expect(both.newTurn).toBe(true);
   });
 
   test("a reply the person's bare stop began is never said, and what closed with it is not said either", () => {
@@ -690,6 +687,93 @@ describe('every block is said once, as soon as it is final (review 4015, round 1
       LIVE,
     );
     expect(looked.lines).toEqual([]);
+  });
+});
+
+describe('only the newest message speaks (owner 2026-12-24)', () => {
+  const ask = person('u1');
+  const one = ferret('<voice>On it.</voice>');
+
+  test('several voice blocks of the SAME message are all said, in order, and say nothing of a newer message', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    expect(reader.observe([person('u0'), ask, one], LIVE).newer).toBeUndefined();
+    const grown = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>');
+    const looked = reader.observe([person('u0'), ask, grown], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'Checking.', kind: 'line' }]);
+    expect(looked.newer).toBeUndefined();
+  });
+
+  test('the first closed voice line of a NEWER message says `newer`: whatever the voice had of the older message stops', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), ask, one], LIVE);
+    const looked = reader.observe([person('u0'), ask, one, tool(), ferret('<voice>Found it.</voice>', 'a2')], LIVE);
+    expect(looked.newer).toBe(true);
+    expect(looked.lines).toEqual([{ id: 'a2#0', text: 'Found it.', kind: 'line' }]);
+    // Its second block is the same message: no second stop.
+    const more = ferret('<voice>Found it.</voice>\n\n<voice>Fixed.</voice>', 'a2');
+    const again = reader.observe([person('u0'), ask, one, tool(), more], LIVE);
+    expect(again.newer).toBeUndefined();
+    expect(again.lines).toEqual([{ id: 'a2#1', text: 'Fixed.', kind: 'line' }]);
+  });
+
+  test('a newer message with NO voice line stops nothing', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), ask, one], LIVE);
+    const plain = ferret('Just plain words.', 'a2');
+    const looked = reader.observe([person('u0'), ask, one, plain], LIVE);
+    expect(looked.newer).toBeUndefined();
+    expect(looked.lines).toEqual([]);
+    // The message after it that DOES have one is newer than the one that spoke.
+    expect(reader.observe([person('u0'), ask, one, plain, ferret('<voice>Done.</voice>', 'a3')], LIVE).newer).toBe(
+      true,
+    );
+  });
+
+  test('two messages that close in one look: only the newest is offered, the older is never said now or later', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), ask, one, ferret('<voice>Newest.</voice>', 'a2')];
+    const looked = reader.observe(rows, LIVE);
+    expect(looked.lines).toEqual([{ id: 'a2#0', text: 'Newest.', kind: 'first' }]);
+    expect(looked.newer).toBeUndefined();
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+  });
+
+  test('the end-of-turn reading covers only the newest message, and never an older one once a newer one has spoken', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), ask, one], LIVE);
+    reader.accepted('a1#0')('failed');
+    const two = ferret('<voice>Found it.</voice>', 'a2');
+    reader.observe([person('u0'), ask, one, two], LIVE);
+    reader.accepted('a2#0')('played');
+    const pickBoth = {
+      markdown: 'x',
+      rows: [
+        { id: 'a1', text: one.text },
+        { id: 'a2', text: two.text },
+      ],
+    };
+    expect(reader.unsaid(pickBoth)).toBe('');
+    // A late pick of only the older message (a failure that is told afterwards) says nothing either.
+    expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a1', text: one.text }] })).toBe('');
+  });
+
+  test('nothing of the newest was said: only it is read, as its own voice lines', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const two = ferret('<voice>Found it.</voice>\n\n<voice>Fixed.</voice>', 'a2');
+    const pickBoth = {
+      markdown: 'x',
+      rows: [
+        { id: 'a1', text: one.text },
+        { id: 'a2', text: two.text },
+      ],
+    };
+    expect(reader.unsaid(pickBoth)).toBe('<voice>Found it.</voice>\n\n<voice>Fixed.</voice>');
   });
 });
 
