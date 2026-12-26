@@ -213,7 +213,10 @@ export interface RootPublishOptions {
  * A file written in PIECES (the large-file upload door): a private temp file is made, written at offsets as pieces
  * arrive, and at the end checked and moved onto its name, so neither side ever holds the whole file. The temp (`part`)
  * and the name (`to`) are paths of this one root; every step goes through the fenced, descriptor-reached folder and no
- * link is followed. A host that reaches no open folder by a path (macOS today) refuses `no_descriptor_reach`.
+ * link is followed. Where a path reaches an open folder (Linux, `/proc/self/fd`) the part is opened through it; where none does
+ * (macOS) it is opened by the held folder's own `openat` (`O_RDWR`, never `O_CREAT`), proven first to be the folder it was opened
+ * on, exactly as `openFile` does. **The macOS way is tested on Linux with the descriptor path off and the descriptor calls on,
+ * as the other rows are; it has not been run on a Mac (none was available).** A host with neither refuses `no_descriptor_reach`.
  */
 export interface RootPieces {
   /** Makes the NEW private temp (`0600`, `O_EXCL | O_NOFOLLOW`; missing folders `0700`, synced). `exists` when the name is taken. */

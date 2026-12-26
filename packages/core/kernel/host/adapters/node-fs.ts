@@ -598,8 +598,23 @@ export function nodeFs(
           });
         return await openReadAt(`${descriptorFolder}/${String(handle.fd)}/${leaf}`);
       },
-      openPiece: reached
-        ? async leaf => {
+      openPiece: !reached
+        ? at?.openPiece === undefined
+          ? undefined
+          : async leaf => {
+              if (!isSingleName(leaf))
+                throw Object.assign(new Error('EINVAL: that is not one plain name'), { code: 'EINVAL' });
+              const held = await (at.openPiece as NonNullable<typeof at.openPiece>)(leaf);
+              return {
+                identity: held.identity,
+                writeAt: async (offset: number, bytes: Uint8Array) => await held.writeAt(offset, bytes),
+                readAt: async (offset: number, length: number) => await held.readAt(offset, length),
+                stat: async () => await held.stat(),
+                sync: async () => await held.sync(),
+                close: async () => await held.close(),
+              };
+            }
+        : async leaf => {
             if (!isSingleName(leaf))
               throw Object.assign(new Error('EINVAL: that is not one plain name'), { code: 'EINVAL' });
             const now = await handle.stat({ bigint: true });
@@ -608,8 +623,7 @@ export function nodeFs(
                 code: 'EBADF',
               });
             return await openPieceAt(`${descriptorFolder}/${String(handle.fd)}/${leaf}`);
-          }
-        : undefined,
+          },
       renameNoReplace:
         noReplaceCall === undefined
           ? undefined

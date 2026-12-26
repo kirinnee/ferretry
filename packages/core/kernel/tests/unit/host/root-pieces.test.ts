@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { linkSync, mkdirSync, openSync, renameSync, unlinkSync } from 'node:fs';
 import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err, ok } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
 import type { RootHandle } from '../../../contract/ports.ts';
 import { type HostFs, nodeFs } from '../../../host/adapters/node-fs.ts';
+import { type DescriptorCalls, isSingleName } from '../../../host/adapters/pinned/descriptor-calls.ts';
 import { RootError, rootsPortFor } from '../../../host/roots.ts';
 
 /**
@@ -27,6 +29,25 @@ interface World {
   readonly folder: string;
   readonly open: (change?: (disk: HostFs) => HostFs) => RootHandle;
 }
+
+/** The descriptor calls over `/proc/self/fd`, standing in for the C library's `openat`, `renameat`, … where no path reaches an open folder (macOS). */
+const descriptorStandIn = (): DescriptorCalls => {
+  const through = (fd: number, name: string): string => {
+    if (!isSingleName(name)) throw Object.assign(new Error('EINVAL: name'), { code: 'EINVAL' });
+    return `/proc/self/fd/${String(fd)}/${name}`;
+  };
+  return {
+    openat: (fd, name, flags, mode) => openSync(through(fd, name), flags, mode),
+    renameat: (from, fromName, to, toName) => renameSync(through(from, fromName), through(to, toName)),
+    linkat: (from, fromName, to, toName) => linkSync(through(from, fromName), through(to, toName)),
+    unlinkat: (fd, name) => unlinkSync(through(fd, name)),
+    mkdirat: (fd, name, mode) => mkdirSync(through(fd, name), { mode }),
+  };
+};
+
+/** A host that reaches no open folder by a path but has the descriptor calls: what macOS is, spelled on Linux. */
+const macOsLike = (): HostFs =>
+  nodeFs(() => 'r', { descriptorFolder: '/nonexistent-descriptor-folder', descriptorCalls: descriptorStandIn });
 
 async function world(): Promise<World> {
   const parent = await mkdtemp(`${tmpdir()}/fy-root-pieces-`);
@@ -261,5 +282,49 @@ describe('a file written in pieces', () => {
     ).root('harness-history', { subfolder: parent });
     const part = named(root, 'u1.part');
     expect(await refusal(async () => await pieces(root).begin(part))).toBe('read_only');
+  });
+});
+
+describe('on a host that reaches no open folder by a path (macOS), the part is opened by the held folder', () => {
+  test('begin, write at offsets, hold, finish: the same file as on Linux, through the folder’s own openat', async () => {
+    const w = await world();
+    const root = w.open(() => macOsLike());
+    const part = named(root, 'up/part');
+    const target = named(root, 'done/clip.bin');
+    const whole = bytes('0123456789ab');
+    expect(await root.pieces?.begin(part)).toEqual({ outcome: 'begun' });
+    expect((await root.pieces?.write(part, 0, whole.subarray(0, 5)))?.size).toBe(5);
+    expect((await root.pieces?.write(part, 5, whole.subarray(5)))?.size).toBe(12);
+    expect(await root.pieces?.held(part)).toMatchObject({ size: 12 });
+    expect(await root.pieces?.finish(part, target, { size: 12, sha256: sha(whole) })).toEqual({ outcome: 'published' });
+    expect(new Uint8Array(await readFile(`${w.folder}/done/clip.bin`))).toEqual(whole);
+    expect(await readdir(`${w.folder}/up`)).toEqual([]);
+  });
+
+  test('a write to a part that is not there never makes one, and a link in its place is not followed', async () => {
+    const w = await world();
+    const root = w.open(() => macOsLike());
+    await mkdir(`${w.folder}/up`);
+    const part = named(root, 'up/part');
+    expect(await root.pieces?.held(part)).toBeUndefined();
+    await expect(root.pieces?.write(part, 0, bytes('x'))).rejects.toBeDefined();
+    expect(await readdir(`${w.folder}/up`)).toEqual([]);
+    await writeFile(`${w.parent}/outside`, 'OUTSIDE');
+    await symlink(`${w.parent}/outside`, `${w.folder}/up/part`);
+    await expect(root.pieces?.write(part, 0, bytes('x'))).rejects.toBeDefined();
+    expect(await readFile(`${w.parent}/outside`, 'utf8')).toBe('OUTSIDE');
+  });
+
+  test('a host with no descriptor calls at all still refuses no_descriptor_reach', async () => {
+    const w = await world();
+    const blind = (): HostFs =>
+      nodeFs(() => 'r', {
+        descriptorFolder: '/nonexistent-descriptor-folder',
+        descriptorCalls: () => {
+          throw new Error('the C library could not be loaded');
+        },
+      });
+    const root = w.open(() => blind());
+    await expect(root.pieces?.begin(named(root, 'up/part'))).rejects.toMatchObject({ refusal: 'no_descriptor_reach' });
   });
 });
