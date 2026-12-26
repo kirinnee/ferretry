@@ -31,7 +31,7 @@ describe('the setup bar after a pairing from the /start stepper', () => {
       { id: 'walked-1', label: 'Install' },
       { id: 'walked-2', label: 'Pair' },
     ]);
-    expect(walked?.segments.slice(3)).toEqual(own?.segments ?? []);
+    expect(walked?.segments.slice(3)).toEqual([...(own?.segments ?? [])]);
     expect(walked?.step).toBe((own?.step ?? 0) + 3);
     expect(walked?.of).toBe((own?.of ?? 0) + 3);
     // the lit segment stays the flow's own page, so the three before it read as done

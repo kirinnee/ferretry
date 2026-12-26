@@ -5,6 +5,7 @@ import {
   readStartState,
   shortStartAddress,
   START_STATE_KEY,
+  type StartState,
   type StartStorage,
   startSteps,
   writeStartState,
@@ -59,7 +60,7 @@ describe('the kept step', () => {
   });
 
   it('is step 1 with the guessed computer for missing, foreign, damaged or unreadable storage, never an error', () => {
-    const fresh = { step: 'computer', computer: 'debian', nix: false };
+    const fresh: StartState = { step: 'computer', computer: 'debian', nix: false };
     expect(readStartState(undefined, 'debian')).toEqual(fresh);
     expect(readStartState(memory(), 'debian')).toEqual(fresh);
     for (const raw of [
@@ -82,8 +83,12 @@ describe('the kept step', () => {
         throw new Error('blocked');
       },
     };
-    expect(readStartState(throwing, 'mac')).toEqual({ step: 'computer', computer: 'mac', nix: false });
-    expect(() => writeStartState(throwing, fresh as never)).not.toThrow();
+    expect(readStartState(throwing, 'mac')).toEqual({
+      step: 'computer',
+      computer: 'mac',
+      nix: false,
+    } satisfies StartState);
+    expect(() => writeStartState(throwing, fresh)).not.toThrow();
     expect(() => clearStartState(throwing)).not.toThrow();
   });
 
