@@ -5,7 +5,8 @@
  *   - the main button stands at the SAME place on every short page, and on a phone at the lower edge of the window;
  *   - `data-stuck` is on only while something of the page is really hidden behind the foot, and the stuck foot is never a plain block
  *     (the painting goes on under it);
- *   - a focused field is never behind the foot.
+ *   - a focused field is never behind the foot;
+ *   - the veil of a stuck foot is ONE colour from edge to edge: what it adds to the page is the same inside the column and just outside it.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import type { Page } from 'playwright-core';
@@ -53,6 +54,22 @@ const foot = (page: Page): Promise<Foot> =>
       borderImage: getComputedStyle(footer).borderImageSource,
     };
   });
+
+/** The colour of one pixel of the window (a 1 x 1 shot, read back through a canvas). */
+const pixel = async (page: Page, x: number, y: number): Promise<readonly number[]> => {
+  const shot = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, type: 'png' });
+  return await page.evaluate(async (data: string) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  }, shot.toString('base64'));
+};
 
 const open = async (page: Page, run: { goto: (path: string) => Promise<void> }, kase: string): Promise<void> => {
   await run.goto(`/?theme=watercolour-light&case=${kase}`);
@@ -108,5 +125,47 @@ for (const cell of CELLS)
           return { bottom: input.getBoundingClientRect().bottom, footerTop: footer.getBoundingClientRect().top };
         });
         expect(place.bottom, 'the focused field ends above the foot').toBeLessThanOrEqual(place.footerTop + 1);
+      }));
+  });
+
+// The veil of a stuck foot, light and dark, on a phone and a wide window: over ONE flat ground (the painting, the cards and the grain are
+// taken away, so what is under the foot is the same colour everywhere) the foot's colour is the same inside the column and just outside it.
+for (const cell of [
+  { width: 390, height: 844, mode: 'light' as const },
+  { width: 390, height: 844, mode: 'dark' as const },
+  { width: 1280, height: 720, mode: 'light' as const },
+  { width: 1280, height: 720, mode: 'dark' as const },
+])
+  describe(`the stuck foot is one veil from edge to edge ${cell.width} ${cell.mode}`, () => {
+    it('inside the column and just outside it the foot has the same colour', () =>
+      scene.open(cell, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${cell.mode}&case=legacy`);
+        await page.waitForSelector('[data-step-page]');
+        await settled(page);
+        await page.addStyleTag({
+          content:
+            'html,body,.fy-sf-root{background:#7a7a7a !important;background-image:none !important}' +
+            '.fy-sf-root *:not(.fy-spf__footer){background-image:none !important}' +
+            '.fy-sf-root > :not(.fy-spf){display:none !important}' +
+            '.fy-spf{background:#7a7a7a !important}',
+        });
+        // A short page is not stuck by itself: the veil is looked at where the foot is made stuck by hand.
+        const where = await page.evaluate(() => {
+          const footer = document.querySelector('.fy-spf__footer') as HTMLElement;
+          footer.dataset.stuck = 'true';
+          const column = (document.querySelector('.fy-spf__page') as HTMLElement).getBoundingClientRect();
+          return {
+            y: Math.round(footer.getBoundingClientRect().top + 6),
+            inside: Math.round(column.left + column.width / 2),
+            outside: Math.max(1, Math.round(column.left / 2)),
+          };
+        });
+        const inside = await pixel(page, where.inside, where.y);
+        const outside = await pixel(page, where.outside, where.y);
+        for (let index = 0; index < 3; index += 1)
+          expect(
+            Math.abs((inside[index] ?? 0) - (outside[index] ?? 0)),
+            `channel ${index}: inside the column ${JSON.stringify(inside)}, just outside ${JSON.stringify(outside)}`,
+          ).toBeLessThanOrEqual(2);
       }));
   });
