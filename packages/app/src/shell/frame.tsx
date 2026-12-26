@@ -197,7 +197,6 @@ export function Frame() {
                 route={route}
                 findRef={findRef}
                 onFind={openBar}
-                covered={over !== undefined}
               />
             )}
             <div className="fy-body">

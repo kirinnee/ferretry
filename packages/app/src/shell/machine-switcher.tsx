@@ -8,6 +8,7 @@ import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { hostFileIsNamed, readHostFile } from './name-machine.tsx';
 import { showsNameStep } from './nav-targets.ts';
+import { usePageCovered } from './overlay-layers.tsx';
 
 /**
  * THE MACHINE SWITCHER, like v4's: an item that says which machine is on screen and opens a menu (the shared
@@ -114,16 +115,9 @@ function useReach(daemon: string | undefined): Reach | undefined {
  * nothing is drawn; with two or more it is a small item (the machine's name and a status dot) that opens the menu. In the slim
  * rail it is the dot alone, named for assistive tech. A machine that goes by its host name is offered "Name this machine".
  */
-export function MachineItem({
-  covered,
-  daemon,
-  rail,
-}: {
-  /** An overlay screen lies over the page: the naming step cannot open under it, so it is not offered. */
-  readonly covered: boolean;
-  readonly daemon: string | undefined;
-  readonly rail: boolean;
-}) {
+export function MachineItem({ daemon, rail }: { readonly daemon: string | undefined; readonly rail: boolean }) {
+  // Under an overlay screen the naming step cannot open, so it is not offered.
+  const covered = usePageCovered();
   const { runtime } = useShell();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);

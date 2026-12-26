@@ -53,7 +53,6 @@ export function Drawer({
   route,
   findRef,
   onFind,
-  covered,
 }: {
   /** The machine this page is on (none on the list and device pages). */
   readonly daemon: string | undefined;
@@ -62,8 +61,6 @@ export function Drawer({
   readonly route: Route;
   readonly findRef: RefObject<HTMLButtonElement | null>;
   readonly onFind: () => void;
-  /** An overlay screen lies over the page. */
-  readonly covered: boolean;
 }) {
   useApplyPanelWidths();
   const { viewport, plan } = useShell();
@@ -105,7 +102,7 @@ export function Drawer({
         aria-label="Menu"
         {...(phone ? { role: 'dialog', 'aria-modal': true, tabIndex: -1, onKeyDown } : {})}
       >
-        <MachineItem covered={covered} daemon={daemon} rail={rail} />
+        <MachineItem daemon={daemon} rail={rail} />
         <div className="fy-drawer__bar">
           <DrawerFind findRef={findRef} onOpen={onFind} rail={rail} />
           {/* This device's status indicators (a slow link): beside Find on a wide screen, and in the phone's menu, which a
