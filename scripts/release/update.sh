@@ -14,10 +14,10 @@ set -euo pipefail
 # WHAT HOLDS, whatever fails (scripts/release/tests/update.test.ts):
 #   - `fy` in /nix/store: `nix-update.sh` at one fixed commit does everything. `fy` in ~/.local/bin: the preview's installer, after a
 #     copy. Any other `fy`, no `fy`, or one that is not version 5: nothing is touched. It never goes from one way to the other.
-#   - Everything is downloaded and checked before anything stops; the installer then reads the files that are here. The version
-#     that runs already is said to be the newest one, and nothing stops.
+#   - Everything is downloaded, and the programs are checked, before anything stops; the installer then reads the files that are here.
+#     The version that is here already is said to be the newest one, and nothing stops.
 #   - No copy, no update; a copy gets its real name only when it is complete.
-#   - Ferretry that was stopped by this script is started again, also when the installer fails, and the last line says what is true.
+#   - Ferretry that was stopped by this script is started again, also after Ctrl-C, and the last line says what is true.
 #     One that was off before stays off.
 #   - It deletes nothing of yours.
 #
@@ -89,12 +89,22 @@ by_installer() {
   home="${FY_HOME:-${HOME}/.ferretry}"
   case "${home}" in /*) ;; *) fail "FY_HOME must be a full path, not ${home}" ;; esac
   [ -f "${home}/home.json" ] || fail "${home} is not a Ferretry 5 folder"
-  # The folder itself, also when its name is a link: a copy of the link would be no copy.
+  # The folder itself, also when its name is a link: a copy of the link would be no copy. The installer gets the name as it was
+  # given: its service names that one, and it refuses another.
+  named="${home%/}"
   home="$(cd "${home}" && pwd -P)"
   # A shell of su, sudo or cron has no way to the person's services: every start would fail there, after the stop.
   if [ -e "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/fyd.service" ] && ! systemctl --user show-environment >/dev/null 2>&1; then
     fail "this shell cannot reach the service Ferretry runs in (a shell of su, sudo or cron cannot): log in as yourself, for example over SSH, then run this line again"
   fi
+  # The programs in ~/.local/bin are not the ones that run: a second Ferretry, from Nix, has the service.
+  if service_programs | grep -Eq '/nix/store/|/\.nix-profile/|/nix/profile/'; then
+    fail "there are two Ferretrys here: ${fy}, and one from Nix, which is the one that runs. Run export PATH=\"\$HOME/.nix-profile/bin:\$PATH\", then this line again"
+  fi
+  # The installer needs both, also for files that are here: it would ask for them, and for a password, after the stop.
+  for tool in curl tmux; do
+    command -v "${tool}" >/dev/null || fail "${tool} is not installed. Install it (on Ubuntu and Debian: sudo apt install ${tool}), then run this line again"
+  done
   # The same lock as nix-update.sh. The daemon that is started below never keeps it (9<&-).
   exec 9<"${home}/home.json"
   flock -n 9 || fail "this line runs already in another terminal"
@@ -112,6 +122,10 @@ by_installer() {
     said="You already have the newest version. Nothing was changed"
     return 0
   fi
+  if same_programs && is_off; then
+    said="You already have the newest version, and nothing was changed. Ferretry is off: fy daemon restart starts it"
+    return 0
+  fi
 
   stop_ferretry
   echo "📦 Copying your data"
@@ -123,7 +137,7 @@ by_installer() {
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   service=1
   [ "${off}" = no ] || service=0
-  VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${home}" \
+  VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
     FY_INSTALL_SERVICE="${service}" FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}"
   [ "${off}" = yes ] || said="${said}. Now press Reload in the app"
@@ -166,8 +180,35 @@ service_runs() {
   [ -n "${pid}" ] && [ "$(readlink "/proc/${pid}/exe" 2>/dev/null || true)" = "${bin}/fyd" ] && is_running
 }
 
+# What the service would start, and what it runs now.
+service_programs() {
+  systemctl --user show -p ExecStart --value fyd 2>/dev/null || true
+  pid="$(systemctl --user show -p MainPID --value fyd 2>/dev/null || true)"
+  readlink "/proc/${pid:-0}/exe" 2>/dev/null || true
+}
+
 is_running() {
   "${fy}" daemon status >/dev/null 2>&1
+}
+
+is_off() {
+  ! is_running && [ ! -e "${home}/run/daemon.json" ] && ! is_starting
+}
+
+# A daemon of this folder that lives, also one that is only starting and says so nowhere yet; as in nix-update.sh. A daemon's
+# helpers run the same program with a word of their own and are left out by it; a word that is not known here counts as a daemon.
+is_starting() {
+  while IFS= read -r link; do
+    words=()
+    mapfile -d '' -t words 2>/dev/null <"${link%/exe}/cmdline" || true
+    case "${words[1]:-}" in tails | work | --plugin-child | --check | --print-config | --version | -v | --help | -h) continue ;; esac
+    theirs="" their_user=""
+    while IFS= read -r -d '' pair; do
+      case "${pair}" in FY_HOME=*) theirs="${pair#FY_HOME=}" ;; HOME=*) their_user="${pair#HOME=}" ;; esac
+    done 2>/dev/null <"${link%/exe}/environ" || true
+    [ "$(readlink -m "${theirs:-${their_user}/.ferretry}")" != "${home}" ] || return 0
+  done < <(find /proc/[0-9]*/exe -lname '*/fyd' 2>/dev/null || true)
+  return 1
 }
 
 # It answers, and its service owns it: a bare one that somebody's fy command started ends with nobody to start it again.
@@ -189,7 +230,7 @@ stop_ferretry() {
 # every start; one that starts this very moment writes there a little later, so the look waits for it.
 still_stopped() {
   sleep 3
-  if is_running || [ -n "$(find "${home}/run" \( -newer "${scratch}/stopped" -o -newercm "${scratch}/stopped" \) 2>/dev/null)" ]; then
+  if is_running || is_starting || [ -n "$(find "${home}/run" \( -newer "${scratch}/stopped" -o -newercm "${scratch}/stopped" \) 2>/dev/null)" ]; then
     fail "Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   fi
 }
@@ -223,7 +264,9 @@ finish() {
   trap '' INT HUP TERM
   trap - EXIT
   set +e
-  if [ "${stopped}" = yes ] && ! runs_well; then
+  # After anything but a good end it is started again without a look first: a stop that Ctrl-C cut off goes on by itself, so a
+  # Ferretry that still answers now can be off a second later.
+  if [ "${stopped}" = yes ] && { [ "${status}" != 0 ] || ! runs_well; }; then
     for pause in 5 15 40; do
       "${fy}" daemon restart 9<&- && break
       echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"

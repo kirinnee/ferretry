@@ -7,6 +7,7 @@ import { afterEach, describe as describeAnywhere, expect, test as testAnywhere }
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -43,6 +44,9 @@ interface Machine {
   readonly running?: boolean;
   /** The release holds the programs that are installed already. */
   readonly nothingNew?: boolean;
+  /** The service is the one of a Nix install. */
+  readonly nixService?: boolean;
+  readonly noTmux?: boolean;
   /** The folder is a link to another place. */
   readonly linked?: boolean;
   /** Shell lines a stub runs before its own answer, by the call it stands in front of. */
@@ -103,7 +107,24 @@ const machine = (made: Machine = {}) => {
   program(join(bin, 'sleep'), 'sleep', ':');
   program(join(bin, 'sync'), 'sync', ':');
   // The service's process is one that does not exist, unless `readlink` says below that it runs `~/.local/bin/fyd`.
-  program(join(bin, 'systemctl'), 'systemctl', 'case "$*" in *MainPID*) echo 4242 ;; esac');
+  const service = made.nixService === true ? '/nix/store/abc-fy/bin/fyd' : `${local}/fyd`;
+  program(
+    join(bin, 'systemctl'),
+    'systemctl',
+    `case "$*" in *MainPID*) echo 4242 ;; *ExecStart*) echo '{ path=${service} ; }' ;; esac`,
+  );
+  if (made.noTmux !== true) program(join(bin, 'tmux'), 'tmux', ':');
+  // A process that looks like a daemon of this folder: a shell under the name fyd, which ends when this machine is removed.
+  copyFileSync(BASH, join(root, 'fyd'));
+  chmodSync(join(root, 'fyd'), 0o755);
+  Bun.spawnSync(['mkfifo', join(root, 'pipe')]);
+  writeFileSync(join(root, 'daemon'), 'exec 3<>"$1"; while [ -e "$1" ]; do read -r -t 0.1 _ <&3; done');
+  program(
+    join(bin, 'start-a-daemon'),
+    'start-a-daemon',
+    `'${root}/fyd' '${root}/daemon' '${root}/pipe' </dev/null >/dev/null 2>&1 &
+    until [ "$(readlink "/proc/$!/exe")" = '${root}/fyd' ]; do :; done`,
+  );
   program(join(bin, 'tar'), 'tar', `exec '${Bun.which('tar') ?? '/usr/bin/tar'}' "$@"`);
   if (made.freeKb !== undefined) program(join(bin, 'df'), 'df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
   if (made.nothingNew === true) {
@@ -123,7 +144,7 @@ const machine = (made: Machine = {}) => {
   writeFileSync(join(release, 'preview.txt'), 'commit=0000000000000000000000000000000000000000\n');
   writeFileSync(
     join(release, 'install.sh'),
-    `echo "installer $VERSION $CHANNEL service=$FY_INSTALL_SERVICE pair=$FY_INSTALL_PAIR" >>'${log}'
+    `echo "installer $VERSION $CHANNEL service=$FY_INSTALL_SERVICE pair=$FY_INSTALL_PAIR" >>'${log}'; echo "$FY_HOME" >'${root}/named'
 ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; [ "$FY_INSTALL_SERVICE" = 0 ] || : >'${root}/running'`}
 `,
   );
@@ -144,6 +165,7 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     beside,
     running: () => existsSync(join(root, 'running')),
     build: () => readFileSync(join(local, 'fyd'), 'utf8'),
+    named: () => readFileSync(join(root, 'named'), 'utf8').trim(),
     copied: (name: string) => readFileSync(join(real, '..', name, 'data'), 'utf8'),
     run: (env: Readonly<Record<string, string>> = {}) => {
       const ran = Bun.spawnSync([BASH, SCRIPT], {
@@ -177,6 +199,8 @@ describe('a computer it must not touch', () => {
     ['not enough room on the disk', { freeKb: 1000 }, 'not enough free disk space'],
     ['the archive cannot be downloaded', { missing: ARCHIVE }, `${ARCHIVE} could not be downloaded`],
     ['the installer cannot be downloaded', { missing: 'install.sh' }, 'install.sh could not be downloaded'],
+    ['tmux is missing, which the installer would ask for after the stop', { noTmux: true }, 'tmux is not installed'],
+    ['a second one from Nix has the service', { nixService: true }, 'there are two Ferretrys here'],
     ['files of two builds at once', { brokenSum: true }, 'is not the one of its checksum'],
   ] as const satisfies readonly (readonly [string, Machine, string])[])
     test(`${name}: nothing is stopped, copied or installed`, () => {
@@ -211,6 +235,15 @@ describe('installed with the install line', () => {
     expect(ran.calls).toEqual([]);
   });
 
+  test('the newest version is there and off: it stays off, and no copy is made', () => {
+    const it = machine({ nothingNew: true, running: false });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(ran.last).toStartWith('✅ You already have the newest version, and nothing was changed. Ferretry is off');
+    expect(ran.calls).toEqual([]);
+    expect(it.beside()).toEqual([]);
+  });
+
   test('the installer fails after the stop: Ferretry runs again, and the copy is named', () => {
     const it = machine({ installer: 'exit 1' });
     const ran = it.run();
@@ -242,12 +275,27 @@ describe('installed with the install line', () => {
     expect(it.build()).toBe('fyd old');
   });
 
+  test('Ctrl-C while it stops: it is started again, though it still answers at that moment', () => {
+    const it = machine({ before: { 'fy daemon stop': 'kill -INT "$PPID"; exit 130' } });
+    const ran = it.run();
+    expect(ran.code).toBe(130);
+    expect(ran.calls).toEqual(['fy daemon stop', 'fy daemon restart']);
+    expect(ran.last).toStartWith('❌ NOT done.');
+  });
+
   test('somebody starts Ferretry while it copies: that copy is not taken for a good one', () => {
     const it = machine({ before: { 'sync -f': ': >"$TMPDIR/running"' } });
     const ran = it.run();
     expect(ran.said).toContain('Ferretry was started meanwhile');
     expect(ran.calls).not.toContain(INSTALLED);
     expect(it.beside().every(name => name.endsWith('.part'))).toBe(true);
+  });
+
+  test('a daemon that is only starting while it copies, and says so nowhere yet: no good copy either', () => {
+    const it = machine({ before: { 'tar -C': 'start-a-daemon' } });
+    const ran = it.run();
+    expect(ran.said).toContain('Ferretry was started meanwhile');
+    expect(ran.calls).not.toContain(INSTALLED);
   });
 
   test('Ferretry was off before: it is updated and stays off', () => {
@@ -259,9 +307,10 @@ describe('installed with the install line', () => {
     expect(it.running()).toBe(false);
   });
 
-  test('the folder is a link: the data itself is copied, not the link', () => {
+  test('the folder is a link: the data itself is copied, and the installer gets the name the service knows', () => {
     const it = machine({ linked: true });
     expect(it.run().code).toBe(0);
+    expect(it.named()).toBe(join(it.user, '.ferretry'));
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
   });
 });
