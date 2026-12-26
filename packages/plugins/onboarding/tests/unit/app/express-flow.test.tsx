@@ -254,7 +254,7 @@ describe('Express, as the person meets it', () => {
     await turns(40);
     expect(find('[data-express-problem]')?.textContent).toContain('There is no money left on your DeepSeek account.');
     // Try again asks for a new ferret, and the one that failed is ended.
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.stops).toEqual(['f1']);
     expect(new Set(fake.starts.map(start => start.requestId)).size).toBe(2);
@@ -439,7 +439,7 @@ describe('Express, as the person meets it', () => {
       }),
     });
     await turns(40);
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.starts).toHaveLength(1);
     stop.release();
@@ -450,7 +450,7 @@ describe('Express, as the person meets it', () => {
     refuses = false;
     stop = gate();
     stop.release();
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     expect(fake.stops).toEqual(['f1']);
     expect(fake.starts).toHaveLength(2);
@@ -469,7 +469,7 @@ describe('Express, as the person meets it', () => {
       }),
     });
     await turns(40);
-    await press('[data-step-next]');
+    await press('[data-express-retry]');
     await turns(40);
     await press('[data-step-back]');
     await turns(40);
