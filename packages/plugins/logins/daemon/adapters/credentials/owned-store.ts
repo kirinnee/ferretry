@@ -379,9 +379,11 @@ export class OwnedLoginStore {
    */
   #usageFolder(subject: CredentialSubject): string | undefined {
     const resolution = subject.resolution;
+    // A login kept in the terminal is decided by its id BEFORE anything else: the catalog gives every real one an "unavailable"
+    // (this build has no authority over the terminal's own store), which says nothing about this folder of ours.
+    if (resolution.store === 'host') return PLAIN_ID.test(subject.id) ? `${this.#base}/${subject.id}` : undefined;
     if ('unavailable' in resolution) return undefined;
     if (resolution.store === 'ferretry') return resolution.ownedDirectory;
-    if (resolution.store === 'host') return PLAIN_ID.test(subject.id) ? `${this.#base}/${subject.id}` : undefined;
     return undefined;
   }
 

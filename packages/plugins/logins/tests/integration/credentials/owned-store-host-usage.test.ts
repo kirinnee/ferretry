@@ -112,20 +112,42 @@ describe('the usage of a login shared with the terminal', () => {
     expect(await readdir(f.base)).toEqual([]);
   });
 
-  test('has no file for a login with no store to read: an environment login, or a host store that cannot be reached', async () => {
+  test('has no file for a login with no store to read: an environment login', async () => {
     const f = await fixture();
     const environment = { id: 'a-key', resolution: { harness: 'claude', store: 'environment', env: {} } } as never;
-    const unreachable = {
-      id: 'gone',
-      resolution: { harness: 'claude', store: 'host', unavailable: 'no home' },
-    } as never;
 
     await f.store.recordPassiveUsage(environment, reading(NOW, 99));
-    await f.store.recordPassiveUsage(unreachable, reading(NOW, 99));
 
     expect(await f.ports.passiveUsage(environment)).toBeUndefined();
-    expect(await f.ports.passiveUsage(unreachable)).toBeUndefined();
     expect(await readdir(f.base)).toEqual([]);
+  });
+
+  test('a login of the terminal as the CATALOG gives it (its store is "unavailable" to us, its folder is ours) is recorded, read and tied to its sign-in', async () => {
+    const f = await fixture();
+    const catalog = f.store.catalog(
+      () => new Map([['terminal-login', { harness: 'claude-code' as const, store: 'host' as const }]]),
+    );
+    const entry = await catalog.entry('terminal-login');
+    // The catalog's own answer, as production has it: not a hand-made login.
+    expect('unavailable' in entry.resolution).toBe(true);
+    const subject = { id: entry.id, resolution: entry.resolution } as never;
+    const record = reading(NOW - 1_000, 64, NOW + 3_600_000);
+
+    await f.store.recordPassiveUsage(subject, record);
+    expect(await f.ports.passiveUsage(subject)).toEqual(record);
+    expect(await f.store.hostPassiveUsage(subject, 'a'.repeat(32))).toBeUndefined();
+    await mkdir(join(f.base, 'terminal-login'), { recursive: true });
+    await writeFile(
+      join(f.base, 'terminal-login', 'usage.json'),
+      `${JSON.stringify(reading(NOW, 65, NOW + 3_600_000))}\n`,
+    );
+    expect((await f.store.hostPassiveUsage(subject, 'a'.repeat(32)))?.fiveHour?.usedPercent).toBe(65);
+    expect(JSON.parse(await readFile(join(f.base, 'terminal-login', 'seen-sign-in.json'), 'utf8'))).toMatchObject({
+      format: 1,
+      signIn: 'a'.repeat(32),
+    });
+    await f.ports.rebasePassiveUsage?.(subject, reading(NOW + 1, 40, NOW + 3_600_000));
+    expect((await f.ports.passiveUsage(subject))?.fiveHour?.usedPercent).toBe(40);
   });
 
   test('refuses a file that is not a reading: a wrong shape, extra keys, or anything beyond the percent, the reset and the time', async () => {
