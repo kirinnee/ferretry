@@ -152,8 +152,7 @@ async function x11Row(probe: HostProbe): Promise<HostToolRow> {
   const names = ['Xvfb', 'x11vnc'] as const;
   const found = await Promise.all(names.map(async name => ({ name, path: await probe.which(name) })));
   const absent = found.filter(entry => entry.path === undefined).map(entry => entry.name);
-  if (absent.length === 0)
-    return here('Xvfb and x11vnc', 'Xvfb and x11vnc are here. A real sign-in window works.', found[0]?.path, row);
+  if (absent.length === 0) return here('Xvfb and x11vnc', 'Xvfb and x11vnc are here.', found[0]?.path, row);
   return lacking(
     'Xvfb and x11vnc',
     `Signing in to a site in a real window needs Xvfb and x11vnc, and ${absent.join(' and ')} ${absent.length === 1 ? 'is' : 'are'} not on this machine.`,
