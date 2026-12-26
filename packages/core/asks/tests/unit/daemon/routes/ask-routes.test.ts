@@ -3,7 +3,6 @@ import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../..
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
-import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
@@ -170,8 +169,10 @@ describe('the list is the snapshot the app reads', () => {
   });
 });
 
-describe('verbs 5.0 removed answer 410, whoever asks', () => {
-  for (const action of [...GONE_ACTIONS, 'resolve-with-confirms']) {
+const REMOVED_ACTIONS = ['edit', 'progress', 'needs-info', 'discuss', 'surface', 'rest', 'log', 'merge', 'split'];
+
+describe('verbs 5.0 removed are refused as an invalid request (no special 410), whoever asks', () => {
+  for (const action of [...REMOVED_ACTIONS, 'resolve-with-confirms']) {
     test(`${action}`, async () => {
       const body =
         action === 'resolve-with-confirms'
@@ -190,8 +191,9 @@ describe('verbs 5.0 removed answer 410, whoever asks', () => {
             };
       for (const who of [human, agentIn(FERRET)]) {
         const answer = await send(FERRET, who, body);
-        expect([action, answer.status]).toEqual([action, 410]);
-        expect(answer.body).toContain('removed in 5.0');
+        // A body with `confirms` is refused by the schema itself, never taken with the field passed over.
+        expect([action, answer.status]).toEqual([action, 400]);
+        expect(answer.body).not.toContain('removed in 5.0');
       }
     });
   }

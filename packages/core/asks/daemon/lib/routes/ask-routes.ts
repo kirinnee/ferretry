@@ -61,7 +61,6 @@ import type { AskDb } from '../store/rows.ts';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
-import { GONE_ACTIONS, gone } from './gone.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
@@ -712,10 +711,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const apply: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
-    const raw = await parseBody(
-      call.request,
-      z.looseObject({ action: z.string().optional(), confirms: z.unknown().optional() }),
-    );
+    const raw = await parseBody(call.request, z.looseObject({ action: z.string().optional() }));
     const by = actorId(call);
     requireOwnBoard(call, ferret);
     const meta = { requestId: requestIdOf(call), by };
@@ -726,10 +722,6 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         'gone',
       );
-    // A removed verb is 410 whatever its body says: an old client's fields must not turn "gone" into "invalid".
-    if (raw.action !== undefined && (GONE_ACTIONS as readonly string[]).includes(raw.action))
-      return gone(`"${raw.action}"`);
-    if (raw.confirms !== undefined) return gone('"--confirms"');
     const parsed = AgendaActionRequestSchema.safeParse(raw);
     if (!parsed.success)
       throw new NoEffectError(
