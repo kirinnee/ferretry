@@ -15,7 +15,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
-import { TALK_FERRET } from './bad-network/talk.ts';
+import { TALK_FERRET, TALK_TOKEN } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -23,9 +23,20 @@ const shots = process.env.FY_SECRET_SET_SHOTS_DIR;
 let world: World;
 let page: Page;
 
-type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
-const asFerret = (method: string, path: string, body?: unknown) =>
-  (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
+/** A call AS the talking ferret: its own bearer, which is the one credential the agent tools accept for a ferret. */
+const asFerret = async (method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> => {
+  const response = await fetch(`${world.daemon.url}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${TALK_TOKEN}`,
+      'content-type': 'application/json',
+      'x-ferretry-client': 'cli',
+      'x-fy-request-id': crypto.randomUUID(),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, text: await response.text() };
+};
 const sleep = (ms: number) => page.waitForTimeout(ms);
 
 const VALUES = {
