@@ -116,26 +116,33 @@ export function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
 }
 
 /**
- * Whether the owner's Yes of THIS end of the login lets a ferret move although it still holds an OLDER No. A No is tied to its own end
- * (the login and its sign-in number, read from the raise key of the row that holds it): a No of an earlier end counts for nothing in a later
- * one, and a Yes counts only for the end it was given for. Goes by the end, never by the clock. It never passes: a No of THIS end (the
- * ferret's own row, or the login's `loginNo`), a No that names no end or another login (it cannot be checked), a Yes for another target, or
- * no Yes at all. `to` absent: the Yes names the target.
+ * Whether the owner's Yes of THIS end of the login lets a ferret move although it still holds an OLDER No. The Yes to the one question for an
+ * ended login promises to move ALL of its ferrets, so an earlier No gives way:
+ * - a No about an END of this login (the raise key of the row that holds it names the login's end) goes by the END, never by the clock:
+ *   an earlier end's No gives way, a No of THIS end never does (the ferret's own row, or the login's `loginNo`);
+ * - a No of another kind (a usage limit, a budget, a verdict) names no end, and can be given AFTER the Yes (its question may stand open when
+ *   the login ends): it gives way only when its `rejectedAt` is readable and strictly before the Yes of this end; the same time, a later one
+ *   or no time at all holds it.
+ * A No that names no login or another login (it cannot be checked), a Yes for another target, or no Yes at all never pass. `to` absent: the
+ * Yes names the target.
  */
 export function yesOverOlderNo(
   memory: AutoMoveMemory,
   subject: AutoMoveSubject,
-  no: { readonly raiseKey?: string },
+  no: { readonly raiseKey?: string; readonly rejectedAt?: string },
   to?: string,
 ): boolean {
   if (subject.trigger !== 'login_ended') return false;
-  const here = episodeOf(subject, 0);
-  const key = loginYesKey(subject.agent, here);
+  const key = loginYesKey(subject.agent, episodeOf(subject, 0));
   const yes = memory.loginYes?.[key];
   if (yes === undefined || (to !== undefined && yes.to !== to)) return false;
   if (memory.loginNo?.[key] !== undefined) return false;
   const given = proposalOfKey(no.raiseKey);
-  return given !== undefined && given.from === subject.agent && given.episode.replace(/-s\d+$/, '') !== here;
+  if (given === undefined || given.from !== subject.agent) return false;
+  if (given.trigger === 'login_ended') return loginYesKey(given.from, given.episode) !== key;
+  const saidAt = instantMs(no.rejectedAt);
+  const yesAt = instantMs(yes.at);
+  return saidAt !== undefined && yesAt !== undefined && saidAt < yesAt;
 }
 
 /** A return to the same login within an hour/reset must not replay that earlier stay's Asks raise key. */
