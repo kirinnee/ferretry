@@ -30,8 +30,13 @@ const TONE: Readonly<Record<AiState, BadgeTone>> = {
 export const NOT_HERE_WORDS = 'Not on this computer';
 /** What the section says when the registry could not be read and no list was ever seen. */
 export const AI_TOOLS_UNREADABLE = 'The AI tools could not be read. Press Check again.';
-/** While a tool waits for the registry's first word, the section asks again this often. */
+/** While a tool waits for the registry's first word, the section asks again this often (the first pause; the later ones grow). */
 const RECHECK_MS = 3000;
+/** The pauses between the tries, times the first one: 3, 6, 12, 24, then 60 s. */
+const PAUSES = [1, 2, 4, 8, 20] as const;
+/** After this many reads in a row that left a tool unchecked, the section stops asking until "Check again". */
+const MAX_TRIES = 10;
+export const NOT_CHECKED_LINE = 'It could not be checked. Press Check again.';
 
 type Read =
   | { readonly kind: 'reading' }
@@ -55,24 +60,57 @@ export function AiToolsSection({
   const [card, setCard] = useState<CardSays>({});
   /** Which cards have an install running (each card says so): the row's badge says "Installing…" while it does. */
   const [working, setWorking] = useState<Readonly<Record<string, boolean>>>({});
-  const [again, setAgain] = useState(0);
+  const [round, setRound] = useState(0);
+  const [gaveUp, setGaveUp] = useState(false);
   const reader = useRef(read);
   reader.current = read;
   const cardPlaced = useSlotHasUsablePanels(daemon ?? '', MISSING_TOOL_SLOT);
 
-  useEffect(() => {
-    let live = true;
-    void looks;
-    void again;
-    reader.current().then(
-      value => live && setResult({ kind: 'ready', value }),
-      // A failed look keeps the last list: the section never blanks because one read did not answer.
-      () => live && setResult(before => (before.kind === 'ready' ? before : { kind: 'failed' })),
-    );
-    return () => {
-      live = false;
+  // ONE read at a time. A reason to read again while one runs never starts a second: it is remembered (`follow`), and one more read
+  // follows the answer. The answer of the running read is kept, unless an install ended after it was sent (`discard`): that answer is older.
+  const flight = useRef({ busy: false, follow: false, discard: false, tries: 0, mounted: false });
+  const readNow = useCallback(() => {
+    const f = flight.current;
+    if (f.busy) {
+      f.follow = true;
+      return;
+    }
+    f.busy = true;
+    f.tries += 1;
+    f.discard = false;
+    const finish = (apply: () => void) => {
+      f.busy = false;
+      if (!f.mounted) return;
+      const stale = f.discard;
+      f.discard = false;
+      if (!stale) apply();
+      setRound(count => count + 1);
+      if (f.follow || stale) {
+        f.follow = false;
+        readNow();
+      }
     };
-  }, [looks, again]);
+    reader.current().then(
+      value => finish(() => setResult({ kind: 'ready', value })),
+      // A failed look keeps the last list: the section never blanks because one read did not answer.
+      () => finish(() => setResult(before => (before.kind === 'ready' ? before : { kind: 'failed' }))),
+    );
+  }, []);
+  useEffect(() => {
+    const f = flight.current;
+    f.mounted = true;
+    return () => {
+      f.mounted = false;
+    };
+  }, []);
+
+  // At the start and at "Check again" above: the tries begin anew.
+  useEffect(() => {
+    void looks;
+    flight.current.tries = 0;
+    setGaveUp(false);
+    readNow();
+  }, [looks, readNow]);
 
   // "Check again" above: what the cards said is forgotten (a card looks again by itself), so a tool removed since shows as missing again.
   useEffect(() => {
@@ -82,17 +120,36 @@ export function AiToolsSection({
 
   const rows = result.kind === 'ready' ? aiRowsOf(result.value, card, working) : [];
   const waiting = anyUnchecked(rows);
+  // The next read comes after the answer (or the failure) of the one before, never on a clock that runs on: 3, 6, 12, 24, then 60 s, about ten tries.
   useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => setAgain(count => count + 1), recheckMs);
-    return () => clearInterval(timer);
-  }, [waiting, recheckMs]);
+    void round;
+    const f = flight.current;
+    if (!waiting || f.busy || f.follow) return;
+    if (f.tries >= MAX_TRIES) {
+      setGaveUp(true);
+      return;
+    }
+    const timer = setTimeout(
+      readNow,
+      recheckMs * (PAUSES[Math.max(0, Math.min(f.tries - 1, PAUSES.length - 1))] ?? 20),
+    );
+    return () => clearTimeout(timer);
+  }, [round, waiting, recheckMs, readNow]);
 
-  const said = useCallback((key: string, here: boolean | undefined, installed: boolean) => {
-    setCard(before => (before[key] === here ? before : { ...before, [key]: here }));
-    // Only a tool that is HERE (the card found it, or installed it) makes the registry be read again: a card that says "missing" says nothing new.
-    if (installed || here === true) setAgain(count => count + 1);
-  }, []);
+  const said = useCallback(
+    (key: string, here: boolean | undefined, installed: boolean) => {
+      setCard(before => (before[key] === here ? before : { ...before, [key]: here }));
+      // Only a tool that is HERE (the card found it, or installed it) makes the registry be read again: a card that says "missing" says nothing new.
+      if (!installed && here !== true) return;
+      const f = flight.current;
+      f.tries = 0;
+      setGaveUp(false);
+      // A read that was sent before an install ended is older than that install: its answer is thrown away, and one more read follows.
+      if (installed && f.busy) f.discard = true;
+      readNow();
+    },
+    [readNow],
+  );
 
   if (result.kind === 'failed')
     return (
@@ -115,6 +172,7 @@ export function AiToolsSection({
             row={row}
             daemon={daemon}
             cardPlaced={cardPlaced}
+            gaveUp={gaveUp}
             onSaid={(here, installed) => said(row.key, here, installed)}
             onWorking={on => setWorking(before => (before[row.key] === on ? before : { ...before, [row.key]: on }))}
           />
@@ -128,19 +186,29 @@ function AiToolRow({
   row,
   daemon,
   cardPlaced,
+  gaveUp,
   onSaid,
   onWorking,
 }: {
   readonly row: AiRow;
   readonly daemon: string | undefined;
   readonly cardPlaced: boolean;
+  /** The section has stopped asking: a tool still unchecked says so instead of "Checking…". */
+  readonly gaveUp: boolean;
   readonly onSaid: (here: boolean | undefined, installed: boolean) => void;
   readonly onWorking: (working: boolean) => void;
 }): ReactNode {
   const card = row.state !== 'here' && daemon !== undefined && cardPlaced;
   // Said once: with a card placed the card has its own words; without one, the registry's reason, or "Not on this computer".
+  const stopped = row.state === 'unchecked' && gaveUp;
   const line =
-    row.state === 'here' ? row.version : row.state === 'missing' && !card ? (row.reason ?? NOT_HERE_WORDS) : undefined;
+    row.state === 'here'
+      ? row.version
+      : row.state === 'missing' && !card
+        ? (row.reason ?? NOT_HERE_WORDS)
+        : stopped
+          ? NOT_CHECKED_LINE
+          : undefined;
   return (
     <li className="flex min-w-0 flex-col gap-2 px-3 py-2.5" data-ai-tool={row.key} data-state={row.state}>
       <div className="flex min-w-0 items-start justify-between gap-3">
@@ -149,7 +217,7 @@ function AiToolRow({
           {line === undefined ? null : <p className="m-0 text-meta text-muted">{line}</p>}
         </div>
         <Badge tone={TONE[row.state]} className="shrink-0">
-          {WORDS[row.state]}
+          {stopped ? 'Not checked' : WORDS[row.state]}
         </Badge>
       </div>
       {card ? (

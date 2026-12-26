@@ -9,7 +9,12 @@ import { useEffect, useState } from 'react';
 import { stepHarness } from '../../../contract/testing/index.ts';
 import type { HarnessView } from '../../../contract/index.ts';
 import { aiRowsOf } from '../../../app/features/host-tools/ai-tools-model.ts';
-import { AI_TOOLS_UNREADABLE, AiToolsSection, NOT_HERE_WORDS } from '../../../app/features/host-tools/ai-tools.tsx';
+import {
+  AI_TOOLS_UNREADABLE,
+  AiToolsSection,
+  NOT_CHECKED_LINE,
+  NOT_HERE_WORDS,
+} from '../../../app/features/host-tools/ai-tools.tsx';
 import { createHostToolsPanel, createToolsTab } from '../../../app/features/host-tools/host-tools-panel.tsx';
 
 ensureDom();
@@ -304,6 +309,170 @@ describe('while an install runs', () => {
     expect(rowOf(view, 'codex')?.querySelector('[data-fake-install-card]')).not.toBeNull();
     await interact(async () => drive.working?.(false));
     expect(badge()).toContain('Not installed');
+  });
+});
+
+const nap = async (ms: number): Promise<void> => {
+  await interact(async () => await new Promise(resolve => setTimeout(resolve, ms)));
+};
+
+/** A registry that answers when the test says so, and counts how many reads run at once. */
+const slowRegistry = () => {
+  const waiting: ((answer: readonly HarnessView[]) => void)[] = [];
+  const count = { reads: 0, open: 0, mostAtOnce: 0 };
+  const read = (): Promise<readonly HarnessView[]> => {
+    count.reads += 1;
+    count.open += 1;
+    count.mostAtOnce = Math.max(count.mostAtOnce, count.open);
+    return new Promise(resolve =>
+      waiting.push(answer => {
+        count.open -= 1;
+        resolve(answer);
+      }),
+    );
+  };
+  return { read, count, answer: (answer: readonly HarnessView[]) => waiting.shift()?.(answer) };
+};
+
+describe('one read at a time, and the tries end', () => {
+  it('a read slower than the pause is never thrown away and never doubled: the answer is taken, the next read follows it', async () => {
+    const registry = slowRegistry();
+    window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
+    view = await mount(
+      <WithSlotPanels slots={{}}>
+        <RouterProvider>
+          <AiToolsSection daemon="box" read={registry.read} recheckMs={5} />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    // far longer than several pauses: still ONE read, asked once
+    await nap(60);
+    expect(registry.count.reads).toBe(1);
+    await interact(async () => registry.answer([unread('codex', 'Codex')]));
+    expect(rowOf(view, 'codex')?.textContent).toContain('Checking…');
+    // the next read starts a pause AFTER the answer, and the second answer says it is here
+    await nap(40);
+    expect(registry.count.reads).toBe(2);
+    await interact(async () => registry.answer([here('codex', 'Codex')]));
+    expect(rowOf(view, 'codex')?.textContent).toContain('Installed');
+    await nap(60);
+    expect(registry.count.reads).toBe(2);
+    expect(registry.count.mostAtOnce).toBe(1);
+  });
+
+  it('a tool that can never be looked at is asked for about ten times, at growing pauses, then the row says so; Check again starts anew', async () => {
+    let reads = 0;
+    function Page() {
+      const [looks, setLooks] = useState(0);
+      return (
+        <>
+          <button type="button" data-again onClick={() => setLooks(count => count + 1)} />
+          <AiToolsSection
+            daemon="box"
+            read={async () => {
+              reads += 1;
+              return [unread('codex', 'Codex')];
+            }}
+            looks={looks}
+            recheckMs={1}
+          />
+        </>
+      );
+    }
+    window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
+    view = await mount(
+      <WithSlotPanels slots={{}}>
+        <RouterProvider>
+          <Page />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await nap(700);
+    expect(reads).toBe(10);
+    const row = must(rowOf(view, 'codex'), 'the codex row');
+    expect(row.textContent).not.toContain('Checking…');
+    expect(row.textContent).toContain('Not checked');
+    expect(row.textContent).toContain(NOT_CHECKED_LINE);
+    await nap(150);
+    expect(reads).toBe(10);
+    await interact(async () => must(view?.container.querySelector<HTMLElement>('[data-again]'), 'the button').click());
+    await nap(100);
+    expect(reads).toBeGreaterThan(10);
+  });
+
+  it('Check again during a running read starts no second read: one more follows the answer', async () => {
+    const registry = slowRegistry();
+    function Page() {
+      const [looks, setLooks] = useState(0);
+      return (
+        <>
+          <button type="button" data-again onClick={() => setLooks(count => count + 1)} />
+          <AiToolsSection daemon="box" read={registry.read} looks={looks} recheckMs={5} />
+        </>
+      );
+    }
+    window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
+    view = await mount(
+      <WithSlotPanels slots={{}}>
+        <RouterProvider>
+          <Page />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await interact(async () => must(view?.container.querySelector<HTMLElement>('[data-again]'), 'the button').click());
+    await nap(30);
+    expect(registry.count.reads).toBe(1);
+    await interact(async () => registry.answer([gone('codex', 'Codex')]));
+    await nap(20);
+    expect(registry.count.reads).toBe(2);
+    expect(registry.count.mostAtOnce).toBe(1);
+    await interact(async () => registry.answer([gone('codex', 'Codex')]));
+    expect(rowOf(view, 'codex')?.getAttribute('data-state')).toBe('missing');
+  });
+
+  it('an install that ended while a read ran: that read is older than the install, its answer is thrown away and one more read follows', async () => {
+    const registry = slowRegistry();
+    const told: { installed?: () => void } = {};
+    const Cardish = {
+      plugin: 'runtimes',
+      id: 'missing-tool',
+      view: (props: { harness?: string; onInstalled?: () => void }) => {
+        told.installed = props.onInstalled;
+        return <p data-fake-install-card={props.harness} />;
+      },
+    };
+    function Page() {
+      const [looks, setLooks] = useState(0);
+      return (
+        <>
+          <button type="button" data-again onClick={() => setLooks(count => count + 1)} />
+          <AiToolsSection daemon="box" read={registry.read} looks={looks} recheckMs={5} />
+        </>
+      );
+    }
+    window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
+    view = await mount(
+      <WithSlotPanels slots={{ 'logins.missing-tool': [Cardish] }}>
+        <RouterProvider>
+          <Page />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await interact(async () => registry.answer([gone('codex', 'Codex')]));
+    expect(rowOf(view, 'codex')?.getAttribute('data-state')).toBe('missing');
+    // a second read is on its way when the install ends: the answer of that read is older than the install
+    await interact(async () => must(view?.container.querySelector<HTMLElement>('[data-again]'), 'the button').click());
+    await nap(10);
+    expect(registry.count.open).toBe(1);
+    await interact(async () => told.installed?.());
+    // the old answer would take the row away (an empty list); thrown away, the row stays
+    await interact(async () => registry.answer([]));
+    expect(rowOf(view, 'codex')).not.toBeNull();
+    await nap(10);
+    expect(registry.count.open).toBe(1);
+    await interact(async () => registry.answer([here('codex', 'Codex')]));
+    expect(rowOf(view, 'codex')?.textContent).toContain('Installed');
+    expect(registry.count.mostAtOnce).toBe(1);
   });
 });
 
