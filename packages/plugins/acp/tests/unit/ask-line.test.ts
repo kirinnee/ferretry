@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PermissionParams } from '../../contract/index.ts';
-import { askLine, type AskLine, MAX_ASKS, type SavedAsk } from '../../daemon/lib/ask-line.ts';
+import type { SavedAsk } from '../../contract/run.ts';
+import { askLine, type AskLine, MAX_ASKS } from '../../daemon/lib/ask-line.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 
 const params = (title: string): PermissionParams =>

@@ -18,6 +18,7 @@
   "dependencies": {
     "@ferretry/kernel": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-vault": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
     "@ferretry/plugin-registry": "workspace:*",
     "@ferretry/std": "workspace:*",

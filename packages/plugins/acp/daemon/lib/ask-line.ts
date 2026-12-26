@@ -1,3 +1,4 @@
+import { MAX_SAVED_ASKS, SavedRequestSchema, type SavedAsk } from '../../contract/run.ts';
 import type { HeldRequest } from './permission.ts';
 
 /**
@@ -15,20 +16,18 @@ import type { HeldRequest } from './permission.ts';
  * permission request it handles, so the place moves behind that line and a handled request is never read again.
  */
 
-/**
- * One open question as the run file keeps it. Shape as the contract between the hands names it (`SavedAsk`): the same three members,
- * so the stored form of the run file accepts it as it stands.
- */
-export interface SavedAsk {
-  readonly request: HeldRequest;
-  /** Asked for an extension request (an MCP App's call): it leaves the line when that request ends. */
-  readonly forExtension: boolean;
-  /** An answer is on its way to the agent. NOT which one. */
-  readonly answering: boolean;
-}
-
 /** Sixteen questions at most wait in one line: the seventeenth is refused, as a second one was before the line existed. */
-export const MAX_ASKS = 16;
+export const MAX_ASKS = MAX_SAVED_ASKS;
+
+/** One question as the run file stores it is at most this long: more would make the file refuse the whole run, so the question is refused instead. */
+export const MAX_SAVED_ASK_BYTES = 64 * 1024;
+
+/**
+ * Whether a question fits the run file's stored form (ids, labels and counts within its limits, and its whole size): one that does not
+ * is refused to the agent as invalid params, never held, so a run never holds what its file would refuse and the agent never waits for it.
+ */
+export const fitsRun = (request: HeldRequest): boolean =>
+  SavedRequestSchema.safeParse(request).success && JSON.stringify(request).length <= MAX_SAVED_ASK_BYTES;
 
 export interface AskLine {
   /** The question the person sees now. */

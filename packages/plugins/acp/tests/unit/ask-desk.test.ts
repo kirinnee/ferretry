@@ -1,0 +1,395 @@
+import { describe, expect, test } from 'bun:test';
+import type { Log } from '@ferretry/kernel/contract';
+import type { PermissionParams } from '../../contract/index.ts';
+import type { SavedAsk } from '../../contract/run.ts';
+import { AskDesk, type AskDeskPorts, WENT_ON_WITHOUT_YES } from '../../daemon/lib/ask-desk.ts';
+import type { AskLine } from '../../daemon/lib/ask-line.ts';
+import { holdRequest } from '../../daemon/lib/permission.ts';
+import type { SessionEvent } from '../../daemon/lib/session.ts';
+
+const params = (tool: string, over: Partial<PermissionParams> = {}): PermissionParams =>
+  ({
+    sessionId: 's',
+    toolCall: { toolCallId: tool, title: `Run ${tool}`, kind: 'execute', rawInput: { cmd: tool } },
+    options: [
+      { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+    ],
+    ...over,
+  }) as PermissionParams;
+
+interface Rig {
+  readonly desk: AskDesk;
+  /** Everything that happened, in order: a step (`step <event> <cards>`) or a word to the agent (`respond <id> ...`). */
+  readonly log: string[];
+  readonly steps: { readonly event: SessionEvent | undefined; readonly asks: readonly SavedAsk[] }[];
+  readonly audits: string[];
+  readonly state: {
+    starting: boolean;
+    exited: boolean;
+    sessionId: string | undefined;
+    permissions: 'ask' | 'allow-once';
+    extensionsInFlight: number;
+  };
+  readonly fail: { step: boolean; hold: boolean };
+}
+
+const rig = (saved: readonly SavedAsk[] = []): Rig => {
+  const log: string[] = [];
+  const steps: Rig['steps'] = [];
+  const audits: string[] = [];
+  const state: Rig['state'] = {
+    starting: false,
+    exited: false,
+    sessionId: 's',
+    permissions: 'ask',
+    extensionsInFlight: 0,
+  };
+  const fail = { step: false, hold: false };
+  const sink: Log = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: (message: string) => void log.push(`warn ${message}`),
+    error: () => undefined,
+    child: () => sink,
+  };
+  const ports: AskDeskPorts = {
+    step: async (event: SessionEvent | undefined, line: AskLine) => {
+      if (fail.step) throw new Error('disk');
+      steps.push({ event, asks: line.all() });
+      log.push(
+        `step ${event?.t ?? 'line'} ${line
+          .all()
+          .map(ask => ask.request.requestId + (ask.answering ? '*' : ''))
+          .join(',')}`,
+      );
+    },
+    respond: (rpcId, result) => void log.push(`respond ${rpcId} ${JSON.stringify(result)}`),
+    respondError: (rpcId, code) => void log.push(`error ${rpcId} ${code}`),
+    hold: async (rpcId, asked) => {
+      if (fail.hold) throw new Error('masker');
+      return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', text => text, `key-${asked.toolCall.toolCallId}`);
+    },
+    now: () => ({ at: '2026-12-26T00:00:00.000Z', ...state }),
+    audit: detail => void audits.push(detail.requestId),
+    log: sink,
+  };
+  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail };
+};
+
+const settle = async (desk: AskDesk): Promise<void> => {
+  for (let round = 0; round < 3; round += 1) {
+    await Bun.sleep(0);
+    await desk.settled();
+  }
+};
+const ask = async (rigged: Rig, rpc: number, tool = `t${rpc}`, over: Partial<PermissionParams> = {}): Promise<void> => {
+  rigged.desk.request(rpc, 'session/request_permission', params(tool, over));
+  await settle(rigged.desk);
+};
+const cancelled = '{"outcome":{"outcome":"cancelled"}}';
+
+describe('a question comes in', () => {
+  test('it becomes a card, and the step that records it carries the line', async () => {
+    const r = rig();
+    await ask(r, 1);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    expect(r.steps.map(step => step.event?.t)).toEqual(['asked']);
+    expect(r.steps[0]?.event).toMatchObject({ t: 'asked', tool: 'Run t1', labels: ['Allow', 'Deny'] });
+    expect(r.steps[0]?.asks.map(open => open.request.requestId)).toEqual(['card-1']);
+    expect(r.desk.all().map(open => open.forExtension)).toEqual([false]);
+  });
+
+  test('a second one lines up behind the first; the head stays the first', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-1', 'card-2']);
+    expect(r.log.filter(line => line.startsWith('error'))).toEqual([]);
+  });
+
+  test('a method that is not a permission request is refused and records nothing', async () => {
+    const r = rig();
+    r.desk.request(5, 'fs/read_text_file', {});
+    await settle(r.desk);
+    expect(r.log).toEqual(['error 5 -32601']);
+  });
+
+  test('a bad request, another session, or the handshake still open is refused, and the message is closed in that step', async () => {
+    for (const change of [
+      (r: Rig) => {
+        r.state.starting = true;
+      },
+      (r: Rig) => {
+        r.state.sessionId = 'other';
+      },
+    ]) {
+      const r = rig();
+      change(r);
+      await ask(r, 1);
+      expect(r.log).toEqual(['error 1 -32602', 'step closed ']);
+    }
+    const r = rig();
+    r.desk.request(1, 'session/request_permission', { nonsense: true });
+    await settle(r.desk);
+    expect(r.log).toEqual(['error 1 -32602', 'step closed ']);
+  });
+
+  test('the same request twice is one card: the second only closes the message', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 1);
+    expect(r.desk.all()).toHaveLength(1);
+    expect(r.log.at(-1)).toBe('step closed card-1');
+  });
+
+  test('the seventeenth is refused as invalid params, as a second one was before the line', async () => {
+    const r = rig();
+    for (let rpc = 1; rpc <= 16; rpc += 1) await ask(r, rpc);
+    await ask(r, 17);
+    expect(r.desk.all()).toHaveLength(16);
+    expect(r.log.filter(line => line === 'error 17 -32602')).toHaveLength(1);
+  });
+
+  test('a question that does not fit what a run keeps is refused, never held: an id of 300 letters, a request of 16 rows', async () => {
+    const r = rig();
+    r.desk.request('x'.repeat(300), 'session/request_permission', params('long-id'));
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.log.some(line => line.startsWith('error') && line.endsWith('-32602'))).toBe(true);
+    expect(r.log).toContain('warn an ACP permission request was refused: it does not fit what a run keeps');
+    // The agent's own limits already refuse a label of 500 letters and an option id of 500: nothing is held, nothing stands still.
+    const long = rig();
+    await ask(long, 1, 't1', {
+      options: [{ optionId: 'y'.repeat(500), name: 'n'.repeat(500), kind: 'allow_once' }],
+    } as Partial<PermissionParams>);
+    expect(long.desk.head).toBeUndefined();
+    expect(long.log.some(line => line.startsWith('error 1'))).toBe(true);
+  });
+
+  test('a request that comes after the agent has gone is dropped; a masker that fails is said, never thrown', async () => {
+    const r = rig();
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    r.state.exited = true;
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+    const broken = rig();
+    broken.fail.hold = true;
+    await ask(broken, 1);
+    expect(broken.log).toContain('warn an ACP permission request could not be handled');
+  });
+
+  test('the launch mode that allows once answers at once, after the step that records it, and holds no card', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    await ask(r, 1);
+    expect(r.log).toEqual(['step chose ', 'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}']);
+    expect(r.steps[0]?.event).toMatchObject({ t: 'chose', auto: true, label: 'Allow' });
+    expect(r.desk.head).toBeUndefined();
+  });
+
+  test('allow-once with no one-time allow offered asks the person', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    await ask(r, 1, 't1', {
+      options: [
+        { optionId: 'a', name: 'Always', kind: 'allow_always' },
+        { optionId: 'no', name: 'Deny', kind: 'reject_once' },
+      ],
+    } as Partial<PermissionParams>);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
+
+describe('an app call asks', () => {
+  const appAsk = (r: Rig, rpc: number): Promise<void> => ask(r, rpc, `app_call_${rpc}`);
+
+  test('with no app request waiting, nobody is asked: the agent is told cancelled after the message is closed', async () => {
+    const r = rig();
+    await appAsk(r, 1);
+    expect(r.log).toEqual(['step closed ', `respond 1 ${cancelled}`]);
+  });
+
+  test('with one waiting it is a card marked for the extension, and it leaves with that request, cancelled', async () => {
+    const r = rig();
+    r.state.extensionsInFlight = 1;
+    await appAsk(r, 1);
+    await ask(r, 2);
+    expect(r.desk.all().map(open => open.forExtension)).toEqual([true, false]);
+    r.desk.extensionEnded();
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
+    expect(r.log.filter(line => line === `respond 1 ${cancelled}`)).toHaveLength(0);
+    r.state.extensionsInFlight = 0;
+    r.desk.extensionEnded();
+    await settle(r.desk);
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+    expect(r.log.at(-1)).toBe('step line card-2');
+  });
+
+  test('extensionEnded with no app question open does nothing', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const before = r.log.length;
+    r.desk.extensionEnded();
+    expect(r.log).toHaveLength(before);
+  });
+});
+
+describe('a person answers', () => {
+  test('the answer is saved as "on its way" first, then sent, then the card leaves; nothing says which answer', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    r.log.length = 0;
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+    expect(r.log).toEqual([
+      'step line card-1*,card-2',
+      'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}',
+      'step chose card-2',
+    ]);
+    expect(r.desk.head?.requestId).toBe('card-2');
+    expect(JSON.stringify(r.steps[2]?.asks)).not.toContain('"yes"');
+  });
+
+  test('a yes can never fall on the next card: a card that is not the head is gone, and so is one already answered', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    expect(await r.desk.answer('card-2', { kind: 'choice', number: 1 })).toBe('gone');
+    expect(await r.desk.answer('card-1', { kind: 'deny' })).toBe('answered');
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('gone');
+    expect(r.log.filter(line => line.startsWith('respond 2'))).toEqual([]);
+    expect(await rig().desk.answer('card-1', { kind: 'deny' })).toBe('gone');
+  });
+
+  test('two answers at the same moment send one', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const [first, second] = await Promise.all([
+      r.desk.answer('card-1', { kind: 'choice', number: 1 }),
+      r.desk.answer('card-1', { kind: 'choice', number: 2 }),
+    ]);
+    expect([first, second].sort()).toEqual(['answered', 'gone']);
+    expect(r.log.filter(line => line.startsWith('respond'))).toHaveLength(1);
+  });
+
+  test('a number that is no row is invalid and changes nothing', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const before = r.log.length;
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 9 })).toBe('invalid_choice');
+    expect(r.log).toHaveLength(before);
+  });
+
+  test('when "on its way" cannot be saved nothing is sent and the card can be answered again', async () => {
+    const r = rig();
+    await ask(r, 1);
+    r.fail.step = true;
+    await expect(r.desk.answer('card-1', { kind: 'choice', number: 1 })).rejects.toThrow('disk');
+    expect(r.log.some(line => line.startsWith('respond'))).toBe(false);
+    expect(r.desk.all()[0]?.answering).toBe(false);
+    r.fail.step = false;
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+  });
+});
+
+describe('Stop, the end of the prompt, the end of the agent', () => {
+  test('Stop answers every open question cancelled, in order, at once, and the line is empty', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    r.log.length = 0;
+    r.desk.cancelAll();
+    expect(r.log).toEqual([`respond 1 ${cancelled}`, `respond 2 ${cancelled}`]);
+    expect(r.desk.head).toBeUndefined();
+    await settle(r.desk);
+    expect(r.log.at(-1)).toBe('step closed ');
+    r.desk.cancelAll();
+    expect(r.log).toHaveLength(3);
+  });
+
+  test('the end of the prompt or of the agent clears the line and answers nobody', async () => {
+    const r = rig();
+    await ask(r, 1);
+    r.log.length = 0;
+    r.desk.closeAll();
+    await settle(r.desk);
+    expect(r.log).toEqual(['step line ']);
+    r.desk.closeAll();
+    await settle(r.desk);
+    expect(r.log).toHaveLength(1);
+  });
+
+  test('a step that cannot be saved while closing is not an error for the agent', async () => {
+    const r = rig();
+    await ask(r, 1);
+    r.fail.step = true;
+    r.desk.closeAll();
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+  });
+});
+
+describe('the agent goes on', () => {
+  test('with a question nobody answered: one line in the security log, one in the chat, and the card closes', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    r.desk.wentOn('key-t1', 'in_progress');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-1']);
+    expect(r.steps.at(-1)?.event).toEqual({ t: 'error', at: '2026-12-26T00:00:00.000Z', message: WENT_ON_WITHOUT_YES });
+    expect(r.desk.head?.requestId).toBe('card-2');
+    expect(r.log).toContain('warn an ACP agent went on without a yes from Ferretry');
+  });
+
+  test('a tool still pending, another tool, or no state at all says nothing', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const before = r.log.length;
+    r.desk.wentOn('key-t1', 'pending');
+    r.desk.wentOn('key-t1', undefined);
+    r.desk.wentOn('key-other', 'completed');
+    expect(r.log).toHaveLength(before);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+
+  test('after OUR answer was on its way, the tool going on is not a forged yes: the card closes quietly', async () => {
+    const answering: SavedAsk = {
+      request: holdRequest(1, 'card-1', params('t1'), 'fake-acp', text => text, 'key-t1'),
+      forExtension: false,
+      answering: true,
+    };
+    const r = rig([answering]);
+    r.desk.wentOn('key-t1', 'completed');
+    await settle(r.desk);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.log).toEqual(['step line ']);
+  });
+});
+
+describe('a join', () => {
+  test('the head whose answer was on its way is said to be unsure, and can be answered again', async () => {
+    const answering: SavedAsk = {
+      request: holdRequest(1, 'card-1', params('t1'), 'fake-acp', text => text, 'key-t1'),
+      forExtension: false,
+      answering: true,
+    };
+    const r = rig([answering]);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    expect(r.desk.reopen()).toBe(true);
+    expect(r.desk.reopen()).toBe(false);
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+  });
+
+  test('settled resolves when every step handed over is saved', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await r.desk.settled();
+    expect(r.steps).toHaveLength(1);
+  });
+});

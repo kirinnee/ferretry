@@ -9,6 +9,9 @@
  * `resendAll`, an agent that ignores it); `_ferretry/echo` answers its params, `_ferretry/fail` answers an error, `_ferretry/hang`
  * never answers; `cgroup` is a file the agent writes its own `/proc/self/cgroup` to when it initializes.
  *
+ * `{ permission, proceed: true }` asks and goes on WITHOUT waiting for the answer (an agent whose yes came from somewhere else);
+ * `{ permissions: [p1, p2, ..] }` asks all at once and waits for every answer, each logged as `permissionAnswer` in the order asked.
+ *
  * `resumePermission` is a permission request the agent asks DURING a `session/resume` / `load` and waits on before it answers the handshake
  * (the way dsh / OpenCode can); what it was answered is logged as `resumePermissionAnswer`.
  *
@@ -16,7 +19,7 @@
  * without waiting for it).
  *
  * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], lateReplay?: { after, update }[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
- * Step:   { update, seq?, meta? } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
+ * Step:   { update, seq?, meta? } | { permission, proceed? } | { permissions: [..] } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
 import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -73,7 +76,24 @@ async function runPrompt(id: string | number): Promise<void> {
         method: 'session/update',
         params: { sessionId: SESSION, update: numbered(step.update, step.seq, step.meta) },
       });
-    else if ('permission' in step) {
+    else if ('permissions' in step) {
+      const asked = (step.permissions as object[]).map(permission => {
+        const requestId = nextId++;
+        const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
+        send({ id: requestId, method: 'session/request_permission', params: { sessionId: SESSION, ...permission } });
+        return answered;
+      });
+      // Every answer is logged as it comes, in the order it arrives: Stop answers them all, a refusal comes at once.
+      for (const answered of asked) void answered.then(result => log({ permissionAnswer: result }));
+      const all = await Promise.race([Promise.all(asked), cancelled]);
+      if (all === 'cancelled') return send({ id, result: { stopReason: 'cancelled' } });
+    } else if ('permission' in step && step.proceed === true) {
+      send({
+        id: nextId++,
+        method: 'session/request_permission',
+        params: { sessionId: SESSION, ...(step.permission as object) },
+      });
+    } else if ('permission' in step) {
       const requestId = nextId++;
       const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
       send({

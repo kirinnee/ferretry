@@ -175,6 +175,8 @@ export interface World {
   readonly started: () => readonly string[];
   /** The pids of every child the runner has started. */
   readonly pids: () => readonly number[];
+  /** The card ids the runner wrote a security-log line for: a yes nobody gave. */
+  readonly audits: () => readonly string[];
   /** Every pid a kill was asked of, one entry per `kill` call, in order. */
   readonly kills: () => readonly number[];
   readonly done: () => Promise<void>;
@@ -197,6 +199,7 @@ export async function world(
   const spawned: string[] = [];
   const pids: number[] = [];
   const killed: number[] = [];
+  const audited: string[] = [];
   let scripts = 0;
   const log: Log = {
     debug: () => undefined,
@@ -247,6 +250,7 @@ export async function world(
     children: new ChildLedger(state, hostProcessGroups()),
     mcp: async (_ferret: unknown, servers: readonly AcpMcpServer[]) =>
       mcp === undefined ? ok(servers) : await mcp(servers),
+    audit: (event: { readonly requestId: string }) => void audited.push(event.requestId),
     ...(place === undefined ? {} : { place }),
   };
   const runner = new AcpRunner(deps);
@@ -290,6 +294,7 @@ export async function world(
     restartedAfterHardKill: () => runnerOn(deps.children),
     started: () => spawned,
     pids: () => pids,
+    audits: () => audited,
     kills: () => killed,
     done: async () => await rm(dir, { recursive: true, force: true }),
   };

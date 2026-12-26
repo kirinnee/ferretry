@@ -493,3 +493,4 @@ export async function acpTailFile(
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';
 export * from './harness-quirks.ts';
+export * from './run.ts';
