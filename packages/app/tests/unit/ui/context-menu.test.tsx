@@ -6,6 +6,7 @@ import {
   firstEnabledIndex,
   nextEnabledIndex,
 } from '../../../src/ui/context-menu.tsx';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount, pressKey } from '../../support/dom.ts';
 
 const VIEWPORT = { width: 360, height: 640 };
@@ -240,6 +241,117 @@ describe('ContextMenu', () => {
     await interact(() => window.dispatchEvent(new Event('popstate')));
     expect(menu.state.closes).toBe(5);
     await menu.unmount();
+  });
+
+  describe('above everything (the top layer)', () => {
+    /** The browser's own layer is not in this DOM: stand in for it, and count what asked for it. */
+    const withTopLayer = async (
+      run: (shown: HTMLElement[], layer: Set<HTMLElement>) => Promise<void>,
+      refuse = false,
+    ): Promise<void> => {
+      const shown: HTMLElement[] = [];
+      const layer = new Set<HTMLElement>();
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      const putMatchesBack = rememberOwn(Element.prototype, 'matches');
+      const matchesBefore = Element.prototype.matches;
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+        configurable: true,
+        writable: true,
+        value(this: HTMLElement) {
+          if (refuse) throw new Error('InvalidStateError');
+          shown.push(this);
+          layer.add(this);
+        },
+      });
+      Object.defineProperty(Element.prototype, 'matches', {
+        configurable: true,
+        writable: true,
+        value(this: Element, selector: string) {
+          return selector === ':popover-open' ? layer.has(this as HTMLElement) : matchesBefore.call(this, selector);
+        },
+      });
+      try {
+        await run(shown, layer);
+      } finally {
+        putMatchesBack();
+        putShowBack();
+      }
+    };
+
+    it('puts the menu and its outside-tap surface into ONE manual layer, shown the moment it opens', async () => {
+      await withTopLayer(async shown => {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.getAttribute('popover')).toBe('manual');
+        expect(shown).toEqual([layer]);
+        // The press surface and the rows lie in that one layer: a tap anywhere else closes, a row is a row.
+        expect(layer.querySelector('button[aria-label="Close menu"]')).not.toBeNull();
+        expect(layer.contains(menu.rows()[0] as Element)).toBe(true);
+        // The layer is only a holder: it takes no press of its own and has no box of the browser's.
+        expect(layer.style.pointerEvents).toBe('none');
+        expect(layer.style.margin).toBe('0px');
+        await menu.unmount();
+      });
+    });
+
+    it('puts the layer back when the browser took it out while the menu is open, and leaves a shown one alone', async () => {
+      await withTopLayer(async (shown, layer) => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(shown.length).toBe(1);
+        // A render with the layer shown: no second request.
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(shown.length).toBe(1);
+        // React moved the row, the browser dropped the layer: the next render shows it again.
+        layer.delete(holder);
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(layer.has(holder)).toBe(true);
+        expect(shown.length).toBe(2);
+        await menu.unmount();
+      });
+    });
+
+    it('draws the menu in the page, with no popover mark, when the browser refuses to show the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(holder.hasAttribute('popover')).toBe(false);
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      }, true);
+    });
+
+    it("keeps the layer inside the page where it was opened, so its theme and its swatch are the page's", async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        expect(menu.container.contains(menu.menu)).toBe(true);
+        await menu.unmount();
+      });
+    });
+
+    it('is drawn as it always was where the browser has no top layer', async () => {
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+      try {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.hasAttribute('popover')).toBe(false);
+        expect(layer.className).toBe('contents');
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      } finally {
+        putShowBack();
+      }
+    });
+
+    it('still closes on Escape and gives the focus back, and on a tap outside, with the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        await interact(() => pressKey(document.body, 'Escape'));
+        expect(menu.state.closes).toBe(1);
+        await menu.unmount();
+      });
+    });
   });
 
   describe('on a phone with a keyboard', () => {

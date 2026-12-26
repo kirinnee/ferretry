@@ -15,7 +15,7 @@ import { type MouseEvent, type ReactNode, useId, useState } from 'react';
 import { linkNudgePullRequests } from './board-nudge.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useTaskPullRequests } from './task-pull-requests.tsx';
-import { ferretryLine, ferretryRest } from '../composer/ferretry-sender.ts';
+import { ferretryLine } from '../composer/ferretry-sender.ts';
 import type { InstructionsUpdate } from './instructions-update.ts';
 import { clockOfInstant, useScreenHref } from '@ferretry/app';
 import { ferretryChip, stripFraming } from '../chat/message-framing.ts';
@@ -439,7 +439,7 @@ export function FerretryMessageRow({
           Ferretry · {feature}
         </span>
         <span aria-hidden="true"> · </span>
-        {line}
+        <span className="fy-system-line">{line}</span>
         {long ? (
           <>
             <span aria-hidden="true"> · </span>
@@ -458,7 +458,7 @@ export function FerretryMessageRow({
       <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
       {open ? (
         <div className="fy-system-detail" data-ferretry-detail="" data-system-detail="" id={detailId}>
-          <p>{ferretryRest(stripFraming(text).body)}</p>
+          <p>{stripFraming(text).body}</p>
         </div>
       ) : null}
     </div>
