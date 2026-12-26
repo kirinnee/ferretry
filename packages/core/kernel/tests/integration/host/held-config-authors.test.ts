@@ -427,7 +427,8 @@ describe('one item and one touch for what one ferret made (one approval)', () =>
     expect(opened[0]?.startsWith('confirm-set:v1:')).toBe(true);
     expect([...((answer.confirmed ?? []) as string[])].sort()).toEqual(['voice.yaml', 'warden.yaml']);
     expect(await pending(host)).toEqual([]);
-    await settle();
+    // The maker file is kept on disk before the item is ended: wait for the end itself, up to two seconds, never a fixed pause.
+    for (let turn = 0; turn < 400 && asks.asks[0]?.state !== 'dismissed'; turn += 1) await Bun.sleep(5);
     expect(asks.asks.map(ask => ask.state)).toEqual(['dismissed']);
   });
 
