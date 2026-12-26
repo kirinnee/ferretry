@@ -41,6 +41,15 @@ while :; do
   n=$((n + 1))
   at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  # WALK PATCH (kaiya): lines that arrive within 1.5 s of the one before are ONE message (a real Claude Code takes a pasted
+  # multi-line text as one text), so the previous row is replaced by the joined one.
+  now_ns="$(date +%s%N)"
+  if [ -n "${last_esc:-}" ] && [ $(( (now_ns - last_ns) / 1000000 )) -lt 1500 ]; then
+    sed -i '$d' "${transcript}"
+    esc="${last_esc}\\n${esc}"
+  fi
+  last_esc="${esc}"
+  last_ns="${now_ns}"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
   printf 'working\n> '
