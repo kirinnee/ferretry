@@ -83,13 +83,13 @@ describe('one row', () => {
     const root = await draw(
       <AskRowView from="Ms-1" held onOpen={() => {}} row={row(6, { waiting: 'snoozed', snoozedUntil: until })} />,
     );
-    expect(root.querySelector('.fy-ask-row__note')?.textContent).toBe(`Snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('[data-row-state]')?.textContent).toBe(`Later, until ${pacificMoment(until)}`);
     expect(root.querySelector('li')?.hasAttribute('data-held')).toBe(true);
   });
 
-  it('says nothing of a snooze for an ask that is snoozed with no end, or not snoozed', async () => {
+  it('says no time for an ask that is put off with no end', async () => {
     const root = await draw(<AskRowView from="Ms-1" onOpen={() => {}} row={row(7, { waiting: 'snoozed' })} />);
-    expect(root.querySelector('.fy-ask-row__note')).toBeNull();
+    expect(root.querySelector('[data-row-state]')?.textContent).toBe('Later');
   });
 });
 

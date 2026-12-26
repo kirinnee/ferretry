@@ -8,11 +8,15 @@
 
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { boardOf } from '../../lib/ask-answer.ts';
 import type { ChipCount } from '../../lib/chip-count.ts';
+import { inPlaceAnswer } from '../../lib/places.ts';
 import type { AskGroup } from '../../lib/group-asks.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { Button, useBackDismiss, useDialogFocus } from '../../shell.ts';
 import { AskRowView } from './ask-row.tsx';
+import { useRowMenu } from './row-menu.tsx';
 
 /** Urgent first, then the one that waits longest: what a person reads first is what has waited for them most. */
 const oldestFirst = (rows: readonly AskRow[]): readonly AskRow[] =>
@@ -35,21 +39,32 @@ const useMoreBelow = () => {
 };
 
 export function AgendaDrawer({
+  runtime,
   id,
   groups,
   count,
   onOpen,
+  onAll,
   onClose,
 }: {
+  readonly runtime: AgendaRuntime;
   readonly id: string;
   readonly groups: readonly AskGroup[];
   readonly count: ChipCount;
   readonly onOpen: (row: AskRow, board: string) => void;
+  /** Given while more items wait than the rows here: the way to all of them, so an old one is never out of sight without a word. */
+  readonly onAll?: (() => void) | undefined;
   readonly onClose: () => void;
 }) {
   const layer = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLElement | null>(null);
   const { box, more, measure } = useMoreBelow();
+  const { doorOf, menu } = useRowMenu({
+    runtime,
+    held: false,
+    onOpen: row => onOpen(row, boardOf(row)),
+    answerOf: inPlaceAnswer,
+  });
   // Escape (one layer at a time), focus in and focus back to the chip. Its Tab trap is not used: the message box stays in reach.
   useDialogFocus(true, sheet, onClose);
   useBackDismiss(true, onClose);
@@ -59,6 +74,8 @@ export function AgendaDrawer({
     const outside = (event: PointerEvent): void => {
       const at = layer.current;
       if (at === null || (event.target instanceof Node && at.contains(event.target))) return;
+      // A row's menu is drawn at the end of the page, not in here: a press in it is no press outside.
+      if (event.target instanceof Element && event.target.closest('[role="menu"]') !== null) return;
       // At or under the chip's row is the message box and what stands around it: that stays usable.
       if (event.clientY < at.getBoundingClientRect().bottom) close.current();
     };
@@ -106,12 +123,18 @@ export function AgendaDrawer({
               )}
               <ul className="fy-asks__rows">
                 {oldestFirst(group.rows).map(row => (
-                  <AskRowView from={undefined} key={row.id} onOpen={onOpen} row={row} />
+                  <AskRowView from={undefined} key={row.id} menu={doorOf(row)} onOpen={onOpen} row={row} />
                 ))}
               </ul>
             </section>
           ))}
+          {onAll === undefined ? null : (
+            <button className="fy-asks__more" data-agenda-drawer-all="" onClick={onAll} type="button">
+              More items wait. See all in the Agenda
+            </button>
+          )}
         </div>
+        {menu}
       </section>
     </div>
   );
