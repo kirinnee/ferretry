@@ -324,6 +324,7 @@ function HandoffRow({
           <PeerMessageRow
             body={
               <HandoffBody
+                peer
                 handoff={{
                   ...reading.handoff,
                   message: part.body,
@@ -346,7 +347,7 @@ function HandoffRow({
   if (parsed !== null && source !== null && reading.state === 'read')
     return (
       <PeerMessageRow
-        body={<HandoffBody handoff={{ ...reading.handoff, message: parsed.body }} source={source} />}
+        body={<HandoffBody handoff={{ ...reading.handoff, message: parsed.body }} peer source={source} />}
         entry={entry}
         peer={parsed.envelope}
         rhythm={rhythm}
@@ -357,7 +358,7 @@ function HandoffRow({
   if (sender !== undefined && entry.send !== undefined)
     return (
       <PeerMessageRow
-        body={<HandoffView pointer={handoff} pointerText={entry.text} reading={reading} source={source} />}
+        body={<HandoffView peer pointer={handoff} pointerText={entry.text} reading={reading} source={source} />}
         entry={entry}
         peer={{
           name: entry.send.fromName ?? sender,

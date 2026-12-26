@@ -1318,6 +1318,7 @@ export class AsksService {
     answer: AnswerInput,
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
+    choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     return [
@@ -1326,7 +1327,7 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps, choiceLabel),
         }),
       },
     ];
@@ -1391,6 +1392,7 @@ export class AsksService {
         options.durable,
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
+        await this.#choiceLabel(row, answer),
       );
     }
     if (answer.effect === 'needs-info')
@@ -1412,6 +1414,7 @@ export class AsksService {
         options.durable,
         await this.#formFields(row, answer),
         await this.#stepsNote(row, answer),
+        await this.#choiceLabel(row, answer),
       );
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
@@ -1461,6 +1464,7 @@ export class AsksService {
       options.durable,
       await this.#formFields(row, answer),
       await this.#stepsNote(row, answer),
+      await this.#choiceLabel(row, answer),
     );
   }
 
@@ -1496,6 +1500,7 @@ export class AsksService {
     durable: boolean,
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
+    choiceLabel?: string,
   ): Decision {
     return {
       statements: [
@@ -1511,7 +1516,7 @@ export class AsksService {
         ...(durable ? [clearAnswering(row.id)] : []),
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps),
+      outbox: this.#deliver(row, by, act.answerId, answer, fields, steps, choiceLabel),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }
@@ -1545,6 +1550,23 @@ export class AsksService {
         statements: [clearAnswering(id, attempt)],
       }),
     );
+  }
+
+  /**
+   * The LABEL of the option an agenda's current round offered and the owner picked, for the words a ferret is told (`500 dollars (option-1)`): the
+   * stored answer keeps the id, which is what every yes is compared with. None for any other reply, or an id the round does not offer.
+   */
+  async #choiceLabel(row: AskDb, answer: AnswerInput): Promise<string | undefined> {
+    if (row.kind !== 'agenda' || answer.effect !== 'choose' || answer.choice === undefined) return undefined;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    if (object === undefined || object === null) return undefined;
+    const rounds = (
+      JSON.parse(object.body_json) as {
+        rounds?: { action?: { type?: string; options?: readonly { id: string; label: string }[] } }[];
+      }
+    ).rounds;
+    const action = rounds?.at(-1)?.action;
+    return action?.type === 'choice' ? action.options?.find(option => option.id === answer.choice)?.label : undefined;
   }
 
   /** The fields of the form an agenda's current round asked, for the words a ferret is told; none for any other reply. */
@@ -1743,6 +1765,7 @@ export class AsksService {
       true,
       await this.#formFields(row, pending.answer),
       await this.#stepsNote(row, pending.answer),
+      await this.#choiceLabel(row, pending.answer),
     );
     const done = unwrap(
       await this.#deps.store.commit({

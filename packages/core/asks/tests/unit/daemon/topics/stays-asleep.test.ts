@@ -311,6 +311,33 @@ test('an item the owner never answered keeps its place when it becomes a Got it:
   expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
 });
 
+describe('the label of a pick goes to the ferret, the id stays the answer', () => {
+  const told = async (title: string) => {
+    const rows = await rig
+      .db()
+      .read<{ payload: string }>(`SELECT payload FROM outbox WHERE payload LIKE '%${title}%' LIMIT 5`);
+    return rows.ok ? rows.value.map(row => (JSON.parse(row.payload) as { text?: string }).text) : rows;
+  };
+
+  test('the ferret reads the label with its id behind it; the stored answer is still the id every yes is compared with', async () => {
+    const title = 'Which budget for the shed?';
+    const id = await raise(
+      pick(title, { options: [{ label: '500 dollars' }, { label: 'Not now' }], recommended: '500 dollars' }),
+    );
+    await answer(id, { type: 'choice', choice: 'option-1' });
+    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\n500 dollars (option-1)`]);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('option-1');
+  });
+
+  test('a label whose id is a plain slug is said the same way', async () => {
+    const title = 'Which colour for the gate?';
+    const id = await raise(pick(title, { options: [{ label: 'Green' }, { label: 'Blue' }], recommended: 'Green' }));
+    await answer(id, { type: 'choice', choice: 'blue' });
+    expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\nBlue (blue)`]);
+    expect((await read(id)).agenda.rounds.at(-1)?.reply?.answer.choice).toBe('blue');
+  });
+});
+
 describe('the owner’s own words instead of a press', () => {
   const words = (text: string) => ({ type: 'words', text });
 
