@@ -33,6 +33,15 @@ describe('the words', () => {
     expect(updatesNeed(view())).toMatchObject({ title: 'Update to 5.0.1 is ready' });
     expect(updatesFact(view())).toEqual({ tone: 'warn', words: 'Ferretry 5.0.0, update ready' });
   });
+  test('a preview: behind is a line, and what nobody could see is not called up to date', () => {
+    const preview = (previewBehind: boolean | null) =>
+      view({ check: { state: 'never' }, available: false, previewBehind });
+    expect(updatesNeed(preview(true))?.title).toBe('A newer version is there');
+    expect(updatesFact(preview(true))).toEqual({ tone: 'warn', words: 'Ferretry 5.0.0, update ready' });
+    expect(updatesNeed(preview(false))).toBeUndefined();
+    expect(updatesFact(preview(false)).words).toBe('Ferretry 5.0.0, up to date');
+    expect(updatesFact(preview(null)).words).toBe('Ferretry 5.0.0, not checked for updates yet');
+  });
   test('says what is happening while an update runs', () => {
     const need = updatesNeed(
       view({ job: { state: 'running', target: '5.0.1', startedAt: '2026-10-18T09:00:00.000Z' } }),

@@ -1,3 +1,4 @@
+import { BUILD_TIME, PREVIEW_BUILD } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -15,10 +16,12 @@ import { StateUpdateDocuments } from './adapters/documents.ts';
 import { GitHubLatestRelease } from './adapters/github-releases.ts';
 import { factCommand, HostInstallFacts } from './adapters/install-facts.ts';
 import { configDoorOf } from './lib/config-door.ts';
+import { newestPreview } from './adapters/preview-text.ts';
 import { processSeams } from './adapters/process-seams.ts';
 import { updateHostUsable } from './lib/host.ts';
 import { updateNames } from './lib/names.ts';
-import { updateRoutes } from './lib/routes.ts';
+import { PreviewUpdates } from './lib/preview.ts';
+import { previewRoutes, updateRoutes } from './lib/routes.ts';
 import { DaemonUpdateService, UPDATE_BACKSTOP_INTERVAL_MS } from './lib/service.ts';
 
 function statusOf(view: DaemonUpdateView): UpdateStatus {
@@ -46,26 +49,43 @@ export default implementDaemon(manifest, {
     const names = updateNames(kernel.identity.binaries);
     const host = { port, product: names.product, ...processSeams(kernel.paths.home()) };
     const autoInstall = (): boolean => kernel.config.file(UPDATES_CONFIG)?.autoInstall ?? false;
+    const install = new HostInstallFacts(host, factCommand(kernel.spawn));
+    const documents = new StateUpdateDocuments(kernel.state, kernel.log);
+    const clock = { now: () => kernel.clock.nowMs() };
+    const userAgent = `${names.daemon}/${port.release}`;
+    const preview = new PreviewUpdates({
+      stamp: BUILD_TIME,
+      previewBuild: PREVIEW_BUILD,
+      checks: port.checks,
+      install,
+      unit: async () => (await port.executable()).unit,
+      newest: async () => await newestPreview(kernel.fetch, userAgent),
+      documents,
+      launcher: { launch: async () => await port.launchPreview(), run: async () => await port.previewRun() },
+      clock,
+      onBehind: () => kernel.events.publish(UpdateAvailable, { latest: port.release }),
+    });
     const service = new DaemonUpdateService({
       current: port.release,
       product: names.product,
       clientName: names.client,
-      install: new HostInstallFacts(host, factCommand(kernel.spawn)),
+      install,
       // Both read the release list: `releases/latest` names no pre-release, and stays on 4.x while a 5.x is held.
       releases: new GitHubLatestRelease(kernel.fetch, {
-        userAgent: `${names.daemon}/${port.release}`,
+        userAgent,
         current: port.release,
         channel: isPrereleaseVersion(port.release) ? 'preview' : 'stable',
       }),
-      documents: new StateUpdateDocuments(kernel.state, kernel.log),
+      documents,
       autoInstall: { current: autoInstall },
       launcher: { launch: async target => await port.launchUpdate(target) },
       activity: { midTurn: async () => (await needs.ferrets.list({ state: 'working' })).length },
-      clock: { now: () => kernel.clock.nowMs() },
+      clock,
       // A source run has no release to compare with, and `FY_UPDATE_CHECK=off` keeps a compiled one off GitHub: the
       // kernel folds both into the port, so this plugin never reads the environment.
       checks: port.checks,
       checkIntervalMs: UPDATE_CHECK_INTERVAL_MS,
+      previewBehind: async () => await preview.behind(),
       onAvailable: latest => kernel.events.publish(UpdateAvailable, { latest }),
       onFinished: (target, outcome) => kernel.events.publish(UpdateFinished, { target, outcome }),
     });
@@ -75,7 +95,7 @@ export default implementDaemon(manifest, {
 
     // At boot, then as a backstop; the idle moment itself arrives as `ferret.changed`.
     const tick = async (): Promise<void> => {
-      if (await ready()) await service.tick();
+      if (await ready()) await Promise.all([service.tick(), preview.tick()]);
     };
     kernel.jobs.add({ id: 'update-boot', schedule: { onceAfterStart: true }, run: tick });
     kernel.jobs.add({ id: 'update', schedule: { every: milliseconds(UPDATE_BACKSTOP_INTERVAL_MS) }, run: tick });
@@ -87,10 +107,13 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: updateRoutes(service, configDoorOf(kernel.config), ready, {
-        clientName: names.client,
-        launch: async () => await port.launchRestart(),
-      }),
+      routes: {
+        ...updateRoutes(service, configDoorOf(kernel.config), ready, {
+          clientName: names.client,
+          launch: async () => await port.launchRestart(),
+        }),
+        ...previewRoutes(preview, ready),
+      },
       provides: {
         updates: {
           status: async () => {
