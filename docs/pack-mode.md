@@ -520,9 +520,9 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   ferret then differs from a new launch in the `fixed-layer` digest of its record, and the app shows **nothing** for that:
   the fixed layer is Ferretry's own and never marks a ferret (`outdatedReasons` in `launch-basis.ts`), so there is
   no "Restart needed" mark for it.
-  **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after Mailbox's receipt said
-  _delivered_ (an end between the claim and the delivery is the old turn's late report and counts for nothing), with every fact
-  above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
+  **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after the question began to
+  be typed (Mailbox's receipt names that instant, not the later one at which its queue called it delivered: a quick answer can end
+  between the two; an end before it is the old turn's late report and counts for nothing), with every fact above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
   commands to go on (`fy send`, `fy stop`). The helper is **not stopped**. The last words are the newest text the AGENT said,
   read from its transcript through its harness (never from the screen, whose last lines are an input box and a grey
   suggestion), masked like every other read and cut to 2,000 UTF-16 units **from the start**, saying so, never inside a

@@ -77,3 +77,7 @@
 18.4	packages/plugins/runtimes/tests/sit/driven-ferret-safe-command.sit.test.ts
 # import-is-the-owners (4984): 10.0 s = the whole file alone on a test server, three times (9.9, 10.7 and 9.3 s, Dec 25, load about 40): one real daemon, its 3 cases, one restart. The first GitHub round replaces it.
 10.0	packages/plugins/runtimes/tests/sit/import-is-the-owners.sit.test.ts
+# over-without-done (a helper that stopped without done): each the whole file alone on a test server, the mean of three runs (Claude 76.5, 78.0 and 74.2 s; Codex 58.4, 55.8
+# and 53.5 s; Dec 25, load 23-55): one real daemon each, about 20 s of it the set-up, the rows side by side. The first GitHub round replaces them.
+76.2	packages/plugins/runtimes/tests/sit/over-without-done-claude.sit.test.ts
+55.9	packages/plugins/runtimes/tests/sit/over-without-done.sit.test.ts
