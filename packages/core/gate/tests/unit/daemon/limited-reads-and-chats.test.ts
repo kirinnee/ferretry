@@ -20,9 +20,23 @@ const ANSWER_DOORS = [
   'POST /v1/machine/agenda',
   'POST /v1/topics',
   'PUT /v1/topics/:id',
+  // Writing, ticking and ending: a word given in the owner's name, too.
+  'POST /v1/agendas',
+  'PUT /v1/agendas/:id',
+  'PUT /v1/agendas/:id/ticks',
+  'PUT /v1/ferrets/:ferretId/agenda/:id',
+  'POST /v1/ferrets/:ferretId/agenda-rules',
+  'POST /v1/requests/:id/end',
+  'POST /v1/agenda/clear-agents',
+  'POST /v1/lessons/proposals/:id',
 ] as const;
 
-test('exactly the five answer doors say grantOnly, and no other route does', async () => {
+/** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
+const FERRET_DOORS = ANSWER_DOORS.filter(
+  key => key !== 'POST /v1/machine/agenda' && key !== 'POST /v1/agenda/clear-agents',
+);
+
+test('exactly the thirteen answer doors say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)
@@ -75,6 +89,22 @@ for (const key of ANSWER_DOORS) {
       expect(answered.decision.standing.claimFreshStepUp?.() ?? false).toBe(false);
   });
 }
+
+for (const key of FERRET_DOORS)
+  test(`${key}: a ferret with its own credential is let in as before, also with fleet.configure turned off for every device`, async () => {
+    const route = await declaredRoute(key);
+    expect(route.caller).toBe('any');
+    const off = {
+      ...DEFAULT_GATE_CONFIG,
+      grants: { ...DEFAULT_GATE_CONFIG.grants, fleet: { use: true, configure: false } },
+    };
+    for (const w of [world(), world({ policy: off })])
+      expect(admit(w, route, { bearer: FERRET_TOKEN, arrival: local(true) }).outcome).toBe('admitted');
+  });
+
+test('filing a lesson is no answer door: a ferret files one as before', async () => {
+  expect((await declaredRoute('POST /v1/lessons/suggest')).capability).toBeUndefined();
+});
 
 test('with fleet.configure turned off for the whole machine nobody is let in by a device, and the refusal says the operator did it, not that the device is limited', async () => {
   const route = await declaredRoute('POST /v1/agendas/:id/answer');

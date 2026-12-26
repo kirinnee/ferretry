@@ -14,6 +14,7 @@ import {
   type ClearPort,
   type ClearPreview,
   type ClearTarget,
+  type Refused,
   clearAgentsEverywhere,
   previewClearAgents,
 } from '../../lib/agenda-clear-agents.ts';
@@ -41,18 +42,36 @@ function MachineNotes({ names, why }: { readonly names: readonly string[]; reado
   );
 }
 
+/** One line per machine that refused this device, in the machine's own sentence. */
+function RefusedNotes({ rows }: { readonly rows: readonly Refused[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <ul aria-label="refused" className="my-2 text-cell text-muted" data-clear-refused="">
+      {rows.map(row => (
+        <li key={row.name}>
+          {row.name}: {row.said}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function namesOf(preview: ClearPreview, kind: 'unreachable'): readonly string[] {
   return preview.rows.filter(row => row.kind === kind).map(row => row.name);
 }
 
 function ConfirmBody({ preview }: { readonly preview: ClearPreview }) {
+  const refused = preview.rows.filter(row => row.kind === 'refused');
+  // Nothing is said of how many there are when no machine let this device count them.
+  const counted = preview.rows.some(row => row.kind === 'ready') || refused.length === 0;
   const lead =
     preview.total === 0
       ? 'No open asks from agent ferrets.'
       : `Dismiss ${items(preview.total)} from agent ferrets? Each is closed as "cleared: agent-ferret backlog".`;
   return (
     <div data-clear-confirm="">
-      <p className="mt-1 text-cell text-muted">{lead}</p>
+      {counted ? <p className="mt-1 text-cell text-muted">{lead}</p> : null}
+      <RefusedNotes rows={refused} />
       <MachineNotes names={namesOf(preview, 'unreachable')} why="could not be reached" />
     </div>
   );
@@ -64,6 +83,7 @@ function ResultBody({ outcome }: { readonly outcome: ClearOutcome }) {
       <p className="mt-1 text-cell text-muted">
         Dismissed {items(outcome.cleared)} from {outcome.ferrets} {outcome.ferrets === 1 ? 'ferret' : 'ferrets'}.
       </p>
+      <RefusedNotes rows={outcome.refused ?? []} />
       <MachineNotes names={outcome.unreachable} why="could not be reached" />
     </div>
   );
