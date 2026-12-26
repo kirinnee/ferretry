@@ -36,7 +36,7 @@ import {
   renderNoWaitShort,
   renderNotOpenedShort,
   renderOpenedBrowser,
-  renderOpenedShort,
+  renderOpeningShort,
   renderPaired,
   renderPairedShort,
   renderQrNoReach,
@@ -238,12 +238,10 @@ export class PairController {
     const link = checkedPairUrl(outcome);
     const rights = renderRightsShort(mint);
     if (rights !== undefined) write(rights);
-    if (options.code === true) write(renderCodeAlone());
     let shown: 'link' | 'QR' = 'link';
     if (choice === 'qr') {
       if (!invitationRedeemableByAnotherDevice(outcome)) {
-        write(renderQrNoReach());
-        write(renderLinkShort(link));
+        write(renderLinkShort(link, renderQrNoReach()));
       } else {
         const qr = await this.deps.qr.encode(link, options.large === true ? 'large' : 'compact');
         const columns = this.deps.terminal.columns();
@@ -253,11 +251,9 @@ export class PairController {
       }
     } else if (options.open === true) {
       const opened = await this.deps.browser.open(link);
-      if (opened) write(renderOpenedShort());
-      else {
-        write(renderNotOpenedShort());
-        write(renderLinkShort(link));
-      }
+      write(renderLinkShort(link, opened ? renderOpeningShort() : renderNotOpenedShort()));
+    } else if (options.code === true) {
+      write(renderLinkShort(link, renderCodeAlone()));
     } else {
       write(renderLinkShort(link));
     }

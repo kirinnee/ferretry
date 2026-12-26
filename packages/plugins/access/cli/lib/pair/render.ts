@@ -367,8 +367,8 @@ export function readChoice(answer: string): PairChoice | undefined {
   return PAIR_CHOICES.find(choice => (choice.words as readonly string[]).includes(typed))?.key;
 }
 
-/** The link, alone on its line. */
-export const renderLinkShort = (link: string): string => ['Open this link:', '', link, ''].join('\n');
+/** The link, alone on its line, under the line that leads to it (a line that already leads to it takes the place of "Open this link:"). */
+export const renderLinkShort = (link: string, lead = 'Open this link:'): string => [lead, '', link, ''].join('\n');
 
 /** The QR, with the one line above it. */
 export const renderQrShort = (qr: string): string => ["Scan this with your phone's camera:", indented(qr)].join('\n');
@@ -377,12 +377,12 @@ export const renderQrShort = (qr: string): string => ["Scan this with your phone
 export const renderQrTooNarrow = (qr: string, columns: number, binaryName: string): string =>
   `The QR needs ${qrColumns(qr) + QR_INDENT} columns and this window has ${columns}. Widen it, or run \`${binaryName} pair --link\`.`;
 
-/** Said instead of a QR when no other device can reach this computer. The link still works in a browser here. */
+/** Said instead of a QR when no other device can reach this computer: it leads to the link, which still works in a browser here. */
 export const renderQrNoReach = (): string =>
   'No other device can reach this computer, so a QR would not work. The link works in a browser on this computer:';
 
-/** `--code`: a code alone connects nothing in a browser. */
-export const renderCodeAlone = (): string => 'A code alone cannot connect a browser: use the link, or --qr.';
+/** `--code`: a code alone connects nothing in a browser; it leads to the link. */
+export const renderCodeAlone = (): string => 'A code alone cannot connect a browser. Use this link, or --qr:';
 
 /** What the device that comes in may do, only when it is not the usual: by what the daemon applied, never by the flag alone. */
 export function renderRightsShort(mint: PairingCodeMintResponse): string | undefined {
@@ -407,9 +407,11 @@ export const renderPairedShort = (deviceName: string, daemonName: string): strin
 export const renderExpiredShort = (again: string, what: 'link' | 'QR'): string =>
   `The ${what} ran out, nobody used it. For a new one: ${again}`;
 
-/** `--open` on a terminal: one line. */
-export const renderOpenedShort = (): string => 'Opened in your browser.';
+/**
+ * `--open` on a terminal: the line that leads to the link, which is ALWAYS shown. The opener answers "opened" before its launcher has
+ * failed (a computer with no browser and no xdg-open says so later), so "Opened" is never claimed and nobody is left without the link.
+ */
+export const renderOpeningShort = (): string => 'Opening your browser. If nothing opens, use this link:';
 
-/** `--open` that could not open: one line why, and the link comes after it. */
-export const renderNotOpenedShort = (): string =>
-  'Could not open a browser here (no display, a remote shell, or a desktop that declined). Open this link instead:';
+/** `--open` when the opener itself said no: the line that leads to the link. */
+export const renderNotOpenedShort = (): string => 'No browser could be opened here. Use this link:';

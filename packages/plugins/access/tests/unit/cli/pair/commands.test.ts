@@ -93,6 +93,38 @@ describe('pair command surface', () => {
     should(qr.requests[0]?.size).equal('large');
   });
 
+  it('should say a code alone connects no browser under --code, and still give the link, with nothing asked', async () => {
+    // Arrange + Act
+    const { code, gateway, screen } = run(['--code', '--no-wait']);
+
+    // Assert
+    should(await code).equal(0);
+    should(gateway.minted).equal(1);
+    should(screen.writes.join('')).containEql('A code alone cannot connect a browser. Use this link, or --qr:');
+  });
+
+  it('should print the link and the QR it was asked for, each without a question', async () => {
+    // Arrange + Act
+    const link = run(['--link', '--no-wait']);
+    const qr = run(['--qr', '--no-wait']);
+
+    // Assert
+    should(await link.code).equal(0);
+    should(await qr.code).equal(0);
+    should(qr.qr.requests).have.length(1);
+    should(link.qr.requests).be.empty();
+  });
+
+  it('should refuse --link, --qr and --code together, and mint nothing', async () => {
+    // Arrange + Act
+    const { code, errors, gateway } = run(['--link', '--qr']);
+
+    // Assert
+    should(await code).equal(1);
+    should(errors.join('')).containEql('--link, --qr and --code ask for different things: pick one.');
+    should(gateway.minted).equal(0);
+  });
+
   it('should print and leave under --no-wait, polling nothing', async () => {
     // Arrange + Act
     const { code, gateway, screen } = run(['--no-wait']);

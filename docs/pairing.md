@@ -138,9 +138,9 @@ line, decided by what the daemon applied: "This device will not ask for a passke
 never makes it a phone (that would take the unlock away). A problem is one line, said INSTEAD of the thing that cannot work: a QR when no
 other device can reach this computer (the link is given for this computer), a window too narrow (the columns needed, or `fy pair --link`),
 no address at all, and another grant than `--limited` asked for. The relay explanation, the spelled-out code and the rights text live in
-`fy pair --help` and here, not on the screen. `--code` says "A code alone cannot connect a browser: use the link, or --qr." and gives the
-link: the app's page takes a pasted link or a QR, never a typed code, and a code is typed only by `fy pair --host` on another machine, which
-stays as it was and is not in the question. **Without a terminal nothing is asked and the screen is byte for byte the full one** (scripts read
+`fy pair --help` and here, not on the screen. `--code` says "A code alone cannot connect a browser. Use this link, or --qr:" and gives the
+link (a line that already leads to the link takes the place of "Open this link:", which is then not said twice): the app's page takes a pasted link or a QR, never a typed code, and a code is typed only by `fy pair --host` on another machine, which
+stays as it was and is not in the question. `--open` at a terminal ALWAYS shows the link ("Opening your browser. If nothing opens, use this link:"): the opener answers "opened" before its launcher has failed, so a computer with no browser would otherwise say "opened" and show nothing; when the opener itself says no, "No browser could be opened here. Use this link:". A QR is judged for the window only after the mint (its size depends on the link), so a window too narrow ends with exit 1 and a code that lives on unused. **Without a terminal nothing is asked and the screen is byte for byte the full one** (scripts read
 it: `scripts/local/try/lib.ts`, `install.sh` without a terminal, `fy setup` in a pipe); `--link`, `--qr` and `--code` in a pipe print the
 short form without a question. `install.sh` hands the keyboard to `fy pair` at a terminal, and runs `fy pair --link` under `FY_INSTALL_YES=1`.
 

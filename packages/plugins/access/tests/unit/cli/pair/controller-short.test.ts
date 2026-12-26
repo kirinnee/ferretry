@@ -9,6 +9,7 @@ import {
   FixedTerminalSize,
   LIMITED_MINT,
   LOCAL_ONLY_MINT,
+  LOCAL_PAIR_URL,
   MINT,
   NO_LINK_MINT,
   PAIR_URL,
@@ -203,9 +204,9 @@ describe('a problem is one line, said instead of the thing that cannot work', ()
     await h.run();
     expect(h.qr.requests).toEqual([]);
     expect(h.screen.writes[0]).toBe(
-      'No other device can reach this computer, so a QR would not work. The link works in a browser on this computer:',
+      `No other device can reach this computer, so a QR would not work. The link works in a browser on this computer:\n\n${LOCAL_PAIR_URL}\n`,
     );
-    expect(h.screen.text).toContain('Open this link:');
+    expect(h.screen.text).not.toContain('Open this link:');
   });
 
   it('a window too narrow for the QR: the columns needed, and fy pair --link; the code is not waited for', async () => {
@@ -230,8 +231,8 @@ describe('a problem is one line, said instead of the thing that cannot work', ()
   it('--code: a code alone cannot connect a browser; the line, then the link', async () => {
     const h = harness(undefined);
     await h.run({ code: true });
-    expect(h.screen.writes[0]).toBe('A code alone cannot connect a browser: use the link, or --qr.');
-    expect(h.screen.text).toContain(`Open this link:\n\n${PAIR_URL}`);
+    expect(h.screen.writes[0]).toBe(`A code alone cannot connect a browser. Use this link, or --qr:\n\n${PAIR_URL}\n`);
+    expect(h.screen.text).not.toContain('Open this link:');
     expect(h.asked).toEqual([]);
   });
 });
@@ -241,7 +242,8 @@ describe('--open at a terminal', () => {
     const h = harness(undefined, new ScriptedPairGateway([redeemed()]), { interactive: true });
     await h.run({ open: true });
     expect(h.browser.opened).toEqual([PAIR_URL]);
-    expect(h.screen.writes).toEqual(['Opened in your browser.']);
+    // Always the link too: the opener says "opened" before its launcher has failed.
+    expect(h.screen.writes).toEqual([`Opening your browser. If nothing opens, use this link:\n\n${PAIR_URL}\n`]);
   });
 
   it('a browser that would not open: one line why, then the link', async () => {
@@ -250,8 +252,7 @@ describe('--open at a terminal', () => {
       interactive: true,
     });
     await h.run({ open: true });
-    expect(h.screen.writes[0]).toContain('Could not open a browser here');
-    expect(h.screen.text).toContain(PAIR_URL);
+    expect(h.screen.writes).toEqual([`No browser could be opened here. Use this link:\n\n${PAIR_URL}\n`]);
   });
 });
 

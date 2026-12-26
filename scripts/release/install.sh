@@ -1281,8 +1281,8 @@ main() {
       exit 1
     fi
     if [ -t 1 ]; then
-      echo "ℹ️  nothing new was paired: the reason is above. Ferretry itself is installed and running."
-      echo "   For a new link, which works for 2 minutes:  ${cli} pair"
+      # fy pair has just said what happened and the command for a new one: one more line, that the install itself is fine.
+      echo "ℹ️  Ferretry itself is installed and running."
       return 0
     fi
     echo "❌ no pairing link could be made: the reason is above. Ferretry itself is installed and running." >&2

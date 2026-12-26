@@ -117,9 +117,10 @@ describe('install.sh puts a working service behind the programs', () => {
     if (!Bun.which('script')) return;
     const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' }, fy: NOT_PAIRED });
     expect(result.code).toBe(0);
-    expect(result.out).toContain('nothing new was paired');
-    expect(result.out).toContain('Ferretry itself is installed and running');
-    expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
+    // fy pair has said what happened and the command for a new one; the installer adds ONE line, no second command.
+    expect(result.out).toContain('ℹ️  Ferretry itself is installed and running.');
+    expect(result.out).not.toContain('nothing new was paired');
+    expect(result.out).not.toContain('For a new link');
     expect(result.out).not.toContain('no pairing link could be made');
   });
 
