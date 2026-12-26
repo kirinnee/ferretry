@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../cli/index.ts';
-import { ticksComment } from '../../../cli/lib/topics.ts';
+import { ticksComment } from '../../../cli/lib/agenda-doc.ts';
 import { ItemDocumentSchema, pageOf, projectItem } from '../../../contract/v2/index.ts';
 import manifest from '../../../manifest.ts';
 

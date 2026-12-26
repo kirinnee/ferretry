@@ -598,14 +598,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         ...(item.said === '' ? [] : [`      his answer: ${item.said}`]),
       ]),
       ...(view.answeredMore > 0
-        ? [
-            `    …and ${view.answeredMore} more answered by him, not listed: fy topic agenda ls --topic ${view.id} --state answered`,
-          ]
+        ? [`    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${view.id} --state answered`]
         : []),
       ...(view.openMore > 0 ? [`    …and ${view.openMore} more open: fy topic show ${view.id}`] : []),
-      ...(view.moreClosed
-        ? [`    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`]
-        : []),
+      ...(view.moreClosed ? [`    older closed items are not listed: fy topic items ${view.id} --state closed`] : []),
     ];
     if (fit(full)) continue;
     // Too big for what is left: one line with the counts, never nothing.
@@ -616,7 +612,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     ];
     if (
       fit([
-        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic agenda ls --topic ${view.id} --state closed` : ''}`,
+        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic items ${view.id} --state closed` : ''}`,
       ])
     ) {
       shrunk += 1;

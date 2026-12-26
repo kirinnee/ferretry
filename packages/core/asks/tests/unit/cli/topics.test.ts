@@ -85,7 +85,7 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
 const TOPIC_FILE =
   'title: Release 5\npremise: We ship.\ntabs:\n  - { id: status, title: Status, type: status, body: ok }\n';
 
-describe('fy topic', () => {
+describe('the agenda put of a file made by hand', () => {
   test('agenda put strips only the read-only reply and refuses a misspelled round field by name', async () => {
     const document = structuredClone(AGENDA_READ);
     Object.assign(document.agenda.rounds[0] as object, { due: 'Tomorrow' });
@@ -95,196 +95,7 @@ describe('fy topic', () => {
     expect(r.err.join('\n')).toContain('agenda.rounds.0');
     expect(r.calls).toEqual([]);
   });
-  test('new reads a bare topic or a wrapped one and sends it with a request id', async () => {
-    const r = run({ 'a.yaml': TOPIC_FILE, 'b.yaml': `topic:\n  title: T\n  premise: P\n  tabs: []\nurgency: 2\n` });
-    expect(await r.verb('topic new', [], { file: 'a.yaml' })).toBe(0);
-    expect(await r.verb('topic new', [], { file: 'b.yaml' })).toBe(0);
-    expect(r.out[0]).toContain('topic A1 created (A1.v1)');
-    expect(r.calls[0]?.init?.body).toMatchObject({ topic: { title: 'Release 5' } });
-    expect(r.calls[0]?.init?.headers?.['x-fy-request-id']).toBeDefined();
-    expect(r.calls[1]?.init?.body).toMatchObject({ urgency: 2 });
-  });
-
-  test('says what is wrong with a file instead of sending it', async () => {
-    const r = run({
-      'bad.yaml': 'title: T\n',
-      'broken.yaml': 'a: [',
-      'huge.yaml': 'x'.repeat(5_000_000),
-      'scalar.yaml': 'just words',
-    });
-    expect(await r.verb('topic new', [], {})).toBe(1);
-    expect(r.err.at(-1)).toContain('say which file');
-    expect(await r.verb('topic new', [], { file: 'bad.yaml' })).toBe(1);
-    expect(r.err.at(-1)).toContain('not a valid document');
-    expect(await r.verb('topic new', [], { file: 'broken.yaml' })).toBe(1);
-    expect(r.err.at(-1)).toContain('does not parse');
-    expect(await r.verb('topic new', [], { file: 'huge.yaml' })).toBe(1);
-    expect(r.err.at(-1)).toContain('larger than');
-    expect(await r.verb('topic new', [], { file: 'scalar.yaml' })).toBe(1);
-    expect(r.err.at(-1)).toContain('not a valid document');
-    expect(await r.verb('topic new', [], { file: 'missing.yaml' })).toBe(1);
-    expect(r.calls).toEqual([]);
-  });
-
-  test('show prints the topic, or the very file put takes back', async () => {
-    const r = run();
-    expect(await r.verb('topic show <id>', ['A1'], {})).toBe(0);
-    expect(JSON.parse(r.out[0] as string)).toMatchObject({ id: 'A1' });
-    expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
-    expect(r.out[1]).toContain('etag: A1.v1');
-    expect(r.out[1]).toContain('fy topic put A1 --file');
-  });
-
-  test('put sends the whole document and says whether anything changed', async () => {
-    const r = run({ 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' }, {});
-    expect(await r.verb('topic put <id>', ['A1'], { file: 'p.yaml' })).toBe(0);
-    expect(r.out[0]).toContain('A1 written (A1.v2)');
-    const quiet = run(
-      { 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' },
-      { 'PUT /v1/topics/:id': { etag: 'A1.v1', changed: false } },
-    );
-    await quiet.verb('topic put <id>', ['A1'], { file: 'p.yaml' });
-    expect(quiet.out[0]).toBe('A1: no change');
-  });
-
-  test('ls at the owner’s terminal lists every open topic as it always did, in one call', async () => {
-    const r = run({}, {}, true);
-    await r.verb('topic ls', [], {});
-    expect(r.out).toEqual(['A1  Release 5']);
-    expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics']);
-    const empty = run({}, { 'GET /v1/topics': { rows: [] } }, true);
-    await empty.verb('topic ls', [], {});
-    expect(empty.out[0]).toBe('no topics');
-  });
 });
-
-/** A topic row as the list route returns it: only `from` / `raiser` say whose it is. */
-const row = (id: string, title: string, owner: { from?: string; raiser?: string } = {}) => ({
-  id,
-  title,
-  state: 'open',
-  type: 'topic',
-  raisedBy: owner.from === undefined ? 'human' : 'agent',
-  ...owner,
-});
-
-describe('fy topic ls inside a ferret', () => {
-  const ITEMS: Record<string, unknown> = {
-    A1: {
-      agendas: [
-        { id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' },
-        { id: 'A3', title: 'FYI: shipped', state: 'open', action: 'got-it' },
-      ],
-    },
-    A5: { agendas: [] },
-  };
-  const itemsOf = (init?: { query?: Record<string, string> }) => ITEMS[init?.query?.topic ?? ''] ?? { agendas: [] };
-
-  test('says what is yours first with its open items under it, then only how many are by others', async () => {
-    const r = run(
-      {},
-      {
-        'GET /v1/topics': {
-          rows: [
-            row('A7', 'Theirs', { from: 'f9' }),
-            row('A1', 'Release 5', { from: 'f1' }),
-            row('A8', 'The owner’s'),
-            row('A5', 'Raised as', { raiser: 'f1' }),
-          ],
-          next: null,
-        },
-        'GET /v1/agendas': itemsOf,
-      },
-    );
-    expect(await r.verb('topic ls', [], {})).toBe(0);
-    expect(r.out).toEqual([
-      [
-        'Yours:',
-        'A1  Release 5',
-        '  A2  [choice]  Pick a date',
-        '  A3  [got-it]  FYI: shipped',
-        'A5  Raised as',
-        '  no open items',
-        'Not yours (newest first):',
-        'A7  Theirs',
-        'A8  The owner’s',
-      ].join('\n'),
-    ]);
-    // The items are read with the route a ferret already has: the open ones of each own topic.
-    const reads = r.calls.filter(call => call.route === 'GET /v1/agendas');
-    expect(reads.map(call => call.init?.query)).toEqual([
-      { topic: 'A1', state: 'open' },
-      { topic: 'A5', state: 'open' },
-    ]);
-  });
-
-  test('follows the list’s cursor, so a topic of its own past the first page is not lost', async () => {
-    const pages = [
-      { rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'c1' },
-      { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
-    ];
-    const r = run({}, { 'GET /v1/topics': () => pages.shift(), 'GET /v1/agendas': itemsOf });
-    await r.verb('topic ls', [], {});
-    const lists = r.calls.filter(call => call.route === 'GET /v1/topics');
-    expect(lists).toHaveLength(2);
-    expect(lists[0]?.init?.query?.cursor).toBeUndefined();
-    expect(lists[1]?.init?.query?.cursor).toBe('c1');
-    expect(r.out[0]).toContain('Yours:\nA1  Release 5');
-    expect(r.out[0]).toEndWith('Not yours (newest first):\nA7  Theirs');
-  });
-
-  test('with none of its own it says so and how to make one; with no topic at all, only that', async () => {
-    const some = run({}, { 'GET /v1/topics': { rows: [row('A7', 'Theirs', { from: 'f9' })], next: null } });
-    await some.verb('topic ls', [], {});
-    expect(some.out[0]).toBe(
-      [
-        'Yours: none. (A topic is made with `fy topic new --file t.yaml`.)',
-        'Not yours (newest first):',
-        'A7  Theirs',
-      ].join('\n'),
-    );
-    expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
-    const none = run({}, { 'GET /v1/topics': { rows: [], next: null } });
-    await none.verb('topic ls', [], {});
-    expect(none.out[0]).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
-  });
-
-  test('names the newest 20 that are not yours and only counts the rest', async () => {
-    const rows = Array.from({ length: 23 }, (_, at) => row(`A${at + 100}`, `Theirs ${at + 100}`, { from: 'f9' }));
-    const r = run({}, { 'GET /v1/topics': { rows, next: null } });
-    await r.verb('topic ls', [], {});
-    const lines = (r.out[0] ?? '').split('\n');
-    expect(lines.filter(line => /^A1[0-9]{2} {2}Theirs/u.test(line))).toHaveLength(20);
-    expect(lines).toContain('A100  Theirs 100');
-    expect(lines).not.toContain('A120  Theirs 120');
-    expect(lines.at(-1)).toBe('3 more that are not yours');
-  });
-
-  test('says where the items of a topic go on when more than a page are open', async () => {
-    const r = run(
-      {},
-      {
-        'GET /v1/topics': { rows: [row('A1', 'Release 5', { from: 'f1' })], next: null },
-        'GET /v1/agendas': {
-          agendas: [{ id: 'A2', title: 'Pick a date', state: 'open', action: 'choice' }],
-          next: 'A2',
-        },
-      },
-    );
-    await r.verb('topic ls', [], {});
-    expect(r.out[0]).toContain('  more: fy topic agenda ls --topic A1 --state open --before A2');
-  });
-
-  test('stops at a page limit instead of walking a list that never ends, and says it did', async () => {
-    const r = run({}, { 'GET /v1/topics': () => ({ rows: [row('A7', 'Theirs', { from: 'f9' })], next: 'again' }) });
-    expect(await r.verb('topic ls', [], {})).toBe(0);
-    expect(r.calls.filter(call => call.route === 'GET /v1/topics').length).toBeLessThanOrEqual(50);
-    expect(r.out[0]).toContain('the list goes on');
-  });
-});
-
-const AGENDA_FILE =
-  'title: Spec ready\ntopic: A1\npremise: Done.\nwhereWeAre: Waiting.\nrounds:\n  - { action: { type: got-it }, after: Closed. }\n';
 
 describe('fy topic agenda', () => {
   test('new, show and put', async () => {
@@ -317,42 +128,6 @@ describe('fy topic agenda', () => {
       'p.yaml': 'etag: A2.v1\nagenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ 3 ]\n',
     });
     expect(await other.verb('topic agenda put <id>', ['A2'], { file: 'p.yaml' })).toBe(1);
-  });
-
-  test('ls needs a topic and lists what is on it', async () => {
-    const r = run();
-    expect(await r.verb('topic agenda ls', [], {})).toBe(1);
-    expect(r.err[0]).toContain('say which topic');
-    expect(await r.verb('topic agenda ls', [], { topic: 'A1', state: 'open' })).toBe(0);
-    expect(r.out[0]).toBe('A2  [open, got-it]  Spec');
-    expect(r.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'open' });
-    const empty = run({}, { 'GET /v1/agendas': { agendas: [] } });
-    await empty.verb('topic agenda ls', [], { topic: 'A1' });
-    expect(empty.out[0]).toBe('no agendas');
-    expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
-  });
-
-  test('ls says where the closed ones go on, and takes the id to go on from', async () => {
-    const paged = run(
-      {},
-      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'answered', action: 'got-it' }], next: 'A9' } },
-    );
-    expect(await paged.verb('topic agenda ls', [], { topic: 'A1', state: 'closed', before: 'A20' })).toBe(0);
-    expect(paged.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'closed', before: 'A20' });
-    expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: --state closed --before A9');
-    const open = run(
-      {},
-      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
-    );
-    await open.verb('topic agenda ls', [], { topic: 'A1' });
-    // a walk with no state goes on with no state: a state added here would skip every agenda that is not in it
-    expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: --before A9');
-    const named = run(
-      {},
-      { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
-    );
-    await named.verb('topic agenda ls', [], { topic: 'A1', state: 'open' });
-    expect(named.out[0]).toContain('more: --state open --before A9');
   });
 
   test('a later reply takes a time or none: with none the daemon sets it and the answer says when it is back', async () => {
@@ -444,17 +219,19 @@ describe('the verbs of the two objects and the plugins that own them', () => {
   const verbs = manifest.actions?.cli ?? [];
   const named = (line: string) => verbs.find(each => each.verb === line);
 
-  test('a topic verb belongs to Topics, so it is gone while Topics is off', () => {
+  test('the topic verbs are Topics own: Asks declares none of them, nor the list by topic', () => {
     for (const line of [
       'topic new',
       'topic show <id>',
       'topic put <id>',
       'topic ls',
+      'topic items <id>',
       'topic autonomy <id> <value>',
       'topic pin <id> <text>',
       'topic unpin <id> <pin-id>',
+      'topic agenda ls',
     ])
-      expect(named(line)?.withPlugin, line).toBe('topics');
+      expect(named(line), line).toBeUndefined();
   });
 
   test('both names belong to Agenda and are the same verb; the list by topic has no home', () => {
@@ -475,7 +252,6 @@ describe('the verbs of the two objects and the plugins that own them', () => {
 
   test('a list goes by topic: it has no home under fy agenda doc', () => {
     expect(named('agenda doc ls')).toBeUndefined();
-    expect(named('topic agenda ls')?.withPlugin).toBe('agenda');
   });
 });
 
@@ -487,26 +263,6 @@ describe('fy topic show --changes', () => {
     at: '2026-12-18T10:00:00.000Z',
     topic: { title: 'T', premise: 'Old premise', context: '', tabs: [] },
   };
-
-  test('says a topic written once has no earlier version, and reads nothing more', async () => {
-    const r = run();
-    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
-    expect(r.out.join('\n')).toBe('A1 has no earlier version: it has been written once');
-    expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics/:id']);
-  });
-
-  test('prints what the last rewrite changed, as text', async () => {
-    const r = run(
-      {},
-      {
-        'GET /v1/topics/:id': { ...TOPIC_READ, etag: 'A1.v2', previous: { etag: 'A1.v1', at: PREVIOUS.at } },
-        'GET /v1/topics/:id/previous': PREVIOUS,
-      },
-    );
-    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
-    expect(r.out.join('\n')).toContain('A1: changed since 2026-12-18T10:00:00.000Z');
-    expect(r.out.join('\n')).toContain('## Premise\n\n- Old premise\n\n+ P');
-  });
 
   test('does the same for an agenda', async () => {
     const previous = {
@@ -561,7 +317,7 @@ describe('fy topic show --changes', () => {
     expect(r.out.join('\n')).not.toContain('nothing changed');
   });
 
-  for (const kind of ['topic', 'agenda'] as const) {
+  for (const kind of ['agenda'] as const) {
     const id = kind === 'topic' ? 'A1' : 'A2';
     const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
     const verb = kind === 'topic' ? 'topic show <id>' : 'topic agenda show <id>';
@@ -611,45 +367,6 @@ describe('fy topic show --changes', () => {
       expect(await r.verb(verb, [id], { changes: true })).toBe(1);
       expect(r.out).toEqual([]);
     });
-  }
-});
-
-test('owner shortcuts PUT the whole topic and preserve all other fields; ferrets are refused', async () => {
-  const topic = { ...TOPIC_READ.topic, autonomy: 'ask', pinned: [{ id: 'idea', text: 'Keep it' }] };
-  const owner = run({}, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } }, true);
-  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'own'])).toBe(0);
-  expect(owner.calls.at(-1)?.init?.headers?.['x-fy-topic-owner-write']).toBe('1');
-  expect(owner.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic: { ...topic, autonomy: 'own' } });
-  expect(await owner.verb('topic pin <id> <text>', ['A1', 'Another idea'])).toBe(0);
-  expect(owner.calls.at(-1)?.init?.body).toMatchObject({
-    topic: { pinned: [topic.pinned[0], { text: 'Another idea' }] },
-  });
-  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'idea'])).toBe(0);
-  expect(owner.calls.at(-1)?.init?.body).toMatchObject({ topic: { pinned: [], autonomy: 'ask' } });
-  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'missing'])).toBe(1);
-  expect(owner.err.at(-1)).toContain('no pinned suggestion');
-  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'yes'])).toBe(1);
-  const agent = run();
-  for (const [verb, value] of [
-    ['topic autonomy <id> <value>', 'own'],
-    ['topic pin <id> <text>', 'text'],
-    ['topic unpin <id> <pin-id>', 'idea'],
-  ])
-    expect(await agent.verb(verb as string, ['A1', value as string])).toBe(1);
-  expect(agent.err.join(' ')).toContain("owner's");
-  expect(agent.calls).toEqual([]);
-});
-
-test('topic YAML carries answered autonomy and pins, and old topics stay unanswered on round trip', async () => {
-  for (const fields of [{}, { autonomy: 'own', pinned: [{ id: 'idea', text: 'Keep it' }] }]) {
-    const topic = { ...TOPIC_READ.topic, pinned: [], ...fields };
-    const files: Record<string, string> = {};
-    const r = run(files, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } });
-    expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
-    files['roundtrip.yaml'] = r.out[0] as string;
-    expect(await r.verb('topic put <id>', ['A1'], { file: 'roundtrip.yaml' })).toBe(0);
-    expect(r.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic });
-    if (!('autonomy' in fields)) expect(files['roundtrip.yaml']).not.toContain('autonomy:');
   }
 });
 
