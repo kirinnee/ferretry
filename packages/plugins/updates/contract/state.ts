@@ -31,6 +31,7 @@ export const UPDATES_PRESSES = defineState({
   store: 'json',
   format: 1,
   schema: z.strictObject({ starts: z.array(InstantSchema).max(16) }),
+  maxBytes: 4 * 1024, // 16 times, at most ~500 bytes
 });
 /**
  * Where the update the `fy` CLI runs keeps its looks at how the data is stored (`update/forms.json`, beside the report). The

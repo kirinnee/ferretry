@@ -122,7 +122,7 @@ export function updateRoutes(
 }
 
 /** The rolling preview's two routes (docs/updating.md). */
-/** Who may press, said from the credential: the Gate hands a `grantOnly` door no grants to read (`update-press-gate.test.ts`). */
+/** Who may press, said from the credential: the Gate hands a `grantOnly` door no grants to read (`update-now-locked.test.tsx`, over a real daemon). */
 const mayPress = ({ credential, request }: CallContext): boolean =>
   credential?.kind === 'authenticated' &&
   (credential.tokenClass === 'device' || arrivedOnHost(request, credential.tokenClass === 'admin'));

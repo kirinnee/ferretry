@@ -1,7 +1,7 @@
 // This import MUST come first: it captures Bun's WebSocket and WebCrypto before anything replaces the globals.
 import { NativeResponse, nativeSetTimeout } from '../two-release/native-socket.ts';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
+import { type ApiRequest, type ApiResponse, HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonTransport } from '../../../src/client/transport.ts';
@@ -151,5 +151,32 @@ describe('a locked browser in front of a computer of this build', () => {
     // A source run cannot update itself, and says so: the press got past the Gate, with no passkey.
     await until(() => document.body.textContent?.includes('The update did not start: ') === true, 'the answer');
     expect([dialog(), pressed - before]).toEqual([null, 1]);
+  });
+});
+
+test('at the real daemon only the owner at the computer gets past the door without being a device: not a connector, not the admin token by relay', async () => {
+  const token = await daemon.adminToken();
+  const dispatcher = daemon.host.dispatcher as { dispatch(request: ApiRequest): Promise<ApiResponse> };
+  const press = async (arrival: object, bearer?: string): Promise<readonly [number, unknown]> => {
+    const answer = await dispatcher.dispatch({
+      method: 'POST',
+      path: PRESS,
+      query: new Map(),
+      headers: new Map(bearer === undefined ? [] : [['authorization', `Bearer ${bearer}`]]),
+      arrival,
+      signal: new AbortController().signal,
+      text: async () => '{}',
+    } as unknown as ApiRequest);
+    return [answer.status, (JSON.parse(String(answer.body)) as { code?: unknown }).code];
+  };
+  expect({
+    connector: await press({ kind: 'delegated', by: 'connector', grant: 'cg_abcdefghij' }),
+    'admin by relay': await press({ kind: 'carried', carrier: 'relay' }, token),
+    // Past the door: a source run says that it cannot update itself.
+    'admin on the host': await press({ kind: 'local', privileged: false }, token),
+  }).toEqual({
+    connector: [403, 'forbidden'],
+    'admin by relay': [403, 'forbidden'],
+    'admin on the host': [409, 'update_not_self_updatable'],
   });
 });
