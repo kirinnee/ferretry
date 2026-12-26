@@ -117,6 +117,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
           </p>
         );
       }}
+      topicComing={state.kind === 'reading' && last.current === undefined}
       topicPages={pages.map(each => each.id)}
       topicTabTitle={tabId => pages.find(each => each.id === tabId)?.title}
     />
@@ -139,12 +140,14 @@ function Parts({
   renderTopicTab,
   topicNotice,
   topicPages,
+  topicComing,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
   readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
   readonly topicPages?: readonly string[] | undefined;
+  readonly topicComing?: boolean | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
   return (
@@ -164,6 +167,7 @@ function Parts({
       read={read}
       renderTopicTab={renderTopicTab}
       topicNotice={topicNotice}
+      topicComing={topicComing}
       topicPages={topicPages}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}

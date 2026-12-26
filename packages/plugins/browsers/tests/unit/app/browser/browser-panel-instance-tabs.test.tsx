@@ -13,6 +13,7 @@ import {
   WorkspaceInstances,
   WorkspaceInstancesProvider,
 } from '@ferretry/app/testing';
+import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { BrowserPanel } from '../../../../app/features/browser/browser-panel.tsx';
 import { PageChanged } from '../../../../contract/index.ts';
@@ -70,7 +71,7 @@ const press = async (selector: string): Promise<void> => {
   await settle();
 };
 
-const open = async (pageState: 'ready' | 'error' = 'ready') => {
+const open = async (pageState: 'ready' | 'error' = 'ready', intent?: PanelIntent) => {
   clock ??= installManualClock(); // a test that opens two panels keeps one clock, so the real one comes back
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
@@ -105,7 +106,11 @@ const open = async (pageState: 'ready' | 'error' = 'ready') => {
   const store = new WorkspaceInstances();
   const page = await mount(
     <WorkspaceInstancesProvider store={store}>
-      <BrowserPanel daemon={browserDaemon(client)} sessionId="session-a" />
+      <BrowserPanel
+        daemon={browserDaemon(client)}
+        sessionId="session-a"
+        {...(intent === undefined ? {} : { intent })}
+      />
     </WorkspaceInstancesProvider>,
   );
   await interact(() => heard.live(true));
@@ -197,6 +202,15 @@ describe('BrowserPanel instance tabs', () => {
     expect(closed).toEqual([]);
     expect(store.list().map(tab => tab.key)).toEqual([key('p2')]);
     await page.unmount();
+  });
+
+  test('a topic shown beside the chat is no page to it: it stays where it was, and a page takes it to the real browser', async () => {
+    const topic = await open('ready', { id: 1, action: 'show-topic', target: 'A12' });
+    expect(browserEngineForSession(scope)).toBe('preview');
+    await topic.page.unmount();
+    const shown = await open('ready', { id: 2, action: 'show-page', target: 'p2' });
+    expect(browserEngineForSession(scope)).toBe('remote');
+    await shown.page.unmount();
   });
 
   test('keeps no page switcher of its own: the workspace tab strip is the only list, in the preview and the real browser', async () => {

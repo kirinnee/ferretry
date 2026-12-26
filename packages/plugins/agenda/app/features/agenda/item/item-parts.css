@@ -11,6 +11,10 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+/* As high as the row of tabs with its line (`kt-page-tabs`), while the topic that may bring one is read. */
+.fy-item__tabsRoom {
+  height: calc(2.75rem + var(--stroke));
+}
 .fy-item__panel {
   display: flex;
   flex-direction: column;

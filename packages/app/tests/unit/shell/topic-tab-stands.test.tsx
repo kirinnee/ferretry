@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
-import { showTopicHere } from '../../../src/shell/panel-reveal.ts';
+import { announcePanelReveal, showTopicHere } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { WorkspaceInstances } from '../../../src/shell/workspace-instances.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -32,7 +32,7 @@ const part = (id: string, screens: readonly string[], panels: readonly string[])
             ({ intent }: PanelProps) => {
               if (panel === 'topic') drawn += 1;
               return (
-                <p data-asked={intent?.target} data-drawn={panel}>
+                <p data-asked={intent && `${intent.action} ${intent.target}`} data-drawn={panel}>
                   {panel}
                 </p>
               );
@@ -93,9 +93,19 @@ describe('a topic pressed in the chat', () => {
     await settle();
     expect(shown).toBe(true);
     expect(sidePaneOpen.get()).toBe(true);
-    expect(root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('A12');
+    expect(root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('show-topic A12');
     expect(row(root)).toEqual(['chat', 'topics.topic', 'terminals.console']);
     expect(root.querySelector('[data-phone-chip="topics.topic"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  test('and a page a ferret opened are two different requests, for every panel hears both', async () => {
+    const root = await open();
+    await interact(() => announcePanelReveal({ daemon: 'd1', ferret: 'zoe', panel: 'terminals.console', page: 'p7' }));
+    await settle();
+    expect(root.querySelector('[data-drawn="console"]')?.getAttribute('data-asked')).toBe('show-page p7');
+    await interact(() => void showTopicHere(at));
+    await settle();
+    expect(root.querySelector('[data-drawn="console"]')?.getAttribute('data-asked')).toBe('show-topic A12');
   });
 
   test('is not shown here for another ferret, nor where Topics is off: the caller goes to its address', async () => {

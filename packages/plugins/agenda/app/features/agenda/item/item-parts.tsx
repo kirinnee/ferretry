@@ -58,6 +58,8 @@ export interface ItemPartsProps {
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
   /** Every page of the topic the item is on, by id: the ones the item names no tab for stand after its own tabs, by themselves. */
   readonly topicPages?: readonly string[] | undefined;
+  /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
+  readonly topicComing?: boolean | undefined;
 }
 
 /** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
@@ -128,6 +130,7 @@ export function ItemParts(props: ItemPartsProps) {
     topicNotice,
     topicTabTitle,
     topicPages = [],
+    topicComing = false,
   } = props;
   const page = itemPageOf(read);
   const base = useId();
@@ -154,11 +157,14 @@ export function ItemParts(props: ItemPartsProps) {
   const own = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
-  if (page === undefined && tabs.length === 0) return null;
+  if (page === undefined && tabs.length === 0 && !topicComing) return null;
   const tab = tabs.find(each => each.id === shown);
   const selected = tab === undefined ? NOW : tab.id;
   return (
     <div className="fy-item" data-item-type={page?.type}>
+      {topicComing && tabs.length === 0 ? (
+        <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
+      ) : null}
       <PageTabs
         base={base}
         current={selected}

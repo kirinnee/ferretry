@@ -323,9 +323,22 @@ describe('the pages of its topic beside an item, by themselves', () => {
     { id: 'status', title: 'Status', type: 'status', body: 'Building.' },
     { id: 'costs', title: 'Costs', type: 'summary', body: 'Forty a night.' },
   ];
-  const draw = async (item: unknown, topic: ReturnType<typeof topicWorld>['topic'], off = false) => {
+  const draw = async (
+    item: unknown,
+    topic: ReturnType<typeof topicWorld>['topic'],
+    off = false,
+    gate?: Promise<void>,
+  ) => {
     const world = topicWorld();
     world.topic = topic;
+    if (gate !== undefined) {
+      const { client } = world.runtime as unknown as { client: { call: (...asked: unknown[]) => Promise<unknown> } };
+      const { call } = client;
+      client.call = async (...asked) => {
+        await gate;
+        return call(...asked);
+      };
+    }
     mounted = await mountShell(
       <ItemTopicPageShell off={off ? ['topics'] : []}>
         <ItemRound
@@ -378,6 +391,23 @@ describe('the pages of its topic beside an item, by themselves', () => {
       await mounted?.unmount();
     }
     mounted = null;
+  });
+
+  it('keep the height of their row free while the topic is read, so no answer moves when they come', async () => {
+    let read: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      read = resolve;
+    });
+    for (const item of [agendaOf(todoPage()), agendaOf(undefined)]) {
+      const { root } = await draw(item, topic, false, gate);
+      expect(root.querySelector('[data-item-tabs-room]')).not.toBeNull();
+      expect(root.querySelector('[role="tablist"]')).toBeNull();
+      if (item.page === undefined) read();
+      else await mounted?.unmount();
+      await spin();
+    }
+    expect(names(mounted?.container as HTMLElement)).toEqual(['Now', 'Status', 'Costs']);
+    expect(mounted?.container.querySelector('[data-item-tabs-room]')).toBeNull();
   });
 
   it('are not asked for where Topics is switched off', async () => {

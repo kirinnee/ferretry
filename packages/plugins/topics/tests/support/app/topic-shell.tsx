@@ -42,7 +42,9 @@ export interface TopicShellProps {
 
 export function TopicShell({ off = [], panels = {}, href, children }: TopicShellProps) {
   const everyPanel = Object.values(panels).flat();
-  const surfaces = TOPIC_PLUGINS.map(id => ({ id }));
+  const surfaces = [...new Set<string>([...TOPIC_PLUGINS, ...everyPanel.map(panel => panel.plugin)])].map(id => ({
+    id,
+  }));
   const shell = {
     runtime: {
       surfaces,

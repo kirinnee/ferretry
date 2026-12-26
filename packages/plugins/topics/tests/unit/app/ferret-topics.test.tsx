@@ -1,5 +1,6 @@
 /** THE TOPIC TAB BESIDE A CHAT: whose topics it shows, when it opens one at once, the way to the others, and that it rests while hidden. */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { announcePanelReveal, FerretWorkspace, showTopicHere } from '@ferretry/app';
 import { ensureDom, interact, type Mounted, noteClientDaemon } from '@ferretry/app/testing';
 import { WorkspaceInstancesProvider } from '@ferretry/app/testing/shell';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -116,7 +117,7 @@ describe('the tab', () => {
     const Panel = createFerretTopicPanel(client) as FunctionComponent<PanelProps>;
     let ask: (intent: PanelProps['intent']) => void = () => undefined;
     const Host = () => {
-      const [intent, setIntent] = useState<PanelProps['intent']>({ id: 1, action: 'show-page', target: 'A7' });
+      const [intent, setIntent] = useState<PanelProps['intent']>({ id: 1, action: 'show-topic', target: 'A7' });
       ask = setIntent;
       return (
         <TopicShell>
@@ -129,11 +130,44 @@ describe('the tab', () => {
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
     await click(root, '[data-ferret-topics-list]');
     expect(rowsOf(root)).toEqual(['A1', 'A2']);
-    await interact(() => ask({ id: 2, action: 'show-page', target: 'A7' }));
+    await interact(() => ask({ id: 2, action: 'show-topic', target: 'A7' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
     // Another act of the host's is not a topic.
     await interact(() => ask({ id: 3, action: 'new', target: 'A2' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
+  });
+
+  it('beside the browser: a page a ferret opened is no topic, and a topic pressed in the chat is no page', async () => {
+    const { client } = machine([row(1)]);
+    const pages: string[] = [];
+    // Hears what the real Browser panel hears, and takes a page the way it does.
+    const Browser = ({ intent }: Record<string, unknown>) => {
+      const asked = intent as PanelProps['intent'];
+      if (asked?.action === 'show-page' && asked.target !== undefined) pages.push(asked.target);
+      return <p data-browser="">browser</p>;
+    };
+    const panels = {
+      'ferret.side': [
+        { plugin: 'topics', id: 'topic', view: createFerretTopicPanel(client) as never },
+        { plugin: 'browsers', id: 'browser', view: Browser },
+      ],
+    };
+    mounted = await mountShell(
+      <TopicShell panels={panels}>
+        <FerretWorkspace chat={<p>the chat</p>} daemon={DAEMON} subject="zoe" />
+      </TopicShell>,
+    );
+    const root = mounted.container as HTMLElement;
+    await interact(() => announcePanelReveal({ daemon: DAEMON, ferret: 'zoe', panel: 'browsers.browser', page: 'p7' }));
+    await spin();
+    expect(new Set(pages)).toEqual(new Set(['p7']));
+    await click(root, '[data-phone-chip="topics.topic"]');
+    expect(root.querySelector('[data-topic]')?.getAttribute('data-topic')).toBe('A1');
+    pages.length = 0;
+    await interact(() => void showTopicHere({ daemon: DAEMON, ferret: 'zoe', topic: 'A7' }));
+    await spin();
+    expect(root.querySelector('[data-topic]')?.getAttribute('data-topic')).toBe('A7');
+    expect(pages).toEqual([]);
   });
 
   it('says plainly that the ferret has none, and that earlier ones could not be read', async () => {

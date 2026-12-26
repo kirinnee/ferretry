@@ -223,7 +223,8 @@ cannot be made never fails the ask.
 (`app/features/ferret-topics.tsx`), a tab of the side panel on a wide screen and of the row on top on a phone. It shows the topics the
 ferret leads or raised: one open topic at once, by the same `TopicPage` (with no Back, and in its narrow form by the room the panel has);
 more than one as a short list first, the archived ones under it. "← Topics" leads to that list, and is there only where the list has another topic.
-A topic NAMED in the chat (`^A12`) and pressed there opens in this tab, whoever leads it, and opens the side panel with it (`showTopicHere`); where the
+A topic NAMED in the chat (`^A12`) and pressed there opens in this tab, whoever leads it, and opens the side panel with it (`showTopicHere`, a `show-topic` request: a
+browser page a ferret opens is a `show-page`, and each panel answers only its own); where the
 tab is not there (another page, Topics off) the press goes to the topic's address as before. The shell puts the tab there itself, right after Chat, on every ferret
 while Topics runs (`STANDING_PANEL`): a panel that is not on show asks the machine nothing, so nothing is read, and nobody is told whether
 there is a topic, until the tab is pressed. It carries no number. Hidden again, it keeps its place and reads what moved when it is next shown
