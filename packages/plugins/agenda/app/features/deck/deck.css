@@ -1,9 +1,31 @@
 /* SORT QUICKLY: the deck over Inbox and Requests. Tokens and kt- classes only; the card itself is the ask page. */
-.fy-deck {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
+/* ONE UNBROKEN HEIGHT from the screen down to the item (the owner, 2026-12-25: "there's no composer and cannot scroll"). A box without a
+   height between the two let the item grow to its whole length: its message box stood below the screen, and its sheet, which holds the
+   finger, had nothing to scroll. Every box on the way is a column that takes what is left; what stands above the item takes from its height. */
+.fy-places.fy-page-fill:has(> .fy-deck) {
+  gap: 0;
+  padding: 0;
+  /* With the keyboard open the item gets smaller, never the page longer: the message box stays above the keys. */
   min-height: 0;
+}
+.fy-deck,
+.fy-deck__stage,
+.fy-deck__card,
+.fy-deck__still,
+.fy-deck .fy-page-fill.fy-ask-page {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+}
+.fy-deck {
+  gap: var(--gap-sm);
+}
+.fy-deck > :not(.fy-deck__stage, .fy-deck__done),
+.fy-places.fy-page-fill:has(> .fy-deck) > :not(.fy-deck) {
+  flex: none;
 }
 .fy-deck__bar {
   display: flex;
@@ -87,6 +109,9 @@
 }
 .fy-deck__done {
   display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
   flex-direction: column;
   align-items: center;
   gap: var(--gap-sm);
