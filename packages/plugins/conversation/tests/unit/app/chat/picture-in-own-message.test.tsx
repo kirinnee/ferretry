@@ -1,0 +1,265 @@
+/**
+ * A PICTURE IN MY MESSAGE IS A PICTURE — this must never break again.
+ *
+ * A short message is typed or pasted, not handed over as a turn file, so the daemon's delivered copy of each
+ * attachment is named in the text, under the words, as a list of paths. The owner's own row must read that list in every
+ * place the message is drawn — on its way, landed with a send record, landed with none (an old chat) — and draw the
+ * picture, never "Attached files — open them from these paths:" and a path. Whose file it is decides what is drawn: this
+ * ferret's own is fetched, another session's keeps a quiet name chip and is never fetched, and any other path stays the
+ * words the person wrote. The "via turn file" mark stays for messages that really went through a file.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { PanelReplace } from '@ferretry/app';
+import { ensureDom, mount, must, render, runAsync } from '@ferretry/app/testing';
+import { CONVERSATION_ROW_BODY_SLOT } from '../../../../contract/index.ts';
+import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
+import { type HandoffSource, HandoffSourceProvider } from '../../../../app/chat/handoff-message.tsx';
+import { RowSlotProvider } from '../../../../app/chat/row-slots.tsx';
+import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
+import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
+import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
+import { readOwnMessageFiles } from '../../../../app/chat/own-message-files.ts';
+import { daemonConnection } from '../../../../app/composer/seam.ts';
+
+ensureDom();
+
+const daemon = daemonConnection('picture-daemon');
+const SENT = '2026-10-21T09:00:00.000Z';
+const HEAD = '\n\nAttached files — open them from these paths:\n';
+const own = (id: string, name: string, mime = 'image/png'): string =>
+  `- /home/owner/.ferretry/state/sessions/s1/attachments/${id}/${name} (${mime})`;
+const withFiles = (words: string, ...lines: string[]): string => `${words}${HEAD}${lines.join('\n')}`;
+
+const ONE = withFiles('The Continue button is hidden', own('att_1', 'onboarding.png'));
+const record = (
+  message: string,
+  ids: readonly string[],
+  overrides: Partial<LedgerSendRecord> = {},
+): LedgerSendRecord => ({
+  sendId: 'send-1',
+  acceptedAt: SENT,
+  message,
+  attachmentIds: ids,
+  fate: 'accepted',
+  path: 'direct',
+  ...overrides,
+});
+const travelling = (send: LedgerSendRecord): TranscriptEntry => ({
+  id: `send:${send.sendId}`,
+  kind: 'ledger',
+  text: send.message,
+  ledger: send,
+  placement: 'chronological',
+});
+const landedWith = (send: LedgerSendRecord): TranscriptEntry => ({
+  id: `send:${send.sendId}`,
+  kind: 'user',
+  text: send.message,
+  at: Date.parse(SENT) + 1_000,
+  send,
+});
+const landedWithout = (text: string): TranscriptEntry => ({
+  id: 'log:1',
+  kind: 'user',
+  text,
+  at: Date.parse(SENT) + 1_000,
+});
+
+const source: HandoffSource = { daemon, sessionId: 's1', read: () => new Promise(() => undefined) };
+
+/** The three ways the same message is drawn. */
+const ways = (text: string, ids: readonly string[]): [string, TranscriptEntry][] => [
+  ['on its way', travelling(record(text, ids))],
+  ['landed with its send record', landedWith(record(text, ids, { fate: 'delivered' }))],
+  ['landed with no send record', landedWithout(text)],
+];
+
+let restoreObserver: () => void = () => undefined;
+beforeEach(() => {
+  const original = globalThis.IntersectionObserver;
+  class Blind {
+    observe(): void {}
+    disconnect(): void {}
+  }
+  globalThis.IntersectionObserver = Blind as unknown as typeof IntersectionObserver;
+  restoreObserver = () => {
+    globalThis.IntersectionObserver = original;
+  };
+});
+afterEach(() => restoreObserver());
+
+const row = (entry: TranscriptEntry, load: () => Promise<Blob> = async () => new Blob()) => (
+  <AttachmentGalleryProvider load={load}>
+    <HandoffSourceProvider source={source}>
+      <TranscriptRow entry={entry} />
+    </HandoffSourceProvider>
+  </AttachmentGalleryProvider>
+);
+
+const PICTURES = '.fy-handoff-files, [data-tap-to-load]';
+
+describe('a picture in my message is a picture', () => {
+  for (const [way, entry] of ways(ONE, ['att_1'])) {
+    it(`${way}: the words and the picture, never the list or a path`, async () => {
+      const view = await mount(row(entry));
+      const text = view.container.textContent ?? '';
+      expect(text).toContain('The Continue button is hidden');
+      expect(text).not.toContain('Attached files');
+      expect(text).not.toContain('/sessions/');
+      expect(view.container.querySelector(PICTURES)).not.toBeNull();
+      // It was never a turn file: no "via turn file" mark.
+      expect(view.container.querySelector('.fy-handoff-via-button')).toBeNull();
+      await view.unmount();
+    });
+  }
+
+  it('is the same bubble, with the same picture, from the way to the conversation', async () => {
+    const sent = record(ONE, ['att_1']);
+    const view = await mount(row(travelling(sent)));
+    const bubble = must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the bubble');
+    const picture = must(bubble.querySelector(PICTURES), 'the picture');
+    await view.render(row(landedWith({ ...sent, fate: 'delivered' })));
+    expect(view.container.querySelector('[data-send-id="send-1"]')).toBe(bubble);
+    expect(bubble.querySelector(PICTURES)).toBe(picture);
+    await view.unmount();
+  });
+
+  it('three pictures are three, under the words', async () => {
+    const text = withFiles('Three screens', own('a1', 'one.png'), own('a2', 'two.png'), own('a3', 'three.png'));
+    for (const [, entry] of ways(text, ['a1', 'a2', 'a3'])) {
+      const view = await mount(row(entry));
+      expect(view.container.textContent).not.toContain('Attached files');
+      expect(view.container.querySelectorAll('.fy-handoff-files, [data-tap-to-load]').length).toBeGreaterThan(0);
+      expect(view.container.textContent).not.toContain('/sessions/');
+      await view.unmount();
+    }
+  });
+
+  it('a message that is only a picture has no empty line above it', async () => {
+    // The words are empty, so the text is the list alone: as the daemon wrote it, and as a log trims it.
+    const written = `${HEAD}${own('att_1', 'only.png')}`;
+    for (const [, entry] of [...ways(written, ['att_1']), ...ways(written.trimStart(), ['att_1'])]) {
+      const view = await mount(row(entry));
+      const bubble = must(view.container.querySelector('[data-transcript-kind="user"]'), 'the bubble');
+      expect(bubble.querySelector('.fy-handoff p')).toBeNull();
+      expect(bubble.querySelector(PICTURES)).not.toBeNull();
+      await view.unmount();
+    }
+  });
+
+  it('a pdf is a file card, not a path', async () => {
+    const text = withFiles('The report', own('att_9', 'report.pdf', 'application/pdf'));
+    const view = await mount(row(landedWith(record(text, ['att_9'], { fate: 'delivered' }))));
+    expect(view.container.textContent).not.toContain('/sessions/');
+    expect(view.container.textContent).toContain('report.pdf');
+    expect(view.container.querySelector(PICTURES)).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('a file that is gone is a quiet chip with its name: no path, nothing about an error', async () => {
+    restoreObserver();
+    // No observer: everything is near the viewport, so the read is made at once.
+    globalThis.IntersectionObserver = undefined as unknown as typeof IntersectionObserver;
+    const view = await mount(row(landedWithout(ONE), async () => Promise.reject(new Error('404'))));
+    await runAsync(async () => void (await new Promise(resolve => setTimeout(resolve, 20))));
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('onboarding.png');
+    expect(text).not.toContain('/sessions/');
+    expect(text).not.toContain('Attached files');
+    expect(text.toLowerCase()).not.toContain('error');
+    await view.unmount();
+  });
+
+  describe('whose file it is', () => {
+    const foreign = withFiles(
+      'Moved chat',
+      '- /home/owner/.ferretry/state/sessions/OTHER/attachments/att_1/old.png (image/png)',
+    );
+
+    it('another session’s file keeps its name as a chip and is never fetched', async () => {
+      const view = await mount(row(landedWithout(foreign)));
+      expect(view.container.querySelector('.fy-handoff-chip')?.textContent).toBe('old.png');
+      expect(view.container.querySelector(PICTURES)).toBeNull();
+      expect(view.container.textContent).not.toContain('Attached files');
+      expect(view.container.textContent).not.toContain('/sessions/');
+      await view.unmount();
+    });
+
+    it('any other path stays the words, whole', async () => {
+      const elsewhere = withFiles('Look at', '- /tmp/screens/shot.png (image/png)');
+      const view = await mount(row(landedWithout(elsewhere)));
+      expect(view.container.textContent).toContain('/tmp/screens/shot.png');
+      expect(view.container.querySelector(`${PICTURES}, .fy-handoff-chip`)).toBeNull();
+      await view.unmount();
+    });
+
+    it('with a send record, a folder the send does not name stays words', async () => {
+      const view = await mount(row(landedWith(record(ONE, ['att_other'], { fate: 'delivered' }))));
+      expect(view.container.textContent).toContain('/sessions/s1/attachments/att_1/onboarding.png');
+      expect(view.container.querySelector(PICTURES)).toBeNull();
+      await view.unmount();
+    });
+  });
+
+  it('a message that went through a turn file still says so; a typed one never does', async () => {
+    const viaFile = await mount(row(landedWith(record(ONE, ['att_1'], { path: 'turn-file', turn: 9 }))));
+    expect(viaFile.container.querySelector('.fy-handoff-via-button')).not.toBeNull();
+    await viaFile.unmount();
+  });
+
+  it('shows the picture once when the log also recorded it, and the log’s own picture when the text names none', async () => {
+    const handle = { identity: '0123456789abcdef', recordOffset: 4096, recordLength: 2048, ordinal: 0 };
+    const images = [{ handle, mediaType: 'image/png' as const }];
+    const twice = await mount(row({ ...landedWithout(ONE), images }));
+    expect(twice.container.querySelectorAll('[data-transcript-image], .fy-transcript-images')).toHaveLength(0);
+    expect(twice.container.textContent).toContain('The Continue button is hidden');
+    expect(twice.container.querySelector(PICTURES)).not.toBeNull();
+    await twice.unmount();
+    const alone = await mount(row({ ...landedWithout('A pasted screenshot'), images }));
+    expect(alone.container.querySelector('.fy-transcript-images')).not.toBeNull();
+    await alone.unmount();
+  });
+
+  it('the words offered to the panels are the words WITHOUT the list, so an answer stays a card', async () => {
+    const answer = withFiles('The owner answered ^A2 (Pick a size): approve\nFine.', own('att_1', 'a.png'));
+    const entry = landedWith(record(answer, ['att_1'], { fate: 'delivered' }));
+    const view = render(
+      <RowSlotProvider daemon="picture-daemon" ferret="s1">
+        <HandoffSourceProvider source={source}>
+          <TranscriptRow entry={entry} />
+        </HandoffSourceProvider>
+      </RowSlotProvider>,
+    );
+    const slots = view.root.findAllByType(PanelReplace).filter(each => each.props.slot === CONVERSATION_ROW_BODY_SLOT);
+    expect(slots).toHaveLength(1);
+    const offered = (must(slots[0], 'the slot').props.props as { entry: { text: string } }).entry.text;
+    expect(offered).toBe('The owner answered ^A2 (Pick a size): approve\nFine.');
+    await runAsync(async () => view.unmount());
+  });
+});
+
+describe('readOwnMessageFiles', () => {
+  it('takes the list off and names each file by whose it is', () => {
+    expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: ['att_1'] })).toEqual({
+      message: 'The Continue button is hidden',
+      attachments: [{ filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' }],
+    });
+    expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: undefined })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
+    ]);
+    expect(readOwnMessageFiles(ONE, { ferretId: 's2', attachmentIds: undefined })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png' },
+    ]);
+  });
+
+  it('leaves the text whole for a path that is not a stored attachment, or when no ferret is known', () => {
+    expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: undefined })).toBeNull();
+    expect(readOwnMessageFiles('plain words', { ferretId: 's1', attachmentIds: undefined })).toBeNull();
+    expect(
+      readOwnMessageFiles(withFiles('x', own('att_1', 'a.png'), '- /tmp/b.png (image/png)'), {
+        ferretId: 's1',
+        attachmentIds: undefined,
+      }),
+    ).toBeNull();
+  });
+});
