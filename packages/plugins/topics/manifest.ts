@@ -1,13 +1,12 @@
-import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
+import { ANSWER_RIGHT, AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
-import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route, screen } from '@ferretry/kernel/manifest';
 import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
 
 /**
  * Topics: the record of work that goes on for days and of facts needed again, as a plugin of its own. Step 2 of the untangling: this
  * plugin DECLARES and MOUNTS the five routes of the topic object (`/v1/topics…`); the handlers and the stored rows are still Asks'
- * (the rows stay in `asks.sqlite` for good, behind the port). Same URLs, same grants, same answers as before. Step 9: the topic's page is
+ * (the rows stay in `asks.sqlite` for good, behind the port). Same URLs, same answers as before; the two that write ask for `ANSWER_RIGHT`. Step 9: the topic's page is
  * this plugin's too, at the address it always had; what another plugin knows of a topic it draws there itself, in a slot.
  */
 const AUDIT = {
@@ -17,8 +16,6 @@ const GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
 } as const;
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AUDIT, guard: GUARD } as const;
-/** Writing a topic decides (its permission, its document): a device that only reads and chats is refused by the grant alone, nobody else is asked more. */
-const ANSWERS = cap('fleet', 'configure', { grantOnly: true });
 
 export default definePlugin({
   id: TOPICS,
@@ -45,7 +42,7 @@ export default definePlugin({
     routes: [
       route('POST /v1/topics', {
         ...read,
-        capability: ANSWERS,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
       }),
       route('GET /v1/topics', read),
@@ -54,7 +51,7 @@ export default definePlugin({
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
         ...read,
-        capability: ANSWERS,
+        capability: ANSWER_RIGHT,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
     ],
