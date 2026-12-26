@@ -11,11 +11,10 @@ import type { AskRow } from '../../../contract/index.ts';
 import { requestsOf } from '../../lib/places.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { ferretLabel } from '../../lib/ferret-names.ts';
 
-const waiting = (at: string): string => {
-  const age = askAge(at);
-  return age === 'now' ? 'Just raised' : `Waiting ${age}`;
-};
+/** The quiet line: who is waiting, and for how long ("Nova · 7m"), by NAME never by id. */
+const quiet = (who: string, at: string): string => `${who} · ${askAge(at)}`;
 
 /** The word on a row's button: it only OPENS the card, so never "Allow" (that word promises the act); "Enter" for a password. */
 const buttonWord = (row: AskRow): string => (row.type === 'input' ? 'Enter' : 'Open');
@@ -39,13 +38,13 @@ export function RequestsPlace({
         {rows.map(row => (
           <li className="fy-ask-row fy-request-row" data-ask={row.id} data-request-type={row.type} key={row.id}>
             <span aria-hidden="true" className="fy-request-row__sign">
-              {row.type === 'input' ? <KeyRound size={20} /> : <ShieldCheck size={20} />}
+              {row.type === 'input' ? <KeyRound size={18} /> : <ShieldCheck size={18} />}
             </span>
             <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button">
               <span className="fy-ask-row__title">{row.title}</span>
               <span className="fy-ask-row__meta">
                 <span className="fy-ask-row__age" data-request-clock="">
-                  {waiting(row.at)}
+                  {quiet(ferretLabel(open.names, row.from), row.at)}
                 </span>
               </span>
             </button>
