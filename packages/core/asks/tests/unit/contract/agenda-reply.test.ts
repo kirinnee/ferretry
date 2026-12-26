@@ -142,38 +142,57 @@ describe("readOwnerReply: the ask's own delivery", () => {
   });
 });
 
-describe("readOwnerReply: the Board's own result item (a press about a TASK)", () => {
-  // Word for word from a real ferret's record (the Board writes it; Asks may not import the Board), with invented names.
-  const ORDER = `${COMMIT_ORDER} Then tell the owner here what you committed.`;
+describe("readOwnerReply: the pick's label, written with its id behind it", () => {
+  const said = (choice: string, label?: string) =>
+    readOwnerReply(deliveryText('^A2', TITLE, { effect: 'choose', choice }, 'host', undefined, undefined, label));
 
-  test('"Commit it" names the task, the press as the choice, and not the ferret\'s standing order', () => {
-    const read = readOwnerReply(`The owner pressed "Commit it" on the result of &F2. ${ORDER}`);
-    expect(read?.parts).toEqual([{ kind: 'answer', items: [], task: 'F2', choice: 'Commit it', words: '' }]);
+  test('a label with its id behind it is the label: the pill says what the owner saw', () => {
+    expect(said('option-1', '500 dollars')?.parts[0]).toMatchObject({ choice: '500 dollars' });
+    expect(said('blue-2', 'Blue')?.parts[0]).toMatchObject({ choice: 'Blue' });
+    expect(said('yes', 'Yes')?.parts[0]).toMatchObject({ choice: 'Yes' });
   });
 
-  test("the owner's own words, which may hold full stops, are kept whole and stop before the order", () => {
-    const read = readOwnerReply(
-      `The owner pressed "Commit it" on the result of &F12 and wrote: Only the docs. Leave the lid alone.. ${ORDER}`,
+  test('"Commit it" with its label still says the press and is not drawn with its standing order', () => {
+    const text = deliveryText(
+      '^A2',
+      TITLE,
+      { effect: 'choose', choice: COMMIT_PRESS },
+      'host',
+      undefined,
+      undefined,
+      'Commit it',
     );
-    expect(read?.parts[0]).toMatchObject({
-      task: 'F12',
-      choice: 'Commit it',
-      words: 'Only the docs. Leave the lid alone.',
-    });
+    expect(text).toContain('Commit it (commit-it)');
+    expect(text).toContain(COMMIT_ORDER);
+    expect(readOwnerReply(text)?.parts[0]).toMatchObject({ choice: 'Commit it', words: '' });
   });
 
-  test("another sentence of the Board's is not read", () => {
-    expect(readOwnerReply('The owner approved the plan of &F2: the board starts it.')).toBeUndefined();
-    expect(readOwnerReply('The owner wrote about &F2, which you finished: looks fine')).toBeUndefined();
+  test('a bracket that is part of the label stays: it is not the id of the words before it', () => {
+    expect(said('Keep both (safe)')?.parts[0]).toMatchObject({ choice: 'Keep both (safe)' });
+    expect(said('Yes (recommended)')?.parts[0]).toMatchObject({ choice: 'Yes (recommended)' });
+    expect(said('Blue')?.parts[0]).toMatchObject({ choice: 'Blue' });
   });
-});
 
-describe("readOwnerReply: an option's id with no label is made readable", () => {
-  test('commit-it style ids, but never a plain word', () => {
-    const id = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'send_back' }, 'host');
-    expect(readOwnerReply(id)?.parts[0]?.choice).toBe('Send back');
-    const word = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'pumpkin' }, 'host');
-    expect(readOwnerReply(word)?.parts[0]?.choice).toBe('pumpkin');
+  test("an old text: an id the daemon made (option-N, or one cut at 36 letters) is never drawn as the owner's chosen words", () => {
+    expect(said('option-1')?.parts[0]).toMatchObject({ unlabelled: 'option 1' });
+    expect(said('option-1')?.parts[0]?.choice).toBeUndefined();
+    const cut = 'which-of-the-three-long-colours-for-th';
+    expect(said(cut)?.parts[0]).toMatchObject({ unlabelled: cut });
+  });
+
+  test('a plain id is made readable, a plain word is left as it is', () => {
+    expect(said('send_back')?.parts[0]?.choice).toBe('Send back');
+    expect(said('pumpkin')?.parts[0]?.choice).toBe('pumpkin');
+  });
+
+  test('the label is only words for the ferret: the stored choice, which every yes is compared with, is untouched', () => {
+    const answer = { effect: 'choose', choice: 'yes' } as const;
+    deliveryText('^A2', TITLE, answer, 'host', undefined, undefined, 'Yes please');
+    expect(answer.choice).toBe('yes');
+  });
+
+  test('an effect the reader does not know is no card', () => {
+    expect(readOwnerReply('The owner answered ^A2 (Pick a size): invented-effect\nLarge')).toBeUndefined();
   });
 });
 

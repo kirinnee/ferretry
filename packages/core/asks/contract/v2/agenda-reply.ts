@@ -9,10 +9,8 @@
  *      `[discuss …]` — read by `parseAgendaMessage`, the reader that belongs to the writer of them.
  *   2. the ask's own delivery (`deliveryText`): `The owner answered ^A2 (title): chose\n<option>\n<typed words>`, or
  *      `The owner dismissed ^A2 (title); no answer is needed.`
- *   3. the Board's own result item: `The owner pressed "Commit it" on the result of &F2[ and wrote: words]. <the standing order> …` — it names a
- *      TASK, not an item (`task` on the part), and what follows the owner's own words is the ferret's instruction, not theirs.
- *   4. the owner's chat message that names items at its start: `^A6 words` (the composer puts the reference there).
- *   5. a burst of the delivered replies (2), joined by a blank line, in the order they arrived.
+ *   3. the owner's chat message that names items at its start: `^A6 words` (the composer puts the reference there).
+ *   4. a burst of the delivered replies (2), joined by a blank line, in the order they arrived.
  *
  * DEGRADE DIRECTION, as for every reader here: a text not recognised IN FULL is not a reply card and is drawn as the words it is. The
  * owner's words are never cut short, attributed to another item or hidden; a lead's act (`Your lead …`) is never the owner's.
@@ -21,6 +19,7 @@
 import { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
+import { optionIds } from './item-page.ts';
 
 /** What a reply says happened, as the card's header names it. */
 export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
@@ -35,10 +34,13 @@ export interface OwnerReplyItem {
 export interface OwnerReplyPart {
   readonly kind: OwnerReplyKind;
   readonly items: readonly OwnerReplyItem[];
-  /** The task (`F2`) a Board result item's press is about, when the reply is about a task and not an agenda item. */
-  readonly task?: string;
   /** The option the owner PICKED, drawn as a selected choice; absent when they typed or pressed nothing of a list. */
   readonly choice?: string;
+  /**
+   * A pick whose LABEL the text does not carry: only an id the daemon made from it (`option-1`, or one cut at 36 letters). It is never drawn as
+   * the owner's chosen words, because "Option 1" is not what they pressed; the card says plainly that an option was picked.
+   */
+  readonly unlabelled?: string;
   /** What the owner typed. Empty when they said nothing of their own. */
   readonly words: string;
   /** The note under a board answer, when there is one. */
@@ -80,9 +82,32 @@ const readable = (picked: string): string =>
     ? `${picked.charAt(0).toUpperCase()}${picked.slice(1).replace(/[-_]/gu, ' ')}`
     : picked;
 
-/** `The owner pressed "<label>" on the result of &F2`, then ` and wrote: <words>` when they wrote any, then the sentence's end. */
-const BOARD_PRESS =
-  /^The owner pressed "([^"\n]+)" on the result of &([BFIC][1-9][0-9]{0,8})(?: and wrote: ([\s\S]*))?(?:\.|$)/u;
+/** The acts a delivered answer can carry besides a pick, a done and a needs-more-information press (`ANSWER_EFFECTS`, as `deliveryText` says them). */
+const KNOWN_ACTS: ReadonlySet<string> = new Set([
+  'approve',
+  'reject',
+  'good',
+  'clarify',
+  'ask-again',
+  'sent, not everything is done',
+]);
+
+/** The id the daemon makes from an option's label is cut at this many letters (`slugOf`): one this long may be a label cut in the middle of a word. */
+const ID_CUT = 36;
+
+/** A pick written as `<label> (<id>)`: the label as the owner saw it, the id behind it. The old form is the id alone. */
+const LABELLED = /^([\s\S]*\S) \(([a-z0-9][a-z0-9_-]*)\)$/u;
+
+/**
+ * Whether `id` is the id the daemon makes of `label` (`optionIds`: its slug, `-2` after a collision, `option-N` when it has no letters). A
+ * bracket that is anything else is part of the label itself ("Keep both (safe)", "Yes (recommended)") and stays.
+ */
+const isIdOf = (label: string, id: string): boolean => {
+  const [base = ''] = optionIds([label]);
+  if (id === base) return true;
+  if (base.startsWith('option-')) return /^option-[0-9]+$/u.test(id);
+  return id.startsWith(`${base}-`) && /^[0-9]+$/u.test(id.slice(base.length + 1));
+};
 
 const readDelivered = (form: string): OwnerReplyPart | undefined => {
   const dismissed = DISMISSED.exec(form);
@@ -98,14 +123,24 @@ const readDelivered = (form: string): OwnerReplyPart | undefined => {
   const effect = match[3] as string;
   const lines = match[4] === undefined ? [] : match[4].split('\n');
   if (effect === 'chose' && lines.length > 0) {
-    const [picked, ...rest] = lines as [string, ...string[]];
+    const [first, ...rest] = lines as [string, ...string[]];
+    const labelled = LABELLED.exec(first);
+    const withLabel = labelled !== null && isIdOf(labelled[1] as string, labelled[2] as string);
+    const picked = withLabel ? (labelled[2] as string) : first;
     const press = picked === COMMIT_PRESS;
     const typed = (press && rest[0] === COMMIT_ORDER ? rest.slice(1) : rest).join('\n').trim();
-    return { kind: 'answer', items: [item], choice: press ? COMMIT_LABEL : readable(picked), words: typed };
+    const base = { kind: 'answer', items: [item], words: typed } as const;
+    if (press) return { ...base, choice: withLabel ? (labelled[1] as string) : COMMIT_LABEL };
+    if (withLabel) return { ...base, choice: labelled[1] as string };
+    // An id the daemon made from a label (`option-1` when it started with no letter, or cut at 36 letters) is not the owner's words.
+    if (/^option-[0-9]+$/u.test(picked)) return { ...base, unlabelled: picked.replace('-', ' ') };
+    if (picked.length >= ID_CUT) return { ...base, unlabelled: picked };
+    return { ...base, choice: readable(picked) };
   }
   const words = lines.join('\n').trim();
   if (effect === 'done') return { kind: 'done', items: [item], words };
   if (effect === 'needs-info') return { kind: 'needs-info', items: [item], words };
+  if (!KNOWN_ACTS.has(effect)) return undefined;
   return { kind: 'answer', items: [item], words, act: effect };
 };
 
@@ -132,15 +167,6 @@ const fromDelivered = (text: string): OwnerReply | undefined => {
   return { parts };
 };
 
-/** The Board's own result item: one press about a task, the owner's words (if any) cut before the ferret's standing order. */
-const fromBoardPress = (text: string): OwnerReply | undefined => {
-  const match = BOARD_PRESS.exec(text.trim());
-  if (match === null) return undefined;
-  const wrote = match[3];
-  const words = wrote === undefined ? '' : (wrote.split(`. ${COMMIT_ORDER}`)[0] ?? wrote).trim();
-  return { parts: [{ kind: 'answer', items: [], task: match[2] as string, choice: match[1] as string, words }] };
-};
-
 const fromLeadingReference = (text: string): OwnerReply | undefined => {
   const match = LEADING.exec(text);
   if (match === null) return undefined;
@@ -150,5 +176,5 @@ const fromLeadingReference = (text: string): OwnerReply | undefined => {
 
 /** A text read as the owner's reply on agenda items, or `undefined` when it is anything else. */
 export function readOwnerReply(text: string): OwnerReply | undefined {
-  return fromBoardForm(text) ?? fromDelivered(text) ?? fromBoardPress(text) ?? fromLeadingReference(text);
+  return fromBoardForm(text) ?? fromDelivered(text) ?? fromLeadingReference(text);
 }

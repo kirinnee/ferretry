@@ -92,6 +92,25 @@ describe('the reply card', () => {
     expect(commit.root.textContent).not.toContain('nothing else there');
   });
 
+  it('a pick with its label is a filled pill of the label; an old pick with no label is said plainly, never as a pill', async () => {
+    const labelled = await draw(
+      deliveryText(
+        '^A2',
+        'Which budget?',
+        { effect: 'choose', choice: 'option-1' },
+        'host',
+        undefined,
+        undefined,
+        '500 dollars',
+      ),
+    );
+    expect(textOf(labelled.root, '.fy-agenda-msg-option')).toBe('500 dollars');
+    await mounted?.unmount();
+    const old = await draw(deliveryText('^A2', 'Which budget?', { effect: 'choose', choice: 'option-1' }, 'host'));
+    expect(old.root.querySelector('.fy-agenda-msg-option')).toBeNull();
+    expect(textOf(old.root, '.fy-agenda-msg-note')).toBe('Picked option 1');
+  });
+
   it('draws a board answer with its note on its own line', async () => {
     const { root } = await draw(agendaAnswerMessage({ id: 'A5', quote: 'Pick a size' }, 'Large', 'By Friday.'));
     expect(textOf(root, '.fy-agenda-msg-text')).toBe('Large');
