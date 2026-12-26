@@ -14,6 +14,7 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
+import { requestWaits } from './requests-feed.ts';
 import {
   CLOSED_QUERY,
   countLabel,
@@ -24,7 +25,6 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
-  requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
@@ -37,6 +37,14 @@ const EMPTY: Readonly<Record<InboxFilter, string>> = {
   updates: 'All done. No updates.',
   later: 'Nothing is put away for later.',
   done: 'Nothing is done yet.',
+};
+
+/** With a Request waiting, nothing here may say "All done": it is only that the agenda holds nothing more. */
+const EMPTY_BESIDE_REQUESTS: Readonly<Record<InboxFilter, string>> = {
+  needs: 'Nothing else needs an answer.',
+  updates: 'No updates.',
+  later: EMPTY.later,
+  done: EMPTY.done,
 };
 
 /** What stands in for "All done" while that is not known to be true: a ferret's question is an item only after its first minute. */
@@ -176,17 +184,11 @@ export function InboxPlace({
         }
       />
       <PlaceStatus
-        empty={notDone ?? EMPTY[filter]}
+        empty={notDone ?? (requestWaits(open) ? EMPTY_BESIDE_REQUESTS[filter] : EMPTY[filter])}
         list={showing.list}
         none={rows.length === 0}
         // An open Request waits on the owner in its own place, so there is nothing to cheer (or to call done) beside it.
-        pose={
-          notDone !== undefined || requestsOf(open.list.rows).length > 0
-            ? undefined
-            : filter === 'needs'
-              ? 'cheer'
-              : 'sit'
-        }
+        pose={notDone !== undefined || requestWaits(open) ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
       <ul className="fy-asks__rows" inert={fresh}>
         {rows.map(row => (

@@ -13,19 +13,13 @@ import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
 import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
-import {
-  inboxRows,
-  type InboxFilter,
-  OPEN_QUERY,
-  opensRequestModal,
-  requestsOf,
-  TOPICS_QUERY,
-} from '../../lib/places.ts';
+import { inboxRows, type InboxFilter, OPEN_QUERY, opensRequestModal, TOPICS_QUERY } from '../../lib/places.ts';
 import { openRequest } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxPlace } from './inbox-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
+import { requestsFeed, requestWaits } from './requests-feed.ts';
 import { RequestsPlace } from './requests-place.tsx';
 import { WaitingAnswers } from './waiting-answers.tsx';
 
@@ -145,13 +139,13 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
             setDeckNote(note ?? null);
           }}
           place={deck.place}
-          rows={deck.place === 'Requests' ? requestsOf(open.list.rows) : inboxRows(open.list.rows, deck.filter)}
+          rows={deck.place === 'Requests' ? requestsFeed(open) : inboxRows(open.list.rows, deck.filter)}
           runtime={runtime}
           start={deck.rows}
         />
       ) : null}
       {deck === null ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
-      {deck === null && requestsOf(open.list.rows).length > 0 ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null && requestWaits(open) ? <h2 className="fy-places__heading">Agenda</h2> : null}
       {deck === null
         ? searchable(
             <InboxPlace

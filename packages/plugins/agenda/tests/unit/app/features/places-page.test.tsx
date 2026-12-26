@@ -209,6 +209,8 @@ describe('the Inbox', () => {
     const waiting = await draw({ open: [row(2, { type: 'input' })] });
     expect(waiting.root.querySelector('[data-asks-empty]')).not.toBeNull();
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
+    // And it does not say "All done" either: only that the agenda holds nothing more.
+    expect(waiting.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
   });
 
   describe('never says “All done” over a ferret that just asked something', () => {
