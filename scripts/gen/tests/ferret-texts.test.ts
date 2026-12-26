@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildSnapshot } from '../../../packages/core/kernel/host/snapshot.ts';
+import { buildGraph } from '../lib/graph.ts';
 import { buildModel } from '../registries.ts';
 
 const root = join(import.meta.dir, '..', '..', '..');
@@ -15,8 +16,10 @@ const root = join(import.meta.dir, '..', '..', '..');
 /** The parts about the owner and the work: what the limit below counts. The other texts (jobs, sign-ins …) are their own. */
 const WORK_PARTS = [
   'asks',
+  'agenda',
   'agenda-topics',
   'topics',
+  'topics-chat',
   'writing',
   'notify',
   'board',
@@ -54,14 +57,14 @@ describe('the texts a lead ferret reads', async () => {
   const model = await buildModel(root);
   const textOf = (plugin: string, path: string): string =>
     readFileSync(join(model.ws.byId(plugin)?.dir ?? '', path), 'utf8');
-  const partsWith = (on: readonly string[]) =>
-    buildSnapshot(
-      model.loaded
-        .map(each => each.manifest)
-        .filter(({ id }) => !(SWITCHED as readonly string[]).includes(id) || on.includes(id)),
-      [],
-      textOf,
-    ).instructions.filter(({ when }) => when.role !== 'helper');
+  // In the order they start (`fyd` gives the texts in that order), which is not the order of their names.
+  const partsWith = (on: readonly string[]) => {
+    const { order, manifests } = buildGraph(
+      model.loaded.filter(({ id }) => !(SWITCHED as readonly string[]).includes(id) || on.includes(id)),
+    );
+    const started = (order ?? []).flatMap(id => manifests.get(id) ?? []);
+    return buildSnapshot(started, [], textOf).instructions.filter(({ when }) => when.role !== 'helper');
+  };
 
   for (const { on } of COMBINATIONS) {
     const name = on.length === 0 ? 'none of them' : on.join(' + ');
@@ -89,6 +92,11 @@ describe('the texts a lead ferret reads', async () => {
       expect(work.reduce((sum, part) => sum + part.text.length, 0)).toBeLessThanOrEqual(LIMIT);
     });
 
+    // Every other text says "ask the owner": a ferret has read where before that. Asks starts before every plugin, the Agenda does not.
+    test(`${name}: where the owner reads is the first text of all`, () => {
+      expect(partsWith(on)[0]?.id).toBe(on.includes('agenda') ? 'agenda' : 'asks');
+    });
+
     test(`${name}: exactly one text says where the owner reads`, () => {
       const where = partsWith(on).filter(part => /^## The owner reads /mu.test(part.text));
       expect(where.map(part => part.text.split('\n')[0])).toEqual([
@@ -96,4 +104,12 @@ describe('the texts a lead ferret reads', async () => {
       ]);
     });
   }
+
+  test('the owner is asked for the same things on the agenda and in the chat', () => {
+    for (const on of [['agenda'], []]) {
+      const where = partsWith(on).find(part => /^## The owner reads /mu.test(part.text))?.text;
+      for (const same of ['Decide yourself what you can', 'money, a limit they set, anything hard to undo'])
+        expect(where).toContain(same);
+    }
+  });
 });
