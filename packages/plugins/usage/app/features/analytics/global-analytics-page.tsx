@@ -15,8 +15,6 @@
 
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 
-import { DataViewSwitch } from '@ferretry/app/ui';
-
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import {
   browserClock,
@@ -40,7 +38,7 @@ import { checkLoginOn, fetchLogins, type LoginCheck, type LoginsRequest } from '
 import { fetchRunningCost } from './running-now-api.ts';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
 import { SystemPage } from '../system/system-page.tsx';
-import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
+import { InsightsHeader } from './insights-header.tsx';
 
 /** The `?q=` a link brought. */
 export const analyticsLinkQuery = (search: string): string | null => new URLSearchParams(search).get('q');
@@ -152,33 +150,28 @@ export function GlobalAnalyticsPage({
   if (queryLink !== null) return null;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-analytics-view={view}>
-      <header
-        className={`${INSIGHTS_COLUMN_CLASS} flex shrink-0 flex-wrap items-center justify-between gap-x-md gap-y-sm pt-3 sm:pt-4`}
-      >
-        <h2 className="m-0 text-title font-semibold leading-tight text-fg">Insights</h2>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
-          <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
-          <DataViewSwitch />
-          <div className="min-w-0 max-w-full">
-            <Segmented<InsightsView>
-              fit
-              label="Insights page"
-              name="analytics-view"
-              options={VIEWS}
-              value={view}
-              onChoose={next =>
-                onNavigate(
-                  next === 'query'
-                    ? daemonInsightsQueryPath(connection.daemonId)
-                    : next === 'system'
-                      ? daemonInsightsSystemPath(connection.daemonId)
-                      : daemonInsightsPath(connection.daemonId),
-                )
-              }
-            />
-          </div>
-        </div>
-      </header>
+      <InsightsHeader
+        onChooseZone={chooseZone}
+        pages={
+          <Segmented<InsightsView>
+            fit
+            label="Insights page"
+            name="analytics-view"
+            options={VIEWS}
+            value={view}
+            onChoose={next =>
+              onNavigate(
+                next === 'query'
+                  ? daemonInsightsQueryPath(connection.daemonId)
+                  : next === 'system'
+                    ? daemonInsightsSystemPath(connection.daemonId)
+                    : daemonInsightsPath(connection.daemonId),
+              )
+            }
+          />
+        }
+        zoneChoice={zoneChoice}
+      />
       {view === 'system' ? (
         <main
           className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
