@@ -1,0 +1,63 @@
+name: Move the pin, one try
+on:
+  push:
+    branches: [nixreal/nix-first]
+permissions: {}
+jobs:
+  move:
+    name: From July to today
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OLD: 0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5
+      NEW: cdaea047fcab9e534ffff5011e32872ec500665d
+    steps:
+      - name: Nix and the July programs
+        run: |
+          curl -fsSL -o /tmp/nix-installer https://releases.nixos.org/nix/nix-2.36.1/nix-installer-x86_64-linux; echo "99568fe6f04a056b016c8af986cd905a81d5cb1f810bf51908abea511bd7eb81  /tmp/nix-installer" | sha256sum -c -; chmod 700 /tmp/nix-installer; sudo /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | grep -c success
+          cat >/tmp/n.sh <<'E'
+          exec env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' "$@"
+          E
+          cat >/tmp/w.sh <<'E'
+          # looks 20 times a second whether tmux and git are there, until /tmp/stop exists; prints how often they were not
+          n=0; bad=0; while [ ! -e /tmp/stop ]; do n=$((n+1)); { [ -x "$1/bin/tmux" ] && [ -x "$1/bin/git" ]; } || bad=$((bad+1)); sleep 0.05; done; echo "looked $n times, missing $bad times"
+          E
+          chmod +x /tmp/n.sh; refs() { for x in tmux git jq; do echo "github:NixOS/nixpkgs/$1#$x"; done; }; mkdir -p ~/f/a ~/f/b
+          /tmp/n.sh profile add --profile ~/f/a/p $(refs $OLD) </dev/null 2>&1 | tail -1; ~/f/a/p/bin/tmux -V; ~/f/a/p/bin/git --version
+        shell: bash --noprofile --norc {0}
+      - name: Add the new one on top
+        run: |
+          refs() { for x in tmux git jq; do echo "github:NixOS/nixpkgs/$1#$x"; done; }
+          /tmp/n.sh profile add --profile ~/f/a/p $(refs $NEW) </dev/null 2>&1 | grep -v copying | tail -8 | cut -c1-250; ~/f/a/p/bin/git --version; /tmp/n.sh profile list --profile ~/f/a/p | grep -E '^Name|^Locked'
+          echo "=== nix profile upgrade"; /tmp/n.sh profile upgrade --profile ~/f/a/p --all </dev/null 2>&1 | tail -3 | cut -c1-250; ~/f/a/p/bin/git --version
+        shell: bash --noprofile --norc {0}
+      - name: Way 1, remove then add, with a running tmux
+        run: |
+          refs() { for x in tmux git jq; do echo "github:NixOS/nixpkgs/$1#$x"; done; }
+          rm -rf ~/f/a; mkdir -p ~/f/a; /tmp/n.sh profile add --profile ~/f/a/p $(refs $OLD) </dev/null 2>&1 | grep -c copying; ~/f/a/p/bin/tmux -L one new -d -s keep 'sleep 900'
+          rm -f /tmp/stop; bash /tmp/w.sh ~/f/a/p >/tmp/w1.txt & B=$(date +%s); /tmp/n.sh profile remove --profile ~/f/a/p --all </dev/null 2>&1 | tail -1; /tmp/n.sh profile add --profile ~/f/a/p $(refs $NEW) </dev/null >/dev/null 2>&1; echo "exit $?, $(( $(date +%s) - B )) s"; touch /tmp/stop; wait; cat /tmp/w1.txt
+          ~/f/a/p/bin/tmux -V; ~/f/a/p/bin/git --version; echo "new tmux to the running one: $(~/f/a/p/bin/tmux -L one ls 2>&1)"
+        shell: bash --noprofile --norc {0}
+      - name: Clean the store so that the second way downloads too
+        run: |
+          rm -rf ~/f/a; sudo -i nix-collect-garbage -d 2>&1 | tail -1
+        shell: bash --noprofile --norc {0}
+      - name: Way 2, a fresh profile and one link switched
+        run: |
+          refs() { for x in tmux git jq; do echo "github:NixOS/nixpkgs/$1#$x"; done; }
+          mkdir -p ~/f/$OLD; /tmp/n.sh profile add --profile ~/f/$OLD/p $(refs $OLD) </dev/null >/dev/null 2>&1; ln -sfn $OLD/p ~/f/now; ~/f/now/bin/tmux -L two new -d -s keep 'sleep 900'; ~/f/now/bin/git --version
+          rm -f /tmp/stop; bash /tmp/w.sh ~/f/now >/tmp/w2.txt &
+          B=$(date +%s); mkdir -p ~/f/$NEW; ( /tmp/n.sh profile add --profile ~/f/$NEW/p $(refs $NEW) </dev/null >/dev/null 2>&1 & echo $! >/tmp/pid; wait ); echo "filled, exit $?, $(( $(date +%s) - B )) s; still used: $(~/f/now/bin/git --version)"
+          for x in tmux git jq; do ~/f/$NEW/p/bin/$x $([ $x = tmux ] && echo -V || echo --version) | head -1 || echo "BAD $x"; done
+          ln -s $NEW/p ~/f/now.next && mv -T ~/f/now.next ~/f/now; echo "switched: $(~/f/now/bin/git --version)"; echo "new tmux to the running one: $(~/f/now/bin/tmux -L two ls 2>&1)"
+          sudo -i nix-collect-garbage 2>&1 | tail -1; echo "after a clean-up: $(~/f/now/bin/git --version)"
+          ln -s $OLD/p ~/f/now.next && mv -T ~/f/now.next ~/f/now; echo "way back: $(~/f/now/bin/git --version)"; ln -s $NEW/p ~/f/now.next && mv -T ~/f/now.next ~/f/now
+          touch /tmp/stop; wait; cat /tmp/w2.txt
+          echo "=== the old one away"; M=$(df -m / | tail -1 | awk '{print $3}'); rm -rf ~/f/$OLD; sudo -i nix-collect-garbage 2>&1 | tail -1; echo "$(( M - $(df -m / | tail -1 | awk '{print $3}') )) MB back; $(~/f/now/bin/git --version); running tmux: $(~/f/now/bin/tmux -L two ls 2>&1)"
+        shell: bash --noprofile --norc {0}
+      - name: Way 2, cut in the middle of filling
+        run: |
+          refs() { for x in tmux git jq chromium; do echo "github:NixOS/nixpkgs/$1#$x"; done; }
+          rm -rf ~/f/cut; mkdir -p ~/f/cut; /tmp/n.sh profile add --profile ~/f/cut/p $(refs $NEW) </dev/null >/dev/null 2>&1 & P=$!; sleep 4; kill -9 $P; sleep 1; echo "cut: $(ls ~/f/cut | tr '\n' ' ')| in use: $(~/f/now/bin/git --version)"
+          B=$(date +%s); /tmp/n.sh profile add --profile ~/f/cut/p $(refs $NEW) </dev/null >/dev/null 2>&1; echo "again: exit $?, $(( $(date +%s) - B )) s, $(~/f/cut/p/bin/git --version)"; ~/f/cut/p/bin/chromium --version
+        shell: bash --noprofile --norc {0}
