@@ -401,6 +401,12 @@ describe('onboarding daemon half', () => {
       const { host, ran } = await aptBox(0);
       for (const body of [{ tools: ['rm -rf /'] }, { tools: [] }, { tools: ['tmux'], command: 'x' }, {}])
         expect((await host.request('POST', '/v1/onboarding/tools/install', { body })).status).toBe(400);
+      // a password is ONE line: a line break would give sudo several guesses in one press; refused, nothing started, no value in the answer
+      const twoLines = await host.request('POST', '/v1/onboarding/tools/install', {
+        body: { tools: ['tmux'], password: 'MARKER-first\nMARKER-second' },
+      });
+      expect(twoLines.status).toBe(400);
+      expect(JSON.stringify(twoLines.json())).not.toContain('MARKER');
       expect(ran.filter(line => line.startsWith('sudo'))).toEqual([]);
     });
 

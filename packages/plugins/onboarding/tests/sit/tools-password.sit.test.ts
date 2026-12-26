@@ -81,7 +81,10 @@ const realSpawn = (bin: string, home: string): Pick<SpawnPort, 'run' | 'start'> 
         env: env(options?.env),
         stdout: 'pipe',
         stderr: 'pipe',
-        stdin: stdin === undefined || stdin === '' ? 'ignore' : new Blob([stdin]),
+        stdin:
+          stdin === undefined || stdin === ''
+            ? 'ignore'
+            : new Blob([typeof stdin === 'string' ? stdin : Uint8Array.from(stdin)]),
       });
       return {
         pid: proc.pid,
@@ -115,18 +118,18 @@ describe('a marker password through the real installer and a real child', () => 
       home: () => home,
       commandLineTools: async () => 'installed',
     };
-    const system = toolsSystem({ spawn: realSpawn(bin, home) });
+    const system = toolsSystem({ spawn: realSpawn(bin, home), home: () => home });
     const audits: unknown[] = [];
     const installer = new ToolsInstaller({
       start: system.start,
       now: () => instantFromEpochMs(1_800_000_000_000),
-      read: async () => await readTools({ probe, privilege: system.privilege, who: system.who }),
+      read: async () => await readTools({ probe, privilege: system.privilege, who: system.who, fonts: system.fonts }),
       privilege: system.privilege,
       audit: async entry => {
         audits.push(entry);
       },
     });
-    const view = await readTools({ probe, privilege: system.privilege, who: system.who });
+    const view = await readTools({ probe, privilege: system.privilege, who: system.who, fonts: system.fonts });
     expect(view.password).toBeDefined();
 
     const waitFinished = async (): Promise<void> => {
@@ -162,7 +165,7 @@ describe('a marker password through the real installer and a real child', () => 
       JSON.stringify([
         installer.current(),
         audits,
-        await readTools({ probe, privilege: system.privilege, who: system.who }),
+        await readTools({ probe, privilege: system.privilege, who: system.who, fonts: system.fonts }),
       ]),
     ).not.toContain(MARKER);
   });

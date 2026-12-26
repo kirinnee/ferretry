@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { addDuration, instantFromEpochMs, minutes, type Instant } from '@ferretry/std';
-import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
+import { type InstallJob, type ToolId, type ToolsView, ToolsInstallRequestSchema } from '../../../contract/index.ts';
 import { type InstallChild, ToolsInstaller, ToolsRefused } from '../../../daemon/lib/tools-install.ts';
 import { readTools, type Privilege } from '../../../daemon/lib/tools-read.ts';
 import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
@@ -281,6 +281,37 @@ describe('the install job', () => {
       expect(installer.pausedUntil()).toBeUndefined();
       await finished(installer, await installer.start(['tmux'], BY, 'right'));
       expect(runs).toHaveLength(4);
+    });
+
+    test('the other sudo (Ubuntu 26.04, sudo-rs) says its own words for a wrong password: counted all the same', async () => {
+      for (const said of [
+        'sudo: Authentication failed, try again.\nsudo: Authentication required but not attempted\n',
+        'sudo: 3 incorrect authentication attempts\n',
+        'sudo: 1 incorrect authentication attempt\n',
+      ]) {
+        const { installer } = setup({ privilege: 'asks', script: () => [], stderr: said, exit: 1 });
+        const job = await finished(installer, await installer.start(['tmux'], BY, 'nope'));
+        expect(job.refused).toBe('wrong-password');
+        expect(job.triesLeft).toBe(2);
+      }
+    });
+
+    test('not in the list of sudo users (either sudo): never counted, no pause', async () => {
+      for (const said of ["sudo: I'm sorry kim. I'm afraid I can't do that\n", 'kim is not in the sudoers file.\n']) {
+        const { installer } = setup({ privilege: 'asks', script: () => [], stderr: said, exit: 1 });
+        for (let i = 0; i < 4; i += 1) await finished(installer, await installer.start(['tmux'], BY, 'x'));
+        expect(installer.current()?.refused).toBeUndefined();
+        expect(installer.pausedUntil()).toBeUndefined();
+      }
+    });
+
+    test('a password is ONE line: a line break, a carriage return or a NUL in it is refused by the request itself, with no value in the sentence', () => {
+      for (const bad of ['a\nb', 'a\r\nb', 'a\0b', '\nsecond-guess']) {
+        const parsed = ToolsInstallRequestSchema.safeParse({ tools: ['tmux'], password: bad });
+        expect(parsed.success).toBe(false);
+        expect(JSON.stringify(parsed.error?.issues)).not.toContain('second-guess');
+      }
+      expect(ToolsInstallRequestSchema.safeParse({ tools: ['tmux'], password: ' spaced pass ' }).success).toBe(true);
     });
 
     test('sudo said no for another reason (not in the sudoers file): no "wrong password", no count, only the line', async () => {
