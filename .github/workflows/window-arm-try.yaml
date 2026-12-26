@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      X: 932064a5d0c8b2a4823bf10ecc15c40e3c44d570
+      X: 42760903c43e484f5b20c06c20116d51cf4db277
     steps:
       - name: Build the programs
         run: |
