@@ -235,7 +235,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
   // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
-  await page.setViewportSize({ width: 360, height: 320 });
+  await page.setViewportSize({ width: 320, height: 344 });
   await sleep(700);
   const places = () =>
     page.evaluate(() => {
