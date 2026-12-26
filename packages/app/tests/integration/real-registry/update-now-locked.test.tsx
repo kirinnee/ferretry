@@ -53,8 +53,8 @@ beforeAll(async () => {
   const send = link.request;
   link.request = (async request => {
     const answer = await send(request);
-    return request.method === 'GET' && request.path === '/v1/update-door' && answer.status === 200
-      ? { ...answer, body: DOOR }
+    return request.method === 'GET' && request.path === '/v1/update-door'
+      ? { ...answer, status: 200, body: DOOR }
       : answer;
   }) as DaemonTransport['request'];
 }, 90_000);
