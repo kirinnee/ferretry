@@ -5,7 +5,7 @@ export default manifestFragment({
   ui: {
     screens: [
       // The address notifications and old links name: always there; with the Agenda on it points at the Inbox that is the Agenda.
-      screen('asks', { path: 'asks', title: 'Inbox' }),
+      screen('asks', { path: 'asks', title: 'Inbox', layer: 'overlay' }),
       // THE ONE INBOX with no Agenda: the same entry in the same place with the same name as the Agenda's page (`nav.insteadOf`: while the Agenda is
       // on this is no place at all). Its own address: the router picks a screen by its path alone, so it may not share one with the Agenda's.
       screen('inbox', {

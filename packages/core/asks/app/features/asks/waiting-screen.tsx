@@ -29,7 +29,7 @@ export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
   if (agendaOn)
     return (
       <main className={PAGE} data-waiting-on-you="agenda">
-        <h1 className="m-0 text-lg font-semibold text-fg">Inbox</h1>
+        <h1 className="sr-only">Inbox</h1>
         <p className="m-0 text-cell leading-base text-muted">
           Your asks are listed in the Inbox.{' '}
           <RouteLink
@@ -56,7 +56,7 @@ function Everything({ client, daemon }: WaitingScreenProps) {
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
   return (
     <main className={PAGE} data-waiting-on-you="">
-      <h1 className="m-0 text-lg font-semibold text-fg">Inbox</h1>
+      <h1 className="sr-only">Inbox</h1>
       <QuestionList asksToo={read.status === 'confirm' || read.status === 'loading'} view={questions} />
       {noAsks && !nothing ? null : (
         <AsksList
