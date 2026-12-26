@@ -4,7 +4,7 @@ A task's rounds end in one of four ways: **passed**, **completed** (somebody mov
 
 ## Who stops
 
-The run's **family**: its role ferrets of all rounds (builder, fixer, reviewers, verifiers, design reviewer) and everybody started below them, a helper's helper too. The lead and what the lead started itself are not family.
+The run's **family**: its own ferrets of all rounds and everybody started below them, a helper's helper too. The lead and what the lead started itself are not family.
 
 The stop is polite. The folder, the branch and files not saved yet stay.
 

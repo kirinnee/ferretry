@@ -52,8 +52,8 @@ export const ApprovalInputSchema = z.strictObject({
   /** The task is the mitigation an emergency's triage made (`work.origin.kind === 'mitigation'`): the model asks the owner only about what is hard to undo. */
   mitigation: z.boolean().default(false),
   /**
-   * A make task that is tiny, low risk and all clear, and whose loop decision says yes (the owner, 24 Dec: "if user say loop then loop"):
-   * its three-line plan is taken at once and the rounds build it. Decided by the service from the stored triage and the decision file.
+   * A make task of the owner's own that is tiny, low risk and all clear: its three-line plan is taken at once. Decided by the service from
+   * the stored task and its triage.
    */
   tinyWithLoop: z.boolean().optional(),
 });

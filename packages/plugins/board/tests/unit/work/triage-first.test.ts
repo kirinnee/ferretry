@@ -77,11 +77,7 @@ describe('his own ask is triaged before a helper starts on it', () => {
     expect(sentence).toContain('--risk');
     expect(sentence).toContain('`--no <question>` answer needs `--discovery <inquiry>`');
     expect(sentence.split('. ').length).toBe(1);
-    expect(sentence).toContain('[--loop <yes|no> --loop-why "<one line>" for a make task]`');
-    // While Loops is off the same sentence, but for the loop's own option.
-    expect(triageFirstSentence({ id: 'F1' as TaskId }, false)).toBe(
-      sentence.replace(' [--loop <yes|no> --loop-why "<one line>" for a make task]', ''),
-    );
+    expect(sentence).not.toMatch(/loop/iu);
   });
 });
 

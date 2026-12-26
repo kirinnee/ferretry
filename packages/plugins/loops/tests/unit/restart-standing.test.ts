@@ -6,8 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
 import { ferretsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { RESTART_GRACE_MS, standingAfterRestart, waitsForRestart } from '../../daemon/lib/rounds/restart-wait.ts';
-import { HEAD_A } from '../support/rounds-facts.ts';
-import { rig, toReviewing } from '../support/rounds-rig.ts';
+import { act, rebuildRig } from '../support/rebuild-rig.ts';
 
 const T0 = Date.parse('2026-12-24T12:00:00.000Z');
 
@@ -186,147 +185,72 @@ describe('the rule alone, for any caller (no runner, no store)', () => {
   });
 });
 
-/** The runner over the real adapter: a builder whose terminal vanished in a computer restart, with the run's own role rows. */
-const restartRig = async (
-  cause: string,
-  ended: 'with-restart' | 'without-restart' = 'with-restart',
-  pick: 'builder' | 'reviewer' = 'builder',
-  /** What Ferretry's resume wrote down for this member; nothing: it made no report. */
-  skippedWhy?: string,
-) => {
-  const r = await rig();
-  await r.ticks(2);
-  let builder = r.fakes.ferretOf(1, 'builder');
-  if (pick === 'reviewer') {
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    builder = await toReviewing(r, HEAD_A, 1);
-  }
+/** Our loop over the real adapter: a reviewer whose terminal vanished in a computer restart. */
+const restartRig = async () => {
+  const r = await rebuildRig();
+  await r.tick();
+  await act(r, {});
+  await r.tick();
+  const [reviewer] = r.fakes.live('review:');
+  if (reviewer === undefined) throw new Error('nobody reviews');
   const events: string[] = [];
-  const state = { stopped: true, cause: { kind: cause } as { kind: string }, stateAt: r.fakes.now - 20_000 };
+  const endedAt = r.fakes.now - 20_000;
+  const state = { stopped: true, cause: 'terminal_gone' };
   const api = {
     get: async () =>
       state.stopped
-        ? { state: 'stopped', cause: state.cause, stateAt: new Date(state.stateAt).toISOString() }
+        ? { state: 'stopped', cause: { kind: state.cause }, stateAt: new Date(endedAt).toISOString() }
         : { state: 'working' },
-    lastAutoResume: async () =>
-      skippedWhy === undefined
-        ? null
-        : {
-            at: new Date(state.stateAt + 1_000).toISOString(),
-            resumed: 0,
-            skipped: [{ sessionId: builder, reason: skippedWhy }],
-          },
+    lastAutoResume: async () => null,
     stop: async (ferret: string) => {
       events.push(`stop ${ferret}`);
-      state.cause = { kind: 'stopped' };
+      state.cause = 'stopped';
     },
   };
-  let skew = 60_000; // the daemon came up one minute before "now"
-  const restart = { nowMs: () => r.fakes.now - skew, isMember: (ferret: string) => r.rounds.isActiveMember(ferret) };
-  const adapter = ferretsAdapter(api as never, ended === 'with-restart' ? restart : undefined);
-  skew = 0;
-  const original = r.fakes.ferrets.standing;
-  r.fakes.ferrets.standing = async ferret =>
-    ferret === builder ? await adapter.standing(ferret) : await original(ferret);
-  const start = r.fakes.ferrets.start;
-  r.fakes.ferrets.start = async request => {
-    events.push(`start ${request.requestId}`);
+  let bootedAgo = 60_000;
+  const adapter = ferretsAdapter(api as never, {
+    nowMs: () => r.fakes.now - bootedAgo,
+    isMember: async ferret => await r.rounds.isActiveMember(ferret),
+  });
+  bootedAgo = 0;
+  const { look, start } = r.fakes.loopFerrets;
+  r.fakes.loopFerrets.look = async ferret =>
+    ferret === reviewer.ferret ? { standing: await adapter.standing(ferret) } : await look(ferret);
+  r.fakes.loopFerrets.start = async request => {
+    events.push('start');
     return await start(request);
   };
-  const later = async (looks: number): Promise<void> => {
-    for (let n = 0; n < looks; n += 1) {
+  const looks = async (count: number): Promise<void> => {
+    for (let n = 0; n < count; n += 1) {
       r.fakes.advance(15_000);
-      await r.ticks(1);
+      await r.tick();
     }
   };
-  return { r, builder, state, events, later, adapter };
+  return { r, reviewer: reviewer.ferret, state, events, looks, adapter };
 };
 
 describe('a loop after a computer restart', () => {
-  test('the builder is down for a while and Ferretry brings it back: there is still ONE builder and the round is not missed', async () => {
-    const { r, state, later } = await restartRig('terminal_gone');
-    await later(8);
-    state.stopped = false; // Ferretry's own resume brought the old one back
-    await later(3);
-    expect(r.fakes.started).toHaveLength(1);
-    expect((await r.round(1))?.missed).toBe(false);
-    expect((await r.run())?.state).toBe('active');
-  });
-  test('the builder never comes back: after ten minutes it is stopped FIRST, then the round is missed and the next builder starts', async () => {
-    const { r, builder, events, later } = await restartRig('terminal_gone');
-    await later(30);
-    expect(r.fakes.started).toHaveLength(1); // still waiting (7.5 minutes)
-    await later(20);
-    expect(r.fakes.started.length).toBeGreaterThan(1);
-    const stopAt = events.indexOf(`stop ${builder}`);
-    const nextStartAt = events.indexOf('start round:F12:2:builder');
-    expect(stopAt).toBeGreaterThanOrEqual(0);
-    expect(nextStartAt).toBeGreaterThan(stopAt);
-    expect((await r.round(1))?.missed).toBe(true);
-  });
-  test('the Warden took the builder over and brings it back: it is not stopped, and there is still ONE builder', async () => {
-    const { r, state, events, later } = await restartRig(
-      'terminal_gone',
-      'with-restart',
-      'builder',
-      RESUME_LEFT_TO_WARDEN,
-    );
-    await later(8);
-    state.stopped = false; // the Warden brought it back
-    await later(3);
-    expect(r.fakes.started).toHaveLength(1);
-    expect(events).toEqual([]);
-    expect((await r.round(1))?.missed).toBe(false);
-  });
-  test('the Warden took it over and gave it up: ten minutes after the start it is stopped FIRST, then ONE new builder starts', async () => {
-    const { builder, events, later } = await restartRig(
-      'terminal_gone',
-      'with-restart',
-      'builder',
-      RESUME_LEFT_TO_WARDEN,
-    );
-    await later(34);
-    expect(events).toEqual([]); // 8.5 minutes of looks: still waited for
-    await later(10);
-    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
-  });
-  test('the resume said a real no for it: no wait, stopped first, then ONE new builder starts', async () => {
-    const { builder, events, later } = await restartRig(
-      'terminal_gone',
-      'with-restart',
-      'builder',
-      'Auto-resume after restart is off on this machine',
-    );
-    await later(3);
-    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
-  });
-  test('a REVIEWER in the restart: one reviewer, the round is not missed', async () => {
-    const { r, state, later } = await restartRig('terminal_gone', 'with-restart', 'reviewer');
-    await later(8);
+  test('a reviewer is down for a while and Ferretry brings it back: nobody takes its seat', async () => {
+    const { state, events, looks } = await restartRig();
+    await looks(8);
     state.stopped = false;
-    await later(3);
-    expect(r.fakes.started.filter(each => each.requestId.includes('reviewer'))).toHaveLength(1);
-    expect((await r.round(1))?.missed).toBe(false);
+    await looks(3);
+    expect(events).toEqual([]);
   });
-  test('only a member of an ACTIVE run counts: after the run was stopped its ferret is ended as today, nothing waited for or stopped', async () => {
-    const { r, builder, events, later, adapter } = await restartRig('terminal_gone');
-    expect(await r.rounds.isActiveMember(builder)).toBe(true);
+  test('it never comes back: after ten minutes it is stopped FIRST, and only then somebody else takes its seat', async () => {
+    const { reviewer, events, looks } = await restartRig();
+    await looks(30);
+    expect(events).toEqual([]);
+    await looks(20);
+    expect(events).toEqual([`stop ${reviewer}`, 'start']);
+  });
+  test('only a member of an ACTIVE run counts: after a stop its ferret has ended, nothing is waited for or stopped', async () => {
+    const { r, reviewer, events, adapter } = await restartRig();
+    expect(await r.rounds.isActiveMember(reviewer)).toBe(true);
     expect(await r.rounds.isActiveMember('fy-nobody')).toBe(false);
-    await r.service().stop({ kind: 'owner' }, 'F12', { reason: 'enough' });
-    expect((await r.run())?.state).toBe('stopped');
-    expect(await r.rounds.isActiveMember(builder)).toBe(false);
-    await later(2);
-    expect(await adapter.standing(builder)).toBe('ended');
-    expect(events.filter(each => each.startsWith('stop'))).toEqual([]);
-  });
-  test('control: a builder that really completed (no restart) is missed at once, as before', async () => {
-    const { r, later } = await restartRig('completed');
-    await later(4);
-    expect(r.fakes.started.length).toBeGreaterThan(1);
-  });
-  test('control: the same builder without the restart watch (today) is called dead at the first look and a second one starts', async () => {
-    const { r, later } = await restartRig('terminal_gone', 'without-restart');
-    await later(4);
-    expect(r.fakes.started.length).toBeGreaterThan(1);
+    await r.stop('enough');
+    expect(await r.rounds.isActiveMember(reviewer)).toBe(false);
+    expect(await adapter.standing(reviewer)).toBe('ended');
+    expect(events).toEqual([]);
   });
 });

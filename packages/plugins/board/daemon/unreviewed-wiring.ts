@@ -30,6 +30,7 @@ import {
   parseNoReviewEntry,
   REVIEW_IT,
 } from './lib/work/no-review-service.ts';
+import { type CourseRead, courseUnreadWords } from './lib/work/course.ts';
 import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
 import { fourAtTheEnd } from './lib/work/never-tiny.ts';
@@ -134,6 +135,7 @@ export interface UnreviewedNeeds {
       workAt(stages: readonly ['work']): Promise<readonly Task[]>;
     };
     readonly clock: { now(): string };
+    readonly course?: Pick<CourseRead, 'hold'>;
   };
   readonly change: (task: Task) => Promise<RealChange>;
   /** Whoever runs the rounds: it says whether this machine has a second runtime to review on. */
@@ -261,6 +263,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     rounds,
     change: needs.change,
     otherwiseRefused: needs.otherwiseRefused,
+    held: async task => (await needs.ports.course?.hold(task).catch(() => ({ why: courseUnreadWords(task.id) })))?.why,
     items,
     moveAsOwner: async (id, request, requestId) => await needs.move(id, request, { kind: 'owner' }, requestId),
     note: needs.note,

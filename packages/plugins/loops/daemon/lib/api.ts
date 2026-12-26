@@ -31,7 +31,7 @@ export const createLoopsApi = (
   service: Pick<LoopsService, 'list' | 'show'>,
   store: LoopsStore,
   nowMs: () => number,
-  judged?: (task: string, head: string) => Promise<boolean>,
+  judged?: LoopsApi['judgePassed'],
 ): LoopsApi => ({
   ...(judged === undefined ? {} : { judgePassed: judged }),
   list: async options => await service.list({ limit: pageLimit(options.limit), cursor: options.cursor }),

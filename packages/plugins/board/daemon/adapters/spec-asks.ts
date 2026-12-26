@@ -54,7 +54,7 @@ const APPROVAL_TITLE_TASK = 32;
  * through the committed-answer feed (`spec-wiring.ts`), never through a hook that runs before it is recorded.
  */
 export class AsksSpecAsks implements SpecAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'closeIfRevision'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
@@ -173,20 +173,6 @@ export class AsksSpecAsks implements SpecAsks {
 
   async open(entry: string): Promise<string | undefined> {
     return (await this.rows(entry, ['open']))[0]?.id;
-  }
-
-  async takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined> {
-    const [row] = await this.rows(entry, ['open']);
-    const read = row === undefined ? undefined : await this.asks.show(row.id);
-    if (row === undefined || read === undefined) return undefined;
-    // The look and the close are one step in Asks: an answer of the owner's that comes in between wins.
-    const closed = await this.asks.closeIfRevision(
-      row.id,
-      read.version,
-      { reason: 'superseded', note },
-      { requestId: requestIdOf('spec-take-back', row.id, String(read.version)) },
-    );
-    return closed.consumed ? { id: row.id } : 'busy';
   }
 
   /** The agendas an entry raised: its own, and each that took an earlier one's place. */

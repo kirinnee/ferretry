@@ -37,6 +37,8 @@ const JOB: Task = workTask(
 const raised = async (
   asked: boolean | undefined,
   why: NoRoundsWhy | undefined,
+  /** The entries of the items about this job that were raised since its work began. */
+  since: readonly string[] = [],
 ): Promise<readonly { premise: string }[]> => {
   const items: { premise: string }[] = [];
   const wiring = resultWiring({
@@ -51,6 +53,7 @@ const raised = async (
     find: { find: async () => ({ rows: [], nextCursor: null }), readAgenda: async () => undefined },
     asks: {
       state: async () => 'none',
+      raisedSince: async (_prefix: string, _since: string, counts: (entry: string) => boolean) => since.some(counts),
       raise: async (_entry: string, item: { premise: string }) => void items.push(item),
     },
     topicOf: async () => 'A7',
@@ -175,6 +178,11 @@ describe('the result item of a tiny job', () => {
     should(item?.premise).equal('You asked for a loop. None could run: the folder has no git.');
     const [one] = await raised(true, 'one-runtime');
     should(one?.premise).equal('You asked for a loop. None could run: this computer has only one runtime.');
+  });
+
+  it('should come beside an item that only says an answer was not heard, and never beside a result handed in before', async () => {
+    should(await raised(false, undefined, ['result:F1:1:an1'])).have.length(1);
+    should(await raised(false, undefined, ['result:F1:1:an1', 'result:F1:2'])).be.empty();
   });
 
   it('should say only that it finished without a loop when he did not ask, when it is not known why, or when nobody decides that here', async () => {

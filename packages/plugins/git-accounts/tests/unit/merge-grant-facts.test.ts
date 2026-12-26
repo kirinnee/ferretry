@@ -76,7 +76,7 @@ describe('the merge grant’s facts', () => {
     });
     expect(await facts.autonomy('A4')).toBe('own');
     expect(await facts.autonomy('nonsense')).toBeUndefined();
-    expect(await facts.judgePassed('F2', 'a')).toBe(true);
+    expect(await facts.judgePassed('F2', 'a', { repo: 'acme/app', base: 'main' })).toBe(true);
   });
 
   test('with the plugins off there is nothing to grant from', async () => {
@@ -84,6 +84,6 @@ describe('the merge grant’s facts', () => {
     expect(await facts.gate('url')).toBeUndefined();
     expect(await facts.task('F1')).toBeUndefined();
     expect(await facts.autonomy('A1')).toBeUndefined();
-    expect(await facts.judgePassed('F1', 'a')).toBe(false);
+    expect(await facts.judgePassed('F1', 'a', { repo: 'acme/app', base: 'main' })).toBe(false);
   });
 });

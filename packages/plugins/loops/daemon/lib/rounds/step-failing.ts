@@ -12,8 +12,8 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { RoundRunRow } from '../../../contract/index.ts';
+import { inLine } from '../rebuild/line-words.ts';
 import { pacificTime } from '../watch/wake.ts';
-import type { StepOutcome } from './step-outcome.ts';
 
 export const STEP_FAILING_AFTER_MS = 5 * 60_000;
 /** After this long in the same standstill the owner gets an item. */
@@ -21,11 +21,25 @@ export const STUCK_ITEM_AFTER_MS = 45 * 60_000;
 
 type Run = Pick<RoundRunRow, 'task' | 'generation'>;
 
-/** Why a start was refused for lack of room: the four sentences of the machine's own hold (`machine-start-hold.ts`). */
+/** Why a start finds no room: the four reasons of the machine's own hold (`machine-start-hold.ts`). */
 export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
 
-/** The computer's own refusal, read back by its four known openings: anything else (a login that ended, a runtime that is gone) is not a busy computer. */
+/** What a ferret in the start line is said to stand in line for (Ferrets' `start-line.ts`, whose test names this reader). */
+const LINES: readonly (readonly [string, BusyCause])[] = [
+  ['memory', 'memory'],
+  ['disk space', 'disk'],
+  ['the machine to', 'load'],
+  ['Ferretry to free its memory', 'daemon-memory'],
+];
+
+/**
+ * The computer has no room, read back from the words of a wait: the refusal's four known openings, or the start line's. Anything else (a
+ * login that ended, a runtime that is gone) is not a busy computer.
+ */
 export const busyCauseOf = (refusal: string): BusyCause | undefined =>
+  LINES.find(([what]) => refusal.startsWith(inLine(what)))?.[1] ?? refusedFor(refusal);
+
+const refusedFor = (refusal: string): BusyCause | undefined =>
   refusal.startsWith('The disk is nearly full;')
     ? 'disk'
     : refusal.startsWith('Memory is low;')
@@ -58,20 +72,6 @@ export const standstillLine = (sinceMs: number, what: Standstill): string => {
     ? `Stuck since ${since}: Ferretry cannot read the record of the ferret that leads this task. It keeps trying by itself.`
     : `Stuck since ${since}: Ferretry could not carry out a step of this round. It keeps trying by itself.`;
 };
-
-/** What the lead is told ONCE when a start waits for room; it is told once more when it starts (`startedToLead`). */
-export const busyToLead = (round: number, role: string, cause: BusyCause): string => {
-  const why: Record<BusyCause, string> = {
-    load: 'this computer is too busy',
-    memory: 'the computer is short of memory',
-    'daemon-memory': 'Ferretry is using a lot of memory',
-    disk: 'the disk is nearly full: free some space',
-  };
-  return `Round ${String(round)}: the ${role} waits: ${why[cause]}. It starts by itself, and you are told.`;
-};
-
-export const startedToLead = (round: number, role: string): string =>
-  `Round ${String(round)}: the ${role} has started.`;
 
 export interface StuckRun {
   readonly task: string;
@@ -108,12 +108,9 @@ export class StepFailing {
 
   constructor(private readonly deps: StepFailingDeps) {}
 
-  /** What one look of a run returned: a wait for a lead nobody can read is a standstill, a refused start is its own call, anything else worked. */
-  async looked(run: Run, outcome: StepOutcome): Promise<void> {
-    if (outcome?.kind === 'waits' && outcome.reason === 'lead-unknown')
-      return await this.stuck(run, { kind: 'lead-record' });
-    if (outcome?.kind === 'waits' && outcome.reason === 'start-refused') return;
-    await this.worked(run);
+  /** The record of the ferret that leads the task cannot be read. */
+  async leadUnread(run: Run): Promise<void> {
+    await this.stuck(run, { kind: 'lead-record' });
   }
 
   /** A step threw (the error itself belongs to the log). Never throws. */
@@ -154,7 +151,9 @@ export class StepFailing {
   private async stuck(run: Run, what: Standstill): Promise<void> {
     try {
       const now = this.deps.nowMs();
-      const before = this.#open.get(run.task);
+      const held = this.#open.get(run.task);
+      // What an earlier run of the task waited for says nothing about this one.
+      const before = held?.run.generation === run.generation ? held : undefined;
       const current: Open = { run, what, since: before?.since ?? now, wrote: before?.wrote };
       this.#open.set(run.task, current);
       this.#cleared.delete(run.task);
@@ -180,6 +179,11 @@ export class StepFailing {
     } catch (problem) {
       this.deps.warn('the line of a run that does not move could not be cleared', { error: String(problem) });
     }
+  }
+
+  /** The run is over: nobody is told any more what it stood still for. */
+  forget(run: Run): void {
+    if (this.#open.get(run.task)?.run.generation === run.generation) this.#open.delete(run.task);
   }
 
   private requestId(run: Run, now: number): string {

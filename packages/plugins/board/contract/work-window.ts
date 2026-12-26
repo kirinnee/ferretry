@@ -47,4 +47,5 @@ export type WindowEnded = z.infer<typeof WindowEndedSchema>;
 
 // The other thing the loops daemon tells the board about the end of a run: a round run's pass or trip (kept beside the window's
 // end so the contract barrel stays one line per feature).
+export * from './work-result.ts';
 export * from './work-round.ts';

@@ -1,10 +1,18 @@
 /** How the one result item of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job ends on one result item"). */
 import { type ApplyingAnswer, type AsksApiV2, ASK_STATES, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import type { Task, TaskId } from '../contract/index.ts';
+import type { ResultRepairTaker, Task, TaskId } from '../contract/index.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import { type AlertAbout, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
-import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
+import {
+  GOT_IT,
+  type OwnItem,
+  parsePassEntry,
+  parseResultEntry,
+  REPAIR_ALL,
+  resultPresses,
+  resultWords,
+} from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
 import { TinyDoneService } from './lib/work/tiny-done-service.ts';
 import type { ItemApplied } from './lib/work/no-review-service.ts';
@@ -28,7 +36,6 @@ const HISTORY = 200;
 /** The newest items of a ferret that are looked at, and the end of its chat that is read for its last words. */
 const MAX_ITEMS = 50;
 const TAIL = 40;
-const GOT_IT = 'got-it';
 
 export interface ResultNeeds {
   readonly store: Pick<WorkPorts['store'], 'workAt'> & {
@@ -49,7 +56,11 @@ export interface ResultNeeds {
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda' | 'addFact'>;
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
-  readonly asks: Pick<UnreviewedAsks, 'raise' | 'state'>;
+  readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'raisedSince'>;
+  /** Whoever repairs the small notes of a loop's result NOW (Loops, through `board.result-repair`); nobody: the press is not offered. */
+  readonly repairer?: () => ResultRepairTaker | undefined;
+  /** A note on the task's own page (its history): where a press that came to nothing says why. */
+  readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly topicOf: (task: Task) => Promise<string | undefined>;
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
@@ -159,9 +170,14 @@ export function resultWiring(needs: ResultNeeds) {
       );
       return last?.kind === 'message' ? last.text : undefined;
     },
+    repair: async (task, at) => await needs.repairer?.()?.repair(task, at),
+    note: needs.note,
     items: {
       own,
       known: async entry => (await needs.asks.state(entry)) !== 'none',
+      // An item that says an answer was not heard tells no result: it never stands in for one.
+      raisedSince: async (prefix, since) =>
+        await needs.asks.raisedSince(prefix, since, entry => parsePassEntry(entry) !== undefined),
       raise: async (entry, record, task) =>
         await needs.asks.raise(entry, {
           task: record.task,
@@ -172,7 +188,7 @@ export function resultWiring(needs: ResultNeeds) {
           ...(record.notCommitted === true
             ? { ...COMMIT_QUESTION, recommended: COMMIT_IT }
             : {
-                presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
+                presses: resultPresses(record, needs.repairer?.() !== undefined),
                 recommended: GOT_IT,
                 why: 'It only wants to be read.',
                 after: 'Got it puts this away. Write here if something is not right: its ferret reads it.',
@@ -188,7 +204,12 @@ export function resultWiring(needs: ResultNeeds) {
       await needs.asks.raise(entry, {
         ...{ task, topic: await needs.topicOf(task), about: 'Not heard' },
         premise: `${name} has stopped and did not start again, so your answer did not reach it.${said.commit ? ` ${NOT_COMMITTED}` : ''}`,
-        context: said.words === undefined ? '' : `You wrote: ${said.words}`,
+        context:
+          said.repair === true
+            ? 'You pressed: Repair them all'
+            : said.words === undefined
+              ? ''
+              : `You wrote: ${said.words}`,
         whereWeAre: `${inWords(task)} is finished.`,
         ...(said.commit
           ? {
@@ -200,7 +221,10 @@ export function resultWiring(needs: ResultNeeds) {
               presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
               recommended: GOT_IT,
               why: 'It only wants to be read.',
-              after: `Press Resume on ${name}'s page and write it there. Your words stand on the task too.`,
+              after:
+                said.repair === true
+                  ? `Press Resume on ${name}'s page and ask it there to repair the small notes. They stand on the task.`
+                  : `Press Resume on ${name}'s page and write it there. Your words stand on the task too.`,
             }),
       });
     },
@@ -222,6 +246,8 @@ export function resultWiring(needs: ResultNeeds) {
 
   return {
     moved: service.moved.bind(service),
+    /** The loop passed a task and hands in its result: raised at once, once (`work.loopResult`). */
+    handIn: service.handIn.bind(service),
     turnEnded: async (ferret: string): Promise<void> => {
       await service.turnEnded(ferret);
       await tiny?.turnEnded(ferret);
@@ -235,10 +261,12 @@ export function resultWiring(needs: ResultNeeds) {
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const task = parseResultEntry(entry);
       if (task === undefined) return undefined;
+      // Only an item that tells a result has the press to repair its notes; one that says an answer was not heard has none.
+      const pass = parsePassEntry(entry);
       const { effect, text, choice } = answer.answer;
       if (effect === 'choose') {
         if (!isOwner(answer.by)) return { refused: 'only the owner answers this', kind: 'final' };
-        if (choice !== COMMIT_IT && choice !== LEAVE_IT)
+        if (choice === undefined || ![COMMIT_IT, LEAVE_IT, GOT_IT, REPAIR_ALL].includes(choice))
           return { refused: 'that is not one of the answers this question offers', kind: 'final' };
         if (choice === COMMIT_IT) {
           // Said before the press is recorded, so the item stays. With words it is recorded all the same: a refused press would lose them.
@@ -247,7 +275,22 @@ export function resultWiring(needs: ResultNeeds) {
           return 'applied';
         }
       }
-      if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
+      // Asked BEFORE the answer is recorded: refused now, the item stays open and the press can be made again. Recorded, it would be gone.
+      if (choice === REPAIR_ALL && pass === undefined)
+        return { refused: 'that is not one of the answers this question offers', kind: 'final' };
+      if (!committed && choice === REPAIR_ALL && needs.repairer?.() === undefined)
+        return {
+          refused:
+            'nobody repairs small notes on this machine now, so nothing was started: the item stays, press again later',
+          kind: 'transient',
+        };
+      if (committed && effect !== 'dismiss' && text !== undefined)
+        await service.wrote(task, text, answer.answerId, isOwner(answer.by));
+      // The press is given on to the repairer whose request is the pass's own, so a press again, or one replayed after a restart, starts nothing.
+      if (committed && choice === REPAIR_ALL && pass !== undefined) {
+        const pressed = await service.repair(task, pass.at, answer.answerId);
+        if (pressed.kind === 'refused') needs.warn(`the small notes of ${task} were not repaired: ${pressed.why}`);
+      }
       return 'applied';
     },
   };

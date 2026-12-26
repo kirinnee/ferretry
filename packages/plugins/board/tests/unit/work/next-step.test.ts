@@ -78,7 +78,6 @@ const written = async (input: Case, caller: BoardCaller = LEAD, over: Partial<Ta
       find: async () => ({ rows: [] }) as never,
       show: async () => undefined,
       close: async () => undefined,
-      closeIfRevision: async () => ({ consumed: false }),
       topicFields: async () => ({ autonomy: input.autonomy ?? 'own', pinned: [] }) as never,
     },
   });

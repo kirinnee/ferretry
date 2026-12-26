@@ -2,11 +2,15 @@
 import { describe, expect, test } from 'bun:test';
 import { createLoopsApi } from '../../daemon/lib/api.ts';
 import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
+import { SPEC } from '../support/rounds-facts.ts';
 
 const HEAD = 'a'.repeat(40);
-const PASSED = { state: 'passed', generation: 2 };
+const PASSED = { state: 'passed', generation: 2, project: 'app', config: {} };
+/** A run of the loop that pushes nothing: its pass was given before GitHub saw the commit. */
+const UNPUSHED = { ...PASSED, config: { loop: 'rebuild' } };
+const PULL = { repo: 'acme/app', base: 'main' };
 const ROUND = { headSha: HEAD, missed: false, specDigest: 'd1' };
-const APPROVED = { specApproved: true, specDigest: 'd1' };
+const APPROVED = { specApproved: true, specDigest: 'd1', specMarkdown: SPEC };
 /** What the judge recorded in the transaction that ended the round: the head and the spec digest it passed. */
 const RECORDED = { message: { type: 'pass', sha: HEAD, spec: 'd1', unverified: 0, pr: null } };
 
@@ -15,6 +19,8 @@ const judged = (
   rounds: object[],
   facts: object | undefined,
   decision: object | null = RECORDED,
+  /** What GitHub says of the check the plan names (`lint`); absent: it was never asked for. */
+  lint?: 'pass' | 'fail' | 'pending',
 ) => {
   const asked: unknown[] = [];
   const passed = judgePassedOn({
@@ -27,6 +33,13 @@ const judged = (
     },
     board: { facts: async () => facts as never },
     ledger: { decisionOf: async () => (decision ?? undefined) as never },
+    ci: {
+      checksOn: async () => {
+        if (lint === undefined) throw new Error('nobody should ask GitHub');
+        return { kind: 'read', checks: [{ name: 'lint', sha: HEAD, status: lint }] } as never;
+      },
+      required: async () => ({ kind: 'unprotected' }),
+    },
   });
   return { passed, asked };
 };
@@ -66,6 +79,16 @@ describe('did the judge pass this task on this commit', () => {
 
   test("a run the Board's own Built completed from outside is no pass", async () => {
     expect(await judged({ ...PASSED, state: 'completed' }, [ROUND], APPROVED).passed('F1', HEAD)).toBe(false);
+  });
+
+  test("a loop's pass counts for a merge once GitHub's checks are green on the commit too, and never without the pull request", async () => {
+    const passed = (lint: 'pass' | 'fail' | 'pending') => judged(UNPUSHED, [ROUND], APPROVED, RECORDED, lint).passed;
+    expect(await passed('pass')('F1', HEAD, PULL)).toBe(true);
+    expect(await passed('pending')('F1', HEAD, PULL)).toBe(false);
+    expect(await passed('fail')('F1', HEAD, PULL)).toBe(false);
+    expect(await passed('pass')('F1', HEAD)).toBe(false);
+    const unread = judged(UNPUSHED, [ROUND], { ...APPROVED, specMarkdown: 'no plan' }, RECORDED, 'pass').passed;
+    expect(await unread('F1', HEAD, PULL)).toBe(false);
   });
 
   test('the port offers it only where the runner is built', () => {

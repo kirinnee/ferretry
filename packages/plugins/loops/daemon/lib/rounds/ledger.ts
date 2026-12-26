@@ -1,5 +1,5 @@
 /**
- * THE LEDGER (E10 fix 2): every write the round runner makes that must hold only while its IDENTITY holds, and the outbox it tells
+ * THE LEDGER: every write of a loop that must hold only while its IDENTITY holds, and the outbox it tells
  * from. One place, so there is one guard.
  *
  * THE IDENTITY of a step is `(task, run generation, round n, round rev, approved spec digest)`: the run must still be ACTIVE at that
@@ -8,15 +8,15 @@
  * so it is judged INSIDE the store's transaction: a stop, a restart, a head move or a re-versioned spec lands nothing.
  *
  * DECIDE, THEN TELL. A decision (a pass, a trip, a stop, a missed round, the next round) is ONE transaction: the run's end, the
- * round's close (or the next round's open) and the outbox rows that tell it. Nothing is told by a step from memory; the runner's
- * tick delivers the outbox afterwards, a part at a time, until each part lands. A decision that is not stored has no outbox row.
+ * round's close (or the next round's open) and the outbox rows that tell it. Nothing is told by a step from memory;
+ * `outbox-delivery.ts` delivers the rows afterwards, a part at a time, until each part lands. A decision that is not stored has no outbox row.
  *
  * START INTENTS. What a role will be started with (its request id, runtime, the exact prompt) and the head its work starts FROM are
  * written together BEFORE the launch; a replay launches the saved row and never re-reads the head.
  */
 import { SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { z } from 'zod';
-import { BreakerReasonSchema, type NeedMarks, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
+import { BreakerReasonSchema, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
 import { type RoundPatch, roundSets } from '../round-store.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 
@@ -102,15 +102,6 @@ export interface StartIntent {
 export interface RecordedJudgement {
   readonly head: string;
   readonly reasons: readonly string[];
-}
-
-/** What a guarded round write may add: a guard it loses to, and the open-needs snapshot of the CHANGES judgement it records. */
-export interface StepOptions {
-  /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
-  readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
-  readonly judged?: NeedMarks;
-  /** The design review of this round (whatever head and visit it was about) goes in the SAME transaction (a push voided it, and the visit moves). */
-  readonly voidDesign?: { readonly round: number };
 }
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
@@ -203,10 +194,8 @@ export class Ledger {
     given: RoundPatch,
     startedAt: number,
     outbox: readonly OutboxEntry[] = [],
-    opts: StepOptions = {},
   ): Promise<boolean> {
     const { sets, params, patch } = roundSets(epoch.task, epoch.n, given);
-    const unless = opts.unless === undefined ? '' : ` AND NOT EXISTS (${opts.unless.sql})`;
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -215,19 +204,10 @@ export class Ledger {
       },
       [
         {
-          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}${unless}`,
-          params: [...params, ...roundAt(epoch), ...runActive(epoch), ...(opts.unless?.params ?? [])],
+          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}`,
+          params: [...params, ...roundAt(epoch), ...runActive(epoch)],
           expectChanges: 1,
         },
-        ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
-        ...(opts.voidDesign === undefined
-          ? []
-          : [
-              {
-                sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ?',
-                params: [epoch.task, epoch.generation, opts.voidDesign.round],
-              },
-            ]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -237,14 +217,13 @@ export class Ledger {
 
   /**
    * The judged round closes and the NEXT one opens, in one transaction (a crash leaves neither half): only while the identity
-   * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
+   * holds. The next round opens under the same spec digest. `outbox` is what the decision tells, stored in the same
    * transaction.
    */
   async advance(
     epoch: Epoch,
     at: number,
     outbox: readonly OutboxEntry[] = [],
-    judged?: NeedMarks,
     recorded?: RecordedJudgement,
   ): Promise<boolean> {
     const written = await this.store.write(
@@ -264,7 +243,6 @@ export class Ledger {
                   VALUES (?, ?, 'building', ?, ?, ?) ON CONFLICT (task, n) DO NOTHING`,
           params: [epoch.task, epoch.n + 1, at, epoch.generation, epoch.spec],
         },
-        ...(judged === undefined ? [] : [this.judgedRow(epoch, judged)]),
         ...(recorded === undefined ? [] : [this.judgementRow(epoch, recorded, at)]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, at)),
       ],
@@ -366,14 +344,6 @@ export class Ledger {
   }
 
   /** The snapshot of what the judge saw open at a CHANGES verdict, kept per round (a round judged again replaces it). */
-  private judgedRow(epoch: Epoch, needs: NeedMarks): Statement {
-    return {
-      sql: `INSERT INTO round_judged (task, generation, round, needs) VALUES (?, ?, ?, ?)
-              ON CONFLICT (task, generation, round) DO UPDATE SET needs = excluded.needs`,
-      params: [epoch.task, epoch.generation, epoch.n, JSON.stringify(needs)],
-    };
-  }
-
   // ── the open-needs view ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -401,20 +371,6 @@ export class Ledger {
   }
 
   // ── start intents and roles ─────────────────────────────────────────────────────────────────────────────────────────────
-
-  /**
-   * Every start seat of a round, oldest first, WITHOUT the prompts: a prompt can be long, and no read that only needs to know
-   * who started where may be refused (or wedge a round) because of how much a prompt says. `promptOf` reads the one it launches.
-   */
-  async starts(task: string, round: number): Promise<readonly StartSeat[]> {
-    return unwrap(
-      await this.db.page<StartSeat>(
-        `SELECT task, round, slot, visit, generation, role, request_id AS requestId, runtime, title,
-                base_sha AS baseSha, ferret FROM round_starts WHERE task = ? AND round = ? ORDER BY created_at, visit, slot LIMIT 200`,
-        [task, round],
-      ),
-    );
-  }
 
   /** The prompt a saved seat was written with (one row), for the launch of that seat. */
   async promptOf(seat: Pick<StartSeat, 'task' | 'round' | 'slot' | 'visit'>): Promise<string | undefined> {
@@ -515,14 +471,7 @@ export class Ledger {
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).
    */
-  async launched(
-    intent: StartSeat,
-    ferret: string,
-    lead: string,
-    at: number,
-    /** For a design reviewer: the ONE time limit of its review, stored with its seat. */
-    deadline?: number,
-  ): Promise<boolean> {
+  async launched(intent: StartSeat, ferret: string, lead: string, at: number): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
     const written = await this.store.write(
@@ -553,14 +502,6 @@ export class Ledger {
           ],
           expectChanges: 1,
         },
-        ...(deadline === undefined
-          ? []
-          : [
-              {
-                sql: `UPDATE round_designs SET deadline = ? WHERE task = ? AND generation = ? AND deadline IS NULL`,
-                params: [deadline, intent.task, intent.generation],
-              },
-            ]),
       ],
       { entity: 'round', id: intent.task },
     );

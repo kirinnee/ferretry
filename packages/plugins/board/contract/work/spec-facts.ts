@@ -322,7 +322,7 @@ export interface ApprovalFacts {
   readonly crossedBound: boolean;
   /** The task is the mitigation an emergency's triage made (E2's recorded `origin`). */
   readonly mitigation: boolean;
-  /** A make task that is {@link tinyAndClear} and whose loop decision says yes (the service reads the decision file). */
+  /** A make task of the owner's own that is {@link tinyAndClear}. */
   readonly tinyWithLoop?: boolean;
 }
 

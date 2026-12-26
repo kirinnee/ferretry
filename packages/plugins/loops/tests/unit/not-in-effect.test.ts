@@ -48,12 +48,12 @@ describe('loop limits that nothing acts on', () => {
     }
   });
 
-  it('should say nothing for a file at its defaults, or a key the runner reads', () => {
+  it('should say nothing for a file at its defaults, or a key that is read', () => {
     expect(LOOP_CEILING_CONFIG.notes?.({})).toEqual([]);
     expect(LOOP_CEILING_CONFIG.notes?.({ ...DEFAULT_MACHINE_LOOP_CEILING })).toEqual([]);
     expect(LOOP_CEILING_CONFIG.notes?.({ concurrentRuns: 1 })).toEqual([]);
     expect(LOOP_PROJECTS_CONFIG.notes?.({ ...DEFAULT_PROJECT_LOOP_SETTINGS })).toEqual([]);
-    expect(LOOP_PROJECTS_CONFIG.notes?.({ concurrentRuns: 1, run: { minutes: 5 } })).toEqual([]);
+    expect(LOOP_PROJECTS_CONFIG.notes?.({ concurrentRuns: 1 })).toEqual([]);
   });
 
   it('should name each listed key alone when it alone is changed', () => {
@@ -95,12 +95,11 @@ describe('loop limits that nothing acts on', () => {
           PROJECT_DEAD_KEYS.filter(key => key.path.length === 1),
           1,
         ),
-        run: { ...DEFAULT_PROJECT_LOOP_SETTINGS.run, usd: 1 },
+        run: { ...DEFAULT_PROJECT_LOOP_SETTINGS.run, usd: 1, minutes: 5 },
         perLoop: { usdPerDay: 1, runsPerDay: 1, maxRuns: 1, concurrent: 9 },
       },
     );
     expect(changed.limits.ceiling('p')).toEqual(base.limits.ceiling('p'));
-    expect(changed.limits.roleMs('p')).toBe(base.limits.roleMs('p'));
     expect(await changed.limits.gate('p')).toEqual(await base.limits.gate('p'));
     expect(changed.gates).toEqual(base.gates);
   });

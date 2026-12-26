@@ -1,6 +1,6 @@
 /**
  * Builds the round records of the loops daemon (E9): the `RoundStore` over the loops database and the `RoundsService` that
- * takes a reviewer's findings, verdicts and design answers. The runner that drives the rounds is `rounds/wiring.ts`.
+ * takes a reviewer's findings and verdicts. The loop that drives the rounds is built in `rounds/wiring.ts`.
  */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
@@ -22,12 +22,10 @@ export function buildRoundRecords(input: {
 }): RoundRecords {
   const rounds = new RoundStore(input.store, input.db);
   const service = new RoundsService({
-    nowMs: input.nowMs,
     store: rounds,
     authority: new RoundAuthority({
       roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),
       parentOf: async ferret => (await input.ferrets.get(ferret as FerretId))?.parent,
-      issueOf: (task, finding) => rounds.findingIssue(task, finding),
     }),
   });
   return { rounds, service };

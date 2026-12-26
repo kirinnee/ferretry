@@ -71,10 +71,8 @@ export const workWorld = (
     readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
     /** His "Build it" that is the yes to a plan already; absent: nobody looks for one. */
     readonly hisPress?: SpecEffects['hisPress'];
-    /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
+    /** Loop or no loop as an older build kept it (`loops.json`), in memory. */
     readonly loops?: MemoryLoopDecisions;
-    /** The owner is answering the open plan item just now, so it cannot be taken back. */
-    readonly answeringNow?: true;
     /** Asking about the same version of a plan again fails with this message. */
     readonly askedAnewFails?: string;
     /** Whoever takes part in a task beside its own ferret (`board.course`); absent: nobody. */
@@ -93,7 +91,6 @@ export const workWorld = (
   });
   const reviews = new MemoryReviewMarks();
   const roundRuns = new RoundRuns(() => options.loopsOff !== true);
-  const loopNotes: string[] = [];
   const workPorts = {
     store,
     clock: ports.clock,
@@ -107,15 +104,10 @@ export const workWorld = (
     reviews,
     ...(options.course === undefined ? {} : { course: options.course }),
     rounds: roundRuns,
-    ...(options.loops === undefined
-      ? {}
-      : {
-          loops: options.loops,
-          loopNote: async (_task: TaskId, text: string) => {
-            loopNotes.push(text);
-          },
-        }),
+    ...(options.loops === undefined ? {} : { loops: options.loops }),
   };
+  const marked: { task: TaskId; runs: boolean }[] = [];
+  Object.assign(workPorts, { markLoop: async (task: TaskId, runs: boolean) => void marked.push({ task, runs }) });
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
@@ -135,7 +127,6 @@ export const workWorld = (
   /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
   const everRaised = new Set<string>();
   /** The plan items that were taken back, for a new one of the same version to take their place. */
-  const takenBack = new Set<SpecApprovalDraft>();
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
@@ -159,18 +150,9 @@ export const workWorld = (
       const draft = raised.approvals.findLast(
         each => each.task.id === found?.[1] && String(each.version) === found?.[2],
       );
-      if (draft !== undefined && takenBack.has(draft)) return undefined;
       return draft === undefined || raised.withdrawn.includes(entry)
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
-    },
-    takeBack: async entry => {
-      if (options.answeringNow === true) return 'busy';
-      const id = await asks.open(entry);
-      const draft = id === undefined ? undefined : raised.approvals[Number(id.slice(1)) - 1];
-      if (id === undefined || draft === undefined) return undefined;
-      takenBack.add(draft);
-      return { id };
     },
     withdraw: async (entry, reason, note) => {
       if (options.firstWithdrawalLost === true && !lost) {
@@ -213,10 +195,8 @@ export const workWorld = (
     ...(options.hisPress === undefined ? {} : { hisPress: options.hisPress }),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove, (id, caller, write) =>
-    spec.turnLoop(id, caller, write),
-  );
-  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, loopNotes };
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove);
+  return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns, marked };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */

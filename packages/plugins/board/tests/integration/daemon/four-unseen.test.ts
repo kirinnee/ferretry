@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
-import type { PrLink, Task } from '../../../contract/index.ts';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { Course, type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -16,12 +18,36 @@ const TINY = { triage: triage({ size: 'tiny', quick: true }), spec: undefined };
 /** What git answers in the ferret's folder: no git at all, unless a row says otherwise. */
 const NO_GIT = { stdout: '', stderr: 'fatal: not a git repository', exitCode: 128 as number | null, signal: null };
 
-const world = async (work: Record<string, unknown> = {}, title = 'Change the paint price', git = NO_GIT) => {
+/** A plugin whose ferrets work on the task, and what it says of it now; nothing: it is over. */
+const working = (says: () => string | undefined) => {
+  const holds = async (tasks: readonly { readonly task: string }[]) => {
+    const why = says();
+    return new Map(why === undefined ? [] : tasks.map(({ task }) => [task, { why }] as const));
+  };
+  const plugin = implementDaemon(
+    definePlugin({
+      ...{ id: 'rounds', title: 'Rounds (fake)', version: '5.0.0', api: 5, core: false, kinds: [] },
+      hooks: { takes: [{ hook: Course }] },
+    }),
+    { build: () => ({ hooks: { 'board.course': () => [{ id: 'rounds', item: { holds } }] } }) },
+  );
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: ferretId('f1') });
+  return { plugins: [plugin] as never, fakes: { ferrets } };
+};
+
+const world = async (
+  work: Record<string, unknown> = {},
+  title = 'Change the paint price',
+  git = NO_GIT,
+  holds?: () => string | undefined,
+) => {
   const base = await boot({
     store: new StubAsksV2Store(),
     through: withAgendas,
     // What was changed cannot be read, and the owner is asked all the same.
     spawn: () => ({ ...git }),
+    ...(holds === undefined ? {} : { realFerrets: working(holds) }),
   });
   const made = await makeTask(base.host, { title });
   const write = async (change: (task: Task) => object): Promise<void> => {
@@ -184,6 +210,34 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.host.stop();
   });
 
+  test('risk medium and a plan that decides who gets in: each way to the end reads the plan’s text, and the item stands', async () => {
+    const markdown = '## Goal\n\nA new code for a guest.\n\n## Risk\n\nThis decides who gets in.\n';
+    const work = {
+      triage: triage({ risk: { level: 'medium', tags: [] } }),
+      spec: workSpecOf({ version: 1, markdown, approved: APPROVED_SPEC.approved }),
+    };
+    const w = await world(work, 'New code for guests');
+    // A page of tasks never carries the text, so a decision taken from one would be silent here.
+    const [short] = await w.store.workAt(['work']);
+    expect(short?.work.spec?.markdown).toBeUndefined();
+    expect((await w.move('built')).status).toBe(409);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.context).toContain('It is about the sign-in.');
+    await w.sweep();
+    await w.sweep();
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+
+    const focus = { body: { action: 'focus' }, headers: as('ferret:f1') };
+    expect((await w.host.request('POST', `/v1/board/tasks/${w.id}`, focus)).status).toBe(200);
+    await w.observe('ferret.done', { ferret: 'f1', message: 'the new code works' });
+    await w.sweep();
+    expect(await w.stage()).toBe('work');
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.press('accept');
+    expect(await w.stage()).toBe('built');
+    await w.host.stop();
+  });
+
   test('its folder is gone, or has no git: the owner is asked at the first word', async () => {
     const gone = { ...NO_GIT, stderr: "fatal: cannot change to '/gone': No such file or directory" };
     for (const [git, why] of [
@@ -209,6 +263,22 @@ describe('a task about one of the four, with Loops switched off', () => {
     expect(w.items()[0]?.context).toContain('What changed cannot be read: git did not answer, twice.');
     await w.press('accept');
     expect(await w.stage()).toBe('built');
+    await w.host.stop();
+  });
+
+  test('somebody still works on it: their words are the answer and the owner is not asked; once it is over he is', async () => {
+    let why: string | undefined = 'its loop still runs: wait for it';
+    const w = await world({}, undefined, NO_GIT, () => why);
+    const refused = await w.move('built');
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain('its loop still runs: wait for it');
+    await w.host.request('POST', `/v1/board/tasks/${w.id}`, { body: { action: 'focus' }, headers: as('ferret:f1') });
+    await w.observe('ferret.done', { ferret: 'f1', message: 'it is finished' });
+    await w.sweep();
+    expect(w.items()).toHaveLength(0);
+    why = undefined;
+    expect((await w.move('built')).body).toContain('nobody else has looked at');
+    expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });
 

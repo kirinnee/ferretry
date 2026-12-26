@@ -41,7 +41,7 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
       const id = AskIdSchema.safeParse(topic);
       return id.success ? (await sources.asks()?.topicFields?.(id.data))?.autonomy : undefined;
     },
-    judgePassed: async (task, head) => (await sources.loops()?.judgePassed?.(task, head)) === true,
+    judgePassed: async (task, head, pull) => (await sources.loops()?.judgePassed?.(task, head, pull)) === true,
     loopsOff: () => sources.loops() === undefined,
   };
 }

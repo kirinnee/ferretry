@@ -54,18 +54,7 @@ const newTask = async (title: string, ask: string, source = 'https://example.tes
   return (made.json as Shown).task.id;
 };
 
-const FLAGS = [
-  '--kind',
-  'make',
-  '--size',
-  'small',
-  '--risk',
-  'low',
-  '--loop',
-  'no',
-  '--loop-why',
-  'easy to see and to undo',
-];
+const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
 
 /** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
 const FORMED: Readonly<Record<string, string>> = {
