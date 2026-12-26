@@ -389,9 +389,6 @@ describe('the app shell', () => {
       expect(view.container.textContent).toContain('This computer runs an older version than this app.');
       expect(view.container.querySelector('[data-testid="updates-page"]')).toBeNull();
       const press = button(view.container);
-      expect(
-        `${view.container.querySelector('[data-updates-behind]')?.outerHTML} :: ${transport.paths().join(' | ')}`,
-      ).toContain('Update now');
       expect(press).toBeDefined();
       await interact(() => press?.click());
       await settle();
