@@ -90,7 +90,7 @@ describe('Running now', () => {
       2,
     );
     expect(line).toContain('mini did not answer, so its ferrets are not counted.');
-    expect(runningNowLine(runningNow([silent('studio')]), 1)).toBeUndefined();
+    expect(runningNowLine(runningNow([silent('studio')]), 1)).toBe('Running now: not known, no machine answered.');
     expect(runningNowLine(runningNow([read('studio', []), silent('mini')]), 2)).toBe(
       'Running now: no ferrets. mini did not answer, so its ferrets are not counted.',
     );

@@ -48,14 +48,14 @@ const sessionsCost = (running: number, usdMicros: number): LiveCost =>
     coverage: { omitted: 0 },
   }) as never;
 
-const open = async (startAt = START): Promise<Page> => {
+const open = async (startAt = START, firstCost?: 'fail'): Promise<Page> => {
   let elapsed = 0;
   let hold: Promise<void> | null = null;
   let release: () => void = () => undefined;
   let truncate = false;
   let dollars = 12;
   let fail = false;
-  let cost: LiveCost | 'fail' = sessionsCost(5, 12_400_000);
+  let cost: LiveCost | 'fail' = firstCost ?? sessionsCost(5, 12_400_000);
   let helpersOf: string | undefined;
   let reads = 0;
   let costReads = 0;
@@ -245,6 +245,19 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     await page.wait(OVERVIEW_REFRESH_MS + 500);
     expect(q(page, '[data-analytics-running]')?.textContent).toContain('not known');
     expect(q(page, '[data-analytics-running]')?.textContent).not.toContain('$0');
+    await page.view.unmount();
+  });
+
+  it('draws no running line while nothing has ever answered it, the line when one does, and "not known" when a later read fails', async () => {
+    const page = await open(START, 'fail');
+    // The first read fails: nothing was ever known here, so no empty "not known" stands over the numbers.
+    expect(q(page, '[data-analytics-running]')).toBeNull();
+    page.answer({ cost: sessionsCost(5, 12_400_000) });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    expect(q(page, '[data-analytics-running]')?.textContent).toContain('Running now: 5 ferrets');
+    page.answer({ cost: 'fail' });
+    await page.wait(OVERVIEW_REFRESH_MS + 500);
+    expect(q(page, '[data-analytics-running]')?.textContent).toContain('not known');
     await page.view.unmount();
   });
 
