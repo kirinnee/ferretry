@@ -4,7 +4,7 @@
  */
 
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { type RuntimeWords, nameTaken } from '../../../lib/runtime-words.ts';
+import { type RuntimeWords, nameTaken } from '../../../../contract/index.ts';
 import { Button } from '../../../ui.ts';
 import type { AccountChanges } from '../shell/apply-change-panel.tsx';
 
