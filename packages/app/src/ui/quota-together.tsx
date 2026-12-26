@@ -88,10 +88,10 @@ export const standsOn = (counted: number, of: number, missing = ''): string =>
       ? '1 login'
       : `${String(of)} logins`;
 
-/** The one line under a kind none of whose logins is measured yet. */
+/** The line under a kind none of whose logins is measured yet, where a check could bring a number but no button is offered. */
 const NOT_KNOWN_LINE = 'Not known yet. Check now in Logins reads it.';
-/** The same line when the button stands under it. */
-const NOT_KNOWN_WITH_BUTTON = 'Not known yet.';
+/** Where the button stands under it, or where no login of the kind can be checked (a key): nothing is promised. */
+const NOT_KNOWN_ALONE = 'Not known yet.';
 
 /** The refreshes to draw, the next one first. */
 const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
@@ -178,8 +178,8 @@ function Kind({
       {percent === undefined ? (
         <p className="fy-together__none">
           {kind.nothing === 'not-known'
-            ? checkable
-              ? NOT_KNOWN_WITH_BUTTON
+            ? checkable || (kind.checkIds?.length ?? 0) === 0
+              ? NOT_KNOWN_ALONE
               : NOT_KNOWN_LINE
             : 'No login of this kind counts right now.'}
         </p>

@@ -64,14 +64,31 @@ describe('checking the logins of one kind', () => {
     });
   });
 
-  it('stops at a refusal and says it in the caller’s own sentence, checking nothing after it', async () => {
+  it('asks every login: a refused one never keeps a healthy one from being asked, and a number from any is a number', async () => {
     const asked: string[] = [];
     const said = await checkTogetherKind(
       ['ada', 'bea'],
-      hands({ ada: new Error('Unlock this computer first.'), bea: measured('bea', 20) }, asked),
+      hands({ ada: new Error('Unlock this computer first.'), bea: measured('bea', 60) }, asked),
+    );
+    expect(said).toEqual({ kind: 'number' });
+    expect(asked).toEqual(['ada', 'bea']);
+  });
+
+  it('says the FIRST failure in the caller’s own sentence when no check brought a number', async () => {
+    const asked: string[] = [];
+    const said = await checkTogetherKind(
+      ['ada', 'bea', 'cy'],
+      hands(
+        {
+          ada: new Error('Unlock this computer first.'),
+          bea: new Error('The computer is away.'),
+          cy: unmeasured('cy'),
+        },
+        asked,
+      ),
     );
     expect(said).toEqual({ kind: 'failed', words: 'Unlock this computer first.' });
-    expect(asked).toEqual(['ada']);
+    expect(asked).toEqual(['ada', 'bea', 'cy']);
   });
 
   it('checks nothing for an empty list and says there is no number', async () => {

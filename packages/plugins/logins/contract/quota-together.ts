@@ -99,9 +99,9 @@ export interface KindTogether {
    */
   readonly nothing?: 'not-known' | 'other';
   /**
-   * The logins a press of "Check now" reads: those of this kind that have no number only because nobody measured (or read) them. Empty
-   * where the kind has a number, or where what is missing is not something a check can bring (signed out, switched off).
-   */
+   * The logins a press of "Check now" reads: those of this kind that have no number only because nobody measured (or read) them AND
+   * that a check can reach (`checkNow.available`; a key never). Empty where the kind has a number, or where what is missing is not
+   * something a check can bring (signed out, switched off, a key).
   readonly checkIds: readonly string[];
   /** Who is missing from the count, in words: "1 signed out", "1 signed out, 1 not known yet". Empty when everyone counts. */
   readonly missing: string;
@@ -377,6 +377,10 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     group.push({ login, name, facts });
     block.groups.set(key, group);
   });
+  // A key (any environment login) can never be checked: the route answers "nothing to check", so a press never asks it.
+  const canCheck = new Map(
+    logins.map(login => [login.id as string, login.checkNow.available && login.store !== 'environment']),
+  );
   const kinds: KindTogether[] = [];
   for (const [id, block] of byKind) {
     const counted: Row[] = [];
@@ -444,7 +448,10 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         : {
             nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
           }),
-      checkIds: counted.length > 0 ? [] : leftOut.filter(out => CHECKABLE.has(out.reason)).map(out => out.id),
+      checkIds:
+        counted.length > 0
+          ? []
+          : leftOut.filter(out => CHECKABLE.has(out.reason) && canCheck.get(out.id) === true).map(out => out.id),
       missing: missingWords(leftOut),
       sameSignIn,
       ...(next === undefined ? {} : { next }),

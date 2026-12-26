@@ -649,6 +649,24 @@ describe('Check now and who is missing (NOON round)', () => {
     expect(kind.checkIds).toEqual(['ada', 'cy']);
   });
 
+  it('never lists a key: an environment login can not be checked, so no button and nothing asked', () => {
+    const key = (id: string) => envLogin(id, 'GLM', 'zai-coding-plan', []);
+    const glm = kindOf([key('glm-a')], 'glm');
+    expect(glm.percent).toBeUndefined();
+    expect(glm.checkIds).toEqual([]);
+    // One key and one signed-in login of one kind: only the signed-in one is checked.
+    const claudeKind = kindOf(
+      [claude('ada', 'ada', {}), sampleLogin('api', { store: 'environment', provider: 'anthropic', label: 'api' })],
+      'claude',
+    );
+    expect(claudeKind.checkIds).toEqual(['ada']);
+  });
+
+  it('lists a login its own act says can not be checked as not checkable', () => {
+    const refused = claude('ada', 'ada', {}, { checkNow: { available: false, reason: 'nothing to check' } });
+    expect(kindOf([refused], 'claude').checkIds).toEqual([]);
+  });
+
   it('lists none for a kind where only signed-out logins stand', () => {
     expect(kindOf([signedOut('bea')], 'claude').checkIds).toEqual([]);
   });

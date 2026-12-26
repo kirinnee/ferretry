@@ -216,10 +216,15 @@ describe('Check now, and the words of the NOON round', () => {
   test('draws no button where nothing can be checked, or where no check is offered, and keeps the old line', async () => {
     const noIds = await mount(<QuotaTogether check={{ onCheck: () => {} }} kinds={[none({ checkIds: [] })]} note="" />);
     expect(noIds.container.querySelector('.fy-together__check')).toBeNull();
-    expect(noIds.container.textContent).toContain('Not known yet. Check now in Logins reads it.');
+    // Nothing in the kind can be checked (a key): the line promises nothing.
+    expect(noIds.container.querySelector('.fy-together__none')?.textContent).toBe('Not known yet.');
     await noIds.unmount();
     const noCheck = await mount(<QuotaTogether kinds={[none()]} note="" />);
     expect(noCheck.container.querySelector('.fy-together__check')).toBeNull();
+    // A login a check could read, and no button offered here: the old line, which is true.
+    expect(noCheck.container.querySelector('.fy-together__none')?.textContent).toBe(
+      'Not known yet. Check now in Logins reads it.',
+    );
     await noCheck.unmount();
     const hasNumber = await mount(
       <QuotaTogether check={{ onCheck: () => {} }} kinds={[claude({ checkIds: ['ada'] })]} note="" />,

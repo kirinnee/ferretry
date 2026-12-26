@@ -9,7 +9,7 @@
  * What it answers is what a person is told next, never the old calm line again as if nothing had happened:
  *   - `number`: at least one check brought a week; the caller reads the list once more and the number stands there.
  *   - `no-number`: every check answered but none brought a number; the words say why, as Settings › Logins says it.
- *   - `failed`: a check was refused or did not answer (this device may not, or must unlock first, or the computer is away); the words are
+ *   - `failed`: no check brought a number and one was refused or did not answer (this device may not, or must unlock first, or the computer is away); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
  */
 import { quotaTogether } from './quota-together.ts';
@@ -34,16 +34,21 @@ export interface QuotaCheckHands {
   readonly now: () => number;
 }
 
-/** Check `loginIds` one after another and say what came of it. An empty list checks nothing and says there is no number. */
+/**
+ * Check EVERY login of `loginIds`, one after another: one that fails never keeps a healthy one from being asked. A number from any is a
+ * number; else the first failure's sentence; else no number. An empty list checks nothing and says there is no number.
+ */
 export async function checkTogetherKind(loginIds: readonly string[], hands: QuotaCheckHands): Promise<QuotaCheckSaid> {
   const checked: LoginView[] = [];
+  let failure: string | undefined;
   for (const loginId of loginIds) {
     try {
       checked.push(await hands.check(loginId));
     } catch (error) {
-      return { kind: 'failed', words: hands.said(error) };
+      failure ??= hands.said(error);
     }
   }
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
+  if (failure !== undefined) return { kind: 'failed', words: failure };
   return { kind: 'no-number', words: checked.some(login => login.store === 'host') ? NO_NUMBER_HOST : NO_NUMBER_OTHER };
 }
