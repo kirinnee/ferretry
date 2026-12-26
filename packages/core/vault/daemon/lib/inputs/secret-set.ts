@@ -172,6 +172,7 @@ export async function raiseSet(host: SetHost, sessionId: string, raise: InputRai
   const seen = await observeSet(host.deps.target, sessionId, target.rows);
   if (!seen.ok) throw new InputRequestError('bad_request', seen.sentence);
   const requestId = host.deps.ids.requestId();
+  unsureOf.delete(requestId);
   const expiresAt = new Date(now + (raise.expiresInSeconds ?? INPUT_DEFAULT_EXPIRY_SECONDS) * 1000).toISOString();
   host.raising.set(requestId, { sessionId, subject: 'other' });
   const card = await host.deps.agenda
