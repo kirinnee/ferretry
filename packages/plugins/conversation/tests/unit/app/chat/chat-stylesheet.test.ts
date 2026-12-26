@@ -62,6 +62,16 @@ describe("the chat's own stylesheet", () => {
     expect(scroller).not.toContain('--chat-ground');
   });
 
+  it('leaves 6px between bubbles and 12px where the speaker changes', () => {
+    expect(css).toContain(`.fy-transcript-content > [data-transcript-density='message'],
+.fy-transcript-piece > [data-transcript-density='message'] {
+  margin-top: 6px;
+}`);
+    expect(css).toContain(`[data-transcript-density='message'][data-transcript-turn='true'] {
+  margin-top: 12px;
+}`);
+  });
+
   it('cuts a ferret’s message at two lines also when it came through a file, and lets its head line wrap', () => {
     expect(css).toContain('.fy-peer-text:not([data-open]) .fy-handoff-text {');
     expect(css).toContain('.fy-peer-text:not([data-open]) .fy-peer-body,');

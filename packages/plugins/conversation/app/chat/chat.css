@@ -62,13 +62,15 @@
 .fy-transcript-piece > [data-transcript-density] {
   margin-top: var(--flow-chrome);
 }
+/* THE ROOM BETWEEN BUBBLES (D13 4): 6px, and 12px where the speaker changes to the reader or back. Fixed, not the theme's flow scale: the
+   low bubbles are one line of head and two of words, so the room must not grow with the type. */
 .fy-transcript-content > [data-transcript-density='message'],
 .fy-transcript-piece > [data-transcript-density='message'] {
-  margin-top: var(--flow-message);
+  margin-top: 6px;
 }
 .fy-transcript-content > [data-transcript-density='message'][data-transcript-turn='true'],
 .fy-transcript-piece > [data-transcript-density='message'][data-transcript-turn='true'] {
-  margin-top: var(--flow-turn);
+  margin-top: 12px;
 }
 .fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'],
 .fy-transcript-piece > [data-transcript-density='chrome'][data-transcript-after='message'] {
