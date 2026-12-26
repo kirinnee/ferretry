@@ -52,7 +52,14 @@ const name = (state: string, cell: Cell): string => `${state}-${cell.width}-${ce
 const cardShot = async (page: Page, shot: string): Promise<void> => {
   const dir = process.env.FY_QUOTA_SHOTS_DIR ?? '';
   if (dir === '') return;
-  await page.locator('section[aria-label="What is left"]').screenshot({ path: join(dir, `${shot}-card.png`) });
+  const card = page.locator('section[aria-label="What is left"]');
+  // A card taller than the window is taken in one piece: the window grows to hold it, so no sticky bar lies across it.
+  const box = await card.boundingBox();
+  const size = page.viewportSize();
+  if (box !== null && size !== null)
+    await page.setViewportSize({ width: size.width, height: Math.ceil(box.y + box.height + 80) });
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({ path: join(dir, `${shot}-card.png`) });
 };
 
 describe('the busy computer: 12 logins of 3 kinds', () => {
