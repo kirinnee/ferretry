@@ -37,6 +37,24 @@ export const ToolGetSchema = z.union([
 ]);
 export type ToolGet = z.infer<typeof ToolGetSchema>;
 
+/**
+ * THE WAY a press gets its tools (Nix first): `nix` = Ferretry's own Nix profile for what Nix carries, the system manager for the
+ * rest; `system` = apt, dnf or Homebrew only. A request names the way and tool ids, never a command.
+ */
+export const ToolWaySchema = z.enum(['nix', 'system']);
+export type ToolWay = z.infer<typeof ToolWaySchema>;
+
+/** Where a program comes from, in a word the page can show: Nix, Google (Chrome's own signed source) or the system's own manager. */
+export const ToolSourceSchema = z.enum(['nix', 'google', 'apt', 'dnf', 'brew']);
+export type ToolSource = z.infer<typeof ToolSourceSchema>;
+
+/** Where one program would come from under each way; a way with no key means that way does not carry it. */
+export const ToolFromSchema = z.strictObject({
+  nix: ToolSourceSchema.optional(),
+  system: ToolSourceSchema.optional(),
+});
+export type ToolFrom = z.infer<typeof ToolFromSchema>;
+
 export const ToolRowSchema = z.strictObject({
   id: ToolIdSchema,
   label: z.string().min(1),
@@ -48,6 +66,14 @@ export const ToolRowSchema = z.strictObject({
   get: ToolGetSchema.optional(),
   /** The ONE line for the person's own terminal that gets this tool (present on every missing tool); the page joins the ticked ones. */
   hand: z.string().min(1).optional(),
+  /** Where this program comes from under each way (Nix first). Present on every missing tool. */
+  from: ToolFromSchema.optional(),
+  /** Megabytes the program needs under each way, for the words ("about 2 GB"). Absent where not known. */
+  sizeMb: z
+    .strictObject({ nix: z.number().int().min(0).optional(), system: z.number().int().min(0).optional() })
+    .optional(),
+  /** True when the only way is OFFERED, never ticked by itself (Chromium from Nix where Google has no Chrome). */
+  offered: z.literal(true).optional(),
 });
 export type ToolRow = z.infer<typeof ToolRowSchema>;
 
@@ -64,6 +90,35 @@ export const JobToolSchema = z.strictObject({
 });
 export type JobTool = z.infer<typeof JobToolSchema>;
 
+/**
+ * What this computer says about Nix, read by looking (never from a note alone). `there`: it answers as the person. `ours`: our own
+ * note says Ferretry installed it. `half`: a /nix without a working Nix; `began` says our note shows we began one. `fits`: Nix can
+ * be installed here, or `reason` is the one sentence why not. `way`: what an ordinary press would use.
+ */
+export const NixLookSchema = z.strictObject({
+  there: z.boolean(),
+  ours: z.boolean(),
+  version: z.string().min(1).optional(),
+  half: z.strictObject({ began: z.boolean() }).optional(),
+  fits: z.boolean(),
+  reason: z.string().min(1).optional(),
+  /** What Ferretry would install: the pinned version and about how many megabytes (Nix itself plus its programs). */
+  install: z.strictObject({ version: z.string().min(1), sizeMb: z.number().int().min(0) }),
+  /** The way a press uses unless the person unticks Nix: `nix` when it fits or is there, else `system`. */
+  way: ToolWaySchema,
+  /** The person's own choice (the tick box), kept on this computer; absent until made. */
+  chosen: ToolWaySchema.optional(),
+});
+export type NixLook = z.infer<typeof NixLookSchema>;
+
+/** Where the Nix part of a job stands, for the line at the foot and the two rows in the list. */
+export const JobNixSchema = z.strictObject({
+  state: z.enum(['waiting', 'installing', 'ready', 'left-out']),
+  /** One plain sentence, only on `left-out`: why apt, dnf or Homebrew took over. */
+  why: z.string().min(1).optional(),
+});
+export type JobNix = z.infer<typeof JobNixSchema>;
+
 export const InstallJobSchema = z.strictObject({
   id: z.string().min(1),
   state: z.enum(['running', 'finished']),
@@ -72,6 +127,10 @@ export const InstallJobSchema = z.strictObject({
   refused: z.enum(['wrong-password', 'paused']).optional(),
   /** With `wrong-password`: how many more tries before the pause. */
   triesLeft: z.number().int().min(0).optional(),
+  /** The way this job runs. Absent on a job of the system manager alone. */
+  way: ToolWaySchema.optional(),
+  /** The Nix part of this job; absent when the job has none. */
+  nix: JobNixSchema.optional(),
 });
 export type InstallJob = z.infer<typeof InstallJobSchema>;
 
@@ -99,12 +158,16 @@ export const ToolsViewSchema = z.strictObject({
       pausedUntil: InstantSchema.optional(),
     })
     .optional(),
+  /** What this computer says about Nix. Absent where Nix has no part (no system the daemon knows). */
+  nix: NixLookSchema.optional(),
   /** The running job, or the last one that finished (until the next press). Absent when none ran since the daemon started. */
   job: InstallJobSchema.optional(),
 });
 export type ToolsView = z.infer<typeof ToolsViewSchema>;
 
 export const ToolsInstallRequestSchema = z.strictObject({
+  /** Which way to get the tools. Absent = the read's `nix.way`. Never more than this word: no command, no address. */
+  way: ToolWaySchema.optional(),
   tools: z.array(ToolIdSchema).min(1).max(TOOL_IDS.length),
   /**
    * The computer's password, only when `GET` said sudo asks. It goes into the stdin of ONE sudo and nowhere else: never trimmed
