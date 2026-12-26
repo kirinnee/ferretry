@@ -16,13 +16,13 @@ import {
   type ComponentCatalog,
   type ComponentView,
   type LayeredProfileView,
-  type LoginNameSource,
   type MachineView,
   type RuntimeView,
+  type WordsLogin,
   modelDisplayName,
   modelWords,
-  runtimeDisplayName,
   profileDisplayName,
+  runtimeWords,
 } from '../../../../contract/index.ts';
 import type { LoginStatusWord } from '@ferretry/plugin-logins/contract';
 import { SCOPE_WORDS } from '../components/component-model.ts';
@@ -199,7 +199,7 @@ export const harnessInstalled = (machine: MachineView | null, harness: HarnessKi
  * What Add a runtime picks a runtime's sign-in from: a login record, or a tool signed in on the machine itself. A
  * `LoginView` is one, as it is.
  */
-export interface PickableLogin extends LoginNameSource {
+export interface PickableLogin extends WordsLogin {
   readonly harnesses: readonly HarnessKind[];
   readonly status: { readonly word: LoginStatusWord; readonly planType?: string | undefined };
   /** The sign-in is the tool's own CLI's, once per machine: no login record is read or spent. */
@@ -232,7 +232,7 @@ export const launchLabel = (
   runtime: RuntimeView,
   machineName: string,
   online: boolean,
-  shownName: string = runtimeDisplayName(runtime),
+  shownName: string = runtimeWords([runtime], undefined).get(runtime.name)?.name ?? runtime.name,
 ): string => {
   if (!online) return `Waiting for ${machineName}`;
   return runtime.launch.available ? `Launch ${shownName}` : runtime.launch.reason;

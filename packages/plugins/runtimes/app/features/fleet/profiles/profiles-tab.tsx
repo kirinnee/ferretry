@@ -22,7 +22,7 @@ import {
   profileDisplayName,
 } from '../../../../contract/index.ts';
 import { notChosen } from '../../../lib/chosen-runtimes.ts';
-import { runtimeWords } from '../../../lib/runtime-words.ts';
+import { runtimeWords } from '../../../../contract/index.ts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, SelectBox } from '../../../ui.ts';
 import { type AccountCatalog, allComponents, useAccountCatalog } from '../components/account-catalog.ts';

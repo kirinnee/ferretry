@@ -221,7 +221,7 @@ describe('the Runtimes Settings tab the half builds', () => {
       'Claude · personal (Claude Code)',
       'Claude · work (Claude Code)',
       'ChatGPT (Codex)',
-      'Claude Code login (Claude Code)',
+      'Claude (Claude Code)',
     ]);
     await closeBox(select);
     expect(shownBy(select)).toBe('Claude · work (Claude Code)');
@@ -264,7 +264,7 @@ describe('the Runtimes Settings tab the half builds', () => {
       'Leave them running here',
       'Claude · personal',
       'Claude · work',
-      'Claude Code login',
+      'Claude',
     ]);
     await closeBox(target);
     expect(text(removal, '[data-runtime-dialog-cancel]')).toBe('Cancel');
@@ -517,7 +517,7 @@ describe('the Profiles tab', () => {
     const panel = q(root, '[data-catalog-note="delete"]');
     expect(panel.textContent).toContain('Default is in use, so it can’t be deleted');
     expect(panel.textContent).toContain(
-      'It is inside Agent work and Review, and these runtimes use it: Claude Code login 2 (Claude Code).',
+      'It is inside Agent work and Review, and these runtimes use it: Claude 2 (Claude Code).',
     );
     expect(text(panel, '[data-profile-detach]')).toBe('Remove from those first');
     expect(text(panel, '[data-profile-keep]')).toBe('Keep it');

@@ -8,6 +8,7 @@ import { requestOpens } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
+import { NOT_SURE } from '../../../../app/lib/answer-words.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
 import { row } from '../../../support/app/ask-world.ts';
@@ -99,6 +100,15 @@ describe('the one list', () => {
     expect(group !== null && heading !== null && Boolean(group.compareDocumentPosition(heading) & 4)).toBe(true);
     // Requests are never mixed into the agenda items below
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
+  });
+
+  it('is fed by ONE open read (the topics read is the only other list)', async () => {
+    const { world } = await draw({ open: OPEN });
+    expect(
+      calledOn(world, 'GET /v1/agenda/asks').filter(
+        call => call.query?.type !== 'topic' && call.query?.state === 'open',
+      ),
+    ).toHaveLength(1);
   });
 
   it('says no second heading when no Request is open', async () => {
@@ -766,6 +776,32 @@ describe('an agenda answered on its row', () => {
     expect(titles(root, 'inbox')).toEqual(['Pick a login', 'Fill the form']);
     open();
     await spin();
+  });
+
+  it.each([
+    ['refused', { status: 403, code: 'forbidden', message: 'Not from this device.' }, 'Not from this device.'],
+    ['nobody can vouch for', { status: 409, code: 'outcome_unknown', message: 'unknown' }, NOT_SURE],
+  ])('a Later from the menu that is %s says it once on its row', async (_, answer, sentence) => {
+    const { root, world } = await draw(
+      { open: [row(1, { type: 'permission' }), row(2, { type: 'permission' })] },
+      'inbox',
+    );
+    world.daemon.answer = answer;
+    await click(root, '[data-ask="A1"] [data-row-more]');
+    await click(document, '[data-menu-key="hour"]');
+    await spin();
+    const words = root.querySelector('[data-ask="A1"]')?.textContent ?? '';
+    expect(words.split(sentence)).toHaveLength(2);
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toBe(sentence);
+    // What is no kept answer (the item could not be read before closing it) is still said by the menu.
+    world.daemon.routes = {
+      ...world.daemon.routes,
+      'GET /v1/agenda/asks/:ask': () => Object.assign(new Error('Could not read it.'), { status: 500 }),
+    };
+    await click(root, '[data-ask="A2"] [data-row-more]');
+    await click(document, '[data-menu-key="not-needed"]');
+    await spin();
+    expect(root.querySelector('[data-ask="A2"] [data-row-said]')?.textContent).toBe('Could not read it.');
   });
 
   it('says after a few seconds that answers still wait to be sent, and stops when they went', async () => {

@@ -13,6 +13,7 @@ import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
+import { questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
 const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
@@ -88,9 +89,9 @@ const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
 
 const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && !isRequest(row);
 
-/** The rows under one open filter, in the order the page gave them. `done` reads the closed list instead: see {@link doneOf}. */
+/** The rows under one open filter, in the order the page gave them; under Needs an answer the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
-  rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter);
+  questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 
 /** Closed agendas, newest first; a topic is never a Done row. */
 export const doneOf = (rows: readonly AskRow[]): readonly AskRow[] =>

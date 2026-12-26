@@ -32,6 +32,20 @@ describe('the roll-up and the machine agenda keep their v1 wire shape, built fro
     expect(second.next).toBeUndefined();
   });
 
+  test('a topic is no item of the roll-up: a ferret that only keeps one is not in it', async () => {
+    const store = new StubAsksV2Store();
+    await raiseAsk(store, 'f1', 'a');
+    await raiseAsk(store, 'f2', 'b');
+    const asks = store.view('agenda');
+    const rollup = new AgendaRollup({
+      find: async query => {
+        const page = await asks.find(query);
+        return { ...page, rows: page.rows.map(row => (row.from === 'f2' ? { ...row, type: 'topic' as const } : row)) };
+      },
+    });
+    expect((await rollup.page({})).sessions.map(session => session.sessionId)).toEqual(['f1']);
+  });
+
   test('the machine agenda lists asks about the machine and validates as a list snapshot', async () => {
     const store = new StubAsksV2Store();
     const host = store.view('agenda');
