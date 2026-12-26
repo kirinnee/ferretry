@@ -121,10 +121,12 @@ export function useAccountCatalog(client: LiveRuntimesClient): UseAccountCatalog
     void reload();
   }, [reload]);
   // Changed anywhere else and read again; a re-read that fails keeps the catalogue on screen.
-  useMachineChanges(client, ['runtimes', 'catalogue'], () => {
+  // The logins' names are in it (who a runtime belongs to), so a login added, removed or renamed counts; a login's `status` does not.
+  useMachineChanges(client, ['runtimes', 'catalogue', 'loginList'], () => {
     generation.current += 1;
     const mine = generation.current;
-    void readAccountCatalog(client).then(next => {
+    // A background read: never the passkey dialog.
+    void readAccountCatalog(client, { quiet: true }).then(next => {
       if (mine === generation.current && next.kind === 'ready') setRead(next);
     });
   });

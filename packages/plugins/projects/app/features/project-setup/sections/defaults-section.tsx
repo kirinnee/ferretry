@@ -8,10 +8,15 @@
  * failed one says why beside its own line without blocking the others.
  */
 import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
-import { daemonSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref, useReread, whenEvent } from '@ferretry/app';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RuntimeCatalog, WordsLogin } from '@ferretry/plugin-runtimes/contract';
+import {
+  type RuntimeCatalog,
+  RuntimesChanged,
+  RuntimesDefaultChanged,
+  type WordsLogin,
+} from '@ferretry/plugin-runtimes/contract';
 import type { ProjectInfo } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { adoptWorktree } from '../../worktrees/worktrees-api.ts';
@@ -136,6 +141,20 @@ export function DefaultsSection({
       ticket.current += 1;
     };
   }, [readAll]);
+
+  // A runtime that appeared (a login added, a tool that came later) or a new machine default is offered at once: only the LIST is read
+  // again, in the background; what was chosen, and what is typed, stay. A read that fails leaves the list as it was.
+  const listTicket = useRef(0);
+  useReread(
+    client,
+    [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0), whenEvent(RuntimesDefaultChanged)],
+    async () => {
+      const mine = ++listTicket.current;
+      const read = await readRuntimes(client);
+      if (listTicket.current === mine)
+        setRuntimes(previous => (previous.phase === 'ready' ? { phase: 'ready', ...read } : previous));
+    },
+  );
 
   // The harness whose permission line is drawn: the one the effective runtime drives.
   const harness =

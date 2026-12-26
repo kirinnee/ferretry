@@ -7,9 +7,10 @@
  * standing yet shows the editor without a meter: unknown is never a zero.
  */
 
+import { useReread, whenEvent } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { waitingValueWords } from '@ferretry/kernel/contract';
-import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
+import { LoginChanged, type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type BudgetsView, BudgetsViewSchema, loginLimits } from '../../../contract/index.ts';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
@@ -45,31 +46,34 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   /** Only the NEWEST read counts, the first one included (a new machine starts it over a reload still running). */
   const reads = useRef(newestReads<BudgetsState>(next => next.status !== 'failed'));
 
-  const read = useCallback(async (): Promise<BudgetsState> => {
-    try {
-      const [logins, standing] = await Promise.all([
-        client.call('GET /v1/logins').then(answer => LoginListSchema.parse(answer)),
-        client.call('GET /v1/usage/budgets').then(answer => BudgetsViewSchema.parse(answer)),
-      ]);
-      // What waits in the file is read to SAY so, from the start; a file that cannot be read says nothing (the editors say what they know).
-      const file = await readConfigFile(client, 'usage.yaml').catch(() => undefined);
-      const waiting: string[] = [];
-      if (file?.state === 'pending') {
-        const zone = readMachineTimeZone(file.text);
-        if (typeof zone === 'string' && zone !== standing.timeZone)
-          waiting.push(`Time zone — Waiting for you: ${zone}`);
-        // A waiting REMOVAL of the zone: the text names none while one is in effect.
-        if (zone === undefined && standing.timeZone !== undefined)
-          waiting.push("Time zone — Waiting for you: none (this machine's own zone)");
-        const feed = readPublicFeed(file.text);
-        if (feed !== undefined && feed !== (standing.publicFeed === true))
-          waiting.push(`Public usage feed — ${waitingValueWords(feed)}`);
+  const read = useCallback(
+    async (call: { readonly quiet?: true } = {}): Promise<BudgetsState> => {
+      try {
+        const [logins, standing] = await Promise.all([
+          client.call('GET /v1/logins', call).then(answer => LoginListSchema.parse(answer)),
+          client.call('GET /v1/usage/budgets', call).then(answer => BudgetsViewSchema.parse(answer)),
+        ]);
+        // What waits in the file is read to SAY so, from the start; a file that cannot be read says nothing (the editors say what they know).
+        const file = await readConfigFile(client, 'usage.yaml', call).catch(() => undefined);
+        const waiting: string[] = [];
+        if (file?.state === 'pending') {
+          const zone = readMachineTimeZone(file.text);
+          if (typeof zone === 'string' && zone !== standing.timeZone)
+            waiting.push(`Time zone — Waiting for you: ${zone}`);
+          // A waiting REMOVAL of the zone: the text names none while one is in effect.
+          if (zone === undefined && standing.timeZone !== undefined)
+            waiting.push("Time zone — Waiting for you: none (this machine's own zone)");
+          const feed = readPublicFeed(file.text);
+          if (feed !== undefined && feed !== (standing.publicFeed === true))
+            waiting.push(`Public usage feed — ${waitingValueWords(feed)}`);
+        }
+        return { status: 'ready', logins, standing, waiting };
+      } catch (cause) {
+        return { status: 'failed', message: failureWords(cause) };
       }
-      return { status: 'ready', logins, standing, waiting };
-    } catch (cause) {
-      return { status: 'failed', message: failureWords(cause) };
-    }
-  }, [client]);
+    },
+    [client],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different daemon starts the read over
   useEffect(() => {
@@ -92,6 +96,15 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
       ),
     [read],
   );
+
+  // A login added, removed, renamed or signed out somewhere else is capped here at once. A login's `status` comes much more often and
+  // changes nothing on this page, so it is left out. The editors keep what was typed in them: only the failed read is skipped.
+  useReread(client, [whenEvent(LoginChanged, changed => changed.change !== 'status')], async call => {
+    await reads.current.run(
+      () => read(call),
+      next => setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next)),
+    );
+  });
 
   return (
     <section

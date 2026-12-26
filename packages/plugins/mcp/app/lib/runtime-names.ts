@@ -5,9 +5,12 @@
  * other screen does (`runtimeWords`). Missing evidence stays missing: a read that fails, or a runtime that is not
  * in the answer, is named by its tool ("Claude runtime"), never by its stored name.
  */
-import { useEffect, useState } from 'react';
+import { type RereadClient, useReread, whenEvent } from '@ferretry/app';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { useEffect, useRef, useState } from 'react';
 import {
   RuntimeCatalogSchema,
+  RuntimesChanged,
   WITH_NAMES,
   harnessWord,
   loginsFrom,
@@ -22,13 +25,13 @@ export type RuntimeNames = ReadonlyMap<string, string>;
 const NONE: RuntimeNames = new Map();
 
 /** Every runtime's words, by stored name; empty when Runtimes cannot be read (it may be off on this machine). */
-const readRuntimeNames = async (client: McpClient): Promise<RuntimeNames> => {
+const readRuntimeNames = async (client: McpClient, call: { readonly quiet?: true } = {}): Promise<RuntimeNames> => {
   try {
     const runtimes = RuntimeCatalogSchema.parse(
-      await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES }),
+      await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES, ...call }),
     ).runtimes;
     // Logins' list is read here as a plain route and loosely; a read that fails names every runtime from the runtime itself.
-    const logins = await client.call<unknown>('GET /v1/logins').then(loginsFrom, () => loginsFrom(null));
+    const logins = await client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => loginsFrom(null));
     const words = runtimeWords(runtimes, logins);
     // Two that read alike say whose account each is beside the name (a sentence has one line for both).
     return new Map(
@@ -46,18 +49,37 @@ const readRuntimeNames = async (client: McpClient): Promise<RuntimeNames> => {
 };
 
 /** The runtime names, read once when `enabled` first holds (a view that shows them only on demand asks for them then). */
-export const useRuntimeNames = (client: McpClient, enabled = true): RuntimeNames => {
+export const useRuntimeNames = (client: McpClient & RereadClient, enabled = true): RuntimeNames => {
   const [names, setNames] = useState<RuntimeNames>(NONE);
+  const newest = useRef(0);
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
+    const mine = ++newest.current;
     void readRuntimeNames(client).then(read => {
-      if (live) setNames(read);
+      if (live && newest.current === mine) setNames(read);
     });
     return () => {
       live = false;
     };
   }, [client, enabled]);
+  // The words come from the runtimes and from who owns each login: a runtime that appeared, a login added, removed, edited or signed
+  // out. A login's `status` comes much more often and changes no word here, so it is left out.
+  useReread(
+    client,
+    enabled
+      ? [
+          whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0),
+          whenEvent(LoginChanged, changed => changed.change !== 'status'),
+        ]
+      : [],
+    async call => {
+      const mine = ++newest.current;
+      const read = await readRuntimeNames(client, call);
+      // A failed background read says NONE; the names already on screen stay then.
+      if (newest.current === mine && read.size > 0) setNames(read);
+    },
+  );
   return names;
 };
 

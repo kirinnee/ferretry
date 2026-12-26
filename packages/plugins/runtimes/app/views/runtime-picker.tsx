@@ -27,6 +27,7 @@ import {
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { modelDisplayName } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
+import { useMachineChanges } from '../hooks/use-machine-changes.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
@@ -187,6 +188,27 @@ export const createRuntimePicker = (
         live = false;
       };
     }, [subject, ask]);
+
+    // The runtime's name beside the chooser ("runs on Claude 2") is read once per ferret above; a runtime that appeared later, or one
+    // renamed, is said when the machine says so. Only the roster is read again, in the background: what is chosen stays, and a read
+    // that fails leaves the name as it is.
+    const wrapperNow = view?.config.runtime;
+    const wrapperRef = useRef(wrapperNow);
+    wrapperRef.current = wrapperNow;
+    useMachineChanges(client, ['runtimes', 'loginList'], () => {
+      const wrapper = wrapperRef.current;
+      if (wrapper === undefined) return;
+      void readAccountPickerCatalog(client).then(
+        roster => {
+          if (wrapperRef.current !== wrapper) return;
+          const found = roster.accounts.find(account => account.wrapper === wrapper);
+          setRunsOn(
+            found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+          );
+        },
+        () => undefined,
+      );
+    });
 
     // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
     // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No

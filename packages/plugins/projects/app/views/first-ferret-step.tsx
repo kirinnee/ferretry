@@ -11,8 +11,16 @@
  * - Start is REFUSED in one sentence (no tool ready, a refused folder, a refused start); the page stays and the same press
  *   tries again. The start carries one request id kept in this browser, so a repeat or a reload answers the SAME ferret.
  */
-import { loginsFrom, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
-import { ChoiceList, type ChoiceListOption, daemonOfClient, daemonHomeHref, useScreenHref } from '@ferretry/app';
+import { loginsFrom, RuntimesChanged, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
+import {
+  ChoiceList,
+  type ChoiceListOption,
+  daemonOfClient,
+  daemonHomeHref,
+  useReread,
+  useScreenHref,
+  whenEvent,
+} from '@ferretry/app';
 import { SelectBox, Spinner, Textarea } from '@ferretry/app/ui';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -123,6 +131,17 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
       live = false;
     };
   }, [client, attempt]);
+
+  // A tool that became ready while this page is open (a login added, a sign-in finished) is offered at once. Only the runtimes are read
+  // again, in the background; the folders found, the prompt and the tool already chosen stay. A read that fails leaves the list.
+  useReread(client, [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0)], async call => {
+    const [runtimesAnswer, logins] = await Promise.all([
+      client.call<unknown>(RUNTIMES_ROUTE, { ...call, query: WITH_NAMES }),
+      client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => undefined),
+    ]);
+    const runtimes = readyRuntimes(runtimesAnswer, logins);
+    setRead(previous => (previous.kind === 'read' ? { ...previous, runtimes } : previous));
+  });
 
   const folders = read.kind === 'read' ? read.folders : [];
   const runtimes = read.kind === 'read' ? read.runtimes : [];
