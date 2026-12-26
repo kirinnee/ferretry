@@ -45,7 +45,7 @@ describe('Nix first: the contract only adds', () => {
           need: 'recommended',
           state: 'missing',
           from: { nix: 'nix', system: 'apt' },
-          nixGet: { command: 'nix profile add', from: ['gitMinimal from Nix'], root: false },
+          nixGet: { command: 'nix profile install', from: ['gitMinimal from Nix'], root: false },
           offered: true,
         },
       ],

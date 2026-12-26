@@ -7,6 +7,7 @@ import {
   ToolsViewSchema,
 } from '../../../contract/index.ts';
 import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
+import { NIX_INSTALLERS } from '../../../daemon/lib/nix-pin.ts';
 import { type Privilege, readTools } from '../../../daemon/lib/tools-read.ts';
 
 interface Machine {
@@ -48,7 +49,10 @@ const read = async (machine: Machine) => {
       : {
           nix: async () => ({
             look: machine.nix as NixLook,
-            download: '/home/sam/.ferretry/nix/download/nix-installer-x86_64-linux',
+            download: {
+              path: '/home/sam/.ferretry/nix/download/nix-installer-x86_64-linux',
+              installer: NIX_INSTALLERS['linux-x64'],
+            },
           }),
         }),
   });

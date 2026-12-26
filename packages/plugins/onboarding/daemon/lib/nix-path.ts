@@ -9,6 +9,7 @@ export const nixBinDirs = (fyHome: string, home: string): readonly string[] => [
   `${fyHome}/nix/now/bin`,
   `${home}/.nix-profile/bin`,
   '/nix/var/nix/profiles/default/bin',
+  '/run/current-system/sw/bin',
 ];
 
 /**

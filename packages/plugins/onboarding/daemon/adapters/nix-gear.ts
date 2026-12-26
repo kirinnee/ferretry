@@ -8,7 +8,7 @@ import { seconds } from '@ferretry/std';
 import { EMPTY_NIX_NOTE, ONBOARDING_NIX, type NixNote, type ToolWay } from '../../contract/index.ts';
 import type { NixProbe } from '../lib/nix-look.ts';
 import { NIX_INSTALLERS, type NixInstaller, NIX_VERSION, nixSystemOf, pinFolder } from '../lib/nix-pin.ts';
-import { NIX_SWITCHES } from '../lib/nix-recipes.ts';
+import { NIX_SEARCH_PATH, NIX_SWITCHES } from '../lib/nix-recipes.ts';
 
 const LOCALE = { LC_ALL: 'C' } as const;
 
@@ -17,7 +17,7 @@ const LOCALE = { LC_ALL: 'C' } as const;
  * PERSON (with the switches an official Nix needs: it has the new commands off). Fixed text, no argument.
  */
 const LOOK_SCRIPT = [
-  'export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"',
+  `export PATH="${NIX_SEARCH_PATH}:$PATH"`,
   'if [ -e /nix ] || [ -L /nix ]; then echo nixdir; fi',
   '[ -e /etc/NIXOS ] && echo nixos',
   '[ -d /run/systemd/system ] && echo systemd',

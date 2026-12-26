@@ -69,7 +69,13 @@ export function quoted(path: string): string {
 
 const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 
-/** The profile of this pin: a link a `nix profile add --profile` makes; `now` will name it. */
+/**
+ * THE ONE SEARCH PATH for Nix: the look at the computer and the person text use this very constant (the person's own profile, the
+ * default one of a multi-user Nix, and NixOS's system folder). "install" is the word that works in every Nix: from 2.30 it is an alias of "add".
+ */
+export const NIX_SEARCH_PATH = `$HOME/.nix-profile/bin:${NIX_BIN}:/run/current-system/sw/bin`;
+
+/** The profile of this pin: a link a `nix profile install --profile` makes; `now` will name it. */
 export const profileOf = (fyHome: string): string => `${fyHome}/nix/${pinFolder()}/profile`;
 
 /** What each carried tool must answer before the link is switched. */
@@ -83,7 +89,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
 };
 
 const nixAdd = (attrs: readonly string[]): string =>
-  `nix ${NIX_SWITCHES} profile add --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;
+  `nix ${NIX_SWITCHES} profile install --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;
 
 /** The shell lines of one tool through Nix, exactly as run and as shown ("What runs"). */
 export function nixLinesOf(id: ToolId): readonly string[] | undefined {
@@ -106,8 +112,8 @@ export function personScriptFor(fyHome: string, ids: readonly ToolId[]): string 
     'exec </dev/null',
     "trap '' PIPE",
     "echo '@@begin'",
-    // The same path the look uses: a Nix for one person only, or NixOS, is found here as well.
-    `export LC_ALL=C PATH="$HOME/.nix-profile/bin:${NIX_BIN}:/usr/bin:/bin"`,
+    // The same constant the look uses (a Nix for one person only and NixOS are found here as well).
+    `export LC_ALL=C PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`,
     `P=${quoted(profile)}`,
     'mkdir -p "$(dirname "$P")"',
     'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',

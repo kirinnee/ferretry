@@ -127,9 +127,9 @@ describe('the press by way of Nix', () => {
   test('green: root once (Nix + Chrome), then the person part, the link is switched, cleanup runs, tools are here', async () => {
     const w = world({ root: goodRoot, person: goodPerson });
     const job = await finished(w.job, await w.job.start(['tmux', 'git', 'chrome'], BY, undefined, 'nix'));
-    expect(w.runs.map(run => run.program)).toEqual(['/bin/sh', '/bin/sh']);
+    expect(w.runs.map(run => run.program)).toEqual(['/usr/bin/sudo', '/bin/sh']);
     expect(w.runs[0]?.text).toContain('flock -n 9');
-    expect(w.runs[1]?.text).toContain('profile add');
+    expect(w.runs[1]?.text).toContain('profile install');
     expect(w.calls).toEqual(['download', 'note:began', 'note:done', 'cleanup', 'switch']);
     expect(job.nix).toEqual({ state: 'ready' });
     expect(job.tools.map(tool => [tool.id, tool.state])).toEqual([

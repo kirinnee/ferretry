@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { NIX_INSTALLERS, nixpkgsAddress } from '../../../daemon/lib/nix-pin.ts';
 import {
   fromOf,
+  NIX_SEARCH_PATH,
   NIX_SWITCHES,
   nixCarries,
   nixIdsOf,
@@ -88,7 +89,7 @@ describe('the root text', () => {
 
   test("clean-up only inside the branch where THIS run saw no /nix; by receipt the installer's own uninstall; else a guarded delete", () => {
     const text = root();
-    const nixgo = text.slice(at(text, 'nixgo()'), at(text, 'if [ -e /nix ] || [ -L /nix ]; then echo'));
+    const nixgo = text.slice(at(text, 'nixgo()'), text.lastIndexOf('if [ -e /nix ] || [ -L /nix ]; then echo'));
     expect(nixgo).toContain('"$f" uninstall --no-confirm');
     expect(nixgo).toContain('[ -e /nix/receipt.json ]');
     expect(nixgo).toContain('[ ! -e /nix/var/nix/db/db.sqlite ]');
@@ -149,10 +150,13 @@ describe('the person text', () => {
 
   test('no root, a path of its own, and every Nix call carries the switches for the new commands', () => {
     expect(text).not.toMatch(/sudo|--no-confirm/u);
-    expect(text).toContain('PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin"');
-    const calls = text.split('\n').filter(line => line.includes(' profile add '));
+    expect(text).toContain(`PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`);
+    expect(NIX_SEARCH_PATH).toContain('/run/current-system/sw/bin');
+    // "add" is not in an older Nix; "install" works in every one
+    expect(text).not.toContain('profile add');
+    const calls = text.split('\n').filter(line => line.includes(' profile install '));
     expect(calls.length).toBe(3);
-    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile add --profile "$P"`);
+    for (const call of calls) expect(call).toContain(`nix ${NIX_SWITCHES} profile install --profile "$P"`);
     expect(NIX_SWITCHES).toContain('nix-command flakes');
   });
 

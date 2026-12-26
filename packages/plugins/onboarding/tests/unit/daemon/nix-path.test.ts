@@ -5,7 +5,12 @@ const folders = nixBinDirs('/h/.ferretry', '/h');
 
 describe('programs from Nix are looked for at the end, when the folder exists, at every read', () => {
   test('the folders and their order', () => {
-    expect(folders).toEqual(['/h/.ferretry/nix/now/bin', '/h/.nix-profile/bin', '/nix/var/nix/profiles/default/bin']);
+    expect(folders).toEqual([
+      '/h/.ferretry/nix/now/bin',
+      '/h/.nix-profile/bin',
+      '/nix/var/nix/profiles/default/bin',
+      '/run/current-system/sw/bin',
+    ]);
   });
 
   test('a program on the ordinary path stays the one used: the Nix folders are not even asked', async () => {
