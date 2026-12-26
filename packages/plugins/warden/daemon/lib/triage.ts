@@ -164,13 +164,13 @@ export function triageDayFor(stored: WardenTriageDay | undefined, nowMs: number)
  * What an investigation WITHOUT a price counts as, at the least: a look whose cost never got a price must never count as nothing, and
  * a first one with nothing to compare with is gated at a dollar.
  */
-export const UNPRICED_FLOOR_USD = 1;
+const UNPRICED_FLOOR_USD = 1;
 
 /**
  * What one investigation with no price is gated at: the dearest look ever priced (the stored maximum, or a priced record still in the
  * list when the maximum was not stored yet), and never less than {@link UNPRICED_FLOOR_USD}. Used only to GATE; never shown as spend.
  */
-export function unpricedInvestigationUsd(
+function unpricedInvestigationUsd(
   average: WardenCostAverage | undefined,
   records: readonly WardenInvestigationRecord[],
 ): number {

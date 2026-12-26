@@ -96,4 +96,3 @@ export const StopChainsFileSchema = z.strictObject({
   ),
 });
 export type StopChainsFile = z.infer<typeof StopChainsFileSchema>;
-export const EMPTY_STOP_CHAINS: StopChainsFile = { format: 1, entries: {} };
