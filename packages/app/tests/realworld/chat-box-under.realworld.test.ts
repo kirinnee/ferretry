@@ -11,7 +11,7 @@ import { settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
 const scene = visualScene({
-  entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
+  entry: new URL('../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
   shots: 'BOXUNDER',
 });
 

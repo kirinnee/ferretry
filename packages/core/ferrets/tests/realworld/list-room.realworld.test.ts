@@ -12,7 +12,11 @@ import { settled, visualScene } from '@ferretry/app/testing/browser';
 
 setDefaultTimeout(120_000);
 
-const scene = visualScene({ entry: 'fixtures/compact-list-scene.tsx', from: import.meta.dir, shots: 'LOOK_PAGES' });
+const scene = visualScene({
+  entry: '../integration/app/fixtures/compact-list-scene.tsx',
+  from: import.meta.dir,
+  shots: 'LOOK_PAGES',
+});
 
 describe('the ferret list keeps the title its room with a mouse (J4)', () => {
   it('the title line runs to the row end at rest; hover and focus draw the buttons over it without a jump; a cutting folder goes', () =>
