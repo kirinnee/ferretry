@@ -180,6 +180,25 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       expect((await open(<Panel />)).container.textContent).toBe('');
     });
 
+    it(`missing-tool slot: "bare" reaches the card (${outcome})`, async () => {
+      const client = scripted(
+        {
+          ...scanRoutes,
+          'GET /v1/runtimes/setup/scan': absent,
+          'GET /v1/runtimes/machine/tools/install/progress': { running: false, items: [] },
+        },
+        [],
+      );
+      const Panel = createMissingToolPanel(client as unknown as LiveRuntimesClient) as ComponentType<object>;
+      const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+      const bare = await open(<Panel {...props} bare />);
+      await settle();
+      expect(bare.container.querySelector('[data-install-panel]')?.className ?? '').not.toContain('kt-panel');
+      const framed = await open(<Panel {...props} />);
+      await settle();
+      expect(framed.container.querySelector('[data-install-panel]')?.className ?? '').toContain('kt-panel');
+    });
+
     it(`import-step: a confirmed read stays visible and settles on ${outcome}`, async () => {
       const held = Promise.withResolvers<unknown>();
       const calls: Call[] = [];

@@ -71,6 +71,14 @@ describe('the slot a sign-in offers when its tool is not on the machine', () => 
       expect(isMissingToolSlotProps({ ...props, [missing]: undefined })).toBe(false);
     expect(isMissingToolSlotProps(null)).toBe(false);
   });
+
+  test('bare is optional and a boolean, as quiet is', () => {
+    const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
+    expect(isMissingToolSlotProps({ ...props, bare: true })).toBe(true);
+    expect(isMissingToolSlotProps({ ...props, bare: false })).toBe(true);
+    expect(isMissingToolSlotProps({ ...props, bare: 'yes' })).toBe(false);
+    expect(isMissingToolSlotProps({ ...props, bare: 1 })).toBe(false);
+  });
 });
 
 describe('the slot a login’s page offers for what can use it', () => {

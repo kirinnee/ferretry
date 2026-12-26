@@ -57,6 +57,7 @@ const card = async (
     onInstalled?: (here: boolean) => void;
     onChecked?: (here: boolean | undefined) => void;
     quiet?: boolean;
+    bare?: boolean;
   } = {},
 ) => {
   const calls: Call[] = [];
@@ -69,6 +70,7 @@ const card = async (
       onInstalled={props.onInstalled ?? (() => undefined)}
       {...(props.onChecked === undefined ? {} : { onChecked: props.onChecked })}
       {...(props.quiet === true ? { quiet: true } : {})}
+      {...(props.bare === true ? { bare: true } : {})}
     />,
   );
   mounted.push(view);
@@ -503,5 +505,106 @@ describe('the size a plan names', () => {
     expect(sizeOfPlan('download it (116 MB)')).toBe('116 MB');
     expect(sizeOfPlan('about 1.2 GB')).toBe('1.2 GB');
     expect(sizeOfPlan('npm i -g @openai/codex')).toBeUndefined();
+  });
+});
+
+describe('a bare card: a row of a list says "not installed" itself, so the card brings no frame and no second title', () => {
+  const frame = (view: Mounted) => view.container.querySelector('[data-install-panel]');
+  const failedAnswer = {
+    outcomes: [
+      {
+        harness: 'antigravity',
+        outcome: 'failed',
+        cause: 'timed-out',
+        reason: 'The download stopped half way.',
+        manualCommand: 'get-agy',
+        output: [],
+      },
+    ],
+  };
+
+  it('a runnable plan: no kt-panel frame, no "Not on this computer yet", the button and "Show what runs" together in one row', async () => {
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE }, { bare: true, quiet: true });
+    expect(frame(view)?.className).not.toContain('kt-panel');
+    expect(view.container.querySelector('[data-install-title]')).toBeNull();
+    expect(text(view)).not.toContain('Not on this computer yet');
+    const actions = must(
+      view.container.querySelector('[data-install-actions]'),
+      'the row of the button and the command',
+    );
+    expect(actions.querySelector('[data-install-run]')?.textContent).toBe('Install Google Antigravity');
+    expect(actions.querySelector('[data-install-what]')).not.toBeNull();
+    expect(view.container.querySelector('[data-install-command]')?.textContent).toBe(RUNNABLE.command);
+    // "Show what runs" is a place to tap: about 44 px high at 390 in the plain look
+    expect(view.container.querySelector('[data-install-what] summary')?.className).toContain('min-h-[44px]');
+  });
+
+  it('a card that is not bare is exactly what it was: the frame, the title, the button, the command', async () => {
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE }, { quiet: true });
+    expect(frame(view)?.className).toContain('kt-panel');
+    expect(must(view.container.querySelector('[data-install-title]'), 'the title').textContent).toBe(
+      'Not on this computer yet',
+    );
+    expect(view.container.querySelector('[data-install-what] summary')?.className).not.toContain('min-h-[44px]');
+    expect(view.container.querySelector('[data-install-actions]')).toBeNull();
+  });
+
+  it('a plan to follow by hand: no frame and no title, the words stay in full', async () => {
+    const { view } = await card(
+      {
+        [SCAN]: missing({
+          kind: 'no-package-manager',
+          reason: 'There is no release of it for this machine.',
+          manualCommand: 'see the vendor site',
+        }),
+        [PROGRESS]: IDLE,
+      },
+      { bare: true },
+    );
+    expect(frame(view)?.className).not.toContain('kt-panel');
+    expect(view.container.querySelector('[data-install-title]')).toBeNull();
+    expect(text(view)).toContain('There is no release of it for this machine. Run it yourself: see the vendor site');
+  });
+
+  it('a look that did not come out KEEPS its title, as that is new to the row, and its Try again', async () => {
+    const { view } = await card(
+      {
+        [SCAN]: () => {
+          throw new Error('The machine did not answer.');
+        },
+        [PROGRESS]: IDLE,
+      },
+      { bare: true },
+    );
+    expect(must(view.container.querySelector('[data-install-title]'), 'the title').textContent).toBe(
+      'Could not look at this computer',
+    );
+    expect(view.container.querySelector('[data-install-look]')).not.toBeNull();
+    expect(frame(view)?.className).not.toContain('kt-panel');
+  });
+
+  it('a failure and "Try again" stay, in full width', async () => {
+    const { view } = await card(
+      { [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE, [INSTALL]: failedAnswer },
+      { bare: true },
+    );
+    await press(view, '[data-install-run]');
+    await settle();
+    expect(text(view)).toContain('The download stopped half way.');
+    expect(must(view.container.querySelector('[data-install-run]'), 'Try again').textContent).toBe('Try again');
+    expect(view.container.querySelector('[data-install-title]')).toBeNull();
+  });
+
+  it('"another install is running" and the steps of a running install stay', async () => {
+    const running = {
+      running: true,
+      items: [{ harness: 'antigravity', how: 'Downloading Google Antigravity', stage: 'installing' }],
+    };
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: running }, { bare: true });
+    expect(text(view)).toContain('Installing');
+    expect(view.container.querySelector('[data-install-title]')).toBeNull();
+    const other = { running: true, items: [{ harness: 'codex', how: 'Downloading Codex', stage: 'installing' }] };
+    const elsewhere = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: other }, { bare: true });
+    expect(text(elsewhere.view)).toContain('Another install is running on this computer.');
   });
 });
