@@ -1,19 +1,17 @@
 import { createHash, type Hash } from 'node:crypto';
-import { ApiError, type FencedPath, type RootHandle, type StatePort } from '@ferretry/kernel/contract';
-import type { FerretAttachmentsRoot } from '@ferretry/core-ferrets/contract';
+import { ApiError, type StatePort } from '@ferretry/kernel/contract';
+import type { FerretFileDoor } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import {
   type AttachmentView,
   ATTACHMENT_LARGE_STATE,
   ATTACHMENT_UPLOAD_STATE,
   deliveredFilename,
-  LARGE_FOLDER,
   type LargeFileNote,
   READ_RANGE_BYTES,
   SMALL_FILE_BYTES,
   type StoredFile,
   UPLOAD_IDLE_MS,
-  UPLOAD_PARTS_FOLDER,
   UPLOAD_PIECE_BYTES,
   type UploadBeginRequest,
   type UploadPieceRequest,
@@ -28,13 +26,18 @@ import { roomRefusal } from './room.ts';
 const nameOf = (ferret: string, id: string): string => `${ferret}~${id}`;
 const NOT_THERE = 'This file is not on this computer any more.';
 const NO_FOLDER = 'This computer cannot take files in pieces right now. Try again in a minute, or send a smaller file.';
+const GONE = 'This upload is not there any more. Send the file again.';
+const DAMAGED = 'The file arrived damaged and was not kept. Send it again.';
+/** While the daemon reads what it holds, or checks the file, the app asks again after this long. */
+const BUSY_ASK_AGAIN_MS = 1000;
 
 export interface UploadNeeds {
   readonly state: Pick<StatePort, 'read' | 'write' | 'list' | 'remove'>;
-  /** The ferret's own attachments folder, or `undefined` when it cannot be reached (the ferret is gone, or this host takes no files in pieces). */
-  readonly folderOf: (ferret: string) => Promise<FerretAttachmentsRoot | undefined>;
+  /** The ferret's file door, or `undefined` when it cannot be reached (the ferret is gone, or this host takes no files in pieces). */
+  readonly doorOf: (ferret: string) => Promise<FerretFileDoor | undefined>;
   readonly store: Pick<AttachmentStore, 'upload' | 'list' | 'lookup' | 'download'>;
   readonly nowMs: () => number;
+  /** 32 random hex characters made by the daemon: an upload id is never taken from an app. */
   readonly randomHex: () => string;
   readonly pace: RelayPace;
 }
@@ -44,6 +47,7 @@ export type Carrier = 'relay' | 'free';
 
 interface Hashing {
   readonly hash: Hash;
+  /** The bytes hashed, in order from 0. */
   at: number;
 }
 
@@ -51,15 +55,23 @@ const refusal = (status: number, sentence: string, code: string, extra?: Readonl
   new ApiError(status, sentence, code, undefined, extra);
 
 /**
- * THE UPLOAD DOOR'S WORK. An upload is a temp file `attachments/.uploads/<id>.part` written by the kernel's `pieces`, and a
- * small record in Conversation's own state (so it goes on after a restart). Up to 32 MiB the finished file is handed to the
- * ordinary store, exactly as a one-request upload always was; above it the temp is moved once onto
- * `attachments/large/<id>/<name>` and a note says what was sent. Neither the daemon nor the app holds more than one piece
- * (a file up to 32 MiB is read back whole only to be stored as today).
+ * THE UPLOAD DOOR'S WORK. An unfinished upload is a file in the ferret's own session folder at `uploads/<id>` (never in
+ * `attachments/`, so the ferret never sees half a file) written by the kernel's `pieces`, and a small record in
+ * Conversation's own state (so it goes on after a restart).
+ *
+ * The daemon hashes the bytes as the pieces come (they come in order); the app never sends a hash of the whole. `finish`
+ * answers at once with `checking`; the check (the file on the disk against that hash, then the move onto its name) goes on in
+ * the daemon and the app asks "how far" until it says `done` or says why not. A restart in the middle starts the check
+ * again; a restart in the middle of receiving first reads what is there (`reading`). Up to 32 MiB the finished file is handed
+ * to the ordinary store, exactly as a one-request upload always was; above it the file is moved once onto
+ * `attachments/large/<id>/<name>` and a note says what was sent.
  */
 export class Uploads {
   /** The running hash of the bytes in order, per upload; lost on a restart and rebuilt from the disk when it is needed. */
   private readonly hashing = new Map<string, Hashing>();
+  /** The background work in hand: reading what is there after a restart, and the check after `finish`. */
+  private readonly rebuilding = new Map<string, Promise<void>>();
+  private readonly checking = new Map<string, Promise<void>>();
   /** How far each upload is, as last told: the room check counts what the OTHERS still have to write. */
   private readonly known = new Map<string, number>();
   private readonly touched = new Map<string, number>();
@@ -70,31 +82,21 @@ export class Uploads {
     private readonly smallBytes: number = SMALL_FILE_BYTES,
   ) {}
 
-  private async door(
-    ferret: string,
-  ): Promise<{ readonly door: FerretAttachmentsRoot; readonly pieces: NonNullable<RootHandle['pieces']> }> {
-    const door = await this.needs.folderOf(ferret);
-    const pieces = door?.root.pieces;
-    if (door === undefined || pieces === undefined) throw refusal(503, NO_FOLDER, 'upload_unavailable');
-    return { door, pieces };
-  }
-
-  private path(root: RootHandle, relative: string): FencedPath {
-    const named = root.resolve(relative);
-    if (!named.ok)
-      throw refusal(400, 'That file name cannot be used. Rename the file and send it again.', 'upload_invalid');
-    return named.value;
-  }
-
-  private partOf(root: RootHandle, uploadId: string): FencedPath {
-    return this.path(root, `${UPLOAD_PARTS_FOLDER}/${uploadId}.part`);
+  private async door(ferret: string): Promise<FerretFileDoor> {
+    const door = await this.needs.doorOf(ferret);
+    if (door === undefined) throw refusal(503, NO_FOLDER, 'upload_unavailable');
+    return door;
   }
 
   private async record(ferret: string, uploadId: string): Promise<UploadRecord> {
     const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, nameOf(ferret, uploadId));
-    if (!read.ok || read.value === undefined)
-      throw refusal(404, 'This upload is not there any more. Send the file again.', 'upload_not_found');
+    if (!read.ok || read.value === undefined) throw refusal(404, GONE, 'upload_not_found');
     return read.value;
+  }
+
+  private async save(ferret: string, record: UploadRecord): Promise<UploadRecord> {
+    await this.needs.state.write(ATTACHMENT_UPLOAD_STATE, record, nameOf(ferret, record.uploadId));
+    return record;
   }
 
   private async records(ferret: string): Promise<readonly UploadRecord[]> {
@@ -113,22 +115,33 @@ export class Uploads {
     let total = 0;
     for (const name of await this.needs.state.list(ATTACHMENT_UPLOAD_STATE)) {
       const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, name);
-      if (!read.ok || read.value === undefined || read.value.uploadId === except || read.value.done !== undefined)
+      if (!read.ok || read.value === undefined || read.value.uploadId === except || read.value.phase !== 'receiving')
         continue;
       total += Math.max(0, read.value.size - (this.known.get(read.value.uploadId) ?? 0));
     }
     return total;
   }
 
-  private progress(record: UploadRecord, next: number, waitMs: number, pausedUntilMs?: number): UploadProgress {
-    return {
+  private async progress(ferret: string, record: UploadRecord, next: number, waitMs: number): Promise<UploadProgress> {
+    const base = {
       uploadId: record.uploadId as UploadProgress['uploadId'],
       size: record.size,
-      next,
       pieceBytes: UPLOAD_PIECE_BYTES,
-      waitMs,
-      ...(pausedUntilMs === undefined ? {} : { pausedUntil: new Date(pausedUntilMs).toISOString() as Instant }),
-    };
+    } as const;
+    if (record.phase === 'done' && record.done !== undefined)
+      return {
+        ...base,
+        state: 'done',
+        next: record.size,
+        waitMs: 0,
+        attachment: await this.viewOf(ferret, record.done),
+      };
+    if (record.phase === 'failed')
+      return { ...base, state: 'failed', next, waitMs: 0, failure: record.failure ?? DAMAGED };
+    if (record.phase === 'checking')
+      return { ...base, state: 'checking', next: record.size, waitMs: BUSY_ASK_AGAIN_MS };
+    const ready = next === 0 || this.hashing.get(record.uploadId)?.at === next;
+    return { ...base, state: ready ? 'receiving' : 'reading', next, waitMs: ready ? waitMs : BUSY_ASK_AGAIN_MS };
   }
 
   /** Pace one move of `bytes` of file: `waitMs` when it may go, or the refusal that says when to come back. */
@@ -148,21 +161,61 @@ export class Uploads {
     );
   }
 
+  /** Reads what is held into a fresh hash, in the background (after a restart); until it is done no piece is taken. */
+  private rebuild(ferret: string, uploadId: string, held: number): Promise<void> {
+    const running = this.rebuilding.get(uploadId);
+    if (running !== undefined) return running;
+    const work = (async () => {
+      const door = await this.door(ferret);
+      const hash = createHash('sha256');
+      let at = 0;
+      while (at < held) {
+        const window = await door.readPart(uploadId, at, Math.min(READ_RANGE_BYTES, held - at));
+        if (window.length === 0) return;
+        hash.update(window);
+        at += window.length;
+      }
+      this.hashing.set(uploadId, { hash, at });
+    })()
+      .catch(() => undefined)
+      .finally(() => this.rebuilding.delete(uploadId));
+    this.rebuilding.set(uploadId, work);
+    return work;
+  }
+
+  /** Whether the running hash covers all `held` bytes; when it does not, the reading of what is there is begun. */
+  private hashReady(ferret: string, uploadId: string, held: number): boolean {
+    if (held === 0) {
+      if (this.hashing.get(uploadId)?.at !== 0) this.hashing.set(uploadId, { hash: createHash('sha256'), at: 0 });
+      return true;
+    }
+    if (this.hashing.get(uploadId)?.at === held) return true;
+    this.hashing.delete(uploadId);
+    void this.rebuild(ferret, uploadId, held);
+    return false;
+  }
+
   async begin(ferret: string, request: UploadBeginRequest): Promise<UploadProgress> {
-    const { door, pieces } = await this.door(ferret);
+    const door = await this.door(ferret);
     const filename = deliveredFilename(request.filename);
     // The same file chosen again (same name, size and first piece) finds the upload it was and goes on there.
-    const again = (await this.records(ferret)).find(
-      row => row.filename === filename && row.size === request.size && row.first === request.first,
-    );
-    if (again !== undefined) {
-      const held =
-        again.done === undefined ? await pieces.held(this.partOf(door.root, again.uploadId)) : { size: again.size };
-      if (held !== undefined) {
-        this.known.set(again.uploadId, held.size);
-        await this.touch(ferret, again, true);
-        return this.progress(again, held.size, 0);
+    for (const row of await this.records(ferret)) {
+      if (row.filename !== filename || row.size !== request.size || row.first !== request.first) continue;
+      if (row.phase === 'failed') {
+        await this.cancel(ferret, row.uploadId);
+        continue;
       }
+      if (row.phase === 'done') return await this.progress(ferret, row, row.size, 0);
+      if (row.phase === 'receiving') {
+        const held = await door.held(row.uploadId);
+        if (held === undefined) {
+          await this.cancel(ferret, row.uploadId);
+          continue;
+        }
+        this.known.set(row.uploadId, held.size);
+        await this.touch(ferret, row, true);
+      }
+      return await this.how(ferret, row.uploadId);
     }
     const sentence = roomRefusal(request.size, await door.freeBytes(), await this.reserved(undefined));
     if (sentence !== undefined) throw refusal(507, sentence, 'upload_no_room');
@@ -175,23 +228,21 @@ export class Uploads {
       first: request.first,
       createdAt: new Date(this.needs.nowMs()).toISOString() as Instant,
       touchedMs: this.needs.nowMs(),
+      phase: 'receiving',
     };
-    const begun = await pieces.begin(this.partOf(door.root, record.uploadId));
-    if (begun.outcome === 'exists') throw refusal(409, 'Try sending the file again.', 'upload_conflict');
-    await this.needs.state.write(ATTACHMENT_UPLOAD_STATE, record, nameOf(ferret, record.uploadId));
+    if ((await door.begin(record.uploadId)) === 'exists')
+      throw refusal(409, 'Try sending the file again.', 'upload_conflict');
+    await this.save(ferret, record);
     this.known.set(record.uploadId, 0);
-    return this.progress(record, 0, 0);
+    this.hashing.set(record.uploadId, { hash: createHash('sha256'), at: 0 });
+    return await this.progress(ferret, record, 0, 0);
   }
 
   private async touch(ferret: string, record: UploadRecord, force = false): Promise<void> {
     const now = this.needs.nowMs();
     if (!force && now - (this.touched.get(record.uploadId) ?? 0) < 60_000) return;
     this.touched.set(record.uploadId, now);
-    await this.needs.state.write(
-      ATTACHMENT_UPLOAD_STATE,
-      { ...record, touchedMs: now },
-      nameOf(ferret, record.uploadId),
-    );
+    await this.save(ferret, { ...record, touchedMs: now });
   }
 
   async piece(
@@ -200,136 +251,156 @@ export class Uploads {
     request: UploadPieceRequest,
     carrier: Carrier,
   ): Promise<UploadProgress> {
-    const { door, pieces } = await this.door(ferret);
+    const door = await this.door(ferret);
     const record = await this.record(ferret, uploadId);
-    if (record.done !== undefined) return this.progress(record, record.size, 0);
+    if (record.phase !== 'receiving') return await this.how(ferret, uploadId);
     const bytes = decode(request.base64);
     if (bytes.length === 0 || bytes.length > UPLOAD_PIECE_BYTES || request.offset + bytes.length > record.size)
       throw refusal(400, 'That piece does not fit the file. Send the file again.', 'upload_invalid');
-    const part = this.partOf(door.root, uploadId);
-    const held = (await pieces.held(part))?.size;
-    if (held === undefined)
-      throw refusal(404, 'This upload is not there any more. Send the file again.', 'upload_not_found');
+    const held = (await door.held(uploadId))?.size;
+    if (held === undefined) throw refusal(404, GONE, 'upload_not_found');
+    this.known.set(uploadId, held);
     // A piece at the wrong place is answered with the right place; one that is already there changes nothing.
-    if (request.offset > held || request.offset + bytes.length <= held) {
-      this.known.set(uploadId, held);
-      return this.progress(record, held, 0);
-    }
+    if (request.offset > held || request.offset + bytes.length <= held)
+      return await this.progress(ferret, record, held, 0);
+    // After a restart the daemon first reads what is there; until it has, no piece is taken.
+    if (!this.hashReady(ferret, uploadId, held)) return await this.progress(ferret, record, held, 0);
     const waitMs = this.pace(carrier, bytes.length);
     // The room is asked again on the way: the disk may have filled since begin, and all running uploads count together.
     const sentence = roomRefusal(record.size - held, await door.freeBytes(), await this.reserved(uploadId));
     if (sentence !== undefined) throw refusal(507, sentence, 'upload_no_room');
-    const { size } = await pieces.write(part, request.offset, bytes);
+    const { size } = await door.write(uploadId, request.offset, bytes);
     const running = this.hashing.get(uploadId);
     if (running !== undefined) {
-      if (running.at === request.offset) {
-        running.hash.update(bytes);
-        running.at = request.offset + bytes.length;
-      } else if (running.at < request.offset || running.at > request.offset + bytes.length)
-        this.hashing.delete(uploadId);
-      else {
-        // The first bytes of this piece were already hashed: only the rest is new.
-        running.hash.update(bytes.subarray(running.at - request.offset));
-        running.at = request.offset + bytes.length;
-      }
-    } else if (request.offset === 0) {
-      const hash = createHash('sha256');
-      hash.update(bytes);
-      this.hashing.set(uploadId, { hash, at: bytes.length });
+      running.hash.update(bytes.subarray(held - request.offset));
+      running.at = request.offset + bytes.length;
     }
     this.known.set(uploadId, size);
     await this.touch(ferret, record);
-    return this.progress(record, size, waitMs);
+    return await this.progress(ferret, record, size, waitMs);
   }
 
   async how(ferret: string, uploadId: string): Promise<UploadProgress> {
-    const { door, pieces } = await this.door(ferret);
+    const door = await this.door(ferret);
     const record = await this.record(ferret, uploadId);
-    if (record.done !== undefined) return this.progress(record, record.size, 0);
-    const held = await pieces.held(this.partOf(door.root, uploadId));
-    if (held === undefined)
-      throw refusal(404, 'This upload is not there any more. Send the file again.', 'upload_not_found');
+    if (record.phase === 'done' || record.phase === 'failed')
+      return await this.progress(ferret, record, record.size, 0);
+    if (record.phase === 'checking') {
+      this.startCheck(ferret, record);
+      return await this.progress(ferret, record, record.size, 0);
+    }
+    const held = await door.held(uploadId);
+    if (held === undefined) throw refusal(404, GONE, 'upload_not_found');
     this.known.set(uploadId, held.size);
-    return this.progress(record, held.size, 0);
+    this.hashReady(ferret, uploadId, held.size);
+    return await this.progress(ferret, record, held.size, 0);
   }
 
-  /** The SHA-256 of what lies in the temp: the running hash when it covers it all, else the rest read back from the disk. */
-  private async hashOf(root: RootHandle, uploadId: string, size: number): Promise<string> {
-    let running = this.hashing.get(uploadId);
-    if (running === undefined || running.at > size) {
-      running = { hash: createHash('sha256'), at: 0 };
-      this.hashing.set(uploadId, running);
-    }
-    const part = this.partOf(root, uploadId);
-    while (running.at < size) {
-      const window = await root.readBytes(part, {
-        offset: running.at,
-        length: Math.min(READ_RANGE_BYTES, size - running.at),
-      });
-      if (window.length === 0)
-        throw refusal(409, 'The file on this computer is not complete. Send it again.', 'upload_incomplete');
-      running.hash.update(window);
-      running.at += window.length;
-    }
-    return running.hash.copy().digest('hex');
-  }
-
-  async finish(ferret: string, uploadId: string): Promise<AttachmentView> {
-    const { door, pieces } = await this.door(ferret);
+  /** All bytes are here: answers at once with `checking`; the check goes on in the daemon. */
+  async finish(ferret: string, uploadId: string): Promise<UploadProgress> {
+    const door = await this.door(ferret);
     const record = await this.record(ferret, uploadId);
-    if (record.done !== undefined) return await this.viewOf(ferret, record.done);
-    const part = this.partOf(door.root, uploadId);
-    const held = (await pieces.held(part))?.size;
+    if (record.phase !== 'receiving') return await this.how(ferret, uploadId);
+    const held = (await door.held(uploadId))?.size;
     if (held !== record.size)
       throw refusal(
         409,
         'The file is not all here yet. Wait for the upload to go on, or send it again.',
         'upload_incomplete',
-        {
-          next: held ?? 0,
-        },
+        { next: held ?? 0 },
       );
-    const sha256 = await this.hashOf(door.root, uploadId, record.size);
+    const checking = await this.save(ferret, { ...record, phase: 'checking', touchedMs: this.needs.nowMs() });
+    this.startCheck(ferret, checking);
+    return await this.progress(ferret, checking, checking.size, 0);
+  }
+
+  private startCheck(ferret: string, record: UploadRecord): void {
+    if (this.checking.has(record.uploadId)) return;
+    const work = this.check(ferret, record)
+      .catch(async (error: unknown) => {
+        const sentence = error instanceof ApiError ? error.message : DAMAGED;
+        await this.fail(ferret, record, sentence).catch(() => undefined);
+      })
+      .finally(() => this.checking.delete(record.uploadId));
+    this.checking.set(record.uploadId, work);
+  }
+
+  private async fail(ferret: string, record: UploadRecord, sentence: string): Promise<void> {
+    await (await this.needs.doorOf(ferret))?.abandon(record.uploadId).catch(() => undefined);
+    this.hashing.delete(record.uploadId);
+    await this.save(ferret, { ...record, phase: 'failed', failure: sentence, touchedMs: this.needs.nowMs() });
+  }
+
+  /** The check: the hash of what was received, the file on the disk against it, then the move onto its name. */
+  private async check(ferret: string, record: UploadRecord): Promise<void> {
+    const door = await this.door(ferret);
+    const held = (await door.held(record.uploadId))?.size;
+    if (held !== record.size) return await this.fail(ferret, record, GONE);
+    // After a restart the hash is read from what is on the disk first (the same reading `reading` shows while it runs).
+    if (this.hashing.get(record.uploadId)?.at !== record.size) {
+      this.hashing.delete(record.uploadId);
+      await this.rebuild(ferret, record.uploadId, record.size);
+    }
+    const running = this.hashing.get(record.uploadId);
+    if (running === undefined || running.at !== record.size) return await this.fail(ferret, record, DAMAGED);
+    const sha256 = running.hash.copy().digest('hex');
     const id = `att_${sha256}`;
-    let view: AttachmentView;
+    const name = deliveredFilename(record.filename);
     if (record.size <= this.smallBytes) {
       const whole = new Uint8Array(record.size);
       for (let at = 0; at < record.size; at += READ_RANGE_BYTES)
-        whole.set(
-          await door.root.readBytes(part, { offset: at, length: Math.min(READ_RANGE_BYTES, record.size - at) }),
-          at,
-        );
-      view = await this.needs.store.upload(ferret, { filename: record.filename, mime: record.mime, bytes: whole });
-      await pieces.abandon(part);
+        whole.set(await door.readPart(record.uploadId, at, Math.min(READ_RANGE_BYTES, record.size - at)), at);
+      // The file on the disk must still be what was hashed.
+      if (createHash('sha256').update(whole).digest('hex') !== sha256) return await this.fail(ferret, record, DAMAGED);
+      await this.needs.store.upload(ferret, { filename: record.filename, mime: record.mime, bytes: whole });
+      await door.abandon(record.uploadId);
     } else {
-      const to = this.path(door.root, `${LARGE_FOLDER}/${id}/${deliveredFilename(record.filename)}`);
+      let moved: 'published' | 'exists';
       try {
-        const moved = await pieces.finish(part, to, { size: record.size, sha256 });
-        if (moved.outcome === 'exists') await pieces.abandon(part);
-      } catch (error) {
-        throw refusal(500, 'The file arrived damaged and was not kept. Send it again.', 'upload_damaged', {
-          detail: error instanceof Error ? error.name : 'error',
-        });
+        moved = await door.finish(record.uploadId, id, name, { size: record.size, sha256 });
+      } catch {
+        return await this.fail(ferret, record, DAMAGED);
+      }
+      if (moved === 'exists') {
+        // The same file was sent before: its place is taken. That is success, with the file that is there, once its size
+        // is right; the new one is given up.
+        if ((await door.sizeOf(id, name)) !== record.size)
+          return await this.fail(
+            ferret,
+            record,
+            'A file with this name is already here and is not the same size. Rename the file and send it again.',
+          );
+        await door.abandon(record.uploadId);
       }
       const note: LargeFileNote = {
         format: 1,
         id: id as LargeFileNote['id'],
-        filename: deliveredFilename(record.filename),
+        filename: name,
         mime: record.mime,
         size: record.size,
         sha256,
         createdAt: new Date(this.needs.nowMs()).toISOString() as Instant,
       };
-      await this.needs.state.write(ATTACHMENT_LARGE_STATE, note, nameOf(ferret, id));
-      view = { id, filename: note.filename, mime: note.mime, size: note.size, sha256, createdAt: note.createdAt };
+      const earlier = await this.needs.state.read(ATTACHMENT_LARGE_STATE, nameOf(ferret, id));
+      if (!earlier.ok || earlier.value === undefined)
+        await this.needs.state.write(ATTACHMENT_LARGE_STATE, note, nameOf(ferret, id));
     }
-    this.hashing.delete(uploadId);
-    await this.needs.state.write(
-      ATTACHMENT_UPLOAD_STATE,
-      { ...record, done: id, touchedMs: this.needs.nowMs() },
-      nameOf(ferret, uploadId),
-    );
-    return view;
+    this.hashing.delete(record.uploadId);
+    await this.save(ferret, { ...record, phase: 'done', done: id, touchedMs: this.needs.nowMs() });
+  }
+
+  /** Every unfinished check of every ferret goes on after a restart: called once when the daemon is up. */
+  async resume(): Promise<void> {
+    for (const name of await this.needs.state.list(ATTACHMENT_UPLOAD_STATE)) {
+      const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, name);
+      if (read.ok && read.value?.phase === 'checking') this.startCheck(name.slice(0, name.indexOf('~')), read.value);
+    }
+  }
+
+  /** Waits for the check of one upload to end (a test's, and a stop's, hook). */
+  async settled(uploadId: string): Promise<void> {
+    await this.checking.get(uploadId);
+    await this.rebuilding.get(uploadId);
   }
 
   private async viewOf(ferret: string, id: string): Promise<AttachmentView> {
@@ -338,28 +409,28 @@ export class Uploads {
       const { format: _format, ...view } = note.value;
       return view;
     }
+    // A file up to 32 MiB: the ordinary store knows it by its id (the id is the content address of the same bytes).
     return await this.needs.store.lookup(ferret, id);
   }
 
   async cancel(ferret: string, uploadId: string): Promise<void> {
-    const door = await this.needs.folderOf(ferret);
     const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, nameOf(ferret, uploadId));
-    const finished = read.ok && read.value?.done !== undefined;
-    if (door?.root.pieces !== undefined && !finished) await door.root.pieces.abandon(this.partOf(door.root, uploadId));
+    if (!(read.ok && read.value?.phase === 'done'))
+      await (await this.needs.doorOf(ferret))?.abandon(uploadId).catch(() => undefined);
     await this.needs.state.remove(ATTACHMENT_UPLOAD_STATE, nameOf(ferret, uploadId));
     this.hashing.delete(uploadId);
     this.known.delete(uploadId);
     this.touched.delete(uploadId);
   }
 
-  /** Removes every upload with no piece for {@link UPLOAD_IDLE_MS}; a finished record goes the same way. */
+  /** Removes every upload with no piece for {@link UPLOAD_IDLE_MS}; a finished or failed record goes the same way. */
   async sweep(): Promise<number> {
     let removed = 0;
     for (const name of await this.needs.state.list(ATTACHMENT_UPLOAD_STATE)) {
       const read = await this.needs.state.read(ATTACHMENT_UPLOAD_STATE, name);
       if (!read.ok || read.value === undefined || this.needs.nowMs() - read.value.touchedMs < UPLOAD_IDLE_MS) continue;
-      const ferret = name.slice(0, name.indexOf('~'));
-      await this.cancel(ferret, read.value.uploadId).catch(() => undefined);
+      if (this.checking.has(read.value.uploadId)) continue;
+      await this.cancel(name.slice(0, name.indexOf('~')), read.value.uploadId).catch(() => undefined);
       removed += 1;
     }
     return removed;
@@ -367,7 +438,7 @@ export class Uploads {
 
   /** Every file of the ferret, newest first: what was sent, whatever its size. */
   async list(ferret: string): Promise<readonly StoredFile[]> {
-    const door = await this.needs.folderOf(ferret);
+    const door = await this.needs.doorOf(ferret);
     const files: StoredFile[] = (await this.needs.store.list(ferret)).map(view => ({
       id: view.id,
       filename: view.filename,
@@ -383,9 +454,8 @@ export class Uploads {
       const read = await this.needs.state.read(ATTACHMENT_LARGE_STATE, name);
       if (!read.ok || read.value === undefined) continue;
       const note = read.value;
-      const named = door?.root.resolve(`${LARGE_FOLDER}/${note.id}/${note.filename}`);
       const present =
-        door !== undefined && named?.ok === true && (await door.root.fileIdentity(named.value)) !== undefined;
+        door !== undefined && (await door.sizeOf(note.id, note.filename).catch(() => undefined)) !== undefined;
       files.push({
         id: note.id,
         filename: note.filename,
@@ -421,15 +491,15 @@ export class Uploads {
   ): Promise<{ readonly size: number; readonly filename: string; readonly bytes: Uint8Array }> {
     const note = await this.needs.state.read(ATTACHMENT_LARGE_STATE, nameOf(ferret, id));
     if (note.ok && note.value !== undefined) {
-      const door = await this.needs.folderOf(ferret);
+      const door = await this.needs.doorOf(ferret);
       if (door === undefined) throw refusal(404, NOT_THERE, 'attachment_not_found');
-      const named = this.path(door.root, `${LARGE_FOLDER}/${id}/${note.value.filename}`);
       try {
-        const bytes = await door.root.readBytes(named, {
-          offset,
-          length: Math.max(0, Math.min(length, READ_RANGE_BYTES, note.value.size - offset)),
-        });
-        return { size: note.value.size, filename: note.value.filename, bytes };
+        const want = Math.max(0, Math.min(length, READ_RANGE_BYTES, note.value.size - offset));
+        return {
+          size: note.value.size,
+          filename: note.value.filename,
+          bytes: await door.readLarge(id, note.value.filename, offset, want),
+        };
       } catch {
         throw refusal(404, NOT_THERE, 'attachment_not_found');
       }

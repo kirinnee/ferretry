@@ -9,6 +9,7 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { AttachmentViewSchema } from './wire-media.ts';
 
 /** A piece of a file: neither side ever holds more of it than this (the app cuts with `File.slice`). */
 export const UPLOAD_PIECE_BYTES = 1024 * 1024;
@@ -58,6 +59,14 @@ export type UploadPieceRequest = z.infer<typeof UploadPieceRequestSchema>;
  */
 export const UploadProgressSchema = z.strictObject({
   uploadId: UploadId,
+  /**
+   * `receiving`: pieces are wanted from `next`. `reading`: after a restart the daemon reads what is there to go on with its
+   * hash; no piece is taken yet, ask again. `checking`: all bytes are here and the daemon checks the file on the disk; ask
+   * again. `done`: stored (`attachment`). `failed`: it was not kept, and `failure` says why and what to do.
+   */
+  state: z.enum(['receiving', 'reading', 'checking', 'done', 'failed']),
+  attachment: AttachmentViewSchema.optional(),
+  failure: z.string().optional(),
   size: z.number().int().positive(),
   /** The bytes the daemon holds in order; the next piece starts here. */
   next: z.number().int().nonnegative(),
@@ -104,6 +113,9 @@ export const UploadRecordSchema = z.strictObject({
   createdAt: InstantSchema,
   /** The daemon's clock (epoch ms) at the last piece, or at begin: the idle sweep reads it. */
   touchedMs: z.number().int().nonnegative(),
+  /** `checking` goes on after a restart of the daemon (the check starts again); `failed` carries its sentence. */
+  phase: z.enum(['receiving', 'checking', 'failed', 'done']),
+  failure: z.string().optional(),
   /** Set once the file is stored: the id it was stored under. A repeated finish (a lost answer) answers it again. */
   done: z
     .string()

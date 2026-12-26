@@ -1,4 +1,4 @@
-import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
+import type { FerretId } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 
 /**
@@ -51,22 +51,40 @@ export interface FerretTurns {
    */
   attachmentsFolder?(): Promise<string>;
   /**
-   * Additive (files of any size): THIS ferret's `attachments/` folder as a root handle scoped to that folder alone, where a
-   * large file is written in pieces and read in ranges, and the room its disk still has (`undefined` when it cannot be read).
+   * Additive (files of any size): the ferret's file door ({@link FerretFileDoor}), where a large file is written in pieces and
+   * read in ranges. Unbound: no large file.
    */
-  attachmentsRoot?(): Promise<FerretAttachmentsRoot>;
+  fileDoor?(): Promise<FerretFileDoor>;
   /** A delivered copy proved through the no-link attachment scope, or none. Only bare, unencoded components. */
   attachmentFile?(attachmentId: string, filename: string): Promise<string | undefined>;
   /** Additive (#45 BG-051, today's `clearMarkers`): clears the completion markers a previous turn left. */
   clearMarkers?(): Promise<void>;
 }
 
-/** A ferret's own `attachments/` folder, as {@link FerretTurns.attachmentsRoot} hands it over. */
-export interface FerretAttachmentsRoot {
-  readonly root: RootHandle;
-  /** The absolute folder, for the agent's path only. */
-  readonly folder: string;
+/**
+ * What Conversation may do with a ferret's session folder for a file of any size, and nothing else: an unfinished upload
+ * lives at `uploads/<upload id>` (never readable by the agent), a finished file above 32 MiB at
+ * `attachments/large/<attachment id>/<name>`. Every name is checked by the door; a bad one throws.
+ */
+export interface FerretFileDoor {
+  /** The bytes a writer could still put on this ferret's disk, or `undefined` when that cannot be read. */
   readonly freeBytes: () => Promise<number | undefined>;
+  begin(uploadId: string): Promise<'begun' | 'exists'>;
+  /** `bytes` at `offset` (never past the end of what is held), synced; the size now. */
+  write(uploadId: string, offset: number, bytes: Uint8Array): Promise<{ readonly size: number }>;
+  held(uploadId: string): Promise<{ readonly size: number } | undefined>;
+  readPart(uploadId: string, offset: number, length: number): Promise<Uint8Array>;
+  /** Checks size and SHA-256 on the disk, then moves the file onto its name without replacing; `exists` when it is there already. */
+  finish(
+    uploadId: string,
+    id: string,
+    name: string,
+    expect: { readonly size: number; readonly sha256: string },
+  ): Promise<'published' | 'exists'>;
+  abandon(uploadId: string): Promise<void>;
+  /** The size of a finished large file, or `undefined` when it is not there. */
+  sizeOf(id: string, name: string): Promise<number | undefined>;
+  readLarge(id: string, name: string, offset: number, length: number): Promise<Uint8Array>;
 }
 
 /** A turn document Ferrets wrote: its number and the absolute file the agent is pointed at. */

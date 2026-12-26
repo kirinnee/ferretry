@@ -1,6 +1,6 @@
-import { dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Log, RootHandle, RootsPort } from '@ferretry/kernel/contract';
+import { fileDoor } from '../../contract/file-door.ts';
 import { FERRET_READABLE_FOLDERS, FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
 import type { FerretTurnAuthor, FerretTurnWritten } from '../../contract/port.ts';
 import { type Duration, type Instant, milliseconds } from '@ferretry/std';
@@ -316,16 +316,12 @@ export class SessionFiles {
         if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
         return named.value;
       },
-      attachmentsRoot: async ferret => {
+      // The room is read on the ferret's own session folder, which exists while the ferret does.
+      fileDoor: async ferret => {
         const id = parseSessionId(ferret);
-        const named = this.root(id).resolve(ATTACHMENTS_FOLDER);
-        if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
-        // The room is read on the ferret's own session folder, which exists while the ferret does (the attachments folder is made by its first file).
-        return {
-          root: this.attachmentsRoot(id),
-          folder: named.value,
-          freeBytes: async () => await this.deps.diskFreeBytes?.(dirname(named.value)),
-        };
+        const folder = this.root(id).resolve('.');
+        if (!folder.ok) throw new Error('the session folder of this ferret could not be named');
+        return fileDoor(this.root(id), async () => await this.deps.diskFreeBytes?.(folder.value));
       },
       attachmentFile: async (ferret, attachmentId, filename) => {
         if (!/^[\w-]+$/u.test(attachmentId) || !/^[\w.-]+$/u.test(filename) || filename === '.' || filename === '..')

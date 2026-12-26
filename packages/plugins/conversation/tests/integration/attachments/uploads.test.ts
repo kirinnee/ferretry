@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, open, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { fileDoor } from '@ferretry/core-ferrets/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
 import type { AttachmentView } from '../../../contract/index.ts';
@@ -102,7 +103,7 @@ async function world(smallBytes?: number): Promise<World> {
   const pace = new RelayPace(() => clock.now);
   const needs: UploadNeeds = {
     state: state as never,
-    folderOf: async () => ({ root, folder, freeBytes: async () => free.bytes }),
+    doorOf: async () => fileDoor(root, async () => free.bytes),
     store: store as never,
     nowMs: () => clock.now,
     randomHex: () => {
@@ -129,6 +130,17 @@ async function send(uploads: Uploads, uploadId: string, bytes: Uint8Array, from 
   return last;
 }
 
+/** Finish answers at once; this waits for the check in the daemon and answers the file. */
+async function finishAll(uploads: Uploads, uploadId: string): Promise<AttachmentView> {
+  const checking = await uploads.finish('F1', uploadId);
+  expect(checking.state).toBe('checking');
+  await uploads.settled(uploadId);
+  const done = await uploads.how('F1', uploadId);
+  if (done.state !== 'done' || done.attachment === undefined)
+    throw new Error(`not done: ${done.state} ${done.failure ?? ''}`);
+  return done.attachment;
+}
+
 const begin = async (uploads: Uploads, bytes: Uint8Array, filename = 'clip.mov', mime = 'video/quicktime') =>
   await uploads.begin('F1', { filename, mime, size: bytes.length, first: sha(bytes.subarray(0, MIB)) });
 
@@ -149,11 +161,11 @@ describe('the upload door', () => {
     const started = await begin(uploads, bytes);
     expect(started.next).toBe(0);
     expect((await send(uploads, started.uploadId, bytes)).next).toBe(bytes.length);
-    const view = await uploads.finish('F1', started.uploadId);
+    const view = await finishAll(uploads, started.uploadId);
     expect(view.id).toBe(`att_${sha(bytes)}`);
-    const stored = await readFile(`${w.folder}/large/${view.id}/clip.mov`);
+    const stored = await readFile(`${w.folder}/attachments/large/${view.id}/clip.mov`);
     expect(sha(new Uint8Array(stored))).toBe(sha(bytes));
-    expect(await readdir(`${w.folder}/.uploads`)).toEqual([]);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
     expect(w.store.held.size).toBe(0);
     expect([...w.state.files.keys()].some(entry => entry.startsWith('attachment-large/'))).toBe(true);
   });
@@ -166,8 +178,9 @@ describe('the upload door', () => {
       const bytes = pattern(size, size % 251);
       const started = await begin(uploads, bytes, `f${size}.bin`, 'application/octet-stream');
       await send(uploads, started.uploadId, bytes);
-      const view = await uploads.finish('F1', started.uploadId);
-      results[size] = (await lstat(`${w.folder}/large/${view.id}/f${size}.bin`).catch(() => undefined)) !== undefined;
+      const view = await finishAll(uploads, started.uploadId);
+      results[size] =
+        (await lstat(`${w.folder}/attachments/large/${view.id}/f${size}.bin`).catch(() => undefined)) !== undefined;
       expect(w.store.held.has(view.id)).toBe(!results[size]);
     }
     expect(results).toEqual({ [31 * MIB]: false, [32 * MIB]: false, [32 * MIB + 1]: true, [33 * MIB]: true });
@@ -185,7 +198,7 @@ describe('the upload door', () => {
     await uploads.piece('F1', started.uploadId, piece(MIB), 'free');
     await uploads.piece('F1', started.uploadId, piece(2 * MIB), 'free');
     expect((await uploads.how('F1', started.uploadId)).next).toBe(3 * MIB);
-    const view = await uploads.finish('F1', started.uploadId);
+    const view = await finishAll(uploads, started.uploadId);
     expect(view.id).toBe(`att_${sha(bytes)}`);
   });
 
@@ -199,11 +212,12 @@ describe('the upload door', () => {
     expect((await second.how('F1', started.uploadId)).next).toBe(2 * MIB);
     // The same file chosen again finds the same upload.
     expect((await begin(second, bytes)).uploadId).toBe(started.uploadId);
+    await second.settled(started.uploadId);
     await send(second, started.uploadId, bytes, 2 * MIB);
-    const view = await second.finish('F1', started.uploadId);
+    const view = await finishAll(second, started.uploadId);
     expect(view.sha256).toBe(sha(bytes));
     // A lost answer to finish: asking again answers the same file.
-    expect((await w.uploads().finish('F1', started.uploadId)).id).toBe(view.id);
+    expect((await w.uploads().finish('F1', started.uploadId)).attachment?.id).toBe(view.id);
   });
 
   test('a full disk: refused before the first piece in one plain sentence, and again on the way', async () => {
@@ -241,7 +255,7 @@ describe('the upload door', () => {
     await send(uploads, started.uploadId, bytes, 0, MIB);
     await uploads.cancel('F1', started.uploadId);
     await uploads.cancel('F1', started.uploadId);
-    expect(await readdir(`${w.folder}/.uploads`)).toEqual([]);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
     expect(await code(async () => await uploads.how('F1', started.uploadId))).toBe('upload_not_found');
   });
 
@@ -281,7 +295,7 @@ describe('the upload door', () => {
     expect(await uploads.sweep()).toBe(0);
     w.clock.now += 2 * 3600_000;
     expect(await uploads.sweep()).toBe(1);
-    expect(await readdir(`${w.folder}/.uploads`)).toEqual([]);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
   });
 
   test('a name with odd characters is stored under a plain name; a kind nobody knows is kept as it came', async () => {
@@ -295,10 +309,10 @@ describe('the upload door', () => {
       first: sha(bytes.subarray(0, MIB)),
     });
     await send(uploads, started.uploadId, bytes);
-    const view = await uploads.finish('F1', started.uploadId);
+    const view = await finishAll(uploads, started.uploadId);
     expect(view.filename).not.toMatch(/[/\\<>\s]/u);
     expect(view.mime).toBe('application/x-nobody-knows');
-    const found = await readdir(`${w.folder}/large/${view.id}`);
+    const found = await readdir(`${w.folder}/attachments/large/${view.id}`);
     expect(found).toEqual([view.filename]);
     expect((await lstat(`${w.parent}/etc`).catch(() => undefined)) === undefined).toBe(true);
   });
@@ -310,13 +324,13 @@ describe('the upload door', () => {
     const second = pattern(2 * MIB, 2);
     const one = await begin(uploads, first, 'one.bin');
     await send(uploads, one.uploadId, first);
-    await uploads.finish('F1', one.uploadId);
+    await finishAll(uploads, one.uploadId);
     w.clock.now += 1000;
     const two = await begin(uploads, second, 'two.bin');
     await send(uploads, two.uploadId, second);
-    const view = await uploads.finish('F1', two.uploadId);
+    const view = await finishAll(uploads, two.uploadId);
     expect((await uploads.list('F1')).map(file => file.filename)).toEqual(['two.bin', 'one.bin']);
-    await rm(`${w.folder}/large/${view.id}`, { recursive: true });
+    await rm(`${w.folder}/attachments/large/${view.id}`, { recursive: true });
     const after = await uploads.list('F1');
     expect(after.find(file => file.filename === 'two.bin')?.present).toBe(false);
     expect(after.find(file => file.filename === 'one.bin')?.present).toBe(true);
@@ -328,7 +342,7 @@ describe('the upload door', () => {
     const page = new TextEncoder().encode('<html><script>alert(1)</script></html>'.repeat(60000));
     const started = await begin(uploads, page, 'page.html', 'text/html');
     await send(uploads, started.uploadId, page);
-    const view = await uploads.finish('F1', started.uploadId);
+    const view = await finishAll(uploads, started.uploadId);
     const call = (range: string) =>
       ({
         request: { headers: new Map([['range', range]]), arrival: { kind: 'local', privileged: false } },
@@ -346,5 +360,82 @@ describe('the upload door', () => {
     expect(new TextDecoder().decode((answer as { bytes: Uint8Array }).bytes)).toBe(
       new TextDecoder().decode(page.subarray(0, 100)),
     );
+  });
+
+  test('the unfinished file lies outside attachments, and with the folder of the ferret gone the upload is gone', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const started = await begin(uploads, bytes);
+    await send(uploads, started.uploadId, bytes, 0, MIB);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([started.uploadId]);
+    expect(await lstat(`${w.folder}/attachments`).catch(() => undefined)).toBeUndefined();
+    await rm(w.folder, { recursive: true });
+    expect(await code(async () => await uploads.how('F1', started.uploadId))).toBe('upload_not_found');
+  });
+
+  test('finish answers checking at once; a restart in the middle of the check starts it again', async () => {
+    const w = await world(MIB);
+    const bytes = pattern(3 * MIB);
+    const first = w.uploads();
+    const started = await begin(first, bytes);
+    await send(first, started.uploadId, bytes);
+    expect((await first.finish('F1', started.uploadId)).state).toBe('checking');
+    // The daemon restarts before the check ended: a new door finds the record in phase checking and goes on.
+    const second = w.uploads();
+    await second.resume();
+    await second.settled(started.uploadId);
+    const done = await second.how('F1', started.uploadId);
+    expect(done.state).toBe('done');
+    expect(done.attachment?.id).toBe(`att_${sha(bytes)}`);
+  });
+
+  test('after a restart in the middle of receiving, how far says reading, takes no piece, then goes on', async () => {
+    const w = await world(MIB);
+    const bytes = pattern(3 * MIB);
+    const first = w.uploads();
+    const started = await begin(first, bytes);
+    await send(first, started.uploadId, bytes, 0, MIB);
+    const second = w.uploads();
+    const reading = await second.how('F1', started.uploadId);
+    expect(reading.state).toBe('reading');
+    await second.settled(started.uploadId);
+    expect((await second.how('F1', started.uploadId)).state).toBe('receiving');
+    await send(second, started.uploadId, bytes, MIB);
+    expect((await finishAll(second, started.uploadId)).sha256).toBe(sha(bytes));
+  });
+
+  test('a file damaged on the disk before the check is not kept, and the answer says so', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const started = await begin(uploads, bytes);
+    await send(uploads, started.uploadId, bytes);
+    const handle = await open(`${w.folder}/uploads/${started.uploadId}`, 'r+');
+    await handle.write(new Uint8Array([1, 2, 3, 4]), 0, 4, 100);
+    await handle.close();
+    await uploads.finish('F1', started.uploadId);
+    await uploads.settled(started.uploadId);
+    const answer = await uploads.how('F1', started.uploadId);
+    expect(answer.state).toBe('failed');
+    expect(answer.failure).toContain('Send it again');
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
+  });
+
+  test('a place that is taken (the same file sent before) is success with the file that is there', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const one = await begin(uploads, bytes, 'same.bin');
+    await send(uploads, one.uploadId, bytes);
+    const view = await finishAll(uploads, one.uploadId);
+    // Sent again after the record is gone: a new upload, the same id and name.
+    await uploads.cancel('F1', one.uploadId);
+    const two = await begin(uploads, bytes, 'same.bin');
+    expect(two.uploadId).not.toBe(one.uploadId);
+    await send(uploads, two.uploadId, bytes);
+    expect((await finishAll(uploads, two.uploadId)).id).toBe(view.id);
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([]);
+    expect((await uploads.list('F1')).length).toBe(1);
   });
 });

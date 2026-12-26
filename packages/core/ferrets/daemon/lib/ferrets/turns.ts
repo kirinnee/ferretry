@@ -20,7 +20,7 @@ export async function turns(
   const readQueued = session?.readQueued?.bind(session);
   const attachmentsFolder = session?.attachmentsFolder?.bind(session);
   const attachmentFile = session?.attachmentFile?.bind(session);
-  const attachmentsRoot = session?.attachmentsRoot?.bind(session);
+  const fileDoor = session?.fileDoor?.bind(session);
   const clearMarkers = session?.clearMarkers?.bind(session);
   return {
     list: async options => (await session?.turns?.(ferret, { strict: options?.strict === true })) ?? [],
@@ -45,7 +45,7 @@ export async function turns(
     ...(attachmentFile === undefined
       ? {}
       : { attachmentFile: async (id: string, name: string) => await attachmentFile(ferret, id, name) }),
-    ...(attachmentsRoot === undefined ? {} : { attachmentsRoot: async () => await attachmentsRoot(ferret) }),
+    ...(fileDoor === undefined ? {} : { fileDoor: async () => await fileDoor(ferret) }),
     ...(clearMarkers === undefined ? {} : { clearMarkers: async () => await clearMarkers(ferret) }),
   };
 }

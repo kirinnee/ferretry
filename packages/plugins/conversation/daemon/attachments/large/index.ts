@@ -26,15 +26,16 @@ const SWEEP_EVERY_MS = 60 * 60 * 1000;
 export function buildLargeFiles(needs: LargeFileNeeds) {
   const uploads = new Uploads({
     state: needs.state,
-    folderOf: async ferret => {
+    doorOf: async ferret => {
       if ((await needs.ferrets.get(ferret as FerretId)) === undefined) return undefined;
-      return await (await needs.ferrets.turns?.(ferret as FerretId))?.attachmentsRoot?.();
+      return await (await needs.ferrets.turns?.(ferret as FerretId))?.fileDoor?.();
     },
     store: needs.store,
     nowMs: () => needs.clock.nowMs(),
     randomHex: () => crypto.randomUUID().replaceAll('-', ''),
     pace: new RelayPace(() => needs.clock.nowMs()),
   });
+  void uploads.resume().catch(() => undefined);
   const stopSweep = needs.clock.every(milliseconds(SWEEP_EVERY_MS), () => void uploads.sweep().catch(() => undefined));
   return {
     uploads,
