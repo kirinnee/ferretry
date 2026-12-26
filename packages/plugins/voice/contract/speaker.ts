@@ -17,6 +17,19 @@ export const SpeakerLockRequestSchema = z.enum(['on', 'off']);
 export type SpeakerLockRequest = z.infer<typeof SpeakerLockRequestSchema>;
 
 /**
+ * HOW STRICT the lock is (Settings › Voice mode, and the small lock during a call): `normal` is the lock as it has always been. The
+ * bars of each level are the machine's (`daemon/lib/speaker/levels.ts`); the wire carries only the name. A start record carries it
+ * only when it is not `normal` (an older machine refuses a key it does not know), and a {@link LevelFrameSchema} frame changes it
+ * during a call, sent only to a machine that knows it.
+ */
+export const SpeakerLevelSchema = z.enum(['loose', 'normal', 'strict']);
+export type SpeakerLevel = z.infer<typeof SpeakerLevelSchema>;
+
+/** "Count this level from now on", as a text frame of the stream's one fixed size. Accepted whether or not the stream has the reply voice. */
+export const LevelFrameSchema = z.strictObject({ t: z.literal('level'), level: SpeakerLevelSchema });
+export type LevelFrame = z.infer<typeof LevelFrameSchema>;
+
+/**
  * Where the lock is in this call:
  *  - `learning`: no voiceprint yet; turns are accepted while the first seconds of voiced speech are learned;
  *  - `locked`: a voiceprint is held, and every turn is matched against it;
