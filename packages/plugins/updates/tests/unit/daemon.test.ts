@@ -355,6 +355,13 @@ describe('turning automatic install on is the owner’s act; turning it off is n
     expect([done.status, writes, phone.state.spent]).toEqual([200, [{ patch: { removeOldCopies: true } }], 1]);
   });
 
+  test('G22 both at once: the refusal names both', async () => {
+    const { writes, door } = recordingDoor();
+    const both = patch(door)(call({ autoInstall: true, removeOldCopies: true }, ferretStanding('F1' as never)));
+    await expect(both).rejects.toThrow(/turn on automatic updates and let an update delete old copies of the data/u);
+    expect(writes).toEqual([]);
+  });
+
   test('G22 turning it off needs no passkey and spends nothing', async () => {
     const { writes, door } = recordingDoor();
     const phone = remoteDevice(false);

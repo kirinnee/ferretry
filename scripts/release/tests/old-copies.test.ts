@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,7 +64,7 @@ const computer = (folder = '.ferretry') => {
   // `off` there is no daemon, and any other question than `daemon status` would start one.
   const bin = mkdtempSync(join(tmpdir(), 'old-copies-bin-'));
   dirs.push(bin);
-  const says = (made: { off?: boolean; answers?: readonly string[] }): void => {
+  const says = (made: { off?: boolean; answers?: readonly string[]; meanwhile?: string }): void => {
     const answers = made.answers ?? [ON];
     answers.forEach((answer, at) => writeFileSync(join(bin, `answer-${String(at + 1)}`), answer));
     rmSync(join(bin, 'asked'), { force: true });
@@ -74,6 +75,7 @@ echo "$*" >>'${bin}/asked'
 case "$*" in
   'daemon status') exit ${made.off === true ? '3' : '0'} ;;
   'update check --json')
+    ${made.meanwhile ?? ':'}
     n="$(grep -c 'update check' '${bin}/asked')"
     [ "$n" -le ${String(answers.length)} ] || n=${String(answers.length)}
     cat '${bin}/answer-'"$n" ;;
@@ -345,6 +347,102 @@ describe('what is never touched', () => {
   });
 });
 
+/** Copies made by the update script's own copy_folder and mark_copy, from a home with old files in it: only so the times prove something. */
+const madeByTheScript = (times: number) => {
+  const it = computer();
+  mkdirSync(join(it.home, 'state/deep'), { recursive: true });
+  for (const [file, age] of [
+    ['state/board', 3 * DAY],
+    ['state/deep/settings', 0],
+  ] as const) {
+    writeFileSync(join(it.home, file), 'old data');
+    utimesSync(join(it.home, file), it.now - age, it.now - age);
+  }
+  const text = readFileSync(join(import.meta.dir, '..', 'update.sh'), 'utf8');
+  const step = (name: string): string => new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}$`, 'mu').exec(text)?.[0] ?? '';
+  const names = Array.from({ length: times }, (_, at) => `.ferretry${nameOf(at + 1)}`);
+  for (const name of names) {
+    const ran = Bun.spawnSync(
+      [
+        'bash',
+        '-c',
+        `set -euo pipefail\nfail() { echo "$1" >&2; exit 1; }\n${step('copy_folder')}\n${step('mark_copy')}\ncopy_folder "$copy.part"\nmv -T "$copy.part" "$copy"\nmark_copy`,
+      ],
+      {
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', home: it.home, copy: join(it.user, name) },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+    expect([ran.exitCode, ran.stderr.toString()]).toEqual([0, '']);
+  }
+  return { ...it, names, at: (at: number, ...path: string[]): string => join(it.user, names[at] ?? '', ...path) };
+};
+
+describe('a copy somebody worked in since is no copy any more', () => {
+  /** A minute ahead: the file clock ticks in steps, and a write at the very moment of the mark could carry its time. */
+  const later = (path: string): void => utimesSync(path, Date.now() / 1000 + 60, Date.now() / 1000 + 60);
+
+  test('nobody touched them: the oldest two of five go', () => {
+    const it = madeByTheScript(5);
+    const ran = it.run();
+    expect(ran.err).toBe('');
+    expect(it.beside()).toEqual(withMarks(...it.names.slice(2)));
+  });
+
+  test('a file changed in one, and a new file deep in another: both stay, and it is said', () => {
+    const it = madeByTheScript(6);
+    writeFileSync(it.at(0, 'state/board'), 'new messages');
+    later(it.at(0, 'state/board'));
+    writeFileSync(it.at(1, 'state/deep/new'), 'new');
+    later(it.at(1, 'state/deep/new'));
+    const ran = it.run();
+    expect(it.beside()).toEqual(withMarks(...it.names.filter((_, at) => at !== 2)));
+    for (const at of [0, 1])
+      expect(ran.err).toContain(`Left alone: ${it.names[at] ?? ''} was changed after it was made`);
+    expect(readFileSync(it.at(0, 'state/board'), 'utf8')).toBe('new messages');
+  });
+
+  test('a file that was only deleted in one: its folder tells, and it stays', () => {
+    const it = madeByTheScript(4);
+    rmSync(it.at(0, 'state/deep/settings'));
+    later(it.at(0, 'state/deep'));
+    const ran = it.run();
+    expect(ran.err).toContain(`Left alone: ${it.names[0] ?? ''} was changed after it was made`);
+    expect(it.beside()).toEqual(withMarks(...it.names));
+  });
+
+  test('changed between the first look and the delete: it stays', () => {
+    const it = madeByTheScript(4);
+    it.says({
+      answers: [ON],
+      meanwhile: `echo now >'${it.at(0, 'state/now')}'; touch -d '+1 minute' '${it.at(0, 'state/now')}'`,
+    });
+    const ran = it.run();
+    expect(ran.err).toContain(`Left alone: ${it.names[0] ?? ''} was changed after it was made`);
+    expect(it.beside()).toEqual(withMarks(...it.names));
+  });
+});
+
+describe('the programs an update kept beside a copy', () => {
+  test('go with their copy, and only with it; a link in their place does not', () => {
+    const it = computer();
+    const names = [1, 2, 3, 4, 5].map(n => it.copy(n, 2 * DAY));
+    for (const at of [0, 3]) mkdirSync(join(it.user, `${names[at] ?? ''}.programs`));
+    mkdirSync(join(it.user, 'my-programs'));
+    symlinkSync(join(it.user, 'my-programs'), join(it.user, `${names[1] ?? ''}.programs`));
+    it.run();
+    expect(it.beside()).toEqual(
+      [
+        'my-programs',
+        `${names[1] ?? ''}.programs`,
+        `${names[3] ?? ''}.programs`,
+        ...withMarks(...names.slice(2)),
+      ].sort(),
+    );
+  });
+});
+
 describe('a delete that did not end', () => {
   test('cut off half way: what is left never looks like a good copy, and the next run finishes it', () => {
     const it = computer();
@@ -368,12 +466,14 @@ describe('a delete that did not end', () => {
 
   test('a copy that cannot be put aside stays as it is', () => {
     const it = computer();
-    const name = it.copy(1, 9 * DAY);
+    const name = it.copy(1, 9 * DAY, { nix: true });
     mkdirSync(join(it.user, `${name}.part`));
-    const names = [2, 3, 4].map(n => it.copy(n, 2 * DAY));
+    const names = [2, 3, 4].map(n => it.copy(n, 2 * DAY, { nix: n === 4 }));
     const ran = it.run();
     expect(ran.out).toContain(`Left alone: ${name} could not be put aside`);
-    expect(it.beside()).toEqual([`${name}.part`, ...withMarks(name, ...names)].sort());
+    // Whole as it was, with what makes it a way back.
+    const ways = [name, names[2] ?? ''].map(folder => `${folder}.nix-generation`);
+    expect(it.beside()).toEqual([`${name}.part`, ...ways, ...withMarks(name, ...names)].sort());
     expect(readFileSync(join(it.user, name, 'state/board'), 'utf8')).toBe('old data');
   });
 });

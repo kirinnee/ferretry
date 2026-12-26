@@ -15,6 +15,7 @@ set -euo pipefail
 #     with a time in the future, and the one `nix-update.sh back` would take.
 #   - The yes of the owner is asked again before EACH delete, of the daemon that runs now: turned off meanwhile, off, or no answer
 #     means nothing more is deleted.
+#   - A copy in which anything was changed since its mark was written is somebody's work, no copy any more: left alone.
 #   - The home itself, and a folder its state or config lives in, is never deleted, whatever its name.
 #   - `-newer-` and `-back-` folders are never looked at: what a person did since an update is not a copy.
 #   - It holds the lock of both update scripts, so no update and no way back runs beside it.
@@ -91,6 +92,16 @@ is_wanted() {
   grep -q '"removeOldCopies":true' <<<"${answer}"
 }
 
+# Whether nothing in the copy $1 was written after its mark, which the update writes last: tar keeps the old times. A second Ferretry
+# that runs on the copy writes in it at once. When it cannot be told, it was.
+is_untouched() {
+  changed="$(find "$1" -newer "$1.update-copy" -print -quit 2>/dev/null)" && [ -z "${changed}" ]
+}
+
+say_touched() {
+  say "📝 Left alone: $(basename "$1") was changed after it was made" >&2
+}
+
 # "number made folder" of the mark $1 when its copy is whole and really the one that was marked. Anything else is left alone, and
 # said, except a copy a person deleted.
 whole_copy() {
@@ -100,6 +111,10 @@ whole_copy() {
   if mark="$(read_mark "$1")"; then
     read -r number inode made <<<"${mark}"
     if is_marked_folder "${folder}" "${inode}" && [ -f "${folder}/home.json" ] && ! is_live "${folder}"; then
+      if ! is_untouched "${folder}"; then
+        say_touched "${folder}"
+        return 0
+      fi
       echo "${number} ${made} ${folder}"
       return 0
     fi
@@ -141,8 +156,11 @@ ask_or_stop() {
 delete_copy() {
   ask_or_stop
   if is_live "$1"; then return 0; fi
-  # First what makes it a way back, then its good name: from here on it is an unfinished copy to everybody.
-  rm -f "$1.nix-generation"
+  if ! is_untouched "$1"; then
+    say_touched "$1"
+    return 0
+  fi
+  # Its good name goes first, then what makes it a way back: from here on it is an unfinished copy to everybody.
   if [ -e "$1.part" ] || [ -L "$1.part" ] || ! mv -T "$1" "$1.part"; then
     say "📝 Left alone: $(basename "$1") could not be put aside"
     return 0
@@ -155,7 +173,12 @@ remove_part() {
   say "🧹 Deleting the old copy $(basename "$1") (${size:-size not known})"
   # A folder without the right to write in it would keep its files.
   find "$1.part" -xdev -type d ! -perm -700 -exec chmod u+rwx {} + 2>/dev/null || true
+  rm -f "$1.nix-generation"
   if rm -rf --one-file-system "$1.part" 2>/dev/null && [ ! -e "$1.part" ]; then
+    # The old programs an update kept beside it when the new ones did not run: they belong to this copy.
+    if [ ! -L "$1.programs" ] && [ -d "$1.programs" ] && [ -O "$1.programs" ]; then
+      rm -rf --one-file-system "$1.programs" 2>/dev/null || true
+    fi
     rm -f "$1.update-copy"
     say "🧹 Deleted the old copy $(basename "$1") (${size:-size not known})"
   else

@@ -160,9 +160,15 @@ turning it off counts at once. A Ferretry that is off is not started for the que
 - **What stays:** the three newest copies, the newest one at least a day old, and the one the way back of Nix takes.
 - **What it may touch:** only a copy with the mark an update wrote beside it (`<copy>.update-copy`: a running number, the folder's inode, the
   time). "Newest" is the number, so a clock that was turned back changes nothing. A copy from before Dec 26, 2026 has no mark and is never deleted.
+- **What it leaves alone, and says so:** a copy in which anything was written after its mark. A person can run a second Ferretry on a copy
+  (`FY_HOME=<copy>`); what is done there is no copy any more.
 - **What it never touches:** the folder the home, its state or its config lives in, `-newer-` and `-back-` folders, a link, a folder a
   person made or named.
 - **Beside an update or a way back** it does nothing: all three scripts take one lock.
+- **With a copy go** the old programs an update kept beside it (`<copy>.programs`) when the new ones did not run.
+- **When the disk is too full already**, the update refuses and nothing is cleaned up: delete one old copy by hand, then update.
+- **Going back to an older version:** it does not know the setting, says so in one line and deletes nothing. Back on a newer one, the
+  setting waits for the owner's confirmation again.
 - Each delete is two lines, before and after, with the name and the size, in `logs/old-copies.log` of the Ferretry folder.
 
 ## The real 5.0 by Nix

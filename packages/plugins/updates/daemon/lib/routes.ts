@@ -103,7 +103,10 @@ export function updateRoutes(
       if (patch.autoInstall === true || patch.removeOldCopies === true) {
         const refused = claimOwnerOnly(
           call,
-          patch.autoInstall === true ? 'turn on automatic updates' : 'let an update delete old copies of the data',
+          [
+            ...(patch.autoInstall === true ? ['turn on automatic updates'] : []),
+            ...(patch.removeOldCopies === true ? ['let an update delete old copies of the data'] : []),
+          ].join(' and '),
         );
         if (refused !== undefined) return refused;
       } else if (isFerretCall(call)) {
