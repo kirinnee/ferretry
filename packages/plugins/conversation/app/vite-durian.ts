@@ -216,7 +216,8 @@ export function drawnStyles(css: string): string {
   return marks
     .flatMap((mark, at) => (SHEETS.has(names[at] ?? '') ? [css.slice(mark.index, marks[at + 1]?.index)] : []))
     .join('')
-    .replace(/@font-face\s*\{[^}]*\}\s*/gu, '');
+    .replace(/@font-face\s*\{[^}]*\}\s*/gu, '')
+    .replace(/[^{}]*:not\(\.dh-turn\)[^{}]*\{[^{}]*\}/gu, '');
 }
 
 /**
