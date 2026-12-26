@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import { buildLeadReport } from '../../daemon/lib/lead-report.ts';
 import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -324,8 +325,15 @@ describe('moving a ferret before its login is cut off', () => {
     expect(r.leads.length).toBeGreaterThan(0);
     expect(r.leads.every(lead => lead.leadOnly === true)).toBe(true);
     const said = JSON.stringify(r.leads.map(lead => lead.cause));
-    expect(said).toContain('Automatic moves are not allowed for');
+    expect(said).toContain('automatic moves are not allowed for');
     expect(said).not.toContain('no_login');
+    // The words as the lead reads them: one sentence, one full stop, no capital in the middle.
+    const cause = r.leads[0]?.cause;
+    expect(cause).toBeDefined();
+    const report = buildLeadReport({ id: 's1', name: 'Ferret' }, cause as NonNullable<typeof cause>);
+    expect(report.why).toContain('The Warden did not move it: automatic moves are not allowed for claude-');
+    expect(report.why).not.toContain('..');
+    expect(report.why).not.toContain(': Automatic');
     expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
     expect(r.notices).toEqual([]);
   });
