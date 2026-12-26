@@ -12,7 +12,9 @@ import { createRoot } from 'react-dom/client';
 import '../../../../app/features/agenda/ask-list.css';
 import '../../../../app/features/places/places.css';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
+import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
+import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
 import { FerretNames } from '../../../../app/lib/ferret-names.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
@@ -104,7 +106,10 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       };
     return { etag: 'A6.v1', action: { type: 'got-it' } };
   }
-  if (route === 'POST /v1/agendas/:id/answer') return { answered: true };
+  if (route === 'POST /v1/agendas/:id/answer') {
+    if (stale) throw Object.assign(new Error('the agenda changed'), { status: 409, code: 'ask_changed' });
+    return { answered: true };
+  }
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
   if (route === 'GET /v1/search')
     return {
@@ -138,11 +143,17 @@ const client = {
   subscribe: () => () => undefined,
 };
 
+const store = new AskStore();
 const runtime = {
   client,
-  store: new AskStore(),
+  store,
   names: new FerretNames(),
-  answers: { give: async () => 'sent' },
+  answers: new AgendaAnswers(
+    store,
+    () => client as never,
+    () => undefined,
+    { backend: new MemoryAgendaOutboxBackend() },
+  ),
   connection: daemonConnection({ daemonId: 'fy_daemon_scene' }),
   name: 'This machine',
   clearPort: { clientFor: () => undefined },

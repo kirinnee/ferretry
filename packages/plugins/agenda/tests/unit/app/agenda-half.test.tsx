@@ -47,15 +47,18 @@ describe('the half’s surfaces', () => {
   test('names every screen, panel and setting the manifest declares, and loads each on first use', async () => {
     const { client } = clientOf();
     const half = app.build?.({ manifest, client });
-    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask', 'agenda-topic']);
+    expect(Object.keys(half?.screens ?? {}).sort()).toEqual(['agenda', 'agenda-ask']);
     expect(Object.keys(half?.settings ?? {})).toEqual(['agenda']);
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'agenda-message',
       'ferret-agenda',
       'ferret-agenda-line',
       'ferret-agenda-mode',
       'home-needs',
       'needs-you',
       'notification-mute',
+      'topic-decisions',
+      'topic-log',
     ]);
     expect((half?.panels['notification-mute'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
@@ -151,6 +154,7 @@ describe('the lazily loaded views', () => {
     const provides = app.shell;
     await load(half?.panels['ferret-agenda-line'], { subject: 'ferret-1' });
     await load(half?.panels['ferret-agenda-mode'], { subject: 'ferret-1' });
+    await load(half?.panels['agenda-message']);
     await load(half?.settings.agenda, {});
     await load(provides.deviceSettings?.['notification-mute']);
     await load(provides.device?.['deep-link'], { rows: [] });

@@ -350,7 +350,7 @@ the same `fleet.configured` audit line. An eleventh capability would be a Gate c
   - a **core** piece is refused (400 `core_plugin`);
   - turning one **off** names the running plugins that need it first (409 `plugin_needed_by`, with `ids`); `withDependents: true` confirms and they go
     along; turning one **on** names what it needs that is off (409 `plugin_needs_off`); `withNeeds: true` turns them on too;
-  - Board and Agenda ride one `work` switch, so turning either on says both start (`shown`);
+  - Board, Agenda and Topics are three plugins on one `work` line: turning one on writes `work: on` and an `off` line for each of the other two that was not on, so only the one asked for starts (`shown` is `ids`); with `work` already on it only turns its own `off` line to `on`;
   - a plugin that **starts off** (`startsOff: true` in its manifest) is off while `plugins.yaml` has no line for it, and turning it on
     writes one. That first `on` line loosens like any other, in a press and in a hand edit. Ferretry never writes the line by itself, an update
     included, and the last accepted set never brings such a plugin back. Nothing that starts on may need it (the `starts-off-closed` check);

@@ -76,7 +76,7 @@ const healthy = new FakeTransport(request =>
 );
 const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
 if (state !== 'not-paired' && state !== 'not-paired-other')
-  list.add({ daemon: 'ws', machine: 'pebox', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
+  list.add({ daemon: 'ws', machine: 'garden', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
 if (state === 'refused' || other)
   list.add({ daemon: 'lap', machine: 'kirin-laptop', deviceId: 'dev2', address: 'http://127.0.0.1:40246' });
 const runtime = new ShellRuntime({

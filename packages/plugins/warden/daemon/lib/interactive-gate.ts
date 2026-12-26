@@ -92,15 +92,15 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'go-on-at-reset',
-    driven: 'later',
-    said: `Goes on at the limit's reset, once, only if the newest turn FAILED on the limit and Claude does not go on by itself (${OWNER_WORDS}); not built: nothing can prove the failed turn yet`,
+    driven: 'runs',
+    said: `Goes on at the limit's reset, once, only if the newest turn was CUT by the limit (the ferret still reads rate_limited a minute after the reset: Claude that goes on by itself clears it) and the owner lets the Warden resume alone (${OWNER_WORDS})`,
     date: SAID,
     reader: { kind: 'auto-move' },
   },
   {
     id: 'go-on-after-signin',
     driven: 'later',
-    said: `Goes on after a sign-in, once, only if the newest turn FAILED on the ended login (${OWNER_WORDS}); not built: nothing can prove the failed turn yet`,
+    said: `Goes on after a sign-in, once, only if the newest turn FAILED on the ended login (${OWNER_WORDS}); not built: nothing can prove the turn was cut. The login's sign-in is Logins' level over EVERY live ferret on it (also one sitting at its prompt), the status is rewritten on the restore, and Ferrets reads the ended-login word of a transcript only as a hint, so a ferret whose turn had ended could not be told from one that was cut`,
     date: SAID,
     reader: { kind: 'auto-move' },
   },

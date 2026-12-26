@@ -6,13 +6,13 @@
  *   whole item is still the one on screen. Every other item is put off by the owner's snooze.
  * - Undo (`until` null): an unsnooze. On an agenda object the ferret's own route refuses it (the generic snooze verb is not for an
  *   agenda), so it goes by the owner's own machine route, which takes the item by its id.
- * - A line that broke after the reply went out is `maybe`: nobody knows, and nothing says "Back at".
+ * - A Later is an answer like any other: it is on this device when the act is done (`PostedAnswer`), and goes out behind the owner's back.
+ *   An Undo waits for the machine, for it can only undo a Later that arrived.
  */
 
-import { mayHaveArrived } from './agenda-call.ts';
 import type { AgendaRuntime } from './agenda-runtime.ts';
-import { type AgendaRound, answerAgendaRound, readAgendaRound } from './agenda-round.ts';
-import type { AnswerOutcome } from './ask-answers.ts';
+import { type AgendaRound, readAgendaRound } from './agenda-round.ts';
+import type { PostedAnswer } from './ask-answers.ts';
 import { snoozeBody } from './ask-answer.ts';
 import type { AskRow } from '../../contract/index.ts';
 import type { DaemonId } from './machine.ts';
@@ -43,15 +43,14 @@ export const laterAct = async (
   item: Item,
   seen: SeenRound | undefined,
   until: string | null,
-): Promise<AnswerOutcome> => {
-  if (seen === undefined || until === null)
-    return await runtime.answers.give(daemon, item, snoozeBody(item, until), seen !== undefined);
-  const round = seen.again ? await sameNow(runtime, seen.round) : seen.round;
-  try {
-    await answerAgendaRound(runtime.client, round, { type: 'later', until });
-    return 'sent';
-  } catch (failure) {
-    if (mayHaveArrived(failure)) return 'maybe';
-    throw failure;
+): Promise<PostedAnswer> => {
+  if (until === null) {
+    const outcome = runtime.answers.give(daemon, item, snoozeBody(item, null), seen !== undefined);
+    outcome.catch(() => undefined);
+    return { kept: false, outcome };
   }
+  if (seen === undefined)
+    return await runtime.answers.post(daemon, item, { route: 'act', body: snoozeBody(item, until) });
+  const round = seen.again ? await sameNow(runtime, seen.round) : seen.round;
+  return await runtime.answers.reply(daemon, item, round, { type: 'later', until });
 };

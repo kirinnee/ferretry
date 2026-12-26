@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { RouterProvider, WithAppHooks } from '@ferretry/app/testing';
+import { PageCoveredProvider } from '@ferretry/app/testing/router';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { ScreenHrefProvider } from '@ferretry/app';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
@@ -159,7 +160,7 @@ const rig = () => {
     },
   };
   /** The app with `open` on screen: the call host outside the page, and that ferret's chat (or no chat: another page). */
-  const app = (open: string | null): ReactElement => (
+  const app = (open: string | null, covered = false): ReactElement => (
     <WithAppHooks provided={{ [CONVERSATION_FOLLOW_FERRET_HOOK]: follow }}>
       <VoiceClientProvider client={client as unknown as VoicePluginClient}>
         <LiveVoiceSettingsProvider store={settings}>
@@ -168,15 +169,18 @@ const rig = () => {
             {open === null ? (
               <p data-page="" />
             ) : (
-              <div data-chat={open} key={open}>
-                <surfaces.AutoReadPanel subject={open} {...chat([])} />
-                <surfaces.VoiceModePanel
-                  fallback={<textarea data-composer="" />}
-                  subject={open}
-                  turn={{ state: 'working', live: true }}
-                />
-                <surfaces.VoiceModeButtonPanel subject={open} />
-              </div>
+              // The shell tells the page, never the call host outside it, that an overlay covers it.
+              <PageCoveredProvider value={covered}>
+                <div data-chat={open} key={open}>
+                  <surfaces.AutoReadPanel subject={open} {...chat([])} />
+                  <surfaces.VoiceModePanel
+                    fallback={<textarea data-composer="" />}
+                    subject={open}
+                    turn={{ state: 'working', live: true }}
+                  />
+                  <surfaces.VoiceModeButtonPanel subject={open} />
+                </div>
+              </PageCoveredProvider>
             )}
           </ReadAloudProvider>
         </LiveVoiceSettingsProvider>
@@ -324,6 +328,28 @@ describe('a voice call goes on when the person opens another page', () => {
     expect(r.micStops()).toBe(1);
     expect(r.unfollowed()).toBe(1);
     expect(q('[data-call-bar]')).toBeNull();
+  });
+
+  test('an overlay over the call’s own chat brings the call bar with Mute and End; closing it gives the chat its controls back', async () => {
+    const r = await onCall();
+    const under = (covered: boolean) => r.app(A, covered);
+    expect(q('[data-call-bar]')).toBeNull();
+    const opened = r.opened();
+    await mounted?.render(under(true));
+    await settle();
+    expect(q(`[data-call-bar="${A}"]`), 'the chat cannot be pressed, so the bar stands').not.toBeNull();
+    expect(q('[data-call-bar-mute]')).not.toBeNull();
+    expect(r.store.get(A).active).toBe(true);
+    expect(r.opened(), 'the same stream').toBe(opened);
+    await mounted?.render(under(false));
+    await settle();
+    expect(q('[data-call-bar]')).toBeNull();
+    expect(r.opened()).toBe(opened);
+    await mounted?.render(under(true));
+    await settle();
+    await click('[data-call-bar-end]');
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.micStops()).toBeGreaterThan(0);
   });
 
   test('Talk on another ferret asks first; Cancel keeps the call, End starts the new one', async () => {

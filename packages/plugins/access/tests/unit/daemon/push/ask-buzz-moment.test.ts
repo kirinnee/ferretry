@@ -4,6 +4,7 @@ import {
   askBuzzKind,
   askBuzzWords,
   type BuzzableAsk,
+  raisedSince,
 } from '../../../../daemon/lib/push/ask-buzz-moment.ts';
 
 const ask = (extra: Partial<BuzzableAsk> = {}): BuzzableAsk => ({
@@ -37,6 +38,19 @@ describe('which asks buzz the phone by themselves', () => {
     expect(askBuzzKind(ask({ type: 'notice', urgency: 3, waiting: 'ferret' }))).toBeUndefined();
   });
 
+  test('a decision about a task is a task’s question, though it is stored about the machine', () => {
+    const decision = { agendaOn: true };
+    expect(askBuzzKind(ask({ type: 'agenda', decision }))).toBe('card-ask');
+    expect(askBuzzKind(ask({ type: 'agenda' }))).toBeUndefined();
+    expect(askBuzzKind(ask({ type: 'agenda', decision, waiting: 'snoozed' }))).toBeUndefined();
+  });
+
+  test('an ask counts as new from the moment the daemon started', () => {
+    const started = '2026-12-25T21:00:00.000Z';
+    expect(raisedSince({ at: '2026-12-25T21:00:00.000Z' as never }, started)).toBe(true);
+    expect(raisedSince({ at: '2026-12-25T20:59:59.999Z' as never }, started)).toBe(false);
+  });
+
   test('its ledger key is the machine-wide id', () => {
     expect(askBuzzKey('A7')).toBe('ask:A7');
   });
@@ -48,6 +62,7 @@ describe('what the buzz says and where a tap opens', () => {
       tag: 'agenda-f1:A7',
       title: 'Pick a colour',
       body: 'Pick a colour',
+      kind: 'agenda',
       url: '/ferrets/f1/chat?ask=A7',
     });
   });
@@ -77,6 +92,20 @@ describe('what the buzz says and where a tap opens', () => {
 
   test("an ask raised by a ferret about something else still opens that ferret's chat", () => {
     expect(askBuzzWords(ask({ raisedBy: 'agent', from: 'f2' })).url).toBe('/ferrets/f2/chat?ask=A7');
+  });
+
+  test('a decision says its title alone, and opens where its buttons are', () => {
+    const plan = (decision: BuzzableAsk['decision']) =>
+      askBuzzWords(ask({ type: 'agenda', title: 'Approve the plan: Garden badge', decision }));
+    expect(plan({ ferret: 'f1', agendaOn: true })).toEqual({
+      tag: 'agenda-:A7',
+      title: 'Approve the plan: Garden badge',
+      body: 'Approve the plan: Garden badge',
+      kind: 'agenda',
+      url: '/agenda?ask=A7',
+    });
+    expect(plan({ ferret: 'f1', agendaOn: false }).url).toBe('/ferrets/f1/chat?ask=A7');
+    expect(plan({ agendaOn: false }).url).toBe('/?ask=A7');
   });
 
   test('a machine notice has no chat: it opens the Agenda page at the ask', () => {

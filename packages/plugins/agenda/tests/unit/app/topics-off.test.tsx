@@ -6,24 +6,15 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
-import type { ScreenProps } from '@ferretry/kernel/manifest';
+import { ITEM_TOPIC_PAGE_SLOT } from '../../../contract/index.ts';
 import type { ReactNode } from 'react';
+import { StandInItemTopicPage } from '../../support/app/topic-page-host.tsx';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../app/features/agenda/item/item-round.tsx';
 import { PlacesPage } from '../../../app/features/places/places-page.tsx';
 import { TOPICS_OFF_LINE, TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
 import type { Place } from '../../../app/lib/places.ts';
-import { createAgendaTopicScreen } from '../../../app/views/agenda-topic-screen.tsx';
-import {
-  AGENDA_SCREENS,
-  click,
-  goTo,
-  here,
-  mountShell,
-  spin,
-  tableOf,
-  typeInto,
-} from '../../support/app/agenda-mount.tsx';
+import { AGENDA_SCREENS, click, goTo, mountShell, spin, tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
 import { full, row } from '../../support/app/ask-world.ts';
 import { calledOn, placesWorld } from '../../support/app/places-world.ts';
 import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
@@ -56,10 +47,18 @@ const shell = (says: Says, others: readonly string[] = []) => {
       connection: () => ({ kind: 'connected' }),
       reach: () => ({}),
       place: () => null,
+      // Topics' panel for a page of a topic inside an item is in its slot only where the plugin is on
+      half: () => ({ kind: 'ready', panels: { 'item-topic-page': StandInItemTopicPage } }),
     },
     views: { screens: new Map() },
     routes: { href: () => undefined },
-    plan: { named: () => undefined, panels: () => [] },
+    plan: {
+      named: () => undefined,
+      panels: (slot: string) =>
+        slot === ITEM_TOPIC_PAGE_SLOT && says === 'on'
+          ? [{ plugin: 'topics', id: 'item-topic-page', slot, order: 0 }]
+          : [],
+    },
   } as never;
 };
 
@@ -145,9 +144,15 @@ describe('the places while topics are off', () => {
     expect(root.querySelector('[data-asks-reading]')).toBeNull();
     const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
     expect(box.placeholder).toBe('Search agendas and tasks');
-    await typeInto(box, 'ship');
-    expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
-    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
+    // The box waits until the typing pauses: on a busy computer that pause would really pass here.
+    const clock = installManualClock();
+    try {
+      await typeInto(box, 'ship');
+      expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
+      expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
+    } finally {
+      clock.restore();
+    }
   });
 
   for (const says of ['on', 'never heard of it'] as const)
@@ -211,74 +216,13 @@ describe('the search box while Tasks are off', () => {
   });
 });
 
-describe('an old link to a topic', () => {
-  const screen = async (says: Says) => {
-    goTo('/d/x/topic/A1');
-    const world = topicWorld();
-    const Screen = createAgendaTopicScreen(world.runtime);
-    return { world, root: await draw(says, <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />) };
-  };
-
-  it('says one sentence, with the way back, and asks the machine nothing', async () => {
-    const { root, world } = await screen('off');
-    expect(root.querySelector('[data-topics-off] [role="status"]')?.textContent).toBe(TOPICS_OFF_LINE);
-    expect(world.asked).toEqual([]);
-    await click(root, { text: 'Back' });
-    expect(here()).toContain('/agenda');
-  });
-
-  it('is the topic when they are on', async () => {
-    const { root } = await screen('on');
-    expect(root.querySelector('[data-topics-off]')).toBeNull();
-    expect(root.querySelector('[data-topic="A1"]')?.textContent).toContain('Ship the topic page');
-  });
-
-  it('says the same where a topic opens as an ask, and shows nothing of the topic', async () => {
+describe('a topic opened as an ask', () => {
+  it('says the same sentence, and shows nothing of the topic', async () => {
     const world = placesWorld({});
     world.daemon.asks.A40 = full(40, { type: 'topic', title: 'Release', why: 'The words of the topic' });
     const root = await draw('off', <AskPage ask="A40" onBack={() => undefined} runtime={tableOf(world).runtime} />);
     expect(root.querySelector('[data-topics-off]')?.textContent).toBe(TOPICS_OFF_LINE);
     expect(root.textContent).not.toContain('The words of the topic');
-  });
-});
-
-describe('a topic page while Tasks or Loops are off', () => {
-  const page = async (others: readonly string[], tab: string) => {
-    goTo(`/d/x/topic/A1?tab=${tab}`);
-    const Screen = createAgendaTopicScreen(topicWorld().runtime);
-    return draw('on', <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />, others);
-  };
-  const shown = (root: ParentNode) =>
-    [...root.querySelectorAll('[role="tab"][data-tab]')]
-      .map(each => each.getAttribute('data-tab'))
-      .filter(each => each !== 'pages');
-  const open = (root: ParentNode) => root.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab');
-
-  for (const [plugin, tab, word] of [
-    ['board', 'tasks', 'Tasks'],
-    ['loops', 'watches', 'Watches'],
-  ] as const)
-    it(`has no ${word} tab with ${plugin} off, and an old link to it opens Now`, async () => {
-      const root = await page([plugin], tab);
-      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log'].filter(each => each !== tab));
-      expect(open(root)).toBe('now');
-      expect(root.querySelector('[role="tabpanel"]')?.id).toBe('fy-topic-panel-now');
-      expect(root.querySelector('[data-empty]')).toBeNull();
-      expect(root.querySelector('[role="tablist"]')?.textContent).not.toContain(word);
-    });
-
-  it('has neither with both off, and each link still opens its own tab with both on', async () => {
-    const none = await page(['board', 'loops'], 'log');
-    expect(shown(none)).toEqual(['now', 'decisions', 'log']);
-    expect(open(none)).toBe('log');
-    await mounted?.unmount();
-    for (const tab of ['tasks', 'watches']) {
-      const root = await page([], tab);
-      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
-      expect(open(root)).toBe(tab);
-      await mounted?.unmount();
-    }
-    mounted = null;
   });
 });
 

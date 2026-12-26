@@ -20,6 +20,12 @@ export interface OpenQuestions {
   readonly more: boolean;
 }
 
+/** An open item a plugin raised in which the owner DECIDES about a task (a plan to approve, work nobody else has seen), never one that only wants to be read. */
+export interface OwnerDecision {
+  /** The ferret of the task, in whose chat the question stands while no plugin draws it; absent when it cannot be told. */
+  readonly ferret?: string;
+}
+
 /**
  * What a FERRET gets of the owner's questions about ITS OWN tasks: the title and the tasks, nothing else. No premise, no round, no answer,
  * no prompt and no config value of what the question shows: only that the owner was asked, so that the ferret asks nothing twice.

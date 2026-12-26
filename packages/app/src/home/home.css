@@ -128,7 +128,7 @@
 }
 
 /* ---- a card and its title ---- */
-.fy-hm {
+.fy-home-card {
   background: var(--surface);
   border: var(--stroke-panel) solid var(--border);
   border-radius: var(--radius-panel);
@@ -216,7 +216,7 @@
 .fy-needs .fy-slot {
   gap: 0;
 }
-.fy-needs .fy-hm {
+.fy-needs .fy-home-card {
   padding-bottom: 4px;
 }
 .fy-needs .fy-hm__note {

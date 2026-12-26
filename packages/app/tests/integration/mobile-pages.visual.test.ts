@@ -165,7 +165,7 @@ describe('no page scrolls sideways at a phone width', () => {
 describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no bottom bar)', () => {
   for (const { width } of [PHONE])
     it.concurrent(`at ${width}: no bottom bar; the menu opens a drawer whose dock holds every place, each a finger tall, none over the next`, async () => {
-      const { tab, close } = await open(width, 'light', '/d/ws/agenda', '.fy-main');
+      const { tab, close } = await open(width, 'light', '/d/ws/board', '.fy-main');
       try {
         expect(await tab.locator('.fy-nav--bottom, [data-slot="bottom"]').count(), 'no bottom bar').toBe(0);
         await tab.click('button[aria-label="Menu"]');

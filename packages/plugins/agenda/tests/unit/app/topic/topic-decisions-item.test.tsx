@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
-import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
+import { TopicPage } from '../../../support/app/topic-page-host.tsx';
 import { mountShell } from '../../../support/app/agenda-mount.tsx';
 import { openAgenda, summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 

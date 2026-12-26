@@ -1,6 +1,5 @@
-/** The pure watch rules (work-model piece D): spec, schedule, filter chain, quiet counter, wake line, window, and the watch-started event. */
+/** The pure watch rules (work-model piece D): spec, schedule, filter chain, quiet counter, wake line and window. */
 export * from './decide.ts';
-export * from './events.ts';
 export * from './observation.ts';
 export * from './rules.ts';
 export * from './schedule.ts';
