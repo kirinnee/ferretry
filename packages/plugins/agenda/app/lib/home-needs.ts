@@ -9,6 +9,7 @@
  * (that is Logins' line), unless Logins cannot draw its own: then the notice stays. Logins' reminders are drawn: nobody else says them.
  */
 
+import { ferretOf } from './ask-answer.ts';
 import { summaryOf } from './ask-view.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
@@ -107,7 +108,7 @@ const signInLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] =>
     .filter(row => isSignIn(row) && row.state === 'open')
     .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
     .map(row => {
-      const ferret = row.from ?? (row.about.kind === 'ferret' ? row.about.ref : undefined);
+      const ferret = ferretOf(row);
       return {
         key: `sign-in:${row.id}`,
         tone: 'accent',
