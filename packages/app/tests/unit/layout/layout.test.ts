@@ -176,7 +176,7 @@ describe('the layout item', () => {
       side: 'bottom',
       style: 'dock',
       labels: 'icons',
-      items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+      items: ['ferrets', 'agenda', 'projects', 'insights', 'settings'],
     });
     // The ferret list is the first bottom-nav item on a phone (S-0231: no Ferrets drawer).
     const bottom = planFrame(phone, views).nav.entries[0];
@@ -304,8 +304,6 @@ describe('the frame plan', () => {
     expect(plan.nav.entries.map(e => (e.kind === 'screen' ? `${e.screen.plugin}.${e.screen.id}` : e.item))).toEqual([
       'ferrets.ferrets',
       'agenda.agenda',
-      'asks.asks',
-      'board.board',
       'projects.projects',
       'usage.insights',
       'settings',
