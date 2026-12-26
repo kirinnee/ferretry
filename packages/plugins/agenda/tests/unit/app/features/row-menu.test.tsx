@@ -197,6 +197,7 @@ describe('what the menu does', () => {
   it('puts an agenda off by its own round, read at the press, and says when that round is over or unreadable', async () => {
     const { root, world } = await draw([agenda(1), agenda(2), agenda(3)], w => {
       w.daemon.agendas = { A1: round('A1'), A2: round('A2', { state: 'answered' }), A3: { id: 'A3' } };
+      w.daemon.asks = { A1: full(1, { type: 'agenda' }) };
     });
     await choose(root, 'A1', 'tomorrow');
     expect(posts(world).map(each => [each.route, each.params])).toEqual([
@@ -207,6 +208,21 @@ describe('what the menu does', () => {
     expect(said(root, 'A2')).toBe('That round is not open any more.');
     await choose(root, 'A3', 'tomorrow');
     expect(said(root, 'A3')).toBe('The item could not be read.');
+    expect(posts(world)).toHaveLength(1);
+  });
+
+  it('does not put off an agenda that was rewritten since the list was read, and shows the new words', async () => {
+    const { root, world } = await draw([agenda(1)], w => {
+      w.daemon.agendas = { A1: round('A1') };
+      w.daemon.asks = { A1: full(1, { type: 'agenda', title: 'Another question' }) };
+    });
+    world.daemon.pages[''] = page([agenda(1, { title: 'Another question' })]);
+    await choose(root, 'A1', 'tomorrow');
+    expect(posts(world)).toEqual([]);
+    expect(said(root, 'A1')).toBe('It was rewritten meanwhile. Look at it again first.');
+    expect(root.querySelector('[data-ask="A1"] .fy-ask-row__title')?.textContent).toBe('Another question');
+    world.daemon.agendas = { A1: round('A1') };
+    await choose(root, 'A1', 'tomorrow');
     expect(posts(world)).toHaveLength(1);
   });
 

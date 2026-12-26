@@ -209,19 +209,25 @@ describe('the agenda chip above the composer', () => {
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
-  it('has a menu on every row, and a press in that menu leaves the list open', async () => {
+  it('has a menu on every row, and a press in that menu or beside it leaves the list open', async () => {
     const { root } = await chipOf([...MIXED]);
     await click(root, '[data-agenda-line]');
     expect(sheet(root)?.querySelectorAll('[data-row-more]').length).toBe(
       sheet(root)?.querySelectorAll('[data-ask]').length,
     );
     await click(root, '[data-agenda-drawer] [data-ask="A2"] [data-row-more]');
-    const choice = document.querySelector('[data-menu-key="own"]') as Element;
-    await interact(() => {
-      const press = new Event('pointerdown', { bubbles: true });
-      Object.assign(press, { clientY: -1 });
-      choice.dispatchEvent(press);
-    });
+    const press = (selector: string) =>
+      interact(() => {
+        const event = new Event('pointerdown', { bubbles: true });
+        Object.assign(event, { clientY: -1 });
+        document.querySelector(selector)?.dispatchEvent(event);
+      });
+    // Beside the menu: that press closes the menu alone.
+    await press('[data-context-menu-dismiss]');
+    expect(document.querySelector('[data-context-menu]')).toBeNull();
+    expect(sheet(root)).not.toBeNull();
+    await click(root, '[data-agenda-drawer] [data-ask="A2"] [data-row-more]');
+    await press('[data-menu-key="own"]');
     expect(sheet(root)).not.toBeNull();
     await click(document, '[data-menu-key="own"]');
     expect(sheet(root)?.querySelector('[data-ask="A2"] [data-row-below]')).not.toBeNull();

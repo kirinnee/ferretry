@@ -5,7 +5,8 @@
  * One menu serves a whole list, and nothing is read for a row until its owner chooses something: a list of a hundred rows asks the machine for
  * nothing more than the list.
  *
- * - **Later** and **Bring back** go through the one way an item is put off (`lib/later-act.ts`); an agenda's round is read at the press.
+ * - **Later** and **Bring back** go through the one way an item is put off (`lib/later-act.ts`); an agenda's round is read at the press, and
+ *   an agenda that has another title than its row by then is not put off: the owner has not seen it.
  * - **Not needed** is asked once more, under the row, with the title the item has NOW: it is read at the press, and closing it names the version
  *   that was read, so an item rewritten since refuses instead of being closed unseen.
  * - What the machine refuses, or nobody knows it took, is said under the row.
@@ -115,6 +116,12 @@ export function useRowMenu({
       const round = await readAgendaRound(runtime.client, row.id);
       if (round === undefined) throw new Error('The item could not be read.');
       if (when !== null && !roundIsOpen(round)) throw new Error('That round is not open any more.');
+      // Read after the round: a rewrite before this read shows here, a later one is refused by the round's etag. The title alone, because a
+      // list row carries no version and its summary is cut from masked words.
+      if (when !== null && (await readAsk(runtime.client, row.id)).title !== row.title) {
+        await runtime.store.refresh(daemon, runtime.client);
+        throw new Error('It was rewritten meanwhile. Look at it again first.');
+      }
       const outcome = await laterAct(runtime, daemon, row, { round, again: false }, when);
       // A round's own reply is not the outbox's: the lists are read again here.
       await runtime.store.refresh(daemon, runtime.client);
