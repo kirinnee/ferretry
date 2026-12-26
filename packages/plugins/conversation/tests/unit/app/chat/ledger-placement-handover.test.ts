@@ -39,7 +39,14 @@ const shape = (rows: readonly TranscriptEntry[]) =>
 
 describe('a note of Ferretry’s that goes with the next message', () => {
   const note = (by: LedgerSendRecord['by']): LedgerSendRecord =>
-    send({ sendId: carriedNoteId('agenda-mode-f1', iso(0)), message: 'Agenda is OFF for you.', fate: 'delivered', by });
+    send({
+      sendId: carriedNoteId('agenda-mode-f1', iso(0)),
+      message: 'Agenda is OFF for you.',
+      fate: 'delivered',
+      // Just confirmed, so an ordinary send of this moment is drawn (`LANDING_GRACE_MS`).
+      fateAt: iso(0),
+      by,
+    });
 
   test('is no row of its own in the chat; a message somebody else sends under such an id is', () => {
     const drawn = (by: LedgerSendRecord['by']) =>

@@ -10,7 +10,7 @@
 /** What the switch needs to know about one ferret. */
 export interface AgendaModeFacts {
   readonly enabled: boolean;
-  /** Whether a process is running, so a change waits for its next launch. */
+  /** Whether a process is running: it hears a change with its next message, a stopped one when it starts. */
   readonly running: boolean;
 }
 

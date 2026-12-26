@@ -60,8 +60,10 @@ export interface InstructionsReport {
 }
 
 /** The sentence the owner acts on: the menu entry, and when the change arrives. */
-const turnOnSentence = (action: string): string =>
-  `The owner turns it on in Ferretry: open this ferret › Actions › ${action}. It takes effect when this ferret next restarts (Actions › Restart).`;
+const turnOnSentence = (section: (typeof SECTIONS)[number]): string =>
+  section.id === 'agenda'
+    ? 'The owner turns it on in Ferretry: open this ferret › Options › Agenda. You are told with your next message.'
+    : `The owner turns it on in Ferretry: open this ferret › Actions › ${section.action}. It takes effect when this ferret next restarts (Actions › Restart).`;
 
 export function instructionsReport(environment: Readonly<Record<string, string | undefined>>): InstructionsReport {
   const sessionId = environment.FY_SESSION_ID;
@@ -75,7 +77,7 @@ export function instructionsReport(environment: Readonly<Record<string, string |
       id: section.id,
       label: section.label,
       on,
-      ...(on ? {} : { turnOn: `${turnOnSentence(section.action)}${section.also}` }),
+      ...(on ? {} : { turnOn: `${turnOnSentence(section)}${section.also}` }),
     };
   });
   return {

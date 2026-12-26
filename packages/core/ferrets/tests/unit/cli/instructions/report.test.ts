@@ -18,6 +18,8 @@ describe('which sections a ferret launched with', () => {
       ['lessons', false],
     ]);
     expect(report.sections[1]?.turnOn).toContain('Settings › Pack mode');
+    expect(report.sections[1]?.turnOn).toContain('next restarts');
+    expect(report.sections[2]?.turnOn).toContain('Options › Agenda. You are told with your next message.');
   });
 
   test('V-instructions a ferret with Agenda mode on is told what the switch does, and that it has no section of its own', () => {
