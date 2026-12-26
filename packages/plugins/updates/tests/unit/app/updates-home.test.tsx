@@ -1,7 +1,14 @@
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
-import { ensureDom, interact, mount } from '@ferretry/app/testing';
+import {
+  deviceViewHarness,
+  ensureDom,
+  forgetInstallAnswer,
+  interact,
+  mount,
+  noteClientDaemon,
+} from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonUpdateViewSchema, planUpdate, UpdateAvailable } from '../../../contract/index.ts';
 import { createUpdatesHomeStore, updatesHomeStore } from '../../../app/lib/home-read.ts';
 import { updatesFact, updatesNeed } from '../../../app/lib/home-words.ts';
@@ -198,6 +205,179 @@ describe('the places', () => {
     await settle();
     expect(text(v)).toBe('0|updates');
     expect(v.container.querySelector('.fy-quiet')).toBeNull();
+    await v.unmount();
+  });
+});
+
+describe('the install line, below the update line', () => {
+  const KEY = 'fy-install-dismissed-v1';
+  const widthOf = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const setWidth = (width: number): void => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  };
+  const held = (
+    platform: 'browser' | 'ios' | 'installed',
+    canPrompt: boolean,
+    outcome: 'accepted' | 'dismissed' = 'accepted',
+  ) => {
+    const calls = { prompted: 0 };
+    const state = { platform, canPrompt };
+    return {
+      calls,
+      holder: {
+        subscribe: () => () => {},
+        snapshot: () => state,
+        prompt: async () => {
+          calls.prompted += 1;
+          return outcome;
+        },
+      },
+    };
+  };
+  afterEach(() => {
+    if (widthOf !== undefined) Object.defineProperty(window, 'innerWidth', widthOf);
+    globalThis.localStorage?.removeItem(KEY);
+    forgetInstallAnswer();
+  });
+
+  /** A computer's first page: this plugin's panels on a device with these paired computers and this browser. */
+  const page = async (
+    install: ReturnType<typeof held>['holder'],
+    options: { readonly daemon: string; readonly update?: boolean; readonly read?: () => unknown } = {
+      daemon: 'fy_daemon_a',
+    },
+  ) => {
+    const { Harness, setPaired } = deviceViewHarness({ plugin: 'updates', fragments: [], install });
+    setPaired(['fy_daemon_a', 'fy_daemon_b']);
+    const client = clientOf(options.read ?? (() => (options.update === true ? view() : current())));
+    noteClientDaemon(client, options.daemon);
+    const Needs = createNeedsPanel(client);
+    return await mount(
+      <Harness>
+        <NeedsBoard>
+          <Count />
+          <Needs />
+        </NeedsBoard>
+      </Harness>,
+    );
+  };
+  const lines = (v: Awaited<ReturnType<typeof mount>>): string[] =>
+    [...v.container.querySelectorAll('.fy-need')].map(line => line.querySelector('.fy-need__title')?.textContent ?? '');
+  const total = (v: Awaited<ReturnType<typeof mount>>): string =>
+    v.container.querySelector('[data-count]')?.textContent ?? '';
+  const press = async (v: Awaited<ReturnType<typeof mount>>, attribute: string): Promise<void> => {
+    await interact(() => (v.container.querySelector(`button[${attribute}]`) as HTMLElement).click());
+    await settle();
+  };
+
+  test('a phone that is set up already: one quiet line with Install and Not now, counted, on the first computer', async () => {
+    setWidth(390);
+    const v = await page(held('browser', true).holder);
+    await settle();
+    expect(lines(v)).toEqual(['Install Ferretry as an app']);
+    expect(v.container.querySelector('.fy-need')?.getAttribute('data-tone')).toBe('quiet');
+    expect([...v.container.querySelectorAll('.fy-need button')].map(b => b.textContent)).toEqual([
+      'Install',
+      'Not now',
+    ]);
+    expect(total(v)).toBe('1|');
+    await v.unmount();
+  });
+
+  test('below the update line where both, and both are counted', async () => {
+    setWidth(390);
+    const v = await page(held('browser', true).holder, { daemon: 'fy_daemon_a', update: true });
+    await settle();
+    expect(lines(v)).toEqual(['Update to 5.0.1 is ready', 'Install Ferretry as an app']);
+    expect(total(v)).toBe('2|');
+    await v.unmount();
+  });
+
+  test('a failed updates read does not hide it, and the page does not say all clear under it', async () => {
+    setWidth(390);
+    const v = await page(held('browser', true).holder, {
+      daemon: 'fy_daemon_a',
+      read: () => {
+        throw new Error('down');
+      },
+    });
+    await settle();
+    expect(lines(v)).toEqual(['Install Ferretry as an app']);
+    expect(total(v)).toBe('1|updates');
+    await v.unmount();
+  });
+
+  test('while the update read is still out, the line is drawn and counted', async () => {
+    setWidth(390);
+    const v = await page(held('browser', true).holder, {
+      daemon: 'fy_daemon_a',
+      read: () => new Promise(() => undefined),
+    });
+    await settle();
+    expect(lines(v)).toEqual(['Install Ferretry as an app']);
+    expect(total(v)).toBe('reading|');
+    await v.unmount();
+  });
+
+  test('only the first paired computer draws it', async () => {
+    setWidth(390);
+    const v = await page(held('browser', true).holder, { daemon: 'fy_daemon_b' });
+    await settle();
+    expect(lines(v)).toEqual([]);
+    expect(total(v)).toBe('0|');
+    await v.unmount();
+  });
+
+  test('iOS: where to tap, and one "Got it"', async () => {
+    setWidth(390);
+    const v = await page(held('ios', false).holder);
+    await settle();
+    expect(v.container.querySelector('.fy-need')?.textContent).toContain('Tap Share, then Add to Home Screen.');
+    expect([...v.container.querySelectorAll('.fy-need button')].map(b => b.textContent)).toEqual(['Got it']);
+    await press(v, 'data-install-dismiss');
+    expect(lines(v)).toEqual([]);
+    expect(total(v)).toBe('0|');
+    await v.unmount();
+  });
+
+  test('nothing on a desktop, an installed app, a browser that cannot do it, or a device that answered before', async () => {
+    setWidth(1280);
+    let v = await page(held('browser', true).holder);
+    await settle();
+    expect(lines(v)).toEqual([]);
+    await v.unmount();
+    setWidth(390);
+    for (const holder of [held('installed', false).holder, held('browser', false).holder]) {
+      v = await page(holder);
+      await settle();
+      expect(lines(v)).toEqual([]);
+      await v.unmount();
+    }
+    globalThis.localStorage.setItem(KEY, '1');
+    v = await page(held('browser', true).holder);
+    await settle();
+    expect(lines(v)).toEqual([]);
+    await v.unmount();
+  });
+
+  test('Not now puts it away for good, with the key the old line used; Install opens the browser dialog once and puts it away', async () => {
+    setWidth(390);
+    let v = await page(held('browser', true).holder);
+    await settle();
+    await press(v, 'data-install-dismiss');
+    expect(lines(v)).toEqual([]);
+    expect(globalThis.localStorage.getItem(KEY)).toBe('1');
+    await v.unmount();
+    globalThis.localStorage.removeItem(KEY);
+    forgetInstallAnswer();
+    const browser = held('browser', true, 'dismissed');
+    v = await page(browser.holder);
+    await settle();
+    await press(v, 'data-install-accept');
+    expect(browser.calls.prompted).toBe(1);
+    // A "No" in the browser's own dialog is never again.
+    expect(lines(v)).toEqual([]);
+    expect(globalThis.localStorage.getItem(KEY)).toBe('1');
     await v.unmount();
   });
 });
