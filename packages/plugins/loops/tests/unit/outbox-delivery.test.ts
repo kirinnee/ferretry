@@ -311,6 +311,30 @@ describe('a line about a moment', () => {
     expect(toLead(r)).toEqual([]);
   });
 
+  test('that a round was not finished waits for a lead that has ended, and is void once its run is over or a newer one works', async () => {
+    const late = async (then: (r: Rig) => Promise<void>) => {
+      const r = await rig();
+      await toReviewing(r, HEAD_A);
+      const text = 'Round 1 was not finished. End it: fy round stop F12.';
+      await say(r, { kind: 'missed', terminal: true, message: { type: 'text', text, note: true, wake: true } });
+      r.fakes.wakeRefusals = 1_000;
+      await r.look(2);
+      await then(r);
+      r.fakes.wakeRefusals = 0;
+      await r.look(2);
+      return { typed: toLead(r).filter(line => line.includes('was not finished')).length, row: await rowOf(r, 'missed') };
+    };
+    const over = async (r: Rig) => void (await r.end());
+    const newer = async (r: Rig) => {
+      await over(r);
+      await goOn(r);
+    };
+
+    expect(await late(async () => undefined)).toMatchObject({ typed: 1, row: { done: true, noted: true } });
+    for (const then of [over, newer])
+      expect(await late(then)).toMatchObject({ typed: 0, row: { noted: true, voided: 'the run it was about is over' } });
+  });
+
   test('to a reviewer that has ended is void', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
