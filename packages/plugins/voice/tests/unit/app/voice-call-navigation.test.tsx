@@ -406,12 +406,20 @@ describe('a voice call goes on when the person opens another page', () => {
     expect(q('[data-voice-mode-notice]')).toBeNull();
   });
 
-  test('the end of a call that had unsent words does not draw a second sentence on the new page', async () => {
+  test('a call that had unsent words says so in the same sentence on the new page, and draws no second one', async () => {
     const r = await onCall();
     await r.board.voiceMode.setStatus(A, { state: 'working', voice: 'none', sentence: 'x', behind: true });
     await mounted?.render(r.app(B));
     await settle();
     expect(q('[data-call-ended]')).toBeNull();
+    expect(q('[data-voice-mode-notice]')?.textContent).toBe(
+      'Voice mode ended, because you opened another ferret. Your last words were not sent.Dismiss',
+    );
+    // Dismissed, then a call with no unsent words: the plain sentence only.
+    await click('[data-voice-mode-notice] button');
+    await interact(() => r.store.start(B, 'desk'));
+    await mounted?.render(r.app(A));
+    await settle();
     expect(q('[data-voice-mode-notice]')?.textContent).toBe(
       'Voice mode ended, because you opened another ferret.Dismiss',
     );
