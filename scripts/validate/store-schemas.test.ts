@@ -19,10 +19,13 @@ import {
   coverage,
   documentHash,
   judge,
+  LINE_SCHEMAS,
+  NO_DOCUMENT,
   load,
   namedIn,
   parseRecord,
   renderRecord,
+  schemaOf,
 } from './store-schemas.ts';
 
 const kernel = ops as unknown as Kernel;
@@ -526,5 +529,55 @@ describe('the real tree', () => {
     expect(loaded.uncovered.filter(gap => gap.why.includes('worker module could not be read'))).toEqual([]);
     expect(loaded.uncovered.filter(gap => gap.why.includes('no worker module'))).toEqual([]);
     expect(loaded.problems).toEqual([]);
+  });
+});
+
+describe('files whose reader parses in daemon/: a changed form is seen (red first)', () => {
+  const external = (states: readonly [string, ...string[]]) => new Map([['demo:demo.json', doc(states)]]);
+  const hashed = (states: readonly [string, ...string[]]): Computed =>
+    compute([storeOf()], new Map(), kernel, { external: external(states) }).stores[0] as Computed;
+
+  test('without the named schema the file is a gap and a changed form passes unseen (what today lets through)', () => {
+    const gap = compute([storeOf()], new Map(), kernel);
+    expect(gap.stores).toEqual([]);
+    expect(gap.uncovered.map(g => g.id)).toEqual(['demo:demo.json']);
+  });
+  test('with it, an enum word added and no step is REFUSED against the base', () => {
+    const v1 = hashed(STATES_V1);
+    const v2 = hashed(STATES_V2);
+    expect(v2.hash).not.toBe(v1.hash);
+    const found = run([v2], [row(v2)], [row(v1)]);
+    expect(said(found.refusals)[0]).toContain('The format did not move');
+  });
+  test('a gap that gets its schema is not refused (the first hash of a file is initial), and a new file is clean', () => {
+    const v1 = hashed(STATES_V1);
+    const gapRow: Row = { id: v1.id, kind: 'uncovered', format: 0, statements: 0, hash: '-', covered: 'a json file with no zod schema on its def' };
+    expect(run([v1], [row(v1)], [gapRow]).findings).toEqual([]);
+    expect(run([v1], [row(v1)]).findings).toEqual([]);
+  });
+  test('a named schema that does not import is a gap that says so, not the generic sentence', () => {
+    const out = compute([storeOf()], new Map(), kernel, { unnamed: new Map([['demo:demo.json', 'its named schema X is not exported by f.ts']]) });
+    expect(out.uncovered[0]?.why).toContain('is not exported');
+  });
+  test('an envelope the reader parses by hand is put together over its entry schema, strictly', () => {
+    const entry = z.strictObject({ id: z.string() });
+    const made = schemaOf({ Entry: entry }, { file: 'x.ts', name: 'Entry', wrap: 'queued' }) as z.ZodType;
+    expect(made.safeParse({ queued: [{ id: 'a' }] }).success).toBe(true);
+    expect(made.safeParse({ queued: [{ id: 'a' }], extra: 1 }).success).toBe(false);
+    expect(schemaOf({}, { file: 'x.ts', name: 'Entry' })).toBeUndefined();
+  });
+});
+
+describe('the real tree: the named documents are hashed, the rest are gaps with their own reason', () => {
+  test('every id of the map is hashed; every NO_DOCUMENT id is a gap with its reason; nothing else is a bare "no zod schema" gap for these packages', async () => {
+    const loaded = await load(join(import.meta.dir, '..', '..'));
+    const hashedIds = new Set(loaded.stores.map(store => store.id));
+    for (const id of Object.keys(LINE_SCHEMAS)) expect(hashedIds.has(id)).toBe(true);
+    for (const [id, why] of Object.entries(NO_DOCUMENT)) {
+      expect(hashedIds.has(id)).toBe(false);
+      expect(loaded.uncovered.find(gap => gap.id === id)?.why).toBe(why);
+    }
+    expect(loaded.uncovered.filter(gap => gap.why.includes('no zod schema'))).toEqual([]);
+    expect(loaded.uncovered.filter(gap => gap.why.includes('does not import here'))).toEqual([]);
   });
 });
