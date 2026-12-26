@@ -62,6 +62,19 @@ describe("the chat's own stylesheet", () => {
     expect(scroller).not.toContain('--chat-ground');
   });
 
+  it('cuts a ferret’s message at two lines also when it came through a file, and lets its head line wrap', () => {
+    expect(css).toContain('.fy-peer-text:not([data-open]) .fy-handoff-text {');
+    expect(css).toContain('.fy-peer-text:not([data-open]) .fy-peer-body,');
+    expect(rule(css, '.fy-message-peer header')).toContain('flex-wrap: wrap;');
+  });
+
+  it('gives way beside a long delivery reason: the answer card starts at 14rem and the receipt line may shrink', () => {
+    expect(rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg')).toContain('flex: 1 1 14rem;');
+    const line = rule(css, '.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line');
+    expect(line).toContain('flex: 0 1 auto;');
+    expect(line).toContain('max-width: 100%;');
+  });
+
   it('keeps a send’s actions button 28px to look at and 44px to hit', () => {
     expect(rule(css, '.fy-receipt-line .fy-ledger-more')).toContain('height: 28px;');
     const hit = rule(css, '.fy-receipt-line .fy-ledger-more::after');

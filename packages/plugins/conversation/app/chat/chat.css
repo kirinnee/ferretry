@@ -366,12 +366,14 @@ button.fy-receipt {
   flex-wrap: wrap;
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg {
-  flex: 1 1 0;
+  flex: 1 1 14rem;
   min-width: 0;
 }
+/* The line gives way: beside a long reason ("it reads this when its turn ends") it drops under the card instead of squeezing it. */
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   margin-top: 0;
+  max-width: 100%;
 }
 .fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-detail,
 .fy-message-user:has(> .fy-agenda-msg) > .fy-message-panels {
@@ -1786,7 +1788,7 @@ button.fy-receipt {
 }
 .fy-message-peer header {
   align-items: baseline;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
@@ -1827,7 +1829,9 @@ button.fy-receipt {
   cursor: pointer;
   margin-top: 2px;
 }
-.fy-peer-text:not([data-open]) > .fy-peer-body {
+/* A long message comes through a file: its words are `.fy-handoff-text`, often inside `.fy-handoff`, and are cut the same way. */
+.fy-peer-text:not([data-open]) .fy-peer-body,
+.fy-peer-text:not([data-open]) .fy-handoff-text {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   display: -webkit-box;
