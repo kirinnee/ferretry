@@ -10,6 +10,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
+import { QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
+import { readOwnMessageFiles } from '../../../../app/chat/own-message-files.ts';
 import { QueuePageView, type QueueRowHandlers } from '../../../../app/queue/queue-page.tsx';
 import { outboxRowOf, type QueueGroup, queueRowOf } from '../../../../app/queue/queue-view.ts';
 
@@ -47,8 +49,9 @@ const group = (rows: QueueGroup['rows']): QueueGroup => ({
 });
 
 const handlers = (log: string[]): QueueRowHandlers => ({
+  // What the machine stores is the schema's answer: it trims an edited text (QueueEditRequestSchema), so every Save goes through it.
   edit: async (row, text) => {
-    log.push(`${row.id}\u0000${text}`);
+    log.push(`${row.id}\u0000${QueueEditRequestSchema.parse({ text }).text}`);
   },
   cancel: async () => undefined,
 });
@@ -112,7 +115,7 @@ describe('a picture in a queued message is a picture', () => {
     );
     expect(buttons(rowOf(root, 'q1'), 'Save')[0]?.props.disabled).toBe(false);
     await runAsync(async () => buttons(rowOf(root, 'q1'), 'Save')[0]?.props.onClick());
-    expect(log).toEqual([`q1\u0000${LIST}${own('att_1', 'invented.png')}`]);
+    expect(log).toEqual([`q1\u0000${LIST.trimStart()}${own('att_1', 'invented.png')}`]);
   });
 
   test('a text that only LOOKS like the list is words: shown whole, edited as words, nothing added', async () => {
@@ -145,6 +148,50 @@ describe('a picture in a queued message is a picture', () => {
     };
     const row = rowOf(view([outboxRowOf('Casen', entry as never)]), 'o1');
     expect(text(row)).toContain('thank you');
+    expect(pictures(row).length).toBeGreaterThan(0);
+  });
+
+  test('words out, then words in again: the machine trims the list alone, and the list is still a list', async () => {
+    // First edit: empty the words. The machine stores the trimmed text, "Attached files …" with no blank line before it.
+    const log: string[] = [];
+    const first = view([queued('q1', WITH_PICTURE, ['att_1'])], log);
+    run(() => buttons(rowOf(first, 'q1'), 'Edit')[0]?.props.onClick());
+    run(() =>
+      rowOf(first, 'q1')
+        .findByType('textarea')
+        .props.onChange({ target: { value: '' } }),
+    );
+    await runAsync(async () => buttons(rowOf(first, 'q1'), 'Save')[0]?.props.onClick());
+    const stored = (log[0] ?? '').split('\u0000')[1] ?? '';
+    expect(stored.startsWith('Attached files')).toBe(true);
+    mounted?.unmount();
+    // Second edit, of what the machine kept: words again.
+    const root = view([queued('q1', stored, ['att_1'])], log);
+    const row = rowOf(root, 'q1');
+    expect(text(row)).not.toContain('Attached files');
+    expect(pictures(row).length).toBeGreaterThan(0);
+    run(() => buttons(row, 'Edit')[0]?.props.onClick());
+    run(() =>
+      rowOf(root, 'q1')
+        .findByType('textarea')
+        .props.onChange({ target: { value: 'look here' } }),
+    );
+    await runAsync(async () => buttons(rowOf(root, 'q1'), 'Save')[0]?.props.onClick());
+    const again = (log[1] ?? '').split('\u0000')[1] ?? '';
+    expect(again).toBe(`look here${LIST}${own('att_1', 'invented.png')}`);
+    // Read back, it is the words and one file: not a glued line with a path.
+    const read = readOwnMessageFiles(again, { ferretId: 's1', attachmentIds: ['att_1'] });
+    expect(read?.message).toBe('look here');
+    expect(read?.attachments).toHaveLength(1);
+  });
+
+  test('long words fold behind Show more, and the files stand under the fold, always whole', () => {
+    const long = Array.from({ length: 40 }, (_, line) => `line ${line} of the invented words`).join('\n');
+    const root = view([queued('q1', `${long}${LIST}${own('att_1', 'invented.png')}`, ['att_1'])]);
+    const row = rowOf(root, 'q1');
+    expect(row.findAllByProps({ 'data-queue-clamped': '' }).length).toBeGreaterThan(0);
+    const folded = row.findByProps({ 'data-queue-body': '' });
+    expect(pictures(folded)).toHaveLength(0);
     expect(pictures(row).length).toBeGreaterThan(0);
   });
 });
