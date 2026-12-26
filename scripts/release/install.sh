@@ -22,12 +22,17 @@ set -eu
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - a missing curl or tmux is installed with the host's package manager ("Install tmux now? [Y/n]"). The
-#     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
-#     never passes through this script. Homebrew is never run with sudo, and Homebrew itself is never installed.
-#   git is NOT asked for and never stops the install: only branches, worktrees and pull requests need it. When it is
-#   missing the last lines say so, with the command for this system. On a Mac that means the installer never waits for
-#   Apple's Command Line Tools (their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
+#   - packages, in ONE question ("Install tmux, git, Google Chrome now? [Y/n]"): a missing curl or tmux (the install cannot go on
+#     without them) and, on a FIRST install only, the recommended ones too: git, Google Chrome and, on Linux only, a sign-in
+#     window (Xvfb and x11vnc) and fonts. One line before the question says where they come from (the computer's own packages; Google Chrome from Google's
+#     signed source, dl.google.com). The commands are printed in full, before anything asks for a password, and are the same text the
+#     app's Computer tools page runs (scripts/release/tests/tools-script.test.ts holds the two equal); they run in plain view and sudo
+#     asks for its password itself, on its own terminal, so a password never passes through this script. Homebrew is never run with
+#     sudo, and Homebrew itself is never installed. A "no" when only recommended ones were asked lets the install go on. The
+#     recommended ones never stop the install: an UPDATE (Ferretry is already installed here), a Nix computer (nothing is installed
+#     behind its configuration), a manager this script does not know, no sudo, no terminal and FY_INSTALL_EXTRAS=0 only get the closing
+#     lines, which say what is missing and how to get it (git: the command for this system; on a Mac the installer never waits for
+#     Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
@@ -82,7 +87,11 @@ package_line() {
 # is a stub that pops up an install window, so xcode-select is asked and the stub is only looked for.
 git_is_usable() {
   git_path="$(command -v git 2>/dev/null || true)"
-  [ -n "${git_path}" ] || return 1
+  if [ -z "${git_path}" ]; then
+    # Where a Nix or per-user install puts it (the same two places as every other tool here).
+    [ -x "${HOME}/.nix-profile/bin/git" ] || [ -x "${HOME}/.local/bin/git" ]
+    return
+  fi
   if [ "${os}" = "darwin" ] && [ "${git_path}" = "${MAC_GIT_SHIM}" ] && ! xcode-select -p >/dev/null 2>&1; then
     return 1
   fi
@@ -100,6 +109,299 @@ git_hint() {
   "install git with your package manager") git_line="use your package manager to install git" ;;
   esac
   echo "ℹ️  git is optional: you need it only for projects with branches, worktrees and pull requests. To get it:  ${git_line}"
+}
+
+# ---- the rest of the tools (git, Chrome, a sign-in window) ------------------------------------------------------
+
+# THE TEXT THAT RUNS is the text the app's Computer tools page runs for the same tools: these functions are generated from
+# packages/plugins/onboarding/daemon/lib/tool-recipes.ts and scripts/release/tests/tools-script.test.ts holds them equal to it,
+# manager by manager and tool by tool. Chrome comes only from Google's own signed package source (a downloaded .deb or .rpm is never
+# run, and nothing is fetched into a shell).
+tools_prelude_apt() {
+  cat <<'FY_TOOLS_EOF'
+exec </dev/null
+trap '' PIPE
+echo '@@begin'
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+apt="apt-get -o DPkg::Lock::Timeout=300"
+$apt update >/dev/null 2>&1
+one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }
+FY_TOOLS_EOF
+}
+tools_apt_git() {
+  cat <<'FY_TOOLS_EOF'
+one git $apt install -y git
+FY_TOOLS_EOF
+}
+tools_apt_chrome() {
+  cat <<'FY_TOOLS_EOF'
+chrome() {
+  added=
+  $apt install -y ca-certificates || return 1
+  [ -e /etc/apt/sources.list.d/google-chrome.list ] || [ -e /etc/apt/sources.list.d/google-chrome.sources ] || {
+    install -d -m 0755 /etc/apt/keyrings &&
+      /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc &&
+      chmod 0644 /etc/apt/keyrings/google-chrome.asc &&
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" >/etc/apt/sources.list.d/google-chrome.list
+    added=1
+  }
+  $apt update >/dev/null 2>&1
+  if $apt install -y google-chrome-stable; then
+    [ -e /etc/apt/sources.list.d/google-chrome.list ] || rm -f /etc/apt/keyrings/google-chrome.asc
+    return 0
+  fi
+  [ -z "$added" ] || rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/keyrings/google-chrome.asc
+  return 1
+}
+one chrome chrome
+FY_TOOLS_EOF
+}
+tools_apt_x11() {
+  cat <<'FY_TOOLS_EOF'
+one x11 $apt install -y xvfb x11vnc
+FY_TOOLS_EOF
+}
+tools_apt_fonts() {
+  cat <<'FY_TOOLS_EOF'
+one fonts $apt install -y fonts-liberation
+FY_TOOLS_EOF
+}
+tools_prelude_dnf() {
+  cat <<'FY_TOOLS_EOF'
+exec </dev/null
+trap '' PIPE
+echo '@@begin'
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }
+FY_TOOLS_EOF
+}
+tools_dnf_git() {
+  cat <<'FY_TOOLS_EOF'
+one git dnf install -y git
+FY_TOOLS_EOF
+}
+tools_dnf_chrome() {
+  cat <<'FY_TOOLS_EOF'
+chrome() {
+  added=
+  [ -e /etc/yum.repos.d/google-chrome.repo ] || {
+    printf '%s\n' '[google-chrome]' 'name=google-chrome' 'baseurl=https://dl.google.com/linux/chrome/rpm/stable/$basearch' enabled=1 gpgcheck=1 gpgkey=https://dl.google.com/linux/linux_signing_key.pub >/etc/yum.repos.d/google-chrome.repo
+    added=1
+  }
+  dnf install -y google-chrome-stable && return 0
+  [ -z "$added" ] || rm -f /etc/yum.repos.d/google-chrome.repo
+  return 1
+}
+one chrome chrome
+FY_TOOLS_EOF
+}
+tools_dnf_x11() {
+  cat <<'FY_TOOLS_EOF'
+one x11 dnf install -y xorg-x11-server-Xvfb x11vnc
+FY_TOOLS_EOF
+}
+tools_dnf_fonts() {
+  cat <<'FY_TOOLS_EOF'
+one fonts dnf install -y liberation-fonts
+FY_TOOLS_EOF
+}
+tools_prelude_brew() {
+  cat <<'FY_TOOLS_EOF'
+exec </dev/null
+trap '' PIPE
+echo '@@begin'
+export LC_ALL=C NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }
+FY_TOOLS_EOF
+}
+tools_brew_git() {
+  cat <<'FY_TOOLS_EOF'
+one git brew install git
+FY_TOOLS_EOF
+}
+tools_brew_chrome() {
+  cat <<'FY_TOOLS_EOF'
+one chrome brew install --cask google-chrome
+FY_TOOLS_EOF
+}
+tools_end() {
+  cat <<'FY_TOOLS_EOF'
+echo '@@end'
+FY_TOOLS_EOF
+}
+
+# The whole text for one manager (apt, dnf or brew) and some tool ids (git, chrome, x11, fonts), in the page's order.
+tools_script() {
+  "tools_prelude_$1"
+  for tool_id in $2; do
+    "tools_$1_${tool_id}"
+  done
+  tools_end
+}
+
+# Whether this computer has Nix: then nothing is installed behind its configuration's back and only the line is said.
+has_nix() {
+  command -v nix >/dev/null 2>&1 || [ -d "${FY_INSTALL_NIX_STORE:-/nix/store}" ]
+}
+
+# Whether a program is there: on the search path, or where a Nix or per-user install puts it (nothing is asked for what is there).
+tool_here() {
+  command -v "$1" >/dev/null 2>&1 || [ -x "${HOME}/.nix-profile/bin/$1" ] || [ -x "${HOME}/.local/bin/$1" ]
+}
+
+# Whether this Linux computer has any font a browser could draw text with: the same look as the app's (a font file below the usual
+# folders, or fontconfig naming the Nix store). FY_INSTALL_FONTS_ROOT moves every folder below another root, for the tests only.
+fonts_here() {
+  fonts_root="${FY_INSTALL_FONTS_ROOT:-}"
+  command -v find >/dev/null 2>&1 || return 0
+  grep -qs '<dir>/nix/store/' "${fonts_root}"/etc/fonts/conf.d/*.conf 2>/dev/null && return 0
+  for font_dir in "${fonts_root}/usr/share/fonts" "${fonts_root}/usr/local/share/fonts" "${fonts_root}/run/current-system/sw/share/X11/fonts" "${HOME}/.local/share/fonts" "${HOME}/.fonts"; do
+    [ -d "${font_dir}" ] || continue
+    [ -z "$(find -L "${font_dir}" -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.ttc' \) 2>/dev/null | head -n 1)" ] || return 0
+  done
+  return 1
+}
+
+# Sets missing_git, missing_chrome, missing_x11 and missing_fonts (1 = missing) and extra_ids ("git chrome x11 fonts", or fewer). These
+# are recommended, never required: the install goes on without them. git is judged as git_is_usable does (a Mac's stub is never run).
+find_extras() {
+  missing_git=0
+  missing_chrome=0
+  missing_x11=0
+  missing_fonts=0
+  git_is_usable || missing_git=1
+  if [ "${os}" = "darwin" ]; then
+    [ -d "/Applications/Google Chrome.app" ] || tool_here google-chrome || missing_chrome=1
+  else
+    tool_here google-chrome || tool_here google-chrome-stable || tool_here chromium || tool_here chromium-browser || missing_chrome=1
+    { tool_here Xvfb && tool_here x11vnc; } || missing_x11=1
+    fonts_here || missing_fonts=1
+  fi
+  extra_ids=""
+  [ "${missing_git}" != 1 ] || extra_ids="git"
+  [ "${missing_chrome}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }chrome"
+  [ "${missing_x11}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }x11"
+  [ "${missing_fonts}" != 1 ] || extra_ids="${extra_ids:+${extra_ids} }fonts"
+}
+
+# Sets names_out to the plain names of tool ids ("git chrome x11 fonts") with ", " between them.
+names_of() {
+  names_out=""
+  for tool_id in $1; do
+    case "${tool_id}" in
+    git) tool_name="git" ;;
+    chrome) tool_name="Google Chrome" ;;
+    x11) tool_name="a sign-in window (Xvfb and x11vnc)" ;;
+    *) tool_name="fonts" ;;
+    esac
+    names_out="${names_out:+${names_out}, }${tool_name}"
+  done
+}
+
+# Decides whether this installer may get the rest itself: sets extras_pm (apt-get, dnf or brew) and extras_elevate ("" for root or
+# Homebrew, "sudo" otherwise). Returns 1 on a Nix computer, on any other manager, without sudo, and when FY_INSTALL_EXTRAS=0.
+find_extras_installer() {
+  extras_pm=""
+  extras_elevate=""
+  [ "${INSTALL_EXTRAS}" = "1" ] || return 1
+  has_nix && return 1
+  if [ "${os}" = "darwin" ]; then
+    command -v brew >/dev/null 2>&1 || return 1
+    extras_pm="brew"
+    return 0
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    extras_pm="apt-get"
+  elif command -v dnf >/dev/null 2>&1; then
+    extras_pm="dnf"
+  else
+    return 1
+  fi
+  if [ "$(id -u)" != 0 ]; then
+    command -v sudo >/dev/null 2>&1 || return 1
+    extras_elevate="sudo"
+  fi
+  return 0
+}
+
+# The ids (git, chrome, x11, fonts) of what is missing that this manager has a recipe for.
+extras_for_pm() {
+  extras_wanted=""
+  for tool_id in ${extra_ids}; do
+    case "${tool_id}" in x11 | fonts) [ "${extras_pm}" = "brew" ] && continue ;; esac
+    extras_wanted="${extras_wanted:+${extras_wanted} }${tool_id}"
+  done
+}
+
+# Says each fixed line as it goes by: only what the text prints, nothing else.
+tools_progress() {
+  while IFS= read -r progress_line; do
+    case "${progress_line}" in
+    "@@start "*) echo "   installing ${progress_line#@@start } ..." ;;
+    "@@ok "*) echo "   ✅ ${progress_line#@@ok }" ;;
+    "@@failed "*) echo "   ❌ ${progress_line#@@failed } did not install" ;;
+    esac
+  done
+}
+
+# Shows the text first, then runs it once as root (sudo asks for its password itself, on its own terminal). Whether it worked is
+# decided by looking at the computer again (find_extras), never by what the text said.
+extras_show() {
+  case "${extras_pm}" in
+  apt-get) tools_manager="apt" ;;
+  dnf) tools_manager="dnf" ;;
+  *) tools_manager="brew" ;;
+  esac
+  tools_text="$(tools_script "${tools_manager}" "${extras_wanted}")"
+  echo "   The commands, the same as the app's Computer tools page shows:"
+  printf '%s\n' "${tools_text}" | sed 's/^/   | /'
+  echo "   \$ ${extras_elevate:+${extras_elevate} }${EXTRAS_SH} -c <the commands above>"
+}
+
+# Says in ONE line where the software comes from, before the question: the computer's own packages, and for Chrome Google's signed source.
+extras_from() {
+  case "${extras_pm}" in
+  brew) echo "ℹ️  From Homebrew." ;;
+  *)
+    from_pm="apt"
+    [ "${extras_pm}" = "dnf" ] && from_pm="dnf"
+    from_line="From this computer's own packages (${from_pm})"
+    case " ${extras_wanted} " in
+    *" chrome "*) from_line="${from_line}; Google Chrome from Google's signed source, dl.google.com" ;;
+    esac
+    echo "ℹ️  ${from_line}."
+    ;;
+  esac
+}
+
+# Runs the text shown by extras_show, once, as root.
+install_extras() {
+  # shellcheck disable=SC2086 # extras_elevate is empty or the one word sudo
+  ${extras_elevate} "${EXTRAS_SH}" -c "${tools_text}" </dev/null | tools_progress || true
+}
+
+# After everything (or a refusal): what is still missing of these three, said once, with where the line is. Never stops the install.
+chrome_hint() {
+  [ "${missing_chrome:-0}" = 1 ] || return 0
+  echo "ℹ️  Google Chrome is optional: ferrets use it to open websites. Settings, Computer tools in the app shows how to get it on this computer."
+}
+
+x11_hint() {
+  [ "${missing_x11:-0}" = 1 ] || return 0
+  echo "ℹ️  A sign-in window (Xvfb and x11vnc) is optional: it is for websites that need a real window. Settings, Computer tools in the app shows how."
+}
+
+fonts_hint() {
+  [ "${missing_fonts:-0}" = 1 ] || return 0
+  echo "ℹ️  Fonts are optional: without one, browser pages are drawn empty. Settings, Computer tools in the app shows how."
+}
+
+extras_hint() {
+  find_extras
+  git_hint
+  chrome_hint
+  x11_hint
+  fonts_hint
 }
 
 # ---- asking -----------------------------------------------------------------------------------------------
@@ -148,7 +450,7 @@ find_missing() {
   missing_curl=0
   missing_tmux=0
   command -v curl >/dev/null 2>&1 || missing_curl=1
-  command -v tmux >/dev/null 2>&1 || missing_tmux=1
+  tool_here tmux || missing_tmux=1
   missing_names=""
   if [ "${missing_curl}" = 1 ] && [ "${missing_tmux}" = 1 ]; then
     missing_names="curl and tmux"
@@ -311,27 +613,55 @@ check_tmux_release() {
   fi
 }
 
-# Finds what is missing (curl, tmux), asks ONE question, installs it, checks again, and goes on. It never installs
-# without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did.
+# Finds what is missing (curl, tmux, and the rest: git, Chrome, a sign-in window), asks ONE question, installs it, checks again, and goes
+# on. It never installs without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did. Only
+# curl and tmux stop the install when they stay missing; the rest is recommended, never required.
 preflight() {
   find_missing
-  if [ -n "${missing_names}" ]; then
+  find_extras
+  # The rest is offered only where this installer can get it itself (apt or dnf with root or sudo, or Homebrew); a Nix computer, any
+  # other manager and a run with nobody to ask only hear the line at the end.
+  extras_ok=0
+  extras_wanted=""
+  # An UPDATE (Ferretry is already installed here) does not ask about the recommended tools again: the closing lines still say what is missing.
+  if [ "${update_run}" != 1 ] && [ -n "${extra_ids}" ] && find_extras_installer && { [ "${ASSUME_YES}" = "1" ] || open_terminal; }; then
+    extras_for_pm
+    [ -z "${extras_wanted}" ] || extras_ok=1
+  fi
+  if [ -n "${missing_names}" ] || [ "${extras_ok}" = 1 ]; then
     no_admin=0
-    if ! find_installer; then
-      if [ "${no_admin}" = 1 ]; then
-        say_missing "❌" 0 >&2
-        say_ask_admin
-        exit 1
+    if [ -n "${missing_names}" ]; then
+      if ! find_installer; then
+        if [ "${no_admin}" = 1 ]; then
+          say_missing "❌" 0 >&2
+          say_ask_admin
+          exit 1
+        fi
+        stop_with_lines
       fi
-      stop_with_lines
+      # Nobody to ask: print the lines once, as they always were.
+      if [ "${ASSUME_YES}" != "1" ] && ! open_terminal; then
+        stop_with_lines
+      fi
+      say_missing "ℹ️ " 0
     fi
-    # Nobody to ask: print the lines once, as they always were.
-    if [ "${ASSUME_YES}" != "1" ] && ! open_terminal; then
-      stop_with_lines
-    fi
-    say_missing "ℹ️ " 0
     wanted="${missing_names}"
-    confirm "Install ${wanted} now?" || stop_with_lines 2
+    required_names="${missing_names}"
+    if [ "${extras_ok}" = 1 ]; then
+      extras_from
+      names_of "${extras_wanted}"
+      echo "ℹ️  Also missing, and recommended (the install goes on without): ${names_out}."
+      [ -z "${missing_names}" ] || echo "ℹ️  FY_INSTALL_EXTRAS=0 asks only for what is needed (${missing_names})."
+      wanted="${wanted:+${wanted}, }${names_out}"
+    fi
+    if ! confirm "Install ${wanted} now?"; then
+      [ -z "${missing_names}" ] || stop_with_lines 2
+      extras_ok=0
+    fi
+    # Right after the yes, BEFORE anything asks sudo for a password (tmux's own sudo -v comes next): the whole text for the rest.
+    [ "${extras_ok}" != 1 ] || extras_show
+  fi
+  if [ -n "${missing_names}" ]; then
     # Ask sudo ONCE, on its own terminal, whether this account may use it at all: a refusal ends here, with no second
     # password question and nothing half installed. (With no terminal a failure means "no terminal", so it is not read.)
     if [ "${elevate}" = "sudo" ] && open_terminal; then
@@ -360,10 +690,21 @@ preflight() {
       stop_with_lines 2
     fi
     if [ "${install_failed}" = 1 ]; then
-      echo "ℹ️  the package manager reported an error, but ${wanted} is here, so the install goes on."
+      echo "ℹ️  the package manager reported an error, but ${required_names} is here, so the install goes on."
     fi
     installed_now=1
     echo "✅ installed what was missing"
+  fi
+  if [ "${extras_ok}" = 1 ]; then
+    extras_go=1
+    if [ "${extras_elevate}" = "sudo" ] && open_terminal; then
+      echo '   $ sudo -v'
+      if ! sudo -v </dev/null; then
+        echo "ℹ️  sudo did not agree, so ${names_out} was not installed. The install goes on without it."
+        extras_go=0
+      fi
+    fi
+    [ "${extras_go}" != 1 ] || install_extras
   fi
   check_tmux_release
   echo "✅ tmux is present"
@@ -633,12 +974,19 @@ main() {
   INSTALL_SERVICE="${FY_INSTALL_SERVICE:-1}"
   INSTALL_PAIR="${FY_INSTALL_PAIR:-1}"
   SKIP_PREFLIGHT="${FY_INSTALL_SKIP_PREFLIGHT:-0}"
+  # FY_INSTALL_EXTRAS=0 never asks about git, Chrome or a sign-in window (the closing lines still say what is missing).
+  INSTALL_EXTRAS="${FY_INSTALL_EXTRAS:-1}"
+  # The shell the fixed text for those runs in. Only a test changes this.
+  EXTRAS_SH="${FY_INSTALL_EXTRAS_SH:-/bin/sh}"
   # FY_INSTALL_YES=1 answers every question yes, for a run with nobody at the keyboard. With neither it nor a terminal,
   # nothing is installed or edited and the lines are only printed.
   ASSUME_YES="${FY_INSTALL_YES:-0}"
   tty_open=0
   no_admin=0
   installed_now=0
+  # Ferretry is already installed here: this run is an update.
+  update_run=0
+  [ ! -x "${BIN_DIR}/${BINARY}" ] || update_run=1
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"
@@ -766,7 +1114,7 @@ main() {
     fi
     path_hint
     linger_hint
-    git_hint
+    extras_hint
     echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
     echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
     return 0
@@ -811,7 +1159,7 @@ main() {
   if [ "${INSTALL_SERVICE}" != "1" ]; then
     echo "ℹ️  skipped the daemon service (FY_INSTALL_SERVICE=${INSTALL_SERVICE})."
     path_hint
-    git_hint
+    extras_hint
     return 0
   fi
 
@@ -835,7 +1183,7 @@ main() {
 
   path_hint
   linger_hint
-  git_hint
+  extras_hint
 
   if [ "${INSTALL_PAIR}" != "1" ]; then
     echo "ℹ️  skipped pairing (FY_INSTALL_PAIR=${INSTALL_PAIR}). Run  ${cli} pair  when you are ready."
