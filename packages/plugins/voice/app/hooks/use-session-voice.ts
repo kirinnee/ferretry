@@ -1,5 +1,5 @@
 /**
- * What one voice-mode SESSION remembers across the streams it opens: whose voice reads it (`session-voice.ts`), whether a reading
+ * What one voice-mode SESSION remembers across the streams it opens: whose voice reads it (`session-voice.ts`: one voice for the whole call), whether a reading
  * or live line is catching up, and the live lines that waited for a stream while the last one was lost. A reopen runs the panel's
  * stream effect again; none of this is reset by it.
  */
@@ -20,9 +20,11 @@ export function useSessionVoice(machine: string) {
   const [catchingUp, setCatchingUp] = useState(false);
   const voice = useMemo(
     () =>
-      createSessionVoice((reason, say) => {
-        console.info('[voice-mode] reply voice', { from: 'machine', to: 'device', reason });
-        if (say) setGone(true);
+      createSessionVoice((broken, reason) => {
+        // The machine's voice stopped: nothing is spoken (the browser's voice never takes over), the text stays in the chat and the next
+        // message tries the machine's voice again; it speaking again ends the sentence.
+        console.info('[voice-mode] reply voice', { broken, ...(reason === undefined ? {} : { reason }) });
+        setGone(broken);
       }),
     [],
   );
@@ -63,6 +65,6 @@ export function useSessionVoice(machine: string) {
     waiting,
     catchingUp,
     carry: carry as LineCarry,
-    goneSentence: gone ? ` ${machine}'s voice stopped working, so this phone's voice reads the rest.` : '',
+    goneSentence: gone ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.` : '',
   };
 }

@@ -106,7 +106,7 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
-import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
+import { readReplyVoice, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -392,6 +392,30 @@ export function VoiceModeSession({
   const replyState = useRef<ReplyState | undefined>(undefined);
   // One voice for the whole session, kept across every stream it opens (see `use-session-voice.ts`).
   const { voice: sessionVoice, waiting, catchingUp, carry, goneSentence } = useSessionVoice(machine);
+  // ONE VOICE FOR THE WHOLE CALL, decided here, once, before the first sound: does the machine have a reply voice installed? A machine
+  // that has one is never replaced by the phone's voice (late: wait; broken: say so); one that has none, or a person who chose the
+  // phone's voice, is. A read that fails leaves it to the first word of the stream on its reply voice (`session-voice.ts`).
+  const askedClient = useRef(client);
+  askedClient.current = client;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `session` is the call; a new client object is not a new one.
+  useEffect(() => {
+    if (askedClient.current.call === undefined) {
+      sessionVoice.settle(undefined);
+      return undefined;
+    }
+    let live = true;
+    readReplyVoice(apiClientOver(askedClient.current as VoicePluginClient)).then(
+      view => {
+        if (live) sessionVoice.settle(view.state === 'ready' || (view.state === 'failed' && view.failure?.code === 'load_failed'));
+      },
+      () => {
+        if (live) sessionVoice.settle(undefined);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [session, sessionVoice]);
   // This device's own voice reads the replies when the person chose it (Settings › Voice mode › Reply voice source): the machine's
   // voice is then never asked, exactly as for a device that cannot play it, and nothing is said about a failure.
   const voiceSettings = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings;
