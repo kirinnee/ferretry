@@ -159,7 +159,7 @@ describe('is anything still to be typed to this ferret', () => {
   });
 
   it('should be what the wake delivery offers beside `wake`', async () => {
-    const delivery = wakeDelivery(parts([{ id: 'q1' }], []));
+    const delivery = wakeDelivery(parts([{ id: 'q1', state: 'queued' }], []));
     should((await delivery.pendingFor?.(FERRET))?.pending).equal('some');
   });
 
