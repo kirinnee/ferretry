@@ -221,13 +221,25 @@ export function filterMenuItems(items: readonly ContextMenuItem[], query: string
 const hasTopLayer = (): boolean =>
   typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
 
-/** Put the layer of an open menu into the top layer. A layer that is shown already, or a browser that refuses, is left as it is. */
-function showInTopLayer(node: HTMLElement | null): void {
-  if (node === null || !hasTopLayer()) return;
+/** Whether the browser has this layer in its top layer now (a browser that cannot say has it not). */
+function inTopLayer(node: HTMLElement): boolean {
   try {
-    if (!node.matches(':popover-open')) node.showPopover();
+    return node.matches(':popover-open');
   } catch {
-    // The menu is still drawn, in the page, as before.
+    return false;
+  }
+}
+
+/**
+ * Put the layer of an open menu into the top layer; a layer that is shown already is left alone. A browser that refuses loses the
+ * popover mark: a holder with the mark that is not shown is hidden by the browser, without it the menu is drawn in the page, as before.
+ */
+function showInTopLayer(node: HTMLElement | null): void {
+  if (node === null || !hasTopLayer() || !node.hasAttribute('popover') || inTopLayer(node)) return;
+  try {
+    node.showPopover();
+  } catch {
+    node.removeAttribute('popover');
   }
 }
 
@@ -462,7 +474,16 @@ export function ContextMenu({
 
   // Open, the layer goes into the top layer in the same commit that draws it, so it is never seen below the page.
   const topLayer = hasTopLayer();
-  const layerRef = useCallback((node: HTMLDivElement | null) => showInTopLayer(node), []);
+  const layerNode = useRef<HTMLDivElement | null>(null);
+  const layerRef = useCallback((node: HTMLDivElement | null) => {
+    layerNode.current = node;
+    showInTopLayer(node);
+  }, []);
+  // The ref runs once. If React moves the holder while the menu is open (a waiting line changes its place) the browser takes the
+  // layer out of the top layer by itself; after every render it is put back. A layer that is shown is not touched.
+  useLayoutEffect(() => {
+    if (open) showInTopLayer(layerNode.current);
+  });
 
   if (!open) return null;
 

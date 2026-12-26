@@ -239,16 +239,27 @@ describe('ContextMenu', () => {
   describe('above everything (the top layer)', () => {
     const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
     /** The browser's own layer is not in this DOM: stand in for it, and count what asked for it. */
-    const withTopLayer = async (run: (shown: HTMLElement[]) => Promise<void>): Promise<void> => {
+    const withTopLayer = async (
+      run: (shown: HTMLElement[], layer: Set<HTMLElement>) => Promise<void>,
+      refuse = false,
+    ): Promise<void> => {
       const shown: HTMLElement[] = [];
+      const layer = new Set<HTMLElement>();
       const had = Object.hasOwn(proto, 'showPopover');
       const before = proto.showPopover;
+      const matchesBefore = Element.prototype.matches;
       proto.showPopover = function showPopover(this: HTMLElement) {
+        if (refuse) throw new Error('InvalidStateError');
         shown.push(this);
+        layer.add(this);
+      };
+      Element.prototype.matches = function matches(this: Element, selector: string) {
+        return selector === ':popover-open' ? layer.has(this as HTMLElement) : matchesBefore.call(this, selector);
       };
       try {
-        await run(shown);
+        await run(shown, layer);
       } finally {
+        Element.prototype.matches = matchesBefore;
         if (had) proto.showPopover = before;
         else Reflect.deleteProperty(proto, 'showPopover');
       }
@@ -268,6 +279,33 @@ describe('ContextMenu', () => {
         expect(layer.style.margin).toBe('0px');
         await menu.unmount();
       });
+    });
+
+    it('puts the layer back when the browser took it out while the menu is open, and leaves a shown one alone', async () => {
+      await withTopLayer(async (shown, layer) => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(shown.length).toBe(1);
+        // A render with the layer shown: no second request.
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(shown.length).toBe(1);
+        // React moved the row, the browser dropped the layer: the next render shows it again.
+        layer.delete(holder);
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(layer.has(holder)).toBe(true);
+        expect(shown.length).toBe(2);
+        await menu.unmount();
+      });
+    });
+
+    it('draws the menu in the page, with no popover mark, when the browser refuses to show the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(holder.hasAttribute('popover')).toBe(false);
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      }, true);
     });
 
     it("keeps the layer inside the page where it was opened, so its theme and its swatch are the page's", async () => {
