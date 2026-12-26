@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
 import { closeSync, constants, openSync, readSync } from 'node:fs';
-import { dlopen, FFIType, suffix } from 'bun:ffi';
 import { mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,18 +80,13 @@ test('a turn is bounded: a message bigger than one turn goes on at the next look
   const { path } = await fifo();
   const reader = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
-    // A bigger pipe (1 MiB, F_SETPIPE_SZ) takes more than one turn's worth in a single look.
-    const { symbols } = dlopen(`libc.${suffix}.6`, {
-      fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-    });
-    expect(symbols.fcntl(reader, 1031, 1_048_576)).toBeGreaterThan(0);
     const { clock, waits, fire } = manualClock();
-    const writer = HeldWriter.open(path, clock, timings, limits, true);
+    const writer = HeldWriter.open(path, clock, { ...timings, turnBytes: 1_000 }, limits, true);
     if (writer === undefined) throw new Error('no writer');
-    writer.send('x'.repeat(600_000));
-    // The first turn gave up its budget (256 KiB) and asked to be called again at once.
+    writer.send('x'.repeat(5_000));
+    // The first turn gave up its budget and asked to be called again at once.
     expect(waits).toContain(0);
-    for (let turn = 0; turn < 6; turn += 1) fire();
+    for (let turn = 0; turn < 8; turn += 1) fire();
     let total = 0;
     const buffer = new Uint8Array(65_536);
     for (;;) {
@@ -105,7 +99,7 @@ test('a turn is bounded: a message bigger than one turn goes on at the next look
       }
     }
     // The fence and the whole message arrived, across several turns.
-    expect(total).toBe(600_001);
+    expect(total).toBe(5_001);
     writer.close();
   } finally {
     closeSync(reader);
