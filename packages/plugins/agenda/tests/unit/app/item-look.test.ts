@@ -32,7 +32,7 @@ describe('the width', () => {
     expect(rule(list, '.fy-asks')).not.toContain('max-width');
     expect(rule(overlay, '.fy-overlay__panel')).toContain('width: 100%;');
   });
-  it('leaves running text a line that is read easily', () => {
-    expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 64ch;');
+  it('ends words, answers and tables at one right edge, at most 1200 px', () => {
+    expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 75rem;');
   });
 });

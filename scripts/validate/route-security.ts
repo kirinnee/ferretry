@@ -113,6 +113,10 @@ export interface Loosening {
   readonly reason: string;
 }
 
+/** "Update now" asks for the grant alone. The rows that hold what it lets in: `packages/core/gate/tests/unit/daemon/update-press.test.ts`. */
+const UPDATE_PRESS =
+  'The owner on the update of the app: "the update process is still pretty broken. and it require passkey unlock -- very annoying." (2026-12-26). The press carries nothing and puts in only the newest official build.';
+
 export const LOOSENINGS: readonly Loosening[] = [
   {
     table: 'route',
@@ -121,6 +125,9 @@ export const LOOSENINGS: readonly Loosening[] = [
     reason:
       'Asked: "May your phone and browser remember the NAMES of your projects, so the board shows them while a computer is off? No folders. Gone when you remove the device." The owner gave this question no words of its own and wrote on the whole list: "everything i didn\'t answer means == approve" (2026-12-24).',
   },
+  { table: 'route', key: 'POST /v1/update-door', field: 'capability', reason: UPDATE_PRESS },
+  { table: 'route', key: 'POST /v1/update-door', field: 'demand', reason: UPDATE_PRESS },
+  { table: 'route', key: 'POST /v1/update-door', field: 'unlockExempt', reason: UPDATE_PRESS },
 ];
 
 /**

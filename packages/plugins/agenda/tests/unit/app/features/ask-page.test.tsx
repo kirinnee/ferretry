@@ -476,6 +476,20 @@ it('mounts MCP’s before-bed rows on a machine ask without inventing a ferret s
   expect(mounted.container.querySelector('.fy-ask-page__meta')).toBeNull();
 });
 
+it('never folds what a permission allows, while Approve is in sight', async () => {
+  const world = askWorld();
+  world.daemon.asks.A1 = full(1, {
+    type: 'permission',
+    raiser: 'agent',
+    why: `${'He may open the shed. '.repeat(30)}He may sell the bench.`,
+    howToResolve: 'Approve or reject the list.',
+  } as never);
+  mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
+  expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
+  expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
+  expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+});
+
 it('keeps the ordinary Approve and Reject beside Accounts’ informational link-again card', async () => {
   const world = askWorld();
   world.daemon.asks.A1 = full(1, {
@@ -840,19 +854,18 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(then.textContent).toContain('Not now parks it');
     // The item lies flat on its sheet: no card in it (only Sort quickly has one).
     expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
-    // What follows is read before the buttons, and nothing stands below them.
+    // What follows stands right under the buttons, and under it only what is looked up.
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
-    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(root.querySelector('.fy-ask-parts')?.lastElementChild).toBe(root.querySelector('[data-ask-answer]'));
+    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
-    // The owner reads what the spec is for BEFORE the choices he is asked to make.
+    // The background is there to look up, under the choices (the owner, 2026-12-26: one column, the need first).
     const round = root.querySelector('[data-agenda-round]') as HTMLElement;
     const context = round.querySelector('[data-agenda-context]') as HTMLElement;
     expect(context.textContent).toContain('Intent: a clearer badge.');
     expect(
       context.compareDocumentPosition(root.querySelector('.fy-ask-page__answers') as HTMLElement) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+        Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
     // The generic Done row does not stand in for the round.
     expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);
