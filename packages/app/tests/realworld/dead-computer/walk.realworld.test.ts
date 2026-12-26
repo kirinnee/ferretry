@@ -23,7 +23,7 @@ import type { BrowserContext, Page } from 'playwright-core';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import { CLEAN, type Shaper, startShaper } from '../../../../../scripts/test/shaper/index.ts';
-import { sharedChromium } from '../../support/browser/index.ts';
+import { pageSettled, sharedChromium } from '../../support/browser/index.ts';
 import { buildSite, serveSite } from '../bad-network/site.ts';
 
 setDefaultTimeout(50 * 60_000);
@@ -193,6 +193,7 @@ describe.skipIf(!on)('the dead-computer walk', () => {
         window.location.hash = value;
       }, fragment);
       step = 'press Connect';
+      await pageSettled(page, 20_000);
       await page.getByRole('button', { name: 'Connect' }).click({ timeout: 30_000 });
       step = 'wait for the page to leave /pair';
       // A pairing lands on the paired toast or on onboarding; either way the path leaves /pair. A passkey offer may stand first.
