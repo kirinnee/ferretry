@@ -58,10 +58,12 @@ require_sha() {
 
 assemble() {
   [[ $# -eq 5 ]] || fail "usage: preview.sh assemble <dist-dir> <sha> <version> <run-url> <out-dir>"
-  local dist="$1" sha="$2" version="$3" run_url="$4" out="$5" archive
+  local dist="$1" sha="$2" version="$3" run_url="$4" out="$5" archive stamp
   require_sha "${sha}"
   [[ ${version} =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "'${version}' is not a release number (X.Y.Z)"
   [[ ${run_url} =~ ^https://[^[:space:]]+$ ]] || fail "'${run_url}' is not an https URL"
+  # The same stamp the programs in the archives carry (`BUILD_TIME`): a computer compares it with its own to know that it is behind.
+  stamp="$(bash scripts/ci/build-time.sh)"
   mkdir -p "${out}"
   for archive in "${ARCHIVES[@]}"; do
     [[ -f ${dist}/${archive} ]] || fail "${dist}/${archive} is missing: the preview ships exactly ${ARCHIVES[*]}"
@@ -70,6 +72,7 @@ assemble() {
   cp scripts/release/install.sh "${out}/install.sh"
   {
     printf 'commit=%s\n' "${sha}"
+    printf 'stamp=%s\n' "${stamp}"
     printf 'version=%s\n' "${version}"
     printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'run=%s\n' "${run_url}"

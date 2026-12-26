@@ -1502,8 +1502,8 @@ replaces files and the body, and the commit it was built from is in `preview.txt
 A waiting run in a `concurrency` group is replaced by a newer waiter whatever its age, so order is enforced by the script's own freshness
 check (above), not by the queue; an evicted newer candidate is the declared gap, replaced by the next green build.
 
-**The release's files**: `fy_linux_amd64.tar.gz`, `fy_linux_arm64.tar.gz`, `fy_darwin_arm64.tar.gz`, `install.sh`, `preview.txt` (commit, version, build time,
-run) and `checksums.txt` over the archives and `preview.txt`. **Unsigned**: no `checksums.txt.sig`, no `sign` job, no `DAEMON_RELEASE_SIGNING_KEY`; the
+**The release's files**: `fy_linux_amd64.tar.gz`, `fy_linux_arm64.tar.gz`, `fy_darwin_arm64.tar.gz`, `install.sh`, `preview.txt` (commit, the stamp the
+programs carry, version, build time, run) and `checksums.txt` over the archives and `preview.txt`. **Unsigned**: no `checksums.txt.sig`, no `sign` job, no `DAEMON_RELEASE_SIGNING_KEY`; the
 installer says so. Its binaries keep the branch's own version (`5.0.0`) on purpose: a pre-release version would put the build on the updater's preview
 channel, which reads the release list and reports "no published release" while there is no `v5.0.0-rc.N`.
 

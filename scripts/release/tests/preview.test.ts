@@ -22,6 +22,7 @@ import { join } from 'node:path';
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'release', 'preview.sh');
 const INSTALL = join(REPO_ROOT, 'scripts', 'release', 'install.sh');
+const BUILD_TIME = join(REPO_ROOT, 'scripts', 'ci', 'build-time.sh');
 const WORKFLOW = join(REPO_ROOT, '.github', 'workflows', 'rolling-preview.yaml');
 const ARCHIVES = ['fy_linux_amd64.tar.gz', 'fy_linux_arm64.tar.gz', 'fy_darwin_arm64.tar.gz'];
 
@@ -47,6 +48,8 @@ const repository = (): { readonly dir: string; readonly old: string; readonly ne
   git(dir, 'init', '-q');
   mkdirSync(join(dir, 'scripts', 'release'), { recursive: true });
   writeFileSync(join(dir, 'scripts', 'release', 'install.sh'), readFileSync(INSTALL));
+  mkdirSync(join(dir, 'scripts', 'ci'), { recursive: true });
+  writeFileSync(join(dir, 'scripts', 'ci', 'build-time.sh'), readFileSync(BUILD_TIME));
   git(dir, 'add', '.');
   git(dir, 'commit', '-q', '-m', 'old');
   const old = git(dir, 'rev-parse', 'HEAD');
@@ -87,6 +90,8 @@ describe('preview.sh assemble', () => {
     }
     const preview = readFileSync(join(out, 'preview.txt'), 'utf8');
     expect(preview).toContain(`commit=${next}\n`);
+    // The stamp the programs carry is the time of their commit; a computer compares the two to know that it is behind.
+    expect(preview).toContain(`stamp=${git(dir, 'log', '-1', '--format=%ct')}\n`);
     expect(preview).toContain('version=5.0.0\n');
     expect(preview).toContain(`run=${RUN}\n`);
     const check = Bun.spawnSync(['sha256sum', '-c', 'checksums.txt'], { cwd: out });
