@@ -384,6 +384,10 @@ export const renderQrNoReach = (): string =>
 /** `--code`: a code alone connects nothing in a browser; it leads to the link. */
 export const renderCodeAlone = (): string => 'A code alone cannot connect a browser. Use this link, or --qr:';
 
+/** `--limited` was asked and the daemon did not apply it: said INSTEAD of everything, no link, no QR. */
+export const renderLimitedNotApplied = (): string =>
+  'Read and chat only was asked, but this daemon gave full access. No link is shown. Update Ferretry, then try again.';
+
 /** What the device that comes in may do, only when it is not the usual: by what the daemon applied, never by the flag alone. */
 export function renderRightsShort(mint: PairingCodeMintResponse): string | undefined {
   if (mint.grants === 'limited') return 'This device may only read and chat.';

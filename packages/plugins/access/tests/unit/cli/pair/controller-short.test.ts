@@ -237,6 +237,38 @@ describe('a problem is one line, said instead of the thing that cannot work', ()
   });
 });
 
+describe('--limited that the daemon did not apply: nothing is shown', () => {
+  const SAID =
+    'Read and chat only was asked, but this daemon gave full access. No link is shown. Update Ferretry, then try again.';
+  const rows: [string, string[] | undefined, PairOptions][] = [
+    ['the question (link)', ['1'], { limited: true }],
+    ['the question (QR)', ['2'], { limited: true }],
+    ['--link', undefined, { limited: true, link: true }],
+    ['--qr', undefined, { limited: true, qr: true }],
+    ['--code', undefined, { limited: true, code: true }],
+    ['--open', undefined, { limited: true, open: true }],
+  ];
+  for (const [name, answers, options] of rows) {
+    it(`${name}: one line, no link, no QR, no browser, no wait, exit 1`, async () => {
+      const h = harness(answers, new ScriptedPairGateway([redeemed()], MINT), { interactive: true });
+      await h.run(options);
+      expect(h.screen.writes).toEqual([SAID]);
+      expect(h.screen.text).not.toContain(CODE);
+      expect(h.qr.requests).toEqual([]);
+      expect(h.browser.opened).toEqual([]);
+      expect(h.gateway.polled).toEqual([]);
+      expect(h.exit.code).toBe(1);
+    });
+  }
+
+  it('a daemon that DID apply it shows the link as usual', async () => {
+    const h = harness(undefined, new ScriptedPairGateway([redeemed()], LIMITED_MINT));
+    await h.run({ limited: true, link: true });
+    expect(h.screen.text).toContain(PAIR_URL);
+    expect(h.exit.code).toBeUndefined();
+  });
+});
+
 describe('--open at a terminal', () => {
   it('opens the browser and says one line, then waits', async () => {
     const h = harness(undefined, new ScriptedPairGateway([redeemed()]), { interactive: true });

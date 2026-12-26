@@ -31,6 +31,7 @@ import {
   renderExpired,
   renderExpiredShort,
   renderInvitation,
+  renderLimitedNotApplied,
   renderLinkShort,
   renderNoLinkToOpen,
   renderNoWaitShort,
@@ -234,6 +235,8 @@ export class PairController {
       write(line);
       this.deps.exit.setExitCode(1);
     };
+    // A rights matter, judged FIRST and by what the daemon applied: a code that grants more than was asked is never shown, never opened.
+    if (options.limited === true && mint.grants !== 'limited') return stop(renderLimitedNotApplied());
     if (outcome.kind === 'refusal') return stop(refusalNotice(outcome.refusal).audience);
     const link = checkedPairUrl(outcome);
     const rights = renderRightsShort(mint);
