@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
 import { forgetFoldStores, revealFold } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { AskRowSchema } from '@ferretry/core-asks/contract/v2';
+import { z } from 'zod';
 import { createAskToMergedPanel } from '../../app/features/ask-to-merged/view.tsx';
 import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import { taskView as boardTask } from '../support/task-view.ts';
@@ -22,13 +24,14 @@ const flush = async () => {
 const refused = (status: number) => Object.assign(new Error('refused'), { status });
 
 /** A daemon that answers the task and its history, and refuses or fails what `broken` names. */
-const daemon = (broken: Readonly<Record<string, number>> = {}) => {
+const daemon = (broken: Readonly<Record<string, number>> = {}, answers: Readonly<Record<string, unknown>> = {}) => {
   const asked: string[] = [];
   const client: Pick<PluginClient, 'call'> = {
     call: async <T,>(route: string) => {
       asked.push(route);
       const status = broken[route];
       if (status !== undefined) throw refused(status);
+      if (route in answers) return answers[route] as T;
       if (route === 'GET /v1/board/tasks/:taskId') return { task: boardTask('F7') } as T;
       if (route === 'GET /v1/board/tasks/:taskId/history')
         return { events: boardTask('F7').history, before: null } as T;
@@ -74,6 +77,35 @@ describe('the Ask to merged section', () => {
     expect(text).toContain('Reviews: not available to you.');
     expect(text).toContain('Waiting for you: could not be read.');
     expect(text).toContain('Pull request: none linked.');
+  });
+
+  test('reads its questions beside an open notice about the task, which carries what only the Agenda says of it', async () => {
+    const asked = {
+      id: 'A7',
+      ref: '^A7',
+      type: 'yesno',
+      state: 'open',
+      title: 'Paint the shed today?',
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'task', ref: 'F7' },
+      raisedBy: 'agent',
+      from: 'f1',
+      at: '2026-12-20T09:00:00.000Z',
+    };
+    const notice = { ...asked, id: 'A8', ref: '^A8', type: 'notice', title: 'The shed is painted', version: 1 };
+    expect(z.array(AskRowSchema).safeParse([asked, notice]).error).toBeUndefined();
+    const { client } = daemon(
+      {},
+      { 'GET /v1/agenda/asks': { rows: [asked, { ...notice, noticeAs: 'counts' }], next: null } },
+    );
+    const Panel = createAskToMergedPanel(client);
+    mounted = await mount(<Panel subject="F7" />);
+    await open(mounted.container);
+    const text = mounted.container.textContent ?? '';
+    expect(text).not.toContain('Waiting for you: could not be read.');
+    expect(text).toContain('Paint the shed today?');
+    expect(text).not.toContain('The shed is painted');
   });
 
   test('a task nobody may read says so', async () => {

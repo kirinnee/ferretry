@@ -2,7 +2,7 @@ import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
 import manifest from '../manifest.ts';
-import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
+import { AskIdSchema, MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
 import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
@@ -283,6 +283,7 @@ export default implementCli(manifest, {
             request = composeNoticeRequest(invocation.args, {
               body: text(invocation.options.body),
               buzz: buzzes,
+              noAck: invocation.options.ack === false,
             });
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));
@@ -304,7 +305,12 @@ export default implementCli(manifest, {
             io.out(`${JSON.stringify(sent.reconciled).slice(0, 2_000)}\n`);
             return 1;
           }
-          io.out(`Sent. The owner sees it in this ferret's agenda${buzzes ? ' and their phone buzzes' : ''}.\n`);
+          // The machine names what it added; one that does not (an older one) is still the owner's to see.
+          const added = AskIdSchema.safeParse(
+            sent.kind === 'done' ? (sent.answer as { readonly added?: unknown } | undefined)?.added : undefined,
+          );
+          const where = added.success ? `It is on the agenda as ^${added.data}` : 'The owner sees it on the agenda';
+          io.out(`Sent. ${where}${buzzes ? ' and their phone buzzes' : ''}.\n`);
           return 0;
         },
       },

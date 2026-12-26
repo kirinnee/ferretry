@@ -45,9 +45,9 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { type Correct, noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
-import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
+import { choiceSent, NOT_SURE, refusedLine, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -110,6 +110,7 @@ import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
+import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -288,6 +289,7 @@ export function AskPage({
   );
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
+  useSeenPage(runtime, shown);
   const subject = shown ?? row;
   const request = subject?.request === undefined ? undefined : ofRequest;
   const onBack = request?.leave ?? backToList;
@@ -504,13 +506,16 @@ export function AskPage({
   const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
     // Asked for before the item leaves its list.
     const go = deck === undefined ? (onAnswering?.() ?? onBack) : undefined;
-    const leave = (): void => {
+    const title = plainTitle(subject?.title ?? '');
+    /** Goes on, and answers how to take back the line it said (a deck says its own). */
+    const leave = (): Correct | undefined => {
       if (deck !== undefined) {
         deck.onSent(id, sent);
-        return;
+        return undefined;
       }
-      noteAnswered(plainTitle(subject?.title ?? ''), sent);
+      const correct = noteAnswered(title, sent);
       if (here.current) go?.();
+      return correct;
     };
     giving.current = true;
     setHint(null);
@@ -524,7 +529,14 @@ export function AskPage({
       };
       if (posted.kept) {
         emptyBox(said);
-        leave();
+        const correct = leave();
+        // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
+        posted.outcome.then(
+          outcome => {
+            if (outcome === 'maybe') correct?.(refusedLine(title, NOT_SURE));
+          },
+          (failure: unknown) => correct?.(refusedLine(title, wordsOf(failure))),
+        );
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
         posted.outcome
           .then(outcome => {

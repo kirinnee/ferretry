@@ -13,6 +13,9 @@ export interface RowState {
   readonly tone?: 'accent' | 'ok' | undefined;
 }
 
+/** A notice that only told, once the owner has seen it: open or over, there was nothing to answer. */
+const SEEN: RowState = { words: 'Seen' };
+
 const CLOSED: Readonly<Record<Exclude<AskRow['state'], 'open'>, RowState>> = {
   answered: { words: 'Answered', tone: 'ok' },
   dismissed: { words: 'Not needed' },
@@ -21,9 +24,10 @@ const CLOSED: Readonly<Record<Exclude<AskRow['state'], 'open'>, RowState>> = {
 
 /** `from`: the ferret's name, for a row that rests with it. */
 export const rowState = (
-  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil'>,
+  row: Pick<AskRow, 'state' | 'type' | 'waiting' | 'snoozedUntil' | 'told' | 'noticeAs'>,
   from: string | undefined,
 ): RowState => {
+  if (row.noticeAs === 'seen' || (row.told === true && row.state === 'answered')) return SEEN;
   if (row.state !== 'open') return CLOSED[row.state];
   switch (groupOf(row)) {
     case undefined:

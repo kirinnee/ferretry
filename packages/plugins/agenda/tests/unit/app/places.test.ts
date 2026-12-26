@@ -7,6 +7,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
+  olderNotices,
   opensInstead,
   OPEN_QUERY,
   CLOSED_QUERY,
@@ -23,6 +24,28 @@ import { needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
+
+describe('where a notice stands', () => {
+  const notice = (n: number, noticeAs: 'counts' | 'told' | 'seen' | 'old', over = {}) =>
+    row(n, { type: 'notice', noticeAs, version: 1, ...(noticeAs === 'told' ? { told: true as const } : {}), ...over });
+  const rows = [notice(1, 'counts'), notice(2, 'told'), notice(3, 'seen'), notice(4, 'old'), row(5)];
+
+  it('is Needs you when it counts, Updates when it only tells or is older, and Done once seen; the numbers say the same', () => {
+    expect(ids(inboxRows(rows, 'needs'))).toEqual(['A5', 'A1']);
+    expect(ids(inboxRows(rows, 'updates'))).toEqual(['A2', 'A4']);
+    expect(ids(olderNotices(inboxRows(rows, 'updates')))).toEqual(['A4']);
+    expect(inboxCounts(rows)).toEqual({ needs: 2, updates: 2, later: 0 });
+    expect(ids(doneOf([row(9, { state: 'answered' })], rows))).toEqual(['A9', 'A3']);
+    // Closed meanwhile and still open in the other list: once.
+    expect(ids(doneOf([row(3, { state: 'answered', type: 'notice' })], rows))).toEqual(['A3']);
+  });
+
+  it('has a Got it when it counts or is older, and nothing to press when it only tells', () => {
+    expect(inPlaceAnswer(notice(1, 'counts'))?.label).toBe('Got it');
+    expect(inPlaceAnswer(notice(4, 'old'))?.label).toBe('Got it');
+    expect(inPlaceAnswer(notice(2, 'told'))).toBeUndefined();
+  });
+});
 
 describe('the place an address names', () => {
   it('reads ?place=, and anything else is the Inbox', () => {

@@ -40,6 +40,7 @@ import {
   fitRow,
   harnessPromptFlag,
   requestFlag,
+  toldFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -521,6 +522,8 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
             ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(type === 'notice' && state === 'open' ? { version: full.version } : {}),
+            ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
             ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
@@ -530,7 +533,10 @@ export class StubAsksV2 implements AsksApiV2 {
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
-    return this.#store.asks.get(ref)?.full;
+    const full = this.#store.asks.get(ref)?.full;
+    if (full === undefined) return undefined;
+    const { type, from, raisedBy, raiser, raiseKey } = full;
+    return { ...full, ...toldFlag({ type, from, raisedBy, raiser: raiser ?? '', raiseKey: raiseKey ?? null }) };
   }
 
   child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;

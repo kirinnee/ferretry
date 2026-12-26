@@ -5,6 +5,7 @@
  *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the group counts say "n+")
+ *   ?notices=1                         notices that wait for a Got it, that only tell, and older ones; what the page sends is in `window.noticesSent`
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
@@ -84,6 +85,41 @@ const MORE = [
 ];
 const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
 const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
+/** `?notices=1`: what waits for a Got it, what only tells (more than a phone shows), and what was there before notices counted. */
+const notices = params.get('notices') === '1';
+const notice = (n: number, noticeAs: string, over: Record<string, unknown>) =>
+  row(n, { type: 'notice', noticeAs, version: 1, ...(noticeAs === 'told' ? { told: true } : {}), ...over });
+const machine = (raiser: string) => ({ from: undefined, raisedBy: 'daemon', raiser });
+const flag = (n: number, title: string) =>
+  notice(n, 'counts', { ...machine('warden'), about: { kind: 'ferret', ref: `ferret-${n}` }, title });
+let NOTICES = [
+  row(50, { type: 'choice', title: 'Which colour for the shed door?', from: 'ferret-1' }),
+  notice(51, 'counts', { title: 'The garden page is live now', from: 'ferret-2' }),
+  notice(52, 'counts', { ...machine('usage'), title: 'Login “garden” has used half of its day' }),
+  ...(params.get('flags') === '1'
+    ? ['mira', 'nova', 'pip', 'juno', 'otto', 'fern'].map((name, at) =>
+        flag(60 + at, `${name} has been quiet for two hours`),
+      )
+    : []),
+  notice(70, 'told', { title: 'The seed list is sorted by month', from: 'ferret-1' }),
+  notice(71, 'told', { ...machine('warden'), title: 'Yesterday: 12 ferrets worked, none was stuck' }),
+  ...Array.from({ length: params.get('many') === '1' ? 14 : 0 }, (_, at) =>
+    notice(100 + at, 'told', { title: `Small word number ${at + 1}`, from: 'ferret-1' }),
+  ),
+  notice(80, 'old', { title: 'The watering plan was moved to Monday', from: 'ferret-2', at: ago(3000) }),
+  notice(81, 'old', { ...machine('warden'), title: 'The load of this computer was high for an hour', at: ago(4000) }),
+  notice(82, 'old', { title: 'The old lantern is mended', from: 'ferret-1', at: ago(5000) }),
+];
+const sent: unknown[] = [];
+Object.assign(window, { noticesSent: sent });
+const actOn = (body: { readonly act: string; readonly asks: readonly { readonly id: string }[] }) => {
+  sent.push(body);
+  const named = new Set(body.asks.map(each => each.id));
+  NOTICES = NOTICES.flatMap(each =>
+    !named.has(each.id) ? [each] : body.act === 'seen' ? [{ ...each, noticeAs: 'seen' }] : [],
+  ) as typeof NOTICES;
+  return { done: [...named] };
+};
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, {
@@ -115,7 +151,7 @@ const pageOf = (rows: readonly unknown[]) => ({
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/ferrets')
-    return answered
+    return answered || notices
       ? [
           { id: 'ferret-1', name: 'nova' },
           { id: 'ferret-2', name: 'mira' },
@@ -169,6 +205,8 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
       indexed: { cards: 0, asks: 1 },
     };
   if (empty) return pageOf([]);
+  if (notices && query?.type !== 'topic' && query?.state === 'open')
+    return pageOf(query.requests === 'only' ? [] : NOTICES);
   if (query?.type === 'topic') return pageOf(query.state === 'archived' ? ARCHIVED : TOPICS);
   if (query?.state === 'answered,dismissed') return pageOf(CLOSED);
   // Two lists, as the machine keeps them: the Requests, and the items without them.
@@ -180,8 +218,13 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
 };
 
 const client = {
-  call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) =>
-    answerFor(route, init?.query, init?.params?.id),
+  call: async (
+    route: string,
+    init?: { query?: Record<string, string>; params?: Record<string, string>; body?: unknown },
+  ) =>
+    route === 'POST /v1/agenda/notices'
+      ? actOn(init?.body as Parameters<typeof actOn>[0])
+      : answerFor(route, init?.query, init?.params?.id),
   conditional: async (route: string, _params: unknown, init?: { query?: Record<string, string> }) => ({
     status: 200,
     etag: `"${JSON.stringify(init?.query ?? {})}"`,
@@ -204,6 +247,7 @@ const runtime = {
   connection: daemonConnection({ daemonId: 'fy_daemon_scene' }),
   name: 'This machine',
   clearPort: { clientFor: () => undefined },
+  refresh: () => void store.refresh('fy_daemon_scene' as never, client as never),
 } as unknown as AgendaRuntime;
 
 const root = document.getElementById('root');

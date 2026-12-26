@@ -1,5 +1,12 @@
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
-import { clipAtWord, fitRow, harnessPromptFlag, NOTICE_LINE_LENGTH, requestFlag } from '../../../contract/v2/index.ts';
+import {
+  clipAtWord,
+  fitRow,
+  harnessPromptFlag,
+  NOTICE_LINE_LENGTH,
+  requestFlag,
+  toldFlag,
+} from '../../../contract/v2/index.ts';
 
 /** One row of `asks`, as SQLite hands it back (snake_case, `null` for absent). */
 export interface AskDb {
@@ -34,7 +41,7 @@ export interface AskDb {
 
 /** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
 export const ROW_COLUMNS =
-  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, summary, answered_by';
+  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, summary, answered_by, version';
 
 export type AskListDb = Pick<
   AskDb,
@@ -54,11 +61,16 @@ export type AskListDb = Pick<
   | 'raised_at'
   | 'summary'
   | 'answered_by'
+  | 'version'
 >;
 
 /** How many rounds an agenda item whose round is a Got it has; null for every other ask. One lookup by primary key a row. */
 export const GOT_IT_ROUNDS =
   "(SELECT json_array_length(o.body_json, '$.rounds') FROM ask_objects o WHERE o.ask_id = asks.id AND o.action = 'got-it') AS got_it_rounds";
+
+/** When a ferret's open notice got its last words (each writing of them is one `ask_versions` row); null for every other ask. One lookup by primary key a row. */
+export const SAID_AT =
+  "(SELECT w.at FROM ask_versions w WHERE w.ask_id = asks.id AND asks.kind = 'notice' AND asks.state = 'open' AND asks.raised_by = 'agent' ORDER BY w.v DESC LIMIT 1) AS said_at";
 
 export const idText = (id: number): AskId => `A${id}` as AskId;
 export const idNumber = (id: string): number => Number(id.slice(1));
@@ -92,7 +104,10 @@ export const waitingOf = (
 ): 'owner' | 'ferret' | 'snoozed' =>
   row.state === 'open' && row.snoozed_until !== null && row.snoozed_until > now ? 'snoozed' : row.waiting;
 
-export function toRow(row: AskListDb & { readonly got_it_rounds?: number | null }, now: string): AskRow {
+export function toRow(
+  row: AskListDb & { readonly got_it_rounds?: number | null; readonly said_at?: string | null },
+  now: string,
+): AskRow {
   const waiting = waitingOf(row, now);
   const summary = plainLine(row.summary);
   const id = idText(row.id);
@@ -113,6 +128,15 @@ export function toRow(row: AskListDb & { readonly got_it_rounds?: number | null 
     ...(summary === '' ? {} : { summary }),
     ...harnessPromptFlag(row.raised_by, row.raise_key),
     ...requestFlag({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }),
+    ...(row.kind === 'notice' && row.state === 'open' ? { version: row.version } : {}),
+    ...(row.said_at != null && row.said_at > row.raised_at ? { saidAt: row.said_at } : {}),
+    ...toldFlag({
+      type: row.kind,
+      from: row.from_ferret,
+      raisedBy: row.raised_by,
+      raiser: row.raiser,
+      raiseKey: row.raise_key,
+    }),
     ...(row.kind !== 'agenda' || row.got_it_rounds == null
       ? {}
       : { gotIt: row.got_it_rounds > 1 ? ('again' as const) : ('first' as const) }),

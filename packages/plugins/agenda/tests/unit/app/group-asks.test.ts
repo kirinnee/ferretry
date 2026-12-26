@@ -49,6 +49,21 @@ describe('the groups', () => {
     expect(groupAsks(asleep)[0]?.rows.map(each => String(each.id))).toEqual(['A5', 'A6']);
   });
 
+  it('has a notice need you when the machine says that it counts, after the questions; told and old are to read, a seen one is in no list', () => {
+    const notice = (n: number, noticeAs: 'counts' | 'told' | 'seen' | 'old') =>
+      row(n, { type: 'notice', noticeAs, urgency: 3 });
+    const rows = [notice(1, 'counts'), notice(2, 'told'), notice(3, 'seen'), notice(4, 'old'), row(5)];
+    expect(groupAsks(rows).map(group => [group.id, group.rows.map(each => String(each.id))])).toEqual([
+      ['needs-you', ['A5', 'A1']],
+      ['info', ['A2', 'A4']],
+    ]);
+    expect(needsYouCount(rows)).toBe(2);
+    expect(groupOf(row(6, { type: 'notice', noticeAs: 'counts', waiting: 'snoozed' }))).toBe('later');
+    const result = row(7, { type: 'notice', noticeAs: 'counts', waiting: 'ferret' });
+    expect(groupOf(result), 'the result of an item he had answered waits on nobody').toBe('info');
+    expect(needsYouCount([result])).toBe(0);
+  });
+
   it('has the deck take the questions first too, however urgent a Got it is', () => {
     expect(openDeck([row(1, { gotIt: 'again', urgency: 3 }), row(2), row(3, { urgency: 2 })]).map(String)).toEqual([
       'A3',

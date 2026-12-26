@@ -20,8 +20,9 @@ import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conv
  * - **An answer that stands only in the chat.** Only the agenda is sure to reach the owner. When THEIR message opened the turn and
  *   its reply answers while the turn's own commands wrote nothing on the agenda, the same one message says so ({@link answerNudgeMessage}).
  *   Never for a turn a ferret, a watch or Ferretry opened, never after "thanks", never once anything was written.
- * - **Evidence over inference.** The turn's own tool calls are what count as "raised": a command running `agenda add|edit`
- *   or `notify`, an `ask_owner` tool or the harness's question tool. A board change somebody else made in the same
+ * - **Evidence over inference.** The turn's own tool calls are what count as "raised": a command running `agenda add|edit`,
+ *   an `ask_owner` tool or the harness's question tool. A `notify` asks nothing (the owner has only a Got it), so it never counts
+ *   for a question; it does count as a word to the owner, so a turn that ended with nothing else is left alone. A board change somebody else made in the same
  *   seconds is not evidence.
  *
  * Pure except {@link AgendaTurnNudge}, which reads and sends through its ports.
@@ -44,6 +45,8 @@ export interface FinishedTurn {
   readonly reply: string;
   /** How many Agenda items the turn's own tool calls raised or edited. */
   readonly raised: number;
+  /** The turn told the owner something with `notify`: a word to them, never a question raised or an answer kept. */
+  readonly noticed: boolean;
   /** How many of the turn's own tool calls wrote on the agenda (an item or a topic). A notice is no place an answer stands. */
   readonly wrote: number;
   /** The items the opener was an owner reply about (`[re ^A5 «title»] …`), without the sigil. */
@@ -57,11 +60,13 @@ export interface FinishedTurn {
 }
 
 /**
- * A tool call that raises, edits, answers or notifies: a shell command running `agenda add` / `edit` / `answer` /
- * `topic agenda new` / `put` (or `agenda doc new` / `put`) / `notify`, a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
+ * A tool call that raises, edits or answers: a shell command running `agenda add` / `edit` / `answer` /
+ * `topic agenda new` / `put` (or `agenda doc new` / `put`), a Ferretry `*_ask_owner` tool, or the harness's own question tool, which the daemon raises as a card itself.
  */
 const RAISING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|agenda["',\s]+doc["',\s]+(?:new|put)|notify)\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer)|topic["',\s]+agenda["',\s]+(?:new|put)|agenda["',\s]+doc["',\s]+(?:new|put))\b/u;
+/** `fy notify "…"`. Not `notify agenda on`, which is a switch. */
+const NOTIFYING_COMMAND = /\bnotify\b(?!["',\s]+agenda\b)/u;
 const RAISING_TOOL = /(?:^|_)ask_owner$|^AskUserQuestion$/u;
 
 /** A tool that asks the owner itself: a `*_ask_owner` tool, the harness's question tool, or a page opened with `askOwner`. */
@@ -75,8 +80,8 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean =>
 
 /**
  * A shell command that writes an item or a topic (`fy task spec` too: the daemon puts the spec's ask on the agenda by itself, and a
- * second item would double it). Wider than {@link raisesAgendaItem} by `put`, `done` and a topic's own verbs,
- * and narrower by `notify`: a notice passes by, the owner finds no answer in it later.
+ * second item would double it). Wider than {@link raisesAgendaItem} by `put`, `done` and a topic's own verbs. No `notify`: a notice
+ * passes by, the owner finds no answer in it later.
  */
 const WRITING_COMMAND =
   /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|agenda["',\s]+doc["',\s]+(?:new|put)|task["',\s]+spec)\b/u;
@@ -169,6 +174,12 @@ export function finishedTurn(
     opener,
     reply,
     raised: turn.filter(raisesAgendaItem).length,
+    noticed: turn.some(
+      event =>
+        event.kind === 'tool-call' &&
+        NOTIFYING_COMMAND.test(JSON.stringify(event.call.input)) &&
+        !refused.has(event.call.id),
+    ),
     wrote: turn.filter(event => writesOnAgenda(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : ''))
       .length,
     discussed,
@@ -440,8 +451,14 @@ export function attentionNudge(
   const toRaise = asks.length > 0 && turn.raised < asks.length;
   const raise = toRaise ? agendaNudgeMessage(asks, turn.raised, subject, binary) : undefined;
   if (left.length === 0 && raise === undefined && turn.reply === '')
-    // No word at all: only a turn the owner opened, that wrote nothing on the agenda and moved no task to built or done (then the Board's own item comes).
-    return byOwner && subject.agenda && turn.worked && turn.wrote === 0 && turn.raised === 0 && !turn.staged
+    // No word at all: only a turn the owner opened, that wrote nothing on the agenda, sent no notice and moved no task to built or done (then the Board's own item comes).
+    return byOwner &&
+      subject.agenda &&
+      turn.worked &&
+      turn.wrote === 0 &&
+      turn.raised === 0 &&
+      !turn.noticed &&
+      !turn.staged
       ? { asks: [], message: silentNudgeMessage(binary) }
       : undefined;
   if (left.length === 0 && raise === undefined)

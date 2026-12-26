@@ -15,6 +15,10 @@ describe('where a row stands, in words', () => {
     expect(words({ waiting: 'snoozed', snoozedUntil: until })).toBe(`Later, until ${pacificMoment(until)}`);
     expect(words({ waiting: 'snoozed' })).toBe('Later');
     expect(words({ type: 'notice' })).toBe('To read');
+    expect(words({ type: 'notice', noticeAs: 'counts' })).toBe('Needs you');
+    expect(words({ type: 'notice', noticeAs: 'counts', waiting: 'ferret' }, 'Zoe'), 'finished work').toBe('To read');
+    expect(words({ type: 'notice', noticeAs: 'seen' })).toBe('Seen');
+    expect(words({ type: 'notice', told: true, state: 'answered' })).toBe('Seen');
     expect(words({ type: 'topic', waiting: 'ferret' }, 'Zoe'), 'a topic waits on nobody').toBe('Topic');
     expect(words({ state: 'answered', waiting: 'ferret' })).toBe('Answered');
     expect(words({ state: 'dismissed' })).toBe('Not needed');
