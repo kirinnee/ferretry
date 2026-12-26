@@ -151,7 +151,8 @@ export class PreviewUpdates {
   async #count(): Promise<void> {
     const now = this.#options.clock.now();
     const kept = await this.#options.presses.read();
-    // A file that cannot be read counts as an hour that is full from now on; a start in the future (the clock was moved) as one of now.
+    // A file that cannot be read counts as a full hour, and the state port never writes over it: the press then starts nothing until the
+    // file is gone, and `fy update` on the computer still works. A start in the future (the clock was moved) counts as one of now.
     const starts = (kept ?? Array.from({ length: STARTS_AN_HOUR }, () => now))
       .map(at => Math.min(at, now))
       .filter(at => now - at < HOUR_MS)

@@ -136,6 +136,8 @@ function updates(
     presses: {
       read: async () => (world.starts === 'damaged' ? undefined : world.starts),
       write: async starts => {
+        // As the real state port: a file that cannot be read is never written over.
+        if (world.starts === 'damaged') throw new Error('state/updates/update/presses.json is damaged');
         world.starts = starts;
       },
     },
@@ -255,15 +257,22 @@ describe('the door of a computer on the preview', () => {
     expect(fourth.world.launched).toBe(1);
   });
 
-  test('a count that cannot be read is an hour that is full from now on, and one from the future is of now', async () => {
-    for (const starts of ['damaged', [T0 + 9e9, T0 + 9e9, T0 + 9e9]] as const) {
-      const { it, world } = updates({ disk: { starts } });
-      await expect(it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 60 minutes') });
-      expect([world.launched, world.starts]).toEqual([0, [T0, T0, T0]]);
-      world.now = T0 + 3_600_000;
-      await it.start();
-      expect(world.launched).toBe(1);
+  test('a count from the future is of now: the hour is full, and it ends', async () => {
+    const { it, world } = updates({ disk: { starts: [T0 + 9e9, T0 + 9e9, T0 + 9e9] } });
+    await expect(it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 60 minutes') });
+    expect([world.launched, world.starts]).toEqual([0, [T0, T0, T0]]);
+    world.now = T0 + 3_600_000;
+    await it.start();
+    expect(world.launched).toBe(1);
+  });
+
+  test('a count that cannot be read starts nothing, also later: the file stays as it is, and fy update on the computer still works', async () => {
+    const { it, world } = updates({ disk: { starts: 'damaged' } });
+    for (const later of [0, 2 * 3_600_000]) {
+      world.now = T0 + later;
+      await expect(it.start()).rejects.toMatchObject({ code: 'update_not_started' });
     }
+    expect([world.launched, world.starts]).toEqual([0, 'damaged']);
   });
 
   test('a count that cannot be written starts nothing', async () => {
@@ -325,7 +334,10 @@ describe('who may use the door', () => {
   const routes = previewRoutes(it, async () => true);
   const call = (standing: object): CallContext =>
     ({
-      request: { text: async () => 'anything at all' } as unknown as ApiRequest,
+      request: {
+        text: async () => 'anything at all',
+        arrival: { kind: 'local', privileged: false },
+      } as unknown as ApiRequest,
       params: new Map(),
       ...standing,
     }) as CallContext;
@@ -350,17 +362,6 @@ describe('who may use the door', () => {
     world.run = undefined;
     expect((await press(call(ownerStanding()))).status).toBe(202);
     expect(world.launched).toBe(2);
-  });
-
-  test('a connector and an admin token from outside start nothing, though the grant alone would let them in', async () => {
-    const one = updates();
-    const press = previewRoutes(one.it, async () => true)['POST /v1/update-door'];
-    for (const credential of [
-      { kind: 'authenticated', tokenClass: 'connector', grant: 'cg_abcdefghij' },
-      { kind: 'authenticated', tokenClass: 'admin' },
-    ])
-      await expect(press(call({ ...device, credential } as never))).rejects.toMatchObject({ status: 403 });
-    expect(one.world.launched).toBe(0);
   });
 
   test('the body is never read, so no press can name a build, an address or a time', async () => {

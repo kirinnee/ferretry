@@ -1,6 +1,7 @@
 /** Updates' route handlers: parse, ask the service, answer. Refusals are final sentences with a code. */
 import {
   ApiError,
+  arrivedOnHost,
   type CallContext,
   errorResponse,
   jsonResponse,
@@ -121,8 +122,10 @@ export function updateRoutes(
 }
 
 /** The rolling preview's two routes (docs/updating.md). */
-const provedDevice = (call: CallContext): boolean =>
-  call.credential?.kind === 'authenticated' && call.credential.tokenClass === 'device';
+/** Who may press, said from the credential: the Gate hands a `grantOnly` door no grants to read (`update-press-gate.test.ts`). */
+const mayPress = ({ credential, request }: CallContext): boolean =>
+  credential?.kind === 'authenticated' &&
+  (credential.tokenClass === 'device' || arrivedOnHost(request, credential.tokenClass === 'admin'));
 
 export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, hostReady: () => Promise<boolean>) {
   return {
@@ -141,7 +144,7 @@ export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, h
     'POST /v1/update-door': async (call: CallContext) => {
       if (isFerretCall(call))
         throw new ApiError(403, 'a ferret cannot update this machine; the owner does', 'forbidden');
-      if (call.governance?.governed === true && !provedDevice(call))
+      if (!mayPress(call))
         throw new ApiError(403, 'only a paired device or the computer itself can press this', 'forbidden');
       if (!(await hostReady())) return hostUnavailable();
       try {
