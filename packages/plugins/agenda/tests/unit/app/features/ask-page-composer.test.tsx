@@ -214,6 +214,13 @@ describe('the composer under an open ask', () => {
     expect(items).not.toContain('Skip');
   });
 
+  it('an opened TOPIC asks nothing: its words, and no box "What I need from you" at all', async () => {
+    const { root } = await open({ type: 'topic', waiting: 'ferret', why: 'What we do in the garden.' });
+    expect(root.textContent).toContain('What we do in the garden.');
+    expect(root.querySelector('[data-ask-answer]')).toBeNull();
+    expect(root.textContent).not.toContain('What I need from you');
+  });
+
   it('a choice keeps its "What I need from you" heading and its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
