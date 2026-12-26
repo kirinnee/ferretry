@@ -691,14 +691,14 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const answeredMoreLine = (view: TopicView): string[] =>
     view.answeredMore > 0
       ? [
-          `    …and ${view.answeredMore} more answered by him, not listed: fy topic agenda ls --topic ${view.id} --state answered`,
+          `    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${view.id} --state answered`,
         ]
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
     view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${view.id}`] : [];
   // Asked only for a topic with older closed items.
   const closedLine = (view: TopicView): string[] => [
-    `    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`,
+    `    older closed items are not listed: fy topic items ${view.id} --state closed`,
   ];
   let hidden = 0;
   let hiddenAnswered = 0;
@@ -734,7 +734,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       ...(view.gotIts > 0 ? [`${view.gotIts} Got it answered`] : []),
     ];
     const oneLine = [
-      `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic agenda ls --topic ${view.id} --state closed` : ''}`,
+      `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic items ${view.id} --state closed` : ''}`,
     ];
     if (reserve(oneLine)) {
       entry.mode = 'line';
@@ -812,7 +812,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         ...(view.gotIts > 0 ? [`${view.gotIts} Got it answered`] : []),
       ];
       lines.push(
-        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic agenda ls --topic ${view.id} --state closed` : ''}`,
+        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic items ${view.id} --state closed` : ''}`,
       );
       continue;
     }

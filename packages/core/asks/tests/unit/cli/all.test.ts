@@ -615,7 +615,7 @@ describe('what the daemon really gives, and what is left out', () => {
     );
     expect(page).toContain('A699');
     expect((page.match(/ANSWERED by him, your turn/gu) ?? []).length).toBe(4);
-    expect(page).toContain('…and 4 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+    expect(page).toContain('…and 4 more answered by him, not listed: fy topic items A400 --state answered');
     expect(page).toContain('Done with an answered item? `fy agenda done <id> --result "<what came out>"`.');
     expect(page).not.toContain('fy topic agenda put');
   });
@@ -629,7 +629,7 @@ describe('what the daemon really gives, and what is left out', () => {
     }));
     const page = await agendaAll(world(topic(answeredItems)).client, options());
     expect(page).not.toContain('more open');
-    expect(page).toContain('…and 2 more answered by him, not listed: fy topic agenda ls --topic A400 --state answered');
+    expect(page).toContain('…and 2 more answered by him, not listed: fy topic items A400 --state answered');
   });
 
   test('older closed items are pointed to with the command that lists them', async () => {
@@ -638,7 +638,7 @@ describe('what the daemon really gives, and what is left out', () => {
       moreClosed: '2026-12-01T00:00:00.000Z~A12',
     }));
     const page = await agendaAll(more, options());
-    expect(page).toContain('older closed items are not listed: fy topic agenda ls --topic A400 --state closed');
+    expect(page).toContain('older closed items are not listed: fy topic items A400 --state closed');
   });
 
   /** A client that answers like the daemon but leaves the reads `hangs` names without an answer, and ends the deadline soon after. */
