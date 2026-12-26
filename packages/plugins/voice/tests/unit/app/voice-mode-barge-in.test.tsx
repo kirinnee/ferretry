@@ -316,6 +316,36 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 }, turn: 1 }); // a words stop names its turn
   });
 
+  test('a one-word turn SENT over a playing reply ends it with a plain hush: no cut note, no message of its own (castiel 2026-12-26, B2)', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.controller.read('k', REPLY));
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    const spoke = r.uplinks().length;
+    const stopsBefore = r.player.stops;
+    // The live voice reader is told of a cut by this: a cut that falls on the NEW turn would silence its whole answer.
+    let cuts = 0;
+    r.store.onCut('ferret-1', () => {
+      cuts += 1;
+    });
+    await talk(r, SPEECH, 10);
+    expect(r.player.pauses).toBe(1);
+    // "Yes." is one real word: no stop on its own, so the reply stays paused until the machine says what became of the turn.
+    await interact(() => r.listeners().onFrame?.(unit(heard('Yes.', 1, spoke))));
+    expect(r.player.stops).toBe(stopsBefore);
+    await interact(() =>
+      r.listeners().onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's:1' } })),
+    );
+    // The old answer is over for good, and every voice of it is hushed ...
+    expect(r.player.stops).toBeGreaterThan(stopsBefore);
+    expect(r.controller.getState().status).toBe('stopped');
+    expect(r.player.resumes).toBe(0);
+    // ... with a hush that carries no cut and names no turn: the ferret is told nothing (its message has gone; a note would be a second turn).
+    const hushes = r.lineFrames().filter(frame => frame.t === 'hush');
+    expect(hushes).toEqual([{ t: 'hush' }]);
+    expect(cuts).toBe(0);
+  });
+
   test('late words of a turn that opened before the reply was heard never cut it (review 3358 fix1, 1)', async () => {
     const r = rig();
     await begin(r);

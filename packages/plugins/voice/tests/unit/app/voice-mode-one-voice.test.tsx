@@ -31,20 +31,29 @@ const STOPPED_SENTENCE =
 
 const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
 
-function rig(options: { readonly replyVoice?: 'ready' | 'not_installed' } = {}) {
+function rig(
+  options: {
+    readonly replyVoice?: 'ready' | 'not_installed' | 'installing';
+    /** The read of "is a reply voice installed" answers only when this resolves (never, when it is left open). */
+    readonly readAnswers?: Promise<void>;
+  } = {},
+) {
   const sent: (string | Uint8Array)[] = [];
   let listeners: PluginSocketListeners | undefined;
   let sockets = 0;
   const socket: PluginSocket = { send: frame => void sent.push(frame), close: () => undefined };
   const client = {
-    call: async () => ({
-      state: options.replyVoice ?? 'ready',
-      machine: 'desk',
-      label: 'Speech',
-      sizeBytes: 1,
-      doneBytes: 1,
-      loaded: false,
-    }),
+    call: async (route?: string) => {
+      if (options.readAnswers !== undefined && String(route).includes('reply-voice')) await options.readAnswers;
+      return {
+        state: options.replyVoice ?? 'ready',
+        machine: 'desk',
+        label: 'Speech',
+        sizeBytes: 1,
+        doneBytes: 1,
+        loaded: false,
+      };
+    },
     socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
       listeners = given;
       sockets += 1;
@@ -328,4 +337,43 @@ describe('who spoke each line: one voice for the whole call', () => {
     expect(machine).toEqual(expect.arrayContaining(['One.', 'Two.', 'Three.', 'Four.', 'Five.']));
     expect(r.deviceSaid).toEqual([]);
   }, 15_000);
+});
+
+describe('the call decides before its first sound (castiel 2026-12-26; lori 2026-12-26)', () => {
+  for (const stream of ['ready', 'absent'] as const)
+    test(`a computer that is switching voices (the read says "installing") keeps the machine’s voice when its stream says ${stream}: the browser’s never speaks`, async () => {
+      const r = rig({ replyVoice: 'installing' });
+      await begin(r);
+      await wait(50);
+      // While a switch runs the stream itself says absent; the line is still the machine's to try (it speaks once the switch is done).
+      await r.frame({ reply: stream });
+      expect(say(r, 'One.')).toBe(true);
+      expect(r.lineFrames().map(frame => ('text' in frame ? frame.text : frame.t))).toEqual(['One.']);
+      expect(r.deviceSaid).toEqual([]);
+    });
+
+  test('while the read is open the first line WAITS for it, and a computer with no reply voice gets the phone’s voice from that line, never a failed machine line', async () => {
+    let answer: () => void = () => undefined;
+    const r = rig({ replyVoice: 'not_installed', readAnswers: new Promise<void>(resolve => (answer = resolve)) });
+    await begin(r);
+    expect(say(r, 'One.')).toBe(true);
+    await wait(500);
+    expect(r.lineFrames()).toEqual([]);
+    expect(r.deviceSaid).toEqual([]);
+    answer();
+    await wait(50);
+    expect(r.deviceSaid.map(each => each.segments)).toEqual([['One.']]);
+    expect(r.lineFrames()).toEqual([]);
+  });
+
+  test('a read that never answers is given up after 2 s: the line goes on, and the stream’s first reply state (ready) keeps the machine’s voice', async () => {
+    const r = rig({ readAnswers: new Promise<void>(() => undefined) });
+    await begin(r);
+    expect(say(r, 'One.')).toBe(true);
+    await wait(1_900);
+    expect(r.lineFrames()).toEqual([]);
+    await wait(300);
+    expect(r.lineFrames().map(frame => ('text' in frame ? frame.text : frame.t))).toEqual(['One.']);
+    expect(r.deviceSaid).toEqual([]);
+  });
 });

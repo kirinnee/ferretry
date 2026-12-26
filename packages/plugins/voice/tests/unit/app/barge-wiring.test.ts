@@ -12,7 +12,7 @@ import { createReplyPlayer } from '../../../app/lib/stream/reply-player.ts';
  * The shapes are the synthetic ones of the plan's measurement (§1.3): they show which SHAPES trip the loudness rule, not room rates.
  */
 
-type Effect = 'pause' | 'resume' | 'stop' | 'interruptWork';
+type Effect = 'pause' | 'resume' | 'stop' | 'retire' | 'interruptWork';
 /** `armed`: the reader is active. `sounding`: its sound is in the player (defaults to `armed`). */
 /** `raw`: the microphone before the canceller, given only where the canceller changed the unit (it filtered it). */
 /** `late`: how late the place may be (`lateMs`, the canceller's measured delay); 0 unless given: measured at nothing. */
@@ -47,6 +47,7 @@ function rig() {
       note('stop');
       stops.push(turn);
     },
+    retire: () => note('retire'),
     interruptWork: () => note('interruptWork'),
     notActed: (turn, why) => notActed.push({ turn, why }),
   });
@@ -237,7 +238,7 @@ describe('words decide', () => {
     r.feedAll(repeat(ROOM, 400));
     expect(r.effects).toEqual(['pause']);
     r.wiring.snapshot({ state: 'listening', turn: 3, began: 0, last: { turn: 3, outcome: 'sent', sendId: 's:3' } });
-    expect(r.effects).toEqual(['pause', 'stop']);
+    expect(r.effects).toEqual(['pause', 'retire']);
   });
 
   test('three words while the ferret works interrupt its work (and stop the speech with it); two do not', () => {
@@ -524,6 +525,7 @@ describe('barge-in with the canceller: never a pause the plain microphone would 
       pause: () => void pauses.push(index),
       resume: () => undefined,
       stop: () => undefined,
+      retire: () => undefined,
       interruptWork: () => undefined,
     });
     for (; index < units.length; index += 1) {
@@ -904,6 +906,7 @@ describe('a stop-word turn is the reply’s only when the whole turn is what it 
       pause: note('pause'),
       resume: note('resume'),
       stop: note('stop'),
+      retire: note('retire'),
       interruptWork: note('interruptWork'),
     });
     const starts = scene.starts ?? scene.line.split(' ').map((_word, index) => index * 400);
@@ -1150,6 +1153,7 @@ describe('a stop phrase is matched as a phrase, and the window covers the real p
       pause: note('pause'),
       resume: note('resume'),
       stop: note('stop'),
+      retire: note('retire'),
       interruptWork: note('interruptWork'),
     });
     // The reply's "stop" sounds at 1,200-1,360 ms; its echo is heard that much later.

@@ -365,12 +365,12 @@ describe('when the person speaks, the old answer never comes back (owner 2026-12
     expect(r.actions).toEqual(['pause']);
     r.run(RESUME_AFTER_MS * 3);
     r.turn(undefined, { turn: 1, outcome: 'sent' });
-    expect(r.actions).toEqual(['pause', 'stop']);
+    expect(r.actions).toEqual(['pause', 'retire']);
     expect(r.confirm.paused).toBe(false);
     // Said again by the next snapshot: nothing more, and no pause comes back for the old reply.
     r.turn(undefined, { turn: 1, outcome: 'sent' });
     sound(r);
-    expect(r.actions).toEqual(['pause', 'stop']);
+    expect(r.actions).toEqual(['pause', 'retire']);
   });
 
   test('real words stop it for good, however late they come', () => {
@@ -461,6 +461,6 @@ describe('when the person speaks, the old answer never comes back (owner 2026-12
     backlog.turn(undefined, { turn: 3, outcome: 'sent' });
     expect(backlog.actions).toEqual([]);
     backlog.turn(undefined, { turn: 4, outcome: 'sent' });
-    expect(backlog.actions).toEqual(['stop']);
+    expect(backlog.actions).toEqual(['retire']);
   });
 });

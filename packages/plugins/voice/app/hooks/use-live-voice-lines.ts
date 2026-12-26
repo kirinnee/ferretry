@@ -17,7 +17,7 @@
 import { useEffect, useRef } from 'react';
 import { createLiveReader, type LiveReader, type LiveRow, type ReplyWords } from '../lib/voice-mode/live-reader.ts';
 import { useReadAloudController } from './use-read-aloud.ts';
-import type { LineKind } from '../../contract/index.ts';
+import { isPersonsRow, type LineKind } from '../../contract/index.ts';
 import type { LiveSink } from '../lib/voice-mode/live-lines.ts';
 
 export interface LiveVoiceLinesInput {
@@ -60,7 +60,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const { active, rows, live, visible } = input;
   /** Speak progress is off: a line whose message a tool call already followed is left out. */
   const quiet = input.speakProgress === false;
-  const personAt = rows.findLast(row => row.kind === 'user' && row.peer === undefined)?.at;
+  const personAt = rows.findLast(isPersonsRow)?.at;
   const stateAt = input.turnAt === undefined ? Number.NaN : Date.parse(input.turnAt);
   /** This turn's end is confirmed: the state is not `working` and is dated no earlier than the person's message. */
   const ended = input.working !== true && personAt !== undefined && stateAt >= personAt;
@@ -74,15 +74,19 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       return;
     }
     const sink = latest.current.sink();
-    const looked = current.observe(rows.map(landedRow), { live, visible, ended: live && ended });
+    const looked = current.observe(rows.map(landedRow), {
+      live,
+      visible,
+      ended: live && ended,
+      ...(quiet ? { quiet } : {}),
+    });
     // The person typed or spoke a new message, or a NEWER message has its first closed line: whatever the voice still had of the
     // older ones stops at once, before a word of the new one is said (a plain hush: the ferret is not told it was cut).
     // Speak progress off leaves out the narration a tool call already followed when the line lands; the opener is never left out.
-    const left = new Set(quiet ? looked.progress : []);
-    const spoken = looked.lines.filter(line => line.kind === 'first' || !left.has(line.id));
-    for (const line of looked.lines) if (!spoken.includes(line)) current.accepted(line.id)('dropped');
-    // A newer message that is left out entirely stops nothing: the older one is still the newest that speaks.
-    if (looked.newTurn === true || (looked.newer === true && spoken.length > 0)) {
+    // The reader does the leaving out (`quiet`): what it leaves out is still owed, and the end of the turn says it when no newer message
+    // has spoken. A newer message that is left out entirely is no speaker, so it stops nothing and the older one is still the newest.
+    const spoken = looked.lines;
+    if (looked.newTurn === true || looked.newer === true) {
       sink?.quiet();
       // The end-of-turn reading of an older message, said or queued, goes with it (plain: the ferret is not told it was cut).
       reading.stop('automatic');

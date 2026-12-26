@@ -133,3 +133,35 @@ describe('the waiting meter', () => {
     expect(shown).toEqual([true, true, true, false, true, false]);
   });
 });
+
+describe('the decision is waited for, at most a short time (castiel 2026-12-26)', () => {
+  test('whenDecided runs once, when the read answers, in order; a cancelled wait never runs', () => {
+    const r = rig();
+    const ran: string[] = [];
+    expect(r.voice.decided()).toBe(false);
+    r.voice.whenDecided(() => void ran.push('a'));
+    const stop = r.voice.whenDecided(() => void ran.push('b'));
+    r.voice.whenDecided(() => void ran.push('c'));
+    stop();
+    r.voice.settle(undefined);
+    expect(ran).toEqual(['a', 'c']);
+    expect(r.voice.decided()).toBe(true);
+    r.voice.settle(false);
+    expect(ran).toEqual(['a', 'c']);
+  });
+
+  test('a read that ran out of time leaves the first reply state to decide; a call whose device cannot decode is decided at once', () => {
+    const r = rig();
+    r.voice.settle(undefined);
+    expect(r.voice.reading(settled)).toBe('machine');
+    r.voice.onReply('absent');
+    expect(r.voice.reading(settled)).toBe('device');
+    const deaf = rig();
+    let released = false;
+    deaf.voice.whenDecided(() => {
+      released = true;
+    });
+    expect(deaf.voice.reading({ phone: false, decoderFailed: true })).toBe('device');
+    expect(released).toBe(true);
+  });
+});
