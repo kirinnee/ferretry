@@ -289,24 +289,22 @@
    the whole row by its ::after, so there is never a button inside a button. A line with two actions (an offer to install, sign in or
    remove, allow or refuse) keeps its buttons; so does a disabled one. */
 @container fy-home (max-width: 479px) {
-  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])) {
+  .fy-need[data-whole-row] {
     position: relative;
     grid-template-columns: 32px minmax(0, 1fr) 20px;
     min-height: 44px;
   }
-  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']))
-    .fy-need__words {
+  .fy-need[data-whole-row] .fy-need__words {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']))
-    :is(.fy-need__title, .fy-need__why) {
+  .fy-need[data-whole-row] :is(.fy-need__title, .fy-need__why) {
     display: block;
     overflow: visible;
   }
-  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']) {
+  .fy-need[data-whole-row] .fy-need__act > * {
     position: static;
     display: block;
     width: 20px;
@@ -325,7 +323,7 @@
     outline: 0;
   }
   /* The arrow. */
-  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])::before {
+  .fy-need[data-whole-row] .fy-need__act > *::before {
     display: block;
     width: 9px;
     height: 9px;
@@ -336,20 +334,20 @@
     rotate: 45deg;
   }
   /* The press area: the whole row. */
-  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true'])::after {
+  .fy-need[data-whole-row] .fy-need__act > *::after {
     position: absolute;
     inset: 0;
     content: '';
   }
-  .fy-need__act > :only-child:is(button, a):not(:disabled, [aria-disabled='true'], [aria-busy='true']):active {
+  .fy-need[data-whole-row] .fy-need__act > *:active {
     translate: none;
     box-shadow: none;
   }
-  .fy-need:has(> .fy-need__act > :only-child:is(button, a):not(:disabled)):active {
+  .fy-need[data-whole-row]:active {
     background: var(--nav-hover, var(--surface-2));
   }
   /* The keyboard ring goes round the whole row. */
-  .fy-need:has(> .fy-need__act > :only-child:focus-visible) {
+  .fy-need[data-whole-row]:has(.fy-need__act > :focus-visible) {
     outline: var(--focus-width) solid var(--focus-color);
     outline-offset: calc(-1 * var(--focus-width));
   }

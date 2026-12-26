@@ -133,7 +133,9 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           tone="quiet"
           why="Something may be waiting for you. Try again."
         >
-          <Button onClick={read.retry}>Try again</Button>
+          <Button data-need-acts="" onClick={read.retry}>
+            Try again
+          </Button>
         </NeedLine>
       ) : null}
       {unchecked === 0 ? null : (
@@ -143,7 +145,9 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
           tone="quiet"
           why="Others may be waiting for you. Try again."
         >
-          <Button onClick={read.status === 'ready' ? read.retry : undefined}>Try again</Button>
+          <Button data-need-acts="" onClick={read.status === 'ready' ? read.retry : undefined}>
+            Try again
+          </Button>
         </NeedLine>
       )}
     </>
