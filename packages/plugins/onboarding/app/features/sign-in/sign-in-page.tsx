@@ -40,6 +40,8 @@ export type FlowOf = (
   way: Way,
   /** Reads the tools and logins again, quietly: the row's tool was installed (or found here), so the row moves on. */
   refresh: () => void,
+  /** One more quiet button for the row under the field of an open sign-in ("Use a key instead"). */
+  extra?: ReactNode,
 ) => ReactNode;
 
 const STATUS = {
@@ -210,6 +212,19 @@ export function SignInPage({
   }, [blocked]);
   useEffect(() => () => host.current?.act?.(null), []);
 
+  const current = chosen ?? rows.find(needsLogin)?.key ?? null;
+  const currentRow = rows.find(row => row.key === current);
+  // THE OPEN ROW IS PREPARED: the sign-in of the row that is open starts as it opens (the daemon's own flow, inside Logins' panel), once
+  // for each tool in a visit; a person never presses "Sign in" in the setup. A row that takes keys only shows its keys.
+  const prepared = useRef<Set<string>>(new Set());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `press` only reads what this effect already holds; the set makes it once per tool.
+  useEffect(() => {
+    if (currentRow === undefined || !needsLogin(currentRow)) return;
+    if (prepared.current.has(currentRow.key)) return;
+    prepared.current.add(currentRow.key);
+    if (offersSignIn(currentRow)) press(currentRow);
+    else if (offersKey(currentRow)) setOpened({ key: currentRow.key, way: 'key' });
+  }, [currentRow]);
   if (read.kind === 'reading' || passed) return null;
   if (read.kind === 'failed')
     return (
@@ -221,18 +236,19 @@ export function SignInPage({
       </p>
     );
 
-  const current = chosen ?? rows.find(needsLogin)?.key ?? null;
   const way = opened?.key === current ? opened?.way : undefined;
   const optionOf = (row: SignInRow): ChoiceListOption => {
     const { state } = row;
     // The detail stays while the row needs a login, so a flow that is under way (its login "checking" for a moment) is never unmounted.
     const open = current === row.key && needsLogin(row);
     const idle = state.kind !== 'checking';
+    // THE OPEN ROW SAYS ONLY ITS NAME (its lines say the rest); another row is one low line: its name, and Ready with the account or nothing.
+    const showsState = !open && (state.kind === 'ready' || state.kind === 'checking');
     return {
       id: row.key,
       title: row.label,
-      value: state.kind === 'checking' ? 'Checking this sign-in…' : state.words,
-      ...(STATUS[state.kind] === undefined
+      ...(showsState ? { value: state.kind === 'checking' ? 'Checking this sign-in…' : state.words } : {}),
+      ...(!showsState || STATUS[state.kind] === undefined
         ? {}
         : {
             status: STATUS[state.kind],
@@ -260,15 +276,31 @@ export function SignInPage({
                     />
                   )
                 ) : (
-                  flowOf(row, way, check)
+                  flowOf(
+                    row,
+                    way,
+                    check,
+                    // Under the field, in the one quiet row beside Start over: the way to a key instead.
+                    idle && offersKey(row) && offersSignIn(row) && way === 'sign-in' ? (
+                      <Button
+                        type="button"
+                        variant="quiet"
+                        onClick={() => setOpened({ key: row.key, way: 'key' })}
+                        data-sign-in-way="key"
+                      >
+                        Use a key instead
+                      </Button>
+                    ) : undefined,
+                  )
                 )}
+                {/* A tool that takes keys only (or the person chose a key) has no sign-in lines: the way to one is a quiet button. */}
                 <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
-                  {idle && offersSignIn(row) && way !== 'sign-in' ? (
-                    <Button variant="secondary" onClick={() => press(row)} data-sign-in-way="sign-in">
-                      Sign in
+                  {idle && offersSignIn(row) && way === 'key' ? (
+                    <Button variant="quiet" onClick={() => press(row)} data-sign-in-way="sign-in">
+                      Sign in instead
                     </Button>
                   ) : null}
-                  {idle && offersKey(row) && way !== 'key' ? (
+                  {idle && offersKey(row) && !offersSignIn(row) && way !== 'key' ? (
                     <Button
                       variant="quiet"
                       onClick={() => setOpened({ key: row.key, way: 'key' })}
@@ -285,15 +317,34 @@ export function SignInPage({
     };
   };
 
+  // The open row and three others stand in the list; any more are behind one closed line "N more".
+  const SHOWN_OTHERS = 3;
+  const others = rows.filter(row => row.key !== current);
+  const hidden = others.length > SHOWN_OTHERS ? others.slice(SHOWN_OTHERS) : [];
+  const listed = rows.filter(row => !hidden.includes(row));
+  const hiddenHoldsCurrent = hidden.some(row => row.key === current);
+
   return (
     <div className="flex min-w-0 flex-col gap-3" data-onboarding-step-body="sign-in">
       <ChoiceList
         mode="one"
         label="Sign in to your AI tools"
-        groups={[{ id: 'tools', label: 'AI tools', options: rows.map(optionOf) }]}
+        groups={[{ id: 'tools', label: 'AI tools', options: listed.map(optionOf) }]}
         value={current}
         onChange={setChosen}
       />
+      {hidden.length === 0 ? null : (
+        <details open={hiddenHoldsCurrent} data-sign-in-more="">
+          <summary className="cursor-pointer text-cell text-muted">{hidden.length} more</summary>
+          <ChoiceList
+            mode="one"
+            label="More AI tools"
+            groups={[{ id: 'more', label: 'More AI tools', options: hidden.map(optionOf) }]}
+            value={current}
+            onChange={setChosen}
+          />
+        </details>
+      )}
       {blocked ? (
         <p className="m-0 text-cell leading-base text-muted" data-sign-in-missing="">
           {words}

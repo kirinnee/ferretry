@@ -36,7 +36,7 @@ export function StartOverButton({
 }) {
   if (onStartOver === undefined) return null;
   return (
-    <Button type="button" variant="outline" onClick={onStartOver} disabled={busy} data-sign-in-start-over="">
+    <Button type="button" variant="quiet" onClick={onStartOver} disabled={busy} data-sign-in-start-over="">
       <RotateCcw size={16} aria-hidden="true" />
       Start over
     </Button>
@@ -112,16 +112,20 @@ export function WayOut({
   busy,
   onStartOver,
   onCancel,
+  extra,
 }: {
   readonly busy: boolean;
   readonly onStartOver: (() => void) | undefined;
   /** Absent in the setup: Back is the way out there. */
   readonly onCancel: (() => void) | undefined;
+  /** One more quiet button in the same row (the setup page's "Use a key instead"). */
+  readonly extra?: ReactNode;
 }) {
-  if (onStartOver === undefined && onCancel === undefined) return null;
+  if (onStartOver === undefined && onCancel === undefined && extra === undefined) return null;
   return (
     <div className="flex flex-wrap items-center gap-2" data-sign-in-secondary="">
       <StartOverButton onStartOver={onStartOver} busy={busy} />
+      {extra}
       {onCancel === undefined ? null : (
         <Button type="button" variant="quiet" onClick={onCancel} disabled={busy} data-sign-in-cancel="">
           Cancel

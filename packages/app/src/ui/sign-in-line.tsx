@@ -156,52 +156,64 @@ export function SignInLine({
     });
   };
 
+  const news = fresh
+    ? `The link is new. Press Open ${tool}.`
+    : opened && ran
+      ? 'This link ran out. A code from it no longer fits: press Open again to get a new link.'
+      : '';
+  const busy = preparing || working !== undefined;
+  const busyLabel = working === 'new-link' ? 'Getting a new link…' : 'Getting the link…';
   return (
     <div className={className} data-sign-in-line={tool}>
-      <p className="m-0 text-ui leading-base text-fg">{words}</p>
+      {/* The words on the left and the two buttons on the right in ONE line; on a phone the buttons go under, half the width each. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="m-0 min-w-0 flex-1 basis-56 text-ui leading-base text-fg">{words}</p>
+        <div className="flex w-full gap-2 sm:w-auto" data-sign-in-line-buttons="">
+          {refusal !== undefined ? (
+            <Button type="button" variant="secondary" onClick={onRetry} data-sign-in-try-again="">
+              Try again
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant={opened ? 'secondary' : 'primary'}
+                className="min-w-0 flex-1 sm:flex-none"
+                icon={<ExternalLink size={16} />}
+                busy={busy}
+                busyLabel={busyLabel}
+                onClick={pressOpen}
+                data-sign-in-open=""
+              >
+                {opened ? 'Open again' : `Open ${tool}`}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-w-0 flex-1 sm:flex-none"
+                icon={copied ? <Check size={16} /> : <Link2 size={16} />}
+                busy={busy}
+                busyLabel={busyLabel}
+                onClick={pressCopy}
+                data-sign-in-copy-link=""
+              >
+                {copied ? 'Copied' : 'Copy link'}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
       {refusal === undefined ? null : (
         <p role="alert" className="m-0 mt-2 text-ui leading-base text-warn" data-sign-in-refusal="">
           {refusal}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2" data-sign-in-line-buttons="">
-        {refusal !== undefined ? (
-          <Button type="button" variant="secondary" onClick={onRetry} data-sign-in-try-again="">
-            Try again
-          </Button>
-        ) : (
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              icon={<ExternalLink size={16} />}
-              busy={preparing || working !== undefined}
-              busyLabel={working === 'new-link' ? 'Getting a new link…' : 'Getting the link…'}
-              onClick={pressOpen}
-              data-sign-in-open=""
-            >
-              {opened ? 'Open again' : `Open ${tool}`}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              icon={copied ? <Check size={16} /> : <Link2 size={16} />}
-              busy={preparing || working !== undefined}
-              busyLabel={working === 'new-link' ? 'Getting a new link…' : 'Getting the link…'}
-              onClick={pressCopy}
-              data-sign-in-copy-link=""
-            >
-              {copied ? 'Copied' : 'Copy link'}
-            </Button>
-          </>
-        )}
-      </div>
-      <p role="status" className="m-0 mt-2 text-meta leading-base text-muted" data-sign-in-line-news="">
-        {fresh
-          ? `The link is new. Press Open ${tool}.`
-          : opened && ran
-            ? 'This link ran out. A code from it no longer fits: press Open again to get a new link.'
-            : ''}
+      <p
+        role="status"
+        className={news === '' ? 'sr-only' : 'm-0 mt-2 text-meta leading-base text-muted'}
+        data-sign-in-line-news=""
+      >
+        {news}
       </p>
       {shown === undefined ? null : (
         <code

@@ -70,6 +70,8 @@ export interface CodexLoginPanelProps {
   readonly life?: LinkLife;
   /** In the setup: Back is the way out, so there is no Cancel. */
   readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** This sign-in used the link (so an ending speaks about the link, never about a code). */
   readonly linked: boolean;
   readonly copy?: ClipboardWriter;
@@ -136,6 +138,7 @@ export function CodexLoginPanel({
   compact = false,
   life = NO_LIFE,
   setup = false,
+  extra,
   className,
 }: CodexLoginPanelProps) {
   const ending = flow?.state === 'failed' ? codexEnding(flow.lastCode, linked) : null;
@@ -201,16 +204,85 @@ export function CodexLoginPanel({
 
         {state === 'starting' ? (
           <div className="space-y-3">
-            <LinkLine tool="Codex" words="1 · Open this link anywhere" url={undefined} life={life} copy={copy} />
-            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+            <LinkLine tool="ChatGPT" words="1 · Open this link anywhere" url={undefined} life={life} copy={copy} />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
           </div>
         ) : null}
 
-        {flow?.state === 'awaiting-approval' ? (
+        {setup && flow?.state === 'awaiting-approval' ? (
+          <div className="space-y-2" data-codex-login-device="">
+            <LinkLine
+              tool="ChatGPT"
+              words="1 · Open this link anywhere."
+              url={flow.verificationUrl}
+              life={life}
+              copy={copy}
+            />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-codex-login-code-line="">
+              <span className="text-ui leading-base text-fg">2 · Type this code there:</span>
+              <code
+                data-codex-login-user-code=""
+                className="min-w-0 rounded-control border border-border bg-surface px-3 py-1 font-mono text-title tracking-widest text-fg"
+              >
+                {flow.userCode}
+              </code>
+              <CopyButton text={flow.userCode} label="Copy the Codex device code" write={copy} />
+            </div>
+            <p className="m-0 text-meta leading-base text-muted">Only if you started this sign-in yourself.</p>
+            <p className="m-0 text-meta leading-base text-muted" role="status">
+              Waiting for ChatGPT…
+            </p>
+            <details className="text-meta leading-base text-muted" data-sign-in-why="">
+              <summary className="cursor-pointer">Why</summary>
+              <p className="m-0 mt-1">
+                ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave you
+                a code, stop.
+              </p>
+              <p className="m-0 mt-1" data-codex-login-use-link="">
+                Device code didn’t work?{' '}
+                <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
+                  Sign in with a link instead
+                </button>
+              </p>
+            </details>
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+          </div>
+        ) : null}
+
+        {setup && flow?.state === 'awaiting-callback' ? (
+          <div className="space-y-3" data-codex-login-callback="">
+            {flow.deviceCode === 'unavailable' ? (
+              <p data-codex-login-device-unavailable="" className="m-0 text-ui leading-base text-muted">
+                This account doesn’t allow device codes, so ChatGPT will sign in with a link instead.
+              </p>
+            ) : null}
+            <LinkLine
+              tool="ChatGPT"
+              words="1 · Open ChatGPT and sign in."
+              url={flow.verificationUrl}
+              life={life}
+              copy={copy}
+            />
+            <SignInCode
+              key={flow.flowId}
+              id={`codex-login-address-${loginId}`}
+              label="2 · The page it ends on does not load. Copy its address and paste it here."
+              placeholder="http://localhost:1455/auth/callback?code=…"
+              kind="address"
+              link={flow.verificationUrl}
+              send={onSubmitAddress}
+              disabled={busy}
+              problem={refusal ?? undefined}
+            />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+          </div>
+        ) : null}
+
+        {!setup && flow?.state === 'awaiting-approval' ? (
           <div className="space-y-4">
             <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
               <LinkLine
-                tool="Codex"
+                tool="ChatGPT"
                 words="1 · Open this link anywhere"
                 url={flow.verificationUrl}
                 life={life}
@@ -236,7 +308,7 @@ export function CodexLoginPanel({
             <p className="m-0 text-ui leading-base text-muted" role="status">
               Waiting for the provider. Codex finishes on its own — there is nothing to paste back.
             </p>
-            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
             <div className="border-t border-border pt-3" data-codex-login-use-link="">
               <p className="m-0 text-meta leading-base text-muted">Device code didn’t work?</p>
               <div className="mt-2">
@@ -252,7 +324,7 @@ export function CodexLoginPanel({
           </div>
         ) : null}
 
-        {flow?.state === 'awaiting-callback' ? (
+        {!setup && flow?.state === 'awaiting-callback' ? (
           <div className="fy-sd-host" data-codex-login-callback="">
             <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
               <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
@@ -267,7 +339,7 @@ export function CodexLoginPanel({
                 ) : null}
                 <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
                   <LinkLine
-                    tool="Codex"
+                    tool="ChatGPT"
                     words="1 · Open this link and sign in"
                     url={flow.verificationUrl}
                     life={life}
@@ -302,7 +374,7 @@ export function CodexLoginPanel({
                     </p>
                   )}
                 </SignInCode>
-                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
               </div>
             </div>
           </div>
@@ -313,7 +385,7 @@ export function CodexLoginPanel({
             <p className="m-0 text-ui leading-base text-muted" role="status">
               Codex is finishing the sign-in…
             </p>
-            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+            <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
           </div>
         ) : null}
 

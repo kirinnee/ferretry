@@ -72,6 +72,7 @@ export class FakeAccounts {
           },
       usage: { fiveHour: {}, weekly: {} },
       usedBy: login.ready ? [this.runtimeOf(login).name] : [],
+      ...(login.ready ? { email: 'anna@example.com' } : {}),
       signIn: login.ready ? { available: false, reason: 'already signed in' } : { available: true },
       checkNow: { available: true },
       signOut: {

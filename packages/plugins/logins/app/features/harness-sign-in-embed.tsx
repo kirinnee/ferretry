@@ -7,7 +7,16 @@
 
 import { Loading } from '@ferretry/app/ui';
 import { CheckCircle2 } from 'lucide-react';
-import { createElement, type ReactElement, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { LoginList } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
@@ -36,6 +45,8 @@ export interface HarnessSignInEmbedProps {
    * where no passkey is asked; where one would be, the ordinary press stays. The page's footer is only Next.
    */
   readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** The person already pressed "Sign in" on the page that mounts this panel: start at once instead of waiting for a second press. */
   readonly autoStart?: boolean;
 }
@@ -82,6 +93,7 @@ export function HarnessSignInEmbed({
   label,
   beforeMake,
   setup = false,
+  extra,
   autoStart = false,
 }: HarnessSignInEmbedProps) {
   const changes = useLoginChanges(client);
@@ -174,6 +186,7 @@ export function HarnessSignInEmbed({
         autoStart={login.id === made || autoStart}
         setup={setup}
         compact={setup}
+        {...(extra === undefined ? {} : { extra })}
         onSignedIn={() => {
           void reload();
           signedIn(login.id);
@@ -273,6 +286,7 @@ export function harnessSignIn(
   };
   const setup = props.setup === true;
   const autoStart = props.autoStart === true;
+  const extra = isValidElement(props.extra) ? props.extra : undefined;
   const [onSignedIn, onShown, onAlreadySignedIn] = [
     callback('onSignedIn'),
     callback('onShown'),
@@ -286,5 +300,6 @@ export function harnessSignIn(
     ...(onAlreadySignedIn === undefined ? {} : { onAlreadySignedIn }),
     ...(setup ? { setup } : {}),
     ...(autoStart ? { autoStart } : {}),
+    ...(extra === undefined ? {} : { extra }),
   });
 }

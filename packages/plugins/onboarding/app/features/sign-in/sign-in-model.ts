@@ -107,8 +107,8 @@ const drives = (login: LoginView, keys: readonly string[]): boolean => keys.some
 const readyWords = (login: LoginView, label: string): string => {
   if (login.store === 'environment') return 'Comes from environment variables';
   if (login.sharedWithTerminal) return `Using the ${label} sign-in from your terminal`;
-  const who = login.email ?? login.label;
-  return who === undefined ? 'Signed in' : `Signed in as ${who}`;
+  // Only the account the person knows (its address); the login's own id or label is Ferretry's, never shown here.
+  return login.email === undefined ? 'Signed in' : `Signed in as ${login.email}`;
 };
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */

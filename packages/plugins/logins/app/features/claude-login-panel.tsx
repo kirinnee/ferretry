@@ -62,6 +62,8 @@ export interface ClaudeLoginPanelProps {
   readonly life?: LinkLife;
   /** In the setup: Back is the way out, so there is no Cancel under the field. */
   readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** End this sign-in and start a fresh one. Offered while one is running; absent where nothing can. */
   readonly onStartOver?: () => void;
   /**
@@ -123,6 +125,7 @@ export function ClaudeLoginPanel({
   compact = false,
   life = NO_LIFE,
   setup = false,
+  extra,
   className,
 }: ClaudeLoginPanelProps) {
   const state = flow?.state ?? 'idle';
@@ -199,7 +202,7 @@ export function ClaudeLoginPanel({
                   life={life}
                   copy={copy}
                 />
-                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
               </div>
               {setup ? null : <SignInDemo kind="code" />}
             </div>
@@ -243,7 +246,7 @@ export function ClaudeLoginPanel({
                     </p>
                   )}
                 </SignInCode>
-                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
+                <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} extra={extra} />
               </div>
             </div>
           </div>

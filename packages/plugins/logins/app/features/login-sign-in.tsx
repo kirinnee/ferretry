@@ -23,7 +23,7 @@
  */
 
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { harnessName, isHarnessKey } from '../../contract/harness-words.ts';
 import {
   type HarnessLoginCodexMethod,
@@ -77,6 +77,8 @@ export interface LoginSignInProps {
    * works), and leaving ends the one this visit began. The page's footer is only Next; nothing here goes to it.
    */
   readonly setup?: boolean;
+  /** In the setup: one more quiet button for the row under the field (the page's "Use a key instead"). */
+  readonly extra?: ReactNode;
   /** The person cancelled, or chose not to start: a card that opened this folds it away again. Absent, there is nothing to fold. */
   readonly onClose?: () => void;
   /** The running sign-in in its small form, where the card around it already says whose it is (a chat's). */
@@ -138,6 +140,7 @@ export function LoginSignIn({
   pollMs = SIGN_IN_POLL_MS,
   autoStart = false,
   setup = false,
+  extra,
   onClose,
   compact = false,
   clock = Date.now,
@@ -440,7 +443,9 @@ export function LoginSignIn({
     ...(copy === undefined ? {} : { copy }),
     onStart: () => again(),
     onCancel: () => void cancel(),
-    ...(waiting(flow) ? { onStartOver: () => void start(true, flow.flowId) } : {}),
+    // In the setup Start over stands only after something was opened, failed or ran out; elsewhere whenever the sign-in waits.
+    ...(waiting(flow) && (!setup || opened || ended) ? { onStartOver: () => void start(true, flow.flowId) } : {}),
+    ...(extra === undefined ? {} : { extra }),
     ...(flow.state === 'failed' && flow.recheck === true ? { onRecheck: () => void recheck() } : {}),
     ...(flow.state === 'failed' && flow.missingTool === true
       ? { install: <InstallTool client={client} harness={login.harness} onInstalled={() => again()} /> }
