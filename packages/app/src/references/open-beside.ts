@@ -1,15 +1,18 @@
 /**
- * WHAT PRESSING A REFERENCE DOES WHEN THE TEXT IS LAID OVER A CHAT (an agenda item is a sheet over the page it was opened from;
- * D7: "every reference can be pressed everywhere, beside the chat, not away").
+ * WHAT PRESSING A REFERENCE DOES WHEN THE TEXT IS NOT IN THE FERRET'S OWN CHAT (an agenda item is a sheet over the page it was opened from; a
+ * topic's page and a task's page are pages of their own; D7: "every reference can be pressed everywhere, beside the chat, not away").
  *
- * A thing with no address of its own (a file, a skill, a terminal tab, a browser page) is shown by asking the ferret's WORKSPACE for
- * a tab. That workspace is the page UNDER the sheet, so the tab opened where nobody could see it. This is the one rule that gets it seen:
+ * A thing with no address of its own (a file, a skill, a terminal tab, a browser page) is shown by asking the ferret's WORKSPACE for a tab, and
+ * that workspace is only on screen on the ferret's chat. This is the one rule that gets it SEEN, and it never takes the item away:
  *
- * - the sheet stands over the chat of THIS ferret: ask for the tab, then take the sheet away (the chat's own page is under it, with its
- *   draft and its place kept);
- * - the sheet stands over another page: go to this ferret's chat, then ask once it listens;
- * - no sheet, and this ferret's workspace is the page (the chat itself): ask, nothing else;
- * - no sheet, and another page (the topic's page, a task's page): go to this ferret's chat, then ask once it listens.
+ * - this ferret's workspace is the page (the chat itself): ask;
+ * - an item sheet over THIS ferret's chat on a window wide enough for the side column: the column stands beside the sheet in sight, so ask,
+ *   and the item stays with its words, its picks and its dictation;
+ * - anywhere else (a phone, a narrow window, a sheet over another page, a topic's or a task's page): GO to this ferret's chat as a new step of
+ *   the history, and ask once its workspace listens, so Back brings the page, and an item with its typed words, back.
+ *
+ * "Once it listens" is a fact, not a delay: the ask waits for the workspace to say it takes asks (`hasSidePanelListener`), is dropped when
+ * another page is opened meanwhile, and after {@link ASK_WAIT_MS} says in one sentence that it did not come, never silently.
  *
  * Nothing here knows a kind: the readers hand over WHAT to ask for, and this decides WHEN it is seen.
  */
@@ -18,21 +21,29 @@ import { useOptionalRouter } from '../router/router.tsx';
 import { daemonHomeHref } from '../router/routes.ts';
 import { useFerretWorkspace } from '../shell/ferret-workspace-actions.tsx';
 import { useCloseOverlay, useOverlayOwnChat } from '../shell/overlay-layers.tsx';
+import { hasSidePanelListener } from '../shell/side-panel-request.ts';
+import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 
-/** How long (ms) a press waits for the chat it went to, so that its workspace listens before the tab is asked for. */
-export const CHAT_LISTENS_MS = 300;
+/** How long (ms) a press waits for the chat it went to, before it says that the tab did not come. */
+export const ASK_WAIT_MS = 10_000;
+/** How often (ms) the wait looks whether the workspace listens. */
+const ASK_POLL_MS = 100;
+/** What a press says when the chat did not come in time. */
+export const ASK_LATE = 'The chat did not open in time. Press it again.';
 
 /** The page of a ferret's chat on a machine. */
 export const chatAddress = (daemon: string, ferret: string): string =>
   `${daemonHomeHref(daemon)}/ferrets/${encodeURIComponent(ferret)}/chat`;
 
-export type BesideWay = 'ask-only' | 'ask-then-close' | 'go-then-ask';
+export type BesideWay = 'ask-only' | 'go-then-ask';
 
-/** Pure: which of the three ways a press takes. `own` is `useOverlayOwnChat()`: `computer/ferret` of the chat under the sheet. */
+/** Pure: which way a press takes. `own` is `useOverlayOwnChat()`: `computer/ferret` of the chat under a sheet, null over another page, undefined outside a sheet. */
 export const besideWay = (input: {
   readonly inSheet: boolean;
   /** This ferret's own workspace is the page this is drawn in (the chat). */
   readonly workspaceHere: boolean;
+  /** The window has room for the side column beside a sheet (not a phone). */
+  readonly roomBeside: boolean;
   readonly own: string | null | undefined;
   readonly daemon: string | undefined;
   readonly ferret: string | undefined;
@@ -40,12 +51,62 @@ export const besideWay = (input: {
   input.daemon === undefined || input.ferret === undefined
     ? 'ask-only'
     : input.inSheet
-      ? input.own === `${input.daemon}/${input.ferret}`
-        ? 'ask-then-close'
+      ? input.own === `${input.daemon}/${input.ferret}` && input.roomBeside
+        ? 'ask-only'
         : 'go-then-ask'
       : input.workspaceHere
         ? 'ask-only'
         : 'go-then-ask';
+
+/** A one-sentence line for whoever pressed, in a live region, gone after a few seconds. */
+const say = (text: string): void => {
+  const doc = globalThis.document;
+  if (doc?.body === undefined) return;
+  const line = doc.createElement('div');
+  line.setAttribute('role', 'status');
+  line.setAttribute('data-open-beside-late', '');
+  line.textContent = text;
+  line.style.cssText =
+    'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;padding:8px 12px;border-radius:8px;background:var(--fy-surface-raised,#222);color:var(--fy-fg,#fff);font-size:14px;max-width:90vw;';
+  doc.body.append(line);
+  globalThis.setTimeout(() => line.remove(), 6_000);
+};
+
+/**
+ * Runs `ask` once the workspace of `ferret` listens, looking every {@link ASK_POLL_MS}; drops it when the address no longer is `at` (another
+ * page was opened) and, after {@link ASK_WAIT_MS}, says {@link ASK_LATE}. Returns how to cancel.
+ */
+export function askWhenListening(
+  at: { readonly daemon: string; readonly ferret: string; readonly path: string },
+  ask: () => void,
+  clock: {
+    readonly now: () => number;
+    readonly every: (fn: () => void, ms: number) => () => void;
+    readonly path: () => string;
+  } = {
+    now: () => Date.now(),
+    every: (fn, ms) => {
+      const timer = globalThis.setInterval(fn, ms);
+      return () => globalThis.clearInterval(timer);
+    },
+    path: () => globalThis.location?.pathname ?? '',
+  },
+  late: (text: string) => void = say,
+): () => void {
+  const began = clock.now();
+  const stop = clock.every(() => {
+    if (clock.path() !== at.path) return stop();
+    if (hasSidePanelListener(at.daemon, at.ferret)) {
+      stop();
+      ask();
+    } else if (clock.now() - began >= ASK_WAIT_MS) {
+      stop();
+      late(ASK_LATE);
+    }
+    return undefined;
+  }, ASK_POLL_MS);
+  return stop;
+}
 
 /** For a reader: `beside(ask)` runs `ask` (which shows the tab) in the way that gets the tab SEEN. */
 export function useOpenBeside(daemon: string | undefined, ferret: string | undefined): (ask: () => void) => void {
@@ -53,19 +114,17 @@ export function useOpenBeside(daemon: string | undefined, ferret: string | undef
   const own = useOverlayOwnChat();
   const workspace = useFerretWorkspace();
   const workspaceHere = workspace !== null && workspace.ferret === ferret && workspace.daemon === daemon;
-  const router = useOptionalRouter();
-  const navigate = router?.navigate;
+  const roomBeside = useLayoutMode() !== 'drawer';
+  const navigate = useOptionalRouter()?.navigate;
   return useCallback(
     ask => {
-      const way = besideWay({ inSheet: close !== undefined, workspaceHere, own, daemon, ferret });
-      if (way === 'ask-then-close') {
-        ask();
-        close?.();
-      } else if (way === 'go-then-ask' && daemon !== undefined && ferret !== undefined && navigate !== undefined) {
-        navigate(chatAddress(daemon, ferret));
-        globalThis.setTimeout(ask, CHAT_LISTENS_MS);
+      const way = besideWay({ inSheet: close !== undefined, workspaceHere, roomBeside, own, daemon, ferret });
+      if (way === 'go-then-ask' && daemon !== undefined && ferret !== undefined && navigate !== undefined) {
+        const path = chatAddress(daemon, ferret);
+        navigate(path);
+        askWhenListening({ daemon, ferret, path }, ask);
       } else ask();
     },
-    [close, own, workspaceHere, daemon, ferret, navigate],
+    [close, own, workspaceHere, roomBeside, daemon, ferret, navigate],
   );
 }

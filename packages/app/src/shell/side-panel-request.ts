@@ -18,21 +18,34 @@ export interface SidePanelRequest {
 
 const listeners = new Set<(request: SidePanelRequest) => void>();
 
+/** The ferrets whose workspace listens now (`daemon\u0000ferret`, one count each: a phone and a wide page may both be drawn). */
+const listening = new Map<string, number>();
+const listenKey = (daemon: string, ferret: string): string => `${daemon}\u0000${ferret}`;
+
+/** Whether a workspace of this ferret on this machine listens for requests now: an ask made before it does would be dropped. */
+export const hasSidePanelListener = (daemon: string, ferret: string): boolean =>
+  (listening.get(listenKey(daemon, ferret)) ?? 0) > 0;
+
 /** Asks the workspace of `request.ferret` to show a side tab. */
 export const requestSidePanel = (request: SidePanelRequest): void => {
   for (const listener of [...listeners]) listener(request);
 };
 
+/** Starts listening for the side tabs asked of this ferret's workspace; returns how to stop. The hook below is this for one mounted workspace. */
+export function listenForSidePanels(daemon: string, ferret: string, show: (panelId: string) => void): () => void {
+  const listener = (request: SidePanelRequest): void => {
+    if (request.ferret === ferret && (request.daemon === undefined || request.daemon === daemon)) show(request.panelId);
+  };
+  listeners.add(listener);
+  const key = listenKey(daemon, ferret);
+  listening.set(key, (listening.get(key) ?? 0) + 1);
+  return () => {
+    listeners.delete(listener);
+    listening.set(key, Math.max(0, (listening.get(key) ?? 1) - 1));
+  };
+}
+
 /** Shows the tabs this ferret's workspace is asked for. `show` is the workspace's own way of bringing a panel on screen. */
 export function useSidePanelRequests(daemon: string, ferret: string, show: (panelId: string) => void): void {
-  useEffect(() => {
-    const listener = (request: SidePanelRequest): void => {
-      if (request.ferret === ferret && (request.daemon === undefined || request.daemon === daemon))
-        show(request.panelId);
-    };
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }, [daemon, ferret, show]);
+  useEffect(() => listenForSidePanels(daemon, ferret, show), [daemon, ferret, show]);
 }
