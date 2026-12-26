@@ -253,9 +253,6 @@ describe('fy topic ls inside a ferret', () => {
   });
 });
 
-const AGENDA_FILE =
-  'title: Spec ready\ntopic: A1\npremise: Done.\nwhereWeAre: Waiting.\nrounds:\n  - { action: { type: got-it }, after: Closed. }\n';
-
 describe('fy topic items', () => {
   test('lists what is on a topic, only in the state asked for', async () => {
     const r = run();
@@ -342,10 +339,10 @@ describe('fy topic show --changes', () => {
   });
 
   for (const kind of ['topic'] as const) {
-    const id = kind === 'topic' ? 'A1' : 'A2';
-    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
-    const verb = kind === 'topic' ? 'topic show <id>' : 'topic agenda show <id>';
-    const body = kind === 'topic' ? TOPIC_READ.topic : AGENDA_READ.agenda;
+    const id = 'A1';
+    const route = 'GET /v1/topics/:id';
+    const verb = 'topic show <id>';
+    const body = TOPIC_READ.topic;
 
     test(`${verb}: a rewrite between the reads retries both and never compares v2 with itself`, async () => {
       let reads = 0;

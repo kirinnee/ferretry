@@ -82,8 +82,8 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
   return { calls, out, err, verb };
 }
 
-const TOPIC_FILE =
-  'title: Release 5\npremise: We ship.\ntabs:\n  - { id: status, title: Status, type: status, body: ok }\n';
+const AGENDA_FILE =
+  'title: Spec ready\ntopic: A1\npremise: Done.\nwhereWeAre: Waiting.\nrounds:\n  - { action: { type: got-it }, after: Closed. }\n';
 
 describe('the agenda put of a file made by hand', () => {
   test('agenda put strips only the read-only reply and refuses a misspelled round field by name', async () => {
@@ -318,10 +318,10 @@ describe('fy topic show --changes', () => {
   });
 
   for (const kind of ['agenda'] as const) {
-    const id = kind === 'topic' ? 'A1' : 'A2';
-    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
-    const verb = kind === 'topic' ? 'topic show <id>' : 'topic agenda show <id>';
-    const body = kind === 'topic' ? TOPIC_READ.topic : AGENDA_READ.agenda;
+    const id = 'A2';
+    const route = 'GET /v1/agendas/:id';
+    const verb = 'topic agenda show <id>';
+    const body = AGENDA_READ.agenda;
 
     test(`${verb}: a rewrite between the reads retries both and never compares v2 with itself`, async () => {
       let reads = 0;
