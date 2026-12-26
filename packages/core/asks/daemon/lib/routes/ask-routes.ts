@@ -71,7 +71,12 @@ export interface AskRouteContext {
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
-  readonly finishAgenda?: (ref: never, result: string, meta: { requestId: string; by: string }) => Promise<unknown>;
+  readonly finishAgenda?: (
+    ref: never,
+    result: string,
+    meta: { requestId: string; by: string },
+    ack?: boolean,
+  ) => Promise<unknown>;
 }
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
@@ -741,12 +746,20 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
           'an input is answered in its own form: open it and type the value there',
           'use_input_form',
         );
+      if (request.ack !== undefined && request.result === undefined)
+        throw new NoEffectError(400, '--ack and --no-ack go with --result: say what came out', 'invalid_request');
       if (request.result !== undefined) {
         // The ferret that raised it finishes it: the result and a Got it, never a quiet close.
         if (!own)
           throw new NoEffectError(403, 'only the ferret that raised an item finishes it with --result', 'forbidden');
         if (target.kind === 'agenda' && ctx.finishAgenda !== undefined)
-          await ctx.finishAgenda(ref, request.result, meta);
+          await ctx.finishAgenda(ref, request.result, meta, request.ack);
+        else if (request.ack !== undefined)
+          throw new NoEffectError(
+            400,
+            'an item of the older kind takes no --ack or --no-ack: raise what the owner must see as an item (fy agenda add --file f)',
+            'invalid_request',
+          );
         else await service.finish(ref, request.result, meta);
       } else if (own) {
         // A bare done on a question nobody answered is not a finish: it says what came out, or why it is withdrawn. A finished item

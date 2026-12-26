@@ -34,7 +34,11 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 - `about`: whose wish, one short line in their own newest words ("You asked: how does the bus go?"), or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
 - `where` is the answer or the state, `need` what they do now (its first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
 - `about`, `where`, `need`, `tabs` every time: not useful now is `not-needed`, never left out.
-- Independent things: separate items; dependent ones: one `form`. An answered item sleeps, a result never wakes it. Ask anew on that same item (`put`), not beside it.
+- Independent things: separate items; dependent ones: one `form`.
+- An answered item sleeps. Ask anew on that same item (`put`), not beside it. A `got-it` on it, one line more in the file:
+  - They asked ("why?", "tell me when it is live"), here is the answer: nothing more to write. It comes back and waits for their Got it.
+  - They decided, by button or in words ("yes, go on"), and it is done, or you are still on it: `ack: false`. It sleeps on.
+  - It could NOT be done: `ack: true`.
 - A step keeps id and words: its tick stays.
-- The work behind an item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it. What is still weak stands on it too.
+- The work behind an item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--no-ack` and `--ack` are the two lines above). What is still weak stands on it too.
 - After a compaction, and before you stop: `fy agenda all`, and read every item.
