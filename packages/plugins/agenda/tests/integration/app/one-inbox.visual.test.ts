@@ -14,8 +14,8 @@ describe('the one inbox', () => {
         scene.open({ width, scheme: mode as 'light' | 'dark' }, async (page, run) => {
           await run.goto(`/?theme=studio-${mode}&place=inbox`);
           await page.waitForSelector('[data-places-nav]');
-          const tabs = await page.$$eval('[data-places-nav] [data-place]', nodes =>
-            nodes.map(node => node.textContent?.replace(/\d+\+?$/u, '').trim()),
+          const tabs = await page.$$eval('[data-places-nav] [data-place] > span:last-child', nodes =>
+            nodes.map(node => node.textContent),
           );
           expect(tabs).toEqual(['Agenda', 'Requests']);
           await settled(page);
