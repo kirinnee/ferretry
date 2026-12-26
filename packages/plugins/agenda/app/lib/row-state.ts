@@ -26,6 +26,8 @@ export const rowState = (
 ): RowState => {
   if (row.state !== 'open') return CLOSED[row.state];
   switch (groupOf(row)) {
+    case undefined:
+      return { words: 'Topic' };
     case 'needs-you':
       return { words: 'Needs you', tone: 'accent' };
     case 'answers':

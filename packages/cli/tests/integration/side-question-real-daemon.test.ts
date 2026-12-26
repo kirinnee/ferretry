@@ -47,7 +47,7 @@ topic: ${topic}
 title: Why the launch is a Tuesday
 about: He asked beside the work why the launch is a Tuesday.
 where: ${FIRST_WHERE}
-need: not-needed
+need: "Press Got it."
 tabs: not-needed
 after: Nothing; he can close it.
 `;

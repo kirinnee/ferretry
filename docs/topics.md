@@ -42,6 +42,11 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 ## Topic
 
+**A topic is no agenda item** (owner, 25 Dec 2026: "topic is not an agenda … it doesn't ask for anything"). It is in no list of items and in no
+number: not the chip above the composer, its list, the tab beside the chat, the number on the menu, a ferret's row, the first page, the stop message or
+`in: 'me'`. The Agenda's lists leave it out where they are read (`ITEM_KINDS` in `plugins/agenda/app/lib/ask-find.ts`). A new `got-it` a ferret writes
+with `need: not-needed` asks nothing, so it is refused in one sentence that names `fy topic new`; what stands already is left as it is.
+
 - A title, a **premise**, a **context** and free-form **tabs** `{id, title, type, body}`. The tab's `type` is free text (status, summary,
   history, explainer…). The topic has no type and no action. All prose is Durian Markdown.
 - Written WHOLE: `PUT /v1/topics/:id` with `{etag, topic}`. There is no append route. The same document is a no-op; a stale etag is a 409.
