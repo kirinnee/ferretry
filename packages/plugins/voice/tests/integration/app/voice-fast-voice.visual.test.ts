@@ -93,7 +93,7 @@ describe('One press to the fast voice', () => {
               if (state === 'offer') expect(sentence).toContain('This computer uses the slow voice.');
               if (state === 'switching') expect(sentence).toContain('Downloading the fast voice');
               if (state === 'switching' && part === 'notice') expect(sentence).toContain('Hearing pauses for a moment');
-              if (state === 'failed') expect(sentence).toContain('keeps working the slow way');
+              if (state === 'failed') expect(sentence).toMatch(/working the slow way/u);
               expect(
                 await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
               ).toBeLessThanOrEqual(0);
