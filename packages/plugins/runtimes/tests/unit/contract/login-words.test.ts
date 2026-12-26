@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { loginWords } from '../../../app/lib/login-words.ts';
-import { loginView, runtimeView } from './support/picker.ts';
+import { loginWords } from '../../../contract/index.ts';
+import { loginView, runtimeView } from '../app/support/picker.ts';
 
 const catalog = (label: string) => ({
   catalog: { id: 'c', label, origin: 'built-in' as const, customIds: false, docs: 'https://example.test' },
@@ -94,11 +94,11 @@ describe('loginWords: a login by its own name, with no tool in it', () => {
       ],
       [],
     );
-    expect(words.get('gone-host')).toEqual({ name: 'Claude Code login' });
-    expect(words.get('gone-ferretry')).toEqual({ name: 'Codex login' });
+    expect(words.get('gone-host')).toEqual({ name: 'Claude' });
+    expect(words.get('gone-ferretry')).toEqual({ name: 'ChatGPT' });
     expect(words.get('gone-key')).toEqual({ name: 'DeepSeek' });
     expect(words.get('gone-bare-key')).toEqual({ name: 'API key' });
-    expect(words.get('gone-dsh')).toEqual({ name: 'DeepSeek dsh login' });
+    expect(words.get('gone-dsh')).toEqual({ name: 'DeepSeek dsh' });
   });
 
   it('has nothing for no runtimes, and names every login when asked', () => {
