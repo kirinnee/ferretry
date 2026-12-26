@@ -5,7 +5,8 @@
  * adds one (stage, then apply: no runtime file is written), and the row must appear on the page that was open. The browser's
  * own requests are counted from the daemon's meter (what a carried caller asked): a few reads, never a storm.
  *
- * The logins are empty slots with made-up ids: no token, no sign-in, no ferret is started.
+ * The logins are environment logins with a made-up gateway address: no token, no sign-in, no ferret is started. (An empty
+ * signed-out slot makes no runtime, so it would show nowhere.)
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 import type { Page } from 'playwright-core';
@@ -52,7 +53,13 @@ const at = (path: string) => `${world.siteOrigin}/d/${encodeURIComponent(world.d
 
 /** Adds an empty login the way `fy login add` does: a staged change, then its apply. */
 const addLogin = async (id: string): Promise<void> => {
-  const staged = await world.adminCall('POST', '/v1/logins/changes', { kind: 'login.add', id, harness: 'claude-code' });
+  const staged = await world.adminCall('POST', '/v1/logins/changes', {
+    kind: 'login.add',
+    id,
+    harness: 'claude-code',
+    store: 'environment',
+    env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' },
+  });
   if (staged.status !== 200) throw new Error(`staging ${id} answered ${staged.status}: ${staged.text.slice(0, 300)}`);
   const changeId = (JSON.parse(staged.text) as { id: string }).id;
   const applied = await world.adminCall('POST', `/v1/logins/changes/${changeId}/apply`, {});
