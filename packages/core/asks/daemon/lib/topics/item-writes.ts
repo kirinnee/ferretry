@@ -64,6 +64,7 @@ import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './wri
 import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
+import { asksTheOwner, lastAnswered, planWordsAtRound, sleepsWithWords, turnAfter } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
   NAME_THE_ITEMS_TOPIC,
@@ -263,7 +264,7 @@ async function itemCreatedOf(
 /**
  * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
  * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
- * answer, and the Got it is the next round. A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+ * answer, and the Got it is the next round, on an item that goes on sleeping (`new-need.ts`). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
  */
 export async function finishAgenda(
   ctx: TopicsContext,
@@ -329,6 +330,37 @@ export async function finishAgenda(
   if (kept !== undefined && (storedWords ?? read.agenda.whereWeAre) === words) return { finished: false };
   await replaceItem(ctx, 'asks', ref, { etag: read.etag, item } as never, meta, { ferret: false });
   return { finished: true };
+}
+
+/** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
+const WHAT_CAME_OF_IT = (ref: AskRef): string =>
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it goes on sleeping), or put something NEW you need on this same item`;
+
+/**
+ * Whether a sleeping item now asks what the owner already answered BEFORE the results written since: compared with the words that stood when
+ * they answered. Words the store no longer holds are no proof, so the question passes: a real one is never swallowed.
+ */
+async function askedBefore(
+  ctx: TopicsContext,
+  id: number,
+  stored: StoredAgenda,
+  action: AgendaRound['action'],
+  question: string,
+  questionOf: (title: string, need: string | undefined) => string,
+): Promise<boolean> {
+  const at = lastAnswered(stored.rounds);
+  const was = await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, at));
+  if (was === undefined) return false;
+  const words = JSON.parse(was.content_json) as { title: string; document: { page?: { need?: string } } };
+  const answered = (stored.rounds[at - 1] as AgendaRound).action;
+  return askedAgain(
+    {
+      type: answered.type,
+      question: answered.type === 'choice' ? questionOf(words.title, words.document.page?.need) : undefined,
+      options: optionsOf(answered),
+    },
+    { type: action.type, question: action.type === 'choice' ? question : undefined, options: optionsOf(action) },
+  );
 }
 
 /**
@@ -427,8 +459,13 @@ export async function replaceItem(
       )
         throw new AskRefusedError(
           (projection.page.steps?.length ?? 0) > 0
-            ? 'the owner already answered this list: write the next question, or close the item. If it is the same job a second time, give each step a new id'
-            : 'the owner already answered this: write the next question, or close the item',
+            ? `the owner already answered this list, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}. If it is the same job a second time, give each step a new id`
+            : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}`,
+          'invalid',
+        );
+      if (sleepsWithWords(row) && (await askedBefore(ctx, row.id, stored, current.action, nowQuestion, questionOf)))
+        throw new AskRefusedError(
+          `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}`,
           'invalid',
         );
       const written: readonly AgendaRoundWrite[] = [
@@ -481,7 +518,13 @@ export async function replaceItem(
           );
       }
       const parent = answered ? await ctx.deps.store.ask(object.topic_id as number) : undefined;
-      return { write, reopen: answered, wake: parent?.kind === 'topic' ? parent.id : undefined, pageChanged };
+      return {
+        write,
+        reopen: answered,
+        turn: turnAfter(row, asksTheOwner(current.action, page)),
+        wake: parent?.kind === 'topic' ? parent.id : undefined,
+        pageChanged,
+      };
     },
   );
   return {
