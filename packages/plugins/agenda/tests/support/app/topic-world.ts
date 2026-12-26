@@ -1,9 +1,12 @@
 /**
  * A TOPIC'S DAEMON, SCRIPTED (Work E16): `GET /v1/topics/:id`, the agendas routes and the answer route over a plain table, each
- * request recorded. A topic page draws from `runtime.client` and `runtime.connection` only, so the runtime here is exactly that.
+ * request recorded. A topic page draws from `runtime.client`, `runtime.connection` and `runtime.answers` only, so the runtime here is exactly that.
  */
 
 import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contract/v2';
+import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
+import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
+import { AskStore } from '../../../app/lib/ask-store.ts';
 import { full } from './ask-world.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { closedPlace } from '../../../app/lib/topic-model.ts';
@@ -210,6 +213,12 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
   Object.assign(world, {
     runtime: {
       client,
+      answers: new AgendaAnswers(
+        new AskStore(),
+        () => client as never,
+        () => undefined,
+        { backend: new MemoryAgendaOutboxBackend() },
+      ),
       // the Agenda's own half reads `connection`; the topic page (Topics) reads `daemon`
       connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
       daemon: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',

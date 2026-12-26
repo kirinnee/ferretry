@@ -100,7 +100,7 @@ describe('an older form on its page', () => {
 
   it('keeps every pick when nobody knows the answer arrived', async () => {
     const { root, table } = await open();
-    table.runtime.answers.give = async () => 'maybe';
+    table.runtime.answers.post = async () => ({ kept: false, outcome: Promise.resolve('maybe') });
     await pick(root, '1', 'North');
     await click(root, '[data-form-send]');
     await spin();
