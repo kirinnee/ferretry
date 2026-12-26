@@ -25,8 +25,18 @@ mkdir -p "${dir}"
 transcript="${dir}/${sid}.jsonl"
 # The daemon sends to a busy pane with Ctrl+X Ctrl+S. On a plain terminal Ctrl+S stops all output, and the daemon then waits
 # for a screen that never comes: here it ends the line, as Enter does.
-stty -ixon eol '^S'
+# Escape (the voice stops a working ferret with it) ends a line too: this ferret is one that goes on working.
+stty -ixon eol '^S' eol2 '^['
 printf 'Fake Claude ready\n> '
+n=0
+# The end of the work: a file, never a key in the pane.
+(
+  while sleep 0.2; do
+    [ -e "${dir}/walk-free" ] || continue
+    rm -f "${dir}/walk-free" "${dir}/walk-busy"
+    printf '\033[2J\033[Hdone\n> '
+  done
+) </dev/null &
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
@@ -37,12 +47,20 @@ while :; do
   [ "${typed}" != "." ] || break
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
-  line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
+  line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030\033')"
+  if [ -n "${line}" ]; then
   n=$((n + 1))
   at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
-  printf 'working\n> '
+  fi
+  case "${line}" in *WALK-BUSY*) : >"${dir}/walk-busy" ;; esac
+  if [ -e "${dir}/walk-busy" ]; then
+    # The frame of a working Claude: its status, the box between two rules, the footer; the cursor stands in the box.
+    printf '\r\033[J\n✽ Pontificating… (42s · ↓ 3.1k tokens · esc to interrupt)\n\n──────────────────────────────────────────────────────────────────────────────\n❯ \n──────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · esc to interrupt\033[2A\033[3G'
+  else
+    printf 'done\n> '
+  fi
 done
 exec sleep 600
