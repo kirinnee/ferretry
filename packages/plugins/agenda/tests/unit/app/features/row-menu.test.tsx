@@ -106,7 +106,7 @@ describe('opening the menu of a row', () => {
     );
     expect(keys()).toContain('open');
     await click(document, '[data-menu-key="open"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1`);
   });
 
   it('opens on a held finger, and the click the finger ends with does not open the item', async () => {
