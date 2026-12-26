@@ -995,10 +995,14 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
     ]);
     const warm = logs.find(line => line.message === 'voice.reply.warm');
     expect(warm?.fields).toMatchObject({ stream: 's1', outcome: 'timeout', code: 'reply_voice_slow' });
-    // The next line goes straight to the device.
+    // 2026-12-25 (replaces "the next line goes straight to the device"): a line that comes while the voice is absent for being slow
+    // waits for the load that is still running, with a deadline of its own, and goes to the device only when that passes too.
     r.speak(1, 'Second.');
     await r.run(400);
-    expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_absent' });
+    expect(r.units().at(-1)?.snapshot.reply).toBe('loading');
+    await r.run(20_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+    expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_slow' });
   });
 
   test('a voice still ending from before is waited for on its own clock: 23 s of it do not cost the load its 20', async () => {
