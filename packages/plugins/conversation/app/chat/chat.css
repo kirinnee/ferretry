@@ -74,6 +74,17 @@
 .fy-transcript-piece > [data-transcript-density='chrome'][data-transcript-after='message'] {
   margin-top: var(--flow-chrome-after);
 }
+/* THE BOARD'S PRESS CARD (`BoardMessageRow`) stands on the owner's side like the owner's own words, so it keeps the gap of a change of turn: its
+   row is drawn with the chrome rhythm (decided before any panel is asked), and a message right after it keeps the same gap. A first row has no
+   `data-transcript-after`, so it stays at the top with no gap. */
+.fy-transcript-content > [data-board-press][data-transcript-after],
+.fy-transcript-piece > [data-board-press][data-transcript-after] {
+  margin-top: var(--flow-turn);
+}
+.fy-transcript-content > [data-board-press] + [data-transcript-density='message'],
+.fy-transcript-piece > [data-board-press] + [data-transcript-density='message'] {
+  margin-top: var(--flow-turn);
+}
 /* The live row is its own moment, not one more tool line: it stands clear of the row above it. */
 .fy-transcript-content > .fy-live-activity {
   margin-top: var(--flow-live);

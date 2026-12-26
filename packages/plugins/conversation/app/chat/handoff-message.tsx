@@ -25,6 +25,10 @@ import { RowBodySlot } from './row-slots.tsx';
 import { TranscriptAttachmentGallery } from '../composer/attachment-gallery.tsx';
 import { TapToLoad } from '../features/tap-to-load/tap-to-load.tsx';
 import { Markdown } from '@ferretry/app';
+import { stripFraming } from './message-framing.ts';
+import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
+import type { LedgerSendRecord } from './send-ledger.ts';
+import type { OutboxFile } from '../composer/send-outbox.ts';
 
 /** The one line that says why a message travelled as a file. */
 export const TURN_FILE_EXPLANATION =
@@ -183,20 +187,50 @@ export function HandoffView({
   );
 }
 
+/** What a file list needs of a session to fetch from it: the daemon and the ferret. */
+export type HandoffFileSource = Pick<HandoffSource, 'daemon' | 'sessionId'>;
+
+/** One listed file of a message: fetchable when it has an `attachmentId`, a named chip otherwise. */
+interface ListedFile {
+  readonly attachmentId?: string | undefined;
+  readonly filename: string;
+  readonly mime: string;
+}
+
 export function HandoffBody({
   handoff,
   source,
   peer = false,
+  own,
 }: {
-  readonly handoff: Pick<HandoffDocument, 'message' | 'attachments'>;
-  readonly source: HandoffSource;
+  readonly handoff: { readonly message: string; readonly attachments: readonly ListedFile[] };
+  /** Null: no daemon to read from, so every file keeps its name as a chip. */
+  readonly source: HandoffFileSource | null;
   /** Another ferret's message: plain Markdown, never offered to the owner's-words slot (see {@link HandoffView}). */
   readonly peer?: boolean;
+  /** The reader's own typed message: its words stay literal, named for their row, and are offered to the panels as that row. */
+  readonly own?: { readonly id: string; readonly onItsWay: boolean };
+}) {
+  return (
+    <>
+      {handoff.message.trim() === '' ? null : <HandoffText own={own} peer={peer} text={handoff.message} />}
+      <HandoffFiles attachments={handoff.attachments} source={source} />
+    </>
+  );
+}
+
+/** The files of a message: a thumbnail or card for each the daemon can serve, a quiet chip with the name for the rest. */
+export function HandoffFiles({
+  attachments,
+  source,
+}: {
+  readonly attachments: readonly ListedFile[];
+  readonly source: HandoffFileSource | null;
 }) {
   const stored = useMemo(
     () =>
-      handoff.attachments.flatMap((attachment): StoredTranscriptAttachment[] =>
-        attachment.attachmentId === undefined
+      attachments.flatMap((attachment): StoredTranscriptAttachment[] =>
+        attachment.attachmentId === undefined || source === null
           ? []
           : [
               {
@@ -208,15 +242,14 @@ export function HandoffBody({
               },
             ],
       ),
-    [handoff.attachments, source.sessionId],
+    [attachments, source],
   );
   // A listed file that is not one of this session's stored attachments cannot be fetched, so it keeps
   // its name as a plain chip rather than becoming a thumbnail that would ask for somebody else's file.
-  const named = handoff.attachments.filter(attachment => attachment.attachmentId === undefined);
+  const named = attachments.filter(attachment => attachment.attachmentId === undefined || source === null);
   return (
     <>
-      {handoff.message.trim() === '' ? null : <HandoffText peer={peer} text={handoff.message} />}
-      {stored.length === 0 ? null : (
+      {stored.length === 0 || source === null ? null : (
         <TapToLoad what="attachment">
           <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
         </TapToLoad>
@@ -303,13 +336,18 @@ function HandoffText({
   text,
   onItsWay = false,
   peer = false,
+  own,
 }: {
   readonly text: string;
   readonly onItsWay?: boolean;
   readonly peer?: boolean;
+  readonly own?: { readonly id: string; readonly onItsWay: boolean } | undefined;
 }) {
   // The slot draws what the OWNER said (a pick, a reply on an item) as a card: another ferret's words are never offered to it.
   if (peer) return <Markdown className="fy-handoff-text" text={text} />;
+  // A typed message keeps the literal words it has without a file, and is offered to the panels as its own row.
+  if (own !== undefined)
+    return <RowBodySlot fallback={<p>{stripFraming(text).body}</p>} id={own.id} onItsWay={own.onItsWay} text={text} />;
   return (
     <RowBodySlot
       fallback={<Markdown className="fy-handoff-text" text={text} />}
@@ -358,4 +396,103 @@ export function HandoffViaDetail() {
       {TURN_FILE_EXPLANATION}
     </p>
   );
+}
+
+/**
+ * THE READER'S OWN MESSAGE THAT IS NOT A TURN FILE — typed or pasted, on its way or landed, with a send record or
+ * (an old chat) without one. The daemon's delivered copy of each attachment is named in the text under the words;
+ * this is the one place that reads that list, so a picture in a message is a picture and never a path. The words are
+ * the words WITHOUT the list, offered to the panels of `conversation.row-body` as that row; the files are drawn by
+ * {@link HandoffBody}. A message that names no file of its own stays its words, whole (`children`).
+ *
+ * One component whether the send travels or has landed, so the bubble does not jump when it lands.
+ */
+export function OwnMessageBody({
+  id,
+  text,
+  record,
+  onItsWay,
+  logImages,
+  children,
+}: {
+  readonly id: string;
+  /** The words as the log (or the send, while it travels) holds them. */
+  readonly text: string;
+  readonly record?: LedgerSendRecord | undefined;
+  readonly onItsWay: boolean;
+  /**
+   * The pictures the agent's own log recorded for this message. They stand under the words, unless this message
+   * already draws its stored picture (a path the person typed and a copy the log kept are ONE picture, never two).
+   */
+  readonly logImages?: ReactNode;
+  /** What is drawn when the text names no file that is ours to show. */
+  readonly children: ReactNode;
+}) {
+  const source = useHandoffSource();
+  const listed = useOwnMessageFiles(text, record);
+  // The first moment, before anything is uploaded: the pictures this device still holds are drawn from their own bytes.
+  const local = record?.outbox?.local;
+  const hasLocal = local !== undefined && local.some(file => file.type.startsWith('image/'));
+  const files = listed ?? (hasLocal ? { message: text, attachments: [], list: '' } : null);
+  if (files === null) return <>{children}</>;
+  return (
+    <div className="fy-handoff" data-handoff-state="read" data-own-files="">
+      <HandoffBody handoff={files} own={{ id, onItsWay }} source={source} />
+      {hasLocal && local !== undefined ? <LocalPictures files={local} source={source} /> : null}
+      {source !== null && showsStoredPicture(files) ? null : logImages}
+    </div>
+  );
+}
+
+/** The files an own message names that are ours to draw (see {@link readOwnMessageFiles}), or null when it names none. */
+export function useOwnMessageFiles(
+  text: string,
+  record: LedgerSendRecord | undefined,
+): ReturnType<typeof readOwnMessageFiles> {
+  const ferretId = useHandoffSource()?.sessionId;
+  const attachmentIds = record?.attachmentIds;
+  // The first moment: only this device holds the message, so the files come from the ids its outbox uploaded.
+  const uploaded = record?.outbox?.uploaded;
+  return useMemo(
+    () => readOwnMessageFiles(text, { ferretId, attachmentIds, uploaded }),
+    [text, ferretId, attachmentIds, uploaded],
+  );
+}
+
+/** The words of an own message WITHOUT the file list: what is copied or quoted from it. */
+export function useOwnWords(text: string, record: LedgerSendRecord | undefined): string {
+  return useOwnMessageFiles(text, record)?.message ?? text;
+}
+
+/**
+ * The pictures a message carries that only THIS device holds yet (not uploaded): drawn from their own bytes from the first
+ * moment, so a slow upload never shows the words alone. The object URLs are made after the first paint and let go with the row;
+ * the row's identity is the files' names and sizes, so a poll that hands over the same files again changes nothing.
+ */
+export function LocalPictures({
+  files,
+  source,
+}: {
+  readonly files: readonly Pick<OutboxFile, 'name' | 'type' | 'blob'>[];
+  readonly source: HandoffFileSource | null;
+}) {
+  const key = files.map(file => `${file.name}\u0000${file.type}\u0000${file.blob.size}`).join('\u0001');
+  const held = useRef(files);
+  held.current = files;
+  const [images, setImages] = useState<
+    readonly { readonly kind: 'inline'; readonly src: string; readonly alt: string }[]
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` IS the files' identity; the ref carries the files themselves.
+  useEffect(() => {
+    if (typeof URL.createObjectURL !== 'function') return;
+    const made = held.current
+      .filter(file => file.type.startsWith('image/'))
+      .map(file => ({ kind: 'inline' as const, src: URL.createObjectURL(file.blob), alt: file.name }));
+    setImages(made);
+    return () => {
+      for (const image of made) URL.revokeObjectURL(image.src);
+    };
+  }, [key]);
+  if (source === null || images.length === 0) return null;
+  return <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={images} />;
 }

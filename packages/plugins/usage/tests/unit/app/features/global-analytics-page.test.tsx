@@ -613,6 +613,7 @@ describe('GlobalAnalyticsPage', () => {
     // The overview's Commands section asks the same daemon, for the same days and zone; "Running now" asks what is running.
     const routes = new Set(client.calls.map(call => call.route));
     expect([...routes].sort()).toEqual([
+      'GET /v1/logins',
       'GET /v1/usage/cost',
       'GET /v1/usage/insights',
       'GET /v1/usage/insights/commands',
@@ -637,7 +638,9 @@ describe('GlobalAnalyticsPage', () => {
       await settle();
       expect(client.calls.length).toBeGreaterThan(0);
       // What is running now has no days, so no zone: every read of days has one.
-      const ofDays = client.calls.filter(call => call.route !== 'GET /v1/usage/cost');
+      const ofDays = client.calls.filter(
+        call => call.route !== 'GET /v1/usage/cost' && call.route !== 'GET /v1/logins',
+      );
       expect(ofDays.length).toBeGreaterThan(0);
       expect(ofDays.every(call => call.query?.tz === 'Asia/Singapore')).toBe(true);
       expect(text(renderer)).toContain('Days in');
@@ -652,7 +655,7 @@ describe('GlobalAnalyticsPage', () => {
       expect(client.calls.length).toBeGreaterThan(0);
       expect(
         client.calls
-          .filter(call => call.route !== 'GET /v1/usage/cost')
+          .filter(call => call.route !== 'GET /v1/usage/cost' && call.route !== 'GET /v1/logins')
           .every(call => call.query?.tz === 'America/Los_Angeles'),
       ).toBe(true);
       expect(globalThis.localStorage.getItem(INSIGHTS_TIME_ZONE_KEY)).toBe('America/Los_Angeles');

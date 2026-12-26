@@ -1,14 +1,17 @@
 import type { EngineFile } from '../engine/catalog.ts';
 
 /**
- * Spend roughly a quarter of the machine on a reply, capped at eight threads. On the measured 32-core Xeon this,
- * together with bounded clauses (`chunks.ts`), leaves room for the stream's 200 ms tick within the first-audio target.
- * More threads alone did not meet that wire target for an unbroken 14-word sentence. Small machines keep a CPU for
- * the daemon (one thread on a one/two-core machine); two threads are the floor elsewhere. Speech keeps its own budget.
+ * The reply voice's threads. A reply is made while nobody is usually speaking, and how fast it is made is what the person waits for
+ * (measured 2026-12-25 on Intel and on a real ARM computer, `docs/voice/reply-voice.md`, "First sound"): on a 4-processor ARM computer
+ * two threads make a sentence only just as fast as it is spoken (real-time factor 0.91), three make it in 0.64 of that and four in 0.56.
+ * So: three threads from four processors, four from eight, and from sixteen a quarter of the machine as before, never more than
+ * eight. Two or three processors keep two (one on two): the daemon and hearing keep their cores. Speech keeps its own budget.
  */
 export function replyNativeThreads(cores: number): number {
   const available = Math.max(1, Math.floor(cores));
-  return Math.max(1, Math.min(8, available - 1, Math.max(2, Math.floor(available / 4))));
+  const quarter = Math.max(2, Math.floor(available / 4));
+  const wanted = available >= 8 ? Math.max(4, quarter) : available >= 4 ? 3 : quarter;
+  return Math.max(1, Math.min(8, available - 1, wanted));
 }
 
 /**

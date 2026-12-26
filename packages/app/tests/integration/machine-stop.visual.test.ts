@@ -79,14 +79,12 @@ const STATES = [
     kind: 'refused',
     headline: "This browser isn't connected to garden any more",
     main: 'Pair again',
-    other: true,
   },
   {
     state: 'ferretry-4',
     kind: 'ferretry-4',
     headline: 'garden runs Ferretry 4',
     main: 'See how to install 5.0',
-    other: false,
   },
   {
     // The machine reports the same version and no build stamp: it is the older one, and the page gives the nix line with the copy.
@@ -94,14 +92,12 @@ const STATES = [
     kind: 'needs-update',
     headline: 'Update garden to keep using it',
     main: 'Reload',
-    other: false,
   },
   {
     state: 'app-not-here-yet',
     kind: 'needs-reload',
     headline: 'The new app is not here yet',
     main: 'Look now',
-    other: false,
   },
 ] as const;
 
@@ -131,7 +127,7 @@ const open = async (
 
 describe('every machine the browser cannot use at all is one full page', () => {
   for (const { viewport, scheme } of EVERY_LOOK)
-    for (const { state, kind, headline, main, other } of STATES)
+    for (const { state, kind, headline, main } of STATES)
       if (state === 'needs-update-same' || GRID.some(look => look.viewport === viewport && look.scheme === scheme))
         it(`${state}: one page, no chrome, focus on the headline (${viewport.name}, ${scheme})`, async () => {
           const { tab, close } = await open(viewport, scheme, state, kind);
@@ -146,8 +142,13 @@ describe('every machine the browser cannot use at all is one full page', () => {
                 .count(),
             ).toBe(0);
             expect(await tab.evaluate(() => document.activeElement?.tagName)).toBe('H1');
-            expect(await tab.locator('button.kt-btn').allTextContents()).toEqual([main]);
-            expect(await tab.getByText('Use another machine').count()).toBe(other ? 1 : 0);
+            // The state's own main button leads, and every stop carries the same ways on after it (F14225): another computer to pair, and
+            // Remove, which is the last button on the page.
+            const buttons = await tab.locator('button.kt-btn').allTextContents();
+            expect(buttons[0]).toBe(main);
+            expect(buttons.at(-1)).toBe('Remove this computer');
+            expect(await tab.getByText('Pair another computer').count()).toBe(1);
+            expect(await tab.getByText('Use another machine').count()).toBe(0);
             expect(await tab.getByText('Connection settings').count()).toBe(1);
             // No sideways scroll, and the headline and the main button are fully on screen.
             expect(
@@ -155,7 +156,7 @@ describe('every machine the browser cannot use at all is one full page', () => {
             ).toBeLessThanOrEqual(0);
             // The page with both lines is taller than a phone: it scrolls DOWN (the shot is the full page), so the main button is only held inside sideways there.
             for (const selector of ['h1', 'button.kt-btn']) {
-              const box = await tab.locator(selector).boundingBox();
+              const box = await tab.locator(selector).first().boundingBox();
               expect(box, selector).not.toBeNull();
               expect(
                 (box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= viewport.width,
@@ -197,8 +198,8 @@ describe('every machine the browser cannot use at all is one full page', () => {
             }
             if (state === 'needs-update-same') {
               // The page scrolls inside the frame: the last line and the main button are reachable by scrolling, never cut off.
-              await tab.locator('button.kt-btn').scrollIntoViewIfNeeded();
-              const reached = await tab.locator('button.kt-btn').boundingBox();
+              await tab.locator('button.kt-btn').first().scrollIntoViewIfNeeded();
+              const reached = await tab.locator('button.kt-btn').first().boundingBox();
               expect((reached?.y ?? -1) >= 0 && (reached?.y ?? 0) + (reached?.height ?? 0) <= viewport.height).toBe(
                 true,
               );

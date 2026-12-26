@@ -1,0 +1,224 @@
+/* WHAT IS LEFT, ALL LOGINS TOGETHER (quota-together.tsx). The number is the first thing seen, its refresh the second. Tokens only, no
+   new colours; no text under 12 px; the one button is 44 px high. Kinds stand under each other on a phone and side by side where the
+   container is wide enough for two (it measures itself, never the window). */
+.fy-together {
+  container: fy-together / inline-size;
+  min-width: 0;
+  padding-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.fy-together__computer {
+  margin-bottom: 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__kinds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+@container fy-together (min-width: 560px) {
+  .fy-together__kinds {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+}
+.fy-together__kind {
+  min-width: 0;
+}
+.fy-together__kind + .fy-together__kind {
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+@container fy-together (min-width: 560px) {
+  .fy-together__kind + .fy-together__kind {
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+/* The kind and what it stands on at the left, its number at the right. */
+.fy-together__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fy-together__id {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.fy-together__label {
+  /* A heading is never cut: a long one wraps. */
+  overflow-wrap: anywhere;
+  font-size: max(15px, var(--text-md));
+  font-weight: var(--weight-strong);
+}
+.fy-together__stands {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__big {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+}
+.fy-together__num {
+  font-size: max(32px, calc(var(--text-display) * 1.9));
+  font-weight: var(--weight-strong);
+  line-height: 1.1;
+}
+.fy-together__big[data-tone='warn'] .fy-together__num {
+  color: var(--warn);
+}
+.fy-together__big[data-tone='err'] .fy-together__num {
+  color: var(--err);
+}
+.fy-together__left {
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+}
+.fy-together__none,
+.fy-together__note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__note {
+  margin-top: 12px;
+}
+/* The refreshes: when | which logins | what it gives back. */
+.fy-together__colhead,
+.fy-together__row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: baseline;
+  gap: 0 10px;
+}
+.fy-together__colhead {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-transform: uppercase;
+}
+.fy-together__rows {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-together__row {
+  padding-block: 3px;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-together__row[data-next] {
+  color: var(--fg);
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+}
+.fy-together__who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__pts {
+  font-weight: var(--weight-strong);
+  text-align: end;
+  white-space: nowrap;
+}
+.fy-together__more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 4px;
+  margin-inline-start: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  font-size: max(13px, var(--text-sm));
+  font-weight: var(--weight-medium);
+}
+.fy-together__more:hover {
+  text-decoration: underline;
+}
+.fy-together__out {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: max(12px, var(--text-xs));
+}
+.fy-together__out > li {
+  display: flex;
+  gap: 4px 8px;
+  padding-block: 2px;
+}
+.fy-together__out-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__out-why {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+/* A line between the block and the login rows under it, with a small heading. */
+.fy-together__rows-head {
+  margin: 16px 0 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-transform: uppercase;
+}
+/* "Check now" under a kind with no number: a 44 px button, and what came of the press under it, in the text colour (it is news). */
+.fy-together__checkrow {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.fy-together__check {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: max(13px, var(--text-sm));
+  font-weight: var(--weight-medium);
+}
+.fy-together__check:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.fy-together__said {
+  margin: 0;
+  color: var(--fg);
+  font-size: max(12px, var(--text-xs));
+  overflow-wrap: anywhere;
+}
+/* A signed-out login stays named under its kind, and its reason is read in the text colour, not muted. */
+.fy-together__out > li[data-reason='signed-out'] .fy-together__out-why {
+  color: var(--fg);
+}
