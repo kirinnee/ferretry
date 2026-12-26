@@ -1,12 +1,13 @@
 import { Menu } from 'lucide-react';
 import { useLayoutEffect, useState } from 'react';
 import { PageThemeSwitch } from '../ui/theme-toggle.tsx';
+import { type PairedDaemon, daemonTitle } from '../daemons/daemon-list.ts';
 import { type Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { NavCount } from './device-panels.tsx';
 import { drawerState } from './drawer-state.ts';
 import { ShellIndicators } from './indicators.tsx';
-import { useShell } from './context.tsx';
+import { useRuntimeVersion, useShell } from './context.tsx';
 
 /**
  * THE PHONE'S TITLE BAR (E2 gap 31): v4 puts the page's name at the top of every phone page, the menu button (the drawer) on its left
@@ -15,6 +16,18 @@ import { useShell } from './context.tsx';
  *
  * A ferret's own page draws its own header (the ferret's name and its tabs), so it gets no second one here.
  */
+
+type Named = ReturnType<typeof phoneTitleOf>;
+
+/**
+ * J15: a computer's first page says only the computer's name in the bar (it used to say "Home" with the name again in a heading under it).
+ * The name is the paired record's own; where it is not known the bar keeps "Home".
+ */
+function withComputerName(named: Named, paired: PairedDaemon | undefined): Named {
+  if (named === undefined || paired === undefined) return named;
+  const name = daemonTitle(paired);
+  return name.trim() === '' ? named : { ...named, title: name };
+}
 
 /** The words on the bar for this route, with the plugin screen a count belongs to (none for the shell's own pages). */
 export function phoneTitleOf(
@@ -88,9 +101,13 @@ function Title({
 }
 
 export function PhoneTitleBar() {
-  const { viewport } = useShell();
+  const { viewport, runtime } = useShell();
   const { route } = useRouter();
-  const named = phoneTitleOf(route);
+  useRuntimeVersion(runtime);
+  const named = withComputerName(
+    phoneTitleOf(route),
+    route.kind === 'daemon-home' ? runtime.daemons.get(route.daemon) : undefined,
+  );
   const phone = viewport === 'phone';
   const pageHasH1 = usePageDrawsOwnH1(phone ? named?.title : undefined);
   if (!phone) return null;

@@ -84,6 +84,17 @@ describe('the phone title bar', () => {
     expect(q('h1.sr-only')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
   });
 
+  test("J15: a computer's first page says only the computer's name in the bar, and its own heading is for screen readers", async () => {
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1', viewport: 'phone' });
+    view = app.view;
+    const bar = q('[data-slot="phone-title"] .fy-phone-title__text')?.textContent ?? '';
+    const heading = q('.fy-home__head h1');
+    expect(bar).not.toBe('Home');
+    expect(bar).not.toBe('');
+    expect(heading?.textContent).toBe(bar);
+    expect(heading?.hasAttribute('data-phone-title-duplicate')).toBe(true);
+  });
+
   test('J12: a wide screen marks nothing', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'wide' });
     view = app.view;
