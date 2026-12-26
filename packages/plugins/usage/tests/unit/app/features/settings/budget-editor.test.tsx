@@ -1351,3 +1351,57 @@ describe('BudgetEditor · saving', () => {
     await view.unmount();
   });
 });
+
+describe('BudgetsSettings · a login event during the first read', () => {
+  /** The first read of the budgets is held; every later one answers `later` (a standing, or an Error to fail). */
+  const heldFirst = (later: () => readonly BudgetStanding[]) => {
+    let release: () => void = () => undefined;
+    const open$ = new Promise<void>(resolve => (release = resolve));
+    let asked = 0;
+    return {
+      standingNow: async (): Promise<readonly BudgetStanding[]> => {
+        asked += 1;
+        if (asked === 1) {
+          await open$;
+          return DEFAULT_STANDING;
+        }
+        return later();
+      },
+      asked: () => asked,
+      release: async (): Promise<void> => {
+        release();
+        await settle();
+      },
+    };
+  };
+  const loginAdded = { loginId: 'claude-work', change: 'added' };
+
+  it('the event read FAILS: the page does not say it failed, the first read still draws (red before: "could not load")', async () => {
+    const run = heldFirst(() => {
+      throw new Error('relay dropped');
+    });
+    const { view, live } = await open({ standingNow: run.standingNow });
+    expect(run.asked()).toBe(1);
+    await interact(() => live.emit(loginAdded));
+    await settle();
+    expect(run.asked()).toBe(2);
+    await run.release();
+    expect(editorOf(view.container).textContent).toContain('Spent on studio-mac only');
+    await view.unmount();
+  });
+
+  it('the event read answers FIRST: its meter stands, and the older first answer never lands over it', async () => {
+    const run = heldFirst(() => standing(['claude-personal', budget({ daily: period({ spentUsd: 20 }) })]));
+    const { view, live } = await open({ standingNow: run.standingNow });
+    await interact(() => live.emit(loginAdded));
+    await settle();
+    const bars = (): (string | null)[] =>
+      Array.from(editorOf(view.container).querySelectorAll('[data-credential-budget] [role="img"]')).map(bar =>
+        bar.getAttribute('aria-label'),
+      );
+    expect(bars()[0]).toBe('$20.00 of $40.00 · resets Wed');
+    await run.release();
+    expect(bars()[0]).toBe('$20.00 of $40.00 · resets Wed');
+    await view.unmount();
+  });
+});

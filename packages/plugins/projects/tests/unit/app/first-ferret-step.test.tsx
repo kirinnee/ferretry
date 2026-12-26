@@ -147,6 +147,64 @@ describe('the First ferret step follows a tool that becomes ready while it is op
   });
 });
 
+describe('the First ferret step: an event during the first read', () => {
+  const held = (later: () => unknown) => {
+    let release: () => void = () => undefined;
+    const open = new Promise<void>(resolve => (release = resolve));
+    let asked = 0;
+    return {
+      route: async () => {
+        asked += 1;
+        if (asked === 1) {
+          await open;
+          return catalog(CLAUDE);
+        }
+        return later();
+      },
+      asked: () => asked,
+      release: () =>
+        interact(async () => {
+          release();
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }),
+    };
+  };
+  const mountHeld = async (later: () => unknown) => {
+    const recorder = stepRecorder('client');
+    const run = held(later);
+    const client = scripted({ [SCAN]: scan(['/work/atlas']), [RUNTIMES]: run.route, [LIST]: [], [FOLDERS]: home });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    return { recorder, run, client, mounted };
+  };
+
+  it('the event answers FIRST: the first read lands with ITS list (two tools), not the older one (red before: the event answer was dropped)', async () => {
+    const { recorder, run, client, mounted } = await mountHeld(() => catalog(CLAUDE, CODEX));
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await run.release();
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(
+      mounted.container.querySelector('[data-first-ferret-runtime]'),
+      'two tools are ready: the dropdown',
+    ).not.toBeNull();
+    // The folders the first read found are kept.
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+
+  it('the event read FAILS while the first is on its way: the first answer is drawn', async () => {
+    const { recorder, run, client, mounted } = await mountHeld(() => refusal(502, 'relay dropped'));
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await run.release();
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(mounted.container.querySelector('[data-first-ferret-failed]')).toBeNull();
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+});
+
 describe('the First ferret step names runtimes as Settings does', () => {
   it('asks for the names the owner gave: a runtime renamed "Work" is "Work", the other on its login "Claude"', async () => {
     // The daemon as the real one answers: no names asked, no label in the answer.
@@ -182,7 +240,7 @@ describe('the First ferret step', () => {
 
   it('chooses the top scan folder, then a new empty project as the last row', async () => {
     const { mounted } = await open({});
-    expect(chosenRow(mounted)).toContain('/work/atlas');
+    expect(chosenRow(mounted)).toContain('atlas');
     const rows = [...mounted.container.querySelectorAll('input[type="radio"]')];
     expect(rows).toHaveLength(3);
     expect(rows.at(-1)?.closest('label')?.textContent).toContain('A new empty project');

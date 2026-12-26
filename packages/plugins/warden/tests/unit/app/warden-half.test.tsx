@@ -1,6 +1,6 @@
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { DaemonCallError } from '@ferretry/app';
-import { ensureDom, interact, mount, must, RouterProvider } from '@ferretry/app/testing';
+import { DaemonCallError, type ViewPlace } from '@ferretry/app';
+import { ensureDom, interact, mount, must, RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import type { AppHalf, PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import { type ReactNode, Suspense, useState } from 'react';
@@ -11,6 +11,7 @@ import { configChangeEffect } from '../../../app/hooks/use-config-change-effect.
 import { ConfigChanged, headersFrom, queryFrom, type ApiRequest } from '@ferretry/kernel/contract';
 import { config as kernelConfig } from '@ferretry/kernel/host';
 import { device, fixedClock, standInAdmission, testArrival, testPrincipal } from '@ferretry/kernel/testing';
+import { RuntimesChanged } from '@ferretry/plugin-runtimes/contract';
 import { WardenConfigChanged } from '../../../contract/index.ts';
 import { useFerretsOf } from '../../../app/hooks/use-ferrets-of.ts';
 import { readGrants } from '../../../app/lib/grants.ts';
@@ -487,6 +488,69 @@ describe('the settings card hears the files it reads move on the daemon', () => 
       'logins/work.yaml',
     ]);
     await counting.unmount();
+  });
+
+  it('a card that offers runtimes also hears a runtime appear (RuntimesChanged with runtimes in it), and the others never', async () => {
+    const live = liveClient();
+    const useLive = configChangeEffect(async () => live.client);
+    let rereads = 0;
+    function Runtimes() {
+      useLive('alpha', ['runtimes'], () => (rereads += 1));
+      return null;
+    }
+    function WardenOnly() {
+      useLive('beta', ['warden'], () => (rereads += 1));
+      return null;
+    }
+    const view = await mount(<Runtimes />);
+    await settleReach();
+    // Only a profile moved: no runtime appeared.
+    await live.publish(RuntimesChanged.name, { runtimes: [], profiles: ['dev'], modelSets: [] });
+    expect(rereads).toBe(0);
+    await live.publish(RuntimesChanged.name, { runtimes: ['claude-you'], profiles: [], modelSets: [] });
+    expect(rereads).toBe(1);
+    await view.unmount();
+    // A card that reads no runtime does not listen to the event at all.
+    const other = await mount(<WardenOnly />);
+    await settleReach();
+    expect(live.count(RuntimesChanged.name)).toBe(0);
+    await other.unmount();
+  });
+
+  it('reads again when this computer comes back after a gap: the feed has no memory of what moved while it was down', async () => {
+    const live = liveClient();
+    const useLive = configChangeEffect(async () => live.client);
+    let rereads = 0;
+    let set: (online: boolean) => void = () => undefined;
+    const place = (online: boolean): ViewPlace => ({
+      daemon: 'alpha',
+      machine: 'laptop',
+      online,
+      authority: () => ({ kind: 'open' }),
+      authorityOf: () => ({ kind: 'open' }),
+      press: act => act(),
+    });
+    function Card() {
+      useLive('alpha', ['warden'], () => (rereads += 1));
+      return null;
+    }
+    function Place() {
+      const [online, setOnline] = useState(true);
+      set = setOnline;
+      return (
+        <WithViewPlace place={place(online)}>
+          <Card />
+        </WithViewPlace>
+      );
+    }
+    const view = await mount(<Place />);
+    await settleReach();
+    expect(rereads).toBe(0);
+    await interact(async () => set(false));
+    expect(rereads).toBe(0);
+    await interact(async () => set(true));
+    expect(rereads).toBe(1);
+    await view.unmount();
   });
 
   it('listens to nothing for a kind it does not know, and not at all with no way to reach the daemon', async () => {

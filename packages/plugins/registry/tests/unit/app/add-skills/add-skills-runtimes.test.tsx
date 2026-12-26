@@ -119,6 +119,65 @@ describe('useRuntimeChoices follows new runtimes', () => {
   });
 });
 
+describe('useRuntimeChoices: an event during the first read', () => {
+  /** A client whose FIRST read is held and whose later reads answer `later` (a list, or an Error to fail). */
+  const held = (later: () => unknown) => {
+    let release: () => void = () => undefined;
+    const open = new Promise<void>(resolve => (release = resolve));
+    let asked = 0;
+    const heard: ((payload: unknown) => void)[] = [];
+    const client = {
+      call: (async () => {
+        asked += 1;
+        if (asked === 1) {
+          await open;
+          return registry(runtime('box'));
+        }
+        const answer = later();
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }) as never,
+      subscribe: ((event: { name: string }, listener: (payload: unknown) => void) => {
+        if (event.name === RuntimesChanged.name) heard.push(listener);
+        return () => undefined;
+      }) as never,
+    };
+    const moved = () =>
+      interact(async () => {
+        for (const listener of heard) listener({ runtimes: ['desk'], profiles: [], modelSets: [] });
+      });
+    const releaseFirst = () =>
+      interact(async () => {
+        release();
+        await new Promise(resolve => setTimeout(resolve, 10));
+      });
+    return { client, moved, releaseFirst, asked: () => asked };
+  };
+  const shown = (): string | null | undefined => document.querySelector('[data-probe]')?.textContent;
+
+  it('the event read FAILS while the first is on its way: the first answer is still drawn (red before: it was thrown away)', async () => {
+    const run = held(() => new Error('relay dropped'));
+    const read = await mount(<Probe client={run.client} />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    await run.moved();
+    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await run.releaseFirst();
+    await settleUntil(() => shown() === 'box', 'the first answer', interact);
+    await read.unmount();
+  });
+
+  it('the event read answers FIRST: its list stands, and the older first answer never lands over it', async () => {
+    const run = held(() => registry(runtime('box'), runtime('desk')));
+    const read = await mount(<Probe client={run.client} />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    await run.moved();
+    await settleUntil(() => shown() === 'box,desk', 'the event answer', interact);
+    await run.releaseFirst();
+    expect(shown()).toBe('box,desk');
+    await read.unmount();
+  });
+});
+
 describe('the Add skills screen reads the ferret’s runtime', () => {
   const scopeLine = async (answer: () => unknown): Promise<string | null | undefined> => {
     const client = {
