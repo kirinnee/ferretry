@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   AgendaOutbox,
+  type AgendaOutboxEntry,
   type AgendaOutboxLocks,
   MemoryAgendaOutboxBackend,
   SETTLED_ELSEWHERE,
@@ -44,6 +45,23 @@ describe('another tab holds the lock', () => {
     expect(await second.settled).toEqual({ ok: true });
     expect(h.tries.map(each => each.id)).toEqual(['req-1', 'req-2']);
     expect(log[0]).toBe('lock fy-agenda-outbox:daemon-a\u0000ferret-1');
+  });
+
+  it('hears that another tab was refused with its answer: it is refused here too, once, and not sent again', async () => {
+    const refused: string[] = [];
+    const h = outboxHarness({ onRefused: entry => void refused.push(entry.id) });
+    h.reachable = false;
+    const sub = await h.outbox.submit(answer({ leaves: true }));
+    await sub.queued;
+    const [mine] = await h.backend.all();
+    await h.backend.put({ ...(mine as AgendaOutboxEntry), format: 2, refused: 'It changed.' });
+    h.reachable = true;
+    await h.outbox.drainAll();
+    await expect(sub.settled).rejects.toThrow('It changed.');
+    await h.outbox.drainAll();
+    expect(h.tries).toEqual([]);
+    expect(refused).toEqual(['req-1']);
+    expect(h.outbox.refusals().map(each => each.message)).toEqual(['It changed.']);
   });
 
   it('settles an answer another tab sent first as settled elsewhere, with nothing to apply', async () => {

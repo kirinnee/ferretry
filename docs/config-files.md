@@ -739,9 +739,10 @@ the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page 
 rather than _until midnight_. An investigation it holds back is queued, never dropped; a flag Jev is not
 asked about is passed on as it would be with the cap hit. Jev is priced at
 `guard.usdPerMillionInputTokens` (default **$0.042** per million input tokens, output free, per docs.typesafe.ai/models.md as of 2026-10-29; a setting because the price can change). An investigation is
-priced from its own transcript once analytics has read it; until then it counts at the average priced
-investigation, for the cap only. The status's savings line — (Jev's leaves + the acts it did alone) × that
-average, minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
+priced from its own transcript once analytics has read it; until then it counts at the DEAREST investigation ever
+priced and at least $1.00, for the cap only (the day's and the hour's share alike; a look that already runs is never stopped
+by it, and the real price replaces the estimate the moment it lands). The status's savings line — (Jev's leaves + the acts it did alone) × that
+average (the honest one, never the estimate), minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
 Jev acting: an act costs the one Jev answer it came from.
 
 **Daily history, and who acted.** The state keeps a rollup per UTC day (`daily`, the last 14 days; the status's
@@ -953,6 +954,8 @@ autoMigrate:
   a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
+- **One question for a login that ended.** When the source or a target is not marked "Allow automatic moves", the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
+- **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is never offered in a question** (a move to it is always refused, because its account is not read): if it is the only login left, the ferret is "no login could take it" with one line to its lead.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.

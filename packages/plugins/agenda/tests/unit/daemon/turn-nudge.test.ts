@@ -242,8 +242,8 @@ describe('the last finished turn of a transcript tail', () => {
 
 describe('the nudge words', () => {
   test('an agenda-mode interactive ferret may also use its question tool; an auto one may not', () => {
-    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive', agenda: true }, 'fy');
-    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto', agenda: true }, 'fy');
+    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive' }, 'fy');
+    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto' }, 'fy');
     expect(interactive.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
@@ -251,11 +251,24 @@ describe('the nudge words', () => {
     expect(auto).toContain('fy agenda add');
   });
 
-  test('without agenda mode the fix is a notice, and what was already raised is said', () => {
-    const words = agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto', agenda: false }, 'fy');
-    expect(words).toContain('fy notify');
-    expect(words).toContain('You raised 1 this turn; raise the rest.');
-    expect(words).not.toContain('agenda add');
+  test('what was already raised is said', () => {
+    expect(agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto' }, 'fy')).toContain(
+      'You raised 1 this turn; raise the rest.',
+    );
+  });
+
+  test('nobody is sent to a notice, with agenda mode off too: the same words as with it on', () => {
+    const asked = finishedTurn([said('user', 'go'), said('assistant', ASKING)]) as FinishedTurn;
+    const [on, off] = [true, false].map(agenda => attentionNudge(asked, { ...subject, agenda }, 'fy')?.message);
+    expect(on).toContain('fy agenda add');
+    expect(off).toBe(on as string);
+    for (const words of [off, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
+  });
+
+  test('an answer that stands only in the chat: it may never be read, only the agenda is guaranteed', () => {
+    expect(answerNudgeMessage('fy')).toContain(
+      'stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them.',
+    );
   });
 });
 

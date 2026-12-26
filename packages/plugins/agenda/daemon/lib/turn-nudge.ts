@@ -17,7 +17,7 @@ import { parseHandoffPointer, type TranscriptEvent } from '@ferretry/plugin-conv
  *   {@link AGENDA_NUDGE_MARK} or says the words of Agenda's newest send ({@link startedByNudge}).
  * - **Only replies the owner reads.** A helper's reply goes to the ferret that started it, which raises what the owner
  *   must do, so a helper is never checked (Pack mode).
- * - **An answer that stands only in the chat.** The owner reads the agenda, not the chat. When THEIR message opened the turn and
+ * - **An answer that stands only in the chat.** Only the agenda is sure to reach the owner. When THEIR message opened the turn and
  *   its reply answers while the turn's own commands wrote nothing on the agenda, the same one message says so ({@link answerNudgeMessage}).
  *   Never for a turn a ferret, a watch or Ferretry opened, never after "thanks", never once anything was written.
  * - **Evidence over inference.** The turn's own tool calls are what count as "raised": a command running `agenda add|edit`
@@ -185,22 +185,22 @@ export interface NudgeSubject {
   readonly parent: boolean;
   /** An interactive ferret may also ask with its question tool; an auto one has none. */
   readonly mode: 'interactive' | 'auto';
-  /** Agenda mode is on for the session: the fix is an agenda item, else a notice. */
+  /** Agenda mode is on for the session: only then is an answer that stands in the chat alone, or a silent turn, reminded of. */
   readonly agenda: boolean;
 }
 
-/** The words of one nudge. Short on purpose: it starts a turn. */
+/**
+ * The words of one nudge. Short on purpose: it starts a turn. It names an agenda item whatever the session's agenda mode says: this
+ * plugin runs, so nobody is sent to a notice (owner, 2026-12-25).
+ */
 export function agendaNudgeMessage(
   asks: readonly string[],
   raised: number,
-  subject: Pick<NudgeSubject, 'mode' | 'agenda'>,
+  subject: Pick<NudgeSubject, 'mode'>,
   binary: string,
 ): string {
   const listed = asks.map(ask => `- ${ask}`).join('\n');
   const already = raised > 0 ? ` You raised ${raised} this turn; raise the rest.` : '';
-  if (!subject.agenda) {
-    return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nThe owner reads notifications, not every reply.${already} Send each as its own notice — \`${binary} notify "<summary>"\` — or, if it needs no owner, say why not in one line.`;
-  }
   const add = `\`${binary} agenda add --title "<what>" "<the ask>" --premise … --context … --step …\` (a to-do) or with \`--kind choice --option\` (a choice)`;
   const how = subject.mode === 'interactive' ? `${add}, or your question tool` : add;
   return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
@@ -360,7 +360,7 @@ const terse = (opener: string, reply: string): boolean =>
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
-  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, and they read the agenda, not the chat. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, do nothing.`;
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>

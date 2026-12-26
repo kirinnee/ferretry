@@ -186,6 +186,8 @@ export class DaemonList {
   readonly #caches = new Set<DaemonScopedCache>();
   /** The open offer stays in memory after its stored handoff is consumed on first show. */
   readonly #naming = new Set<string>();
+  /** The machines whose naming step the person pressed for, until it is settled: it shows on the page they are on. In memory only. */
+  readonly #nameAsked = new Set<string>();
   /** Names typed at pairing, from the pair until saved (or until the step shows why not). In memory only. */
   readonly #chosen = new Map<string, ChosenName>();
   #snapshot: DaemonListSnapshot;
@@ -346,16 +348,23 @@ export class DaemonList {
     this.#chosen.delete(daemon);
   }
 
-  /** The person asked to name this machine (the machine switcher's "Name this machine"): the step is offered again. */
+  /** Whether the person pressed for the step: it then shows where they pressed, not only on the machine's Home. */
+  nameAsked(daemon: string): boolean {
+    return this.#nameAsked.has(daemon);
+  }
+
+  /** The person asked to name this machine (the machine switcher's "Name this machine"): the step is offered again, at once. */
   askToName(daemon: string): void {
-    if (this.get(daemon) === undefined || this.#naming.has(daemon)) return;
+    if (this.get(daemon) === undefined || this.#nameAsked.has(daemon)) return;
     this.#naming.add(daemon);
+    this.#nameAsked.add(daemon);
     for (const listener of this.#listeners) listener();
   }
 
   /** The offer to name this machine was answered or skipped: it is not made again. */
   nameSettled(daemon: string): void {
     this.#chosen.delete(daemon);
+    this.#nameAsked.delete(daemon);
     if (!this.#naming.delete(daemon)) return;
     this.#replace(daemon, entry => {
       const { askName: _askName, ...settled } = entry;
@@ -377,6 +386,7 @@ export class DaemonList {
 
   #gone(daemon: string): void {
     this.#naming.delete(daemon);
+    this.#nameAsked.delete(daemon);
     this.#chosen.delete(daemon);
     for (const cache of this.#caches) cache.clearDaemon(daemon);
     let forgotten: void | Promise<void>;

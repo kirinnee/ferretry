@@ -5,10 +5,12 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { linksText } from '@ferretry/core-asks/contract/v2';
+import { ferretSaysOf, linksText } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { aheadOf } from '../../lib/read-ahead.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
@@ -31,7 +33,10 @@ export type RoundRead =
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
 export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
-  const [read, setRead] = useState<RoundRead>({ kind: 'reading' });
+  const [read, setRead] = useState<RoundRead>(() => {
+    const { round } = aheadOf(runtime.client, id);
+    return round === undefined ? { kind: 'reading' } : { kind: 'ready', round };
+  });
   const [tries, setTries] = useState(0);
   const retry = useCallback(() => setTries(count => count + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `again` and `tries` are the re-read signals
@@ -134,6 +139,8 @@ export function AgendaRoundWords({
   // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
   // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
   const page = itemPageOf(round);
+  // The card of a task's result: what its ferret said stands open under the ferret's name, the rest of the background stays as it was.
+  const says = agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
   const papers = linksText(
     (agenda.links.artifacts ?? []).map(paper => ({
       label: paper.title,
@@ -156,11 +163,11 @@ export function AgendaRoundWords({
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
-            label="Background"
+            label={says === undefined ? 'Background' : `What ${displayCallsign(says.name)} says`}
             onAsk={onAsk}
             part="background"
-            shut={isLong(agenda.context)}
-            text={agenda.context}
+            shut={says === undefined && isLong(agenda.context)}
+            text={says === undefined ? agenda.context : says.words}
           />
         </div>
       )}

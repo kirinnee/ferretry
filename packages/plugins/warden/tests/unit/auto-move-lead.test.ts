@@ -11,6 +11,7 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import { MovePreflightRefusal, moveNeverSucceeds, retryableMoveRefusal } from '../../daemon/lib/move-retry.ts';
 import { reportLimitStop, type LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { StopInput } from '../../contract/stops.ts';
@@ -631,6 +632,73 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(r.notices).have.length(1);
   });
 
+  it('should tell the lead and the owner a move refused for good as such: no retry, the harness sentence whole', async () => {
+    const sentence =
+      'this conversation ran a subagent; start a new conversation on this login instead. Nothing was changed.';
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({ code: 'unresumable', reason: sentence });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+    await r.run([limited(NOW + HOUR)], config({}, true), NOW + MINUTE);
+
+    should(r.told).have.length(1);
+    should(why(r.told[0])).containEql({ code: 'move_refused', never: true, reason: sentence });
+    should(r.notices).have.length(1);
+    should(r.notices[0]).equal(sentence);
+  });
+
+  it('should not call a helper that may still run, or a helper file that changed, for good: the retry and the command stay', async () => {
+    const sentences = [
+      'this conversation started 1 helper that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when it has finished (or stop it), so move it again then. Nothing was changed.',
+      "a helper's transcript of this conversation changed or could not be read while it was being copied, so nothing was written; try the move again in a moment. Nothing was changed.",
+    ];
+    for (const sentence of sentences) {
+      const r = rig({
+        move: async () => {
+          throw new MovePreflightRefusal({ code: 'unresumable', reason: sentence });
+        },
+      });
+
+      await r.run([limited(NOW + HOUR)], config({}, true));
+
+      should(why(r.told[0])).not.have.property('never');
+      should(why(r.told[0])).containEql({ code: 'move_refused', reason: sentence });
+      should(moveNeverSucceeds(new MovePreflightRefusal({ code: 'unresumable', reason: sentence }))).equal(false);
+      should(retryableMoveRefusal(new MovePreflightRefusal({ code: 'unresumable', reason: sentence }))).equal(true);
+    }
+  });
+
+  it('should not call it for good when the harness could not even check: the old words and the command stay', async () => {
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({
+          code: 'unresumable',
+          reason: 'Ferretry could not check whether this conversation can be resumed. Nothing was changed.',
+        });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+
+    should(why(r.told[0])).not.have.property('never');
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+  });
+
+  it('should keep an ordinary refusal as it was: no never, a retry later', async () => {
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({ code: 'refused', reason: 'a job is still running' });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+
+    should(why(r.told[0])).not.have.property('never');
+  });
+
   it('should hear of an unexpected failure, once, and not for a ferret held for the owner', async () => {
     // Arrange
     const failing = rig({
@@ -894,6 +962,102 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
       sentence.search(/No other login can take it|There is no other login/u),
     );
     should(sentence.length).be.belowOrEqual(400);
+  });
+
+  it('should give two ferrets of one login whose reads of ONE reset differ by a second the same chain key, and a later window another', async () => {
+    const door1 = door();
+    // one run for each ferret (the stops are made in the same way, whichever ferret comes first)
+    const as = (id: string, resetAt: number): WardenSessionView => {
+      const view = named(resetAt);
+      return { ...view, config: { ...view.config, id } } as WardenSessionView;
+    };
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([
+      as('s1', NOW + 2 * HOUR),
+    ]);
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([
+      as('s2', NOW + 2 * HOUR + 1_000),
+    ]);
+    await rig({ facts: async () => nowhere, stops: door1.port, agentOf: () => 'claude-a-wrapper' }).run([
+      as('s3', NOW + 7 * HOUR),
+    ]);
+    const keys = door1.reports.map(stop => stop.tellLeads);
+    should(keys).have.length(3);
+    should(keys[0]).equal(keys[1]);
+    should(keys[2]).not.equal(keys[0]);
+    // the stops' own keys stay one per ferret
+    should(new Set(door1.reports.map(stop => stop.key)).size).equal(3);
+  });
+
+  it('should name the episode (login and reset) for the chain line, never the ferret, so ten ferrets of one login are one line', async () => {
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+    await r.run([named(NOW + 2 * HOUR)]);
+    const [stop] = door1.reports;
+    should(stop?.tellLeads?.startsWith('limit|claude-a-wrapper|')).equal(true);
+    should(stop?.tellLeads?.includes('s1')).equal(false);
+  });
+
+  describe('a login that ended and that no login can take', () => {
+    const ENDED = { signIn: 3, reason: 'time_limit', since: '2026-12-18T13:17:00.000Z' };
+    const alone = facts({
+      now: FACTS_NOW,
+      runtimes: [runtime('claude-4')],
+      credentials: [credential('claude-4-login', { ended: ENDED })],
+      tools: [tool('claude', true)],
+    });
+    const onDead = (): WardenSessionView =>
+      ({
+        config: {
+          id: 's1',
+          mode: 'auto',
+          agent: 'claude-4-wrapper',
+          harness: 'claude',
+          model: 'exact-model',
+          teammate: 'ada',
+        },
+        state: { status: 'running' },
+        hasLiveMonitor: true,
+      }) as WardenSessionView;
+    const endedConfig = config({}, true, ['login_ended']);
+
+    it('should report ONE stop for the ladder, with the chain and no item of its own, and tell the lead nothing by the old line', async () => {
+      const door1 = door();
+      const r = rig({ facts: async () => alone, stops: door1.port });
+      r.agents.set('s1', 'claude-4-wrapper');
+
+      await r.run([onDead()], endedConfig);
+      await r.run([onDead()], endedConfig, NOW + MINUTE);
+      await r.run([onDead()], endedConfig, NOW + 2 * MINUTE);
+
+      should(new Set(door1.reports.map(stop => stop.key)).size).equal(1);
+      const [stop] = door1.reports;
+      should(stop?.key.startsWith('warden.ended:s1|claude-4-login|')).equal(true);
+      should(stop).containEql({ kind: 'paused', by: 'warden', ownerHasItem: true });
+      should(stop?.tellLeads).equal('ended|claude-4-login|3');
+      should(stop?.sentence).containEql(
+        'ada stands still: its login claude-4-wrapper ended and needs signing in again',
+      );
+      should(r.told).have.length(0);
+      should(r.notices).have.length(0);
+    });
+
+    it('should settle the stop when the ferret is gone, and tell the old way when there is no door or it fails', async () => {
+      const door1 = door();
+      const r = rig({ facts: async () => alone, stops: door1.port });
+      r.agents.set('s1', 'claude-4-wrapper');
+      await r.run([onDead()], endedConfig);
+      should(door1.settled).have.length(0);
+
+      await r.run([], endedConfig, NOW + 2 * MINUTE);
+
+      should(door1.settled.map(each => each.key)).eql([door1.reports[0]?.key]);
+
+      const broken = door(true);
+      const failing = rig({ facts: async () => alone, stops: broken.port });
+      failing.agents.set('s1', 'claude-4-wrapper');
+      await failing.run([onDead()], endedConfig);
+      should(failing.told).have.length(1);
+    });
   });
 
   it('should say the Warden resumes it by itself when it will, and say no reset time when none was shown', async () => {
