@@ -46,6 +46,8 @@ export interface RowsWorld {
   }[];
   /** What the list route answers next (replaced by a press). */
   rows: { open: readonly AskRow[]; later?: readonly AskRow[]; ended: readonly AskRow[]; moreOpen?: true };
+  /** When set, the next Later / Bring back is refused with this sentence (once). */
+  refuse?: string;
   /** A change the daemon would announce (`AsksChangedV2`). */
   announce: () => void;
 }
@@ -71,6 +73,11 @@ export function rowsWorld(rows: RowsWorld['rows'], inner?: AsksClient): RowsWorl
           ...(init?.body === undefined ? {} : { body: init.body }),
         });
         if (route === 'GET /v1/requests/rows') return world.rows as Answer;
+        if (route === 'POST /v1/requests/:id/later' && world.refuse !== undefined) {
+          const sentence = world.refuse;
+          delete world.refuse;
+          throw new Error(sentence);
+        }
         if (route === 'POST /v1/requests/:id/later') {
           const id = init?.params?.id;
           const asked = init?.body as { until: string | null } | undefined;

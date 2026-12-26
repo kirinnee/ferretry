@@ -10,6 +10,7 @@ import { ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { RouteLink } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { AskRow } from '../../../contract/v2/index.ts';
+import { reasonOf } from '../asks/asks-api.ts';
 import { sinceLabel } from '../asks/asks-model.ts';
 import type { RequestRowsView } from './use-request-rows.ts';
 
@@ -42,6 +43,7 @@ const backAt = (row: AskRow): string =>
 /** One parked Request: what it is, when it comes back, and the one button that brings it back now. */
 function LaterRow({ row, view }: { readonly row: AskRow; readonly view: RequestRowsView }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <li
       className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 rounded-card border border-line bg-surface p-3"
@@ -58,15 +60,24 @@ function LaterRow({ row, view }: { readonly row: AskRow; readonly view: RequestR
         disabled={busy}
         onClick={() => {
           setBusy(true);
+          setFailed(null);
           view.bringBack(row.id).then(
             () => setBusy(false),
-            () => setBusy(false),
+            (error: unknown) => {
+              setBusy(false);
+              setFailed(reasonOf(error));
+            },
           );
         }}
         type="button"
       >
         Bring back
       </button>
+      {failed === null ? null : (
+        <span className="text-cell text-err" data-request-failed="" role="alert">
+          Could not bring it back: {failed}
+        </span>
+      )}
     </li>
   );
 }

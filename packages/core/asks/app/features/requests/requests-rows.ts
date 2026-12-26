@@ -57,10 +57,10 @@ export async function laterRequest(client: RowsClient, id: string, until: string
   });
 }
 
-/** Put away: take an ended login or a signed-out GitHub account off the page (the daemon refuses anything else). */
 /** Bring a parked Request back: it waits on the owner again at once. */
 export const bringBackRequest = (client: RowsClient, id: string): Promise<void> => laterRequest(client, id, null);
 
+/** Put away: take an ended login or a signed-out GitHub account off the page (the daemon refuses anything else). */
 export async function putAwayRequest(client: RowsClient, id: string): Promise<void> {
   await client.call('POST /v1/requests/:id/put-away', {
     params: { id },

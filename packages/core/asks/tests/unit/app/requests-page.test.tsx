@@ -26,8 +26,8 @@ const settle = async (): Promise<void> => {
 
 const ALL = Object.values(KINDS);
 
-const draw = async (agenda: 'on' | 'off', open = ALL, ended: typeof ALL = []) => {
-  const world = rowsWorld({ open, ended });
+const draw = async (agenda: 'on' | 'off', open = ALL, ended: typeof ALL = [], later: typeof ALL = []) => {
+  const world = rowsWorld({ open, ended, later });
   noteClientDaemon(world.client, 'alpha');
   mounted = await mount(
     <WithAppHooks provided={agenda === 'on' ? AGENDA_ON : {}}>
@@ -108,6 +108,19 @@ for (const agenda of ['on', 'off'] as const) {
       expect(root.querySelector('[data-requests-later]')).toBeNull();
       expect(root.querySelector(`[data-requests-open] [data-request="${KINDS.phone.id}"]`)).not.toBeNull();
       expect(countOf(root)).toBe(String(ALL.length));
+    });
+
+    it('says so, and keeps the Request in the Later group, when Bring back is refused', async () => {
+      const { world, root } = await draw(agenda, ALL, [], [KINDS.phone]);
+      world.refuse = 'the machine did not answer';
+      await interact(() =>
+        must(root.querySelector('[data-requests-later] [data-request-bring-back]'), 'Bring back').dispatchEvent(
+          new MouseEvent('click', { bubbles: true }),
+        ),
+      );
+      await settle();
+      expect(root.querySelector('[data-request-failed]')?.textContent).toContain('the machine did not answer');
+      expect(root.querySelector(`[data-requests-later] [data-request="${KINDS.phone.id}"]`)).not.toBeNull();
     });
 
     it('put away takes an ended login off the page and says so to the daemon', async () => {
