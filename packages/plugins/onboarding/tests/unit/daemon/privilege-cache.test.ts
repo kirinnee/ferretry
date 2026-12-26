@@ -118,6 +118,7 @@ describe('the installer with the kept answer', () => {
     const { cache, box } = counted();
     const slow = slowChild();
     const installer: ToolsInstaller = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => slow.child,
       read: async () => await readTools({ probe, privilege: cache.get, fonts: async () => 'present' }),
       privilege: cache.fresh,
