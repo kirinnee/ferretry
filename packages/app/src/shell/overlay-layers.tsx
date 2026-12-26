@@ -34,7 +34,7 @@ const MIN_OWN_CHAT_ROOM = 360;
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
  * own head and tabs (version 4's look), instead of the whole page. The chat marks its message area `data-chat-of="<computer>/<ferret>"`.
  */
-export const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
+const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
   const route = under.route;
   const ferret = over.params.ferret;
   return (
