@@ -353,3 +353,36 @@ describe('the very first frame of a send whose picture is not uploaded yet', () 
     }
   });
 });
+
+describe('another ferret’s short message with a file', () => {
+  const fromPeer = (text: string, ids: readonly string[]): TranscriptEntry =>
+    ({
+      id: 'log:peer',
+      kind: 'user',
+      text,
+      at: Date.parse(SENT) + 1_000,
+      peer: { name: 'bea', sessionId: 's2', kind: 'message', replyExpected: false, note: '' },
+      send: record(text, ids, { fate: 'delivered', from: 's2', fromName: 'bea' }),
+    }) as TranscriptEntry;
+
+  it('shows its words and its picture, never the list or a path, and is never offered to the owner’s-words panels', async () => {
+    const view = render(
+      <RowSlotProvider daemon="picture-daemon" ferret="s1">
+        <AttachmentGalleryProvider load={async () => new Blob()}>
+          <HandoffSourceProvider source={source}>
+            <TranscriptRow entry={fromPeer(ONE, ['att_1'])} />
+          </HandoffSourceProvider>
+        </AttachmentGalleryProvider>
+      </RowSlotProvider>,
+    );
+    const shown = JSON.stringify(view.toJSON());
+    expect(shown).toContain('The Continue button is hidden');
+    expect(shown).not.toContain('Attached files');
+    expect(shown).not.toContain('/sessions/');
+    expect(view.root.findAll(node => node.props.className === 'fy-handoff-files').length).toBeGreaterThan(0);
+    expect(
+      view.root.findAllByType(PanelReplace).filter(each => each.props.slot === CONVERSATION_ROW_BODY_SLOT),
+    ).toHaveLength(0);
+    await runAsync(async () => view.unmount());
+  });
+});
