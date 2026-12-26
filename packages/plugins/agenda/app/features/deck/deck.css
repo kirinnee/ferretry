@@ -82,6 +82,12 @@
   line-height: 1.25;
   white-space: nowrap;
   pointer-events: none;
+  /* It comes only when the strip has room for its word (about 60px on a phone), never squeezed between two edges. */
+  opacity: clamp(0, calc((var(--deck-pull, 1) - 0.35) * 8), 1);
+}
+/* The edge of the item that moves is a thin line, not a cut. */
+.fy-deck__pill + .fy-deck__card {
+  box-shadow: 0 0 0 var(--border-width) var(--border);
 }
 .fy-deck__pill[data-direction='left'] {
   left: calc(100% + var(--deck-dx, 0px) / 2);

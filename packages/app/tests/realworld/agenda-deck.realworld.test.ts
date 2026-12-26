@@ -650,8 +650,15 @@ const answerForm = async (): Promise<void> => {
 
 test('A form answered on the item page: the ferret gets exactly the picks', async () => {
   await raiseAgenda('fp', 'Settings form on the page', formAction);
+  // The pictures before this one left a mouse behind: this row is a phone again.
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   const row = await inboxRow('Settings form on the page');
-  await row.click();
+  // A thumb in the middle of the row, where its topic's name stands: it opens the item, never the topic.
+  await row.scrollIntoViewIfNeeded();
+  const at = await row.boundingBox();
+  if (at === null) throw new Error('no row');
+  await touch('touchStart', at.x + at.width / 2, at.y + at.height / 2);
+  await touch('touchEnd');
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
   await sleep(1_000);
   if (shots !== undefined) await page.screenshot({ path: shots + '/form-page-390.jpg', type: 'jpeg', quality: 80 });
