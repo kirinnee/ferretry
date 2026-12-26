@@ -191,7 +191,7 @@ describe('runtime actions wait on the pressed control (B5-24)', () => {
       );
       const Panel = createMissingToolPanel(client as unknown as LiveRuntimesClient) as ComponentType<object>;
       const props = { harness: 'codex', label: 'Codex', onInstalled: () => undefined };
-      const bare = await open(<Panel {...props} bare />);
+      const bare = await open(<Panel {...({ ...props, bare: true } as object)} />);
       await settle();
       expect(bare.container.querySelector('[data-install-panel]')?.className ?? '').not.toContain('kt-panel');
       const framed = await open(<Panel {...props} />);
