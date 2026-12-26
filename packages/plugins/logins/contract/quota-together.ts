@@ -60,7 +60,7 @@ export interface Refresh {
   readonly when: string;
   readonly names: readonly string[];
   readonly points: number;
-  /** "Sunday 10:00 AM · Claude · work · +17". */
+  /** "Sunday 10:00 AM · Claude · work · gives back 17%". */
   readonly words: string;
 }
 
@@ -303,7 +303,13 @@ function refreshesOf(
     before = after;
     const who = group.rows.map(row => names.get(row.entry.login.id) ?? row.entry.login.id);
     const when = quotaWhen(group.at, now, zone);
-    return { at: group.at, when, names: who, points, words: `${when} · ${who.join(' + ')} · +${String(points)}` };
+    return {
+      at: group.at,
+      when,
+      names: who,
+      points,
+      words: `${when} · ${who.join(' + ')} · gives back ${String(points)}%`,
+    };
   });
 }
 

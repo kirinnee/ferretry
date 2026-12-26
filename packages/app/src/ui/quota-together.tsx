@@ -4,7 +4,7 @@
  * answer is passed as it is and this part imports no plugin.
  *
  *   - One big number per KIND of login ("Claude 48% left"); kinds are never mixed.
- *   - The next refresh right under it ("Sunday 10:00 AM · Claude · work · +17"), then the coming ones in time order.
+ *   - The next refresh right under it ("Sunday 10:00 AM · Claude · work · gives back 17%"), then the ones after it in time order.
  *   - A login that does not count is named with its reason, never drawn as 0.
  *   - The tone follows the number as the bars do (25% and under warns, 10% and under is loud), and the number is always said.
  */
@@ -14,7 +14,7 @@ import './quota-together.css';
 
 export interface TogetherRefreshView {
   readonly at: number;
-  /** "Sunday 10:00 AM · Claude · work · +17". */
+  /** "Sunday 10:00 AM · Claude · work · gives back 17%". */
   readonly words: string;
 }
 
@@ -56,8 +56,12 @@ export const standsOn = (counted: number, of: number): string =>
 
 function Kind({ kind, comingLimit }: { readonly kind: TogetherKindView; readonly comingLimit?: number }) {
   const [all, setAll] = useState(false);
-  const limited = comingLimit !== undefined && !all && kind.refreshes.length > comingLimit;
-  const shown = limited ? kind.refreshes.slice(0, comingLimit) : kind.refreshes;
+  // The next refresh is said once, above; the list holds the ones after it (and any that give nothing).
+  const next = kind.next;
+  const rest =
+    next === undefined ? kind.refreshes : kind.refreshes.filter(r => r.at !== next.at || r.words !== next.words);
+  const limited = comingLimit !== undefined && !all && rest.length > comingLimit;
+  const shown = limited ? rest.slice(0, comingLimit) : rest;
   const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
   return (
     <section
@@ -81,7 +85,7 @@ function Kind({ kind, comingLimit }: { readonly kind: TogetherKindView; readonly
           <span className="fy-together__next-tag">Next</span> {kind.next.words}
         </p>
       )}
-      {kind.refreshes.length <= (kind.next === undefined ? 0 : 1) ? null : (
+      {rest.length === 0 ? null : (
         <ol aria-label={`${kind.label}: coming refreshes`} className="fy-together__coming">
           {shown.map(refresh => (
             <li key={`${String(refresh.at)}-${refresh.words}`}>{refresh.words}</li>

@@ -352,7 +352,7 @@ describe('the points of a refresh', () => {
 
   it('say the line as the person reads it', () => {
     const kind = kindOf([claude('ada', 'ada', { used: 83, reset: NOW + DAY })], 'claude');
-    expect(kind.next?.words).toBe('Monday 10:00 AM · Claude · ada · +83');
+    expect(kind.next?.words).toBe('Monday 10:00 AM · Claude · ada · gives back 83%');
   });
 });
 

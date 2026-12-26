@@ -343,7 +343,7 @@ describe('What is left (home.left)', () => {
     await settle();
     expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('55%');
     expect(text()).toContain('4 of 5 logins');
-    expect(view.container.querySelector('.fy-together__next')?.textContent).toMatch(/Claude · ada · \+\d+$/);
+    expect(view.container.querySelector('.fy-together__next')?.textContent).toMatch(/Claude · ada · gives back \d+%$/);
     expect(view.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(3);
     expect(text()).toContain('Every login counts the same. Plan sizes are not known.');
     // The rows are still there, under the number.

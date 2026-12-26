@@ -13,7 +13,7 @@ const claude = (extra: Partial<TogetherKindView> = {}): TogetherKindView => ({
     { id: 'a', name: 'Claude · ada', words: 'signed out' },
     { id: 'b', name: 'Claude · bea', words: 'refilled Sunday 10:00 AM, not read since' },
   ],
-  next: { at: 1, words: 'Sunday 10:00 AM · Claude · work · +17' },
+  next: { at: 1, words: 'Sunday 10:00 AM · Claude · work · gives back 17%' },
   refreshes: [1, 2, 3, 4, 5, 6, 7].map(at => ({
     at,
     words: `Day ${String(at)} · Claude · l${String(at)} · +${String(at)}`,
@@ -31,7 +31,7 @@ describe('what is left, all logins together', () => {
     expect(text.indexOf('48%')).toBeLessThan(text.indexOf('Next'));
     expect(text).toContain('4 of 6 logins');
     expect(view.container.querySelector('.fy-together__next')?.textContent).toBe(
-      'Next Sunday 10:00 AM · Claude · work · +17',
+      'Next Sunday 10:00 AM · Claude · work · gives back 17%',
     );
     expect(text).toContain('Every login counts the same. Plan sizes are not known.');
     await view.unmount();
@@ -95,7 +95,8 @@ describe('what is left, all logins together', () => {
     expect(view.container.querySelector('.fy-together__next')).toBeNull();
     expect(view.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(1);
     await view.unmount();
-    const lone = claude({ refreshes: [{ at: 1, words: 'x' }] });
+    const same = { at: 1, words: 'x' };
+    const lone = claude({ next: same, refreshes: [same] });
     const second = await mount(<QuotaTogether kinds={[lone]} note="n" />);
     expect(second.container.querySelector('.fy-together__coming')).toBeNull();
     await second.unmount();

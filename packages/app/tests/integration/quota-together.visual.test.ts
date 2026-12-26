@@ -11,6 +11,8 @@
  * Set `FY_QUOTA_SHOTS_DIR` to keep `<state>-<width>-<look>-<mode>.png`; `FY_VISUAL_GRID=full` runs every cell.
  */
 import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
 import { cells, settled, visualScene } from '../support/browser/index.ts';
 
 setDefaultTimeout(120_000);
@@ -45,6 +47,13 @@ const BUSY_CELLS: readonly Cell[] = [
   { width: 760, scheme: 'dark', look: 'flat' },
 ];
 const name = (state: string, cell: Cell): string => `${state}-${cell.width}-${cell.look}-${cell.scheme}`;
+
+/** The card alone, whatever its place on the page: `<name>-card.png` (the whole page is `<name>.png`). */
+const cardShot = async (page: Page, shot: string): Promise<void> => {
+  const dir = process.env.FY_QUOTA_SHOTS_DIR ?? '';
+  if (dir === '') return;
+  await page.locator('section[aria-label="What is left"]').screenshot({ path: join(dir, `${shot}-card.png`) });
+};
 
 describe('the busy computer: 12 logins of 3 kinds', () => {
   for (const cell of cells(BUSY_CELLS, { sample: ['look'] })) {
@@ -89,6 +98,7 @@ describe('the busy computer: 12 logins of 3 kinds', () => {
         for (const height of read.more) expect(height).toBeGreaterThanOrEqual(44);
         expect(run.errors).toEqual([]);
         await run.shot(page, name('busy', cell));
+        await cardShot(page, name('busy', cell));
       }));
   }
 });
@@ -125,6 +135,7 @@ describe('the other states', () => {
           expect(read.nums).toBe(numbers);
           expect(read.scrollWidth).toBeLessThanOrEqual(read.clientWidth);
           await run.shot(page, name(state, cell));
+          await cardShot(page, name(state, cell));
         }));
 
   for (const [state, says] of [
