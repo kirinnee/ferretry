@@ -6,10 +6,11 @@
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
 own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
-a reply is being made. The reply takes about a quarter of the machine's available CPUs, clamped to **2–8 threads** and
-reserving a CPU where possible (one thread on a one/two-core machine). On this 32-core Xeon that is eight threads; speech
-recognition keeps its separate four-thread cap. An unbroken 14-word sentence still lands on the one-second wire boundary
-at both eight and ten threads. Bounding clauses, as below, leaves room for the stream's 200 ms tick without taking more CPUs.
+a reply is being made. The reply takes **three threads from 4 processors and four from 8**, a quarter of the machine from 16
+(so eight on this 32-core Xeon), never the last processor; 2 and 3 processors keep two threads, one processor one
+(`replyNativeThreads`; 2026-12-25, measured in "First sound" below: on a 4-processor ARM computer two threads made speech only
+just as fast as it is spoken). Speech recognition keeps its separate four-thread cap. A reply is made while nobody is usually
+speaking; when someone is, hearing lost nothing measurable on Intel (below).
 
 It is installed **apart from speech to text** (`GET|POST|DELETE /v1/voice/reply-voice`, the same two grants and the same
 install/measure/unload rules as the engine's routes), in `state/voice/models/kokoro-82m-int8/`. Install chooses native
@@ -41,7 +42,12 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   the audio area is part of the class's unit (the 115 MB an hour the PCM unit added is gone). Back-pressure: at most 2 s of a
   reply is queued on the socket; synthesis waits beyond it, and a line that has started is never dropped.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
-  commas. A clause longer than 12 words is bounded at a space, preferring a conjunction such as "because" or "while" and
+  commas. **The first piece of a line is cut short** (2026-12-25, owner: "the voice is VERY laggy"): a first piece of more than
+  7 words ends at a comma, or just before a conjunction or a phrase ("in", "with", "and", "because"…), between 4 and 7 words and
+  nearest to five; with no such place it is cut at 7, never after "the", "a", "to", "of" and the like, and never leaving fewer
+  than 3 words behind. The pieces after it are cut as described next. **The first unit with sound goes down at once** when
+  nothing is queued and nothing is playing (`soundReady`, not at the next 200 ms tick), and the first second of the first piece
+  is encoded alone, the rest while it plays. A clause longer than 12 words is bounded at a space, preferring a conjunction such as "because" or "while" and
   keeping at least three words in its tail. A first sentence without commas therefore cannot hold up every word behind it.
   The first finished piece reaches the downlink while the next
   piece is still synthesizing; a slow later sentence never holds the first one back. Each piece is turned into sound (24 kHz, resampled to 16 kHz by
@@ -52,6 +58,12 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   and live lines can wait beside it); a 65th is refused for that line (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
   Sound goes down at 1x, so a line queued behind N seconds of speech has its first sound about N seconds later; that is the wait, not the synthesis (native Kokoro makes
   speech at a real-time factor of 0.19 to 0.27, first piece about 0.4 s).
+- **A voice that loads too slowly is not lost for the call** (2026-12-25). The stream gives the lines waiting back as failed (their words stay in the chat)
+  after 20 s (`reply_voice_slow`) but does not abandon the load: if it ends well after that the stream is ready after all (`voice.reply.warm`
+  outcome `late`). A line that comes while the stream is absent because a load was too slow or failed starts a new load, one at a time, and
+  waits as it does while loading; a line that comes while the late load still runs waits for it with its own 20 s. Only a voice that is
+  `not_installed` brings no load. A call opened while the fast voice downloads (`installing`) loads the voice that is on the disk: the load
+  takes the fast set only when every one of its files is whole.
 - **One voice, always (2026-12-26; owner 2026-12-24: "it always switch between two voices"; lizzette: "the browser's own voice never takes over in the middle; if the good engine is late, wait or stay silent and say so once").**
   A line the machine could not speak comes back `failed` with a code. The browser's voice (`speechSynthesis`) speaks in voice mode in exactly three cases: the person chose it
   (Settings), the machine has **no reply voice installed**, or this device cannot decode the machine's sound. That is decided **once, before the first sound of the call**, from
@@ -130,6 +142,35 @@ Proof: `packages/plugins/voice/tests/realworld/reply-voice.realworld.test.ts` (`
 `FY_REPLY_VOICE_DIR` to keep the files between runs) refuses a file with a wrong pinned hash, then installs the real files,
 loads Kokoro in its worker, speaks a line (audible level, a length a person would take to say it) and asks for the same line
 over a real `VoiceStream`, measuring the first sound.
+
+### First sound: from the line's text to the first unit with sound (2026-12-25)
+
+What a person waits for after the machine has the text of a `<voice>` line (the model's own time and the phone's reader are not in it). Measured on a real `VoiceStream` with the native speech engine and reply voice in the voice host, the sound codec in the host too, a headless phone sending quiet units, the engines warm. Rig: `tests/realworld/voice-first-sound/` (manual, never in CI; `run.sh <cores> <label> <tag>`, `summarize.ts`). **Median ms, n = 20 on Intel and 10 on ARM**; Intel is the test servers (Xeon Platinum 8488C, `taskset` to 8, 4 and 2 CPUs, two hyper-threads per core), **ARM is one GitHub `ubuntu-24.04-arm` computer with 4 vCPUs** (`taskset` 0-3). **ARM with more than 4 cores is not measured.** A server is shared, so the numbers move 10 to 20 % between runs.
+
+| First sound, median ms                       | before (2 threads, first piece up to 12 words) | after (3 or 4 threads, first piece of 5 to 6 words, sent at once) |
+| -------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------- |
+| Intel 8 CPU, 6-word line                     | 875                                            | 486                                                               |
+| Intel 8 CPU, 12-word first sentence          | 1473                                           | 494                                                               |
+| Intel 4 CPU, 6-word line                     | 912                                            | 626                                                               |
+| Intel 4 CPU, 12-word first sentence          | 1715                                           | 646                                                               |
+| Intel 2 CPU (one thread both times), 6 words | 1466                                           | 1233                                                              |
+| Intel 2 CPU, 12-word first sentence          | 2470                                           | 1261                                                              |
+| ARM 4 vCPU, 6-word line                      | 1673                                           | 1125                                                              |
+| ARM 4 vCPU, 12-word first sentence           | 2993                                           | 1132                                                              |
+
+By part (Intel 4 CPU, 12-word first sentence, before → after): the call to the reply voice 1392 → 530 ms (the first piece is 5 words, not 12); encoding the first piece 167 → 116 ms; waiting for the next 200 ms tick 126 → 0 ms; the line reaching the call 0 ms both times. ARM 4 vCPU: call 2752 → 1045 ms, encode 125 → 82, tick 99 → 0. **The aim of under 1 s is met on Intel at 4 and 8 CPUs; ARM with 4 vCPUs is at 1.0 to 1.1 s (1.0 with 4 threads).**
+
+**What the first piece costs** (host call for ONE piece, median ms, two threads, before): Intel 4 CPU 542, 664, 1021, 1222 ms for 4, 6, 9 and 12 words (about 0.1 s a word), ARM 1143, 1459, 2264, 2740 ms (about 0.2 s a word).
+
+**Threads of the reply voice** (host call for a 6-word first piece, median ms, the voice made as fast as it is spoken at 1.0): Intel 4 CPU 1 / 2 / 3 / 4 threads 1174 / 664 / 508 / 452; Intel 8 CPU 1177 / 701 / 522 / 423; **ARM 4 vCPU 2819 / 1459 / 1024 / 889**, so on ARM with two threads a sentence takes 0.91 of its own length to make (a real-time factor of 0.91; 1.76 with one thread, 0.64 with three, 0.56 with four). Hence `replyNativeThreads`: 3 threads from 4 processors, 4 from 8.
+
+**What hearing loses while both run** (a 5 s sentence heard while a long reply is being made, last word to message): Intel 8 CPU 1481 alone, 1480 with 4 reply threads (nothing); Intel 4 CPU 1959 alone, 1802 with 3 threads, 2040 with 4 (inside the noise, n = 8). **ARM 4 vCPU 1161 alone, 1400 over the old two threads (+21 %), 1559 over three (+34 %; +11 % against today)**: the words are ready as soon as before (289 against 276 ms), the end of speech is noticed 0.4 s later because hearing's three threads and the reply's three share four cores. It happens only while somebody talks over a reply. Owner decision for lori: three threads from 4 cores.
+
+**The gap between piece 1 and piece 2** (sum of the downlink units of a line that are not full sound, ms; 0 = none): Intel 8 and 4 CPU 0 at every cell; Intel 2 CPU (one thread) 0 for one piece, a median of 160 and p90 of 280 ms for a line of three sentences; ARM 4 vCPU 0 with three threads.
+
+**A busy computer** (every core but one runs a plain counting loop): the voice is made at a real-time factor over 5 whatever the thread count, so **a fully busy 4-core computer stays far too slow (about 9 s for the first piece on ARM, 3.5 to 13 s on Intel) with any thread count**. Against today the shorter first piece helps a long first sentence (Intel 8 CPU 11.9 s → 5.0 s, ARM 4 vCPU 19.2 s → 9.2 s for 12 words) and does not help a line of 6 words (ARM 9.1 → 9.2 s, Intel 8 CPU 6.3 → 6.3 s); with three threads on a busy 4-CPU Intel server the 6-word line took 5.5 s against 3.5 s with two (one run of 10, a shared server: read it as "no better"). A busy computer also leaves gaps (ARM, 12-word first sentence, three sentences: 200 ms before and after).
+
+Not measured: the int8 model on ARM (on Intel it is 1.7 to 3.3 times slower natively; ARM may differ: a measurement needs the int8 model installed beside the fp32 one and the same rig with a different model file), a 13-processor ARM computer, Safari, a real phone and its network.
 
 ### ElevenLabs as the reply voice (unit 10)
 
