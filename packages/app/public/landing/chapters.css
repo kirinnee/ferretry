@@ -1,0 +1,1225 @@
+/*
+ * The chapters of the landing page: one pain per chapter, said in a person's own words, then the answer, then a small scene.
+ * Scenes are plain css over the painted world. They move only by transform and opacity, and only once they scroll into
+ * view (`.run`, set by alive.js); without the script, or under reduced motion, each shows its finished picture.
+ */
+.ch {
+  position: relative;
+  max-width: 1180px;
+  margin: 110px auto 0;
+  padding: 0 clamp(20px, 5vw, 72px);
+}
+.ch .txt {
+  min-width: 0;
+}
+.ch h2 {
+  font-size: clamp(32px, 4vw, 54px);
+  margin-top: 18px;
+}
+.ch .lead {
+  margin-top: 16px;
+  max-width: 36em;
+}
+.ch .lead b {
+  color: inherit;
+  box-shadow: inset 0 -0.35em 0 #f3c97199;
+}
+.pain {
+  display: inline-block;
+  max-width: 30em;
+  padding: 0.55em 1em 0.65em;
+  border-radius: 14px 16px 16px 4px;
+  background: #fdfaf2;
+  color: #23264f;
+  font-style: italic;
+  font-size: 0.95em;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 8px 18px #23264f26;
+  transform: rotate(-0.8deg);
+}
+.pts {
+  list-style: none;
+  padding: 0;
+  margin: 24px 0 0;
+  display: grid;
+  gap: 12px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.pts li {
+  position: relative;
+  padding-left: 30px;
+}
+.pts li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.3em;
+  width: 16px;
+  height: 16px;
+  border-radius: 50% 40% 55% 45%;
+  background: var(--gold);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+  gap: clamp(28px, 5vw, 64px);
+  align-items: center;
+}
+.cols.two {
+  margin-top: 36px;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  align-items: start;
+}
+.cols.two .pts {
+  margin-top: 0;
+}
+.cols.two .dev.phone {
+  width: 220px;
+}
+
+/* A chapter on the night wash. */
+.ch.night {
+  max-width: none;
+  padding: 150px 0 130px;
+  color: #fdfaf2;
+  --ink: #fdfaf2;
+  background:
+    url(night.webp) center top / max(1500px, 100%) 100% no-repeat,
+    linear-gradient(transparent 100px, #23264f 118px);
+}
+.ch.night > .cols {
+  max-width: 1180px;
+  margin: auto;
+  padding: 0 clamp(20px, 5vw, 72px);
+}
+.ch.night .pain {
+  background: #2e3170;
+  color: #fdfaf2;
+  box-shadow:
+    0 0 0 2px #fdfaf2,
+    0 8px 18px #0006;
+}
+
+/* The scenes. */
+.sc {
+  --ink: #23264f;
+  position: relative;
+  container-type: inline-size;
+  color: var(--ink);
+  font:
+    400 clamp(11px, 1.9cqw, 18px) / 1.3 Av,
+    Georgia,
+    serif;
+}
+.sc .cd {
+  background: #fdfaf2;
+  color: #23264f;
+  border-radius: 14px 18px 14px 16px;
+  padding: 0.55em 0.9em 0.65em;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 8px 18px #23264f30;
+}
+.sc small {
+  display: block;
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.sc .eg {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  top: -1.8em;
+  font-size: 0.8em;
+  font-style: italic;
+  opacity: 0.75;
+}
+.sc .fe {
+  position: absolute;
+  height: auto;
+}
+.coming {
+  display: inline-block;
+  margin-left: 0.4em;
+  padding: 0.05em 0.6em;
+  border-radius: 10px;
+  font-size: 0.8em;
+  font-style: italic;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  opacity: 0.8;
+}
+
+/* 1. The pack talks. */
+.hub {
+  aspect-ratio: 1000 / 540;
+  margin-top: 40px;
+  border-radius: 28px 32px 26px 30px / 32px 26px 30px 28px;
+  background:
+    url(w1.webp) center / cover,
+    #fbf4e4;
+  box-shadow: 0 0 0 3px #23264f;
+  overflow: hidden;
+}
+.hub .wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hub .wires path {
+  fill: none;
+  stroke: #23264f;
+  stroke-width: 2.5;
+  stroke-dasharray: 7 9;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.55;
+}
+.hub .who {
+  position: absolute;
+  width: 17%;
+  text-align: center;
+}
+.hub .who img {
+  display: block;
+  height: auto;
+}
+.hub .w1 {
+  left: 4%;
+  top: 4%;
+}
+.hub .w2 {
+  left: 79%;
+  top: 4%;
+}
+.hub .w3 {
+  left: 4%;
+  top: 52%;
+}
+.hub .w4 {
+  left: 79%;
+  top: 52%;
+}
+.hub .tag {
+  display: block;
+  width: max-content;
+  max-width: 150%;
+  margin: 0.3em auto 0;
+  padding: 0.1em 0.7em 0.15em;
+  border-radius: 12px;
+  background: #fdfaf2;
+  font-size: 0.82em;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px #23264f;
+  translate: 0 0;
+}
+.hub .w2 .tag,
+.hub .w4 .tag {
+  translate: -18% 0;
+}
+.hub .w1 .tag,
+.hub .w3 .tag {
+  translate: 18% 0;
+}
+.hub .feed {
+  position: absolute;
+  left: 27%;
+  top: 17%;
+  width: 46%;
+  padding: 0.7em 1em 0.8em;
+  display: grid;
+  gap: 0.45em;
+  font-size: 1.15em;
+}
+.hub .feed p {
+  display: flex;
+  gap: 0.5em;
+  align-items: baseline;
+  font-size: 0.95em;
+}
+.hub .feed i {
+  flex: none;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #23264f;
+}
+.hub .feed .d1 {
+  background: #f3c971;
+}
+.hub .feed .d2 {
+  background: #a89ce6;
+}
+.hub .feed .d3 {
+  background: #6fc5a3;
+}
+.hub.run .m {
+  animation: ch-in 0.6s both;
+}
+.hub.run .m1 {
+  animation-delay: 0.3s;
+}
+.hub.run .m2 {
+  animation-delay: 1.4s;
+}
+.hub.run .m3 {
+  animation-delay: 2.5s;
+}
+.hub.run .m4 {
+  animation-delay: 3.6s;
+}
+@keyframes ch-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.c-pack .pts,
+.c-where .trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 34px;
+}
+.trio {
+  list-style: none;
+  padding: 0;
+  display: grid;
+}
+.trio li {
+  padding: 1em 1.2em 1.1em;
+  border-radius: 16px 20px 16px 18px;
+  background: #fdfaf2;
+  color: #23264f;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 8px 18px #23264f26;
+  font-size: 17px;
+  line-height: 1.35;
+}
+.trio b {
+  display: block;
+  font-size: 1.1em;
+  margin-bottom: 0.2em;
+}
+.c-where {
+  margin-top: 40px;
+}
+.c-where h2 {
+  font-size: clamp(26px, 3vw, 38px);
+  margin-top: 0;
+}
+
+/* 2. One browser, shared. */
+.c-browser .lead,
+.c-line .lead {
+  color: #fdfaf2;
+}
+.share {
+  padding-bottom: 30%;
+}
+.share .dev.laptop {
+  width: 84%;
+}
+.share .dev.phone {
+  position: absolute;
+  right: 0;
+  top: 14%;
+  width: 22%;
+}
+.share .bub {
+  position: absolute;
+  z-index: 4;
+  padding: 0.2em 0.8em 0.25em;
+  border-radius: 14px 14px 14px 3px;
+  font-weight: 700;
+  font-size: 0.95em;
+  background: #fdfaf2;
+  color: #23264f;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 6px 14px #0005;
+}
+.share .bub i {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.45em;
+  border-radius: 50%;
+  background: #f3c971;
+  box-shadow: inset 0 0 0 1.5px #23264f;
+}
+.share .b-f {
+  left: 14%;
+  top: 8%;
+}
+.share .b-u {
+  right: 3%;
+  top: 56%;
+}
+.share .b-u i {
+  background: #a89ce6;
+}
+.share .b-h {
+  left: 56%;
+  top: 56%;
+  background: none;
+  color: #fdfaf2;
+  box-shadow: none;
+  font-style: italic;
+}
+.share .mini {
+  position: absolute;
+  bottom: 0;
+  min-height: 24%;
+}
+.share .m-term {
+  left: 0;
+  width: 36%;
+}
+.share .m-term .laptop {
+  width: 100%;
+}
+.share .m-term small {
+  color: #fdfaf2;
+  margin-bottom: 0.3em;
+}
+.share .m-files {
+  left: 39%;
+  width: 26%;
+}
+.share .m-files ul {
+  list-style: none;
+  padding: 0;
+  margin-top: 0.3em;
+  font:
+    0.85em / 1.5 ui-monospace,
+    Menlo,
+    monospace;
+}
+.share .m-phone {
+  left: 68%;
+  width: 32%;
+  display: grid;
+  gap: 0.25em;
+  align-content: start;
+}
+.share .m-phone em {
+  font-size: 0.9em;
+}
+.share .m-phone .ph {
+  width: 1.6em;
+  height: 2.6em;
+  border-radius: 0.4em;
+  box-shadow: inset 0 0 0 2px #23264f;
+  background: linear-gradient(#cfe9ff, #b8b2f0);
+}
+.share .m-phone .coming {
+  margin-left: 0;
+  width: max-content;
+}
+.share .dev .scr {
+  aspect-ratio: auto;
+}
+.share .tiny .lid {
+  padding: 3%;
+  border-radius: 8px 8px 3px 3px;
+}
+.share .tiny .base {
+  height: 6px;
+}
+
+/* 3. A ferret walks to the login with room. */
+.c-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr);
+  gap: clamp(28px, 5vw, 64px);
+  align-items: center;
+}
+.swap {
+  aspect-ratio: 1000 / 640;
+  border-radius: 28px 32px 26px 30px / 32px 26px 30px 28px;
+  background:
+    url(w2.webp) center / cover,
+    #fbf4e4;
+  box-shadow: 0 0 0 3px #23264f;
+  overflow: hidden;
+}
+.swap .lg {
+  position: absolute;
+  width: 30%;
+  font-size: 1.1em;
+}
+.swap .lg b {
+  display: block;
+  font-size: 1.15em;
+}
+.swap .l1 {
+  left: 5%;
+  top: 14%;
+}
+.swap .l2 {
+  left: 65%;
+  top: 14%;
+}
+.swap .l3 {
+  left: 35%;
+  top: 66%;
+  width: 30%;
+  opacity: 0.85;
+}
+.swap .bar {
+  display: block;
+  height: 0.8em;
+  margin-top: 0.5em;
+  border-radius: 0.5em;
+  background: #e5e1f7;
+  box-shadow: inset 0 0 0 1.5px #23264f;
+  overflow: hidden;
+}
+.swap .bar u {
+  display: block;
+  height: 100%;
+  background: #e46f6f;
+}
+.swap .bar.ok u {
+  background: #58b78a;
+}
+.swap .lock {
+  position: absolute;
+  right: 0.7em;
+  top: 0.6em;
+  font-size: 1.2em;
+}
+.swap .walk {
+  position: absolute;
+  left: 41%;
+  top: 12%;
+  width: 17%;
+  z-index: 2;
+}
+.swap .walk img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.swap .job {
+  position: absolute;
+  right: -10%;
+  top: 56%;
+  padding: 0.1em 0.7em;
+  border-radius: 10px;
+  background: #f3c971;
+  font-weight: 700;
+  font-size: 0.9em;
+  box-shadow: 0 0 0 2px #23264f;
+}
+.swap .path {
+  position: absolute;
+  left: 30%;
+  top: 52%;
+  width: 40%;
+  height: 0;
+  border-top: 3px dashed #23264f88;
+}
+.swap.run .walk {
+  animation: ch-walk 4.5s ease-in-out both;
+}
+@keyframes ch-walk {
+  from {
+    transform: translateX(-72%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* 4. The thread: plan, tasks, agenda, topic. */
+.c-thread {
+  text-align: left;
+}
+.flow {
+  aspect-ratio: 1000 / 420;
+  margin-top: 36px;
+  border-radius: 28px 32px 26px 30px / 32px 26px 30px 28px;
+  background:
+    url(w3.webp) center / cover,
+    #fbf4e4;
+  box-shadow: 0 0 0 3px #23264f;
+  overflow: hidden;
+}
+.flow .pl {
+  position: absolute;
+  left: 3%;
+  top: 28%;
+  width: 22%;
+  font-size: 1.15em;
+}
+.flow .pl b {
+  display: block;
+}
+.flow .tasks {
+  position: absolute;
+  left: 34%;
+  top: 14%;
+  width: 28%;
+  display: grid;
+  gap: 0.7em;
+}
+.flow .t {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+  font-weight: 700;
+  font-size: 1.05em;
+}
+.flow .t i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border-radius: 50%;
+  background: #58b78a;
+  color: #fff;
+  font-style: normal;
+  font-size: 0.85em;
+}
+.flow .t3 i {
+  background: #f3c971;
+  color: #23264f;
+}
+.flow .arr {
+  position: absolute;
+  top: 38%;
+  font-size: 2.2em;
+  font-weight: 700;
+}
+.flow .a1 {
+  left: 27%;
+}
+.flow .a2 {
+  left: 64%;
+}
+.flow .ag {
+  position: absolute;
+  left: 71%;
+  top: 8%;
+  width: 26%;
+  font-size: 1.05em;
+}
+.flow .ag b {
+  display: block;
+}
+.flow .ag em {
+  display: flex;
+  gap: 0.5em;
+  margin-top: 0.4em;
+  font-style: normal;
+  font-size: 0.9em;
+}
+.flow .ag u,
+.game .ok,
+.ans2 .try {
+  text-decoration: none;
+  padding: 0.15em 0.9em;
+  border-radius: 14px;
+  background: #23264f;
+  color: #fdfaf2;
+  font-weight: 700;
+}
+.flow .ag u.no {
+  background: none;
+  color: #23264f;
+  box-shadow: inset 0 0 0 2px #23264f;
+}
+.flow .tp {
+  position: absolute;
+  left: 71%;
+  top: 62%;
+  width: 26%;
+}
+.flow .tp b {
+  display: block;
+}
+.flow .tp span {
+  font-size: 0.9em;
+}
+.flow.run .t,
+.flow.run .ag,
+.flow.run .tp {
+  animation: ch-in 0.6s both;
+}
+.flow.run .t1 {
+  animation-delay: 0.4s;
+}
+.flow.run .t2 {
+  animation-delay: 1.2s;
+}
+.flow.run .t3 {
+  animation-delay: 2s;
+}
+.flow.run .ag {
+  animation-delay: 2.8s;
+}
+.flow.run .tp {
+  animation-delay: 3.4s;
+}
+
+/* 5. Answers you can see. */
+.ans2 {
+  padding: 1.6em 0 1.4em;
+  min-width: 0;
+}
+.ans2 .cd {
+  display: grid;
+  gap: 0.7em;
+  padding: 1em 1.2em 1.1em;
+  font-size: 1.05em;
+}
+.ans2 table {
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.ans2 th,
+.ans2 td {
+  text-align: left;
+  padding: 0.25em 0.8em 0.25em 0;
+  border-bottom: 1.5px solid #23264f33;
+}
+.ans2 .bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6em;
+  height: 5em;
+}
+.ans2 .bars span {
+  flex: 1;
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(#a89ce6, #6e8fd8);
+  box-shadow: inset 0 0 0 1.5px #23264f;
+  transform-origin: bottom;
+}
+.ans2.run .bars span {
+  animation: ch-grow 1.2s both;
+}
+.ans2.run .bars span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.ans2.run .bars span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.ans2.run .bars span:nth-child(4) {
+  animation-delay: 0.45s;
+}
+@keyframes ch-grow {
+  from {
+    transform: scaleY(0.05);
+  }
+}
+.ans2 .try {
+  width: max-content;
+}
+.ans2 .pf {
+  right: 2%;
+  top: -3%;
+}
+
+/* 6. A bad line. */
+.rail {
+  min-height: 30em;
+}
+.rail .dev.phone {
+  width: 34%;
+}
+.rail .sig {
+  position: absolute;
+  left: 38%;
+  top: 4%;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 1.4em;
+}
+.rail .sig s {
+  width: 0.45em;
+  background: #fdfaf2;
+  border-radius: 2px;
+}
+.rail .sig s:nth-child(1) {
+  height: 35%;
+}
+.rail .sig s:nth-child(2) {
+  height: 55%;
+}
+.rail .sig s:nth-child(3) {
+  height: 75%;
+}
+.rail .sig s:nth-child(4) {
+  height: 100%;
+}
+.rail .sig s.off {
+  opacity: 0.25;
+}
+.rail .home {
+  position: absolute;
+  right: 0;
+  top: 30%;
+  width: 52%;
+  font-size: 1.05em;
+}
+.rail .home code {
+  display: block;
+  margin: 0.4em 0 0.2em;
+  padding: 0.3em 0.6em;
+  border-radius: 8px;
+  background: #1d1f3d;
+  color: #b9f0d2;
+  font-size: 0.85em;
+}
+.rail .home .fe {
+  position: static;
+  display: block;
+  margin: 0 0 -0.6em auto;
+}
+.rail .pkt {
+  position: absolute;
+  top: 48%;
+  left: 38%;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  background: #f3c971;
+  box-shadow: 0 0 0 2px #fdfaf2;
+}
+.rail .p2 {
+  top: 52%;
+}
+.rail .p3 {
+  top: 56%;
+}
+.rail.run .pkt {
+  animation: ch-send 3.4s ease-in-out infinite;
+}
+.rail.run .p2 {
+  animation-delay: 0.9s;
+}
+.rail.run .p3 {
+  animation-delay: 1.8s;
+}
+@keyframes ch-send {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  60% {
+    transform: translateX(7.5em);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(7.5em);
+    opacity: 0;
+  }
+}
+
+/* 7. Change it: the little game. */
+.game {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4%;
+  padding: 1.6em 0 1.2em;
+}
+.game .chat p {
+  margin-top: 0.5em;
+  padding: 0.3em 0.7em;
+  border-radius: 10px;
+  background: #e4e1fa;
+}
+.game .chat p.r {
+  background: #eaf6ee;
+}
+.game .pnl {
+  display: grid;
+  gap: 0.6em;
+  align-content: start;
+}
+.game .board {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 24.5%, #23264f22 24.5% 25%),
+    repeating-linear-gradient(90deg, transparent 0 24.5%, #23264f22 24.5% 25%), #d8f0e0;
+  box-shadow: inset 0 0 0 2px #23264f;
+  overflow: hidden;
+}
+.game .board i {
+  position: absolute;
+  width: 18%;
+  height: 18%;
+  border-radius: 50%;
+}
+.game .board .fx {
+  left: 6%;
+  top: 56%;
+  width: 24%;
+  height: 24%;
+  border-radius: 40% 60% 50% 50%;
+  background: #c98b5a;
+  box-shadow: inset 0 0 0 2px #23264f;
+}
+.game .board .c1 {
+  left: 52%;
+  top: 14%;
+  background: #f09a3e;
+}
+.game .board .c2 {
+  left: 70%;
+  top: 60%;
+  background: #f09a3e;
+}
+.game .board .c3 {
+  left: 30%;
+  top: 20%;
+  background: #f09a3e;
+}
+.game .ok {
+  width: max-content;
+}
+.game .pf {
+  left: -4%;
+  bottom: -8%;
+  width: 22%;
+}
+.game.run .fx {
+  animation: ch-chase 5s ease-in-out infinite;
+}
+.game.run .c1,
+.game.run .c2,
+.game.run .c3 {
+  animation: ch-blink 2.4s ease-in-out infinite;
+}
+.game.run .c2 {
+  animation-delay: 0.8s;
+}
+.game.run .c3 {
+  animation-delay: 1.6s;
+}
+@keyframes ch-chase {
+  0%,
+  100% {
+    transform: none;
+  }
+  33% {
+    transform: translate(150%, -150%);
+  }
+  66% {
+    transform: translate(230%, 20%);
+  }
+}
+@keyframes ch-blink {
+  50% {
+    transform: scale(0.8);
+    opacity: 0.7;
+  }
+}
+
+/* The strip that says what waits for you. */
+.c-stay {
+  text-align: center;
+  margin-top: 100px;
+}
+.c-stay h2 {
+  font-size: clamp(28px, 3.4vw, 44px);
+  margin-top: 0;
+}
+.chips {
+  list-style: none;
+  padding: 0;
+  margin: 22px auto 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+}
+.chips li {
+  padding: 0.25em 1em 0.3em;
+  border-radius: 16px;
+  background: #fdfaf2;
+  color: #23264f;
+  font-weight: 700;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 6px 14px #23264f26;
+}
+
+/* Narrow: one column, calmer. */
+@media (max-width: 900px) {
+  .cols,
+  .cols.two,
+  .c-plan {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .c-plan .swap {
+    order: 2;
+  }
+  .cols.two .dev.phone {
+    justify-self: center;
+  }
+  .c-pack .pts,
+  .c-where .trio {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+@container (max-width: 640px) {
+  .hub,
+  .flow,
+  .swap {
+    font-size: clamp(11px, 3cqw, 16px);
+  }
+}
+@media (max-width: 640px) {
+  .ch {
+    margin-top: 80px;
+  }
+  .hub {
+    aspect-ratio: 1 / 1.25;
+  }
+  .hub .who {
+    width: 30%;
+  }
+  .hub .w1 {
+    left: 2%;
+    top: 2%;
+  }
+  .hub .w2 {
+    left: 68%;
+    top: 2%;
+  }
+  .hub .w3 {
+    left: 2%;
+    top: 68%;
+  }
+  .hub .w4 {
+    left: 68%;
+    top: 68%;
+  }
+  .hub .tag {
+    font-size: 0.7em;
+    translate: 0 0 !important;
+    max-width: 130%;
+    white-space: normal;
+    text-align: center;
+  }
+  .hub .feed {
+    left: 4%;
+    width: 92%;
+    top: 30%;
+    font-size: 3.2cqw;
+  }
+  .hub .wires {
+    display: none;
+  }
+  .swap {
+    aspect-ratio: 1 / 1.1;
+  }
+  .swap .lg {
+    width: 44%;
+    font-size: 3.2cqw;
+  }
+  .swap .l1 {
+    left: 4%;
+    top: 6%;
+  }
+  .swap .l2 {
+    left: 52%;
+    top: 6%;
+  }
+  .swap .l3 {
+    left: 26%;
+    top: 74%;
+    width: 48%;
+  }
+  .swap .walk {
+    left: 38%;
+    top: 30%;
+    width: 24%;
+  }
+  .swap .path {
+    top: 24%;
+  }
+  .flow {
+    aspect-ratio: 1 / 1.5;
+  }
+  .flow .pl {
+    left: 4%;
+    top: 3%;
+    width: 60%;
+    font-size: 3.4cqw;
+  }
+  .flow .tasks {
+    left: 4%;
+    top: 22%;
+    width: 60%;
+    font-size: 3.4cqw;
+  }
+  .flow .arr {
+    display: none;
+  }
+  .flow .ag {
+    left: 4%;
+    top: 52%;
+    width: 92%;
+    font-size: 3.4cqw;
+  }
+  .flow .tp {
+    left: 4%;
+    top: 76%;
+    width: 92%;
+    font-size: 3.4cqw;
+  }
+  .share {
+    padding-bottom: 62%;
+    font-size: 2.6cqw;
+  }
+  .share .dev.laptop {
+    width: 100%;
+  }
+  .share .dev.phone {
+    top: auto;
+    bottom: 34%;
+    right: 2%;
+    width: 30%;
+  }
+  .share .b-f {
+    left: 4%;
+    top: 4%;
+  }
+  .share .b-u {
+    right: 2%;
+    top: auto;
+    bottom: 68%;
+  }
+  .share .b-h {
+    display: none;
+  }
+  .share .m-term {
+    left: 0;
+    width: 48%;
+  }
+  .share .m-files {
+    left: 51%;
+    width: 49%;
+    bottom: auto;
+    top: auto;
+  }
+  .share .m-phone {
+    display: none;
+  }
+  .game {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.4em;
+  }
+  .rail {
+    min-height: 26em;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .pain,
+  .trio li,
+  .chips li {
+    background: #2b2e63;
+    color: #f6f0e3;
+  }
+  .pain {
+    box-shadow:
+      0 0 0 2px #f6f0e3,
+      0 8px 18px #0006;
+  }
+  .trio li,
+  .chips li {
+    box-shadow:
+      0 0 0 2px #f6f0e3,
+      0 6px 14px #0006;
+  }
+  .ch.night {
+    background: #1c1e42;
+  }
+  .hub,
+  .swap,
+  .flow {
+    background-color: #2a2c58;
+    background-blend-mode: multiply;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub.run .m,
+  .swap.run .walk,
+  .flow.run .t,
+  .flow.run .ag,
+  .flow.run .tp,
+  .ans2.run .bars span,
+  .rail.run .pkt,
+  .game.run .fx,
+  .game.run .c1,
+  .game.run .c2,
+  .game.run .c3 {
+    animation: none;
+  }
+}
+
+.strip .pts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 30px;
+}
+@media (max-width: 900px) {
+  .strip .pts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}
+
+.c-stay {
+  padding-bottom: 70px;
+}
+.game .score {
+  font-weight: 700;
+  font-size: 0.9em;
+}
+.swap .l3 {
+  font-size: 1em;
+}
+@media (max-width: 640px) {
+  .hub .tag {
+    width: 100%;
+    max-width: none;
+    margin: 0.3em 0 0;
+    padding: 0.1em 0.3em 0.15em;
+    font-size: 2.6cqw;
+    white-space: normal;
+  }
+  .share {
+    margin-top: 90px;
+    padding-bottom: 60%;
+  }
+  .share .m-term {
+    width: 54%;
+  }
+  .share .m-files {
+    left: 57%;
+    width: 43%;
+  }
+  .share .m-files ul {
+    font-size: 0.8em;
+  }
+}
