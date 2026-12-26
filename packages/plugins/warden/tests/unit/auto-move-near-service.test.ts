@@ -392,10 +392,11 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.proposed).toEqual([]);
     });
 
-    it('should do the same when the marked login\u2019s number is a minute old (inside the near rule, past the 30 second one)', async () => {
-      const r = rig({ markedOnly: ['a', 'b'], others: { b: 40, c: 10 }, targetAge: 60 });
+    it('should do the same when every number is a minute old (inside the near rule, past the 30 second one) and the unmarked name comes first', async () => {
+      // All weigh the same past 30 seconds, so the name used to decide: claude-b (unmarked) before claude-c (marked)
+      const r = rig({ markedOnly: ['a', 'c'], others: { b: 10, c: 10 }, targetAge: 60 });
       await r.sweep([view('s1')]);
-      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-c-wrapper']);
       expect(r.proposed).toEqual([]);
     });
 
