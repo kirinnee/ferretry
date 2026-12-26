@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { Connectivity } from '../../daemon/lib/connectivity.ts';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import { EMPTY_REVIVE_STATE } from '../../daemon/lib/revive.ts';
 import { type ReviveEvent, WardenReviveService, type WardenRevivePorts } from '../../daemon/lib/index.ts';
 import type { RebootRead } from '../../daemon/lib/reboot.ts';
 import { at, enabled, harness, NOW, session } from './sweep-harness.ts';
@@ -64,6 +65,8 @@ async function world(
     readonly events?: readonly ReviveEvent[];
     readonly config?: WardenConfig;
     readonly switched?: boolean;
+    readonly state?: unknown;
+    readonly readEvents?: () => Promise<readonly ReviveEvent[]>;
   } = {},
 ) {
   const n = net();
@@ -71,8 +74,10 @@ async function world(
   await n.c.retest();
   const resumed: string[] = [];
   const told: string[] = [];
+  // The service's own view of the link, apart from the sweep's: a test can make it hold starts while the sweep is online.
+  const force = { held: false };
   const ports: WardenRevivePorts = {
-    events: { read: async () => [...(options.events ?? [gone])], emit: async () => undefined },
+    events: { read: options.readEvents ?? (async () => [...(options.events ?? [gone])]), emit: async () => undefined },
     boot: {
       bootId: async () => 'boot-2',
       causes: async () => (options.causes ?? (() => ranUnder(options.restarted === false ? 'boot-2' : 'boot-1')))(),
@@ -81,8 +86,8 @@ async function world(
       resumed.push(id);
       return { ok: true as const };
     },
-    startsHeld: () => n.c.offlineKnown(),
-    startsOffline: () => n.c.offlineKnown(),
+    startsHeld: () => n.c.offlineKnown() || force.held,
+    startsOffline: () => n.c.offlineKnown() || force.held,
     tmuxReady: async () => true,
     autoResume: async () => options.switched ?? true,
     sleep: async () => undefined,
@@ -102,6 +107,7 @@ async function world(
     config: options.config ?? allowed(),
     now: () => n.w.now,
     ...n.ports,
+    ...(options.state === undefined ? {} : { state: options.state }),
     unobservedRevive: new WardenReviveService(ports),
     fleet: ids.map(id => session({ id, status: 'failed', state: { finishedAt: at(-1) } })),
   });
@@ -113,7 +119,7 @@ async function world(
   };
   const waiting = () =>
     (subject.state().actions ?? []).filter(action => action.detail.includes('waits because the internet is down'));
-  return { n, subject, resumed, told, rounds, waiting };
+  return { n, subject, resumed, told, rounds, waiting, force };
 }
 
 describe('the waiting row, while the internet is away', () => {
@@ -180,5 +186,66 @@ describe('the waiting row, while the internet is away', () => {
     const switchedOff = await world({ switched: false });
     await switchedOff.rounds(2);
     should(switchedOff.waiting()).eql([]);
+  });
+
+  it('should write NO second row when the internet is back and the pass finds the ferret held for a minute', async () => {
+    const w = await world();
+    await w.rounds(2);
+    should(w.waiting()).have.length(2);
+    // The link is back for the sweep, but the service still holds starts for its own reason (the held word of the pass).
+    w.n.w.up = true;
+    await w.n.c.retest();
+    w.force.held = true;
+    await w.rounds(4);
+    should(w.waiting()).have.length(2);
+    should(w.resumed).eql([]);
+  });
+
+  it('should write no second row when the internet goes a second time before the ferret started', async () => {
+    const w = await world();
+    await w.rounds(2);
+    w.n.w.up = true;
+    await w.n.c.retest();
+    w.n.w.up = false;
+    await w.n.c.retest();
+    await w.rounds(3);
+    should(w.waiting()).have.length(2);
+    should(w.resumed).eql([]);
+  });
+
+  it('should write no row for a ferret whose attempts are used up, but one for the others', async () => {
+    const state = {
+      revive: {
+        ...EMPTY_REVIVE_STATE,
+        sessions: {
+          s1: { revivedAt: at(-10), attempts: 3, crashRevives: 3, recent: [at(-30), at(-20), at(-10)] },
+        },
+      },
+    };
+    const w = await world({ restarted: false, state });
+    await w.rounds(3);
+    should(w.waiting().map(row => row.sessionId)).eql(['s2']);
+  });
+
+  it('should write no row for a death from before the switch was turned on', async () => {
+    const w = await world({ state: { revive: { ...EMPTY_REVIVE_STATE, armedAt: at(0) } } });
+    await w.rounds(2);
+    should(w.waiting()).eql([]);
+  });
+
+  it('should write no row, and not throw, when the events cannot be read or are empty; it tries again at the next look', async () => {
+    let fail = true;
+    const w = await world({
+      readEvents: async () => {
+        if (fail) throw new Error('events unreadable');
+        return [];
+      },
+    });
+    await w.rounds(2);
+    should(w.waiting()).eql([]);
+    fail = false;
+    await w.rounds(2);
+    should(w.waiting()).eql([]);
+    should(Object.keys(w.subject.state().revive?.refused ?? {})).eql([]);
   });
 });

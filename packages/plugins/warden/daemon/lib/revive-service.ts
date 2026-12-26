@@ -291,14 +291,49 @@ export class WardenReviveService {
         (!owed.has(id) && nowMs - finished > horizon)
       )
         continue;
+      // A death while the switch was off is not the Warden's to bring back: it does not go on by itself.
+      const armed = state.armedAt === undefined ? undefined : instantMs(state.armedAt);
+      if (armed !== undefined && finished < armed) continue;
       const mark = `offline:${id}@${view.state.finishedAt}`;
       if (state.refused[mark] !== undefined) continue;
-      // Read once and marked either way, so a ferret that is not to be revived is not read again at every look.
+      // A read that fails says nothing (no row, no mark: it is tried again at the next look); one that comes back is marked
+      // either way, so a ferret that is not to be revived is not read again at every look.
+      let events: readonly ReviveEvent[];
+      try {
+        events = await this.ports.events.read(id);
+      } catch {
+        continue;
+      }
+      if (events.length === 0) continue;
       state = { ...state, refused: { ...state.refused, [mark]: at } };
-      const verdict = classifyEnd(view.state.status, await this.ports.events.read(id).catch(() => []));
+      const verdict = classifyEnd(view.state.status, events);
       if (verdict.kind !== 'revive') continue;
       const evidence = owed.has(id) ? ({ kind: 'previous_boot' } as const) : await this.rebootOf(id, bootNow);
       if (evidence.kind === 'held') continue;
+      // Only a ferret the revive would really start by itself: the plan refuses a death too old, an open breaker, a stopped parent
+      // and a used-up hour (its attempts are spent), and the words say "goes on by itself".
+      const subject: ReviveSubject = {
+        id,
+        mode: view.config.mode,
+        cause: evidence.kind === 'previous_boot' ? { kind: 'reboot' } : verdict.cause,
+        diedAt: verdict.diedAt,
+        ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
+        ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
+      };
+      const plan = planRevives(
+        [subject],
+        input.fleet.map(entry => ({
+          id: entry.config.id,
+          status: entry.state.status,
+          ...(entry.config.parent === undefined ? {} : { parent: entry.config.parent }),
+        })),
+        state,
+        nowMs,
+        config.revive,
+      );
+      if (plan.refused.length > 0) continue;
+      // ONE row in total for this death: the held word of the pass that runs when the internet is back (key busy:) is marked as said.
+      state = { ...state, refused: { ...state.refused, [`busy:${deathKey(subject)}`]: at } };
       rows.push({
         at,
         sessionId: id,
@@ -306,7 +341,7 @@ export class WardenReviveService {
         by: 'warden',
         actor: 'auto',
         outcome: 'held',
-        detail: `${evidence.kind === 'previous_boot' ? 'Ended when the computer restarted at' : 'Crashed at'} ${pacificOf(instantMs(verdict.diedAt) ?? nowMs)}, waits because the internet is down; goes on by itself.`,
+        detail: `${subject.cause.kind === 'reboot' ? 'Ended when the computer restarted at' : 'Crashed at'} ${pacificOf(instantMs(verdict.diedAt) ?? nowMs)}, waits because the internet is down; goes on by itself.`,
       });
     }
     if (state !== (input.revive ?? EMPTY_REVIVE_STATE)) await persist(state, rows);
