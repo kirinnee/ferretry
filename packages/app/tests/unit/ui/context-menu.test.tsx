@@ -27,6 +27,12 @@ describe('clampMenuPosition', () => {
     expect(clampMenuPosition({ x: 40, y: 620 }, { width: 200, height: 180 }, VIEWPORT).top).toBe(440);
   });
 
+  it('ends under its button when it cannot open rightwards and the button says where it ends', () => {
+    const under = { x: 300, y: 60, end: 350 };
+    expect(clampMenuPosition(under, { width: 200, height: 180 }, VIEWPORT).left).toBe(150);
+    expect(clampMenuPosition({ ...under, x: 40, end: 90 }, { width: 200, height: 180 }, VIEWPORT).left).toBe(40);
+  });
+
   it('clamps to the margin as the final guarantee after a flip', () => {
     // A flip from a near-left anchor would land at a negative offset; the clamp
     // is what stops it.

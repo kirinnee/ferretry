@@ -6034,8 +6034,17 @@
       "key": "PATCH /v1/ferrets/:ferretId/agenda-mode",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -6878,24 +6887,51 @@
       "key": "POST /v1/agenda/clear-agents",
       "minimum": "operator",
       "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
       "key": "POST /v1/agendas",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
       "key": "POST /v1/agendas/:id/answer",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -7650,16 +7686,34 @@
       "key": "POST /v1/ferrets/:ferretId/agenda",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
       "key": "POST /v1/ferrets/:ferretId/agenda-rules",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -8528,6 +8582,23 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/auto-preview",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "promptsAsUse": true
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/hook-event",
       "minimum": "operator",
       "caller": "any",
@@ -8725,8 +8796,17 @@
       "key": "POST /v1/lessons/proposals/:id",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -9113,8 +9193,17 @@
       "key": "POST /v1/machine/agenda",
       "minimum": "operator",
       "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -10708,8 +10797,17 @@
       "key": "POST /v1/requests/:id/end",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -11506,8 +11604,17 @@
       "key": "POST /v1/topics",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -12117,16 +12224,34 @@
       "key": "PUT /v1/agendas/:id",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
       "key": "PUT /v1/agendas/:id/ticks",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -12214,8 +12339,17 @@
       "key": "PUT /v1/ferrets/:ferretId/agenda/:id",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -12512,8 +12646,17 @@
       "key": "PUT /v1/topics/:id",
       "minimum": "operator",
       "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
       "noStore": true,
-      "guard": "none"
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     },
     {
       "table": "route",
@@ -13649,6 +13792,48 @@
       "minimum": "authenticated",
       "caller": "any",
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/requests/rows",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/requests/:id/later",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/requests/:id/put-away",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure",
+        "grantOnly": true
+      }
     }
   ]
 }

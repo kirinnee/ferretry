@@ -6,9 +6,6 @@ packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
-packages/core/asks/tests/unit/contract-text.test.ts
-packages/core/asks/tests/unit/instructions.test.ts
-packages/core/asks/tests/unit/notice-raisers.test.ts
 packages/core/ferrets/tests/unit/daemon/ferrets/deliver-turns.test.ts
 packages/core/ferrets/tests/unit/daemon/moves/harness-shell-classifier.test.ts
 packages/core/ferrets/tests/unit/daemon/session/filesystem/index.test.ts
@@ -50,6 +47,7 @@ packages/core/gate/tests/unit/daemon/ferret-reads-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/ferret-writes-fleet-limit.test.ts
 packages/core/gate/tests/unit/daemon/inventory-surfaces.test.ts
 packages/core/gate/tests/unit/daemon/launch-roots-caller.test.ts
+packages/core/gate/tests/unit/daemon/limited-reads-and-chats.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-access.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-judge.test.ts
 packages/core/gate/tests/unit/daemon/policy/config-routes-wiring.test.ts
@@ -80,6 +78,7 @@ packages/core/vault/tests/unit/daemon/saved-logins-reach.test.ts
 packages/core/vault/tests/unit/daemon/secrets/read-scope.test.ts
 packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
+packages/plugins/agenda/tests/unit/instructions.test.ts
 packages/plugins/board/tests/unit/app/plan-item-drawn.test.tsx
 packages/plugins/board/tests/unit/one-task-name.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts

@@ -223,7 +223,7 @@ describe('useNeedsYou', () => {
     return { seen, Probe };
   };
 
-  it('reads each machine’s own “me” list once, the held page first, then its ferret names', async () => {
+  it('reads each machine’s own two “me” lists once, the held pages first, then its ferret names', async () => {
     const a = tableOf(askWorld({ '': page([row(1)]) }));
     const b = tableOf(askWorld({ '': page([row(2)]) }), D2);
     a.ferrets = [{ id: 'ferret-1', name: 'ms-98' }];
@@ -235,10 +235,10 @@ describe('useNeedsYou', () => {
     expect(seen.current?.map(n => n.list.rows.map(r => String(r.id)))).toEqual([['A1'], ['A2']]);
     expect(seen.current?.[0]?.names.get('ferret-1')?.callsign).toBe('Ms-98');
     const query = (t: typeof a) => t.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query;
-    expect(query(a)).toEqual({ in: 'me', limit: '25', sort: '-at', state: 'open' });
+    expect(query(a)).toEqual({ in: 'me', limit: '25', requests: 'none', sort: '-at', state: 'open' });
     expect(ME_QUERY.in).toBe('me');
-    expect(listRequests(a)).toBe(1);
-    expect(listRequests(b)).toBe(1);
+    expect(listRequests(a)).toBe(2);
+    expect(listRequests(b)).toBe(2);
   });
 
   it('answers the same value while no machine’s list or names moved, so a panel does not redraw', async () => {

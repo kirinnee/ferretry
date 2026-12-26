@@ -374,6 +374,28 @@ describe('Change on the Board’s plan and spec question', () => {
     );
   });
 
+  it('says that a request has ended when its time ran out, and only then', async () => {
+    const expired = { at: '2026-12-24T18:00:00.000Z', default: 'park' };
+    for (const [place, words] of [
+      ['request', 'This request has ended: its time ran out. Nothing was done.'],
+      ['inbox', 'This question was closed before your answer arrived.'],
+    ] as const) {
+      const table = setup();
+      const root = await open(table);
+      table.world.daemon.answer = { status: 409, code: 'closed', message: 'the words of the machine' };
+      table.world.daemon.agendas.A9 = round({
+        state: 'dismissed',
+        etag: 'etag-2',
+        request: { place, expired } as never,
+      });
+      await click(root, '[data-answer="approve"]');
+      await spin();
+      expect(root.querySelector('[data-ask-refused]')?.textContent).toBe(words);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+
   it('keeps Approve and Not now at ONE press, with no box', async () => {
     for (const choice of ['approve', 'not-now']) {
       const table = setup();

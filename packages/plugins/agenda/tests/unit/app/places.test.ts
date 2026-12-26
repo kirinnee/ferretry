@@ -1,4 +1,4 @@
-/** THE FOUR PLACES' RULES: which place an address names, what is a Request, what each Inbox filter holds, the in-place answer. */
+/** THE THREE PLACES' RULES: which place an address names, that no Request is an Inbox row, what each Inbox filter holds, the in-place answer. */
 
 import { describe, expect, it } from 'bun:test';
 import {
@@ -8,21 +8,26 @@ import {
   inboxRows,
   inPlaceAnswer,
   opensInstead,
-  isRequest,
-  opensRequestModal,
+  OPEN_QUERY,
+  CLOSED_QUERY,
+  TOPICS_QUERY,
+  parkedRequestsOf,
+  REQUESTS_QUERY,
+  requestsOf,
   PLACE_LABELS,
   placeFromSearch,
   placeHref,
-  requestsOf,
 } from '../../../app/lib/places.ts';
 import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
+import { needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
 
 describe('the place an address names', () => {
   it('reads ?place=, and anything else is the Inbox', () => {
-    expect(placeFromSearch('?place=requests')).toBe('requests');
+    // An old link to the Requests place is the Inbox: they are its first group.
+    expect(placeFromSearch('?place=requests')).toBe('inbox');
     expect(placeFromSearch('?place=topics')).toBe('topics');
     expect(placeFromSearch('?place=log')).toBe('log');
     expect(placeFromSearch('?place=inbox')).toBe('inbox');
@@ -33,36 +38,46 @@ describe('the place an address names', () => {
   it('spells a place as an address; the Inbox is the bare page', () => {
     expect(placeHref('/d/x/agenda', 'inbox')).toBe('/d/x/agenda');
     expect(placeHref('/d/x/agenda', 'log')).toBe('/d/x/agenda?place=log');
-    expect(Object.values(PLACE_LABELS)).toEqual(['Requests', 'Inbox', 'Topics', 'Log']);
+    expect(Object.values(PLACE_LABELS)).toEqual(['Inbox', 'Topics', 'Log']);
   });
 });
 
-describe('Requests', () => {
-  it('are open rows on the owner’s turn that are a secure entry or interrupt-now', () => {
-    expect(isRequest(row(1, { type: 'input' }))).toBe(true);
-    expect(isRequest(row(2, { urgency: 3 }))).toBe(true);
-    expect(isRequest(row(3, { urgency: 2 }))).toBe(false);
-    expect(isRequest(row(4, { type: 'input', waiting: 'ferret' }))).toBe(false);
-    expect(isRequest(row(5, { type: 'input', waiting: 'snoozed' }))).toBe(false);
-    expect(isRequest(row(6, { type: 'input', state: 'answered' }))).toBe(false);
-    expect(isRequest(row(7, { urgency: 3, type: 'notice' }))).toBe(false);
-    expect(isRequest(row(8, { urgency: 3, type: 'topic' }))).toBe(false);
-  });
-
-  it('go most urgent first, then the one waiting longest, then the page’s order', () => {
-    const rows = [
-      row(1, { urgency: 3, at: '2026-12-09T10:30:00.000Z' }),
-      row(2, { type: 'input', urgency: 1, at: '2026-12-09T09:00:00.000Z' }),
-      row(3, { urgency: 3, at: '2026-12-09T10:00:00.000Z' }),
-      row(4, { urgency: 3, at: '2026-12-09T10:00:00.000Z' }),
-      row(5),
+describe('A Request is not an agenda item', () => {
+  it('is left out of every open read of the items, and has a read of its own; one that is over stands in Done', () => {
+    for (const query of [OPEN_QUERY, TOPICS_QUERY]) expect(query.requests).toBe('none');
+    expect(REQUESTS_QUERY.requests).toBe('only');
+    expect(CLOSED_QUERY.requests).toBeUndefined();
+    const over = [
+      row(1, { state: 'answered', request: 'own', requestKey: 'a' }),
+      row(2, { state: 'dismissed', request: 'twin', requestKey: 'a' }),
     ];
-    expect(ids(requestsOf(rows))).toEqual(['A3', 'A4', 'A1', 'A2']);
+    expect(ids(doneOf(over)), 'the small agenda of an older build is not a second line').toEqual(['A1']);
   });
 
-  it('open the shared modal for a secure entry and the ask’s own page for the rest', () => {
-    expect(opensRequestModal(row(1, { type: 'input' }))).toBe(true);
-    expect(opensRequestModal(row(2, { urgency: 3 }))).toBe(false);
+  it('is what the machine marked, each once: the ones that wait most urgent first and then the oldest, the parked ones by when they come back', () => {
+    const at = (hour: number) => `2026-12-09T${String(hour)}:00:00.000Z`;
+    const own = { request: 'own' } as const;
+    const rows = [
+      row(1, { ...own, urgency: 2, at: at(12) }),
+      row(2, { ...own, urgency: 2, at: at(11) }),
+      row(3, { ...own, urgency: 3, at: at(13), requestKey: 'k' }),
+      row(4, { request: 'twin', urgency: 3, at: at(13), requestKey: 'k' }),
+      row(5, { ...own, waiting: 'snoozed', snoozedUntil: at(20) }),
+      row(6, { ...own, waiting: 'snoozed', snoozedUntil: at(18) }),
+      row(7, { ...own, waiting: 'ferret' }),
+      row(8, { ...own, state: 'answered' }),
+      row(9, { type: 'permission', urgency: 3 }),
+    ];
+    expect(ids(requestsOf(rows))).toEqual(['A3', 'A2', 'A1']);
+    expect(ids(parkedRequestsOf(rows))).toEqual(['A6', 'A5']);
+  });
+
+  it('is never an Inbox row, neither the Request nor its twin, even in a page that was held before the change', () => {
+    const own = row(1, { type: 'input', request: 'own', requestKey: 'a'.repeat(16) });
+    const twin = row(2, { type: 'agenda', request: 'twin', requestKey: 'a'.repeat(16) });
+    for (const filter of ['needs', 'updates', 'later'] as const)
+      expect(ids(inboxRows([own, twin], filter))).toEqual([]);
+    expect(inboxCounts([own, twin])).toEqual({ needs: 0, updates: 0, later: 0 });
   });
 });
 
@@ -82,24 +97,47 @@ describe('the Inbox filters', () => {
     row(2, { type: 'notice', urgency: 0 }),
     row(3, { waiting: 'ferret' }),
     row(4, { waiting: 'snoozed', snoozedUntil: '2026-12-20T10:00:00.000Z' }),
-    row(5, { type: 'input' }),
+    row(5, { type: 'input', request: 'own' }),
     row(6, { type: 'topic' }),
     row(7, { urgency: 3 }),
     row(8, { state: 'answered' }),
     row(9),
   ];
 
-  it('put the Got its after the questions under Needs an answer, and count them', () => {
+  it('count Needs you by the ONE rule the nav badge and the chip above the message box use, over a mix of every kind of row', () => {
+    const mix = [
+      row(1, { urgency: 3, request: 'own' }), // a Request
+      row(2, { type: 'input', request: 'own' }), // a Request
+      row(3, { type: 'choice' }), // a question
+      row(4, { type: 'agenda', gotIt: 'first' }), // a Got it
+      row(5, { type: 'notice' }), // a notice: updates, never needs you
+      row(6, { type: 'topic' }), // a topic asks nothing
+      row(7, { waiting: 'snoozed' }), // put off
+      row(8, { waiting: 'ferret' }), // resting with the ferret
+      row(9, { state: 'answered' }), // closed
+    ];
+    expect(inboxCounts(mix, requestsOf(mix)).needs).toBe(needsYouCount(mix));
+    expect(needsYouCount(mix)).toBe(4);
+  });
+
+  it('put the Got its after the questions under Needs you, and count them', () => {
     const mixed = [row(1, { gotIt: 'first' }), row(2), row(3, { gotIt: 'again' })];
     expect(ids(inboxRows(mixed, 'needs'))).toEqual(['A2', 'A1', 'A3']);
     expect(inboxCounts(mixed).needs).toBe(3);
   });
 
   it('sort every open row that is not a Request or a topic into one filter', () => {
-    expect(ids(inboxRows(rows, 'needs'))).toEqual(['A1', 'A9']);
+    // An urgent item is still an item.
+    expect(ids(inboxRows(rows, 'needs'))).toEqual(['A1', 'A7', 'A9']);
     expect(ids(inboxRows(rows, 'updates'))).toEqual(['A2', 'A3']);
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
-    expect(inboxCounts(rows)).toEqual({ needs: 2, updates: 2, later: 1 });
+    // Needs you counts the items under it AND the Requests above it, which come from their own list.
+    expect(inboxCounts(rows, requestsOf(rows))).toEqual({ needs: 4, updates: 2, later: 1 });
+    // The chip on the Inbox and the chip above the message box count one mix alike.
+    expect(inboxCounts(rows, requestsOf(rows)).needs).toBe(needsYouCount(rows));
+    // An ended login is a notice, and a Request: it waits on him and counts.
+    const ended = row(20, { type: 'notice', request: 'own' });
+    expect(inboxCounts([], requestsOf([ended])).needs).toBe(1);
   });
 
   it('read Done from closed rows, newest first, and never a topic', () => {

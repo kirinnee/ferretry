@@ -1,5 +1,5 @@
 /**
- * The views Asks puts in the app, built for one daemon's client: the "Waiting on you" screen, a ferret's own asks
+ * The views Asks puts in the app, built for one daemon's client: the Inbox without an Agenda, a ferret's own asks
  * above its composer, a task's on its page. Loaded on first use (`../index.ts`), so the app half imports no React until one is drawn.
  */
 import { daemonOfClient } from '@ferretry/app';

@@ -170,6 +170,21 @@ describe('the Needs-you nav', () => {
     expect(went).toEqual(['/d/d2/agenda/f2/A9']);
   });
 
+  it('the rail form has one more icon for a machine with more than was read', async () => {
+    const went: string[] = [];
+    const more = [
+      { daemonId: 'd1', to: '/d/d1/agenda' },
+      { daemonId: 'd2', to: '/d/d2/agenda', machine: 'Laptop' },
+    ];
+    const root = await draw(
+      <NeedsYouRail isActive={active} more={more} onNavigate={to => void went.push(to)} rows={[]} />,
+    );
+    const links = [...root.querySelectorAll('[data-sbar-needs-more]')];
+    expect(links.map(l => l.getAttribute('aria-label'))).toEqual(['More in the Agenda', 'More in the Agenda: Laptop']);
+    await interact(() => (links[1] as HTMLElement).click());
+    expect(went).toEqual(['/d/d2/agenda']);
+  });
+
   it('draw nothing when nobody waits', async () => {
     const root = await draw(
       <>

@@ -55,6 +55,7 @@ export class WorkspaceInstances {
   #handled = new Map<string, number>();
   /** Closes in flight: a second press (grid and row, or a double tap) joins the first, so the plugin closes once. */
   #closing = new Map<string, Promise<void>>();
+  #stood = new Set<string>();
   nextRequest(): number {
     return ++this.#request;
   }
@@ -81,6 +82,18 @@ export class WorkspaceInstances {
     this.#tabs =
       previous === undefined ? [...this.#tabs, tab] : this.#tabs.map(item => (item.key === tab.key ? tab : item));
     this.#emit();
+  }
+  /** A tab that is in the row from the start, first of all: put there once, so one the person closed stays closed for this visit. */
+  stand(tab: WorkspaceInstance): void {
+    if (this.#stood.has(tab.key)) return;
+    this.#stood.add(tab.key);
+    if (this.#tabs.some(candidate => candidate.key === tab.key)) return;
+    this.#tabs = [tab, ...this.#tabs];
+    this.#emit();
+  }
+  /** Its panel is not on this machine (any more): the tab goes, and stands again when the panel is back. */
+  unstand(key: string): void {
+    if (this.#stood.delete(key)) this.remove(key);
   }
   select(key: string): void {
     this.#active = key;
