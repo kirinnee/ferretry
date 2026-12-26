@@ -6,6 +6,7 @@ import {
   LOOPS_UNSAID,
   ran,
   rowsOf,
+  says,
   writePlugins,
 } from './support/loop-home.ts';
 
@@ -39,10 +40,7 @@ describe('Loops starts off', () => {
     expect(off.code).not.toBe(0);
     expect(`${off.err}${off.out}`).toContain('Loops is turned off');
     // Nobody waits in silence for a loop that is off: the task says so.
-    let task = '';
-    for (const until = Date.now() + 30_000; Date.now() < until && !task.includes('stands still'); await Bun.sleep(500))
-      task = (await ran(daemon, 'owner', 'task', 'show', id, '--json')).out;
-    expect(task).toContain('Loops is off: the loop of this task stands still');
+    await says(daemon, id, 'Loops is off: the loop of this task stands still');
     expect(loopRows(daemon)).toEqual(before);
   });
 });

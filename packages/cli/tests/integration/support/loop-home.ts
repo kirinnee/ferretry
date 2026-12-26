@@ -68,13 +68,20 @@ export const rowsOf = (rows: Record<string, unknown[]>, task: string): [string, 
 export const runState = async (daemon: RealDaemon, id: string): Promise<unknown> =>
   ((await ran(daemon, 'owner', 'round', 'status', id, '--json')).json as { state?: unknown }).state;
 
+/** Waits until the task says `words`. */
+export const says = async (daemon: RealDaemon, id: string, words: string): Promise<void> => {
+  let task = '';
+  for (const until = Date.now() + 40_000; Date.now() < until && !task.includes(words); await Bun.sleep(500))
+    task = (await ran(daemon, 'owner', 'task', 'show', id, '--json')).out;
+  expect(task).toContain(words);
+};
+
 /** A task with its plan approved, on a loop. */
 const onALoop = async (daemon: RealDaemon, folder: string): Promise<string> => {
   const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
   const made = await ran(daemon, 'owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
   const task = (made.json as { task: { id: string } }).task.id;
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes'];
-  await ran(daemon, LEAD, 'task', 'triage', task, ...triage, '--loop-why', 'a wrong order is hard to see');
+  await ran(daemon, LEAD, 'task', 'triage', task, '--kind', 'make', '--size', 'small', '--risk', 'low');
   await ran(daemon, 'owner', 'task', 'stage', task, 'spec', '--reason', 'triaged');
   const spec = join(folder, 'spec.md');
   await writeFile(spec, SPEC);
@@ -104,6 +111,8 @@ export const bootOnALoop = async (): Promise<HomeOnALoop> => {
     const folder = join(daemon.home, '..');
     const id = await onALoop(daemon, folder);
     expect(await runState(daemon, id)).toBe('active');
+    // Loops tells the Board its running loops every some seconds; the task keeps that in its history.
+    await says(daemon, id, 'A loop works on this task now');
     return { daemon, id, running: rowsOf(loopRows(daemon), id) };
   } catch (error) {
     await daemon.dispose();

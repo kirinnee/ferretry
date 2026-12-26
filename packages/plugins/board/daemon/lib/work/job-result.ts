@@ -145,13 +145,13 @@ const MAX_NOTES_SHOWN = 15;
 
 /** The first line: what happened, and never a review that did not take place. */
 const premiseOf = (record: ResultRecord): string => {
-  if (record.loopsOff === true) return 'It is finished.';
   if (record.repair === 'landed')
     return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
   if (record.repair === 'not-landed')
     return 'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.';
   if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
   if (record.reviewed) return 'One other ferret reviewed it.';
+  if (record.loopsOff === true) return 'It is finished.';
   return record.askedLoopNone === undefined
     ? 'Finished without a loop.'
     : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`;
