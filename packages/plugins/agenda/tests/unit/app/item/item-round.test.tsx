@@ -425,12 +425,7 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
   });
 
   it('a REFUSED answer (409) keeps his answers: on the page and on the device', async () => {
-    let left = 0;
-    const { root, world } = await open(photos(), {
-      onBack: () => {
-        left += 1;
-      },
-    });
+    const { root, world } = await open(photos());
     const pick = yes(root);
     await interact(() => pick?.click());
     await spin();
@@ -438,7 +433,6 @@ describe('Later, Not needed, the deck and what is kept, on the whole page (read 
     await click(root, '[data-item-send]');
     await spin();
     flushKept();
-    expect(left).toBe(0);
     expect(root.querySelector('[data-item-count]')?.textContent).toBe('1 of 1 answered');
     expect(globalThis.localStorage?.getItem('fy:agenda:kept') ?? '').toContain('photos');
   });

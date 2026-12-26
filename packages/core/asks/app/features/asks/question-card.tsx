@@ -7,7 +7,7 @@
 import { WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
-import type { OpenQuestion } from '../../../contract/v2/index.ts';
+import { ferretSaysOf, type OpenQuestion } from '../../../contract/v2/index.ts';
 import { reasonOf } from './asks-api.ts';
 import { sinceLabel } from './asks-model.ts';
 import type { QuestionReply } from './use-questions.ts';
@@ -62,6 +62,8 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
   const { text: now, cost } = pinned ? partedOf(where) : { text: where, cost: '' };
   const rest = agenda.context.trim();
   const isToRead = action.type === 'got-it';
+  // What a ferret said of its task's result is what the owner must read BEFORE a press: never behind "Read all of it".
+  const isResultOfTask = agenda.links.tasks.length > 0 && ferretSaysOf(rest) !== undefined;
 
   const send = (key: string, reply: QuestionReply): void => {
     setBusy(key);
@@ -112,6 +114,8 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
         {agenda.title}
       </h3>
+      {/* A result: what the ferret said stands FIRST under the title, before the sentences about it: the buttons stick to the lower edge of a phone. */}
+      {isResultOfTask ? <WorkProse docKey={`question:${id}:rest`} text={rest} /> : null}
       <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
       {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
       {question.howTo === undefined ? null : (
@@ -123,7 +127,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
           text={`About ${agenda.links.tasks.map(task => `&${task}`).join(', ')}`}
         />
       )}
-      {rest === '' ? null : isToRead || isShort(rest) ? (
+      {rest === '' || isResultOfTask ? null : isToRead || isShort(rest) ? (
         <WorkProse docKey={`question:${id}:rest`} text={rest} />
       ) : (
         <details className="min-w-0">

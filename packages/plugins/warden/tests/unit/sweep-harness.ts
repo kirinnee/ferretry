@@ -324,6 +324,8 @@ export function harness(
     readonly guard?: readonly (JevScript | Error)[];
     /** The REAL guard factory of a feature's wiring in place of the scripted one (a test about what a real call is charged). */
     readonly guardPort?: WardenSweepPorts['guard'];
+    /** The one dollar stop for every Jev ask, bound to the sweep as the feature binds it. */
+    readonly spend?: WardenSweepPorts['spend'];
     readonly evidence?: (
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
@@ -411,6 +413,7 @@ export function harness(
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
+    ...(options.spend === undefined ? {} : { spend: options.spend }),
     guard:
       options.guardPort ??
       (settings => {
@@ -674,5 +677,12 @@ export const enabled = (overrides: Partial<WardenConfig> = {}): WardenConfig => 
   minSpawnGapMinutes: 0,
   ...overrides,
 });
+
+/**
+ * Caps with room for several unpriced looks: a look that is spawned and has no price yet counts as a dollar (the dearest ever seen,
+ * at least $1.00), so with the default $2 a day (a $0.50 hour) the first one of an hour holds the next ones back. A test about
+ * something else than that holds one with this.
+ */
+export const roomyCaps = { ...defaultWardenConfig.caps, investigationUsdPerDay: 100 };
 
 export const journalTypes = (subject: Harness): string[] => subject.journal.map(entry => entry.type);

@@ -21,7 +21,7 @@
    Classic and ES5-shaped (like arrival.js) because nothing transpiles it. */
 
 (function () {
-  var PLACES = ['pair', 'join', 'get', 'registry', 'shared', 'app', 'd', 'settings']; // = the `/app/ 200` lines of public/_redirects
+  var PLACES = ['pair', 'start', 'join', 'get', 'registry', 'shared', 'app', 'd', 'settings']; // = the `/app/ 200` lines of public/_redirects
   try {
     var queue = window.launchQueue;
     if (!queue || typeof queue.setConsumer !== 'function') return;

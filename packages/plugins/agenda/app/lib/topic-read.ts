@@ -5,7 +5,6 @@
 
 import {
   AgendaActionSchema,
-  type AgendaReplyInput,
   AgendaSummaryReadSchema,
   AskIdSchema,
   ClosedCursorSchema,
@@ -13,12 +12,11 @@ import {
   type TopicReadView,
 } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
-import { agendaCall, type AgendaCall, requestIdHeaders } from './agenda-call.ts';
+import { agendaCall, type AgendaCall } from './agenda-call.ts';
 import { TOPIC_ONE } from './agenda-wire.ts';
 
 const AGENDAS_OF = 'GET /v1/agendas';
 const AGENDA_ONE = 'GET /v1/agendas/:id';
-const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
 
 const ClosedPageSchema = z.object({
   agendas: z.array(AgendaSummaryReadSchema),
@@ -65,21 +63,6 @@ export const readTopic = async (client: AgendaCall, id: string): Promise<TopicRe
 
 export const readOpenAgenda = async (client: AgendaCall, id: string): Promise<AgendaOpenRead> =>
   AgendaOpenReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params: { id } }));
-
-/** The owner's reply to an agenda's current round, with the etag just read; `requestId` makes a retry the same request. */
-export const answerAgenda = async (
-  client: AgendaCall,
-  id: string,
-  etag: string,
-  reply: AgendaReplyInput['reply'],
-  requestId: string = crypto.randomUUID(),
-): Promise<void> => {
-  await agendaCall(client, AGENDA_ANSWER, {
-    params: { id },
-    body: { etag, reply },
-    headers: requestIdHeaders(requestId),
-  });
-};
 
 const DECISIONS_RANKED = 'GET /v1/board/work/decisions';
 

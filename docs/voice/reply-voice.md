@@ -19,10 +19,12 @@ model is **325,560,556 bytes**, below the existing largest speech-model download
 (`daemon/lib/reply/catalog.ts`, `daemon/lib/native/catalog.ts`).
 
 **WebAssembly int8 (164 MB, one thread) is the fallback** on an unsupported platform or where native cannot load; the
-status line says which engine is running and why. In particular, Nix's source-run Bun may not find the machine's
-`libstdc++.so.6`: the native child deliberately does not inherit `LD_LIBRARY_PATH`. The release binary on this box loads
-native successfully with the same sealed child environment. An existing WebAssembly install offers **Switch to the fast
-engine**; changing the thread budget does not download anything on its own.
+status line says which engine is running and why. **A build made by Nix names its C++ library** (`__FY_CXX_RUNTIME__`, compiled in by
+`nix/ferretry.nix`): such a program looks in no system folder, so before this every engine there refused with
+`libstdc++.so.6: cannot open shared object file` and stayed on WebAssembly. The voice worker opens that one file before the
+addon (`daemon/worker/native-addon.ts`); the voice host still inherits nothing, and no `LD_LIBRARY_PATH` is set anywhere. A
+source run on Nix's own Bun names no library and still falls back. An existing WebAssembly install offers **Switch to the fast
+engine** for hearing and for the reply voice; it does not switch by itself, and changing the thread budget downloads nothing.
 Without it voice mode still listens, and the device's own voice reads the reply, with a sentence that says so.
 
 - **Who speaks what.** The browser already knows which lines of a reply are `<voice>` lines (the grammar is Conversation's

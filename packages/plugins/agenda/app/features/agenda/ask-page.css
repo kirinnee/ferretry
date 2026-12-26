@@ -345,7 +345,7 @@
 }
 /* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
    options come up sooner. */
-.fy-ask-reply .fy-panel:is(:empty, :has(> [data-agenda-line])) {
+.fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
   display: none;
 }
 @media (max-width: 639.98px) {

@@ -17,6 +17,7 @@ const WORK_PARTS = [
   'asks',
   'agenda-topics',
   'topics',
+  'topics-chat',
   'writing',
   'notify',
   'board',

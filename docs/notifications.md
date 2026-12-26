@@ -55,6 +55,9 @@ started, so an update never sends a message about old ones (one raised in the la
 closed one, so it has its own message: the first one no longer leads to a button. Declared gaps: it comes also while the app is open; with
 the Agenda off nothing takes the line off another device once it is answered.
 
+Every one of these carries the key `agenda`, so a device with **Needs you** switched off shows none of their words, only its one quiet line (a
+push that shows nothing costs the subscription). A Request carries the key `request`, which no switch hides; quiet hours and a muted machine do.
+
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An
 **approve-on-phone input** ([input requests](input-requests.md#approve-on-your-phone)) is the one input that pushes
@@ -530,9 +533,9 @@ Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options
   over `GET`/`PATCH /v1/ferrets/:ferretId/agenda-mode` (operator scope; no capability, like the Pack switch).
   `PATCH` answers `{ view, restartRequired, note }` like the Hypermedia and Pack switches: a running ferret
   reads its instructions once, at launch, so the change takes effect when the ferret next starts.
-- **The nudge follows the mode.** The turn-end check (the safety net for a reply that asks the owner to act
-  but raised nothing) names `fy agenda add …` for a ferret in agenda mode, and `fy notify …` for one that
-  is not.
+- **The nudge names the agenda in both modes.** The turn-end check (the safety net for a reply that asks the owner to act
+  but raised nothing) names `fy agenda add …`, with the mode off too: while the Agenda plugin runs, no ferret is sent to a notice.
+  With the mode off, an answer that stands only in the chat gets no reminder.
 - **Size:** [pack-mode.md](pack-mode.md) has the whole instruction budget (its Size table).
 
 ## Migration
