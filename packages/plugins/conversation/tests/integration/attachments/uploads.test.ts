@@ -130,6 +130,12 @@ async function send(uploads: Uploads, uploadId: string, bytes: Uint8Array, from 
   return last;
 }
 
+/** The record as the daemon leaves it when it dies right after it began the check: phase `checking`, nothing else done. */
+function crashInCheck(w: World, uploadId: string): void {
+  const key = `attachment-upload/F1~${uploadId}`;
+  w.state.files.set(key, { ...(w.state.files.get(key) as object), phase: 'checking' });
+}
+
 /** Finish answers at once; this waits for the check in the daemon and answers the file. */
 async function finishAll(uploads: Uploads, uploadId: string): Promise<AttachmentView> {
   const checking = await uploads.finish('F1', uploadId);
@@ -376,14 +382,26 @@ describe('the upload door', () => {
     expect(await code(async () => await uploads.how('F1', started.uploadId))).toBe('upload_not_found');
   });
 
-  test('finish answers checking at once; a restart in the middle of the check starts it again', async () => {
+  test('finish answers checking at once and the check ends in done', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const started = await begin(uploads, bytes);
+    await send(uploads, started.uploadId, bytes);
+    expect((await uploads.finish('F1', started.uploadId)).state).toBe('checking');
+    await uploads.settled(started.uploadId);
+    expect((await uploads.how('F1', started.uploadId)).state).toBe('done');
+  });
+
+  test('a restart in the middle of the check starts it again', async () => {
     const w = await world(MIB);
     const bytes = pattern(3 * MIB);
     const first = w.uploads();
     const started = await begin(first, bytes);
     await send(first, started.uploadId, bytes);
-    expect((await first.finish('F1', started.uploadId)).state).toBe('checking');
-    // The daemon restarts before the check ended: a new door finds the record in phase checking and goes on.
+    // The daemon dies right after it wrote "checking" and before the check ended (the old process runs no more).
+    crashInCheck(w, started.uploadId);
+    // The daemon restarts: a new door finds the record in phase checking and goes on.
     const second = w.uploads();
     await second.resume();
     await second.settled(started.uploadId);
@@ -447,7 +465,7 @@ describe('the upload door', () => {
     const first = w.uploads();
     const started = await begin(first, bytes);
     await send(first, started.uploadId, bytes);
-    await first.finish('F1', started.uploadId);
+    crashInCheck(w, started.uploadId);
     const second = w.uploads();
     expect((await second.how('F1', started.uploadId)).state).toBe('checking');
     await second.settled(started.uploadId);
