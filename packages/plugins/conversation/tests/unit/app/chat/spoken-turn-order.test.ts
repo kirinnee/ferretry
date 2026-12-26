@@ -735,6 +735,36 @@ describe('a spoken message that waits in Ferretry’s own queue for a busy ferre
     expect(ids(drawn)).toEqual(['old', 'work', ledgerId, 'answer']);
   });
 
+  test('drawn in place at its first moment, then refused as busy: it trails what the ferret writes meanwhile, and stays there on delivery', () => {
+    const subject = scenario();
+    const draw = (entries: readonly TranscriptEntry[], sends: readonly LedgerSendRecord[], queue: readonly QueuedMessage[]) =>
+      subject.draw(entries, joinQueue(sends, queue));
+    subject.draw([old]);
+    // +1.5 s: typing, the ledger accepted it directly: it is drawn where it was said.
+    expect(ids(draw([old], [spoken()], [queued({ state: 'typing' })]))).toEqual(['old', ledgerId]);
+    // The typing was refused (tombstone), the queue says queued, waiting, busy, and the ferret goes on writing.
+    const work = [row('w1', 'tool'), row('w2', 'assistant', 'still on it')];
+    expect(ids(draw([old, ...work], [tombstone()], [queued(busy)]))).toEqual(['old', 'w1', 'w2', ledgerId]);
+    // Refused again a minute later, and one more row written: still the end, still one line.
+    const more = [...work, row('w3', 'tool')];
+    expect(ids(draw([old, ...more], [tombstone({ acceptedAt: iso(60_000) })], [queued(busy)]))).toEqual([
+      'old',
+      'w1',
+      'w2',
+      'w3',
+      ledgerId,
+    ]);
+    // Delivered: the owner's echo is in the transcript after what the ferret wrote, and the line is that one row.
+    const echo = row('echoB', 'user', '(voice) check the logs');
+    expect(ids(draw([old, ...more, echo], [delivered()], [queued({ state: 'delivered' })]))).toEqual([
+      'old',
+      'w1',
+      'w2',
+      'w3',
+      ledgerId,
+    ]);
+  });
+
   test('two spoken ones waiting keep their order', () => {
     const second = { sendId: 'stream-1:4', acceptedAt: iso(800), message: '(voice) and the metrics' } as const;
     const entries = shown(
