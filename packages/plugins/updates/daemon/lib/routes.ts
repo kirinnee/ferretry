@@ -16,6 +16,7 @@ import {
   UPDATES_CONFIG,
 } from '../../contract/index.ts';
 import type { ConfigDoor } from './config-door.ts';
+import type { PreviewUpdates } from './preview.ts';
 import { DaemonUpdateRefusal, type DaemonUpdateSubsystem } from './service.ts';
 import type { UpdateLaunchOutcome } from './ports.ts';
 
@@ -115,6 +116,29 @@ export function updateRoutes(
         });
       const view = await subsystem.view();
       return written.kind === 'held' ? jsonResponse({ held: written.sentences, view }, 202) : jsonResponse(view);
+    },
+  };
+}
+
+/** The rolling preview's two routes (docs/updating.md). */
+export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, hostReady: () => Promise<boolean>) {
+  return {
+    /**
+     * THE ONE DOOR AN APP OF ANOTHER BUILD MAY USE (`UpdateDoor`, its form frozen): a computer that is behind in a core piece
+     * answers the app nothing else. Read while locked too, so it holds no path and no text of the computer.
+     */
+    'GET /v1/update-door': async () => (!(await hostReady()) ? hostUnavailable() : jsonResponse(await preview.door())),
+
+    /** Admitted exactly as `POST /v1/daemon/update` is. Nothing is read from the body: a later app may send what it likes. */
+    'POST /v1/update-door': async (call: CallContext) => {
+      const refused = claimOwnerOnly(call, 'update this machine');
+      if (refused !== undefined) return refused;
+      if (!(await hostReady())) return hostUnavailable();
+      try {
+        return jsonResponse(await preview.start(), 202);
+      } catch (error) {
+        return refuse(error);
+      }
     },
   };
 }
