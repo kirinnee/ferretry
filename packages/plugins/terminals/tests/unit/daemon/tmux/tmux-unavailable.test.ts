@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { START_EXPLAINED_MAX } from '@ferretry/core-ferrets/contract';
 import {
   tmuxMissingSentence,
   tmuxTooOldSentence,
@@ -36,8 +37,8 @@ describe('the sentence for a computer with no tmux', () => {
   });
 });
 
-/** The check over a computer where tmux is (or is not) at one path, with the answers of `-V` and the file time as set. */
-function computer(state: { tmux: string | undefined; label?: string | undefined; changed?: number | undefined }) {
+/** The check over a computer where tmux is (or is not) at one path, with the answer of `-V` as set. */
+function computer(state: { tmux: string | undefined; label?: string | undefined }) {
   const asked = { release: 0 };
   const deps = {
     locate: async (name: string) =>
@@ -46,7 +47,6 @@ function computer(state: { tmux: string | undefined; label?: string | undefined;
       asked.release += 1;
       return state.label;
     },
-    changed: async () => ('changed' in state ? state.changed : 1000),
   };
   return { state, asked, check: tmuxUnavailable(deps) };
 }
@@ -87,25 +87,34 @@ describe('Runner.unavailable of the tmux runner', () => {
     expect(await odd.check()).toBeUndefined();
   });
 
-  test('`tmux -V` is remembered per path AND file time: the same file once, a replaced file again', async () => {
-    const c = computer({ tmux: '/usr/bin/tmux', label: 'tmux 3.0a', changed: 1000 });
+  test('a tmux that is new enough is remembered per path: `tmux -V` is asked once, another path is another file', async () => {
+    const c = computer({ tmux: '/usr/bin/tmux', label: 'tmux 3.4' });
     await c.check();
     await c.check();
     expect(c.asked.release).toBe(1);
-    // An upgrade replaced the file: it is asked again, and the answer is the new one.
-    c.state.changed = 2000;
-    c.state.label = 'tmux 3.4';
-    expect(await c.check()).toBeUndefined();
-    expect(c.asked.release).toBe(2);
-    // Another path is another file.
     c.state.tmux = '/home/someone/.nix-profile/bin/tmux';
+    await c.check();
+    expect(c.asked.release).toBe(2);
+  });
+
+  test('a tmux that is too old is asked EVERY time: upgraded in place (same path, same file time), the very next start works', async () => {
+    const c = computer({ tmux: '/nix/store/x/bin/tmux', label: 'tmux 3.0a' });
+    expect(await c.check()).toBe(tmuxTooOldSentence('3.0a'));
+    expect(await c.check()).toBe(tmuxTooOldSentence('3.0a'));
+    expect(c.asked.release).toBe(2);
+    c.state.label = 'tmux 3.6a';
+    expect(await c.check()).toBeUndefined();
+    expect(c.asked.release).toBe(3);
     await c.check();
     expect(c.asked.release).toBe(3);
   });
 
-  test('a file that cannot be looked at does not block', async () => {
-    const c = computer({ tmux: '/usr/bin/tmux', label: 'tmux 3.0a', changed: undefined });
-    expect(await c.check()).toBeUndefined();
-    expect(c.asked.release).toBe(0);
+  test('the longest sentence a person can be told fits the 300 characters a start_failed explanation keeps', async () => {
+    const longest = [
+      tmuxTooOldSentence('openbsd-3.1-rc99'),
+      await tmuxMissingSentence(has('dnf')),
+      await tmuxMissingSentence(has('apt-get')),
+    ];
+    for (const sentence of longest) expect(sentence.length).toBeLessThanOrEqual(START_EXPLAINED_MAX);
   });
 });

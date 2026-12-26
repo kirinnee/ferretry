@@ -5,7 +5,6 @@ import { parseTmuxVersion, type TmuxVersion } from '../../lib/tmux/version.ts';
 import { boundedSpawn } from './bounded.ts';
 import { TMUX_PROGRAM } from './kernel-tmux-process.ts';
 import type { ProgramLocator } from './tmux-availability-check.ts';
-import { fileTimeMs } from './tmux-file-time.ts';
 import { DEFAULT_RELEASE_TIMEOUT_MS, TmuxReleaseReader } from './tmux-release-reader.ts';
 
 /** The oldest tmux a ferret can run on: its session workers attach with `attach-session -f ignore-size`, new in 3.2. */
@@ -21,8 +20,6 @@ export interface TmuxUnavailableDeps {
   readonly locate: ProgramLocator;
   /** What the tmux at this path prints for `-V` (bounded, killed at its limit), or nothing when it cannot be read. */
   readonly release: (path: string) => Promise<string | undefined>;
-  /** When the file at this path was last changed (epoch ms), or nothing when it cannot be looked at. */
-  readonly changed: (path: string) => Promise<number | undefined>;
 }
 
 /**
@@ -74,7 +71,6 @@ export function tmuxUnavailableOn(
         (ms, fn) => kernel.clock.after(milliseconds(ms), fn),
         DEFAULT_RELEASE_TIMEOUT_MS,
       ).program(),
-    changed: fileTimeMs,
   });
 }
 
@@ -82,24 +78,22 @@ export function tmuxUnavailableOn(
  * `Runner.unavailable` of the tmux runner: why NO ferret can start on this computer right now, as one sentence, or nothing.
  *
  * Asked fresh every time (the lookup is cheap), so a tmux installed a minute later is found by the next start with no restart.
- * The one costly question, `tmux -V`, is remembered per path AND the file's change time: the same file is never asked twice, a
- * file replaced by an upgrade is. An answer that cannot be read is never remembered and never blocks (a computer that works is
- * not stopped by a question it could not answer). It searches exactly where the launch of tmux searches.
+ * The one costly question, `tmux -V`, is remembered ONLY for a path whose tmux was new enough: a missing, unreadable or too old
+ * one is asked again every time, so a tmux upgraded in place (a Nix profile path is the same path with the same file time after an
+ * upgrade) is judged anew by the very next start. An answer that cannot be read never blocks (a computer that works is not
+ * stopped by a question it could not answer). It searches exactly where the launch of tmux searches.
  */
 export function tmuxUnavailable(deps: TmuxUnavailableDeps): () => Promise<string | undefined> {
-  const known = new Map<string, { readonly changed: number; readonly version: TmuxVersion }>();
+  const goodPaths = new Set<string>();
   return async () => {
     const path = await deps.locate(TMUX_PROGRAM);
     if (path === undefined) return await tmuxMissingSentence(deps.locate);
-    const changed = await deps.changed(path);
-    if (changed === undefined) return undefined;
-    let version = known.get(path)?.changed === changed ? known.get(path)?.version : undefined;
-    if (version === undefined) {
-      const text = await deps.release(path);
-      version = text === undefined ? undefined : parseTmuxVersion(text);
-      if (version === undefined) return undefined;
-      known.set(path, { changed, version });
-    }
-    return tooOld(version) ? tmuxTooOldSentence(version.label) : undefined;
+    if (goodPaths.has(path)) return undefined;
+    const text = await deps.release(path);
+    const version = text === undefined ? undefined : parseTmuxVersion(text);
+    if (version === undefined) return undefined;
+    if (tooOld(version)) return tmuxTooOldSentence(version.label);
+    goodPaths.add(path);
+    return undefined;
   };
 }

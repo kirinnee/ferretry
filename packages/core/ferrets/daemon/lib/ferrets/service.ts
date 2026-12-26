@@ -2068,6 +2068,10 @@ export class FerretsService
             : undefined,
         );
         if (!decision.allow) return refusedBy(decision);
+        // The runner may say it cannot start a ferret now (no tmux). Asked BEFORE anything is staged, the cause or the record is
+        // written: a refused revive leaves the ferret as it was, however many times a Warden revival asks.
+        const cannotRevive = await this.runnerCannot(this.ports.runner(ferret));
+        if (cannotRevive !== undefined) return failed('runner_unavailable', cannotRevive);
         let prepared: PreparedLaunch | undefined;
         if (replacing) {
           const ready = await this.launchable(retargeted);
@@ -2089,10 +2093,6 @@ export class FerretsService
             prepared = staged.value;
           }
         }
-        // The runner may say it cannot start a ferret now (no tmux). Asked HERE, before the cause or the record is written: a refused
-        // revive leaves the ferret as it was, however many times a Warden revival asks.
-        const cannotRevive = await this.runnerCannot(this.ports.runner(ferret));
-        if (cannotRevive !== undefined) return failed('runner_unavailable', cannotRevive);
         await options.committed?.();
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
