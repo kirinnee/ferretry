@@ -6,6 +6,7 @@ export * from './launch.ts';
 export * from './limits.ts';
 export * from './memory-events.ts';
 export * from './owner-step.ts';
+export * from './pane-placement.ts';
 export * from './ports.ts';
 export * from './runtime.ts';
 export * from './scope.ts';

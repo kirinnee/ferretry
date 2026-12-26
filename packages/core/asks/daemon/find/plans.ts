@@ -101,6 +101,14 @@ interface Conditions {
 }
 
 /**
+ * The rows whose document names one of these tasks in its links (one parameter: the ids as a JSON list). An agenda's `about` is always the
+ * machine, so its tasks stand in `ask_objects.body_json` alone. The database looks into the documents and hands out rows, never a document;
+ * `json_each` throws on text that is not JSON, so a broken document counts as one with no links.
+ */
+const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
+  WHERE o.ask_id = asks.id AND linked.value IN (SELECT value FROM json_each(?)))`;
+
+/**
  * The filters of a query that name an index range: kind, scope and key. A page adds its state; a delta adds none and
  * leaves out `me` (whether an ask waits on the owner is a state of the ask: the caller must hear that it stopped).
  */
@@ -160,7 +168,8 @@ function rangeConditions(query: AskFindParsed, state: AskState, caller: string, 
 /**
  * One state's range of a page: `limit` rows after `after`, in the asked order. Every shape names one index of
  * `daemon/lib/store/schema.ts` (a state range by time or urgency; a ferret, task or loop; the machine's own; one key;
- * one id), so the cost of a page is its size, not the size of the state or of the history behind it.
+ * one id), so the cost of a page is its size, not the size of the state or of the history behind it. With `tasks` only the rows
+ * whose document names one of them: that walks the state's range and looks into one document per row.
  */
 export function planRange(
   query: AskFindParsed,
@@ -169,6 +178,7 @@ export function planRange(
   now: string,
   after?: Keyset,
   limit: number = query.limit + 1,
+  tasks?: readonly string[],
 ): Plan {
   const { where, params } = rangeConditions(query, state, caller, now);
   const wanted = searchedId(query.search);
@@ -187,6 +197,10 @@ export function planRange(
       where.push('(urgency, raised_at, id) < (?, ?, ?)');
       params.push(after.urgency, after.at, after.id);
     }
+  }
+  if (tasks !== undefined) {
+    where.push(NAMES_A_TASK);
+    params.push(JSON.stringify(tasks));
   }
   const order = ORDER[query.sort];
   // Words are never matched here: that would search the RAW text (a prefix of a secret would find its ask). The reader
