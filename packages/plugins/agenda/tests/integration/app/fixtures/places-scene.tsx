@@ -151,9 +151,9 @@ const ITEM = {
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/agenda/asks/:ask')
     return {
-      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
-      why: ITEM_TITLE,
-      howToResolve: 'Where shall it stand this year?',
+      ...row(60, { type: 'permission', raiser: 'agent', title: 'Open the shed for the party' }),
+      why: 'The helpers may do this on the day of the party: open the shed at eight, carry out the twelve tables and the long bench, hang the lamps between the trees, move the two flower pots to the wall, and close the street at noon. After the party they put everything back, lock the shed and bring the key to the neighbour at number nine. They may also give away what is left of the bread.',
+      howToResolve: 'May the helpers do all of this?',
       version: 1,
     };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
