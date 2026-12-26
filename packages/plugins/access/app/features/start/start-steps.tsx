@@ -13,10 +13,10 @@ import {
   StepPageFrame,
   type StepProgressProps,
 } from '@ferretry/app';
-import { Button, CopyButton, type ClipboardWriter } from '@ferretry/app/ui';
+import { Button, type ClipboardWriter } from '@ferretry/app/ui';
 import { type ComputerId, type InstallPlan, installPlan, START_COMMAND } from '@ferretry/std';
 import { Apple, Laptop, Server, Terminal } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { CommandBlock } from '../../components/command-block.tsx';
 import type { DeviceKind } from '../../lib/device-kind.ts';
 import { PAIR_COMMAND } from '../../lib/install-facts.ts';
@@ -180,9 +180,57 @@ export interface InstallStepProps extends StepProps {
   /** The short address to open on the other computer: this page's own host and /start. */
   readonly address: string;
   readonly write: ClipboardWriter;
-  /** The phone's own Share, or `undefined` where there is none (the line is then copied). */
-  readonly share: ((text: string) => void) | undefined;
+  /** The phone's own Share, or `undefined` where there is none (what would be shared is then copied). */
+  readonly share: ShareHandOver | undefined;
+  /** True only when this device really kept the step (storage that took the write): the page says so, and only then. */
+  readonly keepsStep?: boolean;
   readonly onNext: () => void;
+}
+
+/** What a phone's Share is handed: a link, or plain text, never both. */
+export type SharePayload = { readonly url: string } | { readonly text: string };
+export type ShareHandOver = (payload: SharePayload) => void;
+
+interface HandOverProps {
+  readonly what: 'address' | 'line';
+  /** "the address" / "the line": the button reads "Share the line" or "Copy the line". */
+  readonly label: string;
+  readonly payload: SharePayload;
+  readonly copyText: string;
+  readonly size: 'sm' | 'md';
+  readonly write: ClipboardWriter;
+  readonly share: ShareHandOver | undefined;
+}
+
+/** The ordinary framed button that hands something to the phone's Share, or copies it where there is no Share. */
+function HandOver({ what, label, payload, copyText, size, write, share }: HandOverProps) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  if (share !== undefined)
+    return (
+      <Button variant="secondary" size={size} onClick={() => share(payload)} data-start-share={what}>
+        Share {label}
+      </Button>
+    );
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Button
+        variant="secondary"
+        size={size}
+        data-start-copy={what}
+        onClick={() =>
+          void write(copyText).then(
+            () => setState('copied'),
+            () => setState('failed'),
+          )
+        }
+      >
+        {state === 'copied' ? 'Copied' : `Copy ${label}`}
+      </Button>
+      <span role="status" className={state === 'failed' ? 'text-meta text-warn' : 'sr-only'}>
+        {state === 'failed' ? 'Could not copy. Select the text and copy it.' : state === 'copied' ? 'Copied' : ''}
+      </span>
+    </span>
+  );
 }
 
 /** The sentence under the line: what the install does, as INSTALLATION.md and the installer say it. */
@@ -191,7 +239,7 @@ const WHAT_HAPPENS_ONLY_INSTALLS = 'It installs Ferretry. The next step starts i
 
 /** Step 2. ONE command and Copy on a computer; on a phone the short address to open there, and the line only as the second way. */
 export function InstallStep(props: InstallStepProps) {
-  const { progress, back, computer, nix, tag, device, address, write, share, onNext } = props;
+  const { progress, back, computer, nix, tag, device, address, write, share, keepsStep = false, onNext } = props;
   const plan = installPlan(computer, nix, tag);
   const script = plan.start === undefined;
   const phone = device === 'mobile';
@@ -208,7 +256,7 @@ export function InstallStep(props: InstallStepProps) {
       >
         <div className="flex min-w-0 flex-col gap-4" data-start-phone="">
           <div className="flex min-w-0 flex-col gap-2">
-            <p className="m-0 text-ui text-fg">Open this address there:</p>
+            <p className="m-0 text-ui text-fg">On that computer, open:</p>
             <p
               className="m-0 break-all font-display text-display font-semibold leading-snug text-fg"
               data-start-address=""
@@ -216,30 +264,51 @@ export function InstallStep(props: InstallStepProps) {
               {address}
             </p>
             <p className="m-0 text-meta text-muted">It shows the one line to paste.</p>
+            <div>
+              <HandOver
+                what="address"
+                label="the address"
+                payload={{ url: `https://${address}` }}
+                copyText={`https://${address}`}
+                size="md"
+                write={write}
+                share={share}
+              />
+            </div>
           </div>
           <div className="flex min-w-0 flex-col gap-2">
             <p className="m-0 text-ui font-medium text-fg">Or send yourself the line</p>
-            <pre
-              className="m-0 whitespace-pre-wrap break-all font-mono text-meta leading-base text-muted"
-              data-start-line=""
+            <div
+              className="flex min-w-0 flex-col items-start gap-3 rounded-control border border-code-border bg-code-bg p-3"
+              data-start-line-box=""
             >
-              {plan.install}
-            </pre>
-            {share === undefined ? (
-              <div>
-                <CopyButton text={plan.install} label="Copy install line" write={write} />
-              </div>
-            ) : (
-              <div>
-                <Button variant="quiet" onClick={() => share(plan.install)} data-start-share="">
-                  Share the line
-                </Button>
-              </div>
-            )}
+              <pre
+                className="m-0 w-full whitespace-pre-wrap break-all font-mono text-meta leading-base text-code-fg"
+                data-start-line=""
+              >
+                {plan.install}
+              </pre>
+              <HandOver
+                what="line"
+                label="the line"
+                payload={{ text: plan.install }}
+                copyText={plan.install}
+                size="sm"
+                write={write}
+                share={share}
+              />
+            </div>
           </div>
-          <p className="m-0 text-meta text-muted">
-            {script ? 'It ends with a QR code. Then come back here and scan it.' : WHAT_HAPPENS_ONLY_INSTALLS}
-          </p>
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="m-0 text-meta text-muted">
+              {script ? 'It ends with a QR code. Then come back here and scan it.' : WHAT_HAPPENS_ONLY_INSTALLS}
+            </p>
+            {keepsStep ? (
+              <p className="m-0 text-meta text-muted" data-start-kept="">
+                You can close this page. This phone keeps your step.
+              </p>
+            ) : null}
+          </div>
           <Troubleshooting entries={installTrouble(computer, plan)} />
         </div>
       </StepPageFrame>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   readWalkedSteps,
   rememberWalkedSteps,
+  renewWalkedSteps,
   WALKED_STEPS_KEY,
   WALKED_STEPS_TTL_MS,
   type WalkedStorage,
@@ -35,6 +36,22 @@ describe('the steps walked in the /start stepper', () => {
     expect(readWalkedSteps(storage, NOW + WALKED_STEPS_TTL_MS + 1)).toEqual([]);
     expect(readWalkedSteps(storage, NOW + 60 * 60_000)).toEqual([]);
     expect(readWalkedSteps(storage, NOW - 1)).toEqual([]);
+  });
+
+  it('are renewed each time a page of the setup is shown, so the ten minutes count only while no setup is open', () => {
+    const storage = memory();
+    rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair'], NOW);
+    // a setup open for 25 minutes, a page shown every 8: still counted
+    for (let minute = 8; minute <= 24; minute += 8) renewWalkedSteps(storage, NOW + minute * 60_000);
+    expect(readWalkedSteps(storage, NOW + 25 * 60_000)).toEqual(['Computer', 'Install', 'Pair']);
+    // then idle for 11 minutes: plain, and renewing then does not bring them back
+    expect(readWalkedSteps(storage, NOW + 25 * 60_000 + 11 * 60_000)).toEqual([]);
+    renewWalkedSteps(storage, NOW + 25 * 60_000 + 11 * 60_000);
+    expect(readWalkedSteps(storage, NOW + 25 * 60_000 + 11 * 60_000)).toEqual([]);
+    const empty = memory();
+    renewWalkedSteps(empty, NOW);
+    renewWalkedSteps(undefined, NOW);
+    expect(empty.held.size).toBe(0);
   });
 
   it('hold labels and the time only: nothing else is written, and an empty walk writes nothing', () => {

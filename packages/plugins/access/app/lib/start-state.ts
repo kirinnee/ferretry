@@ -72,11 +72,20 @@ export const readStartState = (storage: StartStorage | undefined, guess: Compute
   }
 };
 
-export const writeStartState = (storage: StartStorage | undefined, state: StartState): void => {
+/**
+ * Keeps the state on this device and says whether it was REALLY kept: the write took and reading it back gives the same text. A browser
+ * that refuses storage, a full one, or one that drops the write answers false, and the page then says nothing about keeping the step.
+ * (A private window that takes the write and forgets it when it closes cannot be told apart from here: a declared gap.)
+ */
+export const writeStartState = (storage: StartStorage | undefined, state: StartState): boolean => {
   try {
-    storage?.setItem(START_STATE_KEY, JSON.stringify({ v: 1, ...state }));
+    if (storage === undefined) return false;
+    const text = JSON.stringify({ v: 1, ...state });
+    storage.setItem(START_STATE_KEY, text);
+    return storage.getItem(START_STATE_KEY) === text;
   } catch {
     // full or unreadable storage: the stepper keeps working, it just starts at step 1 next time
+    return false;
   }
 };
 

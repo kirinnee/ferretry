@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { rememberWalkedSteps, WALKED_STEPS_KEY, type WalkedStorage } from '@ferretry/std';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
 import { pagesOf, progressOf } from '../../../app/features/setup-flow/flow-model.ts';
-import { walkedStepsNow, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
+import {
+  keepWalkedStepsFresh,
+  walkedStepsNow,
+  withWalkedSteps,
+} from '../../../app/features/setup-flow/walked-steps.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const memory = (): WalkedStorage & { readonly held: Map<string, string> } => {
@@ -53,6 +57,29 @@ describe('the setup bar after a pairing from the /start stepper', () => {
     const first = withWalkedSteps(own, walkedStepsNow(storage));
     const again = withWalkedSteps(own, walkedStepsNow(storage));
     expect(again).toEqual(first);
+  });
+
+  test('stays while a setup is open (each page shown renews the time), and is plain when a setup opens after 11 idle minutes', () => {
+    const storage = memory();
+    const start = Date.now() - 25 * 60_000;
+    rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair'], start);
+    // the first page is shown 9 minutes in, then every 9: the flow draws 5 of 9 at minute 25 too
+    const realNow = Date.now;
+    try {
+      for (const minute of [9, 18]) {
+        Date.now = () => start + minute * 60_000;
+        keepWalkedStepsFresh(storage);
+      }
+      Date.now = () => start + 25 * 60_000;
+      expect(walkedStepsNow(storage)).toEqual(['Computer', 'Install', 'Pair']);
+      // nobody has the setup open for 11 minutes, then it opens new
+      Date.now = () => start + 25 * 60_000 + 11 * 60_000;
+      keepWalkedStepsFresh(storage);
+      expect(walkedStepsNow(storage)).toEqual([]);
+      expect(withWalkedSteps(own, walkedStepsNow(storage))).toBe(own);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   test('is nothing after ten minutes, and for a setup opened any other way', () => {

@@ -88,7 +88,12 @@ describe('the kept step', () => {
       computer: 'mac',
       nix: false,
     } satisfies StartState);
-    expect(() => writeStartState(throwing, fresh)).not.toThrow();
+    expect(writeStartState(throwing, fresh)).toBe(false);
+    expect(writeStartState(undefined, fresh)).toBe(false);
+    // a store that takes the write and gives something else back did not keep it
+    const forgetful: StartStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    expect(writeStartState(forgetful, fresh)).toBe(false);
+    expect(writeStartState(memory(), fresh)).toBe(true);
     expect(() => clearStartState(throwing)).not.toThrow();
   });
 

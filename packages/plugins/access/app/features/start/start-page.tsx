@@ -35,7 +35,14 @@ import {
 } from '../../lib/start-state.ts';
 import { type PairPageEnvironment, pairPage } from '../../pair-page.tsx';
 import { daemonId } from '../../shell-pairing.ts';
-import { ComputerStep, InstallStep, pairTrouble, StartStep, Troubleshooting } from './start-steps.tsx';
+import {
+  ComputerStep,
+  InstallStep,
+  pairTrouble,
+  type ShareHandOver,
+  StartStep,
+  Troubleshooting,
+} from './start-steps.tsx';
 
 /** The browser objects the stepper reads; the page's own unless a suite hands others in. */
 export interface StartPageEnvironment extends PairPageEnvironment {
@@ -45,7 +52,7 @@ export interface StartPageEnvironment extends PairPageEnvironment {
   readonly tag?: string | undefined;
   readonly userAgent?: () => string | undefined;
   /** The phone's own Share; `undefined` where the browser has none. */
-  readonly share?: () => ((text: string) => void) | undefined;
+  readonly share?: () => ShareHandOver | undefined;
   readonly write?: () => ClipboardWriter;
 }
 
@@ -60,11 +67,11 @@ const browserStorage = (kind: 'local' | 'session') => (): StartStorage | undefin
   }
 };
 
-const browserShare = (): ((text: string) => void) | undefined => {
+const browserShare = (): ShareHandOver | undefined => {
   const nav = globalThis.navigator;
   if (typeof nav?.share !== 'function') return undefined;
-  return text => {
-    void nav.share({ text }).catch(() => undefined); // the person closed the sheet: nothing to say
+  return payload => {
+    void nav.share(payload).catch(() => undefined); // the person closed the sheet: nothing to say
   };
 };
 
@@ -101,6 +108,9 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
           wanted !== undefined && steps.includes(wanted) ? wanted : steps.includes(kept.step) ? kept.step : 'computer',
       };
     });
+    // Whether this device really keeps the step: the first write below says so, and every later one renews the answer.
+    const [keepsStep, setKeepsStep] = useState<boolean>(() => writeStartState(local(), state));
+    const persist = useCallback((next: StartState): void => setKeepsStep(writeStartState(local(), next)), []);
     const snapshot = useSyncExternalStore(ports.daemons.subscribe, ports.daemons.snapshot);
     const closeTo = snapshot.selected === null ? undefined : daemonHomeHref(String(daemonId(snapshot.selected)));
     const steps = startSteps(state, tag);
@@ -113,21 +123,21 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
           const step = wanted !== undefined && startSteps(now, tag).includes(wanted) ? wanted : 'computer';
           const next = { ...now, step };
           // The kept step follows the address, so a reload at the bare /start does not jump forward again.
-          writeStartState(local(), next);
+          persist(next);
           return next;
         });
       };
       window.addEventListener('popstate', onPop);
       return () => window.removeEventListener('popstate', onPop);
-    }, [location]);
+    }, [location, persist]);
 
     const go = useCallback(
       (next: StartState): void => {
         setState(next);
-        writeStartState(local(), next);
+        persist(next);
         navigate(startHref(next.step));
       },
-      [navigate],
+      [navigate, persist],
     );
     const move = (delta: 1 | -1): StartStepId =>
       steps[Math.min(steps.length - 1, Math.max(0, steps.indexOf(state.step) + delta))] ?? 'computer';
@@ -184,12 +194,12 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
             onComputer={(computer: ComputerId) => {
               const next = { ...state, computer };
               setState(next);
-              writeStartState(local(), next);
+              persist(next);
             }}
             onNix={nix => {
               const next = { ...state, nix };
               setState(next);
-              writeStartState(local(), next);
+              persist(next);
             }}
             onNext={forward}
           />
@@ -204,6 +214,7 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
             address={shortStartAddress(location())}
             write={write}
             share={share}
+            keepsStep={keepsStep}
             onNext={forward}
           />
         ) : (

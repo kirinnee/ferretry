@@ -71,6 +71,8 @@ interface Rig {
   readonly moves: string[];
   readonly inputs: PairDirectInput[];
   readonly shared: string[];
+  readonly ports: DaemonlessPorts;
+  readonly environment: StartPageEnvironment;
 }
 
 let loads: string[] = [];
@@ -119,10 +121,11 @@ function setup(
     tag: options.tag,
     userAgent: () => options.userAgent ?? UBUNTU_UA,
     device: () => options.device ?? 'desktop',
-    share: () => (options.share === true ? text => void shared.push(text) : undefined),
+    share: () =>
+      options.share === true ? payload => void shared.push('url' in payload ? payload.url : payload.text) : undefined,
     write: () => async () => {},
   };
-  return { Page: startPage(ports, environment), local, session, moves: [], inputs, shared };
+  return { Page: startPage(ports, environment), local, session, moves: [], inputs, shared, ports, environment };
 }
 
 const props = (href: string, moves: string[]): DaemonlessScreenProps => ({
@@ -317,7 +320,8 @@ describe('step 2, Install, on a phone', () => {
     await open(rig, '/start?step=install');
     const text = must(view, 'page').container.textContent ?? '';
     expect(text).toContain('Install it on your Ubuntu or Debian computer');
-    expect(text).toContain('Open this address there:');
+    expect(text).toContain('On that computer, open:');
+    expect(text).not.toContain('Open this address there');
     expect(view?.container.querySelector('[data-start-address]')?.textContent).toBe('pwa.example.test/start');
     expect(text).not.toContain('https://pwa.example.test/start');
     expect(text).toContain('It shows the one line to paste.');
@@ -331,6 +335,38 @@ describe('step 2, Install, on a phone', () => {
     expect(view?.container.querySelector('[data-start-line]')?.className).toContain('whitespace-pre-wrap');
     expect(view?.container.querySelector('[data-start-line]')?.className).toContain('break-all');
     expect(button('I see the code')).toBeDefined();
+    // the line sits in a quiet box of its own, with its own framed button in the box's row
+    const box = view?.container.querySelector('[data-start-line-box]');
+    expect(box?.contains(view?.container.querySelector('[data-start-line]') ?? null)).toBe(true);
+    expect(box?.querySelector('[data-start-share="line"]')?.textContent).toBe('Share the line');
+    expect(view?.container.querySelector('[data-start-share="address"]')?.textContent).toBe('Share the address');
+    // this phone really kept the step, so the page says so, once
+    expect(text).toContain('You can close this page. This phone keeps your step.');
+  });
+
+  it('leaves the "phone keeps your step" sentence out when the step could not be kept', async () => {
+    const rig = setup({
+      tag: 'v5.0.1',
+      device: 'mobile',
+      share: true,
+      local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'debian', nix: false }) },
+    });
+    // a store that refuses every write: private windows of some browsers, or a full one
+    const refusing = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('full');
+      },
+      removeItem: () => {},
+    };
+    await open(
+      { ...rig, Page: startPage(rig.ports, { ...rig.environment, storage: () => refusing }) },
+      '/start?step=install',
+    );
+    const text = must(view, 'page').container.textContent ?? '';
+    expect(text).toContain('Install it on your Ubuntu or Debian computer');
+    expect(text).not.toContain('keeps your step');
+    expect(view?.container.querySelector('[data-start-kept]')).toBeNull();
   });
 
   it("shares only the plain install line with the phone's own Share, or offers Copy where there is no Share", async () => {
@@ -344,6 +380,10 @@ describe('step 2, Install, on a phone', () => {
     await interact(() => button('Share the line').click());
     expect(withShare.shared).toHaveLength(1);
     expect(withShare.shared[0]).toMatch(/^curl -fsSL .* \| VERSION=v5\.0\.1 bash$/u);
+    // the address is shared as the page's own origin and /start over https: no ?step, nothing else
+    await interact(() => button('Share the address').click());
+    expect(withShare.shared).toHaveLength(2);
+    expect(withShare.shared[1]).toBe('https://pwa.example.test/start');
     await view?.unmount();
 
     const without = setup({
@@ -356,7 +396,9 @@ describe('step 2, Install, on a phone', () => {
     expect([...(view?.container.querySelectorAll('button') ?? [])].some(b => b.textContent?.includes('Share'))).toBe(
       false,
     );
-    expect(view?.container.querySelector('button[aria-label="Copy install line"]')).not.toBeNull();
+    // Copy, for both, as the ordinary framed button
+    expect(button('Copy the line')).toBeDefined();
+    expect(button('Copy the address')).toBeDefined();
   });
 });
 
