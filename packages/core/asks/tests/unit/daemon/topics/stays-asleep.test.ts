@@ -1,8 +1,8 @@
 /**
  * AN ITEM THE OWNER ANSWERED STAYS ASLEEP (the owner, 2026-12-25: "it should stay slepted … until a new requirement from me comes up"): what a
- * ferret writes on it afterwards wakes it only when it ASKS something new, and the owner's answer stands exactly once, on what it was given to.
+ * ferret writes on it afterwards wakes it only when it waits for the owner: it ASKS something new, or it is a Got it they have to press, and the owner's answer stands exactly once, on what it was given to.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -234,6 +234,132 @@ describe('what wakes it, on the same item', () => {
   });
 });
 
+describe('a Got it that waits for a press', () => {
+  /** Nothing is left open: a ferret may hold only so many. */
+  afterEach(async () => {
+    const { rows } = await rig.service().find('owner', { in: `ferret:${LEAD}`, type: ['agenda'], limit: 200 });
+    for (const row of rows.filter(each => each.gotIt !== undefined && each.waiting === 'owner'))
+      await answer(String(row.id), { type: 'got-it' });
+  });
+
+  const words = (text: string) => ({ type: 'words', text });
+  /** An item they answered with a question of their own. */
+  const askedBack = async (): Promise<{ id: string; title: string }> => {
+    asked += 1;
+    const title = `Paint wall number ${asked}?`;
+    const id = await raise(pick(title));
+    await answer(id, words('Why is it so dear? Tell me when the paint is here.'));
+    return { id, title };
+  };
+  const said = async (id: string) =>
+    (await rig.service().find('owner', { in: 'me', limit: 200 })).rows.find(row => String(row.id) === id)?.gotIt;
+
+  test('the answer to their words comes back once, says that it came back, and sleeps after the press', async () => {
+    const { id, title } = await askedBack();
+    await ok(put(id, got(title, 'It is the good paint.')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await said(id)).toBe('again');
+    // An update of it before the press is the same one.
+    await ok(put(id, got(title, 'It is the good paint, and it is here.')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    await answer(id, { type: 'got-it' });
+    expect(await said(id)).toBeUndefined();
+    await ok(put(id, got(title, 'The wall is painted.')));
+    expect(await turn(id)).toEqual(ASLEEP);
+  });
+
+  test('`ack: false` has nothing to press yet; the answer that follows still comes back', async () => {
+    const { id, title } = await askedBack();
+    await ok(put(id, { ...got(title, 'I look it up.'), ack: false }));
+    expect(await turn(id)).toEqual(ASLEEP);
+    expect(await said(id)).toBeUndefined();
+    await ok(put(id, got(title, 'The paint is here.')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('finished after such a line it says "Finished", never that they did not answer; a new question left open still says so', async () => {
+    const finish = async (id: string) =>
+      await topics.finishAgenda(id as never, 'The paint is here.', { requestId: `lead-${id}`, by: LEAD });
+    const where = async (id: string) =>
+      (jsonBody(await send('GET', `/v1/agendas/${id}`, human)) as { agenda: { whereWeAre: string } }).agenda.whereWeAre;
+    const { id, title } = await askedBack();
+    await ok(put(id, { ...got(title, 'I look it up.'), ack: false }));
+    await finish(id);
+    expect(await where(id)).toBe('Finished: The paint is here.');
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    const again = await askedBack();
+    await ok(
+      put(
+        again.id,
+        pick('Paint the ceiling instead?', { where: 'The wall is too wet.', need: 'Choose for the ceiling.' }),
+      ),
+    );
+    await finish(again.id);
+    expect(await where(again.id)).toStartWith('You did not answer this: Paint the ceiling instead?');
+  });
+
+  test('`ack: true`: what they decided by a press could not be done, so they see it', async () => {
+    const { id, title } = await answered();
+    await ok(put(id, { ...got(title, 'The shop is closed: it is not painted.'), ack: true }));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    expect(await said(id)).toBe('again');
+  });
+
+  test('`done --result` follows the same rule, and says otherwise with ack', async () => {
+    const finish = async (id: string, ack?: boolean) =>
+      await topics.finishAgenda(id as never, 'It is done.', { requestId: `press-${id}`, by: LEAD }, ack);
+    const asking = await askedBack();
+    await finish(asking.id);
+    expect(await turn(asking.id)).toEqual(NEEDS_THE_OWNER);
+    const decidedInWords = await askedBack();
+    await finish(decidedInWords.id, false);
+    expect(await turn(decidedInWords.id)).toEqual(ASLEEP);
+    const failed = await answered();
+    await finish(failed.id, true);
+    expect(await turn(failed.id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('written the older way (a whole document with its rounds), the answer to their words comes back too', async () => {
+    const round = (type: string) => ({ action: { type }, after: 'Nothing more.' });
+    const agenda = {
+      title: 'Which nails do we take?',
+      topic,
+      premise: 'P',
+      context: '',
+      whereWeAre: 'W',
+      links: { tasks: [], artifacts: [] },
+    };
+    const id = (await ok(send('POST', '/v1/agendas', lead, { agenda: { ...agenda, rounds: [round('got-it')] } }))).id;
+    await answer(id, words('Which ones do you mean?'));
+    const rounds = [round('got-it'), round('got-it')];
+    const { etag } = await read(id);
+    await ok(
+      send('PUT', `/v1/agendas/${id}`, lead, { etag, agenda: { ...agenda, whereWeAre: 'The long ones.', rounds } }),
+    );
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('the first Got it of an item says so; one that only asks does not', async () => {
+    asked += 1;
+    const id = await raise(got(`The ${asked}. wall is dry`, 'Dry.'));
+    expect(await said(id)).toBe('first');
+    const question = await raise(pick(`Paint the roof of house ${asked}?`));
+    expect(await said(question)).toBeUndefined();
+    await answer(question, { type: 'choice', choice: 'yes' });
+  });
+
+  test('`ack` belongs to a Got it, and a new one always waits', async () => {
+    for (const [item, words] of [
+      [pick('Paint the well?', { ack: true }), 'ack belongs to a got-it: a choice always waits for the owner'],
+      [{ ...got('The well is dry', 'Dry.'), ack: false }, 'asks nothing of the owner'],
+    ] as const) {
+      const refused = await send('POST', '/v1/agendas', lead, { item });
+      expect(refused.status).toBe(400);
+      expect(JSON.stringify(jsonBody(refused))).toContain(words);
+    }
+  });
+});
+
 test('results that sleep never keep their ferret from asking: they do not count toward its most open asks', async () => {
   const other = agentIn('f-asleep-many');
   const own = (await ok(send('POST', '/v1/topics', other, { topic: { title: 'Many jobs', premise: 'P', tabs: [] } })))
@@ -341,7 +467,7 @@ describe('the label of a pick goes to the ferret, the id stays the answer', () =
 describe('the owner’s own words instead of a press', () => {
   const words = (text: string) => ({ type: 'words', text });
 
-  test('answer the item: it sleeps, the words stand on the question, and its ferret is told them once', async () => {
+  test('answer the item: it sleeps, the words stand on the question, its ferret is told them once, and what it answers comes back for a Got it', async () => {
     const id = await raise(pick('Paint the bench?'));
     await answer(id, words('Yes, but only the outside.'));
     expect(await turn(id)).toEqual({ state: 'answered', waiting: 'ferret' });
@@ -356,7 +482,7 @@ describe('the owner’s own words instead of a press', () => {
       `The owner answered ^${id} (Paint the bench?): clarify\nYes, but only the outside.`,
     ]);
     await ok(put(id, got('Paint the bench?', 'The outside is green.')));
-    expect(await turn(id)).toEqual(ASLEEP);
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
   });
 
   const FORM = {

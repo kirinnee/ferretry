@@ -26,6 +26,17 @@ describe('one login and what is left on it', () => {
     await view.unmount();
   });
 
+  test('the name is cut by default and whole where the caller asks for it', async () => {
+    const long = 'Claude · a name a person gave this login that is long';
+    const cut = await mount(<LoginUsage name={long} week={{ left: 40 }} />);
+    expect(cut.container.querySelector('.fy-login-usage__name')?.className).not.toContain('--whole');
+    await cut.unmount();
+    const whole = await mount(<LoginUsage name={long} wholeName week={{ left: 40 }} />);
+    expect(whole.container.querySelector('.fy-login-usage__name')?.className).toContain('fy-login-usage__name--whole');
+    expect(whole.container.querySelector('.fy-login-usage__name')?.textContent).toBe(long);
+    await whole.unmount();
+  });
+
   test('in a list it is ONE number: the window that runs out first, the week between equals', async () => {
     const view = await mount(
       <LoginUsage

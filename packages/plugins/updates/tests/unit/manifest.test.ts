@@ -17,9 +17,11 @@ describe('updates manifest', () => {
   test("declares today's daemon update routes (harness updates are the harness plugins')", () => {
     expect(manifest.actions.routes.map(route => route.key).sort()).toEqual([
       'GET /v1/daemon/update',
+      'GET /v1/update-door',
       'PATCH /v1/daemon/update/settings',
       'POST /v1/daemon/restart',
       'POST /v1/daemon/update',
+      'POST /v1/update-door',
     ]);
   });
   test('every act that runs new code is a person act on fleet.configure, kept in the audit log', () => {

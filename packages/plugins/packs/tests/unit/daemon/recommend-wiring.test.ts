@@ -160,7 +160,8 @@ describe('fy recommend and fy guide on the real ports', () => {
     expect(recommendation.available[1]?.command).toBe(
       'fy new --runtime claude-main --model opus --name "<short task title>" "<complete brief>"',
     );
-    expect(recommendation.next).toBeDefined();
+    // This host's catalog names no model the prompt could name, and nothing is offered on quota alone: no `next`.
+    expect(recommendation.next).toBeUndefined();
     await h.stop();
   });
 

@@ -1,42 +1,54 @@
 /**
  * THE ITEM'S PARTS ON THE ASK'S PAGE: mounts {@link ItemParts} for a round that carries an item page, wired to the machine. A tick goes to the
  * ticks route; the round is read again when Asks says this ask changed (a tick moves no version, so a second device only learns of his ticks
- * this way) and after any refused tick; a `from-topic` tab shows the topic's page whole, found in the topic the agenda is on and drawn by Topics (its panel in this page's slot).
- * The page draws this after the round's own words, so no part is drawn twice.
+ * this way) and after any refused tick; the pages of the topic the agenda is on
+ * stand as tabs by themselves, each shown whole and drawn by Topics (its panel in this page's slot).
+ * What he acts in ({@link ItemRoundAsk}) stands over the answers, the rest ({@link ItemRound}) under them.
  */
 
 import { AsksChangedV2, type TopicReadView } from '@ferretry/core-asks/contract/v2';
 import { ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
-import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
+import type { AgendaRound } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
-import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
+import { itemPageOf, partShown, tickItem, topicOf } from '../../../lib/item-page.ts';
 import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead } from '../../../shell.ts';
-import { ItemParts } from './item-parts.tsx';
+import { ItemAsk, type ItemAskProps, ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
 const REFRESH_MS = 20_000;
 
 export interface ItemRoundProps {
   readonly runtime: AgendaRuntime;
-  /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
-  readonly answeredLead?: string | undefined;
   readonly read: AgendaRound;
-  /** The ticks and the fields are off. */
-  readonly disabled: boolean;
-  /** The buttons that answer are off (also while a read is under way); default `disabled`. */
-  readonly sendDisabled?: boolean | undefined;
-  readonly pressed: string | null;
-  readonly onAnswer: (round: AgendaRound, reply: AgendaRoundReply) => void;
   /** Reads the round again. */
   readonly onRefresh: () => void;
-  /** "Mark all as done" is pressed (true: `false` back means nothing may start) or came to nothing (false). */
-  readonly onWorking?: ((on: boolean) => boolean) | undefined;
-  /** Words wait in the message box: they are not sent with a to-do or a long form. */
-  readonly wordsStay: boolean;
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
+  /** What stands under "Now". */
+  readonly children?: ReactNode;
+  /** See `ItemParts`. */
+  readonly onlyTabs?: boolean | undefined;
+}
+
+/** What he acts in, wired to the machine: his ticks go to the ticks route. */
+export function ItemRoundAsk({
+  runtime,
+  ...props
+}: Omit<ItemAskProps, 'daemon' | 'owner' | 'onTick' | 'notice'> & { readonly runtime: AgendaRuntime }) {
+  const topicsOff = useTopicsOff(runtime.connection.daemonId);
+  const page = itemPageOf(props.read);
+  // He is asked about a page he cannot see: said over the answers, whichever tab is open.
+  const unseen = topicsOff && partShown(page, 'tabs') && page?.tabs.some(each => each.kind === 'topic') === true;
+  return (
+    <ItemAsk
+      {...props}
+      daemon={runtime.connection.daemonId}
+      notice={unseen ? <TopicsOff /> : undefined}
+      onTick={tick => tickItem(runtime.client, props.read.id, tick)}
+      owner={runtime.store}
+    />
+  );
 }
 
 /** Reads the round again when Asks says an ask changed (this one, or any: the event names none), or on a timer where there is no stream. */
@@ -59,7 +71,10 @@ function useRoundRefresh(runtime: AgendaRuntime, onRefresh: () => void): void {
   }, [client]);
 }
 
-/** The parts, with the topic's pages found in the topic the item is on. Read only when the item has a `from-topic` tab. */
+/**
+ * The parts, with the topic's pages found in the topic the item is on: the owner reads what an item is about beside it, whether or not the ferret
+ * named a page. A topic with no page, or one that cannot be read, adds nothing.
+ */
 function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: string }) {
   const daemon = props.runtime.connection.daemonId;
   const { state, reload } = useLiveRead(props.runtime.client, topic, readTopic, AsksChangedV2);
@@ -111,6 +126,8 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
           </p>
         );
       }}
+      topicComing={state.kind === 'reading' && last.current === undefined}
+      topicPages={pages.map(each => each.id)}
       topicTabTitle={tabId => pages.find(each => each.id === tabId)?.title}
     />
   );
@@ -118,44 +135,33 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
 
 function Parts({
   runtime,
-  answeredLead,
   read,
-  disabled,
-  sendDisabled,
-  pressed,
-  onAnswer,
   onRefresh,
-  onWorking,
-  wordsStay,
-  onAsk,
+  children,
+  onlyTabs,
   renderTopicTab,
-  topicNotice,
+  topicPages,
+  topicComing,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
-  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
+  readonly topicPages?: readonly string[] | undefined;
+  readonly topicComing?: boolean | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
   return (
     <ItemParts
-      answeredLead={answeredLead}
       daemon={runtime.connection.daemonId}
-      disabled={disabled}
-      sendDisabled={sendDisabled}
-      onAnswer={onAnswer}
-      onAsk={onAsk}
-      onRefresh={onRefresh}
-      onWorking={onWorking}
-      onTick={tick => tickItem(runtime.client, read.id, tick)}
-      owner={runtime.store}
-      pressed={pressed}
+      onlyTabs={onlyTabs}
       read={read}
       renderTopicTab={renderTopicTab}
-      topicNotice={topicNotice}
+      topicComing={topicComing}
+      topicPages={topicPages}
       topicTabTitle={topicTabTitle}
-      wordsStay={wordsStay}
-    />
+    >
+      {children}
+    </ItemParts>
   );
 }
 
@@ -171,10 +177,11 @@ function TopicsOff() {
 export function ItemRound(props: ItemRoundProps) {
   const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
-  if (page === undefined) return null;
-  // Off is said, not read: the machine would answer "no such topic", and that is not true.
-  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
   const topic = topicOf(props.read);
-  if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
+  // An old item with no page of its own has only its topic's pages to show here.
+  if (page === undefined && (topicsOff || topic === undefined)) return props.children;
+  // Off is said, not read: the machine would answer "no such topic", and that is not true.
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => <p className="fy-item__line">Topics are off.</p>} />;
+  if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;
 }

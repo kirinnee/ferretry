@@ -38,13 +38,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* The bottom padding is the one gap between the conversation's last line and the composer: a whole
-   scale step, so the newest message, the live row and the box under them never touch. */
+/* The bottom padding is the one gap between the conversation's last line and the composer, 12px: the height of the transcript's soft edge
+   (the mask below), so the newest message, the live row and the box under them never touch and no more room is spent. */
 .fy-transcript-content {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--flow-3) var(--flow-4) var(--flow-4);
+  padding: var(--flow-3) var(--flow-4) 12px;
 }
 .fy-transcript-content > * {
   max-width: 100%;
@@ -73,6 +73,17 @@
 .fy-transcript-content > [data-transcript-density='chrome'][data-transcript-after='message'],
 .fy-transcript-piece > [data-transcript-density='chrome'][data-transcript-after='message'] {
   margin-top: var(--flow-chrome-after);
+}
+/* THE BOARD'S PRESS CARD (`BoardMessageRow`) stands on the owner's side like the owner's own words, so it keeps the gap of a change of turn: its
+   row is drawn with the chrome rhythm (decided before any panel is asked), and a message right after it keeps the same gap. A first row has no
+   `data-transcript-after`, so it stays at the top with no gap. */
+.fy-transcript-content > [data-board-press][data-transcript-after],
+.fy-transcript-piece > [data-board-press][data-transcript-after] {
+  margin-top: var(--flow-turn);
+}
+.fy-transcript-content > [data-board-press] + [data-transcript-density='message'],
+.fy-transcript-piece > [data-board-press] + [data-transcript-density='message'] {
+  margin-top: var(--flow-turn);
 }
 /* The live row is its own moment, not one more tool line: it stands clear of the row above it. */
 .fy-transcript-content > .fy-live-activity {
@@ -1515,6 +1526,76 @@ button.fy-receipt {
     flex-direction: column;
   }
 }
+/* J11 (owner, "compsoer size ... big composer on phone (to stack button) is worth it"): ON A PHONE THE BUTTONS STAND UNDER THE TEXT, ALWAYS,
+   also while the box is empty: the text takes the whole width on top and ALL the buttons stand in ONE row under it, the tools at the left and
+   Interrupt & send and Send at the right. Nothing switches while typing (no measuring, no state): it is a grid over the same three children,
+   so the text element, the keyboard order, the cursor and focus are exactly what they were. This is the "One row" Button layout, the default;
+   Stacked and Auto keep their own looks (the setting is still the reader's). Five 44px targets are 220px, so a folded cover's 312px holds
+   them in one line too: the old rule that stacked each side at 340px and less does not apply here. The big screen is not touched. An opened item's own message box is the same composer and wears the same layout (D16). */
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-row {
+  align-items: end;
+  display: grid;
+  gap: 0 2px;
+  grid-template-areas:
+    'field field field'
+    'start . end';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-input-layer {
+  align-self: stretch;
+  grid-area: field;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'][data-composer-dock-layout]
+  .fy-composer-row
+  > .fy-composer-dock {
+  align-items: flex-end;
+  flex-direction: row;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='start'] {
+  grid-area: start;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock=''] {
+  grid-area: end;
+}
+/* J11 WITH A CALL (voice-mode.css makes the end dock `display: contents` and gives the call's group `order: 2`, which would let the grid place the
+   group and Send by themselves: with an empty box the group fell into the wide middle cell, and the first typed word put Send there and sent the
+   group to the right end). In One row the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end dock
+   (the call's group, then Send) is the row's middle and end cells, the group stands at the LEFT of the middle cell, and Send is the end cell
+   (it is not drawn while the box is empty, and its cell then stays empty). The group keeps its four parts whole (voice-mode.css). */
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='']:has(.fy-voice-talk-group) {
+  display: flex;
+  grid-column: 2 / 4;
+  grid-row: 2;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group {
+  /* The WAVE gives way, never a key: the group may shrink when the lock's mark is in it too, the keys stay 44 px (they do not shrink) and the
+     wave goes from 72 px down to its own 36 px floor. */
+  flex: 0 1 auto;
+  margin-inline: 0 auto;
+  min-width: 0;
+  order: 0;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group .fy-voice-wave {
+  flex: 0 1 72px;
+  margin-inline-end: 0;
+  min-width: 36px;
+  width: 72px;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-dock:has(.fy-voice-talk-group)
+  > [data-composer-send] {
+  order: 1;
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;
@@ -1586,6 +1667,15 @@ button.fy-receipt {
     min-height: 44px;
   }
 }
+/* T3: the place for the agenda number at the right end of the row under the box; nothing in it, no room. */
+.fy-composer-agenda {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.fy-composer-agenda:empty {
+  display: none;
+}
 /* The composer's readouts (model, effort, context, quota) lay out as items of the status line. */
 .fy-composer-status-chrome {
   display: contents;
@@ -1605,6 +1695,10 @@ button.fy-receipt {
   }
   html[data-keyboard='open']
     .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip, [data-runtime-chip='model'])) {
+    display: none;
+  }
+  /* The agenda number steps aside with the readouts while the keyboard is up. */
+  html[data-keyboard='open'] .fy-composer-agenda {
     display: none;
   }
   html[data-keyboard='open'] .fy-composer {
@@ -2297,6 +2391,25 @@ button.fy-context-ring::after {
 .fy-message-system[data-board-nudge] > .fy-receipt-line {
   flex: 0 0 auto;
   margin-left: auto;
+}
+/* J23: a Ferretry note that has more to say ("Show") is ONE quiet line: its first line is cut after the line with an ellipsis, the label and
+   "Show" never leave it, and "Show" opens the WHOLE text below. A note that is only its headline wraps as it always did: nothing is hidden
+   that has no way to be read. */
+.fy-system-text:has(> .fy-system-details) {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0 0.4em;
+}
+.fy-system-text:has(> .fy-system-details) > :not(.fy-system-line) {
+  flex: none;
+}
+.fy-system-text:has(> .fy-system-details) > .fy-system-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A Ferretry message's remaining lines sit in the text column, under the line they continue, clear of the next row. */
 .fy-system-detail[data-ferretry-detail] {

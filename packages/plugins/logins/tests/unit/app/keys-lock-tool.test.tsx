@@ -101,7 +101,7 @@ describe('the keys-only panel for the Ferretry harness', () => {
     await settle();
     expect(view.container.querySelector('[data-add-login-locked]')).toBeNull();
     expect(view.container.querySelector('[data-change-submit]')).toBeNull();
-    expect(view.container.querySelector('[data-add-login-other-tools]')).toBeNull();
+    expect(view.container.querySelector('[data-add-login-tools]')).toBeNull();
     expect(view.container.querySelector('input[type="radio"]')).toBeNull();
     expect(view.container.querySelector('[data-provider-grid]')).not.toBeNull();
     expect(view.container.querySelector('[data-provider-tile-cell="github-copilot-api-key"]')).toBeNull();

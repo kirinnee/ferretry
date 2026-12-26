@@ -5,6 +5,10 @@ import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { usePageCovered } from '../../../src/index.ts';
 import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
+import { storedOverrides } from '../../../src/layout/device-layout.ts';
+import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
+import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted, must, pressKey } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
@@ -23,6 +27,7 @@ const manifest = manifestOf('notes', {
   ui: {
     screens: [
       { id: 'page', path: 'page' },
+      { id: 'chat', path: 'ferrets/:ferret/chat' },
       { id: 'list', path: 'agenda', layer: 'overlay', nav: { label: 'Agenda', order: 5 } },
       { id: 'item', path: 'agenda/:ferret/:ask', layer: 'overlay' },
     ],
@@ -32,6 +37,16 @@ const half = provideToShell(
   implementApp(manifest, {
     build: () => ({
       screens: {
+        chat: () => (
+          <div data-chat-of="d1/f1" data-testid="chat">
+            <a data-testid="open-own-item" href="/d/d1/agenda/f1/A3">
+              own
+            </a>
+            <a data-testid="open-other-ferret-item" href="/d/d1/agenda/f2/A4">
+              other ferret
+            </a>
+          </div>
+        ),
         page: () => {
           useReportUnsaved(true);
           return (
@@ -61,6 +76,9 @@ const half = provideToShell(
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              <a data-testid="next-item-other-ferret" href="/d/d1/agenda/f2/A9">
+                next
+              </a>
               {/* A suggestion list that answers Escape by shutting itself, and only that. */}
               <textarea
                 data-testid="box"
@@ -86,8 +104,24 @@ afterEach(async () => {
 
 const q = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const overlay = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-overlay-screen]');
-const boot = async (path: string, machines = ['d1']) => {
-  const app = await bootApp({ surfaces, machines, path });
+/** A device whose menu holds the list. The built-in layout's panels are not installed here and would refuse the whole layout, so they are cleared. */
+const withMenu = () => {
+  const storage = memoryStore();
+  writeRecord(
+    storage,
+    APP_STORAGE.layout,
+    storedOverrides({
+      nav: { side: 'left', style: 'list', items: ['list', 'settings'] },
+      side: { holds: 'panels' },
+      phone: { nav: { side: 'bottom', items: ['list', 'settings'] } },
+      panels: { 'ferret.side': [] },
+      'composer.tools': [],
+    } as LayoutOverrides),
+  );
+  return storage;
+};
+const boot = async (path: string, machines = ['d1'], storage?: ReturnType<typeof withMenu>) => {
+  const app = await bootApp({ surfaces, machines, path, ...(storage === undefined ? {} : { storage }) });
   view = app.view;
   await settle();
   return app;
@@ -96,6 +130,11 @@ const boot = async (path: string, machines = ['d1']) => {
 describe('an overlay screen', () => {
   test('opens OVER the page, which stays the same element with its draft, and X closes it back to the address', async () => {
     await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    expect(overlay()?.className, 'over an ordinary page the whole sheet stands').not.toContain('fy-overlay--over-chat');
+    await interact(() => window.history.back());
+    await settle();
     const draft = must(q('draft'), 'the draft') as HTMLTextAreaElement;
     draft.value = 'half a thought';
     await interact(() => must(q('open-list'), 'the link').click());
@@ -170,6 +209,47 @@ describe('an overlay screen', () => {
     expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
   });
 
+  test('an item opened from the list takes focus into the sheet (not the page), and Back gives the list its scroll place back', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    const body = must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body');
+    await interact(() => {
+      body.scrollTop = 120;
+      body.dispatchEvent(new Event('scroll'));
+    });
+    const link = must(q('open-item'), 'the item link');
+    link.focus();
+    await interact(() => link.click());
+    await settle();
+    expect(q('item')?.textContent).toBe('item A3');
+    const sheet = must(document.querySelector<HTMLElement>('[role="dialog"]'), 'the sheet');
+    expect(document.activeElement, 'focus is in the sheet, on its container').toBe(sheet);
+    await interact(() => window.history.back());
+    await settle();
+    expect(q('list')).not.toBeNull();
+    expect(must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body again').scrollTop).toBe(120);
+  });
+
+  test("an item of the chat's OWN ferret covers only that chat's messages (version 4's look); another ferret's item, and any other page, keep the whole sheet", async () => {
+    await boot('/d/d1/ferrets/f1/chat');
+    await interact(() => must(q('open-own-item'), 'the link').click());
+    await settle();
+    expect(overlay()?.className).toContain('fy-overlay--over-chat');
+    expect(q('chat'), 'the chat stays mounted under it').not.toBeNull();
+    // The NEXT item belongs to another ferret: the sheet keeps its size until it is closed (it was opened over this chat).
+    await interact(() => must(q('next-item-other-ferret'), 'the next item link').click());
+    await settle();
+    expect(q('item')?.textContent).toBe('item A9');
+    expect(overlay()?.className).toContain('fy-overlay--over-chat');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the sheet'), 'Escape'));
+    await settle();
+    expect(overlay()).toBeNull();
+    await interact(() => must(q('open-other-ferret-item'), 'the other ferret link').click());
+    await settle();
+    expect(overlay()?.className).not.toContain('fy-overlay--over-chat');
+  });
+
   test('Escape that only shuts a suggestion list does not close the Agenda, and the words stay; the next Escape closes it', async () => {
     await boot('/d/d1/page');
     await interact(() => must(q('open-list'), 'the link').click());
@@ -229,6 +309,22 @@ describe('an overlay screen', () => {
     expect(window.location.pathname).toBe('/d/d1/page');
     // ...and for this computer again after it.
     expect(q('over-for')?.textContent).toBe('none');
+  });
+
+  test('the menu marks the place that is open over the page, and the page again after it closes', async () => {
+    const marked = () =>
+      [...document.querySelectorAll('.fy-nav__item[aria-current="page"]')].map(
+        link => link.querySelector('.sr-only, .fy-nav__label')?.textContent,
+      );
+    await boot('/d/d1', ['d1'], withMenu());
+    const home = marked();
+    expect(home).not.toContain('Agenda');
+    await view?.unmount();
+    await boot('/d/d1/agenda/f1/A3', ['d1'], withMenu());
+    expect(marked()).toEqual(['Agenda']);
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(marked()).toEqual(home);
   });
 
   test("a link opened cold stands over the machine's home page, and Escape goes there", async () => {

@@ -2,6 +2,7 @@ import { formatCutOnlyTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { noteText, PROOF_WINDOW_MS, TICK_MS } from '../../../contract/index.ts';
 import type { DeliverHost } from './deliver.ts';
+import { sendIdOf } from './send-id.ts';
 import type { StopNote } from './stop-note.ts';
 
 /**
@@ -11,7 +12,7 @@ import type { StopNote } from './stop-note.ts';
  * vanish. So the machine waits for the page for {@link STOP_ALONE_MS}, then sends the stop and wait itself.
  *
  * ONE send per stop: when a cut names the stop (or any note waits), the note path owns it and this sends nothing; when a send
- * went since, the stop is no longer owed. The send id is stable (`<stream>:stop:<turn>`), so a retry or a race is one message.
+ * went since, the stop is no longer owed. The send id is stable (`<stream>-stop-<turn>`), so a retry or a race is one message.
  */
 
 /**
@@ -86,7 +87,7 @@ export class StopAlone {
       .send(
         ferretId,
         formatCutOnlyTurn(noteText([])),
-        `${parts.streamId}:stop:${turn}`,
+        sendIdOf(parts.streamId, turn, 'stop'),
         now ? { now: true } : undefined,
       )
       .catch(() => undefined)

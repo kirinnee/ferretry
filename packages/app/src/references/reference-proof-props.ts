@@ -70,10 +70,10 @@ export function referenceProofProps(input: ReferenceProofPropsInput): ReferenceP
       ? undefined
       : { proof, key: answer.key };
   };
-  /** Opens by address when the provider has one and the reader can navigate, else by the provider's own `open`. */
+  /** Shows it beside the text when the provider can; else opens by address when it has one and the reader can navigate, else by its own `open`. */
   const open = (kind: ReferenceProofKind, key: string, opener: HTMLElement | null | undefined): void => {
     const proved = provedBy(kind, key);
-    if (proved === undefined) return;
+    if (proved === undefined || proved.proof.here?.(proved.key, scope, opener) === true) return;
     const to = proved.proof.href?.(proved.key, scope);
     if (to !== undefined && onNavigate !== undefined) onNavigate(to);
     else proved.proof.open?.(proved.key, scope, opener);

@@ -148,6 +148,15 @@ const CHOICE: Parameters<typeof full>[1] = {
   options: [{ label: 'Cloud', description: 'Costs 3 dollars.' }, { label: 'Home server' }],
 };
 
+/** Picks "Ask about this" in "…". */
+const askAbout = async (root: HTMLElement): Promise<void> => {
+  await click(root, '[data-ask-more]');
+  const entry = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    each => each.textContent === 'Ask about this',
+  );
+  await interact(() => entry?.click());
+};
+
 describe('the composer under an open ask', () => {
   it('is that ferret’s own, for this ask, below the words, and there is no second text box', async () => {
     const { root, box } = await open(CHOICE);
@@ -172,7 +181,7 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, background, where we are, the links, what I need, the options, the ferret’s other tabs', async () => {
+  it('puts the words in one order: about, what I need, the options, then where we are, background, the links, the ferret’s other tabs', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
@@ -181,12 +190,12 @@ describe('the composer under an open ask', () => {
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'about',
-      'background',
-      'where',
-      'links',
       'need',
       'option',
       'option',
+      'where',
+      'background',
+      'links',
       'tab',
     ]);
     expect(root.querySelector('[data-recommended]')?.textContent).toContain('Home server');
@@ -206,7 +215,6 @@ describe('the composer under an open ask', () => {
     const { root } = await open({ type: 'notice' });
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('Got it');
     expect(root.textContent).not.toContain('What I need from you');
-    expect(root.querySelector('[data-ask-about="need"]')).toBeNull();
     expect(root.querySelector('[data-answer="got-it"]')).not.toBeNull();
     await click(root, '[data-ask-more]');
     const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
@@ -214,28 +222,47 @@ describe('the composer under an open ask', () => {
     expect(items).not.toContain('Skip');
   });
 
-  it('a choice keeps its "What I need from you" heading and its Skip', async () => {
+  it('an opened TOPIC asks nothing: its words, and no box "What I need from you" at all', async () => {
+    const { root } = await open({ type: 'topic', waiting: 'ferret', why: 'What we do in the garden.' });
+    expect(root.textContent).toContain('What we do in the garden.');
+    expect(root.querySelector('[data-ask-answer]')).toBeNull();
+    expect(root.textContent).not.toContain('What I need from you');
+    expect(root.textContent).not.toContain('What I needed from you');
+    // The machine refuses a Later and a close of a topic, so neither is offered.
+    expect(root.querySelector('button[aria-label="Later"]')).toBeNull();
+    await click(root, '[data-ask-more]');
+    const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
+    expect(items).toContain('Copy link');
+    expect(items).not.toContain('Not needed');
+  });
+
+  it('an older item answered in words keeps the ferret’s pick on its page, though nothing else stands in the box', async () => {
+    const { root } = await open({ type: 'reply', recommendation: 'Carrots first' });
+    expect(root.querySelector('[data-ask-answer]')?.textContent).toContain('My pick: Carrots first');
+  });
+
+  it('a choice says "What I need from you" to a screen reader alone, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
-    expect(root.querySelector('[data-ask-about="need"]')).not.toBeNull();
+    for (const words of ['What this is about', 'What I need from you'])
+      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe('sr-only');
+    expect([...root.querySelectorAll('button')].filter(each => each.textContent === 'Ask')).toEqual([]);
     await click(root, '[data-ask-more]');
     const items = [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent);
     expect(items).toContain('Skip');
   });
 
-  it('quotes a part into the composer after what is already typed, and sends nothing', async () => {
+  it('"Ask about this" quotes the item into the composer after what is already typed, and sends nothing', async () => {
     const { root, box, posts } = await open(CHOICE);
     box.draft = 'Hello';
-    await click(root, '[data-ask-about="background"]');
-    expect(box.draft).toBe('Hello\n\n> Background: They go back to 2014.\n\n');
+    await askAbout(root);
+    expect(box.draft).toBe(`Hello\n\n> About: ${root.querySelector('h1')?.textContent}\n\n`);
     expect(box.focused).toBe(1);
     expect(posts()).toEqual([]);
   });
 
-  it('quotes the ask itself too, and Escape on a button closes the page', async () => {
+  it('Escape on a button closes the page', async () => {
     const { root, box } = await open(CHOICE);
-    await click(root, '[data-ask-about="need"]');
-    expect(box.draft).toContain('> What I need from you: Pick one place.');
     const pressEscape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     // An open menu takes the key for itself.
     await click(root, '[data-ask-more]');
@@ -267,7 +294,8 @@ describe('the composer under an open ask', () => {
   it('answers a question with the composer’s own Send, once, and refuses an empty one', async () => {
     const { root, box, posts } = await open({ type: 'reply' });
     expect(root.querySelectorAll('[data-answer]')).toHaveLength(0);
-    expect(root.querySelector('[data-ask-in-words]')).not.toBeNull();
+    // The message box says itself that words are the answer: no line above it does.
+    expect(root.textContent).not.toMatch(/message box below|own words/u);
     const send = box.props.answerForm as () => void;
     expect(() => send()).toThrow('Write your answer first.');
     box.draft = 'Sunday Table';
@@ -311,14 +339,14 @@ describe('the composer under an open ask', () => {
     expect(box.closed).toBe(1);
   });
 
-  it('sends a question about a part as a message, never as the answer, until the owner says it is the answer', async () => {
+  it('sends a question about the item as a message, never as the answer, until the owner says it is the answer', async () => {
     const { root, box, type, table } = await open({ type: 'reply', context: 'They go back to 2014.' });
-    await click(root, '[data-ask-about="background"]');
+    await askAbout(root);
     expect(box.props.answerForm).toBeUndefined();
     expect(root.querySelector('[data-ask-asking]')?.textContent).toContain('this stays open');
     await click(root, { text: 'It is my answer' });
     expect(box.props.answerForm).toBeDefined();
-    await click(root, '[data-ask-about="background"]');
+    await askAbout(root);
     expect(box.props.answerForm).toBeUndefined();
     // Every question puts the chip back.
     expect(box.props.asked).toBe(2);
@@ -403,8 +431,11 @@ describe('the composer under an open ask', () => {
     expect(() => (box.props.answerForm as () => void)()).toThrow('could not be read');
     world.daemon.routes = {};
     await click(root, '[data-ask-read-again]');
-    expect(root.querySelector('[data-ask-in-words]')).not.toBeNull();
     expect(posts()).toEqual([]);
+    // Read again, Send is the answer.
+    await interact(() => (box.props.answerForm as () => void)());
+    await spin();
+    expect(posts()).toHaveLength(1);
   });
 
   it('Change on the Board’s question moves the words of the message box into its own box: no question, one send, both empty', async () => {
@@ -717,7 +748,11 @@ describe('the composer under an open ask', () => {
 
   it('draws a box of its own for an answer in words when the ferret’s takes none', async () => {
     const { root, box, posts } = await open({ type: 'reply' }, undefined, { usable: false });
-    expect(root.querySelector('[data-ask-about]')).toBeNull();
+    await click(root, '[data-ask-more]');
+    expect([...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent)).not.toContain(
+      'Ask about this',
+    );
+    await click(root, '[data-ask-more]');
     await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, 'Sunday Table');
     await click(root, '[data-answer]');
     expect(JSON.stringify(posts()[0]?.body)).toContain('Sunday Table');
@@ -855,7 +890,7 @@ describe('words typed on an item a ferret raised', () => {
 
   it('are its answer: sent once to the item, the box is empty and the page leaves', async () => {
     const { root, box, posts, type } = await open(ITEM, undefined, colour());
-    expect(root.querySelector('[data-ask-in-words]')?.textContent).toBe('Or answer in your own words below.');
+    expect(root.textContent).not.toMatch(/message box below|own words/u);
     await type('Green, but only the outside.');
     await send(box);
     await spin();
@@ -905,11 +940,10 @@ describe('words typed on an item a ferret raised', () => {
 
   it.each([
     ['a part of the machine asks', { raisedBy: 'daemon', raiser: 'board' }, {}],
-    ['it is a Request', {}, { request: { place: 'request' } }],
+    ['it is a Request', {}, { request: { place: 'request', yes: [] } }],
   ])('are a message where only a press counts (%s), and the page says so', async (_case, ask, round) => {
     const { root, box } = await open({ ...(ITEM as object), ...ask } as never, undefined, colour(round));
     expect(box.props.answerForm).toBeUndefined();
-    expect(root.querySelector('[data-ask-in-words]')).toBeNull();
     await interact(() => (box.props.onReplied as () => void)());
     expect(root.querySelector('[data-ask-hint]')?.textContent).toMatch(
       /^Your words went to .+\. The answer needs the button\.$/u,

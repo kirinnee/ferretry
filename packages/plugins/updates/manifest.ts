@@ -5,6 +5,7 @@ import {
   AUDIT,
   CONFIGURE,
   GUARD_NONE,
+  PRESS_UPDATE,
   SKIP_READ,
   UPDATES_WORDS,
   UpdateAvailable,
@@ -13,6 +14,7 @@ import {
   UPDATES_CONFIG,
   UPDATES_LATEST,
   UPDATES_LOG,
+  UPDATES_PRESSES,
   UPDATES_REPORT,
   USE,
 } from './contract/index.ts';
@@ -48,6 +50,27 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'person',
         capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
+      // The preview's update, for an app of ANY build: both answers have a frozen form (`UpdateDoor`), and both are given while the
+      // computer is locked. The press asks no passkey: it carries nothing, and starts only the newest official build (`PRESS_UPDATE`).
+      route('GET /v1/update-door', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        unlockExempt: true,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/update-door', {
+        naturallyIdempotent: 'a press while an update runs starts nothing and answers that it runs',
+        minimum: 'operator',
+        caller: 'person',
+        capability: PRESS_UPDATE,
+        unlockExempt: true,
         noStore: true,
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
@@ -96,7 +119,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [UPDATES_LATEST, UPDATES_REPORT, UPDATES_LOG],
+    state: [UPDATES_LATEST, UPDATES_REPORT, UPDATES_PRESSES, UPDATES_LOG],
     config: [UPDATES_CONFIG as ConfigDef],
     readModels: ['status'],
     publishes: [UpdateAvailable, UpdateFinished],
@@ -107,7 +130,7 @@ export default definePlugin({
   doctor: ['update'],
 
   permissions: {
-    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com'],
+    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],
     spawn: ['nix', 'brew', 'dpkg', 'rpm', 'apt-get', 'dnf', 'yum', 'readlink'],
     updateHost: true,
   },

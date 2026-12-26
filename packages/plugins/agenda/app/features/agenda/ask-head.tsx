@@ -1,15 +1,19 @@
-/** THE HEAD OF AN OPEN ASK: its topic (always whole, never cut), an X that closes it, and under it, small, a state that matters. */
+/**
+ * THE HEAD OF AN OPEN ASK, ONE LINE (the owner, 2026-12-25: "super compact"): its topic, cut at the end of the line and shown whole on a
+ * press, where it stands in Sort quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
+ */
 
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useContext, useState } from 'react';
 import { Button } from '../../shell.ts';
+import { DeckHeadContext } from '../deck/deck-head.ts';
 
 export function AskHead({
   title,
   closeLabel,
   onClose,
   tools,
-  children,
+  whole: shownWhole = false,
 }: {
   readonly title: string;
   /** What the X is called to a screen reader: where it goes. */
@@ -17,27 +21,47 @@ export function AskHead({
   readonly onClose: () => void;
   /** The clock and "…", before the X. */
   readonly tools?: ReactNode;
-  readonly children?: ReactNode;
+  /** Shown whole from the start: a part of the page was left out because the title says it. */
+  readonly whole?: boolean;
 }) {
+  const deck = useContext(DeckHeadContext);
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const whole = pressed ?? shownWhole;
   return (
     <header className="fy-ask-head">
-      <div className="fy-ask-head__row">
-        <h1 className="fy-ask-page__title">
-          <span className="fy-ask-head__title">{title}</span>
-        </h1>
-        {tools}
-        <Button
-          aria-label={closeLabel}
-          className="fy-ask-head__close"
-          data-ask-close=""
-          onClick={onClose}
+      <h1 className="fy-ask-page__title">
+        <button
+          aria-expanded={whole}
+          className="fy-ask-head__title"
+          data-whole={whole ? '' : undefined}
+          onClick={() => setPressed(!whole)}
+          title={title}
           type="button"
-          variant="quiet"
         >
-          <X aria-hidden="true" size={20} />
-        </Button>
+          <span className="fy-ask-head__words">{title}</span>
+        </button>
+      </h1>
+      {deck === undefined ? null : (
+        <p className="fy-ask-head__count" data-deck-count="" role="status">
+          <span aria-hidden="true">{`${deck.at}/${deck.of}`}</span>
+          <span className="sr-only">{`${deck.at} of ${deck.of}`}</span>
+        </p>
+      )}
+      <div className="fy-ask-head__tools" inert={deck?.still}>
+        {deck?.tools}
+        {tools}
       </div>
-      {children}
+      <Button
+        aria-label={closeLabel}
+        className="fy-ask-head__close"
+        data-ask-close=""
+        data-deck-close={deck === undefined ? undefined : ''}
+        onClick={onClose}
+        type="button"
+        variant="quiet"
+      >
+        <X aria-hidden="true" size={20} />
+      </Button>
     </header>
   );
 }

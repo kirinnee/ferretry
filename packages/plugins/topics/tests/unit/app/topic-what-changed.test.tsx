@@ -84,7 +84,7 @@ describe('the topic page’s "What changed"', () => {
     world.topic = at('e2', 'At risk', STAMP);
     const root = await draw(world);
     expect(root.querySelectorAll('[data-what-changed]').length).toBe(1);
-    await click(root, '[data-tab="log"]');
+    await click(root, '[data-tab="page:status"]');
     expect(root.querySelectorAll('[data-what-changed]').length).toBe(1);
     expect(control(root)?.textContent).toBe('What changed');
   });

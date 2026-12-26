@@ -881,6 +881,19 @@ interval (on macOS one `security` process), and listing logins costs none.
 2. **Active:** `GET /api/oauth/usage` on the existing usage pass, used when no
    passive reading is younger than the pass interval.
 
+**A Claude login kept in the terminal (`store: host`)** has the same `usage.json` in a folder of Ferretry's own
+(`state/logins/credentials/<id>/`), and its list row and the Warden's near-limit reading take that number, the newer of it and
+the last Check now. The terminal may be signed in to another account by the time anybody reads it, so the number is tied to the
+sign-in it was taken under: `seen-sign-in.json` (format 1) holds a digest of the sign-in's renewal token (thirty-two hex characters
+of a hash with a fixed word in front; never a token), the windows counted for it and the windows of earlier sign-ins that have
+not ended ("before"). After the sign-in changed, a record that carries a window of "before" (the same reset within a minute) is in
+doubt and does not count unless its window is HIGHER than remembered (an idle ferret redraws its last answer and never grows; a renewed
+token of the same account does); a record that matches nothing is the new account and counts, and from then on a record of "before"
+is refused also when higher. A refused `usage.json` is removed whole. A Check now is counted only for the sign-in it was made under. A
+digest that cannot be read, or a file with no renewal token, means no number and nothing written. Not covered: right after a switch, a
+ferret that STILL works on the old account can grow the old number and it counts until the new account's first number comes; and
+a token renewal drops the number until the next higher percent (unknown moves nobody). Codex of the terminal is unchanged.
+
 ### 8.2 Codex
 
 #### 8.2.1 Credential sharing — one canonical `auth.json`, linked in
@@ -1016,7 +1029,9 @@ the machine — `brew` (macOS), then `npm`; `apt` only where a harness publishes
 the step shows the **exact command** before anything runs. Exact package names (`claude-code` /
 `codex` casks, `@anthropic-ai/claude-code` / `@openai/codex` on npm) are a declared table in one file.
 A failure returns the reason and the command to run by hand (E2). Detection afterwards is
-`locateHarnessCommand`'s, as today ([harness-paths.md](../harness-paths.md)).
+`locateHarnessCommand`'s, as today ([harness-paths.md](../harness-paths.md)). This is the rule for an **agent program**: it
+never uses sudo. A **person** installing tools from the app may give the computer's password to one sudo
+([security details](../security/tools-password.md)); that is a different door and not a ferret's.
 
 ---
 

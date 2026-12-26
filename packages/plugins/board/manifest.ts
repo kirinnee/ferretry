@@ -1094,7 +1094,8 @@ export default definePlugin({
 
   ui: {
     screens: [
-      screen('board', { path: 'board/:project?', nav: { label: 'Board', icon: 'columns', order: 30 } }),
+      // No menu entry: the Board is in each project (its page) and beside the ferret; its address still works.
+      screen('board', { path: 'board/:project?' }),
       screen('task', { path: 'task/:id' }),
       // Links to the old address sit in transcripts and agenda text: the screen stays, and sends the reader to `task/:id`.
       screen('card', { path: 'card/:id' }),

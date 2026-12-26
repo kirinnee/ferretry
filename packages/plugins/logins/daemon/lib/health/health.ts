@@ -24,7 +24,14 @@
  * loop, the leases, the machine-wide cap, store ferretry only) — plus, for Codex, "no live ferret but the reporter".
  */
 import type { Clock } from '@ferretry/kernel/contract';
-import type { LoginEnded, LoginHealthState, LoginView, RenewNowAnswer, RenewNowWhy } from '../../../contract/index.ts';
+import type {
+  LoginEnded,
+  LoginEndedReason,
+  LoginHealthState,
+  LoginView,
+  RenewNowAnswer,
+  RenewNowWhy,
+} from '../../../contract/index.ts';
 import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import type { RenewOutcome } from '../credentials/credential-status.ts';
 import { SingleFlight } from '../credentials/token-refresh.ts';
@@ -85,11 +92,31 @@ export interface RenewalGroup {
   pass(signal: AbortSignal): Promise<void>;
 }
 
+/** One look at the terminal's own Claude sign-in file, for the mark only (the facts carry no token). */
+export type TerminalLook =
+  | { readonly kind: 'alive' }
+  | { readonly kind: 'ended'; readonly reason: LoginEndedReason; readonly proof: string }
+  | { readonly kind: 'unknown' }
+  /** A machine where that file cannot say (macOS keeps the real sign-in in the keychain; an old file may lie beside it): never marked, and a mark that stands from before is cleared. */
+  | { readonly kind: 'unseen' };
+
+/** The two looks of the same proof must stand at least this far apart: a sign-in in the terminal writes the file anew, and one look can fall into the middle. */
+export const TERMINAL_LOOKS_APART_MS = 60 * 1_000;
+
 export interface LoginHealthPorts {
   /** The logins whose store Ferretry owns (`store: ferretry`): the only ones read. */
   logins(): Promise<readonly HealthLogin[]>;
   /** ONE read of the login's own record; `undefined` when it could not be made. */
   read(id: string): Promise<HealthReading | undefined>;
+  /**
+   * The logins kept in the TERMINAL's own folder (`store: host`), Claude only, and one read-only look at their shared file. These are a
+   * look of their own, never part of {@link LoginHealthPorts.logins}: a login in this list is never renewed, refreshed, written, leased or
+   * asked about ahead; the job only reads whether its file PROVES it ended, and marks it. Absent where there is no such reader.
+   */
+  readonly terminal?: {
+    logins(): Promise<readonly HealthLogin[]>;
+    look(): Promise<TerminalLook>;
+  };
   /**
    * Live ferrets spending the login now, `except` (the renew-now reporter) left out; `undefined` when that cannot be said
    * (then no refresh runs).
@@ -146,6 +173,8 @@ export class LoginHealth {
   #loading: Promise<void> | undefined;
   #saving: Promise<void> = Promise.resolve();
   #cursor = 0;
+  /** The first look of a proof that a terminal sign-in ended: what it proved and when. A second look of the same proof, a minute on, marks. */
+  readonly #terminalSeen = new Map<string, { readonly proof: string; readonly at: number }>();
   readonly #flight = new SingleFlight<boolean>();
   readonly #lastRead = new Map<string, number>();
   readonly #refreshing = new Set<string>();
@@ -259,11 +288,17 @@ export class LoginHealth {
       return { examined: 0, deferred: 0, refreshesStarted: 0 };
     }
     const logins = listed.value;
+    // The terminal's own sign-in is a look of its own beside the list above, never a wider one: nothing below is done to it.
+    const terminal = await this.#terminalList();
     // A login held in state and gone from the list was removed (a missed event is caught here): its counter moves up once.
-    const present = new Set(logins.map(login => login.id));
-    for (const [id, entry] of Object.entries(this.#held ?? {})) {
-      if (!present.has(id) && entry.alive) await this.onRemoved(id);
+    // A terminal list that could not be had judges nothing removed: the logins in it are not known to be gone.
+    const present = new Set([...logins, ...(terminal ?? [])].map(login => login.id));
+    if (terminal !== undefined || this.ports.terminal === undefined) {
+      for (const [id, entry] of Object.entries(this.#held ?? {})) {
+        if (!present.has(id) && entry.alive) await this.onRemoved(id);
+      }
     }
+    await this.#lookAtTerminal(terminal ?? [], signal);
     if (logins.length === 0) return { examined: 0, deferred: 0, refreshesStarted: 0 };
     let examined = 0;
     let refreshesStarted = 0;
@@ -282,6 +317,54 @@ export class LoginHealth {
       if (startedRefresh) refreshesStarted += 1;
     }
     return { examined, deferred: logins.length - examined, refreshesStarted };
+  }
+
+  /** The terminal's own Claude logins, or `undefined` when there is no reader or the list could not be had in time. */
+  async #terminalList(): Promise<readonly HealthLogin[] | undefined> {
+    const terminal = this.ports.terminal;
+    if (terminal === undefined) return [];
+    const listed = await this.#within(() => terminal.logins(), PORT_DEADLINE_MS).catch(() => undefined);
+    return listed === undefined || listed.timedOut ? undefined : listed.value;
+  }
+
+  /**
+   * One read-only look at the terminal's sign-in file, applied to every login kept there. ENDED only when the file PROVES it and the same
+   * proof stood at an earlier look at least {@link TERMINAL_LOOKS_APART_MS} ago; a file that is absent, half written, unreadable or
+   * unsure marks nothing and clears nothing; a good file clears the mark by itself (the sign-in the person made in the terminal). Nothing is
+   * stored for a login that was never marked, and no renewal, refresh, lease or ask-ahead is ever made here.
+   */
+  async #lookAtTerminal(logins: readonly HealthLogin[], signal: AbortSignal): Promise<void> {
+    const terminal = this.ports.terminal;
+    if (terminal === undefined || logins.length === 0 || signal.aborted) return;
+    const looked = await this.#within(() => terminal.look(), READ_DEADLINE_MS).catch(() => undefined);
+    const look: TerminalLook = looked === undefined || looked.timedOut ? { kind: 'unknown' } : looked.value;
+    const now = this.options.clock.nowMs();
+    for (const login of logins) {
+      await this.#flight.run(login.id, async () => {
+        const held = this.#held?.[login.id];
+        let observation: Observation = { kind: 'unknown' };
+        if (look.kind === 'alive' || look.kind === 'unseen') {
+          this.#terminalSeen.delete(login.id);
+          // A login that was never marked has nothing to clear and nothing is stored for it. (An unseen file clears a mark that stands
+          // from before, a home carried over from another machine: that mark could never be proved here, so it cannot be kept.)
+          if (held?.ended === undefined) return false;
+          observation = { kind: 'alive' };
+        } else if (look.kind === 'ended') {
+          const first = this.#terminalSeen.get(login.id);
+          if (held?.ended !== undefined) observation = { kind: 'ended', reason: look.reason };
+          else if (first === undefined || first.proof !== look.proof)
+            this.#terminalSeen.set(login.id, { proof: look.proof, at: now });
+          else if (now - first.at >= TERMINAL_LOOKS_APART_MS) observation = { kind: 'ended', reason: look.reason };
+        } else {
+          // An unsure look breaks the run of looks: the next proof starts again.
+          this.#terminalSeen.delete(login.id);
+        }
+        if (observation.kind === 'unknown' && held === undefined) return false;
+        const step = observe(held, observation, now);
+        await this.#apply(login.id, step.entry, step.changed, step.effect);
+        return false;
+      });
+    }
   }
 
   /**

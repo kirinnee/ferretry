@@ -8,8 +8,9 @@ import {
   RuntimeCatalogSchema,
   type SetupScan,
   SetupScanSchema,
+  type WordsLogin,
   harnessWord,
-  runtimeDisplayName,
+  runtimeWords,
 } from '@ferretry/plugin-runtimes/contract';
 
 /** The choice that makes a new empty folder instead of using a suggested one. */
@@ -88,21 +89,26 @@ export interface ReadyRuntime {
   /** What `POST /v1/ferrets` names: the runtime's wrapper. */
   readonly wrapper: string;
   readonly label: string;
+  /** The tool beside the name, and whose account when two read alike: "Codex", "Claude Code · sam@example.test". */
+  readonly hint: string;
 }
 
-/** The runtimes that can launch now, labelled by tool ("Claude", "Codex") unless two of one tool need telling apart. */
-export const readyRuntimes = (answer: unknown): readonly ReadyRuntime[] => {
+/** The runtimes that can launch now, each by the one name every screen gives it ("Claude", "Claude 2"), worked out over ALL runtimes. */
+export const readyRuntimes = (answer: unknown, logins?: readonly WordsLogin[]): readonly ReadyRuntime[] => {
   const parsed = RuntimeCatalogSchema.safeParse(answer);
   if (!parsed.success) return [];
   const catalog: RuntimeCatalog = parsed.data;
-  const ready = catalog.runtimes.filter(runtime => runtime.launch.available && runtime.disabled === undefined);
-  return ready.map(runtime => ({
-    wrapper: runtime.wrapper,
-    label:
-      ready.filter(other => other.harness === runtime.harness).length === 1
-        ? harnessWord(runtime.harness)
-        : runtimeDisplayName(runtime, ready),
-  }));
+  const words = runtimeWords(catalog.runtimes, logins);
+  return catalog.runtimes
+    .filter(runtime => runtime.launch.available && runtime.disabled === undefined)
+    .map(runtime => {
+      const each = words.get(runtime.name);
+      return {
+        wrapper: runtime.wrapper,
+        label: each?.name ?? runtime.name,
+        hint: each === undefined ? '' : [each.harness, each.who].filter(part => part !== undefined).join(' · '),
+      };
+    });
 };
 
 /** What a person is told when nothing can start a ferret. */

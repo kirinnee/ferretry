@@ -35,7 +35,7 @@ describe('the caller’s stop inside a turn the TV opened stops the work, once',
       await through(w);
       expect(handed(w)).toHaveLength(1);
       expect(waits(handed(w))).toHaveLength(1);
-      expect(w.r.sendIds.slice(w.sent)).toEqual(['spk123:stop:2']);
+      expect(w.r.sendIds.slice(w.sent)).toEqual(['spk123-stop-2']);
       // the TV's words are never sent, and the page never interrupts the work itself (the daemon's judge does, once)
       expect(w.driver.effects).not.toContain('interruptWork');
       expect(count(w.driver.effects, 'stop')).toBeGreaterThanOrEqual(1);

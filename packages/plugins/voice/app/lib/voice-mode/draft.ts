@@ -6,7 +6,7 @@
  *   - a snapshot in state `hearing` opens an empty draft for its turn (drawn as "…");
  *   - each whole revision of the turn's words REPLACES the draft's text (a revision is the whole sentence so far, never a piece);
  *     the `final` one is the text that will be sent;
- *   - the turn ending `sent` pins the draft to its send id (`<streamId>:<turn>`), and the chat row with that id replaces it; an earlier
+ *   - the turn ending `sent` pins the draft to its send id (`<streamId>-<turn>`), and the chat row with that id replaces it; an earlier
  *     turn whose words were held at a pause and joined into that send ends no turn of its own, so its draft goes when the send does;
  *   - the turn ending any other way (`dropped`, `failed`, `cancelled`, `heard`) removes it: the outcome sentence says what happened;
  *   - EXCEPT a turn the SPEAKER LOCK did not send (`dropped` with `other_speaker` or `speaker_unsure`): its words stay, marked

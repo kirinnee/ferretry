@@ -9,6 +9,7 @@
  * scan carries names only, and a signed-out tool is signed in afterwards with `login signin`.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import {
   type AccountChange,
   AccountChangeOutcomeSchema,
@@ -232,7 +233,8 @@ async function interview(deps: SetupDeps, prompt: OnboardPrompt, flags: SetupFla
   }
 
   const include: Harness[] = [];
-  for (const harness of scan.harnesses) {
+  // The one tool order, as every other place that offers tools.
+  for (const harness of inToolOrder(scan.harnesses, each => each.harness)) {
     if (!harness.installed) continue;
     out.report(renderHarnessScan(harness));
     const name = harnessName(harness.harness);

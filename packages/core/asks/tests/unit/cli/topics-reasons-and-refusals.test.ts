@@ -3,8 +3,6 @@ import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/
 import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
 
-const TOPIC_FILE =
-  'title: Release 5\npremise: We ship.\ntabs:\n  - { id: status, title: Status, type: status, body: ok }\n';
 const AGENDA_FILE = `agenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n`;
 const ITEM_FILE = `topic: A12
 title: Three jobs on the frame
@@ -48,10 +46,9 @@ function rig(file: string, reply: (route: string) => unknown = () => ({ id: 'A13
   return { calls, out, err, verb };
 }
 
-describe('--new and --reason, on the three verbs that make a topic, an agenda or an item', () => {
+describe('--new and --reason, on the two verbs that make an agenda or an item', () => {
   const CASES = [
-    { verb: 'topic new', args: [] as string[], file: TOPIC_FILE, what: 'topic', route: 'POST /v1/topics' },
-    { verb: 'topic agenda new', args: [], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
+    { verb: 'topic agenda new', args: [] as string[], file: AGENDA_FILE, what: 'agenda', route: 'POST /v1/agendas' },
     { verb: 'agenda add [ask...]', args: [], file: ITEM_FILE, what: 'question', route: 'POST /v1/agendas' },
   ];
   for (const { verb, args, file, what, route } of CASES) {

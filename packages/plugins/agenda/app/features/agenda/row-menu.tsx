@@ -7,10 +7,12 @@
  *
  * - **Later** and **Bring back** go through the one way an item is put off (`lib/later-act.ts`); an agenda's round is read at the press, and
  *   an agenda that has another title than its row by then is not put off: the owner has not seen it.
+ * - A **Request** goes through its own doors (`lib/request-acts.ts`), whatever kind of ask it is: Later, Bring back and, where the machine allows it, Put away.
  * - **Not needed** is asked once more, under the row, with the title the item has NOW: it is read at the press, and closing it names the version
  *   that was read, so an item rewritten since refuses instead of being closed unseen.
  * - A list this device only HELD (a locked machine) is read-only: its rows have no menu at all, a tap still opens one (owner ruling, 5.0).
- * - What the machine refuses, or nobody knows it took, is said under the row.
+ * - What the machine refuses, or nobody knows it took, is said under the row, once: a list whose rows tell the kept refusal themselves
+ *   (`rowsTell`, the Inbox) is not told it a second time here.
  */
 
 import { Ellipsis } from 'lucide-react';
@@ -25,6 +27,7 @@ import type { AnswerOutcome } from '../../lib/ask-answers.ts';
 import { readAsk } from '../../lib/ask-find.ts';
 import { laterAct } from '../../lib/later-act.ts';
 import { LATER_CHOICES } from '../../lib/later-times.ts';
+import { laterRequest, putAwayRequest } from '../../lib/request-acts.ts';
 import { rowActs } from '../../lib/row-acts.ts';
 import {
   Button,
@@ -61,6 +64,8 @@ export function useRowMenu({
   held,
   onOpen,
   answerOf,
+  topicOf,
+  rowsTell = false,
 }: {
   readonly runtime: AgendaRuntime;
   /** The list is what this device held: its rows have no menu until the machine has answered. */
@@ -68,6 +73,10 @@ export function useRowMenu({
   readonly onOpen: (row: AskRow) => void;
   /** The one-tap answer of a row, for a list whose rows do not carry it on their face. */
   readonly answerOf?: ((row: AskRow) => AskAnswer | undefined) | undefined;
+  /** The topic a row is on, for the menu's way to it ("Open topic: <name>"): the one place a topic is reached by a finger from the Inbox. */
+  readonly topicOf?: ((row: AskRow) => { readonly title: string; readonly open: () => void } | undefined) | undefined;
+  /** The rows of this list say by themselves why the last answer to them was not taken. */
+  readonly rowsTell?: boolean;
 }): { readonly doorOf: (row: AskRow) => RowMenuDoor | undefined; readonly menu: ReactNode } {
   const daemon = runtime.connection.daemonId;
   const links = useAgendaLinks();
@@ -102,10 +111,14 @@ export function useRowMenu({
     sending.current.add(row.id);
     setAsking(null);
     say(row.id, undefined);
+    // Kept on this device before it is heard here, so the row already stands there with the same sentence.
+    const tell = (words: string): void => {
+      if (!rowsTell || runtime.answers.refusalOf(daemon, row.id)?.message !== words) say(row.id, words);
+    };
     try {
-      if ((await run()) === 'maybe') say(row.id, NOT_SURE);
+      if ((await run()) === 'maybe') tell(NOT_SURE);
     } catch (failure) {
-      say(row.id, wordsOf(failure));
+      tell(wordsOf(failure));
     } finally {
       sending.current.delete(row.id);
     }
@@ -113,6 +126,10 @@ export function useRowMenu({
   const later = (row: AskRow, until: Date | null): Promise<void> =>
     act(row, async () => {
       const when = until?.toISOString() ?? null;
+      if (row.request !== undefined) {
+        await laterRequest(runtime, row, when);
+        return undefined;
+      }
       // The row is gone at the press; the menu waits for the machine's word, so a refusal is said on the row that came back.
       if (row.type !== 'agenda') return await (await laterAct(runtime, daemon, row, undefined, when)).outcome;
       const round = await readAgendaRound(runtime.client, row.id);
@@ -146,9 +163,11 @@ export function useRowMenu({
   const itemsFor = (row: AskRow): readonly ContextMenuItem[] => {
     const acts = rowActs(row);
     const answer = answerOf?.(row);
+    const topic = topicOf?.(row);
     const link = (): string => new URL(links.ask(daemon, boardOf(row), row.id), window.location.origin).href;
     return [
       { key: 'open', label: 'Open', onSelect: () => onOpen(row) },
+      ...(topic === undefined ? [] : [{ key: 'topic', label: `Open topic: ${topic.title}`, onSelect: topic.open }]),
       ...(answer === undefined
         ? []
         : [
@@ -185,6 +204,20 @@ export function useRowMenu({
         onSelect: () => void copy(row, row.ref, `Copied ${row.ref}.`),
       },
       { key: 'link', label: 'Copy link', onSelect: () => void copy(row, link(), 'Link copied.') },
+      ...(acts.putAway
+        ? [
+            {
+              key: 'put-away',
+              label: 'Put away',
+              separatorBefore: true,
+              onSelect: () =>
+                void act(row, async () => {
+                  await putAwayRequest(runtime, row);
+                  return undefined;
+                }),
+            },
+          ]
+        : []),
       ...(acts.notNeeded
         ? [
             {

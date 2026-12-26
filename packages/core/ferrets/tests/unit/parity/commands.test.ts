@@ -623,7 +623,7 @@ describe('commands parity', () => {
       expect(refused.calls).toEqual([]);
     });
 
-    test('V-0334 fy new starts a helper on a named --runtime (--auto refuses), with --model, --effort, --name, --task, --json', async () => {
+    test('V-0334 fy new starts a helper on a named --runtime or --auto (never both), with --model, --effort, --name, --task, --json', async () => {
       const named = run({ answers: startAnswers });
       expect(
         await named.verb('new [words...]', ['look', 'around'], {
@@ -647,18 +647,16 @@ describe('commands parity', () => {
           task: 'F3',
         },
       });
-      // `--auto` cannot choose a model yet: it refuses (exit 1) before anything is sent, whatever else is typed.
       const auto = run({ answers: startAnswers });
-      const sentence =
-        'fy new --auto cannot choose a model yet, so nothing was started. Run `fy recommend`: it lists the ready models, each with its start command.';
-      expect(await auto.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(1);
-      expect(auto.err.join('\n')).toContain(sentence);
-      expect(await auto.verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(1);
-      expect(auto.calls).toEqual([]);
+      expect(await auto.verb('new [words...]', ['look'], { auto: true, cwd: '/abs' })).toBe(0);
+      // `--auto` first asks the daemon what it would use (a read that starts nothing), then starts: the START carries `auto`.
+      expect(auto.calls.map(call => call.route)).toContain(FERRET_ROUTES.autoPreview);
+      expect(auto.calls.find(call => call.route === FERRET_ROUTES.start)?.init).toMatchObject({ body: { auto: true } });
       const both = run({ answers: startAnswers });
+      expect(await both.verb('new [words...]', ['look'], { auto: true, runtime: 'codex-beta' })).toBe(2);
+      expect(both.err.join('\n')).toContain('--auto picks the runtime and the login');
       expect(await both.verb('new [words...]', ['look'], { cwd: '/abs' })).toBe(2);
-      expect(both.err.join('\n')).toContain('name a --runtime');
-      expect(both.err.join('\n')).not.toContain('--auto');
+      expect(both.err.join('\n')).toContain('name a --runtime, or pass --auto');
       for (const flag of ['compact-at', 'request-id']) {
         expect(await both.verb('new [words...]', ['look'], { runtime: 'codex-beta', [flag]: 'x' })).toBe(2);
         expect(both.err.at(-1)).toContain(`--${flag}`);

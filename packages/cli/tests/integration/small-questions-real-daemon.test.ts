@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `core/asks/instructions/agenda.md` ("Every such
+ * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `plugins/agenda/instructions/agenda.md` ("Every such
  * message gets an item they can press Got it on" and the YAML example under "Items") teaches that small answers go on ONE topic,
  * `newTopic: "Small questions"` the first time and `topic: <its id>` from then on, each a `got-it` item with its own title. A made-up
  * ferret does exactly that with the REAL `fy` against a REAL `fyd`: the first message makes the topic and its item (the example of the
@@ -16,7 +16,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 setDefaultTimeout(180_000);
 
-const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
+const ASKS_RULE = join(import.meta.dir, '../../../plugins/agenda/instructions/agenda.md');
 const WITH_TOPICS = join(import.meta.dir, '../../../plugins/topics/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;

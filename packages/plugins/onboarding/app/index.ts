@@ -41,6 +41,11 @@ const stepperPanel = (client: PluginClient): AppComponent<PanelProps> =>
     ((await loadViews()).createStepperPanel as (client: PluginClient) => AppComponent<PanelProps>)(client),
   );
 
+const toolsTab = (client: PluginClient): AppComponent<SettingsProps> =>
+  lazyComponent<SettingsProps>(async () =>
+    ((await loadViews()).createToolsTab as (client: PluginClient) => AppComponent<SettingsProps>)(client),
+  );
+
 const setupTab = (client: PluginClient): AppComponent<SettingsProps> =>
   lazyComponent<SettingsProps>(async () =>
     ((await loadViews()).createSetupTab as (client: PluginClient) => AppComponent<SettingsProps>)(client),
@@ -72,7 +77,7 @@ export default provideToShell(
           'appearance-step': forSubject('onboarding.appearance', shellPanel('createAppearancePanel')(client)),
           'mcp-step': forSubject('onboarding.mcp', shellPanel('createMcpPanel')(client)),
         },
-        settings: { setup: setupTab(client) },
+        settings: { setup: setupTab(client), tools: toolsTab(client) },
         renderers: {},
       };
     },

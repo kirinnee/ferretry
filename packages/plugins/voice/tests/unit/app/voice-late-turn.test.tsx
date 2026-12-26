@@ -95,12 +95,12 @@ describe('ending the call while the machine was late with the last words', () =>
     expect(store.get('f1').notice).toBeNull();
   });
 
-  test('an end that already has its own notice keeps it', () => {
+  test('an end that already has its own notice says it first, and what became of the last words after it', () => {
     const store = createVoiceModeStore();
     store.start('f1', 'desk');
     store.setStatus('f1', { state: 'hearing', voice: 'none', sentence: BEHIND_SENTENCE, behind: true });
     store.end('f1', 'The machine could not be reached.');
-    expect(store.get('f1').notice).toBe('The machine could not be reached.');
+    expect(store.get('f1').notice).toBe('The machine could not be reached. Your last words were not sent.');
   });
 });
 

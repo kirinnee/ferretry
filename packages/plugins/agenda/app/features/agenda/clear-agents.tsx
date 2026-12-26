@@ -7,13 +7,15 @@
  * It decides nothing: `lib/agenda-clear-agents.ts` talks to each machine's daemon.
  */
 
-import { useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../../shell.ts';
 import {
   type ClearOutcome,
   type ClearPort,
   type ClearPreview,
   type ClearTarget,
+  type Refused,
   clearAgentsEverywhere,
   previewClearAgents,
 } from '../../lib/agenda-clear-agents.ts';
@@ -41,18 +43,36 @@ function MachineNotes({ names, why }: { readonly names: readonly string[]; reado
   );
 }
 
+/** One line per machine that refused this device, in the machine's own sentence. */
+function RefusedNotes({ rows }: { readonly rows: readonly Refused[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <ul aria-label="refused" className="my-2 text-cell text-muted" data-clear-refused="">
+      {rows.map(row => (
+        <li key={row.name}>
+          {row.name}: {row.said}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function namesOf(preview: ClearPreview, kind: 'unreachable'): readonly string[] {
   return preview.rows.filter(row => row.kind === kind).map(row => row.name);
 }
 
 function ConfirmBody({ preview }: { readonly preview: ClearPreview }) {
+  const refused = preview.rows.filter(row => row.kind === 'refused');
+  // Nothing is said of how many there are when no machine let this device count them.
+  const counted = preview.rows.some(row => row.kind === 'ready') || refused.length === 0;
   const lead =
     preview.total === 0
       ? 'No open asks from agent ferrets.'
       : `Dismiss ${items(preview.total)} from agent ferrets? Each is closed as "cleared: agent-ferret backlog".`;
   return (
     <div data-clear-confirm="">
-      <p className="mt-1 text-cell text-muted">{lead}</p>
+      {counted ? <p className="mt-1 text-cell text-muted">{lead}</p> : null}
+      <RefusedNotes rows={refused} />
       <MachineNotes names={namesOf(preview, 'unreachable')} why="could not be reached" />
     </div>
   );
@@ -64,6 +84,7 @@ function ResultBody({ outcome }: { readonly outcome: ClearOutcome }) {
       <p className="mt-1 text-cell text-muted">
         Dismissed {items(outcome.cleared)} from {outcome.ferrets} {outcome.ferrets === 1 ? 'ferret' : 'ferrets'}.
       </p>
+      <RefusedNotes rows={outcome.refused ?? []} />
       <MachineNotes names={outcome.unreachable} why="could not be reached" />
     </div>
   );
@@ -172,7 +193,7 @@ function ClearDialog({
         tabIndex={-1}
       >
         <h2 className="text-ui font-semibold" id="clear-agents-title">
-          {phase.kind === 'done' ? 'Agent ferrets cleared' : 'Clear all from agent ferrets'}
+          {phase.kind === 'done' ? 'Agent ferrets cleared' : 'Close what background ferrets asked'}
         </h2>
         <DialogBody phase={phase} />
         <DialogActions onClose={onClose} onConfirm={onConfirm} phase={phase} />
@@ -182,14 +203,27 @@ function ClearDialog({
 }
 
 export interface ClearAgentsControlProps {
+  /** "Sort quickly": offered in the same menu while there are rows to sort. */
+  readonly sort?: { readonly rows: number; readonly onSort: () => void } | undefined;
   /** The machines the clear may reach: every one the Inbox shows rows from. */
   readonly targets: readonly ClearTarget[];
   readonly port: ClearPort;
 }
 
-/** The button under the Agents filter, and the confirm and result it opens. */
-export function ClearAgentsControl({ targets, port }: ClearAgentsControlProps) {
+/** The "…" menu at the head of the Inbox with its one entry, and the confirm and result it opens. */
+export function ClearAgentsControl({ targets, port, sort }: ClearAgentsControlProps) {
   const [phase, setPhase] = useState<ClearPhase>({ kind: 'idle' });
+  const menu = useRef<HTMLDetailsElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // A press BESIDE the open menu closes it (the press goes on to what it lands on, as it would anyway).
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (event: PointerEvent): void => {
+      if (menu.current !== null && !menu.current.contains(event.target as Node)) menu.current.removeAttribute('open');
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [menuOpen]);
   const begin = (): void => {
     setPhase({ kind: 'reading' });
     void previewClearAgents(targets, port).then(preview => setPhase({ kind: 'confirm', preview }));
@@ -200,9 +234,56 @@ export function ClearAgentsControl({ targets, port }: ClearAgentsControlProps) {
   };
   return (
     <div className="fy-attn-inbox__bulk" data-agenda-clear-agents="">
-      <button className="kt-btn" data-agenda-clear-agents-button="" onClick={begin} type="button">
-        Clear all from agent ferrets
-      </button>
+      <details
+        className="fy-more-menu"
+        onKeyDown={event => {
+          // ESCAPE CLOSES ONLY THE MENU: the sheet it stands in keeps the page (it leaves a key a control inside it already used).
+          if (event.key !== 'Escape' || menu.current === null || !menu.current.open) return;
+          event.preventDefault();
+          menu.current.removeAttribute('open');
+          menu.current.querySelector<HTMLElement>('summary')?.focus();
+        }}
+        onToggle={event => {
+          const open = event.currentTarget.open;
+          setMenuOpen(open);
+          // Focus is in the menu when it opens (a press may leave it elsewhere), so that Escape reaches it first.
+          if (open && !event.currentTarget.contains(document.activeElement))
+            event.currentTarget.querySelector<HTMLElement>('summary')?.focus();
+        }}
+        ref={menu}
+      >
+        <summary aria-label="More" data-agenda-more="">
+          <MoreHorizontal aria-hidden="true" size={20} />
+        </summary>
+        <div className="fy-more-menu__list" role="menu">
+          {sort === undefined || sort.rows === 0 ? null : (
+            <button
+              className="kt-btn"
+              data-sort-quickly=""
+              onClick={() => {
+                menu.current?.removeAttribute('open');
+                sort.onSort();
+              }}
+              role="menuitem"
+              type="button"
+            >
+              Sort quickly
+            </button>
+          )}
+          <button
+            className="kt-btn"
+            data-agenda-clear-agents-button=""
+            onClick={() => {
+              menu.current?.removeAttribute('open');
+              begin();
+            }}
+            role="menuitem"
+            type="button"
+          >
+            Close what background ferrets asked
+          </button>
+        </div>
+      </details>
       <ClearDialog onClose={() => setPhase({ kind: 'idle' })} onConfirm={confirm} phase={phase} />
     </div>
   );

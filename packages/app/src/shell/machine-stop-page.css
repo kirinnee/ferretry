@@ -13,8 +13,11 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
   max-width: 34rem;
+  overflow-wrap: anywhere;
   padding: 28px 24px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-panel, 13px);
@@ -57,6 +60,22 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;
+}
+/* Closed until a person needs it. */
+.fy-stop__trouble {
+  width: 100%;
+  min-width: 0;
+}
+.fy-stop__trouble > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.fy-stop__trouble > * + * {
+  margin-top: 12px;
 }
 /* One way to update: its question, what it does, its line with the copy. A quiet rule between ways, no card inside the card. */
 .fy-stop__way {
@@ -105,4 +124,9 @@
   .fy-stop__main {
     width: 100%;
   }
+}
+/* Since when it has not answered: one plain line under the why. */
+.fy-stop__since {
+  margin: 0;
+  color: var(--fg);
 }

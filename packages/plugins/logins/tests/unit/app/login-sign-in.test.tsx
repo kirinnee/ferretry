@@ -182,7 +182,7 @@ describe('LoginSignIn', () => {
     expect(
       view.container.querySelector('[data-claude-login-identity]')?.getAttribute('data-claude-login-identity'),
     ).toBe('claude-work');
-    expect(view.container.querySelector('h3')?.textContent).toBe('you@example.com (work)');
+    expect(view.container.querySelector('h3')?.textContent).toBe('Claude · work');
     const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'the-code-on-the-page');
     await click(button(view.container, 'Finish sign-in'), 'Finish sign-in');

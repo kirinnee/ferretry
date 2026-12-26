@@ -21,6 +21,18 @@ const rule = (css: string, selector: string): string =>
 describe("the chat's own stylesheet", () => {
   const css = read('chat/chat.css');
 
+  it('keeps the gap of a change of turn round the Board press card, after the rules of the grey line it is drawn with', () => {
+    const own = css.indexOf('[data-board-press][data-transcript-after]');
+    const next = css.indexOf("[data-board-press] + [data-transcript-density='message']");
+    const chrome = css.indexOf("[data-transcript-density='chrome'][data-transcript-after='message']");
+    // both rules come AFTER the chrome ones of equal weight, so they win; and a first row (no after attribute) is never matched
+    expect(chrome).toBeGreaterThan(-1);
+    expect(own).toBeGreaterThan(chrome);
+    expect(next).toBeGreaterThan(own);
+    expect(css.slice(own, own + 260)).toContain('margin-top: var(--flow-turn)');
+    expect(css.slice(next, next + 260)).toContain('margin-top: var(--flow-turn)');
+  });
+
   it('is in the half’s stylesheet list, ahead of the rows that build on it', () => {
     const list = read('styles.css');
     const imports = [...list.matchAll(/@import '([^']+)';/gu)].map(match => match[1]);

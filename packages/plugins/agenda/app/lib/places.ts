@@ -1,25 +1,24 @@
 /**
- * THE FOUR PLACES (docs/agenda.md "The four places"): Requests, Inbox, Topics and Log, as pure decisions over the ask rows a
- * Find page holds. Nothing here reads, sends or draws: `features/places` draws them, `ask-answer.ts` still decides what an
- * answer is, and the daemon still stores every row once. The Log is a VIEW (`places-log.ts`), never a second store.
+ * THE ONE INBOX, as pure decisions over the ask rows a Find page holds: the Requests (the first group), then the agenda items under four filters.
+ * Nothing here reads, sends or draws: `features/places` draws them, `ask-answer.ts` still decides what an answer is, and the daemon still stores
+ * every row once.
  *
- * What counts as a Request: a row on the owner's turn that stops work and cannot wait for the next look at the Inbox. Today a
- * row says so in two ways: a secure entry (`input`, which only the shared Requests modal may take) and an interrupt-now
- * urgency (3). The ask fields that will say it outright (expiry, default, place) are not stored yet; when they are, THIS file is
- * the one place that changes.
+ * A Request is not an agenda item (owner, 25 Dec 2026): it has a list of its own, and every read of the items asks for `requests: 'none'`.
+ * What counts as a Request is the MACHINE's word, never this file's: a row carries `request` when it is one (`requestMark`, Asks).
  */
 
+import { withoutTwins } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
+import { needsYouCount, questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
-export const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
+const PLACES = ['inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
 
 export const PLACE_LABELS: Readonly<Record<Place, string>> = {
-  requests: 'Requests',
   inbox: 'Inbox',
   topics: 'Topics',
   log: 'Log',
@@ -42,40 +41,48 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 
 // ─── what each place reads ──────────────────────────────────────────────────────────────────────────────────────
 
-/** Requests and the Inbox are ONE read: every open ask, urgent first. */
+/** The Inbox's read: every open ask that is no Request, urgent first. */
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
-/** The topics you follow. */
-export const TOPICS_QUERY: AskQuery = { state: ['open'], type: ['topic'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
-export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Archived topics, newest first: the Log's second source. */
-export const ARCHIVED_QUERY: AskQuery = {
-  state: ['archived'],
+/** The topics you follow. Never the topic an older build made beside a Request. */
+export const TOPICS_QUERY: AskQuery = {
+  state: ['open'],
   type: ['topic'],
+  requests: 'none',
   sort: '-at',
   limit: AGENDA_FIRST_PAGE,
 };
+/**
+ * Closed items, newest first: the Inbox's Done filter. A Request that is over stands here too (it asks for nothing any more, and Done says what became
+ * of it); the small agenda an older build made beside it does not (`doneOf`).
+ */
+export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
 
 // ─── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Whether a row is a Request: open, on the owner's turn, and either a secure entry or interrupt-now. */
-export const isRequest = (row: AskRow): boolean =>
-  row.state === 'open' &&
-  row.waiting === 'owner' &&
-  row.type !== 'topic' &&
-  row.type !== 'notice' &&
-  (row.type === 'input' || row.urgency === 3);
+/** The open Requests, waiting and parked: a list of their own, the first group of the Inbox. What a Request is, is the machine's word (`request`). */
+export const REQUESTS_QUERY: AskQuery = {
+  state: ['open'],
+  requests: 'only',
+  sort: '-urgency',
+  limit: AGENDA_FIRST_PAGE,
+};
 
-/** Whether a Request opens the shared Requests modal (a secure entry); any other opens its own page. */
-export const opensRequestModal = (row: AskRow): boolean => row.type === 'input';
+/** An open row the machine marked as a Request; a row without the mark is an item, whatever list it came in. */
+const openRequests = (rows: readonly AskRow[], waiting: AskRow['waiting']): readonly AskRow[] =>
+  withoutTwins(rows.filter(row => row.state === 'open' && row.request !== undefined && row.waiting === waiting));
 
-/** The open Requests, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
+/** The Requests that wait on the owner, each once, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
-  rows
-    .filter(isRequest)
+  openRequests(rows, 'owner')
     .map((row, index) => ({ row, index }))
     .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
     .map(({ row }) => row);
+
+/** The Requests the owner put off, the one coming back first: they wait on nobody now, but stand where he can take them back. */
+export const parkedRequestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
+  [...openRequests(rows, 'snoozed')].sort(
+    (a, b) => Date.parse(a.snoozedUntil ?? '') - Date.parse(b.snoozedUntil ?? '') || a.id.localeCompare(b.id),
+  );
 
 // ─── inbox ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -83,7 +90,7 @@ export const INBOX_FILTERS = ['needs', 'updates', 'later', 'done'] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
-  needs: 'Needs an answer',
+  needs: 'Needs you',
   updates: 'Updates',
   later: 'Later',
   done: 'Done',
@@ -93,16 +100,17 @@ export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
 const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
   row.waiting === 'snoozed' ? 'later' : row.type === 'notice' || row.waiting === 'ferret' ? 'updates' : 'needs';
 
-const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && !isRequest(row);
+/** Never a Request: the query leaves them out, and a row that still carries the machine's mark (a stale page) is not drawn here either. */
+const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && row.request === undefined;
 
-/** The rows under one open filter, in the order the page gave them. `done` reads the closed list instead: see {@link doneOf}. */
+/** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
-  rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter);
+  questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 
-/** Closed agendas, newest first; a topic is never a Done row. */
+/** What is over, newest first; a topic is never a Done row, nor the small agenda an older build made beside a Request. */
 export const doneOf = (rows: readonly AskRow[]): readonly AskRow[] =>
   rows
-    .filter(row => row.state !== 'open' && row.type !== 'topic')
+    .filter(row => row.state !== 'open' && row.type !== 'topic' && row.request !== 'twin')
     .slice()
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
@@ -119,8 +127,13 @@ export const countLabel = (count: number, cut: boolean): string =>
 
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
-export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({
-  needs: inboxRows(rows, 'needs').length,
+/**
+ * "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26), which come from a list
+ * of their own. The items by {@link needsYouCount}, and every Request once, whatever its kind (an ended login is a notice and waits all the
+ * same): the rule of the nav badge, so the two never differ.
+ */
+export const inboxCounts = (rows: readonly AskRow[], requests: readonly AskRow[] = []): InboxCounts => ({
+  needs: needsYouCount(rows.filter(row => row.request === undefined)) + requests.length,
   updates: inboxRows(rows, 'updates').length,
   later: inboxRows(rows, 'later').length,
 });

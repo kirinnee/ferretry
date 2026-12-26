@@ -29,7 +29,7 @@ describe('the feature, its routes and its settings entry', () => {
     expect((manifest.ui?.screens ?? []).map(screen => screen.id).toSorted()).toEqual(['flow', 'setup', 'steps']);
     const half = app.build?.({ manifest: app.manifest, client: {} as PluginClient });
     expect(Object.keys(half?.screens ?? {}).toSorted()).toEqual(['flow', 'setup', 'steps']);
-    expect(Object.keys(half?.settings ?? {})).toEqual(['setup']);
+    expect(Object.keys(half?.settings ?? {})).toEqual(['setup', 'tools']);
     expect(Object.keys(half?.panels ?? {})).toEqual([
       'first-run-stepper',
       'agents-step',

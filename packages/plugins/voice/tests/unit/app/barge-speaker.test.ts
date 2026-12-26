@@ -22,6 +22,7 @@ function rig() {
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
     stop: () => effects.push('stop'),
+    retire: () => undefined,
     interruptWork: () => effects.push('interruptWork'),
   });
   let units = 0;
@@ -236,12 +237,19 @@ describe('barge-in while locked', () => {
     expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('two words never judged stay paused until the pause’s own bound (the reply is given back)', () => {
+  test('two words never judged stay paused while the machine’s turn is open over the reply, and are given back when it drops the turn', () => {
     const r = rig();
     r.hearing(locked());
     r.feed(SPEECH, 10);
     r.wiring.words({ turn: 3, text: 'please change' });
     r.feed(ROOM, 100);
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.snapshot({
+      state: 'listening',
+      turn: 3,
+      began: 0,
+      last: { turn: 3, outcome: 'dropped', code: 'speaker_unsure' },
+    });
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 
@@ -306,6 +314,7 @@ describe('barge-in while locked', () => {
       pause: () => effects.push('pause'),
       resume: () => effects.push('resume'),
       stop: () => effects.push('stop'),
+      retire: () => undefined,
       interruptWork: () => effects.push('interruptWork'),
     });
     for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);
@@ -323,6 +332,7 @@ function workRig() {
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
     stop: () => effects.push('stop'),
+    retire: () => undefined,
     interruptWork: () => effects.push('interruptWork'),
   });
   for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, false, true);

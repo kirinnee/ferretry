@@ -2,7 +2,11 @@
  * WHOSE TURN AN ITEM IS AFTER ITS FERRET WROTE ON IT (the owner, 2026-12-25: an item they replied to "should stay slepted … until a new
  * requirement from me comes up"). ONE rule for every write: an item the owner answered comes back only when the round now standing on it ASKS
  * something of them. A result, an update or a Got it is written, and the item goes on sleeping: open, waiting on its ferret, which every list
- * already shows apart from what needs the owner. What decides is the stored type of the round, never what the ferret calls its write.
+ * already shows apart from what needs the owner.
+ *
+ * A Got it waits for a PRESS, and what waits for a press counts (the owner, the same evening: "anything that requires user action (including
+ * ack), should be (1)"). So one comes back too when it answers the owner's typed words, once: after the press it sleeps like any other. The
+ * result of what they decided by a press waits for none. The ferret may say otherwise (`ack`): "I am on it", or "it could not be done".
  */
 import type { AgendaAction, AgendaRound, AnswerInput, ItemPage } from '../../../contract/v2/index.ts';
 import type { AskDb } from '../store/rows.ts';
@@ -17,20 +21,27 @@ export const asksTheOwner = (
     ? (page.steps ?? []).some(step => !Object.hasOwn(page.ticks.done, step.id))
     : action.type !== 'got-it';
 
+/** Whether the owner answered with their own words (typed, not pressed): an answer that filled no field and picked no option. */
+export const inOwnWords = (answer: Pick<AnswerInput, 'effect'> | undefined): boolean => answer?.effect === 'clarify';
+
+/** Whether what is written now waits for the owner: it asks something, or it is a Got it they have to press. `theirs`: their last answer on the item. */
+export const waitsForThem = (
+  asks: boolean,
+  theirs: Pick<AnswerInput, 'effect'> | undefined,
+  ack: boolean | undefined,
+): boolean => asks || (ack ?? inOwnWords(theirs));
+
 /** Whether the owner answered it and its ferret wrote since, asking nothing: it sleeps with new words on it. */
 export const sleepsWithWords = (row: Pick<AskDb, 'state' | 'waiting'>): boolean =>
   row.state === 'open' && row.waiting === 'ferret';
 
 /** Whose turn it is once the round is written, or `undefined`: the owner has not answered it, so nothing moves. */
-export const turnAfter = (row: Pick<AskDb, 'state' | 'waiting'>, asks: boolean): 'owner' | 'ferret' | undefined =>
-  row.state === 'answered' || sleepsWithWords(row) ? (asks ? 'owner' : 'ferret') : undefined;
+export const turnAfter = (row: Pick<AskDb, 'state' | 'waiting'>, waits: boolean): 'owner' | 'ferret' | undefined =>
+  row.state === 'answered' || sleepsWithWords(row) ? (waits ? 'owner' : 'ferret') : undefined;
 
 /** How many rounds stood when the owner last answered (0: never): the round their answer is filed on is that one. */
 export const lastAnswered = (rounds: readonly AgendaRound[]): number =>
   rounds.findLastIndex(round => round.reply !== undefined) + 1;
-
-/** Whether the owner answered with their own words (typed, not pressed): an answer that filled no field and picked no option. */
-export const inOwnWords = (answer: Pick<AnswerInput, 'effect'> | undefined): boolean => answer?.effect === 'clarify';
 
 /**
  * What a round asks, in words, for "is this the question they already answered?". A choice is its title and its need ("Paint the door?", then

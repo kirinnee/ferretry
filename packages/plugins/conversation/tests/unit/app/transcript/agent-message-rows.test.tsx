@@ -315,6 +315,27 @@ describe('a Ferretry message from any part of Ferretry', () => {
     expect(textOf(view)).toContain('fy signal working');
   });
 
+  test('J23: a note with more to say is one line (its first) plus Show, and Show opens the WHOLE text, first line included', () => {
+    const view = render(
+      <TranscriptRow
+        entry={entryFor('Agenda', 'You ended your turn without raising the item.\n\nRaise it, or say why not.')}
+      />,
+    );
+    const line = view.root.findByProps({ className: 'fy-system-line' });
+    expect(line.children.join('')).toBe('You ended your turn without raising the item.');
+    run(() => view.root.findByProps({ className: 'fy-system-details' }).props.onClick());
+    const detail = view.root.findByProps({ 'data-ferretry-detail': '' });
+    expect(detail.findByType('p').children.join('')).toBe(
+      'You ended your turn without raising the item.\n\nRaise it, or say why not.',
+    );
+  });
+
+  test('a note that is only its headline has no Show and nothing hidden', () => {
+    const view = render(<TranscriptRow entry={entryFor('Agenda', 'Still with us?')} />);
+    expect(view.root.findAllByProps({ className: 'fy-system-details' })).toHaveLength(0);
+    expect(textOf(view)).toContain('Still with us?');
+  });
+
   test('draws the same row while it travels as a ledger row', () => {
     const { send } = entryFor('Warden', 'Still with us?');
     const view = render(<TranscriptRow entry={{ id: 'l1', kind: 'ledger', text: send.message, ledger: send }} />);

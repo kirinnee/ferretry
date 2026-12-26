@@ -21,6 +21,14 @@ const draw = async (text: string) => {
 };
 
 describe('VoiceMarkerBody', () => {
+  test('a line the Board wrote passes through this panel untouched: the chat’s own words, not a marker', async () => {
+    const view = await draw(
+      'The owner pressed "Commit it" on the result of &F2. Then tell the owner here what you committed.',
+    );
+    expect(view.container.querySelector('[data-fallback]')?.textContent).toBe('plain words');
+    expect(view.container.querySelector('[data-voice-marker]')).toBeNull();
+  });
+
   test('draws a spoken turn as a “Spoken” chip and the words, with no raw marker anywhere', async () => {
     const view = await draw(formatSpokenTurn('check the logs'));
     expect(view.container.querySelector('[data-voice-marker="spoken"]')?.textContent).toBe('Spoken');

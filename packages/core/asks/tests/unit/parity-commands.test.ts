@@ -78,6 +78,17 @@ describe('the verbs Agenda owns for the items on a board', () => {
     const t = run();
     expect(await t.verb('agenda done <id>', ['A3'], { note: 'shipped' })).toBe(0);
     expect(t.posted()[0]).toEqual({ action: 'resolve', id: 'A3', note: 'shipped' });
+    for (const [flag, ack] of [
+      ['ack', true],
+      ['no-ack', false],
+    ] as const) {
+      const told = run();
+      expect(await told.verb('agenda done <id>', ['A3'], { result: 'It broke.', [flag]: true }), flag).toBe(0);
+      expect(told.posted()[0], flag).toEqual({ action: 'resolve', id: 'A3', result: 'It broke.', ack });
+    }
+    const both = run();
+    expect(await both.verb('agenda done <id>', ['A3'], { result: 'It broke.', ack: true, 'no-ack': true })).not.toBe(0);
+    expect(both.posted()).toEqual([]);
     const choice = run();
     await choice.verb('agenda done <id>', ['A3'], { choice: 'EU' });
     expect(choice.posted()[0]).toMatchObject({ response: { kind: 'multiple-choice', choice: 'EU' } });

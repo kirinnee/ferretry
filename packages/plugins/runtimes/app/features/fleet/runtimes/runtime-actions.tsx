@@ -28,7 +28,7 @@ import { machineSettings } from '../machine/machine-settings.ts';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { changeRefusalSentence, isNotConfirmed } from '../shell/apply-change.ts';
 import type { MoveFerret } from '../../../lib/move-ferret.ts';
-import { type RuntimeWords, nameIn } from '../../../lib/runtime-words.ts';
+import { type RuntimeWords, nameIn } from '../../../../contract/index.ts';
 import {
   blocksAsDefault,
   defaultCandidates,

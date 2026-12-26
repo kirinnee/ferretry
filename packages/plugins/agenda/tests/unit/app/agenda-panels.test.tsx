@@ -66,12 +66,35 @@ describe('a ferret’s agenda panel', () => {
     expect(root.querySelector('[data-asks-group="needs-you"] .fy-ask-row__from')?.textContent).toBe('Ms-98');
   });
 
+  it('says that more waits behind a long list, and reads on until the end', async () => {
+    const at = (n: number, next?: string) => page([row(n, { from: 'ferret-1' })], next);
+    const table = tableOf(
+      askWorld({ '': at(1, 'p2'), p2: at(2, 'p3'), p3: at(3, 'p4'), p4: at(4, 'p5'), p5: at(5) }),
+      DAEMON,
+    );
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    const count = () => root.querySelector('.fy-asks__count')?.textContent;
+    expect(count()).toBe('4+');
+    await click(root, '[data-asks-more]');
+    expect(count()).toBe('5');
+    expect(root.querySelector('[data-asks-more]')).toBeNull();
+  });
+
   it('opens an ask on its own page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
     await click(root, '[data-ask="A3"] button');
     expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
+  });
+
+  it('says “Nothing asked.” of a ferret that only keeps a topic: a topic is no item', async () => {
+    const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
+    const Panel = createAgendaPanel(tableOf(askWorld({ '': page([topic]) }), DAEMON).runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    expect(root.querySelector('[data-agenda-tab-empty]')?.textContent).toBe('Nothing asked.');
+    expect(root.textContent).not.toContain('The garden');
   });
 
   it('says “Nothing asked.” of a ferret whose whole list is empty, and “Reading…” until it has read it all', async () => {
@@ -99,14 +122,31 @@ describe('a ferret’s agenda panel', () => {
   });
 });
 
-describe('the agenda chip above the composer', () => {
+/** The chat's own foot: the place the composer keeps for the agenda number, beside the panel that fills it. */
+const Foot = ({ children, reply = false }: { readonly children: ReactNode; readonly reply?: boolean }) => (
+  <div className="fy-chat-input">
+    <div className={reply ? 'fy-ask-reply' : undefined} data-ask-reply={reply ? '' : undefined}>
+      <span className="fy-composer-agenda" data-dock-place="agenda" />
+    </div>
+    {children}
+  </div>
+);
+
+describe('the agenda number in the row under the message box (T3)', () => {
   const line = (root: HTMLElement) => root.querySelector('[data-agenda-line]');
   const sheet = (root: HTMLElement) => root.querySelector('[data-agenda-drawer]');
   const chipOf = async (rows: readonly ReturnType<typeof row>[], next: string | null = null) => {
     const table = tableOf(askWorld({ '': page([...rows], next) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    return { table, root: await draw(<Panel {...props('ferret-1')} />) };
+    return {
+      table,
+      root: await draw(
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>,
+      ),
+    };
   };
 
   it('draws nothing without a ferret, or for an empty one', async () => {
@@ -116,15 +156,45 @@ describe('the agenda chip above the composer', () => {
     expect((await draw(<Panel {...props('')} />)).innerHTML).toBe('');
   });
 
+  it('is not drawn for a ferret that only keeps a topic, and never counts or lists a topic beside an item', async () => {
+    const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
+    expect(line((await chipOf([topic])).root)).toBeNull();
+    await mounted?.unmount();
+    const { root } = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you');
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.textContent).toContain('Pick a colour');
+    expect(sheet(root)?.textContent).not.toContain('The garden');
+  });
+
+  it('counts a Got it like a question and lists it after the questions, however urgent', async () => {
+    const { root } = await chipOf([
+      row(1, { title: 'The bus goes', from: 'ferret-1', gotIt: 'again', urgency: 3 }),
+      row(2, { title: 'Pick a colour', from: 'ferret-1' }),
+    ]);
+    expect(line(root)?.getAttribute('aria-label')).toContain('2 need you');
+    await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('[data-ask]') ?? [])].map(each => each.getAttribute('data-ask'))).toEqual(
+      ['A2', 'A1'],
+    );
+  });
+
   it('is a button that counts the list’s groups, and a tap opens the ferret’s LIST over the chat, never another page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
     const chip = line(root) as HTMLButtonElement;
     expect(chip.tagName).toBe('BUTTON');
-    expect(chip.textContent).toBe('Agenda · 2 need you');
-    expect(chip.getAttribute('aria-label')).toBe('Agenda: 2 need you, 1 with the ferret');
+    expect(chip.textContent).toBe('2');
+    expect(chip.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 with the ferret');
+    // The number stands in the composer's own place, not in a row of its own above the box.
+    expect(chip.closest('[data-dock-place="agenda"]')).not.toBeNull();
+    expect(root.querySelector('.fy-agenda-chip-row')).toBeNull();
     expect(chip.getAttribute('data-tone')).toBe('needs');
     // The ferret's own list, read ONCE, and no names for a chip that never says them.
     expect(listRequests(table)).toBe(1);
@@ -152,7 +222,12 @@ describe('the agenda chip above the composer', () => {
       row(10, { title: 'It wrote back', from: 'ferret-1', type: 'agenda', waiting: 'ferret' }),
       row(11, { title: 'Now, please', from: 'ferret-1', urgency: 3, at: '2026-12-09T11:00:00.000Z' }),
     ]);
-    expect(line(root)?.textContent).toBe('Agenda · 3 need you, 1 urgent · 1 new answer');
+    // The number is what needs the owner; a new answer is a dot on it and in the spoken name, never lost.
+    expect(line(root)?.textContent).toBe('3');
+    expect(line(root)?.querySelector('[data-new-answer]')).not.toBeNull();
+    expect(line(root)?.getAttribute('aria-label')).toBe(
+      'Agenda, 3 need you, 1 urgent, 1 new answer, 2 with the ferret, 1 later, 1 to read',
+    );
     await click(root, '[data-agenda-line]');
     const drawn = [...(sheet(root)?.querySelectorAll('[data-asks-group]') ?? [])].map(group => [
       group.getAttribute('data-asks-group'),
@@ -205,6 +280,10 @@ describe('the agenda chip above the composer', () => {
     await mounted?.unmount();
     const { root } = await chipOf([...MIXED], 'page-2');
     await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('.fy-asks__count') ?? [])].map(each => each.textContent)).toEqual([
+      '2+',
+      '1+',
+    ]);
     await click(root, '[data-agenda-drawer-all]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
@@ -243,7 +322,11 @@ describe('the agenda chip above the composer', () => {
     const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
     await click(root, '[data-agenda-line]');
     expect(sheet(root)).not.toBeNull();
     let clear = (): void => undefined;
@@ -257,6 +340,95 @@ describe('the agenda chip above the composer', () => {
     expect(sheet(root)).toBeNull();
   });
 
+  it('stays while ONE open item of this ferret exists, whatever its agenda mode says (an item stays until it is answered)', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = false;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(line(root)?.textContent).toBe('1');
+    // And the side toggle does not count it a second time: the chat draws the number.
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
+  });
+
+  it('says the chat HAS its place even when a shown permission card leaves no number, so the side toggle does not count that wait a second time', async () => {
+    const table = tableOf(askWorld({ '': page([PERMISSION]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const clear = reportHarnessPromptCard('ferret-1', 'permission', DIALOG_ID);
+    try {
+      const root = await draw(
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>,
+      );
+      expect(line(root)).toBeNull();
+      expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
+    } finally {
+      await interact(() => clear());
+    }
+  });
+
+  it('says it has no place in an opened item’s box, so the side toggle counts there', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    await draw(
+      <Foot reply>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
+  });
+
+  it('is not drawn at 0: no open item, no number (the chat still has its place, and the side toggle has nothing to count)', async () => {
+    const table = tableOf(askWorld({ '': page([]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(line(root)).toBeNull();
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
+  });
+
+  it('is not drawn in an opened item’s own box (a second way to the same place), and not where the chat keeps no place for it', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    expect(
+      line(
+        await draw(
+          <Foot reply>
+            <Panel {...props('ferret-1')} />
+          </Foot>,
+        ),
+      ),
+    ).toBeNull();
+    await mounted?.unmount();
+    expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
+  });
+
+  it('draws only a zero-size anchor in the slot, so the slot pays no gap for it', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    const Panel = createAgendaLinePanel(table.runtime);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    const children = [...root.querySelectorAll('.fy-chat-input > *')].filter(
+      each => !each.hasAttribute('data-ask-reply') && !each.querySelector('[data-dock-place]'),
+    );
+    expect(children.map(each => each.getAttribute('data-dock-anchor'))).toEqual(['']);
+    expect(root.querySelector('.fy-agenda-chip-row')).toBeNull();
+  });
+
   it('says an urgent item in words, not by colour alone', async () => {
     const table = tableOf(
       askWorld({ '': page([row(1, { from: 'ferret-1', urgency: 3 }), MIXED[1] as never]) }),
@@ -264,8 +436,13 @@ describe('the agenda chip above the composer', () => {
     );
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 2 need you, 1 urgent');
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(line(root)?.textContent).toBe('2');
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you, 1 urgent');
     expect(line(root)?.getAttribute('data-tone')).toBe('urgent');
   });
 
@@ -273,8 +450,13 @@ describe('the agenda chip above the composer', () => {
     const table = tableOf(askWorld({ '': page([MIXED[0] as never, MIXED[2] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(line(root)?.textContent).toBe('1');
+    expect(line(root)?.getAttribute('aria-label')).toMatch(/^Agenda, 1 needs you/);
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {
@@ -284,8 +466,12 @@ describe('the agenda chip above the composer', () => {
     );
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 2 with the ferret');
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(line(root)?.textContent).toBe('2');
     expect(line(root)?.getAttribute('data-tone')).toBe('quiet');
   });
 
@@ -320,8 +506,12 @@ describe('the agenda chip above the composer', () => {
     const Panel = createAgendaLinePanel(table.runtime);
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
-      const root = await draw(<Panel {...props('ferret-1')} />);
-      expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
+      const root = await draw(
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>,
+      );
+      expect(line(root)?.textContent).toBe('1');
     } finally {
       await interact(() => clear());
     }
@@ -333,7 +523,15 @@ describe('the agenda chip above the composer', () => {
     const Panel = createAgendaLinePanel(table.runtime);
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
-      expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
+      expect(
+        line(
+          await draw(
+            <Foot>
+              <Panel {...props('ferret-1')} />
+            </Foot>,
+          ),
+        ),
+      ).toBeNull();
     } finally {
       await interact(() => clear());
     }
@@ -343,7 +541,15 @@ describe('the agenda chip above the composer', () => {
     const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
+    expect(
+      line(
+        await draw(
+          <Foot>
+            <Panel {...props('ferret-1')} />
+          </Foot>,
+        ),
+      )?.textContent,
+    ).toBe('1');
   });
 
   it('counts it when only the other kind of card is shown, or another ferret’s', async () => {
@@ -355,7 +561,15 @@ describe('the agenda chip above the composer', () => {
       reportHarnessPromptCard('ferret-2', 'dialog', DIALOG_ID),
     ];
     try {
-      expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
+      expect(
+        line(
+          await draw(
+            <Foot>
+              <Panel {...props('ferret-1')} />
+            </Foot>,
+          ),
+        )?.textContent,
+      ).toBe('1');
     } finally {
       await interact(() => {
         for (const clear of clears) clear();
@@ -369,7 +583,15 @@ describe('the agenda chip above the composer', () => {
     const Panel = createAgendaLinePanel(table.runtime);
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
-      expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
+      expect(
+        line(
+          await draw(
+            <Foot>
+              <Panel {...props('ferret-1')} />
+            </Foot>,
+          ),
+        )?.textContent,
+      ).toBe('1');
     } finally {
       await interact(() => clear());
     }
@@ -382,7 +604,15 @@ describe('the agenda chip above the composer', () => {
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       // The dialog's card is shown; the permission wait (same prompt id, another kind) still counts.
-      expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
+      expect(
+        line(
+          await draw(
+            <Foot>
+              <Panel {...props('ferret-1')} />
+            </Foot>,
+          ),
+        )?.textContent,
+      ).toBe('1');
     } finally {
       await interact(() => clear());
     }
@@ -395,7 +625,15 @@ describe('the agenda chip above the composer', () => {
     const Panel = createAgendaLinePanel(table.runtime);
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
-      expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
+      expect(
+        line(
+          await draw(
+            <Foot>
+              <Panel {...props('ferret-1')} />
+            </Foot>,
+          ),
+        )?.textContent,
+      ).toBe('1');
     } finally {
       await interact(() => clear());
     }
@@ -407,10 +645,14 @@ describe('the agenda chip above the composer', () => {
     const Panel = createAgendaLinePanel(table.runtime);
     const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
-      const root = await draw(<Panel {...props('ferret-1')} />);
+      const root = await draw(
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>,
+      );
       expect(line(root)).toBeNull();
       await interact(() => clear());
-      expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
+      expect(line(root)?.textContent).toBe('1');
     } finally {
       await interact(() => clear());
     }
@@ -420,28 +662,29 @@ describe('the agenda chip above the composer', () => {
     const table = tableOf(askWorld({ '': page([]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
+    expect(
+      line(
+        await draw(
+          <Foot>
+            <Panel {...props('ferret-1')} />
+          </Foot>,
+        ),
+      ),
+    ).toBeNull();
   });
 
-  it('draws nothing while the ferret does not work in agenda mode, and tells the chat so', async () => {
+  it('forgets what it told the chat when the panel goes away: a count is never hidden for a number nobody draws', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
-    table.modes['ferret-1'] = false;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)).toBeNull();
-    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
-    // The panel going away forgets it: a count is never hidden for a line nobody draws.
+    await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
     await mounted?.unmount();
     mounted = null;
     expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
-  });
-
-  it('takes a mode it cannot read as “no”, so the chat never draws a line it cannot back', async () => {
-    const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
-    const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-2')} />);
-    expect(line(root)).toBeNull();
-    expect(chatLineMode.shown(DAEMON, 'ferret-2')).toBe(false);
   });
 
   it('says nothing of a list it only holds, until the machine has answered', async () => {
@@ -449,7 +692,11 @@ describe('the agenda chip above the composer', () => {
     const first = tableOf(w, DAEMON);
     first.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(first.runtime);
-    await draw(<Panel {...props('ferret-1')} />);
+    await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
     await mounted?.unmount();
     // A new page load: the machine has not answered, so the list is only held, and a held list is never counted.
     w.daemon.hang = true;

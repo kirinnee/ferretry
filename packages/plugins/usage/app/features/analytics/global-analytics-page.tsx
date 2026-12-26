@@ -15,8 +15,6 @@
 
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 
-import { DataViewSwitch } from '@ferretry/app/ui';
-
 import { useInsightsTimeZone } from '../../lib/insights-time-zone.ts';
 import {
   browserClock,
@@ -36,10 +34,11 @@ import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
 import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
 import { AnalyticsOverviewPage, type CostRequest } from './analytics-overview-page.tsx';
+import { checkLoginOn, fetchLogins, type LoginCheck, type LoginsRequest } from './analytics-quota-together.tsx';
 import { fetchRunningCost } from './running-now-api.ts';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
 import { SystemPage } from '../system/system-page.tsx';
-import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
+import { InsightsHeader } from './insights-header.tsx';
 
 /** The `?q=` a link brought. */
 export const analyticsLinkQuery = (search: string): string | null => new URLSearchParams(search).get('q');
@@ -69,6 +68,10 @@ export interface GlobalAnalyticsPageProps {
   readonly requestCommands?: CommandRequest;
   /** Injectable reader of one machine's running ferrets; defaults to this daemon's client. */
   readonly requestCost?: CostRequest;
+  /** Injectable reader of one machine's logins (what is left, all together); defaults to this daemon's client. */
+  readonly requestLogins?: LoginsRequest;
+  /** A person's "Check now" on one login; defaults to this daemon's own check route. */
+  readonly checkLogin?: LoginCheck;
   /** The clock the window ends on. */
   readonly now?: () => Date;
   /** A query handed in by a link; defaults to this page's own `?q=`. */
@@ -87,6 +90,8 @@ export function GlobalAnalyticsPage({
   requestAnalytics: injected,
   requestCommands: injectedCommands,
   requestCost: injectedCost,
+  requestLogins: injectedLogins,
+  checkLogin: injectedCheck,
   now,
   initialQuery,
   QueryPage = AnalyticsQueryPage,
@@ -106,6 +111,14 @@ export function GlobalAnalyticsPage({
   const requestCost = useMemo<CostRequest>(
     () => injectedCost ?? (() => fetchRunningCost(client)),
     [client, injectedCost],
+  );
+  const requestLogins = useMemo<LoginsRequest>(
+    () => injectedLogins ?? (() => fetchLogins(client)),
+    [client, injectedLogins],
+  );
+  const checkLogin = useMemo<LoginCheck>(
+    () => injectedCheck ?? ((_connection, loginId) => checkLoginOn(client, loginId)),
+    [client, injectedCheck],
   );
   const machines = useMemo<readonly AnalyticsMachine[]>(
     () => given ?? [{ connection, name: THIS_MACHINE_NAME }],
@@ -137,33 +150,28 @@ export function GlobalAnalyticsPage({
   if (queryLink !== null) return null;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-analytics-view={view}>
-      <header
-        className={`${INSIGHTS_COLUMN_CLASS} flex shrink-0 flex-wrap items-center justify-between gap-x-md gap-y-sm pt-3 sm:pt-4`}
-      >
-        <h2 className="m-0 text-title font-semibold leading-tight text-fg">Insights</h2>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-sm">
-          <InsightsTimeZonePicker choice={zoneChoice} onChoose={chooseZone} />
-          <DataViewSwitch />
-          <div className="min-w-0 max-w-full">
-            <Segmented<InsightsView>
-              fit
-              label="Insights page"
-              name="analytics-view"
-              options={VIEWS}
-              value={view}
-              onChoose={next =>
-                onNavigate(
-                  next === 'query'
-                    ? daemonInsightsQueryPath(connection.daemonId)
-                    : next === 'system'
-                      ? daemonInsightsSystemPath(connection.daemonId)
-                      : daemonInsightsPath(connection.daemonId),
-                )
-              }
-            />
-          </div>
-        </div>
-      </header>
+      <InsightsHeader
+        onChooseZone={chooseZone}
+        pages={
+          <Segmented<InsightsView>
+            fit
+            label="Insights page"
+            name="analytics-view"
+            options={VIEWS}
+            value={view}
+            onChoose={next =>
+              onNavigate(
+                next === 'query'
+                  ? daemonInsightsQueryPath(connection.daemonId)
+                  : next === 'system'
+                    ? daemonInsightsSystemPath(connection.daemonId)
+                    : daemonInsightsPath(connection.daemonId),
+              )
+            }
+          />
+        }
+        zoneChoice={zoneChoice}
+      />
       {view === 'system' ? (
         <main
           className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-thin"
@@ -187,6 +195,8 @@ export function GlobalAnalyticsPage({
               requestAnalytics={requestAnalytics}
               requestCommands={requestCommands}
               requestCost={requestCost}
+              requestLogins={requestLogins}
+              checkLogin={checkLogin}
               now={now ?? browserClock.now}
               timeZone={zone}
             />

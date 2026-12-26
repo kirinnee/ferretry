@@ -15,8 +15,8 @@ import { BINARY, defineVerbs, type VerbContext } from './context.ts';
 
 /**
  * The flags of `fy new` that are not Ferrets' start: a start's idempotency key and attachments are `fy start`'s alone.
- * The model routing (`--model`, `--effort`), `--task`, `--name <title>` and `--allow-scratch` are sent with
- * the start. `--auto` is refused before anything is sent (nothing chooses a model yet).
+ * The model routing (`--model`, `--effort`, `--auto`), `--task`, `--name <title>` and `--allow-scratch` are sent with
+ * the start.
  */
 const NEW_FLAGS_ELSEWHERE = ['request-id', 'file', 'f'];
 
@@ -40,13 +40,6 @@ function refuseElsewhere(invocation: VerbInvocation, names: readonly string[], v
 
 const start = (role: 'start' | 'new', { api, environment, env, readText, readBytes, verb, json }: VerbContext) =>
   verb(async (invocation, presenter) => {
-    // `--auto` cannot choose a model yet (the choosing is Packs' and not wired in): it refuses before anything is read or
-    // sent, whatever else was typed, so no start can fall back to the machine's default login by accident.
-    if (role === 'new' && on(invocation, 'auto'))
-      throw new SessionCommandError(
-        `${BINARY} new --auto cannot choose a model yet, so nothing was started. Run \`${BINARY} recommend\`: it lists the ready models, each with its start command.`,
-        1,
-      );
     refuseElsewhere(invocation, role === 'start' ? START_FLAGS_ELSEWHERE : NEW_FLAGS_ELSEWHERE, role);
     // v4 declared `--compact-at <tokens|auto>` with a REQUIRED argument. The shell's parser reads a bare flag as a
     // switch (`true`), which `text()` drops: say so here, before anything is read or sent, instead of starting without it.
@@ -74,8 +67,14 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
         'attachments belong to an opening message: give a prompt (arguments and/or --prompt-file), or start bare without -f',
       );
     const initialAttachments = await readAttachments(filePaths, readBytes);
-    if (role === 'new' && agent === undefined)
-      throw new SessionCommandError(`name a --runtime (\`${BINARY} recommend\` lists the ready models)`);
+    const auto = role === 'new' && on(invocation, 'auto');
+    // A sub-ferret names its runtime, or lets Ferretry choose one (`--auto`: the daemon asks Packs and starts on the answer).
+    if (role === 'new' && auto && (agent !== undefined || login !== undefined))
+      throw new SessionCommandError('--auto picks the runtime and the login; do not name one with it');
+    if (role === 'new' && !auto && agent === undefined)
+      throw new SessionCommandError(
+        `name a --runtime, or pass --auto (\`${BINARY} recommend\` lists the ready models)`,
+      );
     // v4 checked only a folder that was NAMED: `--cwd`, or a person's own (a ferret's helper otherwise runs in its parent's).
     const insideFerret = (env?.FY_SESSION_ID ?? '').trim() !== '';
     const allowScratch =
@@ -118,6 +117,7 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       ...(on(invocation, 'secure-browser') ? { secureBrowser: true } : {}),
       ...(compactAt === undefined ? {} : { compactAt }),
       ...(harnessFlags.length === 0 ? {} : { harnessFlags }),
+      ...(auto ? { auto: true } : {}),
       ...(allowScratch === undefined ? {} : { allowScratch }),
       ...Object.fromEntries(Object.entries(numbers).filter(([, value]) => value !== undefined)),
       ...(agent === undefined ? {} : { agent }),

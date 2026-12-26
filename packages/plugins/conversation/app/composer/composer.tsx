@@ -941,6 +941,12 @@ export function Composer({
       {
         message,
         attachmentIds,
+        // What each uploaded file is called: the bubble draws a picture from its first frame, before the machine lists the file.
+        uploaded: sharedItems.entries.flatMap(entry =>
+          entry.view !== undefined && attachmentIds.includes(entry.view.id)
+            ? [{ id: entry.view.id, name: entry.view.filename, type: entry.view.mime }]
+            : [],
+        ),
         // Files that waited for the connection: the outbox uploads them before it sends.
         files: attachments.deferred.map(entry => ({ name: entry.file.name, type: entry.file.type, blob: entry.file })),
         interrupt,
@@ -1654,6 +1660,8 @@ export function Composer({
             )}
           </span>
           <span className="fy-composer-spacer" />
+          {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
+          <span className="fy-composer-agenda" data-dock-place="agenda" />
           {vimMode ? (
             <>
               {/* One transition, one polite announcement. The word itself is the

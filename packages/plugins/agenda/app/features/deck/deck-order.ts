@@ -1,21 +1,27 @@
 /**
- * THE ORDER OF THE DECK (docs/agenda.md "Sort quickly"): most urgent first and, among equals, the one waiting longest. The deck
+ * THE ORDER OF THE DECK (docs/agenda.md "Sort quickly"): the questions, then the Got its; inside each the most urgent first and, among equals, the one waiting longest. The deck
  * takes its list ONCE when it opens ({@link openDeck}); after that an item answered or closed elsewhere is dropped
  * ({@link keepOpen}) and an item raised since waits for "All sorted" ({@link arrivals}). Pure: nothing here reads or draws.
  */
 
 import type { AskRow } from '../../../contract/index.ts';
 
-type Orderable = Pick<AskRow, 'id' | 'urgency' | 'at' | 'type'>;
+type Orderable = Pick<AskRow, 'id' | 'urgency' | 'at' | 'type' | 'gotIt'>;
 
 /** A typed value or a secret (Vault draws it, and holds its own view while it sends) is never in the deck: it is in the list. */
 export const isTyped = (row: Pick<AskRow, 'type'>): boolean => row.type === 'input';
 
-/** Most urgent first, then the oldest; two equal rows keep the order they came in. */
+/** Questions before Got its, most urgent first, then the oldest; two equal rows keep the order they came in. */
 const deckOrder = <Row extends Orderable>(rows: readonly Row[]): readonly Row[] =>
   rows
     .map((row, index) => ({ row, index }))
-    .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
+    .sort(
+      (a, b) =>
+        Number(a.row.gotIt !== undefined) - Number(b.row.gotIt !== undefined) ||
+        b.row.urgency - a.row.urgency ||
+        Date.parse(a.row.at) - Date.parse(b.row.at) ||
+        a.index - b.index,
+    )
     .map(({ row }) => row);
 
 /** The ids the deck holds when it opens. */

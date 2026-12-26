@@ -38,7 +38,7 @@ export const HELPER_DEPTH = 2;
 /**
  * Whether a unit test reads every file of the repository, by itself OR through a helper it imports (a `tests/support/` file, a `testing/` kit, a
  * `scripts/` library, one or two steps away): a sweep that sits in a helper turns every test that uses it red by a change anywhere (daven, PR 4678:
- * `notice-raisers.test.ts` walks through `tests/support/notice-raisers.ts`; about 50 gate tests read every manifest through `scripts/gen/lib/workspace.ts`).
+ * a test of the core walked through a helper in its `tests/support/`; about 50 gate tests read every manifest through `scripts/gen/lib/workspace.ts`).
  * `read` returns a file's text, or undefined when it is not there.
  */
 export const reachesEveryFile = (

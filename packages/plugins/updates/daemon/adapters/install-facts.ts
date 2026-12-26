@@ -50,7 +50,10 @@ export function factCommand(spawn: SpawnPort): FactCommand {
 }
 
 /** The link-chain and nix profile facts of one executable: what a store path's install is decided by. */
-type ExecutableNixFacts = Pick<InstallFacts, 'nixProfileElement' | 'homeManagerProfile' | 'viaHomeManagerPath'>;
+type ExecutableNixFacts = Pick<
+  InstallFacts,
+  'nixProfileElement' | 'nixProfileUrl' | 'homeManagerProfile' | 'viaHomeManagerPath'
+>;
 
 /** Walk the launched path's links and ask the nix profile which element holds it. */
 async function executableNixFacts(
@@ -60,7 +63,9 @@ async function executableNixFacts(
 ): Promise<ExecutableNixFacts> {
   const hops = await symlinkHops(launchedPath, seams.readLink);
   const candidates = [resolvedPath, ...storePathHops(hops)];
-  let profile: { element?: string | undefined; homeManager: boolean } = { homeManager: false };
+  let profile: { element?: string | undefined; originalUrl?: string | undefined; homeManager: boolean } = {
+    homeManager: false,
+  };
   if (candidates[0]?.startsWith('/nix/store/')) {
     const listed = await seams.run(['nix', 'profile', 'list', '--json']);
     if (listed !== undefined && listed.code === 0) {
@@ -73,6 +78,7 @@ async function executableNixFacts(
   }
   return {
     nixProfileElement: profile.element,
+    nixProfileUrl: profile.originalUrl,
     homeManagerProfile: profile.homeManager,
     viaHomeManagerPath: passesThroughHomeManagerPath(hops),
   };
