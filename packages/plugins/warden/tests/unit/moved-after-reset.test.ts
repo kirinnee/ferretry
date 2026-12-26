@@ -1,7 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { TranscriptEventTailSchema } from '@ferretry/plugin-conversation/contract';
-import { ClaudeTranscriptParser } from '../../../conversation/daemon/reader/lib/transcript/claude.ts';
 import { movedAfterReset } from '../../daemon/lib/moved-after-reset.ts';
 import { movedSinceReset } from '../../daemon/request-coach.ts';
 
@@ -81,8 +80,8 @@ describe('movedSinceReset, over the port the Warden reads', () => {
   });
 });
 
-/** The records a real Claude 2.1.353 writes at a 5-hour limit, read by Conversation's own Claude reader (no hand-made event). */
-describe('the cancel of the automatic continue, over records through the real Claude reader', () => {
+/** The records a real Claude 2.1.353 writes at a 5-hour limit, as the events Conversation's Claude reader hands over for them (fixed events: this plugin never imports another plugin's daemon code). */
+describe('the cancel of the automatic continue, over the events of the limit records', () => {
   const RESET_AT = Date.parse('2026-12-25T16:27:17.000Z');
   const at = (hms: string): string => `2026-12-25T${hms}Z`;
   const user = (text: string, timestamp: string) => ({
@@ -124,21 +123,29 @@ describe('the cancel of the automatic continue, over records through the real Cl
     user(`<command-name>${name}</command-name>\n<command-message>${name.slice(1)}</command-message>`, timestamp);
   const WAITING = 'Usage limit reached · set to continue automatically at 4:27pm';
   const CANCELLED = 'Automatic continue cancelled · /rate-limit-options to wait again';
-  /** What Warden's port hands over: the events the real reader makes of these records, oldest first. */
-  const read = (records: readonly object[]) => {
-    const parser = new ClaudeTranscriptParser();
-    return records.flatMap(record => parser.parseRecord(record).events);
-  };
+  /** What Warden's port hands over: one event per record, oldest first (a system note, the harness's own limit message, a line of the model, a person's line). */
+  const read = (records: readonly object[]) =>
+    records.map(record => {
+      const line = record as {
+        type: string;
+        timestamp: string;
+        content?: string;
+        message?: { model?: string; content: unknown };
+      };
+      if (line.type === 'system')
+        return { kind: 'message', role: 'system', text: line.content, timestamp: line.timestamp };
+      const text = typeof line.message?.content === 'string' ? line.message.content : 'words';
+      if (line.type === 'assistant')
+        return {
+          kind: 'message',
+          role: 'assistant',
+          text,
+          timestamp: line.timestamp,
+          ...(line.message?.model === '<synthetic>' ? { inputSource: 'harness' } : {}),
+        };
+      return { kind: 'message', role: 'user', text, timestamp: line.timestamp };
+    });
   const first = [user('go', at('16:22:19.939')), limited(at('16:22:19.980')), note(WAITING, at('16:22:19.981'))];
-
-  it('should keep the notes the real reader reads: a system message with its words and its time', () => {
-    // Act
-    const events = read([...first, note(CANCELLED, at('16:23:03.002'))]);
-
-    // Assert
-    const last = events.at(-1);
-    should(last).containEql({ kind: 'message', role: 'system', text: CANCELLED, timestamp: at('16:23:03.002') });
-  });
 
   it('should type nothing for a limit the person cancelled (Esc on "Continuing automatically")', () => {
     // Act / Assert: the reset passes, the cancel is the newest word of the transcript
