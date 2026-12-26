@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, AskRefusedError, type AskRow, type RaiseInput, toldKey } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { type Instant, InstantSchema } from '@ferretry/std';
-import type { NoticesFile } from '../../../contract/index.ts';
+import { NOTICES, type NoticesFile, NoticesFileSchema } from '../../../contract/index.ts';
 import { noticeAs, Notices, SEEN_KEPT } from '../../../daemon/lib/notices.ts';
 
 const at = (value: string): Instant => InstantSchema.parse(value);
@@ -216,21 +216,65 @@ describe('in the very moment of the answer', () => {
   });
 });
 
-test('the file never grows without end: the newest marks are kept', async () => {
-  const old = Object.fromEntries(
-    Array.from({ length: SEEN_KEPT }, (_, n) => [
-      `A${String(9000 + n)}`,
-      { version: 1, at: at(new Date(Date.parse('2026-01-01T00:00:00.000Z') + n * 60_000).toISOString()) },
-    ]),
-  );
-  const w = world(file(old));
-  const id = await w.raise('warden', 'warden:outage', {}, true);
-  await w.notices.act({ act: 'seen', asks: [named(id)] }, 'host');
-  const kept = Object.keys(w.held()?.seen ?? {});
-  expect(kept).toHaveLength(SEEN_KEPT);
-  expect(kept).toContain(id);
-  expect(kept, 'the oldest one went').not.toContain('A9000');
-  expect(kept).toContain('A9001');
+describe('the file never grows without end', () => {
+  const day = (n: number) => at(new Date(Date.parse('2026-01-01T00:00:00.000Z') + n * 60_000).toISOString());
+  /** Marks of notices that are long over (the store knows none of them). */
+  const over = (count: number, from = 0) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, n) => [`A${String(9000 + n)}`, { version: 1, at: day(from + n) }]),
+    );
+
+  test('the mark of a notice that is over goes first, the oldest one; one that still stands stays seen though its mark is older', async () => {
+    const w = world(file());
+    const stands = await w.raise('warden', 'warden:outage', {}, true);
+    const full = world(file({ [stands]: { version: 1, at: day(0) }, ...over(SEEN_KEPT - 1, 1) }));
+    expect(await full.raise('warden', 'warden:outage', {}, true)).toBe(stands);
+    const next = await full.raise('warden', 'warden:machine-reading', {}, true);
+    await full.notices.act({ act: 'seen', asks: [named(next)] }, 'host');
+    const kept = Object.keys(full.held()?.seen ?? {});
+    expect(kept).toHaveLength(SEEN_KEPT);
+    expect(kept).toEqual(expect.arrayContaining([stands, next, 'A9001']));
+    expect(kept).not.toContain('A9000');
+    // The same notice seen again in new words takes no more room.
+    await full.raise('warden', 'warden:machine-reading', { why: 'Still on, and hotter.' }, true);
+    await full.notices.act({ act: 'seen', asks: [named(next, 2)] }, 'host');
+    expect(Object.keys(full.held()?.seen ?? {})).toHaveLength(SEEN_KEPT);
+    expect(full.held()?.seen[next]?.version).toBe(2);
+  });
+
+  test('only when every one of them still stands the oldest goes', async () => {
+    let held: NoticesFile | undefined = file(over(SEEN_KEPT));
+    const notices = new Notices({
+      store: {
+        read: async () => held,
+        update: async change => {
+          held = change(held);
+        },
+      },
+      asks: {
+        show: async id => ({ ...row({ id, told: true }), raiseKey: 'warden:outage' }) as never,
+        answer: async () => undefined as never,
+      },
+      now: () => SINCE,
+      warn: () => undefined,
+    });
+    await notices.act({ act: 'seen', asks: [named('A1' as AskId)] }, 'host');
+    expect(Object.keys(held?.seen ?? {})).toHaveLength(SEEN_KEPT);
+    expect(held?.seen['A9000']).toBeUndefined();
+    expect(held?.seen['A1']).toBeDefined();
+  });
+
+  test('as many marks as are kept, each at its longest, fit into the size its store allows', () => {
+    const longest = Object.fromEntries(
+      Array.from({ length: SEEN_KEPT }, (_, n) => [
+        `A${String(999_999_999_999_999 - n)}`,
+        { version: Number.MAX_SAFE_INTEGER, at: SINCE },
+      ]),
+    );
+    expect(NoticesFileSchema.safeParse(file(longest)).success).toBe(true);
+    // The file as a person reads it: indented, with its last newline.
+    expect(`${JSON.stringify(file(longest), null, 2)}\n`.length).toBeLessThan((NOTICES.maxBytes ?? 0) / 1.5);
+  });
 });
 
 describe('the one press on the old ones', () => {

@@ -16,7 +16,15 @@ import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { manyFlags } from '../../lib/group-asks.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer, olderNotices } from '../../lib/places.ts';
+import {
+  CLOSED_QUERY,
+  countLabel,
+  doneOf,
+  type InboxFilter,
+  inboxRows,
+  inPlaceAnswer,
+  olderNotices,
+} from '../../lib/places.ts';
 import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { answeredWord } from '../agenda/answered-by.ts';
@@ -47,16 +55,21 @@ const NOT_ALL_DONE = {
   unknown: 'Checking what needs you…',
 } as const;
 
+/** The row the older notices are, and the row the Warden's many are. A page that is cut says "20+". */
 const OLDER = {
   kind: 'older',
-  title: 'Older notices',
-  hint: 'From before notices counted. They are not in your number.',
+  pressOnRow: true,
+  title: (rows: readonly AskRow[], cut: boolean) =>
+    `${countLabel(rows.length, cut)} older ${rows.length === 1 && !cut ? 'notice' : 'notices'}`,
 } as const;
 const FLAGS = {
   kind: 'flags',
-  title: 'The Warden looked at ferrets',
-  hint: 'They count as one. Open it to see each.',
-  folded: true,
+  pressOnRow: false,
+  // Two of them may be about one ferret.
+  title: (rows: readonly AskRow[], cut: boolean) => {
+    const ferrets = new Set(rows.map(row => row.about.ref)).size;
+    return `Warden: ${countLabel(ferrets, cut)} ${ferrets === 1 && !cut ? 'ferret' : 'ferrets'} to look at`;
+  },
 } as const;
 
 export function InboxPlace({
@@ -99,6 +112,8 @@ export function InboxPlace({
       ? doneOf(closed.list.rows, open.list.held ? [] : open.list.rows)
       : refusedFirst(inboxRows(open.list.rows, filter), kept);
   const piled = filter === 'updates' ? olderNotices(rows) : filter === 'needs' ? manyFlags(rows) : [];
+  const pile = filter === 'updates' ? OLDER : FLAGS;
+  const cutOpen = typeof open.list.next === 'string';
   const current = piled.length === 0 ? rows : rows.filter(row => !piled.includes(row));
   const box = useRef<HTMLElement | null>(null);
   const told = rows.flatMap(row => (row.noticeAs === 'told' ? [`${row.id}:${String(row.version)}`] : [])).join(',');
@@ -215,13 +230,15 @@ export function InboxPlace({
       </ul>
       {filter === 'updates' || filter === 'needs' ? (
         <NoticePile
-          cut={typeof open.list.next === 'string'}
+          cut={cutOpen}
           held={open.list.held}
           // One pile for each filter: what one said is not said under the other.
           key={filter}
+          refused={piled.some(row => refusedOf(row.id) !== undefined)}
           rows={piled}
           runtime={runtime}
-          {...(filter === 'updates' ? OLDER : FLAGS)}
+          {...pile}
+          title={pile.title(piled, cutOpen)}
         >
           <ul className="fy-asks__rows" inert={fresh}>
             {piled.map(drawn)}

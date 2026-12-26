@@ -30,10 +30,7 @@ export interface NoticesDeps {
   readonly warn: (message: string) => void;
 }
 
-/**
- * How many seen marks are kept, the newest: a few are made in a day, and the file is read with every list. A notice whose mark is gone by then only
- * stands under Updates once more.
- */
+/** How many seen marks are kept: the file is read with every list. The marks of notices that are over go first, so one that still stands keeps its own. */
 export const SEEN_KEPT = 500;
 
 /** An open notice that is no Request: what this file is about. */
@@ -115,12 +112,29 @@ export class Notices {
   }
 
   private async remember(marks: readonly { readonly id: AskId; readonly version: number }[]): Promise<void> {
-    const { since } = await this.begin();
+    const held = await this.begin();
     const at = this.deps.now();
-    await this.deps.store.update(current => {
-      const seen = { ...current?.seen, ...Object.fromEntries(marks.map(({ id, version }) => [id, { version, at }])) };
-      const newest = Object.entries(seen).sort(([, a], [, b]) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-      return { format: 1, since: current?.since ?? since, seen: Object.fromEntries(newest.slice(0, SEEN_KEPT)) };
-    });
+    const gone = await this.spare(held, marks.filter(({ id }) => held.seen[id] === undefined).length);
+    await this.deps.store.update(current => ({
+      format: 1,
+      since: current?.since ?? held.since,
+      seen: {
+        ...Object.fromEntries(Object.entries(current?.seen ?? {}).filter(([id]) => !gone.has(id))),
+        ...Object.fromEntries(marks.map(({ id, version }) => [id, { version, at }])),
+      },
+    }));
+  }
+
+  /** The marks that make room for `adding` new ones: of notices that are over, the oldest first; only when all still stand, the oldest of them. */
+  private async spare({ seen }: NoticesFile, adding: number): Promise<ReadonlySet<string>> {
+    const over = Object.keys(seen).length + adding - SEEN_KEPT;
+    const gone = new Set<string>();
+    if (over <= 0) return gone;
+    const oldest = Object.entries(seen)
+      .sort(([, a], [, b]) => a.at.localeCompare(b.at))
+      .map(([id]) => id as AskId);
+    for (const id of oldest) if (gone.size < over && (await this.deps.asks.show(id))?.state !== 'open') gone.add(id);
+    for (const id of oldest) if (gone.size < over) gone.add(id);
+    return gone;
   }
 }
