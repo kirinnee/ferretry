@@ -357,6 +357,43 @@ button.fy-receipt {
 .fy-message-system > .fy-receipt-line {
   margin-top: 0;
 }
+/* AN ANSWER TO AN ITEM IS ONE ROW (D13 1): the card's row (what, title, number) and the time and ticks share it, the ticks at the
+   end. The row that holds a failure or "Not sure" keeps it in the open: the receipt's chip and mark are never hidden. */
+.fy-message-user:has(> .fy-agenda-msg) {
+  align-items: flex-start;
+  column-gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+}
+.fy-message-user:has(> .fy-agenda-msg) > .fy-agenda-msg {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-line {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+.fy-message-user:has(> .fy-agenda-msg) > .fy-receipt-detail,
+.fy-message-user:has(> .fy-agenda-msg) > .fy-message-panels {
+  flex: 1 0 100%;
+}
+/* The dots leave the bubble at rest. They come back on hover, and for the keyboard the moment anything in the row has focus; a long
+   press or a right-click opens the same menu (`message-menu.tsx`). Out of sight, not out of the page: they stay focusable. */
+.fy-message-user:has(> .fy-agenda-msg) .fy-message-more:not([aria-expanded='true']) {
+  margin-left: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  width: 0;
+}
+.fy-message-user:has(> .fy-agenda-msg):hover .fy-message-more,
+.fy-message-user:has(> .fy-agenda-msg):focus-within .fy-message-more,
+.fy-message-user:has(> .fy-agenda-msg) .fy-message-more:focus-visible {
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  width: 28px;
+}
 /* A finger still gets 44px: an invisible hit area laid over the small mark, so the line keeps its
    height. The same move `.kt-content` makes for a tool row's chevron (`@ferretry/app` ui/design-system.css). */
 @media (pointer: coarse) {

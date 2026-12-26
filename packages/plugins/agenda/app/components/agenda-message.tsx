@@ -5,19 +5,19 @@
  * and a bubble of that raw text buries the answer under a reference and a quoted ask. So a message the one reader (`readOwnerReply`)
  * recognises is drawn as a compact card per reply instead of the words:
  *
- *   * a header row: what happened (`Answered`, `Reply`, `Done`, …) and the item's reference chip, which is the reference grammar's own
- *     `^A6`, proved and opened exactly as everywhere else;
- *   * the item's title, muted and clamped: the one the text itself carried, else the one the held list knows, else none;
- *   * the owner's words, prominent, and an option they picked as a selected pill.
+ *   * ONE ROW (D13 1): what happened (`Done`, or the picked choice's own label), the item's title, its reference chip, which is the reference
+ *     grammar's own `^A6`, proved and opened exactly as everywhere else; the chat's time and ticks end the same row;
+ *   * the owner's words, whole, under that row.
  *
- * NOTHING IS HIDDEN. The text the ferret received is one tap away ("Show sent text"); the card is a reading of it, never a replacement.
+ * NOTHING IS HIDDEN. The text the ferret received is one press away: a press on the card opens it with its copy key, and the same
+ * control stays in the page for the keyboard and a screen reader ("Show sent text"); the card is a reading of it, never a replacement.
  * The card is only a body: the time, the ticks and the menu of the owner's message stay the chat's own, so the message is one element
  * from sent to landed.
  */
 
-import { type OwnerReply, type OwnerReplyKind, type OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
+import type { OwnerReply, OwnerReplyKind, OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
 import { Check } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type MouseEvent, useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
 
 /** The title of an item the text did not name, when the app holds it; `undefined` when it does not. */
@@ -58,32 +58,32 @@ function ReferenceChip({ id, reference = '^' }: { readonly id: string; readonly 
 }
 
 function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly titleOf: ReplyTitleLookup }) {
+  const titles = part.items
+    .map(item => item.title ?? titleOf(item.id))
+    .filter((title): title is string => title !== undefined && title !== '');
   return (
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
-      <header className="fy-agenda-msg-head">
-        <span className="fy-agenda-msg-kind">{replyLabel(part)}</span>
+      {/* THE ONE ROW: what, the title, the number. The chat's time and ticks end it (chat.css). */}
+      <div className="fy-agenda-msg-row">
+        {part.choice === undefined ? (
+          <span className="fy-agenda-msg-kind">{replyLabel(part)}</span>
+        ) : (
+          <>
+            {/* The choice's own label is the "what"; the kind stays for a screen reader. */}
+            <span className="fy-agenda-msg-kind sr-only">{replyLabel(part)}</span>
+            <span className="fy-agenda-msg-option">
+              <Check aria-hidden="true" size={14} strokeWidth={2.5} />
+              <span>{part.choice}</span>
+            </span>
+          </>
+        )}
+        {part.task === undefined ? null : <span className="fy-agenda-msg-title">The result of &{part.task}</span>}
+        {titles.length === 0 ? null : <span className="fy-agenda-msg-title">{titles.join(' · ')}</span>}
         {part.task === undefined ? null : <ReferenceChip id={part.task} reference="&" />}
         {part.items.map(item => (
           <ReferenceChip id={item.id} key={item.id} />
         ))}
-      </header>
-      {part.task === undefined ? null : <p className="fy-agenda-msg-title">The result of &{part.task}</p>}
-      {part.items.map(item => {
-        const title = item.title ?? titleOf(item.id);
-        return title === undefined || title === '' ? null : (
-          <p className="fy-agenda-msg-title" key={item.id}>
-            {title}
-          </p>
-        );
-      })}
-      {part.choice === undefined ? null : (
-        <p className="fy-agenda-msg-choice">
-          <span className="fy-agenda-msg-option">
-            <Check aria-hidden="true" size={14} strokeWidth={2.5} />
-            <span>{part.choice}</span>
-          </span>
-        </p>
-      )}
+      </div>
       {part.unlabelled === undefined ? null : <p className="fy-agenda-msg-note">Picked {part.unlabelled}</p>}
       {part.words === '' ? null : <p className="fy-agenda-msg-text">{part.words}</p>}
       {part.note === undefined ? null : (
@@ -95,7 +95,7 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
   );
 }
 
-/** The owner's message as reply cards: one per reply, with what the ferret was sent one tap away. */
+/** The owner's message as reply cards: one per reply, with what the ferret was sent one press away. */
 export function OwnerReplyCards({
   reply,
   text,
@@ -110,28 +110,39 @@ export function OwnerReplyCards({
 }) {
   const [raw, setRaw] = useState(false);
   const rawId = useId();
+  // A press on the card opens what was sent, unless it lands on a link or a control, or ends a text selection.
+  const press = (event: MouseEvent<HTMLDivElement>): void => {
+    if ((event.target as HTMLElement).closest('a, button')) return;
+    if ((window.getSelection()?.toString() ?? '') !== '') return;
+    setRaw(open => !open);
+  };
   return (
-    <div className="fy-agenda-msg" data-agenda-message={reply.parts.length > 1 ? 'batch' : 'single'}>
+    // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the keyboard and a screen reader have the toggle button inside
+    <div className="fy-agenda-msg" data-agenda-message={reply.parts.length > 1 ? 'batch' : 'single'} onClick={press}>
       {reply.parts.map((part, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts are a fixed reading of one text, in its order
         <ReplyPart key={at} part={part} titleOf={titleOf} />
       ))}
-      <div className="fy-agenda-msg-raw-bar">
-        <button
-          aria-controls={rawId}
-          aria-expanded={raw}
-          className="fy-agenda-msg-raw-toggle"
-          onClick={() => setRaw(open => !open)}
-          type="button"
-        >
-          {raw ? 'Hide sent text' : 'Show sent text'}
-        </button>
-        <CopyButton label="Copy the sent text" text={text} write={write} />
-      </div>
+      {/* Out of sight at rest, in the page for the keyboard and a screen reader; shown while it has focus. */}
+      <button
+        aria-controls={rawId}
+        aria-expanded={raw}
+        className="fy-agenda-msg-raw-toggle"
+        onClick={event => {
+          event.stopPropagation();
+          setRaw(open => !open);
+        }}
+        type="button"
+      >
+        {raw ? 'Hide sent text' : 'Show sent text'}
+      </button>
       {raw ? (
-        <pre className="fy-agenda-msg-raw" id={rawId}>
-          {text}
-        </pre>
+        <div className="fy-agenda-msg-raw-open">
+          <pre className="fy-agenda-msg-raw" id={rawId}>
+            {text}
+          </pre>
+          <CopyButton label="Copy the sent text" text={text} write={write} />
+        </div>
       ) : null}
     </div>
   );
