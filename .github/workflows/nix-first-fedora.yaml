@@ -27,11 +27,11 @@ jobs:
           B=$(date +%s); sudo /tmp/nix-installer install linux --no-confirm </dev/null 2>&1 | grep -v '^ *$' | tail -12 | cut -c1-250; echo "took $(( $(date +%s) - B )) s"; systemctl is-active nix-daemon.socket nix-daemon.service; systemctl is-enabled nix-daemon.socket
           B=$(date +%s); env -i HOME=$HOME PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' profile add --profile ~/p $(for x in tmux git jq xvfb x11vnc liberation_ttf; do echo github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5#$x; done) </dev/null 2>&1 | tail -2 | cut -c1-250; echo "took $(( $(date +%s) - B )) s"; ~/p/bin/tmux -V; ~/p/bin/git --version; ~/p/bin/tmux new -d -s a 'sleep 60' && ~/p/bin/tmux ls
           echo "a service of the person:"; systemd-run --user --wait --pipe -p Environment=PATH=$HOME/p/bin:/usr/bin:/bin sh -c 'command -v tmux; tmux -V' 2>&1 | head -3
-          echo "denials:"; sudo ausearch -m AVC -ts boot 2>/dev/null | grep -i nix | tail -5 | cut -c1-300
+          echo "denials:"; sudo ausearch --input-logs -m AVC -ts boot </dev/null 2>&1 | tee /tmp/avc | grep -i nix | tail -5 | cut -c1-300; echo "AVC lines in all: $(grep -c "type=AVC" /tmp/avc) $(head -c 60 /tmp/avc)"
           E
           cat >/tmp/two.sh <<'E'
           getenforce; systemctl is-active nix-daemon.socket nix-daemon.service; ~/p/bin/tmux -V; env -i HOME=$HOME PATH=/usr/bin:/bin /nix/var/nix/profiles/default/bin/nix --extra-experimental-features 'nix-command flakes' profile add --profile ~/p github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5#hello </dev/null 2>&1 | tail -1 | cut -c1-200; ~/p/bin/hello; systemctl is-active nix-daemon.service
-          echo "denials:"; sudo ausearch -m AVC -ts boot 2>/dev/null | grep -i nix | tail -5 | cut -c1-300
+          echo "denials:"; sudo ausearch --input-logs -m AVC -ts boot </dev/null 2>&1 | tee /tmp/avc | grep -i nix | tail -5 | cut -c1-300; echo "AVC lines in all: $(grep -c "type=AVC" /tmp/avc) $(head -c 60 /tmp/avc)"
           sudo /nix/nix-installer uninstall --no-confirm </dev/null 2>&1 | grep -v '^ *$' | tail -4 | cut -c1-250; ls -d /nix; ls /etc/nix; sudo semodule -l | grep -i nix; sudo find /etc -name '*nix*' | grep -v -i unix | head
           E
           /tmp/v.sh bash -s </tmp/one.sh; echo "##### a restart of the computer"; /tmp/v.sh sudo reboot; sleep 15; for i in $(seq 1 60); do /tmp/v.sh true && break; sleep 3; done; /tmp/v.sh bash -s </tmp/two.sh; true
