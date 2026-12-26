@@ -68,14 +68,29 @@ export interface AgentRowProps {
   readonly quiet?: string | undefined;
   /** The button of the row ("Open"). */
   readonly action?: ReactNode;
+  /** No ground, rule or padding of its own: the row sits inside something that has them (a tile). */
+  readonly bare?: boolean;
   /** Indented under its agent (the list of agents), or flush (a page that holds only these). */
   readonly nested?: boolean;
 }
 
-export function AgentRow({ cliName, agent, account, model, problem, action, nested = true, quiet }: AgentRowProps) {
+export function AgentRow({
+  cliName,
+  agent,
+  account,
+  model,
+  problem,
+  action,
+  nested = true,
+  quiet,
+  bare = false,
+}: AgentRowProps) {
   const second = [agent, account].filter((part): part is string => part !== undefined && part !== '').join(' · ');
   return (
-    <div className={cn('fy-agent-row', nested && 'fy-agent-row--nested')} data-agent-row={cliName}>
+    <div
+      className={cn('fy-agent-row', nested && !bare && 'fy-agent-row--nested', bare && 'fy-agent-row--bare')}
+      data-agent-row={cliName}
+    >
       <div className="fy-agent-row__words">
         <div className="fy-agent-row__first">
           <span className="fy-agent-row__cli">{cliName}</span>

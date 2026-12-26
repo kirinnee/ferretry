@@ -13,13 +13,13 @@
 
 import { Ban } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef } from 'react';
-import { Fold, LoginUsage } from '@ferretry/app/ui';
+import { AgentRow, Fold, tighterWindow, usageTone, wholeLeft } from '@ferretry/app/ui';
 import { modelWords } from '../../contract/index.ts';
 import { accountHealthView } from '../lib/account-health-view.ts';
 import type { AccountPickerOption } from '../lib/daemon-picker-model.ts';
 import { tightestLeft } from '../lib/login-left.ts';
 import { OLD_READING, foldedWords } from '../lib/runtime-tile-model.ts';
-import { Badge, cn } from '../ui.ts';
+import { cn } from '../ui.ts';
 import './runtime-words.css';
 
 interface RuntimeTile {
@@ -30,20 +30,43 @@ interface RuntimeTile {
   readonly old: boolean;
 }
 
-/** What a tile says under its name: its login (when the name is not the login's), its model, and the login's state only when it is not simply fine. */
-function TileDetail({ option, now }: { readonly option: AccountPickerOption; readonly now: number }): ReactNode {
+/**
+ * A tile is the shared row (CLI name and model, agent and account) and, at its right end, what is left as one number. The login's state shows
+ * only when it is not simply fine; a reading too old to trust says so in place of its figures.
+ */
+function TileRow({
+  option,
+  now,
+  old,
+}: {
+  readonly option: AccountPickerOption;
+  readonly now: number;
+  readonly old: boolean;
+}): ReactNode {
   const health = option.health === null ? null : accountHealthView(option.health, now, option.credentialStore);
-  const model =
-    option.defaultModel === null ? 'The tool picks the model' : modelWords(option.defaultModel, option.models);
+  const left = old ? undefined : tightestLeft(option.quota, now);
+  const one = left === undefined ? undefined : tighterWindow(left.fiveHour, left.week);
   return (
-    <>
-      {option.loginName === option.displayName ? model : `${option.loginName}, ${model}`}
-      {health === null || health.tone === 'ok' ? null : (
-        <span className={health.tone === 'bad' ? 'text-err' : 'text-warn'} title={health.detail}>
-          {` · ${health.label.toLowerCase()}`}
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="block min-w-0 flex-1">
+        <AgentRow
+          bare
+          nested={false}
+          cliName={option.wrapper}
+          agent={option.toolName}
+          account={option.loginName}
+          model={option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models)}
+          problem={health === null || health.tone === 'ok' ? undefined : health.label.toLowerCase()}
+        />
+      </span>
+      {old ? (
+        <span className="shrink-0 text-meta text-muted">{OLD_READING}</span>
+      ) : one === undefined ? null : (
+        <span className="shrink-0 text-ui font-semibold" data-tone={usageTone(one.left)}>
+          {wholeLeft(one.left)}% left
         </span>
       )}
-    </>
+    </span>
   );
 }
 
@@ -188,16 +211,7 @@ export function RuntimeTiles({
               )}
               {blocked === null ? (
                 <span className="fy-runtime-facts block min-w-0 flex-1">
-                  <LoginUsage
-                    name={option.displayName}
-                    state={
-                      <Badge className="fy-runtime-badge" data-runtime-harness="">
-                        {option.toolName}
-                      </Badge>
-                    }
-                    detail={<TileDetail option={option} now={now} />}
-                    {...(old ? { note: OLD_READING } : tightestLeft(option.quota, now))}
-                  />
+                  <TileRow option={option} now={now} old={old} />
                 </span>
               ) : (
                 <span className="block min-w-0 flex-1 text-muted [overflow-wrap:anywhere]">

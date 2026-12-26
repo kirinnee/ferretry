@@ -58,6 +58,11 @@
     padding-left: 32px;
   }
 }
+.fy-agent-row--bare {
+  padding: 0;
+  background: none;
+  border-top: 0;
+}
 .fy-agent-row__words {
   display: flex;
   flex: 1;
