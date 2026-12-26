@@ -163,7 +163,7 @@ export class HeldJoins {
         if (live.prompting === running) live.prompting = undefined;
       });
       live.prompting = running;
-      clock.after(milliseconds(SIGN_WAIT_MS), () => this.host.unsure(live));
+      clock.after(milliseconds(this.deps.held?.signWaitMs ?? SIGN_WAIT_MS), () => this.host.unsure(live));
     } else {
       const next = live.queue.shift();
       if (next !== undefined) this.host.startPrompt(live, next);

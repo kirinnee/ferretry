@@ -14,6 +14,8 @@ import type { Live } from './runner.ts';
 export interface HeldDeps {
   readonly pipes: () => HeldPipesApi | undefined;
   readonly journals: RunJournals;
+  /** How long a join waits for a sign of life after a big prompt (a test shortens it). */
+  readonly signWaitMs?: number;
 }
 
 /** A prompt this big goes to the pipe in pieces: killed between two, half a line stays there. */

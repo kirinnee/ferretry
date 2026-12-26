@@ -764,7 +764,8 @@ export class AcpRunner implements Runner, AcpApi {
   /** A prompt the old daemon had open shows no sign: said once, never sent again; one too big to be sure is cut and resumed. */
   #unsure(live: Live): void {
     const prompt = live.steps?.run?.prompt;
-    if (prompt === undefined || live.sign || live.view.phase !== 'busy' || this.#closing) return;
+    if (prompt === undefined || prompt.heard === true || live.sign || live.view.phase !== 'busy' || this.#closing)
+      return;
     const at = this.deps.clock.now();
     if (prompt.bytes > BIG_PROMPT_BYTES) {
       this.#record(live, { t: 'error', at, message: SAID.cut });
@@ -865,6 +866,10 @@ export class AcpRunner implements Runner, AcpApi {
     const envelope = UpdateParamsSchema.safeParse(params);
     if (!envelope.success || envelope.data.sessionId !== live.sessionId) return;
     live.sign = true;
+    // The agent has spoken since the prompt: the run remembers it (in this line's own commit), so no restart ever doubts the prompt again.
+    live.steps?.change(run =>
+      run.prompt === undefined || run.prompt.heard === true ? run : { ...run, prompt: { ...run.prompt, heard: true } },
+    );
     const meta = metaOf(params, envelope.data.update);
     // During the handshake only a numbered update counts: a resumed agent re-sends what a restart cut off, nothing else is expected.
     if (live.starting && meta.seq === undefined) return;
@@ -1439,6 +1444,8 @@ export class AcpRunner implements Runner, AcpApi {
     const left = await keeper.detach().catch(() => undefined);
     if (left === undefined || left.torn || left.unsent > 0)
       steps.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, sent: false } }));
+    // A clean let-go (nothing torn, nothing unsent) means every byte of the prompt is in the pipe: it arrived.
+    else steps.change(run => (run.prompt === undefined ? run : { ...run, prompt: { ...run.prompt, heard: true } }));
     await bounded(
       steps
         .commit()

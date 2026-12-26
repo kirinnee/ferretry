@@ -27,9 +27,13 @@ afterEach(async () => {
 const TWO = ferretId('f-acp-two');
 const text = (message: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: message } });
 
-async function open(journals: MemoryRunJournals = new MemoryRunJournals()) {
+async function open(journals: MemoryRunJournals = new MemoryRunJournals(), signWaitMs?: number) {
   const pipes = new FakeHeldPipes();
-  const w = await world(undefined, [], undefined, false, undefined, { pipes: () => pipes, journals });
+  const w = await world(undefined, [], undefined, false, undefined, {
+    pipes: () => pipes,
+    journals,
+    ...(signWaitMs === undefined ? {} : { signWaitMs }),
+  });
   worlds.push(w);
   pipesOf.set(w, pipes);
   return { w, pipes, journals };
@@ -277,5 +281,60 @@ describe('a line and its place are ONE commit', () => {
     expect(await next.answerRequest?.(handle, request.id, { kind: 'choice', number: 1 })).toBe('answered');
     await until(async () => (await next.look(handle))?.atPrompt === true);
     expect(said(journals)).toEqual(['before ', 'after']);
+  });
+});
+
+describe('a long prompt is never doubted after a clean restart', () => {
+  const long = 'x'.repeat(6_000);
+  const quiet = {
+    prompts: [[{ update: text('thinking ') }, { wait: 4_000 }, { end: 'end_turn' }]],
+  };
+  const errorsOf = (journals: MemoryRunJournals) =>
+    (journals.chat.get(FERRET) ?? []).filter(record => record.kind === 'error');
+
+  test('it spoke before, a clean stop, then a long quiet: the agent is alive and nothing is said', async () => {
+    const { w, pipes, journals } = await open(undefined, 150);
+    const handle = await started(w, quiet);
+    await w.runner.deliver(handle, { text: long });
+    await until(() => runOf(journals).prompt?.heard === true);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(await pipes.alive(FERRET)).toBe(true);
+    expect(errorsOf(journals)).toEqual([]);
+  });
+
+  test('the same after a hard kill: it spoke before, so it is alive', async () => {
+    const { w, pipes, journals } = await open(undefined, 150);
+    const handle = await started(w, quiet);
+    await w.runner.deliver(handle, { text: long });
+    await until(() => runOf(journals).prompt?.heard === true);
+    const kept = { run: runOf(journals), chat: [...(journals.chat.get(FERRET) ?? [])] };
+    await w.runner.shutdown();
+    journals.runs.set(FERRET, kept.run);
+    journals.chat.set(FERRET, kept.chat);
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(await pipes.alive(FERRET)).toBe(true);
+  });
+
+  test('never a word and a hard kill: the agent is ended and the chat says why', async () => {
+    const { w, pipes, journals } = await open(undefined, 150);
+    const handle = await started(w, { prompts: [[{ wait: 4_000 }, { end: 'end_turn' }]] });
+    await w.runner.deliver(handle, { text: long });
+    await until(() => runOf(journals).prompt?.sent === true);
+    const kept = { run: runOf(journals), chat: [...(journals.chat.get(FERRET) ?? [])] };
+    await w.runner.shutdown();
+    journals.runs.set(FERRET, kept.run);
+    journals.chat.set(FERRET, kept.chat);
+    const next = w.restarted();
+    next.boot();
+    await next.attach(handle, undefined, undefined, FERRET);
+    await until(async () => !(await pipes.alive(FERRET)));
+    expect(errorsOf(journals).some(record => record.message.includes('cut off'))).toBe(true);
   });
 });
