@@ -40,6 +40,9 @@ import {
 import { DEFAULT_VOICE_CLEANUP } from '../../../../app/lib/stt/voice-cleanup.ts';
 import { DeviceSpeedupKeys } from '../../../../app/lib/stt/speedup-keys.ts';
 
+import { registerSpeakerLock } from '../../../../app/features/speaker-lock/speaker-lock.tsx';
+import { SlotOutlet, voiceModeSettingsRows } from '../../../../app/lib/voice-mode/slots.tsx';
+registerSpeakerLock({} as never);
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const engineParam = params.get('engine') ?? 'parakeet-tdt-110m';
@@ -124,6 +127,7 @@ function VoiceBody() {
   });
   return (
     <div className="fy-vs">
+      <SettingGroup label="Voice mode"><SlotOutlet props={{}} registry={voiceModeSettingsRows} /></SettingGroup>
       <DictationSettings
         settings={settings}
         update={patch => {
