@@ -108,6 +108,13 @@
   padding: 0;
   list-style: none;
 }
+/* The list of TOOLS is one column while its container is narrow: a tile holds an install button, its steps and its failure text, and 173px
+   (two across at 390) is narrower than "Install GitHub Copilot". The provider tiles keep their two. */
+@container (max-width: 559.98px) {
+  .fy-lg-tiles[data-add-login-tools] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @container (min-width: 560px) {
   .fy-lg-tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
