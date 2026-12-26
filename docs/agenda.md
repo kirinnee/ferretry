@@ -29,7 +29,7 @@ The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`
 
 ## The one Inbox
 
-**The Agenda page IS the Inbox, one list with one line of options over it.** One page, no places and no tab strip: the **Requests** group on top
+**The Agenda page IS the Inbox, one list with one line of options over it.** The two words never mix: **Inbox** is the PAGE, with requests and agenda items on it; an **agenda item** is what a ferret raises, and no ferret text calls an item an Inbox. One page, no places and no tab strip: the **Requests** group on top
 (open agendas that stop work, on a tinted ground with a sign on each row), under the heading **Agenda** the agenda items, and over them one line:
 the filters (Needs you, Updates, Later, Done), the search icon and the "…" menu. The Requests group stands only while a Request is open. With the
 Agenda switched off the Inbox is the core's own page (`inbox`, in the same place of the menu) and shows the SAME tinted Requests group with the same rows: a password, a permission

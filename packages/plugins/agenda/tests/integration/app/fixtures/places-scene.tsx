@@ -64,19 +64,23 @@ const OPEN_ALL = [
   row(3, { urgency: 3, request: 'own', title: 'The release login is full and no other login has the same model' }),
   row(4, { type: 'notice', urgency: 0, title: 'CI was red once; fixed by itself' }),
   row(5, { type: 'review', title: 'Look at the new Inbox and tell me if it works' }),
-  row(6, { type: 'agenda', title: 'Ship the phone file listing this week?', summary: 'It is built and proven.' }),
+  row(6, {
+    type: 'agenda',
+    title: 'The phone file listing shipped: read the note',
+    summary: 'It is built and proven.',
+  }),
   row(7, {
     type: 'agenda',
-    title: 'Which login should the release use?',
+    title: 'The release login was switched: read the note',
     summary: 'The first has the most room left.',
   }),
 ];
 // `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
 const MORE = [
-  row(8, { type: 'agenda', title: 'Rename the Inbox filter to Needs you?' }),
+  row(8, { type: 'agenda', title: 'The Inbox filter was renamed to Needs you: read the note' }),
   row(9, { type: 'review', title: 'Read the three-line summary of last night’s run' }),
-  row(10, { type: 'agenda', title: 'Use the shorter list at 390 as the default?' }),
-  row(11, { type: 'agenda', title: 'Keep the swipe pill on the first row?' }),
+  row(10, { type: 'agenda', title: 'The shorter list at 390 is the default now: read the note' }),
+  row(11, { type: 'agenda', title: 'The swipe pill stays on the first row: read the note' }),
 ];
 const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
 const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
@@ -168,7 +172,11 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
   if (query?.type === 'topic') return pageOf(query.state === 'archived' ? ARCHIVED : TOPICS);
   if (query?.state === 'answered,dismissed') return pageOf(CLOSED);
   // Two lists, as the machine keeps them: the Requests, and the items without them.
-  return pageOf(OPEN.filter(each => (each.request !== undefined) === (query?.requests === 'only')));
+  return pageOf(
+    OPEN.filter(
+      each => ((each as { readonly request?: string }).request !== undefined) === (query?.requests === 'only'),
+    ),
+  );
 };
 
 const client = {

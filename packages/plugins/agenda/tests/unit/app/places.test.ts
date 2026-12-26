@@ -19,6 +19,7 @@ import {
   placeHref,
 } from '../../../app/lib/places.ts';
 import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
+import { needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
@@ -103,6 +104,22 @@ describe('the Inbox filters', () => {
     row(9),
   ];
 
+  it('count Needs you by the ONE rule the nav badge and the chip above the message box use, over a mix of every kind of row', () => {
+    const mix = [
+      row(1, { urgency: 3, request: 'own' }), // a Request
+      row(2, { type: 'input', request: 'own' }), // a Request
+      row(3, { type: 'choice' }), // a question
+      row(4, { type: 'agenda', gotIt: 'first' }), // a Got it
+      row(5, { type: 'notice' }), // a notice: updates, never needs you
+      row(6, { type: 'topic' }), // a topic asks nothing
+      row(7, { waiting: 'snoozed' }), // put off
+      row(8, { waiting: 'ferret' }), // resting with the ferret
+      row(9, { state: 'answered' }), // closed
+    ];
+    expect(inboxCounts(mix, requestsOf(mix)).needs).toBe(needsYouCount(mix));
+    expect(needsYouCount(mix)).toBe(4);
+  });
+
   it('put the Got its after the questions under Needs you, and count them', () => {
     const mixed = [row(1, { gotIt: 'first' }), row(2), row(3, { gotIt: 'again' })];
     expect(ids(inboxRows(mixed, 'needs'))).toEqual(['A2', 'A1', 'A3']);
@@ -114,7 +131,13 @@ describe('the Inbox filters', () => {
     expect(ids(inboxRows(rows, 'needs'))).toEqual(['A1', 'A7', 'A9']);
     expect(ids(inboxRows(rows, 'updates'))).toEqual(['A2', 'A3']);
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
-    expect(inboxCounts(rows)).toEqual({ needs: 3, updates: 2, later: 1 });
+    // Needs you counts the items under it AND the Requests above it, which come from their own list.
+    expect(inboxCounts(rows, requestsOf(rows))).toEqual({ needs: 4, updates: 2, later: 1 });
+    // The chip on the Inbox and the chip above the message box count one mix alike.
+    expect(inboxCounts(rows, requestsOf(rows)).needs).toBe(needsYouCount(rows));
+    // An ended login is a notice, and a Request: it waits on him and counts.
+    const ended = row(20, { type: 'notice', request: 'own' });
+    expect(inboxCounts([], requestsOf([ended])).needs).toBe(1);
   });
 
   it('read Done from closed rows, newest first, and never a topic', () => {

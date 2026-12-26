@@ -75,9 +75,9 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
   // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
-  const cut = typeof open.list.next === 'string';
-
   const requests = useRequestsFeed(runtime);
+  const cut = typeof open.list.next === 'string' || typeof requests.list.next === 'string';
+
   /** The Requests with a card on top (a password, an approval on the phone): the press opens that card. Any other opens its own page. */
   const cards = useRequestCardAsks(daemon);
 
@@ -112,7 +112,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows)}
+          counts={inboxCounts(open.list.rows, requests.rows)}
           cut={cut}
           filter={filter}
           menu={

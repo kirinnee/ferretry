@@ -12,7 +12,7 @@ import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
-import { questionsFirst } from './group-asks.ts';
+import { needsYouCount, questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
 const PLACES = ['inbox', 'topics', 'log'] as const;
@@ -127,8 +127,13 @@ export const countLabel = (count: number, cut: boolean): string =>
 
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
-export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({
-  needs: inboxRows(rows, 'needs').length,
+/**
+ * "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26), which come from a list
+ * of their own. The items by {@link needsYouCount}, and every Request once, whatever its kind (an ended login is a notice and waits all the
+ * same): the rule of the nav badge, so the two never differ.
+ */
+export const inboxCounts = (rows: readonly AskRow[], requests: readonly AskRow[] = []): InboxCounts => ({
+  needs: needsYouCount(rows.filter(row => row.request === undefined)) + requests.length,
   updates: inboxRows(rows, 'updates').length,
   later: inboxRows(rows, 'later').length,
 });
