@@ -60,7 +60,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
       expect(result.code).toBe(0);
       expect(result.out).not.toContain('Install ');
       expect(extrasLog(result.home)).toBe('');
-      expect(result.out).toContain('Google Chrome is optional');
+      expect(result.out).toContain('Still missing: git, Google Chrome.');
     }
   });
 
@@ -83,7 +83,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     const result = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
     expect(result.code).toBe(0);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('Google Chrome is optional');
+    expect(result.out).toContain('Still missing: git, Google Chrome.');
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
   });
 
@@ -92,7 +92,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
     expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('Google Chrome is optional');
+    expect(result.out).toContain('Still missing: git, Google Chrome.');
   });
 
   test('a Nix computer: nothing is installed behind its configuration, only the line is said', async () => {
@@ -104,7 +104,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.code).toBe(0);
     expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
-    expect(result.out).toContain('nix profile install nixpkgs#git');
+    expect(result.out).toContain('Still missing: git');
   });
 
   test('what is already in ~/.nix-profile/bin or ~/.local/bin is there: nothing is asked for it', async () => {

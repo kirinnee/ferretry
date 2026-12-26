@@ -399,19 +399,37 @@ fonts_hint() {
   echo "ℹ️  Fonts are optional: without one, browser pages are drawn empty. Settings, Computer tools in the app shows how."
 }
 
-# One line, only when tmux is missing, and only here at the end: a FIRST install does not ask for it (the setup in the app brings it), so
-# whoever never opens the setup still gets the one line to run. Never stops the install.
+# One line, only when tmux is missing, on an UPDATE (a first install says it in first_install_hint). Never stops the install.
 tmux_hint() {
   tool_here tmux && return 0
-  if [ "${update_run}" = 1 ]; then
-    echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(package_line tmux)"
-    return 0
+  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(package_line tmux)"
+}
+
+# A FIRST install ends with ONE line, naming only what is missing of tmux, git and Google Chrome (the setup in the app, which opens next,
+# installs them); nothing missing of the three = no line. An UPDATE keeps one line per tool, as it always did.
+first_install_hint() {
+  still=""
+  tool_here tmux || still="tmux"
+  [ "${missing_git:-0}" != 1 ] || still="${still:+${still}, }git"
+  [ "${missing_chrome:-0}" != 1 ] || still="${still:+${still}, }Google Chrome"
+  [ -n "${still}" ] || return 0
+  case "${still}" in
+  *,*) installs="installs them" ;;
+  *) installs="installs it" ;;
+  esac
+  if tool_here tmux; then
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}."
+  else
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(package_line tmux)"
   fi
-  echo "ℹ️  tmux is missing, and no ferret can start without it. The setup, which opens next in the app, installs it. Without the app:  $(package_line tmux)"
 }
 
 extras_hint() {
   find_extras
+  if [ "${update_run}" != 1 ]; then
+    first_install_hint
+    return 0
+  fi
   tmux_hint
   git_hint
   chrome_hint
@@ -613,6 +631,7 @@ install_missing() {
 # before 3.1 there is no `source-file -`). From 3.2 to 3.6 it works but can lose every session at once when one is ended
 # from outside Ferretry; 3.7 removes that. An answer this cannot read says nothing.
 check_tmux_release() {
+  tmux_too_old=0
   # The tmux that was FOUND (the same places tool_here looks), never just the one on PATH: a tmux that only a Nix profile or
   # ~/.local/bin holds counted as here, and its release is asked of that file.
   tmux_bin="$(command -v tmux 2>/dev/null || true)"
@@ -633,6 +652,7 @@ check_tmux_release() {
   if [ "${tmux_major}" -lt 3 ] || { [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 2 ]; }; then
     # A FIRST install goes on: the setup in the app is where tmux is put right, and nothing here is half done. An UPDATE stops, as it always did.
     if [ "${update_run}" != 1 ]; then
+      tmux_too_old=1
       echo "ℹ️  ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best. The install goes on, but no ferret can start until a newer tmux is here (${BINARY} doctor shows it)."
       return 0
     fi
@@ -742,7 +762,8 @@ preflight() {
     [ "${extras_go}" != 1 ] || install_extras
   fi
   check_tmux_release
-  if tool_here tmux; then
+  # A tmux that was just called too old is not also "present": one line says it.
+  if tool_here tmux && [ "${tmux_too_old:-0}" != 1 ]; then
     echo "✅ tmux is present"
   fi
 }

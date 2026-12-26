@@ -250,7 +250,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a computer without git installs, asks nothing about it and says at the end that git is optional', async () => {
-    const result = await run({ stubs: { git: null, 'apt-get': 'exit 0' }, env: { FY_INSTALL_YES: '1' } });
+    const result = await runUpdate({ stubs: { git: null, 'apt-get': 'exit 0' }, env: { FY_INSTALL_YES: '1' } });
     expect(result.code).toBe(0);
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
     expect(result.out).not.toContain('Install git');
@@ -269,7 +269,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac with no git at all installs with no Apple window: xcode-select is never asked to install, nothing is waited for', async () => {
-    const result = await run({
+    const result = await runUpdate({
       os: 'Darwin',
       arch: 'arm64',
       stubs: {
@@ -288,7 +288,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac whose git is the command-line-tools stub: the stub is never run, the install goes on, git is called optional', async () => {
-    const result = await run({
+    const result = await runUpdate({
       os: 'Darwin',
       arch: 'arm64',
       stubs: { git: 'echo "git was run" >>"$LOG"; exit 1', 'xcode-select': 'exit 2', brew: 'exit 0' },
@@ -301,7 +301,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac without Homebrew and without git names the Command Line Tools as the way, and says they are large', async () => {
-    const result = await run({ os: 'Darwin', arch: 'arm64', stubs: { git: null, 'xcode-select': 'exit 2' } });
+    const result = await runUpdate({ os: 'Darwin', arch: 'arm64', stubs: { git: null, 'xcode-select': 'exit 2' } });
     expect(result.code).toBe(0);
     expect(result.out).toContain('xcode-select --install');
     expect(result.out).toContain('several hundred megabytes');
@@ -319,7 +319,7 @@ describe('install.sh preflight', () => {
   });
 
   test('FY_INSTALL_SKIP_PREFLIGHT=1 installs without checking for tmux, and still tells that git is optional', async () => {
-    const result = await run({ stubs: { tmux: null, git: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    const result = await runUpdate({ stubs: { tmux: null, git: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
     expect(result.code).toBe(0);
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
     expect(result.out).toContain('git is optional');
@@ -680,7 +680,7 @@ describe('install.sh installs a missing tmux after one question', () => {
   });
 
   test('only git missing: no question, no package manager run, the install goes through', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { git: null, ...manager('apt-get', ['git']), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
@@ -774,9 +774,8 @@ describe('install.sh on a computer without curl (an Ubuntu desktop, reached with
       'apt-get update',
       'apt-get install -y curl',
     ]);
-    expect(result.out).toContain(
-      'tmux is missing, and no ferret can start without it. The setup, which opens next in the app, installs it.',
-    );
+    expect(result.out).toContain('Still missing: tmux');
+    expect(result.out).toContain('The setup in the app, next, installs');
   });
 
   test('only curl missing: the question and the install name only curl', async () => {
@@ -1499,7 +1498,7 @@ describe('the cask block says the Homebrew last step', () => {
 describe('install.sh on a FIRST install asks only for what it needs itself', () => {
   const noTmux = { tmux: null, git: null } as const;
   const SETUP_LINE =
-    'tmux is missing, and no ferret can start without it. The setup, which opens next in the app, installs it. Without the app:  sudo apt install tmux';
+    'The setup in the app, next, installs them. Without the app, ferrets need at least:  sudo apt install tmux';
 
   test('a missing tmux asks nothing, stops nothing, installs nothing, and the end says what to do', async () => {
     const result = await run({ stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID }, answers: 'y\n' });
@@ -1531,7 +1530,7 @@ describe('install.sh on a FIRST install asks only for what it needs itself', () 
       env: { FY_INSTALL_YES: '1', FY_INSTALL_EXTRAS: '' },
     });
     expect(unset.calls.filter(call => call.includes('git') || call.includes('chrome'))).toEqual([]);
-    expect(unset.out).toContain('git is optional');
+    expect(unset.out).toContain('Still missing: git');
     expect(unset.out).not.toContain('Also missing, and recommended');
   });
 
@@ -1540,6 +1539,8 @@ describe('install.sh on a FIRST install asks only for what it needs itself', () 
     expect(result.code).toBe(0);
     expect(result.out).toContain('tmux 3.0a is too old: fy needs tmux 3.2 or newer');
     expect(result.out).toContain('The install goes on, but no ferret can start until a newer tmux is here');
+    // One line says it: a tmux that was just called too old is not also "present".
+    expect(result.out).not.toContain('tmux is present');
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
   });
 
@@ -1554,7 +1555,8 @@ describe('install.sh on a FIRST install asks only for what it needs itself', () 
     expect(result.code).toBe(0);
     expect(result.out).toContain('tmux 3.0a is too old');
     expect(result.out).not.toContain('tmux is missing');
-    expect(result.out).toContain('✅ tmux is present');
+    // Said once, as too old: not also "present".
+    expect(result.out).not.toContain('✅ tmux is present');
   });
 
   test('a tmux in ~/.local/bin counts as here too, and says nothing about tmux when it is new enough', async () => {
@@ -1568,6 +1570,41 @@ describe('install.sh on a FIRST install asks only for what it needs itself', () 
     expect(result.code).toBe(0);
     expect(result.out).not.toContain('tmux is missing');
     expect(result.out).not.toContain('is too old');
+  });
+});
+
+describe('install.sh on a FIRST install ends with ONE line naming what is missing', () => {
+  const LINE_SUFFIX =
+    'The setup in the app, next, installs them. Without the app, ferrets need at least:  sudo apt install tmux';
+
+  test('tmux, git and Chrome missing: one line, tmux first, with the one line to run for tmux', async () => {
+    const result = await run({ stubs: { tmux: null, git: null, ...manager('apt-get'), sudo: SUDO, id: USER_ID } });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`ℹ️  Still missing: tmux, git, Google Chrome. ${LINE_SUFFIX}`);
+    expect(result.out).not.toContain('is optional');
+    expect(result.out).not.toContain('is missing, and no ferret can start');
+  });
+
+  test('tmux there: the line names the rest and has no last sentence', async () => {
+    const result = await run({ stubs: { git: null } });
+    expect(result.out).toContain('ℹ️  Still missing: git, Google Chrome. The setup in the app, next, installs them.');
+    expect(result.out).not.toContain('Without the app');
+  });
+
+  test('one tool missing says "it"', async () => {
+    const result = await run({ stubs: { tmux: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    expect(result.out).toMatch(/Still missing: tmux(, [^.]*)?\. The setup in the app, next, installs (it|them)/u);
+  });
+
+  test('nothing of the three missing: no line at all', async () => {
+    const result = await run({ stubs: { 'google-chrome': 'exit 0' } });
+    expect(result.out).not.toContain('Still missing');
+  });
+
+  test('the sign-in window and fonts are never named on a first install', async () => {
+    const result = await run({ stubs: { tmux: null, git: null } });
+    expect(result.out).not.toContain('sign-in window');
+    expect(result.out).not.toContain('Fonts are optional');
   });
 });
 
