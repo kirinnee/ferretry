@@ -95,7 +95,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       ? undefined
       : view === undefined
         ? 'show'
-        : showsInFirstRun(view) || pressed.current
+        : step === undefined || showsInFirstRun(view) || pressed.current
           ? 'show'
           : 'hide';
   useEffect(() => {

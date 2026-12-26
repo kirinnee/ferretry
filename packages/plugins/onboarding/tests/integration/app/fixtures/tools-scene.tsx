@@ -154,12 +154,14 @@ const FAILED: InstallJob = {
 
 const FOUR: readonly ToolId[] = ['tmux', 'git', 'chrome', 'x11'];
 let current: InstallJob | undefined = scene === 'running' ? RUNNING : undefined;
+const hereAfterPress = (): readonly ToolId[] =>
+  current?.tools.filter(tool => tool.state === 'here').map(tool => tool.id) ?? [];
 const missingFor = (): readonly ToolId[] =>
   scene === 'by-hand' ? [...FOUR, 'gh'] : scene === 'no-tmux' ? ['tmux'] : [...FOUR, 'gh', 'jq'];
 const read = async (): Promise<ToolsView> => {
   if (scene === 'settings-here') return viewOf([], true);
   return viewOf(
-    scene === 'settings' ? [...FOUR, 'gh', 'cloudflared'] : missingFor(),
+    (scene === 'settings' ? [...FOUR, 'gh', 'cloudflared'] : missingFor()).filter(id => !hereAfterPress().includes(id)),
     scene !== 'by-hand' && scene !== 'no-tmux',
     current,
   );

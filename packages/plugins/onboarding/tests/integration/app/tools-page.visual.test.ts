@@ -99,6 +99,18 @@ for (const variant of VARIANTS)
         await tab.screenshot({ path: join(shotsDir, `${variant.name}-${scene}.png`), fullPage: true });
     };
     const mainButton = tab.locator('[data-step-next]');
+    /** Waits for the shell's button to say a word; a miss names what the page said instead. */
+    const buttonSays = async (word: string): Promise<void> => {
+      try {
+        await tab.waitForFunction(
+          expected => document.querySelector('[data-step-next]')?.textContent?.includes(expected) === true,
+          word,
+          { timeout: 8_000 },
+        );
+      } catch {
+        throw new Error(`the button never said "${word}"; the page said: ${await text(tab)}`);
+      }
+    };
     try {
       // idle: the needed and recommended tools are ticked, the extras are not, "What runs" is closed, the button says how many
       await open('idle');
@@ -138,18 +150,14 @@ for (const variant of VARIANTS)
       // done: after the press every tool is here and the button says Continue
       await open('idle');
       await mainButton.click();
-      await tab.waitForFunction(
-        () => document.querySelector('[data-step-next]')?.textContent?.includes('Continue') === true,
-      );
+      await buttonSays('Continue');
       await tab.waitForTimeout(300);
       await shot('done');
 
       // failed: the reason, the line for the own terminal and Try again
       await open('failed');
       await mainButton.click();
-      await tab.waitForFunction(
-        () => document.querySelector('[data-step-next]')?.textContent?.includes('Try again') === true,
-      );
+      await buttonSays('Try again');
       await tab.waitForTimeout(300);
       const failed = await text(tab);
       expect(failed, 'failed: says which one did not work').toContain('Did not work');
