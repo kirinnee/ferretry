@@ -125,8 +125,8 @@ describe('the First ferret step follows a tool that becomes ready while it is op
     expect(mounted.container.querySelector('[data-first-ferret-runtime]')).toBeNull();
     // Something is typed: it must stay.
     const box = prompt(mounted);
-    await interact(async () => {
-      box.value = 'my own first job';
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'my own first job');
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
     ready = catalog(CLAUDE, CODEX);
