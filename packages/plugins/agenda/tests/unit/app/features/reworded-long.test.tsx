@@ -298,7 +298,7 @@ describe('a page that closed shows what was left by a reworded question, and an 
 });
 
 describe('the third piece: an answered item speaks in the past, earlier rounds show on a closed page, the title line is not said twice', () => {
-  it('a closed item with a page says what it NEEDED, and no "After you reply"; the open one says both', async () => {
+  it('a closed item with a page says what it NEEDED, and nothing of what follows; the open one says both, over its buttons', async () => {
     const withAfter = (state: 'open' | 'answered') => {
       const round = longRound(state, FIELDS(), SECTIONS());
       (round.agenda.rounds[0] as { after?: string }).after = 'The ferret starts on the gate.';
@@ -306,12 +306,15 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     };
     const openRoot = await open(withAfter('open'));
     expect(openRoot.textContent).toContain('What I need from you');
-    expect(openRoot.textContent).toContain('After you reply: The ferret starts on the gate.');
+    const then = openRoot.querySelector('[data-agenda-after]') as HTMLElement;
+    expect(then.textContent).toBe('Then: The ferret starts on the gate.');
+    const send = openRoot.querySelector('.fy-item__main') as HTMLElement;
+    expect(then.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await mounted?.unmount();
     const closedRoot = await open(withAfter('answered'), 'answered');
     expect(closedRoot.textContent).toContain('What I needed from you');
     expect(closedRoot.textContent).not.toContain('What I need from you');
-    expect(closedRoot.textContent).not.toContain('After you reply');
+    expect(closedRoot.querySelector('[data-agenda-after]')).toBeNull();
   });
 
   it('the words typed for an EARLIER round show on a CLOSED page too, with one Remove for that round', async () => {

@@ -26,6 +26,8 @@ export interface ItemPartsProps {
   readonly read: AgendaRound;
   /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
   readonly answeredLead?: string | undefined;
+  /** "Then: …", what the answer brings, over a to-do's or a long form's own buttons (`afterLine`); every other type has it over its answers. */
+  readonly after?: string | undefined;
   /** "Mark all as done" is pressed (`true`; `false` back: do not start) or came to nothing (`false`). */
   readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** The machine the page is drawn for (the work slot is looked up on it, and a long form's picks are kept under it). */
@@ -110,6 +112,7 @@ export function ItemParts(props: ItemPartsProps) {
   const {
     read,
     answeredLead,
+    after,
     daemon,
     owner,
     disabled,
@@ -185,6 +188,11 @@ export function ItemParts(props: ItemPartsProps) {
                   text={page.need}
                 />
               ) : null}
+              {after === undefined ? null : (
+                <p className="fy-ask-page__line" data-agenda-after="">
+                  {after}
+                </p>
+              )}
               {page.type === 'todo' ? (
                 <ItemTodo
                   canTick={canTick}
