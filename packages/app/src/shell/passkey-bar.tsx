@@ -4,6 +4,7 @@ import { useOptionalRouter } from '../router/router.tsx';
 import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { useOverlayDaemon } from './overlay-layers.tsx';
 
 /** What the bar says for each passkey a machine wants, and the words on its one button. */
 const WORDS: Readonly<Record<PasskeyNeed['kind'], { readonly line: string; readonly press: string }>> = {
@@ -37,7 +38,9 @@ export function PasskeyBar() {
     if (entry !== undefined) runtime.noteNavigation();
   }, [runtime, entry]);
   const busy = useRef(false);
-  const daemon = route === undefined ? undefined : routeDaemon(route);
+  // An item of ANOTHER computer over this page: its unlock is the one asked for, not the page under it.
+  const overDaemon = useOverlayDaemon();
+  const daemon = overDaemon ?? (route === undefined ? undefined : routeDaemon(route));
   const need = daemon === undefined ? undefined : runtime.unaskedNeed(daemon);
   // The banner queue's first place: a machine that wants its unlock outranks every other banner (`banner-queue.ts`). Only
   // the unlock is that banner: a machine that asks THIS device for no unlock (a phone) never claims it, and a part of a

@@ -181,11 +181,11 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage covered={over !== undefined} under={under}>
+      <UnderPage covered={over !== undefined} overDaemon={over?.daemon} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
-            className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}
+            className={`fy-frame${plan.nav.side === 'bottom' && !bare && over === undefined ? ' fy-frame--nav-bottom' : ''}`}
             data-chrome={bare ? 'none' : undefined}
             data-chat-chrome={chat ? '' : undefined}
             data-layout={plan.layoutId}
@@ -263,7 +263,9 @@ export function Frame() {
             {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
             <PasskeyMount
-              onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected}
+              onScreen={
+                over?.daemon ?? runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected
+              }
             />
             {/* What came of an act whose menu, drawer or popover may be shut by now. */}
             <PageLines whereIs={whereIs} />

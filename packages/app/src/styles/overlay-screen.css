@@ -66,6 +66,10 @@
   .fy-overlay {
     z-index: 60;
   }
+  /* No bottom bar draws the phone's home indicator while the sheet is open, so the sheet's own end does. */
+  .fy-overlay__body {
+    padding-bottom: max(16px, var(--safe-bottom, 0px));
+  }
   .fy-overlay__panel {
     width: 100%;
     border-left: 0;
