@@ -4,6 +4,7 @@
  * sign-in says there is no login to add. The login of a Copilot token is written under Codex's file kind, never Copilot's.
  */
 import { describe, expect, it } from 'bun:test';
+import { useEffect } from 'react';
 import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
 import { loginKindOf } from '../../../app/lib/logins-view.ts';
 import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
@@ -225,6 +226,65 @@ describe('Add a login: dsh, a tool of DeepSeek’s shared key', () => {
     );
     await settle();
     expect(view.container.querySelector('[data-add-login-preset="deepseek"]')).not.toBeNull();
+    await view.unmount();
+  });
+});
+
+/** The install card as Runtimes places it in `logins.missing-tool`: a stand-in that reports what it found, and whether it was told to be quiet. */
+const cardThatFinds = (found: boolean | undefined) => ({
+  plugin: 'runtimes',
+  id: 'missing-tool',
+  view: (props: { onChecked?: (here: boolean | undefined) => void; quiet?: boolean }) => {
+    const { onChecked } = props;
+    useEffect(() => onChecked?.(found), [onChecked]);
+    return <p data-fake-install-card={String(found)} data-quiet={String(props.quiet === true)} />;
+  },
+});
+
+describe('Add a login: the Antigravity sign-in waits for the install card, unless the card could not look', () => {
+  const mountWith = async (found: boolean | undefined) => {
+    window.history.pushState({}, '', '/d/box/settings/logins');
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(
+      <WithSlotPanels slots={{ settings: [agyPanel('idle')], 'logins.missing-tool': [cardThatFinds(found)] }}>
+        <RouterProvider>
+          <AddLoginPanel client={client} />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await settle();
+    return view;
+  };
+  const signIn = (view: Awaited<ReturnType<typeof mountWith>>) =>
+    view.container.querySelector('[data-other-tool-sign-in="antigravity"]');
+
+  it('a tool the card found missing keeps its own sign-in hidden', async () => {
+    const view = await mountWith(false);
+    expect(signIn(view)).toBeNull();
+    await view.unmount();
+  });
+
+  it('a machine the card could not look at is not a machine without the tool: the sign-in is shown as before', async () => {
+    const view = await mountWith(undefined);
+    expect(signIn(view)).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('a tool that is here shows its sign-in', async () => {
+    const view = await mountWith(true);
+    expect(signIn(view)).not.toBeNull();
+    await view.unmount();
+  });
+
+  it('every card in the list is told to be quiet: the page has no second primary button', async () => {
+    const view = await mountWith(false);
+    const cards = [...view.container.querySelectorAll('[data-fake-install-card]')];
+    expect(cards.length).toBeGreaterThan(0);
+    for (const item of cards) expect(item.getAttribute('data-quiet')).toBe('true');
     await view.unmount();
   });
 });

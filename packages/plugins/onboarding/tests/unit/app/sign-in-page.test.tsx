@@ -4,7 +4,15 @@
  * (Later is the shell's and never asks); the footer's Next is the one primary.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+} from '@ferretry/app/testing';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
@@ -475,5 +483,59 @@ describe('the built-in Ferretry row', () => {
     });
     expect(calls).toEqual(['notNeeded']);
     expect(view?.container.textContent).toBe('');
+  });
+});
+
+describe('a missing tool whose card says it is here', () => {
+  const OPENCODE: HarnessView = { key: 'opencode', label: 'OpenCode', install: { found: false, reason: 'not here' } };
+  const tick = (clock: ManualClock, ms: number): Promise<void> =>
+    interact(async () => {
+      for (let left = ms; left > 0; left -= 10) {
+        clock.advance(Math.min(10, left));
+        for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+      }
+    });
+
+  it('asks the machine again a few times, until the row knows it too (the card said "here" before the daemon did)', async () => {
+    const clock = installManualClock();
+    try {
+      const readCount = { tools: 0 };
+      let refresh: (() => void) | undefined;
+      let tools: readonly HarnessView[] = [OPENCODE];
+      const fake = fakeStep({ agentsOn: 'claude-code,codex,opencode' });
+      view = await mount(
+        <SignInPage
+          step={fake.step}
+          readTools={async () => {
+            readCount.tools += 1;
+            return tools;
+          }}
+          readLogins={async () => loginList()}
+          subscribe={() => () => undefined}
+          flowOf={(row, _way, _onAct, check) => {
+            if (row.state.kind === 'missing') refresh = check;
+            return <div data-fake-flow={row.key} />;
+          }}
+        />,
+      );
+      await tick(clock, 20);
+      expect(refresh).toBeDefined();
+      const first = readCount.tools;
+      refresh?.();
+      await tick(clock, 20);
+      expect(readCount.tools).toBe(first + 1);
+      // The row still says "not installed": it asks again after a second, and again after three.
+      await tick(clock, 1000);
+      expect(readCount.tools).toBe(first + 2);
+      // The daemon knows now: the row is no longer missing, so the later asks stop.
+      tools = [{ ...OPENCODE, install: { found: true, version: '1.0.0' } }];
+      await tick(clock, 2100);
+      const settled = readCount.tools;
+      expect(settled).toBe(first + 3);
+      await tick(clock, 20_000);
+      expect(readCount.tools).toBe(settled);
+    } finally {
+      clock.restore();
+    }
   });
 });

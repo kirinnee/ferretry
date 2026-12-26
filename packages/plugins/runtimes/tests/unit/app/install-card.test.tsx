@@ -362,9 +362,11 @@ describe('one primary button to a page', () => {
   it('a card among others is drawn quiet; one that stands alone is primary', async () => {
     const alone = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });
     const quiet = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE }, { quiet: true });
-    const classOf = (view: Mounted): string =>
-      must(view.container.querySelector('[data-install-run]'), 'button').getAttribute('class') ?? '';
-    expect(classOf(quiet.view)).not.toBe(classOf(alone.view));
+    const variantOf = (view: Mounted): string | null =>
+      must(view.container.querySelector('[data-install-run]'), 'button').getAttribute('data-variant');
+    // The secondary look is the button's resting style and carries no data-variant; primary carries it.
+    expect(variantOf(alone.view)).toBe('primary');
+    expect(variantOf(quiet.view)).toBeNull();
   });
 });
 
