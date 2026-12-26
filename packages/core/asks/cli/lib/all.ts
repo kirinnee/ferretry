@@ -121,8 +121,8 @@ interface AgendaReadShape {
   };
 }
 
-/** Whose turn an item is: the ferret's (he answered), the owner's (asked), or nobody's for now (he put it on Later). */
-type Turn = 'answered' | 'asked' | 'later';
+/** Whose turn an item is: the ferret's (he answered), the owner's (asked), or nobody's (he put it on Later; or he answered and what came of it stands on it: `told`). */
+type Turn = 'answered' | 'asked' | 'later' | 'told';
 
 /** One item as the page shows it. */
 interface ItemView {
@@ -272,7 +272,11 @@ const TURN_WORDS: Readonly<Record<Turn, string>> = {
   answered: 'ANSWERED by him, your turn',
   asked: 'asked, no answer yet',
   later: 'put on Later by him',
+  told: 'answered by him, your result stands on it: nothing is owed, it sleeps until you ask something new on it',
 };
+
+/** The turn an OPEN item is on, by whom it waits for (any other word: asked). */
+const TURN_OF_WAITING: Readonly<Record<string, Turn | undefined>> = { snoozed: 'later', ferret: 'told' };
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
@@ -453,7 +457,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const titleView = (summary: Summary): ItemView => ({
     id: summary.id,
     type: plain(summary.action, 20),
-    turn: summary.state === 'answered' ? 'answered' : summary.waiting === 'snoozed' ? 'later' : 'asked',
+    turn: summary.state === 'answered' ? 'answered' : (TURN_OF_WAITING[summary.waiting] ?? 'asked'),
     asked: plain(summary.title, 120),
     said: '',
     at: summary.state === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
@@ -752,11 +756,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   ];
   const noTopicBlock = (item: OwnItem): string[] => [
     `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${
-      item.waiting === 'ferret'
-        ? 'the owner replied, your turn'
-        : item.waiting === 'snoozed'
-          ? 'put on Later by him'
-          : 'asked, no answer yet'
+      TURN_WORDS[TURN_OF_WAITING[item.waiting] ?? 'asked']
     } · since ${stamp(item.at, nowMs)}`,
   ];
   const answeredNoTopicHeader = `Items${topicsFailure === undefined ? ' on no topic' : ''} that he answered, newest first (your turn):`;

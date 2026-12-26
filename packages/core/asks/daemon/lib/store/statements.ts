@@ -186,12 +186,13 @@ export const backfillVersionShape = (id: number, kind: string, fieldsJson: strin
 });
 
 /**
- * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and waiting on the owner, quiet. His answer stays in
+ * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and quiet. One the owner had answered goes on sleeping
+ * (it waits on its ferret, as an item object does: `topics/new-need.ts`); one never answered waits on them. His answer stays in
  * the feed (`ask_acts`), the old words in the version row before this one. Only an open or answered row of a kind a ferret raises.
  */
 export const finishAsk = (id: number, version: number, input: RaiseParsed): Statement => ({
   sql: `UPDATE asks SET kind = 'notice', why = ?, recommendation = NULL, how_to_resolve = ?, context = NULL, options_json = NULL, fields_json = NULL,
-        state = 'open', waiting = 'owner', snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
+        state = 'open', waiting = CASE WHEN state = 'answered' THEN 'ferret' ELSE 'owner' END, snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
         urgency = ?, summary = ?, wording = ?, version = version + 1
         WHERE id = ? AND version = ? AND state IN ('open', 'answered') AND kind NOT IN ('topic', 'agenda', 'input', 'permission')`,
   params: [input.why, input.howToResolve ?? null, input.urgency, summaryOf(input.why), wordingOf(input), id, version],
