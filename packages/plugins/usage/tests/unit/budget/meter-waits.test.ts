@@ -189,7 +189,8 @@ describe('SpendMeter waits', () => {
     const world = rig({ manyHung: 40 });
     for (let at = 0; at < 40; at += 1) world.hung.add(`history:o${String(at)}`);
     const took = await world.refresh();
-    should(took).be.belowOrEqual(6_000);
+    // One limit for all forty, on the rows' own clock: one after the other would take forty of them.
+    should(took).equal(METER_WAIT_MS);
     // The login that has nothing hung is still counted.
     should(world.spent('home').usdMicros).equal(5_000_000);
   });
