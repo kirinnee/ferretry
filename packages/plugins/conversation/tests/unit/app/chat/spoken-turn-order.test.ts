@@ -7,6 +7,8 @@ import { readSendAnchors, writeSendAnchors } from '../../../../app/chat/send-anc
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { hideWaiting } from '../../../../app/chat/waiting-fold.ts';
+import { joinQueue } from '../../../../app/queue/send-queue.ts';
+import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { rowSlotEntry } from '../../../../app/chat/row-slots.tsx';
 
 /** V5: the owner's spoken turn precedes its reply; harness and acceptance clocks never decide its position. */
@@ -649,4 +651,76 @@ describe('a held spoken send after a delivered own send whose echo is drawn as a
       const got = ids(subject.draw([old, userC, replyC], [c, send], { id: 'D:0', turn: 'D', text: 'Working on B.' }));
       expect(got.indexOf(ledgerId)).toBeLessThan(got.indexOf('draft:D:0'));
     });
+});
+
+describe('a spoken message that waits in Ferretry’s own queue for a busy ferret', () => {
+  // Walk records: the queue holds the message from the first moment; the ledger row is accepted, then turns to a tombstone
+  // ("nothing was typed") a few milliseconds before the queue says queued, waiting, busy.
+  const queued = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}): QueuedMessage =>
+    ({
+      v: 1,
+      id: 'stream-1:3',
+      sender: 'human',
+      by: { kind: 'owner' },
+      text: '(voice) check the logs',
+      attachmentIds: [],
+      enqueuedAt: iso(0),
+      state: 'queued',
+      stateAt: iso(0),
+      revision: 1,
+      ...overrides,
+    }) as QueuedMessage;
+  const tombstone = (overrides: Partial<LedgerSendRecord> = {}) => spoken({ withdrawn: true, ...overrides });
+  const busy = { state: 'queued', waitReason: 'busy' } as const;
+  /** What the page draws: the ledger joined to the queue, placed, with the waiting ones folded away. */
+  const shown = (sends: readonly LedgerSendRecord[], queue: readonly QueuedMessage[]) =>
+    hideWaiting(drawConversation([old, row('work', 'tool')], joinQueue(sends, queue), null, emptyDrawMemory(), T0 + 5_000).entries);
+
+  test('is one spoken line at every moment, never gone: first look, typing, refused as busy, delivered', () => {
+    const line = (entries: readonly TranscriptEntry[]) => entries.filter(entry => entry.id === ledgerId);
+    // 0.0 s: only the queue has it.
+    expect(line(shown([], [queued()]))).toHaveLength(1);
+    // +1.5 s: typing, the ledger accepted it directly.
+    expect(line(shown([spoken()], [queued({ state: 'typing' })]))).toHaveLength(1);
+    // +1.54 s: the ledger took it back ("nothing was typed"), the queue says queued, waiting, busy.
+    const waiting = shown([tombstone()], [queued(busy)]);
+    expect(line(waiting)).toHaveLength(1);
+    expect(waiting.at(-1)?.ledger?.queue?.waitReason).toBe('busy');
+    // The same again a minute later: accepted, then a tombstone again.
+    expect(line(shown([tombstone({ acceptedAt: iso(60_000) })], [queued(busy)]))).toHaveLength(1);
+    // The ferret is free: delivered, and the line is the same one.
+    const delivered = shown([{ ...spoken(), fate: 'delivered', fateAt: iso(9_000), evidence: { key: 'echo', observedAt: iso(9_000) } }], [queued({ state: 'delivered' })]);
+    expect(line(delivered)).toHaveLength(1);
+  });
+
+  test('two spoken ones waiting keep their order', () => {
+    const second = { sendId: 'stream-1:4', acceptedAt: iso(800), message: '(voice) and the metrics' } as const;
+    const entries = shown(
+      [tombstone(), tombstone(second)],
+      [queued(busy), queued({ ...busy, id: 'stream-1:4', text: second.message, enqueuedAt: iso(800), stateAt: iso(800) })],
+    );
+    expect(ids(entries).filter(id => id.startsWith('send:'))).toEqual([ledgerId, 'send:stream-1:4']);
+  });
+
+  test('a typed message that waits stays in the queue only, as it always did', () => {
+    const typed = { sendId: 'typed-1', message: 'ship it' } as const;
+    const entries = shown(
+      [tombstone(typed)],
+      [queued({ ...busy, id: 'typed-1', text: 'ship it' })],
+    );
+    expect(ids(entries)).not.toContain('send:typed-1');
+  });
+
+  test('a message of Ferretry or of another ferret is never drawn as the person’s words', () => {
+    const notice = shown(
+      [tombstone({ sendId: 'n1', message: '(voice) check the logs', senderKind: 'daemon' })],
+      [queued({ ...busy, id: 'n1', sender: 'daemon', by: { kind: 'ferretry', feature: 'Warden' } })],
+    );
+    const peer = shown(
+      [tombstone({ sendId: 'p1', message: '(voice) check the logs', from: 'abc', fromName: 'rhett', senderKind: 'agent' })],
+      [queued({ ...busy, id: 'p1', sender: 'agent', from: 'abc', fromName: 'rhett' })],
+    );
+    expect(ids(notice)).not.toContain('send:n1');
+    expect(ids(peer)).not.toContain('send:p1');
+  });
 });
