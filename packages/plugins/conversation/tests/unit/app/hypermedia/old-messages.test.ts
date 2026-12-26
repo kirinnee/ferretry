@@ -70,7 +70,8 @@ describe('the word a fence is given for Durian', () => {
       createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
     );
     const texts = [
-      ...[...new Bun.Glob('{*,{docs,packages,.claude}/**/*}.md').scanSync({ cwd: root, dot: true })]
+      ...['*.md', '{docs,packages,.claude}/**/*.md']
+        .flatMap(pattern => [...new Bun.Glob(pattern).scanSync({ cwd: root, dot: true })])
         .filter(path => !path.includes('node_modules'))
         .map(path => join(root, path)),
       ...['format', 'hostile'].flatMap(kind =>
