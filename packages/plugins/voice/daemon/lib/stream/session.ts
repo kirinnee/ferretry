@@ -568,7 +568,6 @@ export class VoiceStream implements SocketHandler {
     // What the stream has not heard yet (the audio up to the cut), then the end of the turn.
     const audio = this.samples.slice(this.pushedTo, cut);
     const heardLength = Math.max(this.pushedTo, cut) - this.turnStart;
-    const turnLevel = this.speaker.gating ? this.speaker.loudness(this.samples.slice(this.turnStart, cut)) : 0;
     this.samples.dropBefore(this.speaker.dropPoint(cut, this.pushedTo));
     this.seenLength = 0;
     const [flushStartMs, heardMs] = [this.parts.clock.nowMs(), this.capture.through()];
@@ -625,7 +624,7 @@ export class VoiceStream implements SocketHandler {
     }
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Sound far softer than the person's own turns of this call is no message, whoever made it (`level-gate.ts`): kept for "That was me".
-    if (this.speaker.tooQuiet(turn, turnLevel, text)) {
+    if (this.speaker.tooQuiet(turn, text)) {
       this.setWords(text, true);
       return this.settle({ turn, outcome: 'dropped', code: LEVEL_DROP_CODE });
     }

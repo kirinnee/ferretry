@@ -102,6 +102,8 @@ export class SpeakerGate {
   /** Sound far softer than the person's own turns (`level-gate.ts`): what this call has sent, and the turn the live check calls too quiet. */
   private readonly level = new LevelGate();
   private quietTurn: number | undefined;
+  /** The loudest half second of the open turn at the last look (every tick while it is heard): what the turn's end is judged by, since a turn another voice ended early is cut short. */
+  private turnLevel = 0;
   private audioMs = 0;
   /** The audio handed to the engine so far (ms): the clock the engine's words and the windows share. */
   private fedMs = 0;
@@ -185,20 +187,17 @@ export class SpeakerGate {
    */
   liveQuiet(turn: number, audio: Float32Array): void {
     if (!this.reports) return;
-    this.quietTurn = this.level.quiet(loudestHalfSecond(audio)) ? turn : undefined;
-  }
-
-  /** How loud a turn's sound is (the gate's own measure). */
-  loudness(audio: Float32Array): number {
-    return loudestHalfSecond(audio);
+    this.turnLevel = loudestHalfSecond(audio);
+    this.quietTurn = this.level.quiet(this.turnLevel) ? turn : undefined;
   }
 
   /**
    * The turn has ended with words that would be sent. True when it is far softer than the person's own turns of this call: then it is
    * NOT sent and its words are kept for "That was me". Otherwise it counts as one of the person's. Logs the difference in dB, never a word.
    */
-  tooQuiet(turn: number, level: number, words: string): boolean {
+  tooQuiet(turn: number, words: string): boolean {
     if (!this.reports) return false;
+    const level = this.turnLevel;
     if (!this.level.quiet(level)) {
       this.quietTurn = undefined;
       this.level.pass(level);
@@ -224,6 +223,7 @@ export class SpeakerGate {
     near: (offsetMs: number) => boolean | undefined = () => undefined,
   ): void {
     this.cancelTurn();
+    this.turnLevel = 0;
     if (this.mode !== 'active') return;
     // Every turn starts clean: whatever became of the one before (no words, dropped over the reply, failed) leaves nothing in it.
     this.lock?.beginTurn();
