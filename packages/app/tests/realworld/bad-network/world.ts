@@ -161,6 +161,7 @@ export const startWorld = async (options: {
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
+        tailHost: true,
         seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
