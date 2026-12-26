@@ -372,7 +372,7 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   `*.pem`, `*.key`, `id_rsa` and its kin, a `credentials` file, `auth.json`). So `git log --grep rm`, `bun run clean`, `rg shred docs`,
   `bun test token.test.ts` and `cat clean.md` are never an Esc (the last two commands on the short list get their Yes). **Everything else
   stands** (a script, a network call, an install, a write, an untrusted, unreadable, described, too long or doubtful one): **no key at
-  all**, nothing typed to the ferret, ONE Activity row (`refuse_command`, outcome `held`, "Left for you: not on the short list."), and the
+  all**, nothing typed to the ferret, ONE Activity row (`refuse_command`, outcome `held`, "Left for you: not on the short list."; for a command that IS on the short list but whose screen fails the Yes checks, e.g. the cursor on No: "Left for you: on the short list, but the screen is not one it may press Yes on."), and the
   question stays the notice's: the lead is told after the usual three looks and a person can still allow it. Not sure is never a No; a
   later decider (Jev) that says no also only leaves it standing. A danger that is plainly there wins over a doubt about the rest of the line.
   The dangerous-rm rule above keeps its own Esc. Where a ferret's question was never answered before this, it now is: the built-in

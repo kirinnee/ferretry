@@ -9,7 +9,7 @@
  * a read loop beside the one that is there).
  */
 
-import { readOwnerReply } from '@ferretry/core-asks/contract/v2';
+import { readBoardPress, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ConversationRowBodyProps } from '@ferretry/plugin-conversation/contract';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
@@ -47,11 +47,18 @@ function Cards({
 }
 
 export function createAgendaMessagePanel(runtime: AgendaRuntime) {
-  return function AgendaMessagePanel({ subject, entry, fallback }: RowBodyPanelProps) {
+  return function AgendaMessagePanel({ subject, entry, fallback, by, frame }: RowBodyPanelProps) {
     const text = entry?.text;
-    const reply = useMemo(() => (text === undefined ? undefined : readOwnerReply(text)), [text]);
+    // A text the Board wrote is read ONLY with the Board's own reader, and only to be drawn through the row the chat gave: a Board line that
+    // begins like the owner's reply (`^A12 …`) is never the owner's words. Anything else the Board wrote stays the chat's grey line.
+    const reply = useMemo(
+      () => (text === undefined ? undefined : by === 'board' ? readBoardPress(text) : readOwnerReply(text)),
+      [text, by],
+    );
     if (fallback === undefined) return null;
     if (subject === undefined || text === undefined || reply === undefined) return <>{fallback}</>;
-    return <Cards ferret={subject} reply={reply} runtime={runtime} text={text} />;
+    const cards = <Cards ferret={subject} reply={reply} runtime={runtime} text={text} />;
+    if (by !== 'board') return cards;
+    return frame === undefined ? <>{fallback}</> : <>{frame(cards) as ReactNode}</>;
   };
 }

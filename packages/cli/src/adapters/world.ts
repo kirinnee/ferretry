@@ -143,9 +143,10 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       );
     },
     async update(options, updateView) {
-      const [{ buildUpdateMachine }, { DaemonUpdater }] = await Promise.all([
+      const [{ buildUpdateMachine }, { DaemonUpdater }, { previewUpdate }] = await Promise.all([
         import('./update/machine.ts'),
         import('../lib/update/updater.ts'),
+        import('./update/preview.ts'),
       ]);
       const machine = buildUpdateMachine(
         {
@@ -162,6 +163,10 @@ export function createWorld(inputs: WorldInputs): CliWorld {
         },
         updateView,
       );
+      // A preview build has its own way (every preview is 5.0.0 and unsigned); anything else goes on to the updater of releases.
+      const inputsOfPreview = { environment, home, version: identity.version, io, fetcher };
+      const preview = await previewUpdate(options, machine.deps, inputsOfPreview);
+      if (preview !== undefined) return preview;
       await new DaemonUpdater(machine.deps).update(options);
       return machine.exitCode();
     },

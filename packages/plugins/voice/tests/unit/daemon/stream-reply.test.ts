@@ -351,6 +351,28 @@ describe('the voice stream: the reply voice', () => {
     expect(r.fake.spoken).toEqual(['Hello there.']);
   });
 
+  test('the first sound after a silence goes down at once, not at the next tick; a line made while sound plays still waits for its tick', async () => {
+    const text = 'Hello there, this is a test now';
+    const r = await rig();
+    await r.run(400);
+    const before = r.frames.length;
+    // 3.1 s = 77.5 frames. Nothing is playing and nothing is queued: the first unit with sound goes out in this very turn.
+    r.speak(0, text);
+    r.speak(1, text);
+    await settle();
+    expect(r.frames.length).toBe(before + 1);
+    expect(r.audio()).toHaveLength(1);
+    expect(r.audio()[0]?.samples).toBe(REPLY_AUDIO_SAMPLES);
+    // The second line is made while the first plays: its first sound is not early, it goes with the ticks.
+    await r.run(200);
+    expect(r.frames.length).toBe(before + 1 + 1);
+    // The ticks go on as ever: the sound of both lines is whole and in order.
+    await r.run(6_400);
+    const audio = r.audio();
+    expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe(2 * text.length * 1_600);
+    r.stream.close();
+  });
+
   test('a long line is made in pieces, and its sound is packed so no slot but the last is part empty', async () => {
     const logged: string[] = [];
     const r = await rig({ logged });
@@ -565,10 +587,8 @@ describe('the voice stream: the reply voice', () => {
     release?.();
     await r.run(600);
     try {
-      expect(r.fake.spoken).toEqual([
-        'I looked through the logs and the build failed',
-        'because one dependency was missing.',
-      ]);
+      // The first piece is made and sent; the second is being made (held at the gate), the third not yet asked for.
+      expect(r.fake.spoken).toEqual(['I looked through the logs', 'and the build failed']);
       expect(r.audio().some(unit => unit.samples > 0)).toBe(true);
       expect(r.audio().every(unit => unit.snapshot.audio?.last === false)).toBe(true);
     } finally {
@@ -975,10 +995,14 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
     ]);
     const warm = logs.find(line => line.message === 'voice.reply.warm');
     expect(warm?.fields).toMatchObject({ stream: 's1', outcome: 'timeout', code: 'reply_voice_slow' });
-    // The next line goes straight to the device.
+    // 2026-12-25 (replaces "the next line goes straight to the device"): a line that comes while the voice is absent for being slow
+    // waits for the load that is still running, with a deadline of its own, and goes to the device only when that passes too.
     r.speak(1, 'Second.');
     await r.run(400);
-    expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_absent' });
+    expect(r.units().at(-1)?.snapshot.reply).toBe('loading');
+    await r.run(20_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+    expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_slow' });
   });
 
   test('a voice still ending from before is waited for on its own clock: 23 s of it do not cost the load its 20', async () => {

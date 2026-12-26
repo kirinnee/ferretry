@@ -45,7 +45,7 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
   'packages/app/src/shell/machine-stop-page.tsx': {
     places: 1,
     reason:
-      'the stop page\'s "Reload" asks the network again after a machine stopped answering: a fresh document is the point',
+      'the stop page\'s "Reload" asks the network again after a machine stopped answering: a fresh document is the point; so does an update pressed on that page, once it is done',
   },
   'packages/app/src/shell/newer-app.ts': {
     places: 1,

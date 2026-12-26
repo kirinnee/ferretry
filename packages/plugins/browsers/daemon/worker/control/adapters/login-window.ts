@@ -41,7 +41,9 @@ export interface BrowserLoginRuntime {
   /** The loopback port x11vnc listens on: the machine's fixed `vnc` port when `browserPorts` names one, else a free one. */
   freePort(): Promise<number>;
   writePassword(password: string): Promise<string>;
-  waitForChrome(profile: string, child: BrowserLoginChild): Promise<void>;
+  /** The text of the profile's `SingletonLock` link right now, `undefined` if there is none: read BEFORE Chrome starts, so a link already lying there is never taken for the new Chrome's. */
+  chromeLock(profile: string): Promise<string | undefined>;
+  waitForChrome(profile: string, child: BrowserLoginChild, lockBefore?: string): Promise<void>;
   waitForVnc(port: number, child: BrowserLoginChild): Promise<void>;
   removePassword(file: string): Promise<void>;
   terminateChrome(child: BrowserLoginChild): Promise<void>;
@@ -224,12 +226,13 @@ class IdentityLoginWindow {
       await lease.cleanupStaleChromeLocks();
       const display = await runtime.display(this.identity);
       const authority = runtime.authority(this.identity);
+      const lockBefore = await runtime.chromeLock(lease.profile);
       chrome = runtime.spawn(
         browserLoginChromeArguments(chromeExecutable, lease.profile, runtime.platform),
         browserEnvironment(display, runtime.environmentSource, authority),
       );
       await lease.updateChromePid(chrome.pid, chromeVersion);
-      await runtime.waitForChrome(lease.profile, chrome);
+      await runtime.waitForChrome(lease.profile, chrome, lockBefore);
       const port = await runtime.freePort();
       const password = this.options.password?.() ?? generateVncPassword(buffer => crypto.getRandomValues(buffer));
       passwordFile = await runtime.writePassword(password);

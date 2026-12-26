@@ -77,7 +77,7 @@ describe('the half’s surfaces', () => {
       interact,
     );
     expect(
-      world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type === undefined),
+      world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type !== 'topic'),
     ).toHaveLength(1);
   });
 

@@ -5,6 +5,7 @@
 
 import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contract/v2';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
+import { NO_RETRY_TIMERS } from './outbox-no-retry.ts';
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
 import { full } from './ask-world.ts';
@@ -217,7 +218,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         new AskStore(),
         () => client as never,
         () => undefined,
-        { backend: new MemoryAgendaOutboxBackend() },
+        { backend: new MemoryAgendaOutboxBackend(), ...NO_RETRY_TIMERS },
       ),
       // the Agenda's own half reads `connection`; the topic page (Topics) reads `daemon`
       connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
