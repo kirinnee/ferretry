@@ -21,6 +21,7 @@ export * from './compaction-text.ts';
 export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
+export * from './fleet-references.ts';
 export * from './fleet-row.ts';
 export * from './instructions-report.ts';
 export * from './headline.ts';

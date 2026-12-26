@@ -1,0 +1,165 @@
+/**
+ * THE FLEET A TEXT'S `:agent` AND `@file` ARE PROVED AGAINST, for any page that is not the ferret's own chat (a topic's page, a task's page):
+ * ONE reader of the list every page already reads (`GET /v1/ferrets`, through the kernel's held read, so the body is kept on the device and a
+ * second asker costs the daemon's `304`), and the two readers of a text built over it. No daemon contract: the route is the one Ferrets
+ * already serves, and no page keeps a copy of its own.
+ *
+ * - NOTHING IS READ BEFORE A TEXT NEEDS IT. The list is asked for by the first `:name` or `@path` a text holds (the resolver below is what
+ *   the reader calls for such a token); a text with neither never asks.
+ * - `:agent` is proved from the names as Ferrets spells them (`provedAgentReference`). A list not read yet, or a read that failed, proves
+ *   nothing: the token stays words, and becomes a link when the list arrives (the subscriber is told), without the words moving.
+ * - `@file` is proved only in the folder of THE FERRET WHOSE TEXT IT IS. No ferret (a task nobody works, an old topic), no folder, no opener
+ *   or a list that is not here: it stays words, never a guess in another ferret's folder.
+ *
+ * It is React-free on purpose (a plugin may not import another's app half): a plugin holds {@link FleetNames} through
+ * `useSyncExternalStore` and hands the facts to {@link fleetReferenceFields}.
+ */
+import { heldRead } from '@ferretry/kernel/manifest';
+import type { FerretsFileOpen } from './app-hooks/file-open.provided-hook.ts';
+import { displayCallsign } from './callsign.ts';
+import { provedAgentReference } from './agent-address.ts';
+import { type FileProofClient, openReferencedFile, resolveFilePaths } from './file-reference.ts';
+
+/** The list every page reads. */
+export const FERRETS_LIST_ROUTE = 'GET /v1/ferrets';
+
+/** What the proofs need of one ferret. */
+export interface FleetMember {
+  readonly callsign: string;
+  /** The callsign as Ferrets spells it (what `:agent` is proved against). */
+  readonly handle?: string;
+  /** Ferrets' state: whether `:callsign` may link to it. */
+  readonly status?: string;
+  /** What it works in (its folder): where an `@file` is proved. */
+  readonly cwd?: string;
+}
+
+const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
+
+/** Ferrets' list answer, row by row, read as loosely as the list is: a row with no id is dropped. */
+export const parseFleet = (value: unknown): ReadonlyMap<string, FleetMember> => {
+  const rows = Array.isArray(value)
+    ? value
+    : Array.isArray((value as { ferrets?: unknown } | null)?.ferrets)
+      ? (value as { ferrets: unknown[] }).ferrets
+      : [];
+  const fleet = new Map<string, FleetMember>();
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const fields = row as Record<string, unknown>;
+    const id = text(fields.id);
+    if (id === undefined) continue;
+    const handle = text(fields.name);
+    const status = text(fields.state);
+    const cwd = text(fields.folder);
+    fleet.set(id, {
+      callsign: displayCallsign(handle ?? id),
+      ...(handle === undefined ? {} : { handle }),
+      ...(status === undefined ? {} : { status }),
+      ...(cwd === undefined ? {} : { cwd }),
+    });
+  }
+  return fleet;
+};
+
+/** What a store reads through: the plugin's own client. */
+export type FleetClient = Parameters<typeof heldRead>[0] & FileProofClient;
+
+const NONE: ReadonlyMap<string, FleetMember> = new Map();
+
+/** One client's fleet: read once on demand, kept, told to every subscriber when it arrives. A failed read may be asked for again. */
+export class FleetNames {
+  #fleet: ReadonlyMap<string, FleetMember> = NONE;
+  #reading: Promise<void> | undefined;
+  #state: 'unread' | 'read' | 'failed' = 'unread';
+  readonly #listeners = new Set<() => void>();
+  readonly #client: FleetClient;
+
+  constructor(client: FleetClient) {
+    this.#client = client;
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  getSnapshot = (): ReadonlyMap<string, FleetMember> => this.#fleet;
+
+  state = (): 'unread' | 'read' | 'failed' => this.#state;
+
+  /** Asks for the list when nobody has (once; a failure lets the next ask try again). Resolves when the answer is in or failed. */
+  ensure(): Promise<void> {
+    this.#reading ??= heldRead(this.#client, FERRETS_LIST_ROUTE, { quiet: true }).then(
+      answer => {
+        this.#fleet = parseFleet(answer.body);
+        this.#state = 'read';
+        for (const listener of this.#listeners) listener();
+      },
+      () => {
+        this.#reading = undefined;
+        this.#state = 'failed';
+        for (const listener of this.#listeners) listener();
+      },
+    );
+    return this.#reading;
+  }
+}
+
+const stores = new WeakMap<object, FleetNames>();
+
+/** The one store of this client (a plugin's client is one object for its life). */
+export const fleetOf = (client: FleetClient): FleetNames => {
+  const held = stores.get(client);
+  if (held !== undefined) return held;
+  const made = new FleetNames(client);
+  stores.set(client, made);
+  return made;
+};
+
+export interface FleetReferenceInput {
+  readonly daemonId: string;
+  /** The ferret the text belongs to; none: an `@file` proves nothing. */
+  readonly ferret: string | undefined;
+  readonly store: FleetNames;
+  /** The names `store` holds now (what a snapshot gave): the surface is made again when they move. */
+  readonly fleet: ReadonlyMap<string, FleetMember>;
+  readonly client: FleetClient;
+  /** Ferrets' `ferrets.file-open` (narrowed); without it an `@file` has no opener. */
+  readonly fileOpen: FerretsFileOpen | undefined;
+  /** Brings the Files panel on screen after the opener asked for a path. */
+  readonly showFiles: () => void;
+}
+
+/** The reader fields of a reference surface this proves: `agentReferenceResolver`, `resolveFilePaths` and `onCodeReferenceOpen`. */
+export const fleetReferenceFields = (input: FleetReferenceInput) => {
+  const { daemonId, ferret, store, fleet, client, fileOpen, showFiles } = input;
+  return {
+    agentReferenceResolver: (lookup: {
+      readonly sessionId?: string | undefined;
+      readonly name?: string | undefined;
+    }) => {
+      // Called for a `:name` the text holds, so it is the first thing that needs the list.
+      void store.ensure();
+      const proved = provedAgentReference(
+        lookup,
+        [...fleet].map(([id, member]) => ({ id, name: member.handle, status: member.status ?? 'idle' })),
+      );
+      return proved === null ? null : { daemonId, sessionId: proved.id, name: proved.name };
+    },
+    ...(ferret === undefined || fileOpen === undefined
+      ? {}
+      : {
+          resolveFilePaths: async (candidates: readonly string[], signal: AbortSignal) => {
+            await store.ensure();
+            const folder = store.getSnapshot().get(ferret)?.cwd;
+            // A list that did not come, or a ferret it does not hold: words, never a guess in another folder.
+            if (store.state() !== 'read' || folder === undefined) return new Map<string, string>();
+            return new Map(await resolveFilePaths(client, ferret, candidates, folder, signal));
+          },
+          onCodeReferenceOpen: (reference: Parameters<typeof openReferencedFile>[2]) => {
+            if (openReferencedFile(fileOpen, ferret, reference)) showFiles();
+          },
+        }),
+  };
+};
