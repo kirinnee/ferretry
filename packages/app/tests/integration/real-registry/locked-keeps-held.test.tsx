@@ -192,6 +192,7 @@ describe('the Agenda page of a locked device draws what the device held, read-on
       {
         query: {
           limit: '25',
+          requests: 'none',
           sort: '-urgency',
           state: 'open',
           type: 'task,yesno,permission,choice,review,notice,reply,form,input,agenda',

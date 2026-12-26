@@ -35,6 +35,7 @@ import {
   isYes,
   pushVerdict,
   raiserProblem,
+  requestMark,
   requestProblem,
   requireOwnerOrRaiser,
   SHARED_KEY_PROMOTION,
@@ -44,7 +45,7 @@ import {
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';
-import { idNumber, idText } from '../store/rows.ts';
+import { type AskDb, idNumber, idText } from '../store/rows.ts';
 import { insertAct, insertMessage, moveAsk } from '../store/statements.ts';
 import { pendingRefusal } from '../agenda-answers.ts';
 import { type TopicsService, whoOf } from '../topics/service.ts';
@@ -52,6 +53,7 @@ import { NAME_THE_AGENDAS_TOPIC, requireNoneAllowed, topicOf } from '../topics/n
 import { type ObjectDb, planObject } from '../topics/statements.ts';
 import {
   planDueRequests,
+  planEndedOpenRequests,
   planStuckNeverRequests,
   planStuckRequests,
   planKeyed,
@@ -66,7 +68,7 @@ import {
 
 export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
-  readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda' | 'topicsOff'>;
+  readonly topics: Pick<TopicsService, 'createAgenda' | 'topicsOff'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
   readonly asks: Pick<AsksService, 'exclusive' | 'settleOverdue'>;
   readonly lineage: AskLineage;
@@ -97,6 +99,10 @@ const expiryAnswerId = (ref: string): string =>
 
 const storedOf = (json: string): StoredRequest => StoredRequestSchema.parse(JSON.parse(json));
 
+/** Whether the row is a Request by the one table (`request-rows.ts`): the program raised it, whatever a ferret wrote. */
+const isRequestRow = (row: AskDb): boolean =>
+  requestMark({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }) === 'own';
+
 /**
  * REQUESTS over the asks store (Work wiring E24): the lifecycle of an agenda that carries the request fields.
  *
@@ -111,6 +117,9 @@ const storedOf = (json: string): StoredRequest => StoredRequestSchema.parse(JSON
 export class RequestsService {
   /** The tail of each problem key's queue: what makes or joins a Request for that key waits its turn (one process, one writer). */
   readonly #keys = new Map<string, Promise<unknown>>();
+
+  /** Nothing an older build ended is left open (see {@link #closeEnded}). */
+  #endedClosed = false;
 
   constructor(private readonly deps: RequestsServiceDeps) {}
 
@@ -156,38 +165,21 @@ export class RequestsService {
         : undefined;
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     return await this.#keyed(parsed.request.problemKey, async () => {
-      const topic = parsed.topic ?? (await this.#topicFor(caller, parsed, requestId, receipt?.result));
+      const topic = parsed.topic ?? (await this.#topicFor(parsed, receipt?.result));
       const agenda = this.#agendaOf(parsed, topic);
       return (await this.#createLocked(caller, agenda, meta, parsed.raiseKey, parsed.waiting)) as RequestRaised;
     });
   }
 
   /**
-   * The topic a raise that names none lands on: the one the stamped raise answered with is on (so a replay never makes a topic of its own), or the
-   * open Request's when the problem is already raised, else a small one made for it (D19). `undefined` is NO topic: that Request is on none, or
-   * topics are off. The topic is part of the words a repeat is compared by, so a Request made while topics were off is found by the same raise
-   * after they are on, and the other way round.
+   * The topic a raise that names none lands on: NONE, a Request makes no topic. Only one made by an older build, or while its raiser named a
+   * topic, has one: a repeat of its raise lands where that Request is, because the topic is part of the words a repeat is compared by.
    */
-  async #topicFor(
-    caller: string,
-    raise: RequestRaise,
-    requestId: string,
-    stamped: string | undefined,
-  ): Promise<AskId | undefined> {
+  async #topicFor(raise: RequestRaise, stamped: string | undefined): Promise<AskId | undefined> {
     const found =
       (stamped === undefined ? undefined : await this.#stampedRequest(stamped)) ??
       (await this.#joinable(raise.request.problemKey, 'part'));
-    if (found?.topic_id != null) return topicOf(found);
-    if (this.deps.topics.topicsOff()) return undefined;
-    const made = await this.deps.topics.createTopic(
-      caller,
-      {
-        topic: { title: raise.title, premise: raise.premise, context: raise.context, tabs: [] },
-        urgency: raise.urgency,
-      },
-      { requestId: `${requestId}:topic` },
-    );
-    return made.id;
+    return found === undefined ? undefined : topicOf(found);
   }
 
   /** The Request a stamped raise answered with, as it is stored: `undefined` when it names none, or it is gone. */
@@ -485,6 +477,7 @@ export class RequestsService {
   /** Applies the default of every Request whose time has come. One chunk per call; the number applied. */
   async expireDue(): Promise<number> {
     await this.#freeStuck();
+    await this.#closeEnded();
     const due = await this.deps.store.rows<{ ask_id: number }>(planDueRequests(this.deps.clock.now(), SWEEP_CHUNK));
     let applied = 0;
     for (const { ask_id } of due)
@@ -506,7 +499,49 @@ export class RequestsService {
     for (const { ask_id } of stuckNever) await this.deps.asks.settleOverdue(idText(ask_id));
   }
 
-  /** In the ask's queue and ONE transaction: the default as a recorded act, the move to the Inbox and the mark that it happened. */
+  /**
+   * Closes the Requests an older build ended and left open in the Inbox, once per process: nothing is said to anybody, their default was applied
+   * and told when they ended. One whose answer is still with its raiser is left for a later pass.
+   */
+  async #closeEnded(): Promise<void> {
+    if (this.#endedClosed) return;
+    const left = await this.deps.store.rows<{ ask_id: number; answering: number }>(planEndedOpenRequests(SWEEP_CHUNK));
+    for (const { ask_id } of left.filter(each => each.answering === 0))
+      await this.deps.asks.exclusive(idText(ask_id), async () => {
+        const row = await this.deps.store.ask(ask_id);
+        if (row?.state !== 'open') return;
+        const done = await this.deps.store.commit({
+          request: {
+            caller: SELF,
+            requestId: `ended-close:${idText(ask_id)}:v${row.version}`,
+            digest: digestOf('request.ended-close', ask_id),
+            result: '{}',
+          },
+          statements: [this.#closed(row, this.deps.clock.now())],
+          changes: [mark(ask_id)],
+        });
+        // Somebody moved it first: the next pass reads it again.
+        if (!done.ok && done.error.kind === 'stale') return;
+        unwrap(done);
+        this.deps.publish.changed({ ask: idText(ask_id) });
+      });
+    this.#endedClosed = left.length === 0;
+  }
+
+  /** The row of a Request that ran out of time, closed: it waits for nobody and takes no answer. `at`: the instant of its last message, if it gets one. */
+  #closed(row: AskDb, at: string): Statement {
+    return moveAsk(row.id, row.version, {
+      state: 'dismissed',
+      closedAt: at,
+      closeReason: 'expired',
+    });
+  }
+
+  /**
+   * In the ask's queue and ONE transaction: the default as a recorded act and the mark that it happened. A REQUEST (the program raised it) is
+   * closed: it ended, it stays a Request and no late press does anything. Any other row (a ferret's, with a request block) is an item: it goes
+   * to the Inbox and stays open.
+   */
   async #expire(id: number): Promise<boolean> {
     const { store, clock } = this.deps;
     const row = await store.ask(id);
@@ -523,13 +558,17 @@ export class RequestsService {
     const answer = expiryAnswer(stored.default);
     const answerId = expiryAnswerId(ref);
     const text = answer.text;
+    const ends = isRequestRow(row);
+    const expired = { at: at as Instant, default: stored.default };
     const statements: Statement[] = [
-      stampExpired(id, at, { ...stored, place: 'inbox', expired: { at: at as Instant, default: stored.default } }),
-      {
-        sql: "UPDATE asks SET version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
-        params: [id, row.version],
-        expectChanges: 1,
-      },
+      stampExpired(id, at, { ...stored, ...(ends ? {} : { place: 'inbox' as const }), expired }),
+      ends
+        ? this.#closed(row, at)
+        : {
+            sql: "UPDATE asks SET version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
+            params: [id, row.version],
+            expectChanges: 1,
+          },
       ...insertAct({ answerId, askId: id, raiser: row.raiser, raiseKey: row.raise_key, by: SELF, answer, at }),
       insertMessage(id, SELF, text, at),
     ];

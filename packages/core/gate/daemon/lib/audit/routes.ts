@@ -817,7 +817,7 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   // A login's budget (or the time zone), saved one login at a time (Usage's route): told like the file write it replaces, no body.
   { method: 'PATCH', path: '/v1/usage/budget', event: 'fleet.configured', detail: { action: 'budget-save' } },
-  // Each rewrites models-guide.yaml, as an edit through the configuration routes would.
+  // Each rewrites packs.yaml (routing › prompt), as an edit through the configuration routes would.
   { method: 'POST', path: '/v1/pack/routing/accept', event: 'fleet.configured', detail: { action: 'routing-accept' } },
   { method: 'POST', path: '/v1/pack/routing/undo', event: 'fleet.configured', detail: { action: 'routing-undo' } },
   {
@@ -833,6 +833,24 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'config-discard' },
     responseConfigKind: 'path',
+  },
+  // One list, one touch: ONE row per call that names the files put into effect (paths only), never what changed.
+  {
+    method: 'POST',
+    path: '/v1/config/confirm-set',
+    event: 'fleet.configured',
+    detail: { action: 'config-confirm-set' },
+    responseNames: 'confirmed',
+    // The names are cut at a fixed length: the number of files is said beside them.
+    responseFields: { count: ['count'] },
+  },
+  {
+    method: 'POST',
+    path: '/v1/config/discard-set',
+    event: 'fleet.configured',
+    detail: { action: 'config-discard-set' },
+    responseNames: 'discarded',
+    responseFields: { count: ['count'] },
   },
   // Today's `POST /v1/agent/config` rule (`fleet.configured`, `action: agent-config`), one per kernel config tool. A
   // tool's call is told under `POST /v1/tools/<plugin>/<tool>`, and so is a call through `POST /v1/agent/config`: its
