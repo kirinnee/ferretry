@@ -32,6 +32,10 @@ export interface RingSpec {
   readonly percent?: number | undefined;
   /** When it is free again, in words; `undefined` says nothing is known. */
   readonly free?: string | undefined;
+  /** The harness is compacting: the ring turns instead of reporting a size that is about to be wrong. */
+  readonly compacting?: boolean | undefined;
+  /** The words for the screen reader, when they are not "<word> <number>". */
+  readonly label?: string | undefined;
 }
 
 /** Amber from 70 %, red from 90 %, by the number a person reads. */
@@ -51,12 +55,25 @@ const STROKE = 2.4;
 const RADIUS = (SIZE - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export function RingMark({ percent }: { readonly percent?: number | undefined }) {
-  const fill = percent === undefined || !Number.isFinite(percent) ? 0 : Math.min(100, Math.max(0, percent));
+const COMPACTING_FILL = 25;
+
+export function RingMark({
+  percent,
+  compacting = false,
+}: {
+  readonly percent?: number | undefined;
+  readonly compacting?: boolean;
+}) {
+  const fill = compacting
+    ? COMPACTING_FILL
+    : percent === undefined || !Number.isFinite(percent)
+      ? 0
+      : Math.min(100, Math.max(0, percent));
   return (
     <svg
       aria-hidden="true"
       className="fy-ring__mark"
+      data-compacting={compacting ? '' : undefined}
       focusable="false"
       height={SIZE}
       viewBox={`0 0 ${SIZE} ${SIZE}`}
@@ -85,14 +102,27 @@ export interface RingsGroupProps {
   readonly onOpenContext?: (() => void) | undefined;
   /** A login that needs the person: said in the row in words, as today. */
   readonly alert?: string | undefined;
+  /** A quiet word beside the rings: "no usage data", or the money a credit-billed login has. */
+  readonly quiet?: string | undefined;
 }
 
 /** The row of rings and the ONE sheet any of them opens upward. */
-export function RingsGroup({ rings, note, onOpenContext, alert }: RingsGroupProps) {
+export function RingsGroup({ rings, note, onOpenContext, alert, quiet }: RingsGroupProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const sheetId = useId();
+  const sheetRef = useRef<HTMLDivElement>(null);
+
+  // Keep the sheet inside the window: a phone puts the rings far from the left edge.
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (!open || sheet === null || typeof window === 'undefined') return;
+    sheet.style.transform = '';
+    const box = sheet.getBoundingClientRect();
+    const over = box.right - (window.innerWidth - 8);
+    if (over > 0) sheet.style.transform = `translateX(${-Math.min(over, Math.max(0, box.left - 8))}px)`;
+  }, [open]);
 
   const close = useCallback((giveFocusBack: boolean) => {
     setOpen(false);
@@ -124,7 +154,12 @@ export function RingsGroup({ rings, note, onOpenContext, alert }: RingsGroupProp
         <button
           aria-controls={open ? sheetId : undefined}
           aria-expanded={open}
-          aria-label={`${ring.word} ${ringNumber(ring.percent)}`}
+          aria-label={
+            ring.compacting === true
+              ? 'Compacting context…'
+              : (ring.label ?? `${ring.word} ${ringNumber(ring.percent)}`)
+          }
+          data-compacting={ring.compacting === true ? '' : undefined}
           className="fy-ring"
           data-ring={ring.key}
           data-tone={ringTone(ring.percent)}
@@ -136,7 +171,7 @@ export function RingsGroup({ rings, note, onOpenContext, alert }: RingsGroupProp
           }}
           type="button"
         >
-          <RingMark percent={ring.percent} />
+          <RingMark compacting={ring.compacting === true} percent={ring.percent} />
           <span aria-hidden="true" className="fy-ring__word fy-ring__word--long">
             {ring.word}
           </span>
@@ -155,8 +190,9 @@ export function RingsGroup({ rings, note, onOpenContext, alert }: RingsGroupProp
           {alert}
         </span>
       )}
+      {quiet === undefined ? null : <span className="fy-ring__quiet">{quiet}</span>}
       {open ? (
-        <div aria-label="Usage" className="fy-rings-sheet" id={sheetId} role="dialog">
+        <div aria-label="Usage" className="fy-rings-sheet" id={sheetId} ref={sheetRef} role="dialog">
           <ul className="fy-rings-sheet__lines">
             {rings.map(ring => (
               <li className="fy-rings-sheet__line" data-ring={ring.key} key={ring.key}>
@@ -261,6 +297,7 @@ export function useComposerRings(): {
             word: 'context',
             short: 'ctx',
             percent: readout?.fill,
+            compacting: rings.compacting === true,
             free: readout === undefined ? undefined : rings.compacting === true ? 'compacting now' : readout.text,
           },
     onOpenContext: rings?.onOpenContext,

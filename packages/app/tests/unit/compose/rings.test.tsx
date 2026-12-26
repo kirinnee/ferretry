@@ -59,3 +59,20 @@ describe('rings', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('read 2 min ago');
   });
 });
+
+describe('rings: compacting', () => {
+  test('the context ring turns and says so while the harness compacts', () => {
+    function Probe() {
+      const { context } = useComposerRings();
+      return <RingsGroup rings={context === undefined ? [] : [context]} />;
+    }
+    const tree = render(
+      <ComposerRingsProvider compacting context={context}>
+        <Probe />
+      </ComposerRingsProvider>,
+    );
+    const ring = tree.root.findByProps({ 'data-ring': 'context' });
+    expect(ring.props['aria-label']).toBe('Compacting context…');
+    expect(ring.props['data-compacting']).toBe('');
+  });
+});

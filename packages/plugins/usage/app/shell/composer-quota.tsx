@@ -61,6 +61,8 @@ export const ringAgeWords = (readAt: string | number | undefined, now: number): 
 export interface ComposerQuotaProps {
   /** Account use supplied by this session's paired daemon; it is never global. `null` is unknown. */
   readonly quota?: Quota | null;
+  /** The feed's FIRST read has not answered yet: empty rings and no words (the words would be a claim nobody has checked). */
+  readonly pending?: boolean;
   /** The login's name, for the one quiet line of the sheet. */
   readonly login?: string | undefined;
   /** When the feed was read (an instant), for the age on that line. */
@@ -76,7 +78,7 @@ export interface ComposerQuotaProps {
  * person says so in the row. The context ring is the composer's (`useComposerRings`); this claims its place so the
  * composer's own is not drawn twice.
  */
-export function ComposerQuota({ quota, login, readAt, now = Date.now() }: ComposerQuotaProps) {
+export function ComposerQuota({ quota, pending = false, login, readAt, now = Date.now() }: ComposerQuotaProps) {
   const { context, onOpenContext } = useComposerRings();
   const authFailed = quota?.authOk === false;
   const five = authFailed ? undefined : quota?.fiveHourPercent;
@@ -100,6 +102,17 @@ export function ComposerQuota({ quota, login, readAt, now = Date.now() }: Compos
       free: ringFreeWords(quota?.weeklyResetAt, now),
     },
   ];
+  const nothingKnown = !authFailed && quota?.atLimit !== true && money === null && !known(five) && !known(week);
+  // O9-17: silence cannot be told from a broken readout. Said in words once a read has answered; credit money stays in the row.
+  const quiet = authFailed
+    ? undefined
+    : nothingKnown
+      ? pending
+        ? undefined
+        : 'no usage data'
+      : !known(five) && !known(week) && quota?.atLimit !== true
+        ? (money ?? undefined)
+        : undefined;
   const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
   const age = ringAgeWords(readAt, now);
   const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');

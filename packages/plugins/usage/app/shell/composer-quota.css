@@ -144,3 +144,26 @@
     display: none;
   }
 }
+
+.fy-ring__quiet {
+  color: var(--fy-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* The harness is compacting: the ring turns instead of reporting a size that is about to be wrong (same motion rule as the old context ring). */
+.fy-ring__mark[data-compacting] {
+  animation: fy-ring-spin 1.1s linear infinite;
+}
+@keyframes fy-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-ring__mark[data-compacting] {
+    animation: none;
+  }
+}
+.fy-rings-sheet {
+  max-width: calc(100vw - 16px);
+}

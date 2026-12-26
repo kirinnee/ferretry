@@ -52,6 +52,20 @@ describe('the composer quota: three rings', () => {
     expect(ringOf(tree, '5h')?.props['data-unknown']).toBe('');
   });
 
+  test('says "no usage data" once a read has answered, and nothing while the first read is open', () => {
+    expect(JSON.stringify(render(<ComposerQuota now={NOW} quota={null} />).toJSON())).toContain('no usage data');
+    expect(JSON.stringify(render(<ComposerQuota now={NOW} pending quota={null} />).toJSON())).not.toContain(
+      'no usage data',
+    );
+    expect(rings(render(<ComposerQuota now={NOW} pending quota={null} />))).toHaveLength(2);
+  });
+
+  test('a login with only money keeps it in the row', () => {
+    const tree = render(<ComposerQuota now={NOW} quota={{ spendUsd: 3 }} />);
+    expect(JSON.stringify(tree.toJSON())).toContain('$3.00 this month');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('no usage data');
+  });
+
   test('when it is free again and how old the reading is', () => {
     expect(ringFreeWords(NOW + 130 * 60_000, NOW)).toBe('free in 2 h 10 min');
     expect(ringFreeWords(NOW + 20 * 60_000, NOW)).toBe('free in 20 min');
