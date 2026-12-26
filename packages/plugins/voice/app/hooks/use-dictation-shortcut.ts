@@ -24,7 +24,8 @@ import type { DictationPhase } from './use-dictation.ts';
 
 export interface ShortcutDictationHandle {
   readonly phase: DictationPhase;
-  start(): void;
+  /** `false` says that nothing was begun; anything else, that this box dictates now. */
+  start(): unknown;
   stop(): void;
 }
 
@@ -83,9 +84,14 @@ export const shortcutTargetAllowed = (target: unknown, composer: HTMLElement | n
 /** Which phases mean a microphone is open, as far as the gesture is concerned. */
 export const isRecordingPhase = (phase: DictationPhase): boolean => phase === 'requesting' || phase === 'recording';
 
-const runAction = (action: DictationShortcutAction, handle: ShortcutDictationHandle): void => {
-  if (action === 'start') handle.start();
-  else if (action === 'stop') handle.stop();
+const runAction = (
+  action: DictationShortcutAction,
+  handle: ShortcutDictationHandle,
+  gesture: DictationShortcutGesture,
+): void => {
+  if (action === 'stop') handle.stop();
+  // Nothing began here (the press ended the take of another box): the next press is a new one, never the stop of nothing.
+  else if (action === 'start' && handle.start() === false) gesture.reset();
 };
 
 export function useDictationShortcut({ binding, handle, composerRef, host, disabled }: DictationShortcutOptions): void {
@@ -123,7 +129,7 @@ export function useDictationShortcut({ binding, handle, composerRef, host, disab
       prevent(key);
       if (key.repeat) return;
       const current = handleRef.current;
-      runAction(gesture.keyDown(host.now(), isRecordingPhase(current.phase)), current);
+      runAction(gesture.keyDown(host.now(), isRecordingPhase(current.phase)), current, gesture);
     };
 
     const onKeyUp = (event: Event): void => {
@@ -134,10 +140,10 @@ export function useDictationShortcut({ binding, handle, composerRef, host, disab
       if (!sameDictationShortcutTrigger(binding, key)) return;
       prevent(key);
       const current = handleRef.current;
-      runAction(gesture.keyUp(host.now()), current);
+      runAction(gesture.keyUp(host.now()), current, gesture);
     };
 
-    const release = (): void => runAction(gesture.blur(), handleRef.current);
+    const release = (): void => runAction(gesture.blur(), handleRef.current, gesture);
 
     const onVisibility = (): void => {
       if (host.visibilityState() === 'hidden') release();
