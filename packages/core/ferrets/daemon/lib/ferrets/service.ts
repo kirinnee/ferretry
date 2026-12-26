@@ -3490,16 +3490,13 @@ export class FerretsService
   private async runnerCannot(runner: Runner | undefined): Promise<string | undefined> {
     const ask = runner?.unavailable;
     if (runner === undefined || ask === undefined) return undefined;
-    try {
-      const said = await this.withinDeadline(
-        (async () => await ask.call(runner))().catch(() => undefined),
-        undefined,
-        RUNNER_UNAVAILABLE_DEADLINE_MS,
-      );
-      return typeof said === 'string' && said !== '' ? said : undefined;
-    } catch {
-      return undefined;
-    }
+    // Never throws: a rejection is caught here, and the deadline answers `undefined` when it passes.
+    const said = await this.withinDeadline(
+      (async () => await ask.call(runner))().catch(() => undefined),
+      undefined,
+      RUNNER_UNAVAILABLE_DEADLINE_MS,
+    );
+    return typeof said === 'string' && said !== '' ? said : undefined;
   }
 
   /** Waits `ms` on the kernel clock; resolves at once where no clock is bound (a unit fixture). */
