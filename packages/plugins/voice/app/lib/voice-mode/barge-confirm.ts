@@ -53,7 +53,12 @@ export const HOLD_MAX_MS = 20_000;
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
 const TURNS_KEPT = 8;
 
-export type BargeAction = 'pause' | 'resume' | 'stop';
+/**
+ * `retire`: a turn the machine SENT (its message has already gone) ends the old answer for good. It is a plain hush, never a cut: the ferret
+ * is not told (a cut note would be a second message of its own, a second turn for one "Yes.", and its row would cut the new answer again).
+ * `stop`: the person's words stopped the reply, and the cut note rides on that very message.
+ */
+export type BargeAction = 'pause' | 'resume' | 'stop' | 'retire';
 
 /**
  * Why a turn's words did not stop the reply: no reply was playing, it was already stopped, the machine has not placed the turn,
@@ -86,7 +91,7 @@ export interface BargeConfirm {
   declined(turn: number, text: string): BargeDecline | undefined;
   /**
    * The machine's word on its turns, with every snapshot: `open` is the turn in flight (heard or being finished), `last` how the newest
-   * turn ended. `sent` stops a playing reply for good (`stop`); any other end gives a pause back (`resume`). Each `last` is read once.
+   * turn ended. `sent` ends a playing reply for good (`retire`: a plain hush, no cut note, no message); any other end gives a pause back (`resume`). Each `last` is read once.
    */
   turn(state: {
     readonly open: number | undefined;
@@ -195,7 +200,7 @@ export function createBargeConfirm(): BargeConfirm {
         if (heardAt === undefined || stopped) return undefined;
         paused = undefined;
         stopped = true;
-        return { action: 'stop', turn: last.turn };
+        return { action: 'retire', turn: last.turn };
       }
       // The machine dropped it (noise, backchannel, no words, another voice) or it failed: nothing was said, the reply goes on.
       return paused === undefined ? undefined : { action: give(), turn: last.turn };

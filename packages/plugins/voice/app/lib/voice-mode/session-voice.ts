@@ -20,7 +20,17 @@ import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeechLineEvent } from '../stream/voice-stream.ts';
 import { isVoiceGone } from './machine-speaker.ts';
 
+/**
+ * How long the call waits for the read of "is a reply voice installed" before it stops waiting and lets the stream's first reply state decide (`settle(undefined)`),
+ * and so the longest the first line waits for it (castiel 2026-12-26). Short: a line is not worth more than this to the person.
+ */
+export const READ_LIMIT_MS = 2_000;
+
 export interface SessionVoice {
+  /** Whether the decision is made (the read answered, failed or ran out of time, or the device cannot decode). */
+  decided(): boolean;
+  /** Calls `fn` once, when the decision is made. Returns how to stop waiting. */
+  whenDecided(fn: () => void): () => void;
   /** Whose voice reads now. `phone`: the person chose the phone's voice. `decoderFailed`: this device cannot play the machine's sound. */
   reading(input: { readonly phone: boolean; readonly decoderFailed: boolean }): 'machine' | 'device';
   /**
@@ -44,16 +54,30 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
   let asked = false;
   let first: ReplyState | undefined;
   let broken = false;
+  const waiters = new Set<() => void>();
+  const release = (): void => {
+    const now = [...waiters];
+    waiters.clear();
+    for (const fn of now) fn();
+  };
   const breaks = (reason: string): void => {
     if (locked !== 'machine' || broken) return;
     broken = true;
     onBroken(true, reason);
   };
   return {
+    decided: () => asked || locked !== undefined,
+    whenDecided: fn => {
+      waiters.add(fn);
+      return () => void waiters.delete(fn);
+    },
     reading: ({ phone, decoderFailed }) => {
       if (phone) return 'device';
       // Decided before the first sound: a player with no decoder never hears the machine's voice, so the phone's voice has the call.
-      if (decoderFailed) locked = 'device';
+      if (decoderFailed) {
+        locked = 'device';
+        release();
+      }
       return locked === 'device' ? 'device' : 'machine';
     },
     settle: installed => {
@@ -62,6 +86,7 @@ export function createSessionVoice(onBroken: (broken: boolean, reason?: string) 
       if (installed === true) locked = 'machine';
       else if (installed === false) locked = 'device';
       else if (first !== undefined) locked = first === 'absent' ? 'device' : 'machine';
+      release();
     },
     onReply: state => {
       first ??= state;

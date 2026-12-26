@@ -61,6 +61,9 @@ export interface ReplyWords {
   readonly rows?: readonly { readonly id: string; readonly text: string; readonly speechId?: string }[];
 }
 
+export { isPersonsRow } from './not-the-person.ts';
+import { isPersonsRow, notThePersonsWords } from './not-the-person.ts';
+
 export interface LiveRow {
   readonly id: string;
   readonly kind: string;
@@ -93,6 +96,12 @@ interface LiveObservation {
   readonly ended?: boolean;
   /** Somebody is looking at the page. A line that finishes while nobody is, is never said. */
   readonly visible: boolean;
+  /**
+   * Speak progress is off: a line whose message a tool call already followed is left OUT of `lines` (the opener of the turn never is). It is not
+   * lost: it is still owed, and `unsaid` gives it at the end of the turn when no newer message has spoken. A message left out entirely never
+   * becomes the one that speaks.
+   */
+  readonly quiet?: boolean;
 }
 
 interface LiveLooked {
@@ -133,7 +142,8 @@ const lineId = (rowId: string, index: number): string => `${rowId}#${String(inde
 /** What the reader follows a row by: the draft it replaced, when it replaced one, else its own id. */
 const rowKey = (row: { readonly id: string; readonly speechId?: string }): string => row.speechId ?? row.id;
 
-const isPerson = (row: LiveRow): boolean => row.kind === 'user' && row.peer === undefined;
+/** The person's own row (`not-the-person.ts`): Ferretry's notices, hand-off pointers, another ferret's message and a bare cut note do not begin a turn. */
+const isPerson = isPersonsRow;
 const isAssistantWords = (row: LiveRow): boolean =>
   row.kind === 'assistant' &&
   row.sent === undefined &&
@@ -176,7 +186,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   let epoch = 0;
 
   return {
-    observe(rows, { live, visible, ended }) {
+    observe(rows, { live, visible, ended, quiet }) {
       const held = Array.isArray(rows) ? rows : [];
       order = held.map(rowKey);
       const lastPerson = held.findLastIndex(isPerson);
@@ -244,16 +254,22 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
         const spokeAt = speaker === undefined ? -1 : held.findLastIndex(row => rowKey(row) === speaker);
         // A message that is not after the one that spoke is an older one's late line: never said.
         if (speaker === undefined || newest.index >= spokeAt) {
-          newer = speaker !== undefined && newest.key !== speaker;
-          speaker = newest.key;
+          const offered: { id: string; text: string; kind: LineKind }[] = [];
+          let count = linesThisTurn;
           for (const line of closed) {
             if (line.key !== newest.key) continue;
-            out.push({
-              id: line.id,
-              text: line.text,
-              kind: linesThisTurn === 0 && (firstWork === -1 || line.index < firstWork) ? 'first' : 'line',
-            });
-            linesThisTurn += 1;
+            const kind = count === 0 && (firstWork === -1 || line.index < firstWork) ? 'first' : 'line';
+            // Speak progress is off: narration a tool call already followed is left out (still owed at the turn's end), the opener never.
+            if (quiet === true && kind !== 'first' && progress.includes(line.id)) continue;
+            offered.push({ id: line.id, text: line.text, kind });
+            count += 1;
+          }
+          // A message left out entirely is no speaker: the older one that spoke is still the newest that does.
+          if (offered.length > 0) {
+            newer = speaker !== undefined && newest.key !== speaker;
+            speaker = newest.key;
+            linesThisTurn = count;
+            out.push(...offered);
           }
         }
       }
@@ -429,10 +445,13 @@ export function createTailReader(closedLines: ClosedLines): TailReader {
       // A tool result's body and a harness's failure words are never read aloud.
       if (input.kind === 'tool-result' || input.kind === 'error' || input.kind === 'note')
         return { lines: [], progress: [] };
+      // Ferretry's own notice, a hand-off pointer, another ferret's message or a bare cut note typed into the ferret is not the person's: it
+      // begins no turn and stops nothing (the answer being said goes on to its end).
+      if (input.kind === 'user' && notThePersonsWords(input.text ?? '')) return { lines: [], progress: [] };
       if (input.kind === 'user' || (input.kind === 'turn' && input.text === 'start')) {
         // A new turn: what came before is done with (the reader follows the person's row to know it).
         rows = [];
-        upsert({ id: `${input.kind}:${input.recordId}`, kind: 'user', text: '' });
+        upsert({ id: `${input.kind}:${input.recordId}`, kind: 'user', text: input.kind === 'user' ? (input.text ?? '') : '' });
         witnessed = true;
         open = true;
         return look();
