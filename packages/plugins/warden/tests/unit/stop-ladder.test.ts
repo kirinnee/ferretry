@@ -1769,9 +1769,7 @@ describe('A6: the ladder after a long pause, a stop that joins an older one, a l
     await r.service.report(stopOf());
     r.fail.ask = true;
     for (let minute = 1; minute <= 31; minute += 1) await tickAt(r, minute);
-    const why = r.needs.at(0)?.why;
-    expect(why).toBeDefined();
-    expect(needsOwnerWords(why as never)).toContain('could not be reached');
+    expect(r.needs.at(0)?.words).toContain('could not be reached');
     expect(needsOwnerWords({ by: 'nobody-can', passedOver: [{ name: 'Lead', state: 'ended' }] })).toBe(
       'nobody could be asked (Lead: ended)',
     );
