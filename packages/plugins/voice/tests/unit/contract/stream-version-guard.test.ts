@@ -52,4 +52,22 @@ describe('the stream fields that differ between releases are inside the voice co
     // The same contract hashes the same: the difference is those two fields, not the method.
     expect(await surface({ ...contract })).toBe(await surface(contract));
   });
+
+  test('the strictness level (the start key and the level frame) is in that hash, so a page with levels never opens a stream to a machine without them', async () => {
+    const toJsonSchema = await loadToJsonSchema();
+    expect(JSON.stringify(toStableJson(contract.StreamStartSchema, toJsonSchema))).toContain('"speakerLevel"');
+    const { LevelFrameSchema: frame, ...withoutFrame } = contract;
+    expect(frame).toBeInstanceOf(z.ZodType);
+    expect(await surface(withoutFrame)).not.toBe(await surface(contract));
+    const withoutKey = {
+      ...contract,
+      StreamStartSchema: z.discriminatedUnion(
+        'purpose',
+        contract.StreamStartSchema.options.map(option =>
+          'speakerLevel' in (option as z.ZodObject).shape ? (option as z.ZodObject).omit({ speakerLevel: true }) : option,
+        ) as unknown as [z.ZodObject, ...z.ZodObject[]],
+      ),
+    };
+    expect(await surface(withoutKey)).not.toBe(await surface(contract));
+  });
 });
