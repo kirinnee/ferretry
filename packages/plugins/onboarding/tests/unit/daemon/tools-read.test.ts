@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { byHandAll, type HostPlatform, type ToolState, ToolsViewSchema } from '../../../contract/index.ts';
+import {
+  byHandAll,
+  type HostPlatform,
+  type NixLook,
+  type ToolState,
+  ToolsViewSchema,
+} from '../../../contract/index.ts';
 import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
 import { type Privilege, readTools } from '../../../daemon/lib/tools-read.ts';
 
@@ -8,7 +14,12 @@ interface Machine {
   readonly commands?: Readonly<Record<string, string>>;
   readonly privilege?: Privilege;
   readonly fonts?: ToolState;
+  readonly nix?: NixLook;
 }
+
+const LOOK = { ours: false, fits: true, prelude: [], end: [], install: { version: '2.36.1', sizeMb: 400 } } as const;
+const THERE: NixLook = { ...LOOK, there: true, way: 'nix' };
+const FRESH: NixLook = { ...LOOK, there: false, way: 'nix' };
 
 const probeOf = (machine: Machine): HostProbe => ({
   platform: machine.platform,
@@ -32,6 +43,14 @@ const read = async (machine: Machine) => {
       if (machine.platform !== 'linux') asked.push('fonts');
       return machine.fonts ?? 'missing';
     },
+    ...(machine.nix === undefined
+      ? {}
+      : {
+          nix: async () => ({
+            look: machine.nix as NixLook,
+            download: '/home/sam/.ferretry/nix/download/nix-installer-x86_64-linux',
+          }),
+        }),
   });
   return { view, asked };
 };
@@ -51,12 +70,23 @@ describe('readTools: the password field', () => {
     }
   });
 
-  test('Nix: no field, only the line (nothing is installed behind the configuration)', async () => {
-    const nix = await read({ platform: 'linux', commands: { nix: '/x' }, privilege: 'asks' });
-    expect(nix.view.password).toBeUndefined();
-    expect(row(nix.view, 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
-    });
+  test('Nix there before us: the view carries no root text and no Nix is installed; hand is the Nix line, never apt', async () => {
+    const nix = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks', nix: THERE });
+    const tmux = row(nix.view, 'tmux');
+    expect(nix.view.nix).toMatchObject({ there: true, way: 'nix', prelude: [], end: [] });
+    expect(tmux?.nixGet).toMatchObject({ root: false });
+    expect(tmux?.hand).toBe('nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux');
+    expect(row(nix.view, 'chrome')?.offered).toBe(true);
+    expect(ToolsViewSchema.safeParse(nix.view).success).toBe(true);
+  });
+
+  test('Nix to be installed: its tools say root, and the root text of the way nix is in the view', async () => {
+    const got = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks', nix: FRESH });
+    expect(row(got.view, 'tmux')?.nixGet).toMatchObject({ root: true });
+    expect(got.view.nix?.prelude.join('\n')).toContain('flock -n 9');
+    expect(got.view.nix?.prelude.join('\n')).toContain('install linux --no-confirm');
+    expect(row(got.view, 'chrome')?.offered).toBeUndefined();
+    expect(ToolsViewSchema.safeParse(got.view).success).toBe(true);
   });
 });
 
@@ -92,28 +122,13 @@ describe('readTools', () => {
     expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
   });
 
-  test('NIX WINS: Ubuntu with apt-get and nix is a Nix computer: only the lines, no sudo asked, no command', async () => {
-    const { view, asked } = await read({
+  test('Nix is a way, not a manager: the manager is the system one, nothing is asked of sudo for a computer that is complete', async () => {
+    const { view } = await read({
       platform: 'linux',
       commands: { 'apt-get': '/usr/bin/apt-get', nix: '/nix/var/nix/profiles/default/bin/nix' },
       privilege: 'free',
     });
-    expect(view.manager).toBe('nix');
-    expect(asked).toEqual([]);
-    expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
-    expect(view.tools.find(entry => entry.id === 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
-    });
-    expect(view.prelude).toEqual([]);
-  });
-
-  test('the /nix/store folder alone makes it a Nix computer (the daemon’s search path may not name nix)', async () => {
-    const probe = {
-      ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }),
-      isDirectory: async (path: string) => path === '/nix/store',
-    };
-    const view = await readTools({ probe, privilege: async () => 'free', fonts: async () => 'missing' });
-    expect(view.manager).toBe('nix');
+    expect(view.manager).toBe('apt');
   });
 
   test('every missing tool carries its one hand line, and apt carries the update line to run first', async () => {
@@ -185,12 +200,9 @@ describe('readTools', () => {
   });
 
   test('a Mac has no Xvfb row; Nix gets a line and no command; no manager is said so', async () => {
-    const mac = await read({ platform: 'darwin', commands: { nix: '/x' } });
+    const mac = await read({ platform: 'darwin' });
     expect(mac.view.tools.some(entry => entry.id === 'x11' || entry.id === 'fonts')).toBe(false);
     expect(mac.asked).toEqual([]);
-    expect(row(mac.view, 'tmux')?.get).toEqual({
-      byHand: 'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
-    });
     const bare = await read({ platform: 'linux' });
     const line = row(bare.view, 'tmux')?.get;
     expect(line !== undefined && 'byHand' in line ? line.byHand : '').toContain('package manager');

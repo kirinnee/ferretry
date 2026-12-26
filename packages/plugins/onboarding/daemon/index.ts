@@ -62,7 +62,10 @@ export default implementDaemon(manifest, {
         privilege: privilege.get,
         who: system.who,
         fonts: system.fonts,
-        nix: async chromeMissing => lookAtNix(await gear.probe(chromeMissing)),
+        nix: async chromeMissing => ({
+          look: lookAtNix(await gear.probe(chromeMissing)),
+          download: await gear.downloadPath(),
+        }),
       });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,

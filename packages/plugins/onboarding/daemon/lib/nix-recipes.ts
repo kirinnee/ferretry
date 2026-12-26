@@ -165,6 +165,18 @@ function nixBlock(file: string, installer: NixInstaller): readonly string[] {
   ];
 }
 
+/** The fixed lines of the root part for "What runs": before the tools' own lines and after them. */
+export function rootTextOf(
+  manager: 'apt' | 'dnf',
+  downloaded: string,
+  installer: NixInstaller,
+): { readonly prelude: readonly string[]; readonly end: readonly string[] } {
+  return {
+    prelude: [...preludeOf(manager), ...nixBlock(downloaded, installer)],
+    end: ["echo '@@end'"],
+  };
+}
+
 /** The root text of a press: prelude with the lock, then (Nix first when asked) the system manager's lines. `undefined`: nothing to run as root. */
 export function rootScriptFor(input: RootNixInput): string | undefined {
   const { manager, ids } = input;

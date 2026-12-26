@@ -127,6 +127,11 @@ export function nixGear(deps: NixGearDeps) {
         chosen: note.chosen,
       };
     },
+    /** Where the installer file is put (for the text "What runs" shows), or `undefined` on a system with no installer. */
+    downloadPath: async (): Promise<string | undefined> => {
+      const system = nixSystemOf(deps.platform, await arch());
+      return system === undefined ? undefined : `${base(deps)}/download/${NIX_INSTALLERS[system].file}`;
+    },
     /** The person's choice (the tick box). */
     choose: async (way: ToolWay): Promise<void> => {
       await deps.state.update(ONBOARDING_NIX, (current: NixNote | undefined) => ({

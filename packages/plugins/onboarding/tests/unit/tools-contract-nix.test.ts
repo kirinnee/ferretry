@@ -19,7 +19,15 @@ describe('Nix first: the contract only adds', () => {
   test('the read carries the Nix look, the per-row ways and the job part', () => {
     const view = {
       ...base,
-      nix: { there: false, ours: false, fits: true, install: { version: '2.36.1', sizeMb: 400 }, way: 'nix' },
+      nix: {
+        there: false,
+        ours: false,
+        fits: true,
+        prelude: [],
+        end: [],
+        install: { version: '2.36.1', sizeMb: 400 },
+        way: 'nix',
+      },
       tools: [
         {
           id: 'chrome',
@@ -37,6 +45,7 @@ describe('Nix first: the contract only adds', () => {
           need: 'recommended',
           state: 'missing',
           from: { nix: 'nix', system: 'apt' },
+          nixGet: { command: 'nix profile add', from: ['gitMinimal from Nix'], root: false },
           offered: true,
         },
       ],
@@ -57,6 +66,8 @@ describe('Nix first: the contract only adds', () => {
       ours: false,
       fits: false,
       reason: 'No room.',
+      prelude: [],
+      end: [],
       install: { version: '2.36.1', sizeMb: 400 },
       way: 'system',
     };

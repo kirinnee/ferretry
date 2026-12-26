@@ -8,7 +8,8 @@
  */
 import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import { type HostProbe, readHostTools } from './host-tools.ts';
-import { fromOf, NIX_CHROMIUM_MB, NIX_PACKAGES, nixCarries, nixLinesOf } from './nix-recipes.ts';
+import { NIX_INSTALLERS } from './nix-pin.ts';
+import { fromOf, NIX_CHROMIUM_MB, NIX_PACKAGES, nixCarries, nixLinesOf, rootTextOf } from './nix-recipes.ts';
 import {
   byHandOf,
   commandOf,
@@ -43,7 +44,7 @@ export interface ToolsEnvironment {
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
   who?(): Promise<{ readonly computer: string; readonly user?: string }>;
   /** What this computer says about Nix (Linux and Mac); absent where Nix has no part. Asked again at every read ("Check again"). */
-  nix?(chromeMissing: boolean): Promise<NixLook>;
+  nix?(chromeMissing: boolean): Promise<{ readonly look: NixLook; readonly download?: string } | undefined>;
   /** Linux only: whether this machine has any font a browser could draw text with. */
   fonts(): Promise<ToolState>;
 }
@@ -98,7 +99,20 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   const privilege: Privilege =
     anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
   const chromeMissing = states.some(entry => entry.id === 'chrome' && entry.state === 'missing');
-  const nix = anyMissing ? await env.nix?.(chromeMissing).catch(() => undefined) : undefined;
+  const seen = anyMissing ? await env.nix?.(chromeMissing).catch(() => undefined) : undefined;
+  // The root lines of the way nix (for "What runs"): only where Nix has still to be installed, by apt or dnf; empty while Nix is there.
+  const rootText =
+    seen !== undefined &&
+    !seen.look.there &&
+    seen.look.fits &&
+    seen.download !== undefined &&
+    (manager === 'apt' || manager === 'dnf')
+      ? rootTextOf(manager, seen.download, NIX_INSTALLERS['linux-x64'])
+      : undefined;
+  const nix =
+    seen === undefined
+      ? undefined
+      : { ...seen.look, prelude: [...(rootText?.prelude ?? [])], end: [...(rootText?.end ?? [])] };
   // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
   const nixWay = nix?.way === 'nix';
   const tools: ToolRow[] = states.map(({ id, state }) => {
@@ -110,8 +124,23 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     const offered = id === 'chrome' && ((nix?.there === true && nixWay) || from.system === undefined);
     // Through Nix the command is the Nix lines of that tool (the same text that runs); a tool Nix does not carry keeps its system way.
     const viaNix = nixWay && nixCarries(id) ? nixLinesOf(id) : undefined;
+    const nixGet =
+      nix === undefined
+        ? undefined
+        : viaNix !== undefined
+          ? {
+              command: viaNix.join('\n'),
+              from: [`${(NIX_PACKAGES[id] ?? []).join(' + ')} from Nix (nixpkgs, pinned by Ferretry)`],
+              // Nix itself still has to be installed: that is root work (a password where sudo asks).
+              root: nix.there !== true,
+            }
+          : (() => {
+              const sys = getFor(manager, id, privilege);
+              return 'command' in sys ? { command: sys.command, from: sys.from, root: needsRoot(manager) } : undefined;
+            })();
     return {
       ...row,
+      ...(nixGet === undefined ? {} : { nixGet }),
       get:
         viaNix === undefined
           ? getFor(manager, id, privilege)
@@ -119,20 +148,20 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
               command: viaNix.join('\n'),
               from: [`${(NIX_PACKAGES[id] ?? []).join(' + ')} from Nix (nixpkgs, pinned by Ferretry)`],
             },
-      ...(manager === 'none' ? {} : { hand: byHandOf(manager, id) }),
+      // Nix there before us: the line to run by hand is the Nix line, never apt.
+      ...(nix?.there === true
+        ? { hand: byHandOf('nix', id) }
+        : manager === 'none'
+          ? {}
+          : { hand: byHandOf(manager, id) }),
       from,
       ...(sizeMb === undefined ? {} : { sizeMb }),
       ...(offered ? { offered: true as const } : {}),
     };
   });
   const handFirst = handFirstOf(manager);
-  // Root is asked for only where root work is: not for programs that come through a Nix that is already there.
-  const rootWork = (row: ToolRow): boolean =>
-    row.state === 'missing' &&
-    row.get !== undefined &&
-    'command' in row.get &&
-    !(nixWay && nix?.there === true && nixCarries(row.id));
-  const asks = privilege === 'asks' && tools.some(rootWork);
+  const asks =
+    privilege === 'asks' && tools.some(row => row.state === 'missing' && row.get !== undefined && 'command' in row.get);
   return {
     platform: probe.platform,
     manager,

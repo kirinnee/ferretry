@@ -227,8 +227,8 @@ export class ToolsInstaller {
         // Nothing Nix carries is missing: no Nix at all.
       } else if (nixGear === undefined || look === undefined) nixState = { state: 'left-out', why: NO_WAY };
       else if (look.there) {
+        // Nix was there before us: nothing says "Nix is installing", so the job has no Nix part.
         useNix = true;
-        nixState = { state: 'ready' };
       } else if (!look.fits || look.half !== undefined) {
         nixState = { state: 'left-out', why: look.reason ?? LEFT_OUT.half };
       } else if (view.manager !== 'apt' && view.manager !== 'dnf') nixState = { state: 'left-out', why: MAC_NIX };
@@ -364,7 +364,6 @@ export class ToolsInstaller {
         if (outcome.nix !== undefined) job.nix = outcome.nix;
         else if (job.nix?.state === 'installing') job.nix = { state: 'left-out', why: LEFT_OUT.installer };
         if (nixReady) await gear?.note('done').catch(() => undefined);
-        if (stdin !== undefined) this.countPassword(job, outcome.began, outcome.said);
       }
     }
     if (busy) {
@@ -537,6 +536,8 @@ export class ToolsInstaller {
       // The child could not start or its pipes broke: every tool not yet settled is looked at again below.
     }
     stdin?.fill(0);
+    // A password that was given is counted BEFORE the last look, so a refused press says "not accepted" and not "refused".
+    if (stdin !== undefined) this.countPassword(job, began, said);
     for (const id of ids) if (!deferred.includes(id)) settle(id, true);
     await settling;
     return { began, busy, said, built, answers, ...(nix === undefined ? {} : { nix }) };

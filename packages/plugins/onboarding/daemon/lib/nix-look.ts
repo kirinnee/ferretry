@@ -74,6 +74,9 @@ export function lookAtNix(probe: NixProbe): NixLook {
     ...(half ? { half: { began: probe.note === 'began' } } : {}),
     fits,
     ...(fits || why === undefined ? {} : { reason: why }),
+    // The root lines for "What runs" are filled in by the read, which knows the system manager; none while Nix is there already.
+    prelude: [],
+    end: [],
     install: { version: NIX_VERSION, sizeMb: NIX_INSTALL_MB },
     way: wantsNix() ? 'nix' : 'system',
     ...(probe.chosen === undefined ? {} : { chosen: probe.chosen }),
