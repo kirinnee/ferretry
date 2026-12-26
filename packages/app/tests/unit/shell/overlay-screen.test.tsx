@@ -3,11 +3,14 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { usePageCovered } from '../../../src/index.ts';
+import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
 import { interact, type Mounted, must, pressKey } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
 /** What a part of a page reads about its own place. */
+/** The computer an overlay over this part is about (what the passkey prompt and the unlock line ask for). */
+const OverFor = () => <i data-testid="over-for">{useOverlayDaemon() ?? 'none'}</i>;
 const Covered = ({ id }: { readonly id: string }) => <i data-testid={id}>{usePageCovered() ? 'covered' : 'seen'}</i>;
 
 /**
@@ -35,6 +38,7 @@ const half = provideToShell(
             <div data-testid="page">
               <textarea data-testid="draft" />
               <Covered id="page-covered" />
+              <OverFor />
               <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
                 other
               </a>
@@ -218,9 +222,13 @@ describe('an overlay screen', () => {
     expect(window.location.pathname).toBe('/d/d2/agenda/f9/A7');
     expect(q('item')?.textContent).toBe('item A7');
     expect(q('draft'), 'the page of the first computer stays').toBe(draft);
+    // What asks on behalf of "the computer on screen" (passkey prompt, unlock line) asks for the item's computer while it is open...
+    expect(q('over-for')?.textContent).toBe('d2');
     await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
     await settle();
     expect(window.location.pathname).toBe('/d/d1/page');
+    // ...and for this computer again after it.
+    expect(q('over-for')?.textContent).toBe('none');
   });
 
   test("a link opened cold stands over the machine's home page, and Escape goes there", async () => {
