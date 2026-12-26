@@ -1,5 +1,5 @@
 /**
- * WHETHER A FERRET JUST ASKED SOMETHING, for the Inbox's empty "Needs an answer". A ferret's own question becomes an ask only
+ * WHETHER A FERRET JUST ASKED SOMETHING, for the Inbox's empty "Needs you". A ferret's own question becomes an ask only
  * after its first minute, so for that minute the list is empty and "All done" would be untrue. The reading is the app's one hook
  * (`useFerretJustAsked`), shared with the first page; this only hands it Ferrets' list, which the Agenda page does not keep live
  * for anything else. So the list is read ONLY while the empty line is on screen (`wanted`), again when Ferrets says a ferret

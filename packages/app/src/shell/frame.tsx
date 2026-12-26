@@ -184,7 +184,7 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage covered={over !== undefined} overDaemon={over?.daemon} overKey={overKey} under={under}>
+      <UnderPage over={over} overKey={overKey} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}

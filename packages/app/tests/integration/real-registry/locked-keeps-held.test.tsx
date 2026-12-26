@@ -239,9 +239,10 @@ describe('the Agenda page of a locked device draws what the device held, read-on
     expect(view.container.querySelector('[data-first-run-stepper="open"]')).not.toBeNull();
     const text = view.container.textContent ?? '';
     expect(text).toContain('Rebase the held branch?');
-    expect(text).toContain('Because it was waiting when the unlock ended.');
     // Read-only: the held row carries no control of any kind, and the machine's one Unlock stands beside it.
     const row = view.container.querySelector('[data-ask][data-held]');
+    // The held row itself says what is asked (a calm row: its title and one quiet line, never the summary, which its page shows).
+    expect(row?.textContent).toContain('Rebase the held branch?');
     // A held row is one open-the-ask button and nothing that answers: no input, no field, no link.
     expect(row?.querySelectorAll('button')).toHaveLength(1);
     expect(row?.querySelector('input, textarea, a')).toBeNull();

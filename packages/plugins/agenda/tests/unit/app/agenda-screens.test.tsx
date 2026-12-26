@@ -289,16 +289,15 @@ describe('the surfaces', () => {
   });
 });
 
-describe('the Agenda screen’s places', () => {
-  it('names the place in the address: a tab is a replace of ?place=, and the Inbox is the bare page', async () => {
+describe('the Agenda screen’s one page', () => {
+  it('is one page: no tab, and an old ?place= address (topics or log) is the Inbox, the address left as it was', async () => {
+    goTo(`/d/${DAEMON}/agenda?place=topics`);
     const table = tableOf(world(), DAEMON);
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
-    await click(root, '[data-places-nav] [data-place="log"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda?place=log`);
-    expect(root.querySelector('[data-current-place="log"]')).not.toBeNull();
-    await click(root, '[data-places-nav] [data-place="inbox"]');
-    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+    expect(root.querySelector('[data-places-nav]')).toBeNull();
+    expect(root.querySelector('[data-current-place="inbox"]')).not.toBeNull();
+    expect(here()).toBe(`/d/${DAEMON}/agenda?place=topics`);
   });
 
   it('opens a task a search found only when Board is installed', async () => {
@@ -323,6 +322,7 @@ describe('the Agenda screen’s places', () => {
     const table = tableOf(w, DAEMON);
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
+    await click(root, '[data-search-toggle]');
     await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'task');
     await interact(() => clock.advance(260));
     await spin();
