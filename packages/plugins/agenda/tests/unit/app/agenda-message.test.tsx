@@ -74,7 +74,7 @@ describe('the reply card', () => {
       '^A2',
       'Which colour for the teapot lid?',
       { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' },
-      'owner',
+      'host',
     );
     const { root } = await draw(text);
     expect(textOf(root, '.fy-agenda-msg-kind')).toBe('Answered');
@@ -84,10 +84,10 @@ describe('the reply card', () => {
   });
 
   it('says “Approved” for an approval and “Commit it” for that press, not the order the ferret was told', async () => {
-    const approved = await draw(deliveryText('^A2', 'Ship it?', { effect: 'approve', text: 'Fine.' }, 'owner'));
+    const approved = await draw(deliveryText('^A2', 'Ship it?', { effect: 'approve', text: 'Fine.' }, 'host'));
     expect(textOf(approved.root, '.fy-agenda-msg-kind')).toBe('Approved');
     await mounted?.unmount();
-    const commit = await draw(deliveryText('^A2', 'Ship it?', { effect: 'choose', choice: 'commit-it' }, 'owner'));
+    const commit = await draw(deliveryText('^A2', 'Ship it?', { effect: 'choose', choice: 'commit-it' }, 'host'));
     expect(textOf(commit.root, '.fy-agenda-msg-option')).toBe('Commit it');
     expect(commit.root.textContent).not.toContain('nothing else there');
   });
@@ -99,8 +99,8 @@ describe('the reply card', () => {
   });
 
   it('draws a burst as one card each, a hairline apart', async () => {
-    const first = deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'owner');
-    const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes' }, 'owner');
+    const first = deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'host');
+    const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes' }, 'host');
     const { root } = await draw(`${first}\n\n${second}`);
     expect(root.querySelector('[data-agenda-message="batch"]')).not.toBeNull();
     expect([...root.querySelectorAll('.fy-agenda-msg-option')].map(each => each.textContent)).toEqual(['Large', 'Yes']);
@@ -145,7 +145,7 @@ describe('what stays the chat’s own words', () => {
     ],
     [
       'a burst with a form it does not know',
-      `${deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'owner')}\n\nsome other words`,
+      `${deliveryText('^A2', 'Pick a size', { effect: 'choose', choice: 'Large' }, 'host')}\n\nsome other words`,
     ],
     ['a spoken turn', '(voice) ^A6 blue please'],
   ])('%s', async (_name, text) => {

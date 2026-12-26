@@ -44,7 +44,7 @@ const ACT_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** The header's words for one reply. */
-export const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act'>): string =>
+const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act'>): string =>
   (part.act === undefined ? undefined : ACT_LABEL[part.act]) ?? KIND_LABEL[part.kind];
 
 /** The `^A6` chip: the reference grammar's own token, so it is proved and opened like every other reference. */

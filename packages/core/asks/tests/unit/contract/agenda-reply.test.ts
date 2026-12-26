@@ -33,14 +33,14 @@ describe('readOwnerReply: the composer\'s plain form ("^A6 words")', () => {
 
 describe("readOwnerReply: the ask's own delivery", () => {
   test('a chosen option, with the words typed after it', () => {
-    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' }, 'owner');
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' }, 'host');
     expect(readOwnerReply(text)?.parts).toEqual([
       { kind: 'answer', items: [{ id: 'A2', title: TITLE }], choice: 'Blue', words: 'Matches the spout.' },
     ]);
   });
 
   test('a chosen option alone', () => {
-    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'host');
     expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'answer',
       items: [{ id: 'A2', title: TITLE }],
@@ -50,7 +50,7 @@ describe("readOwnerReply: the ask's own delivery", () => {
   });
 
   test('the press "Commit it" says the press, not the standing order the ferret is told', () => {
-    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: COMMIT_PRESS }, 'owner');
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: COMMIT_PRESS }, 'host');
     expect(text).toContain(COMMIT_ORDER);
     expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'answer',
@@ -62,20 +62,20 @@ describe("readOwnerReply: the ask's own delivery", () => {
 
   test('a title that holds a bracket and a colon is still read whole', () => {
     const title = 'Rename (the lid): yes or no?';
-    const text = deliveryText('^A9', title, { effect: 'choose', choice: 'Yes' }, 'owner');
+    const text = deliveryText('^A9', title, { effect: 'choose', choice: 'Yes' }, 'host');
     expect(readOwnerReply(text)?.parts[0]?.items).toEqual([{ id: 'A9', title }]);
   });
 
   test('an approval and a rejection name the act', () => {
-    const approved = deliveryText('^A2', TITLE, { effect: 'approve', text: 'Fine.' }, 'owner');
+    const approved = deliveryText('^A2', TITLE, { effect: 'approve', text: 'Fine.' }, 'host');
     expect(readOwnerReply(approved)?.parts[0]).toMatchObject({ kind: 'answer', act: 'approve', words: 'Fine.' });
-    const rejected = deliveryText('^A2', TITLE, { effect: 'reject' }, 'owner');
+    const rejected = deliveryText('^A2', TITLE, { effect: 'reject' }, 'host');
     expect(readOwnerReply(rejected)?.parts[0]).toMatchObject({ kind: 'answer', act: 'reject', words: '' });
   });
 
   test('a done press and a needs-more-information press are their own kinds', () => {
-    expect(readOwnerReply(deliveryText('^A2', TITLE, { effect: 'done' }, 'owner'))?.parts[0]?.kind).toBe('done');
-    const info = deliveryText('^A2', TITLE, { effect: 'needs-info', text: 'Which teapot?' }, 'owner');
+    expect(readOwnerReply(deliveryText('^A2', TITLE, { effect: 'done' }, 'host'))?.parts[0]?.kind).toBe('done');
+    const info = deliveryText('^A2', TITLE, { effect: 'needs-info', text: 'Which teapot?' }, 'host');
     expect(readOwnerReply(info)?.parts[0]).toMatchObject({ kind: 'needs-info', words: 'Which teapot?' });
   });
 
@@ -102,7 +102,7 @@ describe("readOwnerReply: the ask's own delivery", () => {
   });
 
   test('a dismissal', () => {
-    const text = deliveryText('^A2', TITLE, { effect: 'dismiss', text: 'Not needed any more.' }, 'owner');
+    const text = deliveryText('^A2', TITLE, { effect: 'dismiss', text: 'Not needed any more.' }, 'host');
     expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'dismissed',
       items: [{ id: 'A2', title: TITLE }],
@@ -115,14 +115,14 @@ describe("readOwnerReply: the ask's own delivery", () => {
       '^A4',
       'Pick a size',
       { effect: 'clarify', values: { size: 'Large', note: 'By Friday' } },
-      'owner',
+      'host',
     );
     expect(readOwnerReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'size: Large\nnote: By Friday' });
   });
 
   test('a burst of several replies is one card each, in order', () => {
-    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
-    const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes', text: 'Monday.' }, 'owner');
+    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'host');
+    const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes', text: 'Monday.' }, 'host');
     const read = readOwnerReply(`${first}\n\n${second}`);
     expect(read?.parts.map(part => part.items[0]?.id)).toEqual(['A2', 'A3']);
     expect(read?.parts[1]).toMatchObject({ choice: 'Yes', words: 'Monday.' });
@@ -134,7 +134,7 @@ describe("readOwnerReply: the ask's own delivery", () => {
   });
 
   test('a burst with one form it does not know is no card at all', () => {
-    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
+    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'host');
     expect(readOwnerReply(`${first}\n\nand then some other words`)).toBeUndefined();
   });
 });
