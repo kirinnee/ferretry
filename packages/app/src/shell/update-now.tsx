@@ -72,6 +72,10 @@ export function updateNowWords(view: UpdateDoorView): string {
   }
 }
 
+/** Whether what stands beside the button sends the person to the computer itself: the page then shows the command, ready to copy. */
+export const sendsToTerminal = (view: UpdateDoorView): boolean =>
+  view.note !== undefined || view.phase === 'failed' || (view.phase === 'asking' && view.slow);
+
 /** THE ONE PRESS: a machine on the preview takes the newest version. Drawn on the page of a machine that is behind and in Settings. */
 export function UpdateNow({ hold }: { readonly hold: UpdateDoorHold }) {
   const { view, press } = hold;

@@ -5,6 +5,7 @@ import { HOME_HREF, pairAgainHref } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PAIR_SCREEN } from './first-run.ts';
+import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 import { DeadWays, silentLine } from './dead-computer.tsx';
 import { Link } from './link.tsx';
 import {
@@ -16,7 +17,7 @@ import {
   waysOfDoor,
 } from './machine-stop.ts';
 import { type AppSite, browserAppSite, type NewerApp, type NewerAppWatch, watchForNewerApp } from './newer-app.ts';
-import { UpdateNow, type UpdateDoorCalls, useUpdateDoor } from './update-now.tsx';
+import { sendsToTerminal, UpdateNow, type UpdateDoorCalls, useUpdateDoor } from './update-now.tsx';
 import './machine-stop-page.css';
 
 /**
@@ -127,6 +128,9 @@ export function MachineStopPage({
         <p className="fy-stop__why">{stop.why}</p>
         {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
         {hold.view.door?.can === 'press' ? <UpdateNow hold={hold} /> : null}
+        {hold.view.door?.can === 'press' && sendsToTerminal(hold.view) ? (
+          <CommandRow command={UPDATE_DAEMON_COMMAND} label="Copy command" write={write} />
+        ) : null}
         {stop.command === undefined ? null : <CommandRow command={stop.command} label="Copy command" write={write} />}
         <button
           type="button"
