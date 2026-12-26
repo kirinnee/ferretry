@@ -86,7 +86,7 @@
 .fy-ask-parts[data-short-parts] {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
-  gap: var(--gap-md) calc(var(--gap-lg) * 2);
+  gap: var(--gap-md) 2.5rem;
 }
 .fy-ask-sheet > .fy-ask-parts {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
@@ -198,10 +198,16 @@
   min-width: 0;
   /* As tall as every other button, 44px under a finger; only more words make it taller, and they stand in its middle. */
   min-height: var(--control-h);
-  max-width: 20rem;
+  max-width: 100%;
   padding-block: var(--gap-xs);
   overflow-wrap: anywhere;
   white-space: normal;
+}
+/* Wide, a short answer is a button, not a bar across the page. */
+@media (min-width: 40rem) {
+  .fy-ask-page__answers:not([data-listed]) .kt-btn.fy-ask-choice {
+    max-width: 20rem;
+  }
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;

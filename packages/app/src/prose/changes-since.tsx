@@ -157,7 +157,12 @@ export function ChangesSince({
     const asked = identity;
     const stale = (): boolean => current.current !== asked;
     reads.changes().then(
-      read => stale() || setOpened(read === undefined ? { kind: 'closed' } : { kind: 'ready', read }),
+      read => {
+        if (stale()) return;
+        setOpened(read === undefined ? { kind: 'closed' } : { kind: 'ready', read });
+        // The earlier version is gone meanwhile: there is nothing to show, so the page's box goes too.
+        if (read === undefined) door?.onClose();
+      },
       failure => stale() || setOpened({ kind: 'failed', message: wordsOf(failure) }),
     );
   };

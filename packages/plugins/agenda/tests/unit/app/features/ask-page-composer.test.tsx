@@ -404,8 +404,11 @@ describe('the composer under an open ask', () => {
     expect(() => (box.props.answerForm as () => void)()).toThrow('could not be read');
     world.daemon.routes = {};
     await click(root, '[data-ask-read-again]');
-    expect(() => (box.props.answerForm as () => void)()).toThrow('Write your answer first.');
     expect(posts()).toEqual([]);
+    // Read again, Send is the answer.
+    await interact(() => (box.props.answerForm as () => void)());
+    await spin();
+    expect(posts()).toHaveLength(1);
   });
 
   it('Change on the Board’s question moves the words of the message box into its own box: no question, one send, both empty', async () => {

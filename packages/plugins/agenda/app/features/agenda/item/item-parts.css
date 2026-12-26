@@ -177,7 +177,11 @@
 }
 .fy-item__main {
   width: 100%;
-  max-width: 20rem;
+}
+@media (min-width: 40rem) {
+  .fy-item__main {
+    max-width: 20rem;
+  }
 }
 .fy-item__refused {
   margin: 0;
