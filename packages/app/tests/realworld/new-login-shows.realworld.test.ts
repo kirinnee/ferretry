@@ -34,13 +34,14 @@ beforeAll(async () => {
   }, target.fragment);
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
+  // Paired: the app leaves the pair page (for the machine's setup, or after a passkey offer a person declines).
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
-  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
-    timeout: 240_000,
-    polling: 500,
-  });
+  await page
+    .waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 })
+    .catch(async () => {
+      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click();
+      await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
+    });
 });
 
 afterAll(async () => {
