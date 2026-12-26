@@ -88,6 +88,34 @@ export function MachineStopPage({
             <CopyButton label="Copy command" text={stop.command} touch write={write} />
           </div>
         )}
+        {stop.check === undefined ? null : (
+          <p className="fy-stop__why" data-stop-check="">
+            {stop.check}
+          </p>
+        )}
+        {stop.ways === undefined
+          ? null
+          : stop.ways.map(way => (
+              // Each way has its OWN line and its OWN copy button, which copies exactly that line.
+              <div className="fy-stop__way" data-stop-way={way.id} key={way.id}>
+                <h2 className="fy-stop__wayhead">{way.heading}</h2>
+                <p className="fy-stop__why">{way.note}</p>
+                {way.command === undefined ? null : (
+                  <div className="fy-stop__commandrow" data-stop-command-row="">
+                    <code className="fy-stop__command" data-stop-command="">
+                      {way.command}
+                    </code>
+                    <CopyButton
+                      label={way.id === 'nix' ? 'Copy Nix line' : 'Copy install line'}
+                      text={way.command}
+                      touch
+                      write={write}
+                    />
+                  </div>
+                )}
+                {way.after === undefined ? null : <p className="fy-stop__why">{way.after}</p>}
+              </div>
+            ))}
         <button
           type="button"
           className="kt-btn fy-stop__main"

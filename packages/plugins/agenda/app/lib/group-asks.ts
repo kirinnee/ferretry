@@ -1,20 +1,26 @@
 /**
- * THE THREE GROUPS OF THE AGENDA (PLAN §8): what needs you, what waits on a ferret, and what is only for your information.
+ * THE GROUPS OF THE AGENDA (PLAN §8): what needs you, what a ferret wrote on an item you answered, what waits on a ferret, what you put off,
+ * and what is only to be read.
  * A pure function of the rows one Find page holds; the page's order (urgent first, then newest) is each group's order.
  *
  * - **Needs you**: an open ask on the owner's turn that asks for something (every kind but a notice).
- * - **Waiting on a ferret**: an ask resting on its ferret's turn, and an ask the owner snoozed (nobody's turn until it returns).
+ * - **New answers**: an agenda item the owner answered and its ferret has written on since (open, not on the owner's turn). It asks for
+ *   nothing, so it never counts as "needs you".
+ * - **Waiting on a ferret**: an ask of the older kinds resting on its ferret's turn ("Need more info").
+ * - **Later**: an ask the owner put off (nobody's turn until it returns).
  * - **For your information**: a notice.
  */
 
 import type { AskRow } from '../../contract/index.ts';
 
-const GROUP_IDS = ['needs-you', 'waiting', 'info'] as const;
+const GROUP_IDS = ['needs-you', 'answers', 'waiting', 'later', 'info'] as const;
 export type GroupId = (typeof GROUP_IDS)[number];
 
 const GROUP_TITLES: Readonly<Record<GroupId, string>> = {
   'needs-you': 'Needs you',
+  answers: 'New answers',
   waiting: 'Waiting on a ferret',
+  later: 'Later',
   info: 'For your information',
 };
 
@@ -24,13 +30,25 @@ export interface AskGroup {
   readonly rows: readonly AskRow[];
 }
 
+/** An agenda item the owner answered, open again only because its ferret wrote something on it. */
+const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
+  row.type === 'agenda' && row.waiting === 'ferret';
+
 /** The group one open row belongs to. */
 export const groupOf = (row: Pick<AskRow, 'type' | 'waiting'>): GroupId =>
-  row.type === 'notice' ? 'info' : row.waiting === 'owner' ? 'needs-you' : 'waiting';
+  row.type === 'notice'
+    ? 'info'
+    : row.waiting === 'owner'
+      ? 'needs-you'
+      : row.waiting === 'snoozed'
+        ? 'later'
+        : hasNewAnswer(row)
+          ? 'answers'
+          : 'waiting';
 
 /** The groups of a page, in screen order, with the empty ones left out. */
 export const groupAsks = (rows: readonly AskRow[]): readonly AskGroup[] => {
-  const by: Record<GroupId, AskRow[]> = { 'needs-you': [], waiting: [], info: [] };
+  const by: Record<GroupId, AskRow[]> = { 'needs-you': [], answers: [], waiting: [], later: [], info: [] };
   for (const row of rows) if (row.state === 'open') by[groupOf(row)].push(row);
   return GROUP_IDS.filter(id => by[id].length > 0).map(id => ({ id, title: GROUP_TITLES[id], rows: by[id] }));
 };
