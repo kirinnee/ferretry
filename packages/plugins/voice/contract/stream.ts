@@ -185,8 +185,9 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
      */
     speaker: SpeakerLockRequestSchema.optional(),
     /**
-     * OPTIONAL (additive): how strict the lock is (`speaker.ts`); absent is `normal`. The page sends it only when it is not `normal`,
-     * since a machine that does not know it refuses the whole start record.
+     * OPTIONAL (additive): how strict the lock is (`speaker.ts`); absent is `normal`. The page sends it only when it is not `normal`.
+     * A machine that does not know the key would refuse this whole record, but it never gets one: the key is inside the voice contract
+     * hash, so a page that has it and a machine that does not never open a stream (see `stream-version-guard.test.ts`).
      */
     speakerLevel: SpeakerLevelSchema.optional(),
   }),

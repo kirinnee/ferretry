@@ -3,8 +3,8 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import type { ReactElement } from 'react';
 import { decodeLevelFrame, type StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
-import { LockMark } from '../../../app/features/speaker-lock/lock-mark.tsx';
-import { LEVEL_COUNTS_FROM, LOCK_LEVELS, speakerStart } from '../../../app/features/speaker-lock/lock-level.ts';
+import { LockMark, setLockMark } from '../../../app/features/speaker-lock/lock-mark.tsx';
+import { LEVEL_COUNTS_NOW, LOCK_LEVELS, speakerStart } from '../../../app/features/speaker-lock/lock-level.ts';
 import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -119,7 +119,7 @@ describe('what is stored', () => {
   test('every level has a word and a plain line, and no line carries a number', () => {
     expect(LOCK_LEVELS.map(choice => choice.label)).toEqual(['Loose', 'Normal', 'Strict']);
     for (const choice of LOCK_LEVELS) expect(choice.line).not.toMatch(/\d/u);
-    expect(LEVEL_COUNTS_FROM).not.toMatch(/\d/u);
+    expect(LEVEL_COUNTS_NOW).not.toMatch(/\d/u);
   });
 });
 
@@ -163,8 +163,36 @@ describe('a change during the call', () => {
   });
 });
 
+describe('a change before the stream has opened', () => {
+  test('is sent once it has opened, and nothing is sent when the level is back at the one the start carried', async () => {
+    const r = rig({ lockToMyVoice: true });
+    mounted = await mount(r.tree());
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.settingsStore.update({ lockLevel: 'strict' }));
+    await settle();
+    expect(levelFrames(r)).toEqual([]);
+    await interact(() => r.listeners().onOpen?.());
+    await settle();
+    expect(levelFrames(r)).toEqual([{ t: 'level', level: 'strict' }]);
+  });
+
+  test('a round trip before it opened (strict, then normal again) sends nothing', async () => {
+    const r = rig({ lockToMyVoice: true });
+    mounted = await mount(r.tree());
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.settingsStore.update({ lockLevel: 'strict' }));
+    await interact(() => r.settingsStore.update({ lockLevel: 'normal' }));
+    await interact(() => r.listeners().onOpen?.());
+    await settle();
+    expect(levelFrames(r)).toEqual([]);
+  });
+});
+
 describe('the small lock', () => {
-  test('wears the word of the level, opens a menu of the three with a mark at the chosen one, and sets the same choice', async () => {
+  const rows = () => [...(mounted?.container.querySelectorAll('[role="menuitemcheckbox"]') ?? [])] as HTMLElement[];
+  const menu = () => q('[role="menu"]') as HTMLElement | null;
+
+  test('wears the word of the level, opens the app menu of the three with a mark at the chosen one, and sets the same choice', async () => {
     const r = rig({ lockToMyVoice: true });
     await begin(r);
     const button = must(q('.fy-speaker-mark__button') as HTMLElement | null, 'the lock button');
@@ -177,14 +205,16 @@ describe('the small lock', () => {
 
     await interact(() => button.click());
     expect(button.getAttribute('aria-expanded')).toBe('true');
-    const items = [...(mounted?.container.querySelectorAll('[role="menuitemradio"]') ?? [])];
-    expect(items.map(item => item.getAttribute('data-lock-level'))).toEqual(['loose', 'normal', 'strict']);
-    expect(items.map(item => item.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
-    expect(q('[data-speaker-menu]')?.textContent).toContain(LEVEL_COUNTS_FROM);
+    expect(menu()?.getAttribute('aria-label')).toBe('How strict');
+    expect(rows().map(row => row.textContent?.replace(/\s+/gu, ' '))).toEqual(
+      LOCK_LEVELS.map(choice => expect.stringContaining(choice.label)),
+    );
+    expect(rows().map(row => row.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false']);
+    expect(mounted?.container.textContent).toContain(LEVEL_COUNTS_NOW);
 
-    await interact(() => (items[2] as HTMLElement).click());
+    await interact(() => rows()[2]?.click());
     expect(r.settingsStore.get().lockLevel).toBe('strict');
-    expect(q('[data-speaker-menu]')).toBeNull();
+    expect(menu()).toBeNull();
     expect(must(q('.fy-speaker-mark__button'), 'the button').textContent).toBe('Strict');
     await settle();
     expect(levelFrames(r)).toEqual([{ t: 'level', level: 'strict' }]);
@@ -197,19 +227,33 @@ describe('the small lock', () => {
     expect(q('.fy-speaker-mark__word')).toBeNull();
     expect(button.getAttribute('aria-label')).toBe('Learning your voice…');
     await interact(() => button.click());
-    expect(mounted?.container.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+    expect(rows()).toHaveLength(3);
   });
 
-  test('Escape closes the menu without changing anything; a press elsewhere does too', async () => {
+  test('the arrows walk the rows and the focus STAYS when the lock is drawn again meanwhile', async () => {
+    const r = rig({ lockToMyVoice: true });
+    await begin(r);
+    await interact(() => (must(q('.fy-speaker-mark__button'), 'the button') as HTMLElement).click());
+    await interact(() => pressKey(must(menu(), 'the menu'), 'ArrowDown'));
+    const walked = document.activeElement;
+    expect(rows()).toContain(walked as HTMLElement);
+    // The lock is drawn again (its sentence changed): the focus must not jump back to the chosen row.
+    await interact(() => setLockMark('ferret-1', { kind: 'locked', sentence: 'Locked to your voice, again' }));
+    expect(document.activeElement).toBe(walked);
+    expect(menu()).not.toBeNull();
+  });
+
+  test('Escape closes the menu, changes nothing and gives the focus back to the lock; a press elsewhere closes it too', async () => {
     const r = rig({ lockToMyVoice: true });
     await begin(r);
     const button = must(q('.fy-speaker-mark__button') as HTMLElement | null, 'the lock button');
     await interact(() => button.click());
-    await interact(() => pressKey(must(q('[data-speaker-menu]'), 'the menu'), 'Escape'));
-    expect(q('[data-speaker-menu]')).toBeNull();
+    await interact(() => pressKey(document, 'Escape'));
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button);
     await interact(() => button.click());
     await interact(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
-    expect(q('[data-speaker-menu]')).toBeNull();
+    expect(menu()).toBeNull();
     expect(r.settingsStore.get().lockLevel).toBe('normal');
   });
 });

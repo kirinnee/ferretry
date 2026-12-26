@@ -295,6 +295,9 @@ export function openVoiceStream(
   let voicedTurn: number | undefined;
   /** Whether the start record has gone: a line spoken before then waits in `held`, since the transport drops it. */
   let opened = false;
+  /** The level the person last asked for and the one the start record carried: a change made before the stream opened goes out once it has. */
+  let wantedLevel: SpeakerLevel | undefined;
+  const startedLevel: SpeakerLevel = 'speakerLevel' in start ? (start.speakerLevel ?? 'normal') : 'normal';
   let held: { readonly id: number; readonly text: string }[] = [];
   let replyState: ReplyState | undefined;
   const words = new WordsAssembler();
@@ -563,6 +566,7 @@ export function openVoiceStream(
       if (opened && !ended) transmit(encodeClaimFrame({ t: 'claim', turn }));
     },
     lockLevel: level => {
+      wantedLevel = level;
       if (opened && !ended) transmit(encodeLevelFrame({ t: 'level', level }));
     },
     interruptedTurn: turn => {
