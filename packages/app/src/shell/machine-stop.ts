@@ -373,6 +373,7 @@ export function waysOfDoor(
   if (door.can === 'press')
     return {
       ...rest,
+      why: `This app is newer than ${the(name)}. One press updates it.`,
       ways: [
         {
           id: 'here',

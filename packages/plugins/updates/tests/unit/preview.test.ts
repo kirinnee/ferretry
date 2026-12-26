@@ -273,10 +273,17 @@ describe('who may use the door', () => {
       ...standing,
     }) as CallContext;
 
+  /** A phone that may update this computer, once it confirms: it has not. */
+  const device = {
+    ...deviceStanding('phone'),
+    governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' }) },
+    claimFreshStepUp: () => false,
+  };
+
   test('a ferret and a device without a fresh passkey start nothing; the owner does, whatever the body says', async () => {
     const press = routes['POST /v1/update-door'];
     expect(press(call(ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
-    expect((await press(call(deviceStanding('phone')))).status).toBe(403);
+    expect((await press(call(device))).status).toBe(403);
     expect(world.launched).toBe(0);
     expect((await press(call(ownerStanding()))).status).toBe(202);
     expect(world.launched).toBe(1);

@@ -133,7 +133,7 @@ describe('one press on a machine that is behind', () => {
   test('the new version is not there yet: no button is active, and the page looks again by itself', async () => {
     const { store, world, look } = page(door({ behind: false }));
     await settle();
-    expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
+    expect(updateNowWords(store.view())).toStartWith('There is no newer version to take yet.');
     world.answer = door();
     await look(30_000);
     expect(store.view().door?.behind).toBe(true);
@@ -154,6 +154,7 @@ describe('the ways on the page of a machine that is behind', () => {
     expect(page.ways).toEqual([
       { id: 'here', heading: 'Or in a terminal', note: 'The same on office itself:', command: 'fy update' },
     ]);
+    expect(page.why).toBe('This app is newer than office. One press updates it.');
     expect(page.check).toBeUndefined();
     expect(page.reference).not.toContain('nix profile list');
   });
