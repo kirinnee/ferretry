@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { JsonValue } from '@ferretry/std';
 import { hasHidden, type RunnerRequestAnswer } from '@ferretry/core-ferrets/contract';
 import type { PermissionParams } from '../../contract/index.ts';
@@ -28,6 +29,8 @@ export interface HeldRequest {
   /** The card's id: fresh for EACH held request (never derived from its content), so it names this ferret's this request only. */
   readonly requestId: string;
   readonly toolTitle: string;
+  /** A fingerprint of the agent's id for the tool call (16 hex digits, never the id itself): a later word of THAT tool says the agent went on. */
+  readonly toolKey: string;
   /** The ids and words the card shows, numbered 1..n in order: `number - 1` indexes this. */
   readonly choices: readonly Choice[];
   /** The request as the permission card's wire reads it (`PermissionRequestSchema`). */
@@ -364,8 +367,12 @@ export function holdRequest(
     })),
     selected: 1,
   };
-  return { rpcId, requestId, toolTitle: title, choices, view, denyOnly };
+  return { rpcId, requestId, toolTitle: title, toolKey: toolKeyOf(toolCall.toolCallId), choices, view, denyOnly };
 }
+
+/** The fingerprint a held request keeps of its tool call's id, and the one an update's id is compared by. */
+export const toolKeyOf = (toolCallId: string): string =>
+  createHash('sha256').update(toolCallId).digest('hex').slice(0, 16);
 
 /** The choice a person's answer names, or `invalid_choice` when it names no row the card showed. */
 export function choiceOf(held: HeldRequest, answer: RunnerRequestAnswer): Choice | 'invalid_choice' {

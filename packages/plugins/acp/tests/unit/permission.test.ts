@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type PermissionParams, PermissionParamsSchema } from '../../contract/index.ts';
-import { allowOnce, choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
+import { allowOnce, choiceOf, holdRequest, outcomeOf, toolKeyOf } from '../../daemon/lib/permission.ts';
 
 const params = (kinds: readonly string[]): PermissionParams =>
   ({
@@ -37,6 +37,16 @@ describe('answering a held request', () => {
   test('the launch mode that allows once takes the allow_once option, and none when it was not offered', () => {
     expect(allowOnce(params(['allow_always', 'allow_once']))).toBe('o1');
     expect(allowOnce(params(['allow_always', 'reject_once']))).toBeUndefined();
+  });
+});
+
+describe('the tool a held request is about', () => {
+  test('it keeps a fingerprint of the tool call id, never the id, and the same id gives the same one', () => {
+    const request = held(['allow_once', 'reject_once']);
+    expect(request.toolKey).toBe(toolKeyOf('t'));
+    expect(request.toolKey).toMatch(/^[0-9a-f]{16}$/u);
+    expect(JSON.stringify(request)).not.toContain('"t"');
+    expect(toolKeyOf('u')).not.toBe(toolKeyOf('t'));
   });
 });
 
