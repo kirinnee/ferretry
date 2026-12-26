@@ -119,23 +119,30 @@ const codexEnding = (
 
 /** The device code's own button, with its word: [Copy code] (a tick and "Copied" after the press). */
 function CopyCode({ code, write }: { readonly code: string; readonly write: ClipboardWriter }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
   return (
-    <Button
-      type="button"
-      variant="secondary"
-      icon={copied ? <Check size={16} /> : <Copy size={16} />}
-      aria-label="Copy the Codex device code"
-      data-onboarding-copy="Copy the Codex device code"
-      onClick={() =>
-        void write(code).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        )
-      }
-    >
-      {copied ? 'Copied' : 'Copy code'}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="secondary"
+        icon={state === 'copied' ? <Check size={16} /> : <Copy size={16} />}
+        aria-label="Copy the Codex device code"
+        data-onboarding-copy="Copy the Codex device code"
+        onClick={() =>
+          void write(code).then(
+            () => setState('copied'),
+            () => setState('refused'),
+          )
+        }
+      >
+        {state === 'copied' ? 'Copied' : 'Copy code'}
+      </Button>
+      {state === 'refused' ? (
+        <span className="text-meta leading-base text-warn" role="status" data-codex-login-copy-refused="">
+          Copy was blocked, select the text instead.
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -248,7 +255,7 @@ export function CodexLoginPanel({
               >
                 {flow.userCode}
               </code>
-              <CopyCode code={flow.userCode} write={copy} />
+              <CopyCode key={flow.userCode} code={flow.userCode} write={copy} />
             </div>
             <p className="m-0 text-meta leading-base text-muted" role="status">
               Only if you started this sign-in yourself. Waiting for ChatGPT…
