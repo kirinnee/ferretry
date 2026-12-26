@@ -354,6 +354,7 @@ export {
   type InstallPrompt,
   useInstallPrompt,
 } from './shell/install-prompt.ts';
+export { type InstallOffer, type InstallOfferKind, useInstallOffer } from './shell/install-offer.ts';
 export { type NavForm, useNavForm } from './shell/device-panels.tsx';
 export { handOff, type OwnScreenRef, useHandOff, useOwnScreen } from './shell/hand-off.ts';
 

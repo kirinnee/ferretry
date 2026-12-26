@@ -533,19 +533,6 @@
   padding: 6px 12px;
   border-bottom: var(--border-width) solid var(--border);
 }
-/* A STATUS DOCK (the install offer): an offer is never part of the page's top, where the page's own title, counter and back link
-   live. It is the LAST row of the body, just above the phone's bottom bar (or the frame's safe-area padding), so it has nothing to
-   cover. It is a row of the body's own column — the page above it is that much shorter, which is the page "padding for it" — and
-   the frame keeps its height: the document, the frame and the nav do not move. The strip stops being a box (`display: contents`)
-   so a dock inside it can take its place in the body's column by `order`; the strip's quiet lines stay on top (order 0, document order). */
-.fy-status {
-  display: contents;
-}
-.fy-status > .fy-status-dock {
-  order: 1;
-  flex: none;
-  margin: 4px 8px;
-}
 /* The bar the phone's screen ends in owns the home indicator (design-system.css THE BOTTOM INSET): it pays max(its own 8px, inset) once. It is set
    here, under the body, because the dock style a bar can carry (`.fy-nav--dock`, drawer.css) resets padding and would otherwise drop it. */
 .fy-body > .fy-nav--bottom {

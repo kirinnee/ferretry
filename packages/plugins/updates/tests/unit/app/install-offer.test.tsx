@@ -1,20 +1,13 @@
 /**
- * THE INSTALL OFFER, in its two places: Settings › This device › Install app (a `device.settings` panel) and the
- * `background` toast. The shell holds the browser's facts (`useInstallPrompt`, S13); these views only draw the offer.
+ * SETTINGS › THIS DEVICE › INSTALL APP (a `device.settings` panel). The shell holds the browser's facts (`useInstallPrompt`, S13);
+ * this row only draws them. The offer itself is the shell's `useInstallOffer` (tested beside it), drawn by Home and the setup.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { InstallOutcome, InstallPrompt } from '@ferretry/app';
 import { deviceViewHarness, installManualClock, interact, type Mounted, mount, must } from '@ferretry/app/testing';
-import { renderToStaticMarkup } from 'react-dom/server';
 import half from '../../../app/index.ts';
-import {
-  InstallAppPanel,
-  InstallAppRow,
-  InstallToast,
-  InstallToastLine,
-  InstallToastWhenDue,
-} from '../../../app/views/install-offer.tsx';
+import { InstallAppPanel, InstallAppRow } from '../../../app/views/install-offer.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -40,96 +33,12 @@ const offered = (
   };
 };
 
-const toastOf = (view: Mounted): HTMLElement | null => view.container.querySelector('[data-install-toast]');
 const button = (view: Mounted, attribute: string): HTMLElement =>
   must(view.container.querySelector<HTMLElement>(`button[${attribute}]`), attribute);
 const rowOf = (view: Mounted): HTMLElement => must(view.container.querySelector('[data-install-setting]'), 'the row');
 const opened = async (view: Mounted): Promise<void> => {
   await interact(() => must(view.container.querySelector<HTMLElement>('[data-setting-info]'), 'the (i)').click());
 };
-
-describe('the toast line', () => {
-  it('mounts its live region empty, so the words are announced when they arrive', () => {
-    const first = renderToStaticMarkup(<InstallToastLine kind="prompt" onDismiss={() => {}} onInstall={() => {}} />);
-    expect(first).toContain('role="status"');
-    expect(first).not.toContain('Install Ferretry');
-  });
-
-  it('offers the browser’s install with a button, and iOS the Share steps without one', async () => {
-    const calls: string[] = [];
-    mounted = await mount(
-      <InstallToastLine
-        kind="prompt"
-        onDismiss={() => calls.push('dismiss')}
-        onInstall={() => calls.push('install')}
-      />,
-    );
-    expect(toastOf(mounted)?.textContent).toContain('Install Ferretry as an app');
-    // Docked at the bottom, never a row at the page's top: the shell's `.fy-status-dock` places it last in the body (Q8c).
-    expect(toastOf(mounted)?.classList.contains('fy-status-dock')).toBe(true);
-    await interact(() => button(mounted as Mounted, 'data-install-accept').click());
-    await interact(() => button(mounted as Mounted, 'data-install-dismiss').click());
-    expect(calls).toEqual(['install', 'dismiss']);
-    await mounted.unmount();
-
-    mounted = await mount(<InstallToastLine kind="ios-hint" onDismiss={() => {}} onInstall={() => {}} />);
-    expect(toastOf(mounted)?.textContent).toContain('tap Share');
-    expect(toastOf(mounted)?.textContent).toContain('Add to Home Screen');
-    expect(mounted.container.querySelector('[data-install-accept]')).toBeNull();
-  });
-});
-
-describe('the toast, when one is due', () => {
-  const due = (prompt: InstallPrompt, over: { dismissed?: boolean; phone?: boolean; speaks?: boolean } = {}) => (
-    <InstallToastWhenDue
-      dismiss={() => {}}
-      dismissed={over.dismissed ?? false}
-      phone={over.phone ?? true}
-      prompt={prompt}
-      speaksForDevice={over.speaks ?? true}
-    />
-  );
-
-  it('draws the offer on a phone, and opens the browser’s dialog from its button', async () => {
-    const prompt = offered('browser', true);
-    mounted = await mount(due(prompt));
-    expect(toastOf(mounted)?.getAttribute('data-install-toast')).toBe('prompt');
-    await interact(() => button(mounted as Mounted, 'data-install-accept').click());
-    expect(prompt.calls.prompted).toBe(1);
-  });
-
-  it('says where to tap on iOS, and "not now" goes to the dismissal', async () => {
-    let dismissed = 0;
-    mounted = await mount(
-      <InstallToastWhenDue
-        dismiss={() => {
-          dismissed += 1;
-        }}
-        dismissed={false}
-        phone
-        prompt={offered('ios', false)}
-        speaksForDevice
-      />,
-    );
-    expect(toastOf(mounted)?.getAttribute('data-install-toast')).toBe('ios-hint');
-    await interact(() => button(mounted as Mounted, 'data-install-dismiss').click());
-    expect(dismissed).toBe(1);
-  });
-
-  it('draws nothing off a phone, for a second machine, once dismissed, once installed or with nothing to offer', async () => {
-    for (const element of [
-      due(offered('browser', true), { phone: false }),
-      due(offered('browser', true), { speaks: false }),
-      due(offered('browser', true), { dismissed: true }),
-      due(offered('installed', true)),
-      due(offered('browser', false)),
-    ]) {
-      mounted = await mount(element);
-      expect(toastOf(mounted)).toBeNull();
-      await mounted.unmount();
-    }
-  });
-});
 
 describe('the Install app row', () => {
   it('says where the browser keeps it when it has not offered, and the Share steps on iOS', async () => {
@@ -152,7 +61,7 @@ describe('the Install app row', () => {
     expect(mounted.container.textContent).toContain('is installed on this device');
   });
 
-  it('installs from Settings, whatever the toast was told, and an accepted install needs no words of its own', async () => {
+  it('installs from Settings, whatever the offer was told, and an accepted install needs no words of its own', async () => {
     const prompt = offered('browser', true, 'accepted');
     mounted = await mount(<InstallAppRow prompt={prompt} />);
     expect(rowOf(mounted).getAttribute('data-install-setting')).toBe('prompt');
@@ -215,7 +124,7 @@ describe('the Install app row', () => {
 });
 
 describe('the views as the shell mounts them', () => {
-  const { Harness, setPaired } = deviceViewHarness({ plugin: 'updates', fragments: [] });
+  const { Harness } = deviceViewHarness({ plugin: 'updates', fragments: [] });
 
   it('draws the panel from the shell’s install prompt: a browser that was never offered says where its menu is', async () => {
     mounted = await mount(
@@ -226,17 +135,28 @@ describe('the views as the shell mounts them', () => {
     expect(rowOf(mounted).getAttribute('data-install-setting')).toBe('manual');
   });
 
-  it('draws no toast for a browser that was never offered an install, on a machine that speaks for the device', async () => {
-    setPaired(['fy_daemon_a', 'fy_daemon_b']);
-    mounted = await mount(
-      <Harness>
-        <InstallToast client={undefined as never} daemon="fy_daemon_a" />
-      </Harness>,
-    );
-    expect(toastOf(mounted)).toBeNull();
+  it('the row is still there, with its Install button, after the offer was put away: a No elsewhere never takes it', async () => {
+    globalThis.localStorage.setItem('fy-install-dismissed-v1', '1');
+    try {
+      const state = { platform: 'browser' as const, canPrompt: true };
+      const { Harness: Held } = deviceViewHarness({
+        plugin: 'updates',
+        fragments: [],
+        install: { subscribe: () => () => {}, snapshot: () => state, prompt: async () => 'dismissed' },
+      });
+      mounted = await mount(
+        <Held>
+          <InstallAppPanel />
+        </Held>,
+      );
+      expect(rowOf(mounted).getAttribute('data-install-setting')).toBe('prompt');
+      expect(mounted.container.querySelector('button[data-install-accept]')).not.toBeNull();
+    } finally {
+      globalThis.localStorage.removeItem('fy-install-dismissed-v1');
+    }
   });
 
-  it('declares both places to the shell: a device.settings panel and a background toast', () => {
+  it('declares one place to the shell, the device.settings panel: the floating line is gone', () => {
     const shell = (
       half as unknown as {
         readonly shell?: {
@@ -246,6 +166,7 @@ describe('the views as the shell mounts them', () => {
       }
     ).shell;
     expect(typeof shell?.deviceSettings?.['install-app']).toBe('function');
-    expect(typeof shell?.background?.['install-offer']).toBe('function');
+    // No floating line: the offer is the setup's last page and one quiet line on Home, drawn there, never a `background` view.
+    expect(shell?.background).toBeUndefined();
   });
 });
