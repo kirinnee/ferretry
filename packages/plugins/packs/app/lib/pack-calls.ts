@@ -417,9 +417,9 @@ const fromRecommendation = (recommendation: PackRecommendation): PackAdvice => (
 const ROUTING_HEAD = /^Routing prompt \((.+)\):$/u;
 /** `Models usable here now (<n>):`, or the line that says there are none. */
 const MODELS_HEAD = /^(?:Models usable here now \(\d+\):|No model can run here now\.)$/u;
-/** `ready  <label> (<id>)[ at <effort>] · <runtime>[ · quota <summary>][ · named <n>th in the prompt]` */
+/** `ready  <label> (<id>)[ at <effort>] · <runtime>[ · quota <summary>][ · named <n>th in the prompt | · the prompt says not to use it]` */
 const OPTION =
-  /^(ready|cannot)\s+(.+?) \((\S+)\)(?: at (\S+))? · (\S+)(?: · quota (.+?))?(?: · named (\d+)(?:st|nd|rd|th) in the prompt)?$/u;
+  /^(ready|cannot)\s+(.+?) \((\S+)\)(?: at (\S+))? · (\S+)(?: · quota (.+?))?(?: · named (\d+)(?:st|nd|rd|th) in the prompt| · the prompt says not to use it)?$/u;
 
 /**
  * `recommend`'s human lines (render.ts `renderPackRecommendation`).
