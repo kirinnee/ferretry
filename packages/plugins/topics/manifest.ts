@@ -1,7 +1,13 @@
 import { ANSWER_RIGHT, AsksPortV2, TopicsLive, TopicsModes } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { CONVERSATION_MODES_SLOT, ConversationPort, defineModesState } from '@ferretry/plugin-conversation/contract';
+import {
+  CONVERSATION_MODES_SLOT,
+  ConversationPort,
+  MODES_FILE_FORMAT,
+  ModesFileSchema,
+} from '@ferretry/plugin-conversation/contract';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
+import { defineState } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
 import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
 
@@ -22,6 +28,15 @@ const FILE: VerbOptionDecl = { flag: '-f, --file <path>', help: 'the document, Y
 
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AUDIT, guard: GUARD } as const;
 
+/** Each ferret's own recorded topics mode (`state/topics/modes.json`); a recorded value always wins over "on". */
+const MODES = defineState({
+  name: 'modes',
+  path: 'modes.json',
+  store: 'json',
+  format: MODES_FILE_FORMAT,
+  schema: ModesFileSchema,
+});
+
 export default definePlugin({
   id: TOPICS,
   title: 'Topics',
@@ -39,7 +54,7 @@ export default definePlugin({
     takes: [{ hook: TopicsLive, key: 'topics' }, { hook: TopicsModes, key: 'topics' }, { hook: LaunchParts }],
   },
   // Topics mode: each ferret's own recorded switch (`state/topics/modes.json`), written only when somebody presses it.
-  data: { state: [defineModesState()] },
+  data: { state: [MODES] },
 
   instructions: [
     // An item and its topic together: only where both run. How a task and a topic meet is the Board's (`tasks-topics.md`).

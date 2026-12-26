@@ -32,7 +32,8 @@ import {
 import {
   CONVERSATION_MODES_SLOT,
   ConversationPort,
-  defineModesState,
+  MODES_FILE_FORMAT,
+  ModesFileSchema,
   ReferenceCatalog,
   SearchSources,
   TurnEnded,
@@ -104,7 +105,14 @@ const ANSWERS = defineState({
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 /** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
-const MODES = defineModesState();
+/** Each ferret's own recorded work mode (`state/board/modes.json`); a recorded value always wins over "on". */
+const MODES = defineState({
+  name: 'modes',
+  path: 'modes.json',
+  store: 'json',
+  format: MODES_FILE_FORMAT,
+  schema: ModesFileSchema,
+});
 const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({

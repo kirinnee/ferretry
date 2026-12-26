@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { InstantSchema } from '@ferretry/std';
-import { defineState, type StateFileDef, type StatePort } from '@ferretry/kernel/contract';
+import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { AGENDA_NOTES, TOPICS_NOTES, WORK_NOTES } from '@ferretry/core-mailbox/contract';
 
@@ -154,10 +154,8 @@ export const ModesFileSchema = z.strictObject({
 });
 export type ModesFile = z.infer<typeof ModesFileSchema>;
 
-/** The state file of one part's switches (its own folder, its own name for the file). */
+/** The state file of one part's switches: each part declares its own `modes.json` with this shape and `MODES_FILE_FORMAT`. */
 export type ModesStateFile = StateFileDef<'modes', ModesFile>;
-export const defineModesState = (): ModesStateFile =>
-  defineState({ name: 'modes', path: 'modes.json', store: 'json', format: MODES_FILE_FORMAT, schema: ModesFileSchema });
 
 /** One part's recorded switches over the kernel's state folder. A damaged file refuses rather than reading as "on". */
 export class StateModeStore {
