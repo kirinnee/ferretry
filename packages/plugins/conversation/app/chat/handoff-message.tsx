@@ -28,6 +28,7 @@ import { Markdown } from '@ferretry/app';
 import { stripFraming } from './message-framing.ts';
 import { readOwnMessageFiles, showsStoredPicture } from './own-message-files.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
+import type { OutboxFile } from '../composer/send-outbox.ts';
 
 /** The one line that says why a message travelled as a file. */
 export const TURN_FILE_EXPLANATION =
@@ -428,11 +429,16 @@ export function OwnMessageBody({
   readonly children: ReactNode;
 }) {
   const source = useHandoffSource();
-  const files = useOwnMessageFiles(text, record);
+  const listed = useOwnMessageFiles(text, record);
+  // The first moment, before anything is uploaded: the pictures this device still holds are drawn from their own bytes.
+  const local = record?.outbox?.local;
+  const hasLocal = local !== undefined && local.some(file => file.type.startsWith('image/'));
+  const files = listed ?? (hasLocal ? { message: text, attachments: [], list: '' } : null);
   if (files === null) return <>{children}</>;
   return (
     <div className="fy-handoff" data-handoff-state="read" data-own-files="">
       <HandoffBody handoff={files} own={{ id, onItsWay }} source={source} />
+      {hasLocal && local !== undefined ? <LocalPictures files={local} source={source} /> : null}
       {source !== null && showsStoredPicture(files) ? null : logImages}
     </div>
   );
@@ -456,4 +462,37 @@ export function useOwnMessageFiles(
 /** The words of an own message WITHOUT the file list: what is copied or quoted from it. */
 export function useOwnWords(text: string, record: LedgerSendRecord | undefined): string {
   return useOwnMessageFiles(text, record)?.message ?? text;
+}
+
+/**
+ * The pictures a message carries that only THIS device holds yet (not uploaded): drawn from their own bytes from the first
+ * moment, so a slow upload never shows the words alone. The object URLs are made after the first paint and let go with the row;
+ * the row's identity is the files' names and sizes, so a poll that hands over the same files again changes nothing.
+ */
+export function LocalPictures({
+  files,
+  source,
+}: {
+  readonly files: readonly Pick<OutboxFile, 'name' | 'type' | 'blob'>[];
+  readonly source: HandoffFileSource | null;
+}) {
+  const key = files.map(file => `${file.name}\u0000${file.type}\u0000${file.blob.size}`).join('\u0001');
+  const held = useRef(files);
+  held.current = files;
+  const [images, setImages] = useState<
+    readonly { readonly kind: 'inline'; readonly src: string; readonly alt: string }[]
+  >([]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` IS the files' identity; the ref carries the files themselves.
+  useEffect(() => {
+    if (typeof URL.createObjectURL !== 'function') return;
+    const made = held.current
+      .filter(file => file.type.startsWith('image/'))
+      .map(file => ({ kind: 'inline' as const, src: URL.createObjectURL(file.blob), alt: file.name }));
+    setImages(made);
+    return () => {
+      for (const image of made) URL.revokeObjectURL(image.src);
+    };
+  }, [key]);
+  if (source === null || images.length === 0) return null;
+  return <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={images} />;
 }

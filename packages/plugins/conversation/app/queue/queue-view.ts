@@ -6,7 +6,7 @@
 
 import { relativeTime } from '@ferretry/app';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
-import { type OutboxEntry, WAITING_REASON } from '../composer/send-outbox.ts';
+import { type OutboxEntry, type OutboxFile, WAITING_REASON } from '../composer/send-outbox.ts';
 import type { UploadedFile } from '../chat/own-message-files.ts';
 import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
 
@@ -27,6 +27,8 @@ export interface QueueRow {
   readonly attachmentIds?: readonly string[];
   /** Files only this device holds so far (the outbox), whose list the machine has not written yet. */
   readonly uploaded?: readonly UploadedFile[];
+  /** Files this device has not uploaded yet: a picture is drawn from its own bytes. */
+  readonly local?: readonly OutboxFile[];
   readonly state: QueueRowState;
   /** The plain sentence for where it is and why it waits. */
   readonly why: string;
@@ -106,6 +108,7 @@ export const outboxRowOf = (ferret: string, entry: OutboxEntry): QueueRow => ({
   ferret,
   text: entry.message,
   attachmentIds: entry.attachmentIds,
+  ...(entry.files.length === 0 ? {} : { local: entry.files }),
   ...(entry.uploaded === undefined || entry.uploaded.length === 0
     ? {}
     : { uploaded: entry.uploaded.map(file => ({ id: file.id, filename: file.name, mime: file.type })) }),

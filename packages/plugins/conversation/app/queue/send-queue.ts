@@ -11,7 +11,13 @@ import { z } from 'zod';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
-import { type OutboxEntry, type OutboxPhase, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
+import {
+  type OutboxEntry,
+  type OutboxFile,
+  type OutboxPhase,
+  type SendOutbox,
+  WAITING_REASON,
+} from '../composer/send-outbox.ts';
 
 /**
  * A queue message as the page holds it: the daemon's answer, plus — only while it waits for a ferret that is still starting —
@@ -359,6 +365,8 @@ export interface OutboxView {
   readonly disposition?: string;
   /** Names of the files it carries that are not uploaded yet: they go up before the send. */
   readonly files?: readonly string[];
+  /** The files it carries that are not uploaded yet, as this device holds them: a picture is drawn from its own bytes from the first moment. */
+  readonly local?: readonly OutboxFile[];
   /** The files it carries that ARE uploaded: the words alone do not name them (the machine writes the list), so the bubble draws them from these. */
   readonly uploaded?: readonly UploadedFile[];
   /** The row is the machine's own; this device only keeps it drawn until the chat can show it (see {@link joinOutbox}). */
@@ -427,7 +435,7 @@ export const joinOutbox = (
           ...(entry.disposition === undefined ? {} : { disposition: entry.disposition }),
           position: waiting.indexOf(entry) + 1,
           of: waiting.length,
-          ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name) }),
+          ...(entry.files.length === 0 ? {} : { files: entry.files.map(file => file.name), local: entry.files }),
           ...(entry.uploaded === undefined || entry.uploaded.length === 0
             ? {}
             : { uploaded: entry.uploaded.map(file => ({ id: file.id, filename: file.name, mime: file.type })) }),

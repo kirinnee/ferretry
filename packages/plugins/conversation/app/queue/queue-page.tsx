@@ -13,7 +13,7 @@ import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
-import { HandoffFiles, type HandoffFileSource } from '../chat/handoff-message.tsx';
+import { HandoffFiles, type HandoffFileSource, LocalPictures } from '../chat/handoff-message.tsx';
 import { type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
 import { daemonConnection } from '../composer/seam.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
@@ -180,6 +180,7 @@ function QueueBody({
       ) : null}
       {/* The files stand under the folded words, never inside the fold: a long message cannot hide or cut its picture. */}
       {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
+      {row.local === undefined ? null : <LocalPictures files={row.local} source={source} />}
     </div>
   );
 }
@@ -268,6 +269,7 @@ function QueueRowView({
           />
           {/* The files stay under the box while the words change: the list goes back as it was when this is saved. */}
           {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
+          {row.local === undefined ? null : <LocalPictures files={row.local} source={source} />}
           <div className="fy-queue-actions">
             <Button
               aria-busy={pending ? true : undefined}
