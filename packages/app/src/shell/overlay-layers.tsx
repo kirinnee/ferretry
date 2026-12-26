@@ -133,7 +133,16 @@ export function useLayers(): {
     const href = typeof window === 'undefined' ? '/' : `${window.location.pathname}${window.location.search}`;
     held.current = { route, entryKey, href, index };
   }
-  const under = over === undefined ? (held.current as HeldPage) : underOf(over, held.current);
+  // WHAT AN OVERLAY STANDS OVER is fixed when its history entry first draws: item > card > Back is the same item again, and a card seen between
+  // (an ordinary page, held for a moment) is not what closing it gives back. Closing shows what stood there before the Inbox.
+  const overs = useRef(new Map<string, HeldPage>());
+  let under: HeldPage;
+  if (over === undefined) under = held.current as HeldPage;
+  else {
+    const known = overs.current.get(entryKey) ?? underOf(over, held.current);
+    overs.current.set(entryKey, known);
+    under = known;
+  }
   const opened = useRef<string | null | undefined>(undefined);
   if (over === undefined) opened.current = undefined;
   else if (opened.current === undefined) {
