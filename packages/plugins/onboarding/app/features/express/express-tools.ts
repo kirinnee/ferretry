@@ -64,11 +64,14 @@ export function workingIds(view: ToolsView | undefined): readonly ToolId[] {
   return job.tools.filter(tool => WORKING.includes(tool.state)).map(tool => tool.id);
 }
 
+/** "is" or "are": more than one name, or a name that is a plural itself ("Fonts"). */
+const verbOf = (ids: readonly ToolId[]): 'is' | 'are' => (ids.length === 1 && ids[0] !== 'fonts' ? 'is' : 'are');
+
 /** The foot line of the pages while the programs install; nothing when nothing installs. */
 export function footNote(view: ToolsView | undefined): string | undefined {
   const ids = workingIds(view);
   if (view === undefined || ids.length === 0) return undefined;
-  return `${andList(ids.map(id => named(view, id)))} ${ids.length === 1 ? 'is' : 'are'} installing. You can go on.`;
+  return `${andList(ids.map(id => named(view, id)))} ${verbOf(ids)} installing. You can go on.`;
 }
 
 /** Where tmux stands: the first ferret needs this one, and no other. */
@@ -99,7 +102,7 @@ export function stillInstalling(view: ToolsView | undefined): string | undefined
   const ids = workingIds(view);
   if (view === undefined || ids.length === 0) return undefined;
   const names = ids.map(id => label(view, id));
-  return `${andList(names)} ${names.length === 1 ? 'is' : 'are'} still installing.`;
+  return `${andList(names)} ${verbOf(ids)} still installing.`;
 }
 
 /** The end page: a tool other than tmux that did not install is one quiet line with the way to Settings, never a stop. */

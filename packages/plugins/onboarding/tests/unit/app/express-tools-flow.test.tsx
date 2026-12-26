@@ -12,7 +12,7 @@ import {
 import type { InstallJob, ToolsView } from '../../../contract/index.ts';
 import { ToolsViewSchema } from '../../../contract/index.ts';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
-import { tmuxOf } from '../../../app/features/express/express-tools.ts';
+import { footNote, stillInstalling, tmuxOf } from '../../../app/features/express/express-tools.ts';
 import { helloMachine } from '../../fixtures/express-machine.ts';
 
 ensureDom();
@@ -624,6 +624,17 @@ describe('the card, the press and the line', () => {
     expect(text()).toContain('One line for you');
     expect(text()).toContain('No ferret can start without tmux. Install tmux with your system’s package manager.');
     expect(text()).not.toContain('Run this in a terminal');
+  });
+});
+
+describe('the words that name what installs', () => {
+  const only = (id: string) =>
+    viewOf(MISSING, { job: job('running', [{ id, state: 'installing' }] as InstallJob['tools']) });
+  it('"Fonts" is a plural name: "fonts are installing", "Fonts are still installing"; one program is "is"', () => {
+    expect(footNote(only('fonts'))).toBe('fonts are installing. You can go on.');
+    expect(stillInstalling(only('fonts'))).toBe('Fonts are still installing.');
+    expect(footNote(only('git'))).toBe('git is installing. You can go on.');
+    expect(stillInstalling(only('chrome'))).toBe('Google Chrome is still installing.');
   });
 });
 
