@@ -7,6 +7,7 @@ import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '../ui/contex
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { hostFileIsNamed, readHostFile } from './name-machine.tsx';
+import { showsNameStep } from './nav-targets.ts';
 
 /**
  * THE MACHINE SWITCHER, like v4's: an item that says which machine is on screen and opens a menu (the shared
