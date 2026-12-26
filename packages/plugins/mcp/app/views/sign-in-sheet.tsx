@@ -349,7 +349,6 @@ export function McpSignInSheet({
                   tool={issuer}
                   words={`Open the sign-in page at ${issuer}.`}
                   url={flow.authorizeUrl}
-                  expired={phase === 'expired'}
                   opened={linkOpened}
                   onOpened={() => setLinkOpened(true)}
                   renew={async () => undefined}
