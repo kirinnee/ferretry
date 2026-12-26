@@ -34,6 +34,12 @@ import {
 } from '../../lib/credentials/credential-folder.ts';
 import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
+import {
+  lookAtHostPassive,
+  type SeenSignIn,
+  SeenSignInSchema,
+  type SeenWindow,
+} from '../../lib/credentials/host-sign-in.ts';
 import { growingPassiveUsage, PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
 import { readClaudeAuthFacts } from '../../lib/credentials/credential-status.ts';
@@ -425,52 +431,56 @@ export class OwnedLoginStore {
   }
 
   /**
-   * The status line's number for a login kept in the terminal, while the terminal holds the sign-in it was taken under. The
-   * digest of that sign-in (`signIn`, from the adapter that read its file) is kept beside `usage.json` as `seen-sign-in.json`
-   * (`{"format":1,"signIn":"<16 hex>"}`: a digest, never a token or an address). A digest that is not the kept one, or none kept
-   * yet, REMOVES `usage.json` and keeps the new digest: the old number belongs to a sign-in we cannot show it is the same as, and
-   * `growingPassiveUsage` would hold it over a lower new number. A `signIn` that is not known: no number, nothing changed.
+   * The status line's number for a login kept in the terminal, while the terminal holds the sign-in it was taken under, by the rule
+   * in `host-sign-in.ts`. The digest of the sign-in (`signIn`, made by the adapter that read its file) and the windows counted for it
+   * are kept beside `usage.json` as `seen-sign-in.json` (format 1: a digest and when windows reset, never a token or an address).
+   * One queue for each login: the look, the decision, the removal of a refused `usage.json` and the write of the file are one step, so
+   * two looks at once make one decision. A broken `seen-sign-in.json` is the same as none; a `usage.json` that is refused is removed
+   * whole (it may be mixed: one window of each account), otherwise `fy statusline` keeps the old account's later reset and the new
+   * account's numbers never land. Nothing is written or removed for a sign-in nobody could name (the caller does not ask).
    */
   async hostPassiveUsage(
     subject: CredentialSubject,
-    signIn: string | undefined,
+    signIn: string,
+    proof?: readonly SeenWindow[],
   ): Promise<PassiveUsageRecord | undefined> {
     const folder = this.#usageFolder(subject);
-    if (folder === undefined || subject.resolution.store !== 'host' || signIn === undefined) return undefined;
+    if (folder === undefined || subject.resolution.store !== 'host' || signIn === '') return undefined;
     const seenFile = `${folder}/seen-sign-in.json`;
     const usageFile = `${folder}/usage.json`;
-    const before = this.#passiveWrites.get(this.#path(usageFile)) ?? Promise.resolve();
-    let record: PassiveUsageRecord | undefined;
+    const key = this.#path(usageFile);
+    const before = this.#passiveWrites.get(key) ?? Promise.resolve();
+    let counted: PassiveUsageRecord | undefined;
     const turn = before.then(async () => {
-      const kept = await this.#readSeenSignIn(seenFile);
-      if (kept !== signIn) {
+      const look = lookAtHostPassive({
+        kept: await this.#readSeenSignIn(seenFile),
+        signIn,
+        record: await this.#readPassive(usageFile),
+        proof,
+        now: this.now(),
+      });
+      if (look.write) {
         await this.root.ensurePrivateDirectory(this.#path(folder));
-        await this.root.remove(this.#path(usageFile)).catch(() => undefined);
-        await this.root.writeText(this.#path(seenFile), `${JSON.stringify({ format: 1, signIn })}\n`);
-        return;
+        await this.root.writeText(this.#path(seenFile), `${JSON.stringify(look.seen)}\n`);
       }
-      record = await this.#readPassive(usageFile);
+      if (look.refuse) await this.root.remove(key).catch(() => undefined);
+      counted = look.record;
     });
     const settled = turn.catch(() => undefined);
-    this.#passiveWrites.set(this.#path(usageFile), settled);
+    this.#passiveWrites.set(key, settled);
     try {
       await turn;
     } finally {
-      if (this.#passiveWrites.get(this.#path(usageFile)) === settled) this.#passiveWrites.delete(this.#path(usageFile));
+      if (this.#passiveWrites.get(key) === settled) this.#passiveWrites.delete(key);
     }
-    return record;
+    return counted;
   }
 
-  /** The digest kept in `file` (inside the root), or `undefined` when there is none or it is not a format-1 record. */
-  async #readSeenSignIn(file: string): Promise<string | undefined> {
+  /** What `seen-sign-in.json` says; `undefined` when there is none or it is not a format-1 record (it is then the same as none). */
+  async #readSeenSignIn(file: string): Promise<SeenSignIn | undefined> {
     try {
-      const parsed = JSON.parse(await this.root.readText(this.#path(file))) as {
-        format?: unknown;
-        signIn?: unknown;
-      } | null;
-      return parsed?.format === 1 && typeof parsed.signIn === 'string' && parsed.signIn !== ''
-        ? parsed.signIn
-        : undefined;
+      const parsed = SeenSignInSchema.safeParse(JSON.parse(await this.root.readText(this.#path(file))) as unknown);
+      return parsed.success ? parsed.data : undefined;
     } catch {
       return undefined;
     }
@@ -508,7 +518,7 @@ export class OwnedLoginStore {
     return {
       local: resolution => this.local(resolution),
       rebasePassiveUsage: async (subject, record) => await this.rebasePassiveUsage(subject, record),
-      hostPassiveUsage: async (subject, signIn) => await this.hostPassiveUsage(subject, signIn),
+      hostPassiveUsage: async (subject, signIn, proof) => await this.hostPassiveUsage(subject, signIn, proof),
       passiveUsage: async subject => {
         const folder = this.#usageFolder(subject);
         return folder === undefined ? undefined : await this.#readPassive(`${folder}/usage.json`);

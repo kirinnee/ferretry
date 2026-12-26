@@ -6,6 +6,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { signInDigestOf } from '../../../daemon/adapters/credentials/host-claude-file.ts';
+import { lookAtHostPassive, type SeenSignIn } from '../../../daemon/lib/credentials/host-sign-in.ts';
 import {
   CredentialStatusService,
   type CredentialStatusPorts,
@@ -41,20 +42,17 @@ const terminal = (signIn: string | undefined): HostCredentialFacts => ({
   ...(signIn === undefined ? {} : { signIn }),
 });
 
-/** The adapter's rule, in memory: a number belongs to the digest it was taken under; another digest removes it. */
-function folder(initial: { signIn?: string; record?: PassiveUsageRecord }) {
+/** The adapter's step, in memory: the same rule over a folder that holds `seen-sign-in.json` and `usage.json`. */
+function folder(initial: { seen?: SeenSignIn; record?: PassiveUsageRecord }, now: () => number) {
   const kept = { ...initial };
   const calls: string[] = [];
   const ports: Pick<CredentialStatusPorts, 'hostPassiveUsage' | 'rebasePassiveUsage'> = {
-    hostPassiveUsage: async (_subject, signIn) => {
-      calls.push(`passive:${signIn ?? 'none'}`);
-      if (signIn === undefined) return undefined;
-      if (kept.signIn !== signIn) {
-        kept.signIn = signIn;
-        delete kept.record;
-        return undefined;
-      }
-      return kept.record;
+    hostPassiveUsage: async (_subject, signIn, proof) => {
+      calls.push(`passive:${signIn}${proof === undefined ? '' : ':proof'}`);
+      const look = lookAtHostPassive({ kept: kept.seen, signIn, record: kept.record, proof, now: now() });
+      if (look.write) kept.seen = look.seen;
+      if (look.refuse) delete kept.record;
+      return look.record;
     },
     rebasePassiveUsage: async (_subject, record) => {
       calls.push('rebase');
@@ -67,37 +65,51 @@ function folder(initial: { signIn?: string; record?: PassiveUsageRecord }) {
 const subject = (harness: 'claude' | 'codex') =>
   ({ id: `${harness}-host`, resolution: { harness, store: 'host', unavailable: 'x' } }) as const;
 
+const A = 'a'.repeat(32);
+const B = 'b'.repeat(32);
+const seenFor = (signIn: string, record: PassiveUsageRecord): SeenSignIn => ({
+  format: 1,
+  signIn,
+  counted: [{ resetAt: record.fiveHour?.resetAt ?? NOW + HOUR, usedPercent: record.fiveHour?.usedPercent ?? 0 }],
+  before: [],
+  settled: false,
+});
+
 function world(options: {
   readonly hostFacts?: () => Promise<HostCredentialFacts>;
   readonly hostUsage?: CredentialStatusPorts['hostUsage'];
-  readonly folder?: ReturnType<typeof folder>;
+  readonly folder?: { seen?: SeenSignIn; record?: PassiveUsageRecord };
 }) {
-  let now = NOW;
-  const service = new CredentialStatusService({
-    local: async () => {
-      throw new Error('a host login has no owned store');
-    },
-    passiveUsage: async () => {
-      throw new Error('a host login has no store of ours to read a passive number from');
-    },
-    activeUsage: async () => {
-      throw new Error('no network');
-    },
-    refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
-    heads: new InMemoryCredentialStatusStore(),
-    ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
-    ...(options.hostUsage === undefined ? {} : { hostUsage: options.hostUsage }),
-    ...(options.folder === undefined ? {} : options.folder.ports),
-    now: () => now,
-    usageIntervalMs: 60_000,
-  });
-  return { service, at: (next: number) => (now = next) };
+  const clock = { now: NOW };
+  const kept = options.folder === undefined ? undefined : folder(options.folder, () => clock.now);
+  const service = (() =>
+    new CredentialStatusService({
+      local: async () => {
+        throw new Error('a host login has no owned store');
+      },
+      passiveUsage: async () => {
+        throw new Error('a host login has no store of ours to read a passive number from');
+      },
+      activeUsage: async () => {
+        throw new Error('no network');
+      },
+      refresh: { refresh: async () => ({ outcome: 'unavailable', reason: 'no' }) },
+      heads: new InMemoryCredentialStatusStore(),
+      ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
+      ...(options.hostUsage === undefined ? {} : { hostUsage: options.hostUsage }),
+      ...(kept === undefined ? {} : kept.ports),
+      now: () => clock.now,
+      usageIntervalMs: 60_000,
+    }))();
+  return { service, kept, at: (next: number) => (clock.now = next) };
 }
 
 describe('the status line number of a sign-in kept in the terminal', () => {
-  it('should show the number its status line wrote, while the terminal holds the sign-in it was taken under', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(64) });
-    const { service } = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+  it('(1) should show the number its status line wrote, while the terminal holds the sign-in it was taken under', async () => {
+    const { service } = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(64)), record: passive(64) },
+    });
 
     const view = await service.view(subject('claude'));
 
@@ -105,106 +117,125 @@ describe('the status line number of a sign-in kept in the terminal', () => {
     should(view.usage.source).equal('claude-statusline');
   });
 
-  it('should show no number once its window has reset: unknown, never 0', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(96) });
-    const { service, at } = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+  it('(3) should show no number once its window has reset: unknown, never 0', async () => {
+    const { service, at } = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(96)), record: passive(96) },
+    });
     at(NOW + HOUR + 1);
 
     should((await service.view(subject('claude'))).usage).eql(unknown);
   });
 
-  it('should drop the old account\u2019s number when another one signs in, and take the lower number of the new one', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(96) });
-    let signIn = 'aaaa';
-    const { service } = world({ hostFacts: async () => terminal(signIn), folder: f });
+  it('(4/a) should drop the old account\u2019s number when another one signs in, not take it back from an idle redraw, and show the new one\u2019s lower number', async () => {
+    let signIn = A;
+    const { service, kept } = world({
+      hostFacts: async () => terminal(signIn),
+      folder: { seen: seenFor(A, passive(96)), record: passive(96) },
+    });
     should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(96);
 
-    signIn = 'bbbb';
+    signIn = B;
+    // an idle ferret of the old account draws its status line again: the same 96, a new time
+    if (kept !== undefined) kept.kept.record = passive(96, { at: NOW - 10 });
     should((await service.view(subject('claude'))).usage).eql(unknown);
-    // The new account's status line writes its own, lower number; nothing holds the old one over it.
-    f.kept.record = passive(12, { at: NOW - 1_000 });
+    should(kept?.kept.record).be.undefined();
+    // the new account's own, lower number with an EARLIER reset lands in the emptied file
+    if (kept !== undefined)
+      kept.kept.record = passive(12, { at: NOW, fiveHour: { usedPercent: 12, resetAt: NOW + HOUR / 2 } });
     should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(12);
   });
 
-  it('should show no number when it cannot be told whether it is the same sign-in', async () => {
+  it('should show no number, and change nothing, when it cannot be told which sign-in it is', async () => {
     for (const hostFacts of [
       async () => terminal(undefined),
       async () => ({ outcome: 'absent' }) as const,
       async () => ({ outcome: 'unreadable', reason: 'no' }) as const,
       async () => await Promise.reject(new Error('refused')),
     ]) {
-      const f = folder({ signIn: 'aaaa', record: passive(96) });
-      const { service } = world({ hostFacts, folder: f });
+      const { service, kept } = world({ hostFacts, folder: { seen: seenFor(A, passive(96)), record: passive(96) } });
       should((await service.view(subject('claude'))).usage).eql(unknown);
-      // Nothing changed in the folder for a sign-in nobody could read: the number is there when the file can be read again.
-      should(f.kept.record).eql(passive(96));
+      // Nothing was looked at, written or removed: the number is there when the file can be read again.
+      should(kept?.kept.record).eql(passive(96));
+      should(kept?.calls).eql([]);
     }
   });
 
-  it('should keep the number across a restart: a new service over the same folder shows it again', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(64) });
-    const first = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+  it('(5) should keep the number across a restart: a new service over the same folder shows it again', async () => {
+    const first = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(64)), record: passive(64) },
+    });
     should((await first.service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(64);
 
-    const second = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+    const second = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: first.kept?.kept.seen as SeenSignIn, record: first.kept?.kept.record as PassiveUsageRecord },
+    });
     should((await second.service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(64);
   });
 
-  it('should take the newer of the status line number and the last Check now', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(64, { at: NOW - 600_000 }) });
+  it('should take the newer of the status line number and the last Check now, and read a Check now only for the sign-in it was made under', async () => {
+    let signIn = A;
     const { service } = world({
-      hostFacts: async () => terminal('aaaa'),
+      hostFacts: async () => terminal(signIn),
       hostUsage: async () => ({
         source: 'anthropic-usage',
         at: NOW - 1_000,
         fiveHour: { usedPercent: 70, resetAt: NOW + HOUR },
       }),
-      folder: f,
+      folder: { seen: seenFor(A, passive(64, { at: NOW - 600_000 })), record: passive(64, { at: NOW - 600_000 }) },
     });
 
     const checked = await service.readHostUsage(subject('claude'), 'person');
-
     should(checked.usage.fiveHour.usedPercent).equal(70);
     should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(70);
+
+    // (f) the terminal signs in to another account: the Check now of the first one is gone, not shown for this one
+    signIn = B;
+    should((await service.view(subject('claude'))).usage).eql(unknown);
   });
 
-  it('should let a real Check now that finds a LOWER number of the same window take the status line number\u2019s place', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(96, { at: NOW - 600_000 }) });
-    const { service } = world({
-      hostFacts: async () => terminal('aaaa'),
+  it('(f) should let a real Check now that finds a LOWER number of the same window take the status line number\u2019s place', async () => {
+    const { service, kept } = world({
+      hostFacts: async () => terminal(A),
       hostUsage: async () => ({
         source: 'anthropic-usage',
         at: NOW,
         fiveHour: { usedPercent: 40, resetAt: NOW + HOUR },
       }),
-      folder: f,
+      folder: { seen: seenFor(A, passive(96, { at: NOW - 600_000 })), record: passive(96, { at: NOW - 600_000 }) },
     });
 
     await service.readHostUsage(subject('claude'), 'person');
 
-    should(f.kept.record?.fiveHour?.usedPercent).equal(40);
-    should(f.calls).containEql('rebase');
+    should(kept?.kept.record?.fiveHour?.usedPercent).equal(40);
+    should(kept?.calls).containEql('rebase');
   });
 
-  it('should read no token and make no call: the digest and the folder\u2019s numbers only', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(64) });
-    // activeUsage and the owned store both throw above: any read of a token or any call would fail this view.
-    const { service } = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+  it('(6) should read no token and make no call: the digest and the folder\u2019s numbers only', async () => {
+    const { service } = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(64)), record: passive(64) },
+    });
+    // activeUsage and the owned store both throw above: any read of a token or any call would fail these views.
 
     should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).equal(64);
     should((await service.observe(subject('claude'))).usage.fiveHour.usedPercent).equal(64);
   });
 
-  it('should leave a Codex sign-in of the terminal as it is: no status line number is read for it', async () => {
-    const f = folder({ signIn: 'aaaa', record: passive(96) });
-    const { service } = world({ hostFacts: async () => terminal('aaaa'), folder: f });
+  it('(7) should leave a Codex sign-in of the terminal as it is: no status line number is read for it', async () => {
+    const { service, kept } = world({
+      hostFacts: async () => terminal(A),
+      folder: { seen: seenFor(A, passive(96)), record: passive(96) },
+    });
 
     should((await service.view(subject('codex'))).usage).eql(unknown);
-    should(f.calls).eql([]);
+    should(kept?.calls).eql([]);
   });
 
   it('should do nothing where nothing reads it (no folder port wired)', async () => {
-    const { service } = world({ hostFacts: async () => terminal('aaaa') });
+    const { service } = world({ hostFacts: async () => terminal(A) });
 
     should((await service.view(subject('claude'))).usage).eql(unknown);
   });
@@ -213,10 +244,10 @@ describe('the status line number of a sign-in kept in the terminal', () => {
 describe('the digest of the terminal\u2019s sign-in', () => {
   const file = (refreshToken: unknown) => JSON.stringify({ claudeAiOauth: { accessToken: 'fake-a', refreshToken } });
 
-  it('should be sixteen hex characters that contain no part of a token, the same for the same sign-in', () => {
+  it('should be thirty-two hex characters that contain no part of a token, the same for the same sign-in', () => {
     const digest = signInDigestOf(file('fake-refresh-one'));
 
-    should(digest).match(/^[0-9a-f]{16}$/u);
+    should(digest).match(/^[0-9a-f]{32}$/u);
     should(digest).equal(signInDigestOf(file('fake-refresh-one')));
     should(file('fake-refresh-one')).not.containEql(String(digest));
   });

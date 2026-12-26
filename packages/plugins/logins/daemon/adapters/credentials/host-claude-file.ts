@@ -12,6 +12,9 @@ export const MAX_SIGN_IN_FILE_BYTES = 64 * 1024;
 /** The one file of the person's Claude home this adapter opens; the manifest's `harnessFiles` names it too. */
 const CLAUDE_CREDENTIAL_FILE = '.credentials.json';
 
+/** The fixed word in front of what is hashed, so the digest is no bare hash of a token anyone else could make. */
+const SIGN_IN_DIGEST_WORD = 'ferretry/host-sign-in/1:';
+
 /**
  * A short digest of the sign-in's renewal token: which sign-in the terminal holds, and nothing a person could sign in with. It
  * leaves this module as sixteen hex characters; the token never does. `undefined` when the file names no renewal token or is no JSON.
@@ -21,7 +24,7 @@ export function signInDigestOf(text: string): string | undefined {
     const root = JSON.parse(text) as { readonly claudeAiOauth?: { readonly refreshToken?: unknown } } | null;
     const token = root?.claudeAiOauth?.refreshToken;
     return typeof token === 'string' && token !== ''
-      ? createHash('sha256').update(token).digest('hex').slice(0, 16)
+      ? createHash('sha256').update(`${SIGN_IN_DIGEST_WORD}${token}`).digest('hex').slice(0, 32)
       : undefined;
   } catch {
     return undefined;
