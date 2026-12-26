@@ -33,8 +33,9 @@ export function useMachineChanges(
     const stops = [
       client.subscribe(RuntimesChanged, changed => {
         const wants =
-          (kinds.includes('runtimes') && changed.runtimes.length > 0) ||
-          (kinds.includes('catalogue') && (changed.profiles.length > 0 || changed.modelSets.length > 0));
+          (kinds.includes('runtimes') && (changed.runtimes?.length ?? 0) > 0) ||
+          (kinds.includes('catalogue') &&
+            ((changed.profiles?.length ?? 0) > 0 || (changed.modelSets?.length ?? 0) > 0));
         if (wants) fire();
       }),
     ];

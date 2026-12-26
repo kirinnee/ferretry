@@ -28,7 +28,14 @@ export const whenEvent = <Name extends string, Payload>(
   name: event.name,
   attach: (client, fire) =>
     client.subscribe?.(event, payload => {
-      if (keep(payload)) fire();
+      // A payload the screen cannot judge is read as "it moved": one more quiet read costs little, a missed change costs a stale list.
+      let wanted = true;
+      try {
+        wanted = keep(payload);
+      } catch {
+        wanted = true;
+      }
+      if (wanted) fire();
     }) ?? (() => undefined),
 });
 
