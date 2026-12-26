@@ -74,9 +74,22 @@ for (const scene of ['list', 'start'] as const)
         const tab = await context.newPage();
         const errors: string[] = [];
         tab.on('pageerror', error => errors.push(error.message));
+        tab.on('console', message => message.type() === 'error' && errors.push(message.text()));
         try {
           await tab.goto(`${origin}/?scene=${scene}&theme=studio-${theme}`);
-          await tab.waitForSelector(scene === 'list' ? '[data-runtime-row]' : '[data-runtime-tile]');
+          await tab
+            .waitForSelector(scene === 'list' ? '[data-runtime-row]' : '[data-runtime-tile]', { timeout: 15_000 })
+            .catch(async (cause: unknown) => {
+              const body = (
+                await tab
+                  .locator('body')
+                  .innerText()
+                  .catch(() => '')
+              ).slice(0, 600);
+              throw new Error(
+                `the scene drew no rows (${errors.join(' | ')}): ${body} :: ${String(cause).slice(0, 80)}`,
+              );
+            });
           await tab.waitForTimeout(400);
           const text = (await tab.locator('body').innerText()).replace(/\s+/gu, ' ');
           // Names only, never how anyone signed in.
