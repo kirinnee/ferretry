@@ -69,6 +69,8 @@ interface Parts {
   readonly refresh?: 'fills' | 'nothing' | 'throws' | 'hangs';
   /** The targets are the terminal's own sign-ins (`store: host`). */
   readonly hostTargets?: boolean;
+  /** How old each named target's reading is, in seconds (names as in `others`); the rest follow `targetAge`. */
+  readonly ages?: Record<string, number>;
 }
 
 function rig(parts: Parts = {}) {
@@ -104,9 +106,11 @@ function rig(parts: Parts = {}) {
               ...used(override ?? percent).usage,
               ...(aged
                 ? { at: new Date(NOW - (parts.ageAfter ?? 0) * 1000).toISOString() }
-                : parts.targetAge === undefined || fresh
-                  ? {}
-                  : { at }),
+                : parts.ages?.[name] !== undefined && !fresh
+                  ? { at: new Date(NOW - (parts.ages[name] ?? 0) * 1000).toISOString() }
+                  : parts.targetAge === undefined || fresh
+                    ? {}
+                    : { at }),
             },
           }),
         ),
@@ -215,6 +219,10 @@ function rig(parts: Parts = {}) {
     await service.run({ fleet: fleetViews, config: settings, nowMs });
   return {
     sweep,
+    /** The Warden asked Logins for numbers `secondsAgo` seconds before NOW (its own once-a-minute memory). */
+    askedNumbers: (secondsAgo: number) => {
+      (service as unknown as { lastNumbersMs: number }).lastNumbersMs = NOW - secondsAgo * 1000;
+    },
     moves,
     leads,
     proposed,
@@ -382,6 +390,62 @@ describe('moving a ferret before its login is cut off', () => {
     expect(first.actions.map(action => action.detail)).toEqual([
       expect.stringContaining('automatic moves are not allowed for claude-b-wrapper, claude-c-wrapper'),
     ]);
+  });
+
+  describe('a marked login with room comes first, also near the limit', () => {
+    it('should move to the marked login when an unmarked one has MORE room: no question', async () => {
+      const r = rig({ markedOnly: ['a', 'b'], others: { b: 40, c: 10 } });
+      await r.sweep([view('s1')]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.proposed).toEqual([]);
+    });
+
+    it('should do the same when every number is a minute old (inside the near rule, past the 30 second one) and the unmarked name comes first', async () => {
+      // All weigh the same past 30 seconds, so the name used to decide: claude-b (unmarked) before claude-c (marked)
+      const r = rig({ markedOnly: ['a', 'c'], others: { b: 10, c: 10 }, targetAge: 60 });
+      await r.sweep([view('s1')]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-c-wrapper']);
+      expect(r.proposed).toEqual([]);
+    });
+
+    it('should take the marked login with the MOST room by its near reading, not the first name, when several are marked', async () => {
+      // past 30 seconds the spread weighs every login the same, so the alphabet used to decide: claude-b (40% used) before claude-c (10%)
+      const r = rig({ markedOnly: ['a', 'b', 'c'], others: { b: 40, c: 10 }, targetAge: 60 });
+      await r.sweep([view('s1')]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-c-wrapper']);
+      expect(r.proposed).toEqual([]);
+    });
+
+    it('should ask nothing while a marked login\u2019s number is only too old because the ask is paused for the minute, an unmarked one fresh', async () => {
+      const r = rig({
+        markedOnly: ['a', 'b'],
+        others: { b: 10, c: 10 },
+        ages: { b: 3600, c: 0 },
+        refresh: 'nothing',
+      });
+      r.askedNumbers(10);
+      await r.sweep([view('s1')]);
+      expect(r.moves).toEqual([]);
+      expect(r.proposed).toEqual([]);
+      expect(r.leads).toEqual([]);
+    });
+
+    it('should still ask ONE question when only unmarked logins have room', async () => {
+      const r = rig({ markedOnly: ['a'], others: { b: 10, c: 10 } });
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.moves).toEqual([]);
+      expect([...new Set(r.proposed)]).toEqual(['claude-a-wrapper is at 96% of its 5-hour limit']);
+    });
+
+    it('should ask nothing when the marked login took a ferret in this sweep: the next look moves the next ferret', async () => {
+      const r = rig({ markedOnly: ['a', 'b'], others: { b: 10, c: 10 } });
+      const first = await r.sweep([view('s1'), view('s2'), view('s3')]);
+      // one ferret to the marked login; the rest wait, and an unmarked login with room does not turn the wait into a question
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.proposed).toEqual([]);
+      expect(r.leads).toEqual([]);
+      expect([...first.moved].length).toBe(1);
+    });
   });
 
   it('should move nothing when the targets’ readings go stale between the choice and the gate', async () => {
