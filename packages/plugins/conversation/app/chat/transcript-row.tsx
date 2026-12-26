@@ -128,7 +128,8 @@ export function TranscriptRow({
       />
     );
   if (entry.kind === 'ledger' && entry.ledger !== undefined) {
-    if (isBoardNudge(entry.ledger)) return <BoardNudgeRow entry={entry} rhythm={rhythm} text={entry.ledger.message} />;
+    if (isBoardNudge(entry.ledger))
+      return <BoardMessageRow entry={entry} onItsWay rhythm={rhythm} text={entry.ledger.message} />;
     const noted = parseInstructionsUpdate(entry.ledger.message, entry.ledger.queue?.by);
     if (noted !== null) return <InstructionsUpdateRow entry={entry} rhythm={rhythm} update={noted} />;
     const sentBy = ferretryRowFeature(entry.ledger);
@@ -171,7 +172,7 @@ export function TranscriptRow({
     return <HarnessEventRow event={entry.event} rhythm={rhythm} rest={entry.rest} />;
   if (entry.kind === 'system') return <SystemNoticeRow entry={entry} rhythm={rhythm} />;
   if (entry.kind === 'user' && entry.send !== undefined && isBoardNudge(entry.send))
-    return <BoardNudgeRow entry={entry} rhythm={rhythm} text={entry.text} />;
+    return <BoardMessageRow entry={entry} rhythm={rhythm} text={entry.text} />;
   const instructions = entry.kind === 'user' ? parseInstructionsUpdate(entry.text, entry.send?.queue?.by) : null;
   if (instructions !== null) return <InstructionsUpdateRow entry={entry} rhythm={rhythm} update={instructions} />;
   const ferretryFeature = entry.kind === 'user' ? ferretryRowFeature(entry.send) : undefined;
@@ -183,6 +184,42 @@ export function TranscriptRow({
     );
   if (entry.kind === 'user') return <OwnMessageRow answered={answered} entry={entry} rhythm={rhythm} />;
   return <TranscriptTextRow arriving={live && lastAssistant} entry={entry} rhythm={rhythm} run={run} />;
+}
+
+/**
+ * The Board's own message to a ferret: today's grey line, OFFERED FIRST to the panels of `conversation.row-body` with `by: 'board'` (the
+ * send's own record says who wrote it, never the words). A panel that reads it in full (Agenda: the owner's "Commit it" press) draws the whole
+ * row through `frame`, on the owner's side like their own words; every other Board line, and every chat without such a panel, is the grey line
+ * exactly as before, with no bubble round it. The row's spacing stays the line's own (`densityOf`): it is decided before any panel is asked.
+ */
+function BoardMessageRow({
+  entry,
+  rhythm,
+  text,
+  onItsWay = false,
+}: {
+  readonly entry: TranscriptEntry;
+  readonly rhythm: Record<string, string | undefined>;
+  readonly text: string;
+  readonly onItsWay?: boolean;
+}) {
+  const frame = (body: ReactNode) => (
+    <article className="fy-message fy-message-user" data-board-press="" data-transcript-kind="user" {...rhythm}>
+      <span className="sr-only">You pressed:</span>
+      <EntryBody entry={entry} prose={body} speaker="user" />
+      <MessageFooter clock={clockOfInstant(entry.at, { now: Date.now() })} side="other" />
+    </article>
+  );
+  return (
+    <RowBodySlot
+      by="board"
+      fallback={<BoardNudgeRow entry={entry} rhythm={rhythm} text={text} />}
+      frame={frame}
+      id={entry.id}
+      onItsWay={onItsWay}
+      text={text}
+    />
+  );
 }
 
 /**
@@ -302,7 +339,7 @@ function HandoffRow({
   if (notice !== null) return <HandoffNoticeRow entry={entry} notice={notice} rhythm={rhythm} />;
   if (entry.send !== undefined && isBoardNudge(entry.send))
     return (
-      <BoardNudgeRow
+      <BoardMessageRow
         entry={entry}
         rhythm={rhythm}
         text={reading.state === 'read' ? reading.handoff.message : entry.text}
