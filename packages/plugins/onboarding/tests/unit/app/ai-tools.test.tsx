@@ -3,7 +3,17 @@
  * of it in the first-run page. The list and the facts are the registry's (the same read the "Which AI tools" page makes).
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must, RouterProvider, WithSlotPanels } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  installManualClock,
+  interact,
+  type ManualClock,
+  type Mounted,
+  mount,
+  must,
+  RouterProvider,
+  WithSlotPanels,
+} from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useEffect, useState } from 'react';
 import { stepHarness } from '../../../contract/testing/index.ts';
@@ -20,9 +30,12 @@ import { createHostToolsPanel, createToolsTab } from '../../../app/features/host
 ensureDom();
 
 let view: Mounted | undefined;
+let clock: ManualClock | undefined;
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
+  clock?.restore();
+  clock = undefined;
 });
 
 const here = (key: string, label: string, version = '1.0.0'): HarnessView => ({
@@ -312,8 +325,10 @@ describe('while an install runs', () => {
   });
 });
 
+/** Lets `ms` of the manual clock pass, one millisecond at a time, so a timer that an answer arms in between still runs in its turn. */
 const nap = async (ms: number): Promise<void> => {
-  await interact(async () => await new Promise(resolve => setTimeout(resolve, ms)));
+  clock ??= installManualClock();
+  for (let passed = 0; passed < ms; passed++) await interact(async () => clock?.advance(1));
 };
 
 /** A registry that answers when the test says so, and counts how many reads run at once. */
@@ -336,6 +351,7 @@ const slowRegistry = () => {
 
 describe('one read at a time, and the tries end', () => {
   it('a read slower than the pause is never thrown away and never doubled: the answer is taken, the next read follows it', async () => {
+    clock = installManualClock();
     const registry = slowRegistry();
     window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
     view = await mount(
@@ -361,6 +377,7 @@ describe('one read at a time, and the tries end', () => {
   });
 
   it('a tool that can never be looked at is asked for about ten times, at growing pauses, then the row says so; Check again starts anew', async () => {
+    clock = installManualClock();
     let reads = 0;
     function Page() {
       const [looks, setLooks] = useState(0);
@@ -387,13 +404,13 @@ describe('one read at a time, and the tries end', () => {
         </RouterProvider>
       </WithSlotPanels>,
     );
-    await nap(700);
+    await nap(300);
     expect(reads).toBe(10);
     const row = must(rowOf(view, 'codex'), 'the codex row');
     expect(row.textContent).not.toContain('Checking…');
     expect(row.textContent).toContain('Not checked');
     expect(row.textContent).toContain(NOT_CHECKED_LINE);
-    await nap(150);
+    await nap(100);
     expect(reads).toBe(10);
     await interact(async () => must(view?.container.querySelector<HTMLElement>('[data-again]'), 'the button').click());
     await nap(100);
@@ -401,6 +418,7 @@ describe('one read at a time, and the tries end', () => {
   });
 
   it('Check again during a running read starts no second read: one more follows the answer', async () => {
+    clock = installManualClock();
     const registry = slowRegistry();
     function Page() {
       const [looks, setLooks] = useState(0);
@@ -431,6 +449,7 @@ describe('one read at a time, and the tries end', () => {
   });
 
   it('an install that ended while a read ran: that read is older than the install, its answer is thrown away and one more read follows', async () => {
+    clock = installManualClock();
     const registry = slowRegistry();
     const told: { installed?: () => void } = {};
     const Cardish = {
