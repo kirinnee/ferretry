@@ -8,11 +8,21 @@ import { type ReactNode, useId } from 'react';
 import type { PickerAccount } from '../../../lib/account-picker.ts';
 import './warden-form.css';
 
-/** A login in the picker, in the words the Runtimes tab shows for it ("Claude · signed in on this machine"); the stored name only when the runtime is gone. */
+/** A login in the picker, in the one name every screen gives its runtime ("Claude", "Claude 2"); the stored name only when the runtime is gone. */
 export const loginLabel = (agent: string, runtimes: readonly PickerAccount[]): string => {
   const runtime = runtimes.find(candidate => candidate.wrapper === agent);
   if (runtime === undefined) return agent;
   return runtime.displayName;
+};
+
+/** Whose account a login is, when two read alike: the extra line beside its name. */
+export const loginWho = (agent: string, runtimes: readonly PickerAccount[]): string | undefined =>
+  runtimes.find(candidate => candidate.wrapper === agent)?.who;
+
+/** The name with its account beside it, for a place that has one line (a drop-down). */
+export const loginLabelWithWho = (agent: string, runtimes: readonly PickerAccount[]): string => {
+  const who = loginWho(agent, runtimes);
+  return who === undefined ? loginLabel(agent, runtimes) : `${loginLabel(agent, runtimes)} (${who})`;
 };
 
 /** A cleared number field is `NaN` until fixed; the model reports it rather than a silent zero. */

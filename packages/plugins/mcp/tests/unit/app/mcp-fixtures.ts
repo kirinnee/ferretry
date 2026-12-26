@@ -209,7 +209,7 @@ export const RUNTIMES = RuntimeCatalogSchema.parse({
 });
 
 /** What "Seen by" says for `claude-work`: its words, never its stored name. */
-export const CLAUDE_WORK_WORDS = 'Claude · signed in on this machine';
+export const CLAUDE_WORK_WORDS = 'Claude';
 
 // ── Two runtimes that read alike (L231b) ─────────────────────────────────────────────────────────
 

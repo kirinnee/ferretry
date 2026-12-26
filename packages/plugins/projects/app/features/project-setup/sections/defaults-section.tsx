@@ -11,7 +11,7 @@ import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
 import { daemonSettingsHref } from '@ferretry/app';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RuntimeCatalog } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeCatalog, WordsLogin } from '@ferretry/plugin-runtimes/contract';
 import type { ProjectInfo } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { adoptWorktree } from '../../worktrees/worktrees-api.ts';
@@ -53,7 +53,12 @@ export interface DefaultsSectionProps {
 type Runtimes =
   | { readonly phase: 'reading' }
   | { readonly phase: 'failed'; readonly message: string }
-  | { readonly phase: 'ready'; readonly catalog: RuntimeCatalog; readonly machineDefault: string | undefined };
+  | {
+      readonly phase: 'ready';
+      readonly catalog: RuntimeCatalog;
+      readonly machineDefault: string | undefined;
+      readonly logins: readonly WordsLogin[] | undefined;
+    };
 
 type Strays =
   | { readonly phase: 'reading' }
@@ -171,7 +176,10 @@ export function DefaultsSection({
   const remaining = adoptable.filter(stray => rows[stray.path]?.phase !== 'done');
 
   const choices = useMemo(
-    () => (runtimes.phase === 'ready' ? runtimeChoices(runtimes.catalog, runtimes.machineDefault, value) : []),
+    () =>
+      runtimes.phase === 'ready'
+        ? runtimeChoices(runtimes.catalog, runtimes.machineDefault, value, runtimes.logins)
+        : [],
     [runtimes, value],
   );
   const permission = harness === undefined ? undefined : mode[harness];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { freshName, nameIn, nameTaken, runtimeWords } from '../../../app/lib/runtime-words.ts';
-import { loginView, runtimeView } from './support/picker.ts';
+import { freshName, nameIn, nameTaken, runtimeWords } from '../../../contract/index.ts';
+import { loginView, runtimeView } from '../app/support/picker.ts';
 
 const on = (wrapper: string, login: string, more: Record<string, unknown> = {}) =>
   runtimeView({ wrapper, credential: { id: login, store: 'host', status: 'ready' }, ...more } as never);

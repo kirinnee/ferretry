@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { loginWords } from '../../../app/lib/login-words.ts';
-import { loginView, runtimeView } from './support/picker.ts';
+import { loginWords } from '../../../contract/index.ts';
+import { loginView, runtimeView } from '../app/support/picker.ts';
 
 const catalog = (label: string) => ({
   catalog: { id: 'c', label, origin: 'built-in' as const, customIds: false, docs: 'https://example.test' },

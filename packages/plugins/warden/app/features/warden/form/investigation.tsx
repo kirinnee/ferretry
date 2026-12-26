@@ -15,7 +15,7 @@ import {
   wardenEfforts,
   withLogin,
 } from '../warden-settings-model.ts';
-import { Fields, loginLabel, NumberField, Rows, Section, Segmented } from './fields.tsx';
+import { Fields, loginLabelWithWho, NumberField, Rows, Section, Segmented } from './fields.tsx';
 
 export function InvestigationSection({
   value,
@@ -87,7 +87,7 @@ export function InvestigationSection({
               }}
               options={[
                 { value: '', label: unchosen },
-                ...logins.map(account => ({ value: account.agent, label: loginLabel(account.agent, runtimes) })),
+                ...logins.map(account => ({ value: account.agent, label: loginLabelWithWho(account.agent, runtimes) })),
               ]}
             />
           </div>

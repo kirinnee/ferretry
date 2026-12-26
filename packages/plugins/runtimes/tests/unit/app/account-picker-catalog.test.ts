@@ -7,7 +7,7 @@ import {
   readAccountPickerHealth,
 } from '../../../app/lib/account-picker-catalog.ts';
 import type { RuntimesClient } from '../../../app/lib/client.ts';
-import { runtimeWords } from '../../../app/lib/runtime-words.ts';
+import { runtimeWords } from '../../../contract/index.ts';
 import { localModelsFixture } from './support/local-models.ts';
 import { loginList, loginStatus, loginView, runtimeCatalog, runtimeView } from './support/picker.ts';
 

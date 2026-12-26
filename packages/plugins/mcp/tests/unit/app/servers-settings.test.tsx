@@ -175,8 +175,8 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
   it('tells two runtimes on one profile apart by their account, never by a stored id', async () => {
     const { root } = await twins();
     const seen = text(root, '[data-mcp-details="notion"]');
-    expect(seen).toContain('Claude · signed in on this machine — acorn@example.test');
-    expect(seen).toContain('Claude · signed in on this machine — team1@example.test');
+    expect(seen).toContain('Claude (acorn@example.test)');
+    expect(seen).toContain('Claude 2 (team1@example.test)');
     expect(seen).not.toContain('claude-acorn');
     expect(seen).not.toContain('claude-team1');
   });
@@ -185,7 +185,10 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
     const { root } = await twins({ 'GET /v1/logins': new Error('off') });
     const seen = text(root, '[data-mcp-details="notion"]');
     expect(seen).not.toContain('@example.test');
-    expect(seen).toContain('Claude · signed in on this machine');
+    // Named from the runtimes themselves: two alike are numbered, and no word says how either one signed in.
+    expect(seen).toContain('Claude');
+    expect(seen).toContain('Claude 2');
+    expect(seen).not.toContain('signed in');
   });
 
   it('offers Add…, which opens the form with no ferret: Every ferret only, written through the machine route, then re-reads the list', async () => {

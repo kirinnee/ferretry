@@ -10,10 +10,10 @@ import type { LocalModelsSnapshot, ModelChoice } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   RuntimeCatalogSchema,
-  type RuntimeAccounts,
   type RuntimeView,
-  runtimeAccountsFrom,
-  runtimeDisplayName,
+  type RuntimeWords,
+  loginsFrom,
+  runtimeWords,
 } from '@ferretry/plugin-runtimes/contract';
 import { isPluginOff } from './plugin-off.ts';
 
@@ -26,6 +26,8 @@ export interface PickerAccount {
   /** The value the Warden's settings name as `agent`. */
   readonly wrapper: string;
   readonly displayName: string;
+  /** Whose account it is, only when another login reads alike: the line beside the name, never inside it. */
+  readonly who?: string;
   readonly kind: string;
   readonly credentialId: string;
   /** `null` = the harness's own default. */
@@ -43,14 +45,11 @@ export interface PickerAccount {
 }
 
 /** One runtime as the picker reads it. A model set's models are offered; the harness default offers none. */
-const pickerAccount = (
-  runtime: RuntimeView,
-  others: readonly RuntimeView[],
-  accounts: RuntimeAccounts,
-): PickerAccount => ({
+const pickerAccount = (runtime: RuntimeView, words: ReadonlyMap<string, RuntimeWords>): PickerAccount => ({
   id: runtime.id,
   wrapper: runtime.wrapper,
-  displayName: runtimeDisplayName(runtime, others, accounts),
+  displayName: words.get(runtime.name)?.name ?? runtime.name,
+  ...(words.get(runtime.name)?.who === undefined ? {} : { who: words.get(runtime.name)?.who }),
   kind: runtime.harness,
   credentialId: runtime.credential.id,
   ...(runtime.models === undefined
@@ -88,9 +87,10 @@ export const readAccountPickerCatalog = async (
 ): Promise<{ readonly accounts: readonly PickerAccount[] } | 'off'> => {
   try {
     const runtimes = RuntimeCatalogSchema.parse(await client.call<unknown>('GET /v1/runtimes')).runtimes;
-    // Who each login is tells two runtimes of one kind apart; a read that fails leaves them told apart by profile.
-    const accounts = runtimeAccountsFrom(await client.call<unknown>('GET /v1/logins').catch(() => undefined));
-    return { accounts: runtimes.map(runtime => pickerAccount(runtime, runtimes, accounts)) };
+    // The one name of every runtime; a logins read that fails or is refused names them from the runtime itself, never hides one.
+    const logins = loginsFrom(await client.call<unknown>('GET /v1/logins').catch(() => undefined));
+    const words = runtimeWords(runtimes, logins);
+    return { accounts: runtimes.map(runtime => pickerAccount(runtime, words)) };
   } catch (cause) {
     if (isPluginOff(cause)) return 'off';
     throw cause;

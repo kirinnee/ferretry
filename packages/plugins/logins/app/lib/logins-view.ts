@@ -5,9 +5,8 @@
  * out would do. This module owns only the prose around them, so every sentence a person reads is pinned by a test, and
  * two screens cannot word one login two ways.
  *
- * - **A login is named by who it is** ("you@example.com (studio laptop)"): its email, else its plan, else where its sign-in comes
- *   from, in the words its runtime uses ("Claude · signed in on this machine", "Claude · Anthropic") — never by an id or a
- *   folder. The id shows only on an "id" line.
+ * - **A login is named by Logins' own list of names** (`chipNames`: "Claude", "Claude 2", "ChatGPT", "Claude · work"): never by how it
+ *   signed in, an email or an id. The id shows only on an "id" line.
  * - **Unknown is never zero.** A usage window nobody measured is "Not measured yet", not an empty bar.
  * - **Signing in says how many runtimes it changes.**
  */
@@ -44,31 +43,6 @@ export const scopeOfHarnesses = (harnesses: readonly HarnessKind[]): LoginScope 
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${String(count)} ${count === 1 ? one : many}`;
-
-/** "Claude", "Codex": the harness as a person says it. */
-const harnessWord = (harness: HarnessKind): string => harnessWords(harness)?.short ?? harness;
-
-/** Where a login's sign-in comes from, in the words its runtime uses (the same table as Runtimes' `runtimeDisplayName`). */
-const signInSource = (login: LoginView): string => {
-  switch (login.store) {
-    case 'host':
-      return 'signed in on this machine';
-    case 'ferretry':
-      return harnessWords(login.harness)?.signIn ?? 'sign-in';
-    case 'environment':
-      return login.environment?.preset?.label ?? 'API key';
-  }
-};
-
-/** "Claude · signed in on this machine", "Claude · Anthropic": what kind of login it is, with no id in it. */
-const loginKind = (login: LoginView): string => `${harnessWord(login.harness)} · ${signInSource(login)}`;
-
-/** "you@example.com (studio laptop)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
-export const loginName = (login: LoginView): string => {
-  const plan = login.status.planType;
-  const who = login.email ?? (plan === undefined ? loginKind(login) : `${loginKind(login)} — ${plan}`);
-  return login.label === undefined ? who : `${who} (${login.label})`;
-};
 
 /** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
 export interface UsedByName {

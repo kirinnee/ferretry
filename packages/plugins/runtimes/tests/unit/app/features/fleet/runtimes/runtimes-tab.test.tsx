@@ -6,7 +6,7 @@ import {
   type RuntimeView,
 } from '../../../../../../contract/index.ts';
 import { launchHref, RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
-import { runtimeWords } from '../../../../../../app/lib/runtime-words.ts';
+import { runtimeWords } from '../../../../../../contract/index.ts';
 import { conversationsHref } from '../../../../../../app/lib/conversations-link.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, mount, must } from '../../../../support/dom.ts';

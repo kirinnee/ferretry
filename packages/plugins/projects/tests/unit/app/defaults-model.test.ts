@@ -45,9 +45,9 @@ describe('runtimeChoices', () => {
       MACHINE_DEFAULT,
     );
     expect(choices.map(choice => choice.label)).toEqual([
-      // The shared display rule names a machine-made runtime the way every other picker does.
-      'Machine default (Claude · signed in on this machine)',
-      'Claude · signed in on this machine',
+      // The one name of a runtime: every other picker says the same, and none says how it signed in.
+      'Machine default (Claude)',
+      'Claude',
       'dsh-deepseek',
       'codex-default',
     ]);

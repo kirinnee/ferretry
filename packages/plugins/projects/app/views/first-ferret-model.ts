@@ -8,8 +8,9 @@ import {
   RuntimeCatalogSchema,
   type SetupScan,
   SetupScanSchema,
+  type WordsLogin,
   harnessWord,
-  runtimeDisplayName,
+  runtimeWords,
 } from '@ferretry/plugin-runtimes/contract';
 
 /** The choice that makes a new empty folder instead of using a suggested one. */
@@ -90,19 +91,15 @@ export interface ReadyRuntime {
   readonly label: string;
 }
 
-/** The runtimes that can launch now, labelled by tool ("Claude", "Codex") unless two of one tool need telling apart. */
-export const readyRuntimes = (answer: unknown): readonly ReadyRuntime[] => {
+/** The runtimes that can launch now, each by the one name every screen gives it ("Claude", "Claude 2"), worked out over ALL runtimes. */
+export const readyRuntimes = (answer: unknown, logins?: readonly WordsLogin[]): readonly ReadyRuntime[] => {
   const parsed = RuntimeCatalogSchema.safeParse(answer);
   if (!parsed.success) return [];
   const catalog: RuntimeCatalog = parsed.data;
-  const ready = catalog.runtimes.filter(runtime => runtime.launch.available && runtime.disabled === undefined);
-  return ready.map(runtime => ({
-    wrapper: runtime.wrapper,
-    label:
-      ready.filter(other => other.harness === runtime.harness).length === 1
-        ? harnessWord(runtime.harness)
-        : runtimeDisplayName(runtime, ready),
-  }));
+  const words = runtimeWords(catalog.runtimes, logins);
+  return catalog.runtimes
+    .filter(runtime => runtime.launch.available && runtime.disabled === undefined)
+    .map(runtime => ({ wrapper: runtime.wrapper, label: words.get(runtime.name)?.name ?? runtime.name }));
 };
 
 /** What a person is told when nothing can start a ferret. */
