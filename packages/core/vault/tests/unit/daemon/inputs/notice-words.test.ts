@@ -5,9 +5,11 @@
 import { describe, expect, it } from 'bun:test';
 import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/testing';
 import { InputAsksAdapter } from '../../../../daemon/adapters/inputs/asks.ts';
+import { raiseSet } from '../../../../daemon/lib/inputs/secret-set.ts';
 import { InputRequestService } from '../../../../daemon/lib/inputs/service.ts';
 import { SESSION } from './grant-fixtures.ts';
 import { PAGE_LOGIN, SUDO_RAISE, world } from './world.ts';
+import { InputRaiseSchema } from '../../../../contract/index.ts';
 
 /** 280 characters of ordinary words with no early stop, the most a prompt may hold. */
 const LONG_PROMPT = Array.from({ length: 40 }, (_, index) => `deployment${String(index)}`)
@@ -30,6 +32,28 @@ describe('the cards InputRequestService makes are understandable when raised thr
       for (const card of w.cards) expect((await adapter().raise('f1', card)).ok).toBe(true);
     });
   }
+
+  it('should say a request of many secrets within the rules, with the longest prompt (raiseSet makes it)', async () => {
+    expect(typeof raiseSet).toBe('function');
+    const w = world({ facts: target => ({ kind: 'secret', name: target.key, exists: false }) as never });
+    await w.service.raise(
+      SESSION,
+      InputRaiseSchema.parse({
+        target: {
+          kind: 'secrets',
+          key: 'set',
+          rows: [
+            { id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo alpha service' },
+            { id: 'note', kind: 'text', label: 'Anything else?' },
+          ],
+        },
+        prompt: LONG_PROMPT,
+        submit: 'offer-owner',
+      }),
+    );
+    expect(w.cards.length).toBeGreaterThan(0);
+    for (const card of w.cards) expect((await adapter().raise('f1', card)).ok).toBe(true);
+  });
 
   it('should say a hand-over of a long page name within the rules', async () => {
     const line = `Ferretry stopped asking for codes for ${'a-very-long-site-name.'.repeat(12)}example.com after 3 rejected codes in 10 minutes. Take the page to finish signing in.`;
