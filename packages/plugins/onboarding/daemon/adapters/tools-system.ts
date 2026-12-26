@@ -3,7 +3,7 @@
  * The child is SEALED (it inherits only the nine names a child may), has `LC_ALL=C` and its stdin closed at once. Nothing of a
  * request reaches here: the caller hands in the program and the arguments the fixed recipe table made.
  */
-import { hostname, userInfo } from 'node:os';
+import { hostname } from 'node:os';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { hours, seconds } from '@ferretry/std';
 import type { ToolState } from '../../contract/index.ts';
@@ -36,25 +36,26 @@ export interface ToolsSystemDeps {
   readonly spawn: Pick<SpawnPort, 'run' | 'start'>;
   /** The owner's home folder, for the fonts kept there. */
   readonly home: () => string;
-  /** The name of the account the daemon runs as (default: the system's answer, which throws for an account with no entry). */
-  readonly user?: () => string;
 }
 
 export function toolsSystem(deps: ToolsSystemDeps): {
   readonly privilege: () => Promise<Privilege>;
   readonly start: (program: string, args: readonly string[], stdin?: Uint8Array) => InstallChild;
-  readonly who: () => { readonly computer: string; readonly user: string };
+  readonly who: () => Promise<{ readonly computer: string; readonly user?: string }>;
   readonly fonts: () => Promise<ToolState>;
 } {
   return {
-    who: () => {
+    // The account name is ASKED of the system (`id -un`, as `id -u` is): the runtime's own `userInfo()` only repeats the USER variable and
+    // says "unknown" when it is not set. No answer: no name at all (the page then says "your password", never a made-up name).
+    who: async () => {
       let user = '';
       try {
-        user = (deps.user ?? (() => userInfo().username))();
+        const asked = await deps.spawn.run('id', ['-un'], { timeout: seconds(5), sealed: true, env: LOCALE });
+        user = asked.exitCode === 0 ? asked.stdout.trim() : '';
       } catch {
-        // an account the system cannot name: the field says so by saying nothing of the user
+        // the system gave no name: said by saying nothing of it
       }
-      return { computer: hostname() || 'this computer', user: user || 'this user' };
+      return { computer: hostname() || 'this computer', ...(user === '' ? {} : { user }) };
     },
     privilege: async () => {
       try {

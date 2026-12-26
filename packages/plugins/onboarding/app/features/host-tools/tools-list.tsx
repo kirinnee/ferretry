@@ -607,8 +607,15 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       {fieldShown && view.password !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2" data-tools-password="">
           <p className="m-0 text-cell text-fg">
-            sudo on <strong>{view.password.computer}</strong> asks for the password of{' '}
-            <strong>{view.password.user}</strong>. The commands below then run as root. {PASSWORD_WORDS}
+            sudo on <strong>{view.password.computer}</strong> asks for{' '}
+            {view.password.user === undefined ? (
+              'your password'
+            ) : (
+              <>
+                the password of <strong>{view.password.user}</strong>
+              </>
+            )}
+            . The commands below then run as root. {PASSWORD_WORDS}
           </p>
           <label className="text-cell font-medium text-fg" htmlFor="tools-password-field">
             {PASSWORD_LABEL}

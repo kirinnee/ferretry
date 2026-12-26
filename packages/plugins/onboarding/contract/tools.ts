@@ -93,7 +93,11 @@ export const ToolsViewSchema = z.strictObject({
    * daemon counts it). Absent: no field at all.
    */
   password: z
-    .strictObject({ computer: z.string().min(1), user: z.string().min(1), pausedUntil: InstantSchema.optional() })
+    .strictObject({
+      computer: z.string().min(1),
+      user: z.string().min(1).optional(),
+      pausedUntil: InstantSchema.optional(),
+    })
     .optional(),
   /** The running job, or the last one that finished (until the next press). Absent when none ran since the daemon started. */
   job: InstallJobSchema.optional(),

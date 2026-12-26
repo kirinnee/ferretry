@@ -549,6 +549,22 @@ describe('ToolsList in the first run', () => {
       expect(lastAct(harness.calls)?.disabled).toBe(true);
     });
 
+    it('the system gave no account name: the words say "your password", never a made-up name', async () => {
+      view = await mount(
+        <ToolsList
+          read={async () =>
+            ToolsViewSchema.parse({
+              ...viewOf([present('git'), tool({ id: 'tmux', need: 'required', hand: 'sudo apt-get install -y tmux' })]),
+              password: { computer: 'sam-laptop' },
+            })
+          }
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(text()).toContain('sudo on sam-laptop asks for your password. The commands below then run as root.');
+      expect(text()).not.toMatch(/unknown|this user/);
+    });
+
     it('while the daemon says it pauses: no field, the pause said with a clock time (never "in 15 minutes"), only the own terminal', async () => {
       const harness = stepHarness();
       const until = new Date(Date.now() + 15 * 60_000).toISOString();

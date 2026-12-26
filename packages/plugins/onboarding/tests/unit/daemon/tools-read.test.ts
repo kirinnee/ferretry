@@ -43,7 +43,7 @@ describe('readTools: the password field', () => {
     const asks = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'asks' });
     const got = row(asks.view, 'tmux')?.get;
     expect(got !== undefined && 'command' in got ? got.command : '').toContain('tmux');
-    expect(asks.view.password).toEqual({ computer: 'this computer', user: 'this user' });
+    expect(asks.view.password).toEqual({ computer: 'this computer' });
     expect(ToolsViewSchema.safeParse(asks.view).success).toBe(true);
     for (const privilege of ['free', 'root', 'unknown'] as const) {
       const other = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege });

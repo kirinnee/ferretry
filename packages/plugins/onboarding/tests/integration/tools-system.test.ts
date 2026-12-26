@@ -5,11 +5,10 @@ import { toolsSystem } from '../../daemon/adapters/tools-system.ts';
 type Run = { exitCode: number; signal: null; stdout: string; stderr: string };
 const said = (exitCode: number, stdout = ''): Run => ({ exitCode, signal: null, stdout, stderr: '' });
 
-const machine = (runs: (program: string, args: readonly string[]) => Run | Error, user?: () => string) => {
+const machine = (runs: (program: string, args: readonly string[]) => Run | Error) => {
   const started: { program: string; args: readonly string[]; options: unknown }[] = [];
   const system = toolsSystem({
     home: () => '/home/sam',
-    ...(user === undefined ? {} : { user }),
     spawn: {
       run: async (program: string, args: readonly string[]) => {
         const out = runs(program, args);
@@ -26,21 +25,19 @@ const machine = (runs: (program: string, args: readonly string[]) => Run | Error
 };
 
 describe('the system adapter of the tools page', () => {
-  test('who: this computer and the account; an account with no entry says so by a fixed word', () => {
-    const named = machine(
-      () => said(0),
-      () => 'sam',
-    ).system.who();
+  test('who: this computer and the account NAME asked of the system (id -un); no answer means no name, never a made-up one', async () => {
+    const named = await machine(program => (program === 'id' ? said(0, 'sam\n') : said(1))).system.who();
     expect(named.user).toBe('sam');
     expect(named.computer.length).toBeGreaterThan(0);
-    const nameless = machine(
-      () => said(0),
-      () => {
-        throw new Error('no such account');
-      },
-    ).system.who();
-    expect(nameless.user).toBe('this user');
-    expect(machine(() => said(0)).system.who().user.length).toBeGreaterThan(0);
+    for (const nameless of [
+      machine(() => said(1)),
+      machine(() => said(0, '\n')),
+      machine(() => new Error('no spawn')),
+    ]) {
+      const said_ = await nameless.system.who();
+      expect('user' in said_).toBe(false);
+      expect(JSON.stringify(said_)).not.toMatch(/unknown|this user/);
+    }
   });
 
   test('privilege: root, free, asks, unknown and a spawn that throws', async () => {

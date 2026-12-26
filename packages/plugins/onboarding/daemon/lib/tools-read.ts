@@ -32,7 +32,7 @@ export interface ToolsEnvironment {
   /** Asked only when a package manager that needs root applies and something is missing. */
   privilege(): Promise<Privilege>;
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
-  who?(): { readonly computer: string; readonly user: string };
+  who?(): Promise<{ readonly computer: string; readonly user?: string }>;
   /** Linux only: whether this machine has any font a browser could draw text with. */
   fonts(): Promise<ToolState>;
 }
@@ -108,6 +108,6 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     ...(handFirst === undefined ? {} : { handFirst }),
     prelude: [...preludeOf(manager)],
     end: [...endOf(manager)],
-    ...(asks ? { password: env.who?.() ?? { computer: 'this computer', user: 'this user' } } : {}),
+    ...(asks ? { password: (await env.who?.()) ?? { computer: 'this computer' } } : {}),
   };
 }
