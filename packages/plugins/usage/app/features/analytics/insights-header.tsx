@@ -15,7 +15,7 @@ import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { InsightsTimeZonePicker } from './insights-time-zone-picker.tsx';
 
 /** Below this width the head is one row with the button. */
-export const INSIGHTS_HEAD_WIDE_PX = 640;
+const INSIGHTS_HEAD_WIDE_PX = 640;
 
 /** The width in pixels of an element, kept current while it is resized; 0 until it is measured (and where there is no ResizeObserver). */
 function useWidthOf(target: RefObject<HTMLElement | null>): number {
