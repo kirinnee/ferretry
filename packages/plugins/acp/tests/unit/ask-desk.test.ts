@@ -32,6 +32,8 @@ interface Rig {
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** How many times the step port was CALLED (before it waits for anything). */
+  readonly calls: { step: number };
   /** While set, a step (or the making of a card) waits for it: the disk (or the masker) is slow, and an act comes in meanwhile. */
   readonly gate: { step: Promise<void> | undefined; hold: Promise<void> | undefined };
 }
@@ -48,6 +50,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const calls = { step: 0 };
   const gate: Rig['gate'] = { step: undefined, hold: undefined };
   const sink: Log = {
     debug: () => undefined,
@@ -58,6 +61,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
   };
   const ports: AskDeskPorts = {
     step: async (event: SessionEvent | undefined, line: AskLine) => {
+      calls.step += 1;
       await gate.step;
       if (fail.step) throw new Error('disk');
       steps.push({ event, asks: line.all() });
@@ -79,7 +83,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, gate };
+  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, calls, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -284,10 +288,10 @@ describe('an app call asks', () => {
     const r = rig();
     await ask(r, 1);
     await settle(r.desk);
-    const before = r.log.length;
+    const before = r.calls.step;
     r.desk.wentOn('key-t1', 'failed');
-    // Synchronously: the step is in the log before wentOn returns, not a microtask later.
-    expect(r.log.slice(before).filter(line => line.startsWith('step'))).toHaveLength(1);
+    // Synchronously: the port is called before wentOn returns, not a microtask later.
+    expect(r.calls.step - before).toBe(1);
     await settle(r.desk);
   });
 
