@@ -4,6 +4,7 @@ import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { AcpHarnessQuirks } from './contract/harness-quirks.ts';
 import { ACP_HARNESS_ENTRIES } from './contract/harness-directory.ts';
 import { HeldPipesPort, PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import {
   ACP,
@@ -32,9 +33,9 @@ export default definePlugin({
   kinds: ['runner'],
   /**
    * Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md) and the held
-   * pipes that keep it alive over a restart. Vault (optional): the sealed documents that hold a run's MCP values; without them no run is kept.
+   * pipes that keep it alive over a restart. Vault (optional): the sealed documents that hold a run's MCP values; without them no run is kept. Gate (optional): the audit log, for "an agent went on without a yes from Ferretry".
    */
-  uses: { placement: PlacementPort, heldPipes: HeldPipesPort, sealed: SealedDocumentsPort },
+  uses: { placement: PlacementPort, heldPipes: HeldPipesPort, sealed: SealedDocumentsPort, gate: GatePort },
   provides: { acp: AcpPort },
   data: {
     state: [
