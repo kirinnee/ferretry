@@ -1793,6 +1793,7 @@ button.fy-receipt {
 .fy-message-peer {
   margin-right: auto;
   max-width: min(85%, 640px);
+  width: 100%; /* every head line ends at the same place, so the times stand in one column */
 }
 .fy-message-peer header {
   align-items: baseline;
@@ -1886,6 +1887,7 @@ button.fy-receipt {
 .fy-message-sent {
   margin-right: auto;
   max-width: min(85%, 640px);
+  width: 100%;
 }
 .fy-sent-head {
   align-items: baseline;
