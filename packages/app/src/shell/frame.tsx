@@ -4,6 +4,7 @@ import { BackgroundViews } from './background.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { isPlaceOf } from '../layout/engine.ts';
 import { DEFAULT_LAYOUT } from '../layout/layout.ts';
 import { CommandBar } from '../ui/command-bar.tsx';
 import { useAppViewport } from '../ui/hooks/use-app-viewport.ts';
@@ -14,8 +15,9 @@ import { BottomNav } from './drawer-nav.tsx';
 import { Drawer, useDrawerShortcut } from './drawer.tsx';
 import { useFindShortcut } from './drawer-find.tsx';
 import { RightSide } from './side-column.tsx';
-import { isChatRoute, routeDaemon } from './nav-targets.ts';
+import { isChatRoute, routeDaemon, showsNameStep } from './nav-targets.ts';
 import type { Route } from '../router/routes.ts';
+import { OverlayFrame, UnderPage, useLayers } from './overlay-layers.tsx';
 import { useRouter } from '../router/router.tsx';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { LaunchLinks } from './launch-link-taps.tsx';
@@ -120,9 +122,7 @@ function ShellCommandBar(props: {
         daemons,
         daemon,
         // A machine's own places are the ones THAT machine has on; a device-wide place (a `/` path) is no machine's.
-        screens: [...views.screens.values()].filter(
-          screen => screen.path.startsWith('/') || offeredOn(daemon, screen.plugin),
-        ),
+        screens: [...views.screens.values()].filter(screen => isPlaceOf(screen, daemon, offeredOn)),
         routes,
         navigate: href => leave(() => router.navigate(href)),
       }),
@@ -142,7 +142,10 @@ function ShellCommandBar(props: {
 export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
-  const { route, entryKey } = useRouter();
+  // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
+  const { under, over, overKey } = useLayers();
+  const route = under.route;
+  const entryKey = under.entryKey;
   const daemon = routeDaemon(route);
   // A ferret's own page: the chat, whose top chrome is one slim row (shell.css `[data-chat-chrome]`, chat-menu.tsx).
   // A machine this browser cannot use at all (refused, unreadable, needs an update, not paired…) is ONE full page, not an empty shell.
@@ -178,87 +181,101 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnsavedChangesGuard>
-        <div
-          ref={setFrameRoot}
-          className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}
-          data-chrome={bare ? 'none' : undefined}
-          data-chat-chrome={chat ? '' : undefined}
-          data-layout={plan.layoutId}
-        >
-          {bare ? null : (
-            <Drawer
-              daemon={daemon}
-              navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
-              route={route}
-              findRef={findRef}
-              onFind={openBar}
-            />
-          )}
-          <div className="fy-body">
-            {bare ? null : <PhoneTitleBar />}
-            {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
+      <UnderPage covered={over !== undefined} overDaemon={over?.daemon} overKey={overKey} under={under}>
+        <UnsavedChangesGuard overlayOpen={over !== undefined}>
+          <div
+            ref={setFrameRoot}
+            className={`fy-frame${plan.nav.side === 'bottom' && !bare && over === undefined ? ' fy-frame--nav-bottom' : ''}`}
+            data-chrome={bare ? 'none' : undefined}
+            data-chat-chrome={chat ? '' : undefined}
+            data-layout={plan.layoutId}
+          >
+            {bare ? null : (
+              <Drawer
+                daemon={daemon}
+                navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
+                route={route}
+                findRef={findRef}
+                onFind={openBar}
+              />
+            )}
+            <div className="fy-body">
+              {bare || over !== undefined ? null : <PhoneTitleBar />}
+              {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
       says ("Couldn't reach it through the relay…"), a banner. They sit here, a row above the
       columns, never as a child of the frame's own row: a line placed beside the body is a COLUMN of the frame and takes its
       width from the page (the agenda's item column fell from v4's ~680px to 350px at 1280). An overlay a view draws is
       fixed or portalled and does not care where it is mounted; an empty strip takes no room. */}
-            <div className="fy-status" data-slot="status">
-              {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
-              <DeviceViews />
-              {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
-              <BackgroundViews />
-              {daemon === undefined ? null : <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />}
-              {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable). */}
-              {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
+              <div className="fy-status" data-slot="status">
+                {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
+                <DeviceViews />
+                {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
+                <BackgroundViews />
+                {daemon === undefined ? null : (
+                  <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />
+                )}
+                {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable),
+      on its Home only: not mounted elsewhere, the offer is not used up unseen and holds no other banner back. Not under an
+      overlay either: it takes the cursor, which on a phone opens the keyboard over the item. */}
+                {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
       so the strip would be a second name form above it, pushing Back/Next off screen. */}
-              {daemon !== undefined && !bare && runtime.daemons.namePending(daemon) ? (
-                <NameThisMachine key={daemon} daemon={daemon} />
+                {daemon !== undefined &&
+                !bare &&
+                over === undefined &&
+                showsNameStep(runtime.daemons, daemon, route) ? (
+                  <NameThisMachine key={daemon} daemon={daemon} />
+                ) : null}
+              </div>
+              <div className="fy-columns">
+                <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
+                  {chat ? <ChatMenu /> : null}
+                  <PageScrollRegion entryKey={entryKey} memory={scroll}>
+                    {stop === undefined ? (
+                      <PluginLayoutHost route={route} daemon={daemon}>
+                        <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
+                      </PluginLayoutHost>
+                    ) : (
+                      <MachineStopPage daemon={daemon} facts={stop} />
+                    )}
+                  </PageScrollRegion>
+                </main>
+                {/* What the person's HOME machine added to the app: its overlays, confined to the main area (never over the
+      drawer, the machine picker, Settings or a dialog) and not drawn on a Settings page. */}
+                <OverlayLayer
+                  hidden={bare || route.kind === 'device-settings' || route.kind === 'daemon-settings'}
+                  region={mainEl}
+                />
+                {!bare ? <RightSide daemon={daemon} route={route} /> : null}
+                {over === undefined ? null : <OverlayFrame over={over} overKey={overKey} under={under} />}
+              </div>
+              {plan.nav.side === 'bottom' && !bare && over === undefined ? (
+                <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
               ) : null}
             </div>
-            <div className="fy-columns">
-              <main className="fy-main" data-machine-offline={away ? '' : undefined} data-slot="main" ref={setMainEl}>
-                {chat ? <ChatMenu /> : null}
-                <PageScrollRegion entryKey={entryKey} memory={scroll}>
-                  {stop === undefined ? (
-                    <PluginLayoutHost route={route} daemon={daemon}>
-                      <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
-                    </PluginLayoutHost>
-                  ) : (
-                    <MachineStopPage daemon={daemon} facts={stop} />
-                  )}
-                </PageScrollRegion>
-              </main>
-              {/* What the person's HOME machine added to the app: its overlays, confined to the main area (never over the
-      drawer, the machine picker, Settings or a dialog) and not drawn on a Settings page. */}
-              <OverlayLayer
-                hidden={bare || route.kind === 'device-settings' || route.kind === 'daemon-settings'}
-                region={mainEl}
+            {bare ? null : (
+              <ShellCommandBar
+                daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
+                open={bar.open}
+                focusSignal={bar.signal}
+                onClose={closeBar}
               />
-              {!bare ? <RightSide daemon={daemon} route={route} /> : null}
-            </div>
-            {plan.nav.side === 'bottom' && !bare ? (
-              <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
-            ) : null}
-          </div>
-          {bare ? null : (
-            <ShellCommandBar
-              daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined}
-              open={bar.open}
-              focusSignal={bar.signal}
-              onClose={closeBar}
-            />
-          )}
-          {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
+            )}
+            {/* One passkey prompt for the whole app (Access's): any daemon call refused for want of an unlock or a step-up
       raises it, and only the machine on screen may raise a background one (G95, G105). */}
-          <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
-          {/* What came of an act whose menu, drawer or popover may be shut by now. */}
-          <PageLines whereIs={whereIs} />
-          {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
-          <InAppLinks />
-          {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
-          {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
-        </div>
-      </UnsavedChangesGuard>
+            <PasskeyMount
+              onScreen={
+                over?.daemon ?? runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected
+              }
+            />
+            {/* What came of an act whose menu, drawer or popover may be shut by now. */}
+            <PageLines whereIs={whereIs} />
+            {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
+            <InAppLinks />
+            {/* A link tapped with the installed app open is opened here, inside the unsaved-changes guard (S3). */}
+            {runtime.launchLinks === undefined ? null : <LaunchLinks inbox={runtime.launchLinks} />}
+          </div>
+        </UnsavedChangesGuard>
+      </UnderPage>
     </FrameRootContext.Provider>
   );
 }

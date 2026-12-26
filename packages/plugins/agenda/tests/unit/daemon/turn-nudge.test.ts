@@ -74,6 +74,8 @@ describe('what counts as a raised item', () => {
       'fy notify "x"',
       'fy topic agenda new --file a.yaml',
       'fy topic agenda put A13 --file a.yaml',
+      'fy agenda doc new --file a.yaml',
+      'fy agenda doc put A13 --file a.yaml',
     ])
       expect(raisesAgendaItem(call('Bash', { command }))).toBe(true);
     expect(raisesAgendaItem(call('Bash', { command: 'ls' }))).toBe(false);
@@ -167,6 +169,17 @@ describe('the last finished turn of a transcript tail', () => {
     expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
   });
 
+  test('a ferret that answers an old-kind item through its home, `agenda doc put`, has handled it', () => {
+    const opener = agendaReMessage([{ id: 'A13', quote: 'Launch day' }], 'which day?');
+    const turn = finishedTurn([
+      said('user', opener),
+      call('Bash', { command: 'fy agenda doc put A13 --file a.yaml' }),
+      result(),
+      said('assistant', 'Tuesday.'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A13'], handled: ['A13'] });
+  });
+
   test('a command that names no discussed item, or only mentions one, handles none', () => {
     const opener = agendaReMessage([{ id: 'A5', quote: 'Region' }], 'what is EU?');
     const turn = finishedTurn([
@@ -229,8 +242,8 @@ describe('the last finished turn of a transcript tail', () => {
 
 describe('the nudge words', () => {
   test('an agenda-mode interactive ferret may also use its question tool; an auto one may not', () => {
-    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive', agenda: true }, 'fy');
-    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto', agenda: true }, 'fy');
+    const interactive = agendaNudgeMessage(['Approve'], 0, { mode: 'interactive' }, 'fy');
+    const auto = agendaNudgeMessage(['Approve'], 0, { mode: 'auto' }, 'fy');
     expect(interactive.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
     expect(interactive).toContain('- Approve');
     expect(interactive).toContain('or your question tool');
@@ -238,11 +251,24 @@ describe('the nudge words', () => {
     expect(auto).toContain('fy agenda add');
   });
 
-  test('without agenda mode the fix is a notice, and what was already raised is said', () => {
-    const words = agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto', agenda: false }, 'fy');
-    expect(words).toContain('fy notify');
-    expect(words).toContain('You raised 1 this turn; raise the rest.');
-    expect(words).not.toContain('agenda add');
+  test('what was already raised is said', () => {
+    expect(agendaNudgeMessage(['A', 'B'], 1, { mode: 'auto' }, 'fy')).toContain(
+      'You raised 1 this turn; raise the rest.',
+    );
+  });
+
+  test('nobody is sent to a notice, with agenda mode off too: the same words as with it on', () => {
+    const asked = finishedTurn([said('user', 'go'), said('assistant', ASKING)]) as FinishedTurn;
+    const [on, off] = [true, false].map(agenda => attentionNudge(asked, { ...subject, agenda }, 'fy')?.message);
+    expect(on).toContain('fy agenda add');
+    expect(off).toBe(on as string);
+    for (const words of [off, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
+  });
+
+  test('an answer that stands only in the chat: it may never be read, only the agenda is guaranteed', () => {
+    expect(answerNudgeMessage('fy')).toContain(
+      'stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them.',
+    );
   });
 });
 
@@ -616,6 +642,7 @@ describe('an answer that stands only in the chat', () => {
       subject?: NudgeSubject;
       mark?: NudgeMark;
       documents?: NudgeTurnDocument[];
+      topicsLive?: () => boolean;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -623,6 +650,7 @@ describe('an answer that stands only in the chat', () => {
     const check = new AgendaTurnNudge(
       {
         enabled: () => true,
+        ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
         sends: async () => over.sends ?? [ownerSend(QUESTION)],
@@ -656,6 +684,19 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('the sentence about a topic stands only while topics are on', async () => {
+    const on = await run({ topicsLive: () => true });
+    expect(on.sent[0]).toContain('goes on its topic');
+    const unknown = await run();
+    expect(unknown.sent[0]).toContain('goes on its topic');
+    const off = await run({ topicsLive: () => false });
+    expect(off.sent).toHaveLength(1);
+    expect(off.sent[0]).toContain('stands only in this chat');
+    expect(off.sent[0]).not.toMatch(/topic/iu);
+    expect(answerNudgeMessage('fy', false)).not.toMatch(/topic/iu);
+    expect(answerNudgeMessage('fy', false)).toContain('If your reply holds no answer');
   });
 
   test('the same turn that wrote on the agenda gets none: add, put, edit, done, topic new, topic put or an ask tool', async () => {

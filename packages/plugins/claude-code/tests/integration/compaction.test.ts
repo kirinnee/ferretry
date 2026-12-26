@@ -63,9 +63,8 @@ describe('the compaction hooks in the fixed layer', () => {
       'Your topics, if you have any',
       'fy topic ls',
       'fy topic show <id>',
-      'fy topic agenda show <id>',
       'Your other open agenda items',
-      'fy agenda ls',
+      'fy agenda all',
       'fy agenda show <id>',
       'owe a reply',
       'fy transcript sess-42 --tail',
@@ -115,8 +114,8 @@ const BASE_REABSORB = [
   `1. Your assignment: read the file \`${folderOf('sess-42')}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
   '3. Your rules, if you have any: `fy agenda rules` prints the ones in force.',
-  '4. Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
-  '5. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each. `fy agenda all` prints everything you hold open on one page.',
+  '4. Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours.',
+  '5. Your other open agenda items: `fy agenda all` prints everything you hold open on one page, then `fy agenda show <id>` for each.',
   '6. Messages you still owe a reply to: `fy transcript sess-42 --tail`, then answer with `fy reply <id> <text>`.',
   'Then carry on with your next step. Do not ask the owner for what you have just read.',
 ].join('\n');
@@ -292,7 +291,9 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
         const { code, out } = await run(AGENDA_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
         should(code).equal(0);
         should(out).containEql('Your rules, if you have any');
-        should(out).containEql('fy agenda ls');
+        should(out).containEql('fy agenda all');
+        // `fy agenda ls` lists only the old kind of item, so it can say "nothing" while a new one is open: a ferret sent there asks the owner twice.
+        should(out).not.containEql('fy agenda ls');
       });
     }
     const { code, out } = await run(AGENDA_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42' });

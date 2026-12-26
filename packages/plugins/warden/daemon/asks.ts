@@ -334,6 +334,21 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
+   * Closes the open question "Move X to Y?" of a ferret whose login ENDED, because the login works again: what it asked about no longer holds.
+   * An answer already given is never touched, and a question of another trigger or another login is left as it is.
+   */
+  async withdrawMove(sessionId: string, from: string): Promise<void> {
+    const rows = await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: ['open'] });
+    const own: { readonly id: AskId }[] = [];
+    for (const row of rows) {
+      const proposal = proposalOfKey((await this.asks.show(row.id))?.raiseKey);
+      if (proposal?.sessionId === sessionId && proposal.from === from && proposal.trigger === 'login_ended')
+        own.push(row);
+    }
+    await this.close(own);
+  }
+
+  /**
    * Resolve exact approvals, including archived answers, for a ferret and source login. Never close an approval here.
    * Missing rows, missing answer actors and unread pages are unknown: callers must hold, never move or re-ask.
    */
@@ -460,7 +475,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   /**
    * The open agenda items that rest on their ferret, as the way up reads them: a question or request a ferret raised (never a
    * notice or a topic) that the owner answered and the ferret has not closed, and that is not snoozed: the selection Agenda's rest
-   * nudge makes. THROWS when Asks cannot be read.
+   * nudge makes. An `agenda` that waits on its ferret was answered and already holds what came of it: it sleeps, nothing is stuck.
+   * THROWS when Asks cannot be read.
    */
   async restingItems(): Promise<readonly RestingItem[]> {
     const rows = await findAll(this.asks, { in: 'machine', state: ['open'] });
@@ -469,6 +485,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       row.raisedBy === 'agent' &&
       row.type !== 'notice' &&
       row.type !== 'topic' &&
+      row.type !== 'agenda' &&
       row.from !== undefined
         ? [{ id: row.id as string, ref: row.ref, title: row.title, ferret: row.from }]
         : [],

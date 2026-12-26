@@ -1,0 +1,185 @@
+import {
+  type AskId,
+  AskRefusedError,
+  type AskRef,
+  type RequestMeta,
+  RequestMetaSchema,
+  requireTopicPreferences,
+  type TopicCreate,
+  TopicCreateSchema,
+  type TopicReplace,
+  TopicReplaceSchema,
+  actorOf,
+  checkRaiseAuthority,
+  digestOf,
+  isOwner,
+  requireOwnerOrRaiser,
+} from '../../../contract/v2/index.ts';
+import { type NearCandidate, nearItem, nearSentence } from '../near.ts';
+import { idText } from '../store/rows.ts';
+import { projectionOfTopic, isExisting } from './existing.ts';
+import { type ObjectWrite, projectionOf } from './statements.ts';
+import { numberOf, whoOf } from './service-parts.ts';
+import { fitsOrRefuse, objectOf, createdOf, replacedOf, replacedExistingOf } from './write-parts.ts';
+import type { TopicsContext } from './context.ts';
+
+export async function createTopic(
+  ctx: TopicsContext,
+  caller: string,
+  input: TopicCreate,
+  meta: RequestMeta,
+  raiseKey?: string,
+  /** A ferret's own topic is compared with its open ones: on for a ferret (never the owner, never a plugin's raise key) unless a rig says false. */
+  options: { readonly near?: boolean } = {},
+): Promise<{ readonly id: AskId; readonly etag: string }> {
+  const parsed = TopicCreateSchema.parse(input);
+  const { requestId } = RequestMetaSchema.parse(meta);
+  const by = actorOf(caller, meta.by, 'raise');
+  const who = whoOf(by, caller);
+  checkRaiseAuthority(who, by, caller);
+  requireTopicPreferences(by, parsed.topic);
+  const write: ObjectWrite = {
+    kind: 'topic',
+    title: parsed.topic.title,
+    premise: parsed.topic.premise,
+    context: parsed.topic.context,
+    document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
+    topicId: null,
+    urgency: parsed.urgency,
+  };
+  fitsOrRefuse(ctx, write);
+  const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by) && raiseKey === undefined;
+  return await createdOf(ctx, by, requestId, digestOf('topic.create', parsed), write, who, {
+    raiseKey,
+    ...(near
+      ? {
+          near: {
+            reason: parsed.newItem?.reason,
+            sentence: async () => {
+              const verdict = nearItem(
+                { title: write.title, ask: write.premise, from: by, card: undefined },
+                await nearOpen(ctx, by, 'topic', undefined),
+              );
+              return verdict === undefined ? undefined : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic');
+            },
+          },
+        }
+      : {}),
+  });
+}
+
+/** The open topics `by` raised (index `asks_raiser`), newest first, at most 50: what a near check compares a new topic with. */
+export async function nearTopics(ctx: TopicsContext, by: string): Promise<readonly NearCandidate[]> {
+  return await nearOpen(ctx, by, 'topic', undefined);
+}
+
+/** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
+const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
+
+/**
+ * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
+ * (the topic is in the query, so nothing is cut before the topic is looked at); with no topic, its own open ones on every topic and on none.
+ * A plugin's or the machine's agenda is never compared. With the open ones come those the owner answered in the last {@link ANSWERED_FOR_MS}:
+ * what came of an answer, and what is asked anew, go on that same item. A Got it they pressed is over, so it is not one of them.
+ */
+export async function nearOpen(
+  ctx: TopicsContext,
+  by: string,
+  kind: 'topic' | 'agenda',
+  topic: string | undefined,
+): Promise<readonly NearCandidate[]> {
+  type Row = {
+    id: number;
+    title: string;
+    why: string;
+    raiser: string;
+    topic_id: number | null;
+    has_page: number | null;
+    answered: number;
+  };
+  // The open ones come first, so what was answered never takes the place of one that is open.
+  const order = "ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
+  const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
+  const base =
+    "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state = 'answered' OR a.waiting = 'ferret') AS answered FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' AND a.closed_at >= ?))";
+  const { store } = ctx.deps;
+  const rows: readonly Row[] =
+    kind === 'agenda' && topic === undefined
+      ? // A new topic with its first item, or an item with no topic: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
+        await store.rows<Row>({ sql: `${base} AND a.raiser = ? ${order}`, params: [since, by] })
+      : kind === 'agenda'
+        ? [
+            // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
+            ...(await store.rows<Row>({
+              sql: `${base} AND o.topic_id = ? ${order}`,
+              params: [since, Number((topic as string).slice(1))],
+            })),
+            ...(await store.rows<Row>({
+              sql: `${base} AND a.raiser = ? ${order}`,
+              params: [since, by],
+            })),
+          ]
+        : (
+            await store.rows<{ id: number; title: string; why: string; raiser: string }>({
+              sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
+              params: [by, kind],
+            })
+          ).map(row => ({ ...row, topic_id: null, has_page: 0, answered: 0 }));
+  const seen = new Set<number>();
+  return rows
+    .filter(row => !seen.has(row.id) && seen.add(row.id))
+    .map(row => ({
+      id: idText(row.id),
+      title: row.title,
+      ask: row.why,
+      from: row.raiser,
+      card: row.topic_id === null ? topic : idText(row.topic_id),
+      ...(row.has_page === 1 ? { page: true } : {}),
+      ...(row.answered === 1 ? { answered: true } : {}),
+    }));
+}
+
+export async function replaceTopic(
+  ctx: TopicsContext,
+  caller: string,
+  ref: AskRef,
+  input: TopicReplace,
+  meta: RequestMeta,
+  options: { readonly ferret?: boolean } = {},
+): Promise<{ readonly etag: string; readonly changed: boolean }> {
+  const parsed = TopicReplaceSchema.parse(input);
+  const { requestId } = RequestMetaSchema.parse(meta);
+  const by = actorOf(caller, meta.by, 'patch');
+  const row = await ctx.deps.store.ask(numberOf(ref));
+  // An existing item is a topic under its own id (its words and tabs written whole through its own patch: no data moves).
+  if (row !== undefined && isExisting(row)) {
+    // A ferret rewrites an old item through its own put, which names what stayed as it was; the topic spelling is no way around that.
+    if (options.ferret === true)
+      throw new AskRefusedError(`${ref} is an agenda item: rewrite it with fy agenda put ${ref} --file f`, 'invalid');
+    return await replacedExistingOf(ctx, caller, by, ref, parsed, meta);
+  }
+  return await replacedOf(
+    ctx,
+    by,
+    requestId,
+    digestOf('topic.replace', [ref, parsed]),
+    ref,
+    'topic',
+    parsed.etag,
+    async row => {
+      requireOwnerOrRaiser(by, row.raiser);
+      requireTopicPreferences(by, parsed.topic, projectionOf(await objectOf(ctx, row.id)));
+      const write: ObjectWrite = {
+        kind: 'topic',
+        title: parsed.topic.title,
+        premise: parsed.topic.premise,
+        context: parsed.topic.context,
+        document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
+        topicId: null,
+        urgency: row.urgency,
+      };
+      // An archived topic written again is back (nothing was deleted).
+      return { write, reopen: row.state === 'archived' };
+    },
+  );
+}

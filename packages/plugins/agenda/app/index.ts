@@ -52,13 +52,12 @@ const half = implementApp(manifest, {
       );
       return surfaces;
     };
-    const screen = (id: 'agenda' | 'agenda-ask' | 'agenda-topic') =>
+    const screen = (id: 'agenda' | 'agenda-ask') =>
       lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
     return {
       screens: {
         agenda: screen('agenda'),
         'agenda-ask': screen('agenda-ask'),
-        'agenda-topic': screen('agenda-topic'),
       },
       panels: {
         'notification-mute': notDrawnPerDaemon,
@@ -73,6 +72,16 @@ const half = implementApp(manifest, {
         ),
         'home-needs': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['home-needs'] as AppComponent<PanelProps>,
+        ),
+        'topic-decisions': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['topic-decisions'] as AppComponent<PanelProps>,
+        ),
+        'topic-log': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['topic-log'] as AppComponent<PanelProps>,
+        ),
+        // Conversation's `conversation.row-body` slot: the owner's reply on an item drawn as its card instead of its words.
+        'agenda-message': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
         ),
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,

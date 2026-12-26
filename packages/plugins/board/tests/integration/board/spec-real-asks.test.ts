@@ -84,7 +84,7 @@ const roundsSpec = (record: TriageRecord = triage()): string => {
 };
 
 /** The board's own view of Asks, composed the way the daemon composes it (`core/asks/daemon/index.ts`). */
-const boardView = (tellFails?: { left: number }): AsksApiV2 => {
+const boardView = (tellFails?: { left: number }, topicsOff: () => boolean = () => false): AsksApiV2 => {
   const view = rig.service().view('board');
   const extra: Partial<AsksApiV2> = {
     // A tell the outbox refuses `tellFails.left` times, then takes: the lead could not be told FOR NOW.
@@ -103,6 +103,9 @@ const boardView = (tellFails?: { left: number }): AsksApiV2 => {
   };
   return new Proxy(view, {
     get: (target, property) => {
+      // What the view lacks while the Topics plugin is off.
+      if (topicsOff() && (property === 'standingTopic' || property === 'setTopicAutonomy')) return undefined;
+      if (topicsOff() && property === 'topicFields') return async () => undefined;
       if (property in extra) return (extra as Record<string | symbol, unknown>)[property];
       const member = Reflect.get(target, property) as unknown;
       return typeof member === 'function' ? (member as (...args: unknown[]) => unknown).bind(target) : member;
@@ -133,6 +136,8 @@ const rigged = async (
     loading?: boolean;
     /** Nobody knows a name for the ferret. */
     nameless?: boolean;
+    /** The Topics plugin is off, and the tasks lie on no topic. */
+    topicsOff?: boolean;
   } = {},
 ) => {
   const made = await topics.createTopic(
@@ -155,11 +160,16 @@ const rigged = async (
           ? {}
           : { dependsOn: task.waitsOn.map(on => ({ task: { id: on }, until: 'done-after' })) as never }),
         title: `Task ${task.id}`,
-        work: { kind: 'make', stage: task.done === true ? 'done' : 'spec', triage: task.triage ?? record, topic },
+        work: {
+          kind: 'make',
+          stage: task.done === true ? 'done' : 'spec',
+          triage: task.triage ?? record,
+          ...(options.topicsOff === undefined ? { topic } : {}),
+        },
       }),
     ),
   );
-  const view = boardView(options.tellFails);
+  const view = boardView(options.tellFails, () => options.topicsOff === true);
   const notes: { task: string; text: string; requestId: string }[] = [];
   const warned: string[] = [];
   const note = async (task: string, text: string, requestId: string) => void notes.push({ task, text, requestId });
@@ -717,6 +727,57 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
         text: `The owner approved the spec of &F61 (version 1): go on with it. When it is built and checked, finish it with \`fy task stage F61 built --reason "<what you checked>"\`.`,
       }),
     ]);
+  });
+
+  test('with topics off: he is asked on no topic, his yes starts the work, and a stopped ferret is asked about', async () => {
+    const task = id(400);
+    const set = await rigged([{ id: task, askedBy: 'person', owner: 'lead-400' }], {
+      topicsOff: true,
+      ferret: { ended: 'gone', causes: { kind: 'absent' } } as never,
+    });
+    const items = async (prefix: string) => (await set.view.find({ keyPrefix: prefix, state: ['open'] })).rows;
+    await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+
+    const [plan, ...more] = await items(`board.spec:${task}:`);
+    if (plan === undefined) throw new Error('he was not asked');
+    expect(more).toEqual([]);
+    const read = await topics.readAgenda(plan.id, { existing: false });
+    // On no topic: Asks gives the item's own id for it. The task lies on none either.
+    expect(read?.topic).toBe(plan.id);
+    expect(read?.agenda.links.tasks).toEqual([task]);
+    expect(set.world.store.cards.get(task)?.work?.topic).toBeUndefined();
+    expect(set.notes).toEqual([]);
+
+    await set.reply(plan.id, 'approve');
+    await set.drain();
+    expect(set.world.store.cards.get(task)?.work?.stage).toBe('work');
+    const [stopped] = await items(`board.lead-line:${task}:`);
+    expect(stopped === undefined ? undefined : (await topics.readAgenda(stopped.id, { existing: false }))?.topic).toBe(
+      stopped?.id as never,
+    );
+    expect(stopped).toBeDefined();
+  });
+
+  test('topics on again while a plan waits: its yes counts, and a new version is one question, on the project’s approvals topic', async () => {
+    const [first, second] = [id(401), id(402)];
+    const set = await rigged(
+      [first, second].map(task => ({ id: task, askedBy: 'person' as const, owner: `lead-${task}` })),
+      { topicsOff: true },
+    );
+    const open = async (task: TaskId) =>
+      (await set.view.find({ keyPrefix: `board.spec:${task}:`, state: ['open'] })).rows.map(row => row.id);
+    for (const task of [first, second]) await set.wiring.service.write(task, { markdown: spec() }, OWNER);
+
+    set.options.topicsOff = false;
+    await set.reply((await open(first))[0] as string, 'approve');
+    await set.drain();
+    expect(set.world.store.cards.get(first)?.work?.stage).toBe('work');
+    await set.wiring.service.write(second, { markdown: spec().replace('said', 'said more') }, OWNER);
+    const [again, ...more] = await open(second);
+    expect(more).toEqual([]);
+    const topic = set.world.store.cards.get(second)?.work?.topic;
+    expect(topic?.ferret).toBe('board');
+    expect((await topics.readAgenda(again as never, { existing: false }))?.topic).toBe(topic?.id as never);
   });
 
   test('Change: the lead gets his words WHOLE, not cut where the note on the task is cut', async () => {

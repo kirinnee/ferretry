@@ -12,6 +12,7 @@ packages/core/asks/tests/unit/notice-raisers.test.ts
 packages/core/ferrets/tests/unit/daemon/ferrets/deliver-turns.test.ts
 packages/core/ferrets/tests/unit/daemon/moves/harness-shell-classifier.test.ts
 packages/core/ferrets/tests/unit/daemon/session/filesystem/index.test.ts
+packages/core/ferrets/tests/unit/daemon/session/session-files.test.ts
 packages/core/ferrets/tests/unit/fleet-write-capability.test.ts
 packages/core/ferrets/tests/unit/transcript-bytes-consumers.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-app-session.test.ts
@@ -81,7 +82,6 @@ packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
 packages/plugins/board/tests/unit/app/plan-item-drawn.test.tsx
 packages/plugins/board/tests/unit/one-task-name.test.ts
-packages/plugins/board/tests/unit/printed-commands.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 packages/plugins/claude-code/tests/unit/project-settings.test.ts
 packages/plugins/codex/tests/unit/harness-home.test.ts
@@ -90,6 +90,7 @@ packages/plugins/connections/tests/unit/relay/discovery.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/dh-theme.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-asks.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/durian-main-thread.test.ts
+packages/plugins/conversation/tests/unit/app/hypermedia/message-class.test.ts
 packages/plugins/conversation/tests/unit/app/hypermedia/parts.test.tsx
 packages/plugins/conversation/tests/unit/app/render/fy-render-opt-in.test.ts
 packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
@@ -103,6 +104,7 @@ packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/harness-dialog.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/pane.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/permission-prompt.test.ts
+packages/plugins/topics/tests/unit/instructions.test.ts
 packages/plugins/usage/tests/unit/contract/analytics-registered-harnesses.test.ts
 packages/plugins/usage/tests/unit/contract/budget-every-harness.test.ts
 packages/plugins/usage/tests/unit/rows-secrets.test.ts

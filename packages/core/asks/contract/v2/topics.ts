@@ -230,8 +230,15 @@ export const AgendaBodySchema = z.strictObject({
 export type AgendaBody = z.infer<typeof AgendaBodySchema>;
 export type AgendaBodyInput = z.input<typeof AgendaBodySchema>;
 
+/**
+ * What a write may say: `topic` may be left out. A create then makes an agenda with NO topic (taken while topics are off, and from a
+ * daemon part at any time; a ferret's or the owner's is refused while they are on), and a rewrite leaves the topic as it is. An agenda with no topic is stored
+ * and read with its OWN id as `topic` (as an old item always was), so a read never lacks one and no reader meets a new shape.
+ */
+const AgendaWriteBodySchema = AgendaBodySchema.extend({ topic: AskIdSchema.optional() });
+
 export const AgendaCreateSchema = z.strictObject({
-  agenda: AgendaBodySchema.refine(body => body.rounds.length === 1, {
+  agenda: AgendaWriteBodySchema.refine(body => body.rounds.length === 1, {
     path: ['rounds'],
     message: 'a new agenda has one round; the next round is written after the reply',
   }),
@@ -247,7 +254,7 @@ export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
 
 export const AgendaReplaceSchema = z.strictObject({
   etag: WriteEtagSchema,
-  agenda: AgendaBodySchema,
+  agenda: AgendaWriteBodySchema,
   /** Compared fields (premise, context, whereWeAre) the ferret says still hold; only a ferret's own put is checked. */
   stillTrue: z.array(z.string().min(1).max(40)).max(12).optional(),
 });
@@ -258,6 +265,11 @@ export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
   reply: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('got-it') }),
+    /** The owner's own words instead of a press: they answer any round of an item a FERRET raised, and no other (a yes to a part needs its button). */
+    z.strictObject({
+      type: z.literal('words'),
+      text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    }),
     /** `until` may be left out: the reply then returns after {@link LATER_DEFAULT_DAYS} days. */
     z.strictObject({ type: z.literal('later'), until: InstantSchema.optional() }),
     z.strictObject({
@@ -285,7 +297,7 @@ export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
 /**
  * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
  * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on a small topic of its own
- * (D19). One per problem: a raise with a problem key an open Request already holds joins it.
+ * (D19; while topics are off, on no topic). One per problem: a raise with a problem key an open Request already holds joins it.
  */
 export const RequestRaiseSchema = z.strictObject({
   title: oneLine(MAX_TITLE),
@@ -360,7 +372,7 @@ export type StandingTopicInput = z.input<typeof StandingTopicSchema>;
 /** The raise key a standing topic is made under; it never starts with `oneoff:` or `oneoft:`, so no sweep of a one-off meets it. */
 export const standingTopicKey = (key: string): string => `standing:${key}`;
 
-/** The topic and the agenda a one-off request made. */
+/** The topic and the agenda a one-off request made. Made while topics were off it has no topic: `topic` is then the agenda's own id. */
 export interface OneOffRef {
   readonly topic: AskId;
   readonly agenda: AskId;
@@ -513,7 +525,7 @@ export const currentAction = (rounds: readonly { readonly action: AgendaAction }
  * not compared with the action here; the open, etag and authority checks around it stay.
  */
 export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['reply']): string | undefined {
-  if (reply.type === 'later') return undefined;
+  if (reply.type === 'later' || reply.type === 'words') return undefined;
   if (reply.type !== action.type) return `this round asks for ${action.type}; the reply is ${reply.type}`;
   if (action.type === 'choice' && reply.type === 'choice') {
     if (!action.options.some(option => option.id === reply.choice))
@@ -568,6 +580,8 @@ export function answerOfReply(
   switch (reply.type) {
     case 'got-it':
       return { effect: 'done', version };
+    case 'words':
+      return { effect: 'clarify', text: reply.text, version };
     case 'choice':
       return {
         effect: 'choose',

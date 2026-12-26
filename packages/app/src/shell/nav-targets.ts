@@ -1,6 +1,6 @@
 import { daemonHomeHref, DEVICE_SETTINGS_HREF, HOME_HREF, needsSubject, type Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
-import type { NavEntry } from '../layout/engine.ts';
+import { isPlaceOf, type NavEntry } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
 import { navIconName } from './icons.tsx';
 
@@ -34,6 +34,16 @@ export const routeDaemon = (route: Route): string | undefined =>
 /** The route is a ferret's own page: the chat. */
 export const isChatRoute = (route: Route): boolean => route.kind === 'screen' && route.params.ferret !== undefined;
 
+/**
+ * Whether the "Name this machine" step is drawn over the page on screen. The offer that comes BY ITSELF waits for the machine's Home:
+ * over a chat it takes a third of a phone. Pressed for, it shows where the person pressed.
+ */
+export const showsNameStep = (
+  daemons: { readonly namePending: (daemon: string) => boolean; readonly nameAsked: (daemon: string) => boolean },
+  daemon: string,
+  route: Route,
+): boolean => daemons.namePending(daemon) && (route.kind === 'daemon-home' || daemons.nameAsked(daemon));
+
 export function useNavTargets(daemon: string | undefined): readonly NavTarget[] {
   const { plan, routes, offeredOn } = useShell();
   const { route } = useRouter();
@@ -57,8 +67,7 @@ export function useNavTargets(daemon: string | undefined): readonly NavTarget[] 
         ? route.kind === 'device-settings' || route.kind === 'daemon-settings'
         : route.kind === 'home' || route.kind === 'daemon-home';
   // A machine's own places leave out what THAT machine has turned off (the plan lists what any paired machine has on); a device-wide place (a `/` path) is not any one machine's.
-  const offered = (entry: NavEntry): boolean =>
-    entry.kind !== 'screen' || entry.screen.path.startsWith('/') || offeredOn(daemon, entry.screen.plugin);
+  const offered = (entry: NavEntry): boolean => entry.kind !== 'screen' || isPlaceOf(entry.screen, daemon, offeredOn);
   return plan.nav.entries.filter(offered).map(entry => ({
     key: entry.kind === 'screen' ? `${entry.screen.plugin}.${entry.screen.id}` : entry.item,
     label: entry.kind === 'screen' ? entry.screen.label : entry.item === 'settings' ? 'Settings' : 'Daemons',

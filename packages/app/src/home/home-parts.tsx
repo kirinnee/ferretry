@@ -20,7 +20,7 @@ export function HomeCard({
   readonly children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="fy-hm">
+    <section aria-label={title} className="fy-home-card">
       <div className="fy-hm__head">
         <h2 className="fy-hm__title">
           {title}

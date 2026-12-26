@@ -73,6 +73,8 @@ export class TopicIndex {
     ids: readonly string[],
     signature: string,
     open: readonly OpenRow[] = [],
+    /** Topics are switched off: an item with a page of a topic is opened, never answered on its row (`agenda-reply.ts`). */
+    topicsOff = false,
   ): Promise<void> {
     if (signature === this.#signature) return;
     this.#signature = signature;
@@ -112,7 +114,7 @@ export class TopicIndex {
     const reader = async (): Promise<void> => {
       for (let index = step++; index < rounds.length; index = step++) {
         const id = rounds[index] as string;
-        const round = await readShown(client, id);
+        const round = await readShown(client, id, topicsOff);
         if (round !== undefined) shown.set(id, round);
       }
     };

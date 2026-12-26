@@ -123,6 +123,7 @@ function register({
     // from); the guard over `kernelSecretSender` is tested on a host with the Warden's own manifest
     // (tests/unit/jev-kernel-secret.test.ts).
     guard: late.stuckPorts.guard,
+    ...(late.stuckPorts.spend === undefined ? {} : { spend: late.stuckPorts.spend }),
     evidence: { evidence: async () => ({ recentTurns: [] }) },
     redactor: late.stuckPorts.redactor,
     remedies,

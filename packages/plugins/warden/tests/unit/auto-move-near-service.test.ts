@@ -466,6 +466,15 @@ describe('moving a ferret before its login is cut off', () => {
       expect(JSON.stringify(r.leads[0])).toContain('terminal');
     });
 
+    it('should not ask the owner a question for the terminal\u2019s own sign-in either, with a number that is there: no move and ONE line to the lead', async () => {
+      const r = rig({ hostTargets: true, ferrets: 2 });
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.moves).toEqual([]);
+      expect(r.proposedFor.size).toBe(0);
+      expect(r.leads).toHaveLength(1);
+      expect(JSON.stringify(r.leads[0])).toContain('terminal');
+    });
+
     it('should free the move lock after a bound when the read hangs: no number, no move, and the next ferret is not kept waiting', async () => {
       const r = rig({ targetAge: 3600, refresh: 'hangs' });
       // The read never answers; the clock's bound runs out, so the sweep ends instead of waiting for ever.

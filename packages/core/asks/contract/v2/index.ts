@@ -2,6 +2,7 @@
  * `@ferretry/core-asks/contract/v2`: AsksApi v2, the one Asks API. The barrel `../index.ts` holds only the agenda snapshot
  * and its helpers (until G1b), and does not re-export this.
  */
+export * from './agenda-reply.ts';
 export * from './answers.ts';
 export * from './api.ts';
 export * from './authority.ts';
@@ -23,6 +24,7 @@ export * from './state.ts';
 export * from './requests.ts';
 export * from './changes.ts';
 export * from './topics.ts';
+export * from './topic-read.ts';
 export * from './questions.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
@@ -52,6 +54,8 @@ export {
   AgendaContext,
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
+  TopicsLive,
+  type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,
 } from '../context.ts';
@@ -66,6 +70,7 @@ export {
   isRequestAsk,
   oneLine,
   REQUEST_PUSH_BODY,
+  AGENDA_PUSH_KIND,
   REQUEST_PUSH_KIND,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
@@ -93,3 +98,4 @@ export { agendaNotificationPath, requestNotificationPath } from '../snapshot/not
 // What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
 export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';
 export { clipLines } from './clip-lines.ts';
+export { ferretSaysOf } from './ferret-says.ts';

@@ -4,10 +4,10 @@
  * page's own path. So the seam is small: what the page reads (one fact), and how a press ended.
  */
 
-import type { AnswerOutcome } from '../../lib/ask-answers.ts';
+import type { PostedAnswer } from '../../lib/ask-answers.ts';
 
 /** Puts the item off until `until` (an instant), or brings it back (`null`). */
-export type LaterAct = (until: string | null) => Promise<AnswerOutcome>;
+export type LaterAct = (until: string | null) => Promise<PostedAnswer>;
 
 /** What the page tells the deck, as ONE fact so an id never pairs with another item's version or Later. */
 export interface DeckFact {
@@ -30,9 +30,9 @@ export interface AskDeckSeam {
   readonly facts: (fact: DeckFact) => void;
   /** The card's own menu puts off the item it shows, at the version it shows, through the deck (its lock, bar, Change and Undo). Absent in a test seam. */
   readonly laterAt?: ((seen: Pick<DeckFact, 'id' | 'version'>, at: Date) => void) | undefined;
-  /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it settles. */
+  /** A pressed answer is about to go: `false` when the deck is busy with another act (then nothing is sent), else the deck locks until it is on this device. */
   readonly onSending: (id: string) => boolean;
-  /** The machine said yes: the card leaves and the bar says what was sent. */
+  /** The answer is on this device (or the machine has it, where nothing is kept here): the card leaves and the bar says what was pressed. */
   readonly onSent: (id: string, sent?: Sent) => void;
   /** The machine refused it: the card stays, with the page's own words, and the lock opens. */
   readonly onRefused: (id: string) => void;
