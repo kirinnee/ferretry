@@ -14,7 +14,7 @@ import {
   type RunSpec,
   type TailFileHarness,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpDirectSwitch, acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
@@ -276,6 +276,19 @@ export function antigravityHarness(
     // Over ACP the transcript is Ferretry's own `acp-v1` record of the session; a pane's conversation is not readable (empty answers, not guesses).
     // A pane ferret has no record file (and nothing else the Tail could read), so it has none here.
     tailFile: ferret => acpTailFile(acp(), ferret),
+    // The model and its effort of a running ACP ferret are agy's own options (a pane ferret is restarted instead: no live agent here).
+    directSwitch: acpDirectSwitch(acp, {
+      to: ({ model, effort }) =>
+        model === undefined
+          ? effort === undefined
+            ? undefined
+            : { thought_level: effort }
+          : modelChoice(model, effort),
+      from: confirmed => ({
+        ...(confirmed.model === undefined ? {} : { model: confirmed.model }),
+        ...(confirmed.thought_level === undefined ? {} : { effort: confirmed.thought_level }),
+      }),
+    }),
     ...acpHarnessReaders(kernel, acp),
     // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },

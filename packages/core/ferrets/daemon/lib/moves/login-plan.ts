@@ -39,6 +39,8 @@ export interface LoginPlanRequest {
   readonly state: SessionState;
   /** The model the request named, if any. */
   readonly requestedModel: string | undefined;
+  /** The effort the caller asked for (a model change that names one): it replaces the one the ferret carries, and is still dropped where the target's model takes no such level. */
+  readonly requestedEffort?: string;
   /** The caller accepts a smaller window (part of the conversation may be cut off). */
   readonly allowContextDowngrade: boolean;
   /** What the runtime the ferret is on serves; `undefined` when it cannot say (its window then comes from the state alone). */
@@ -153,7 +155,7 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
   }
 
   // An effort goes only where the target's model is known to take it; a catalogue that lists none for the model says it takes none.
-  const carried = currentLaunchEffort(config, state);
+  const carried = request.requestedEffort ?? currentLaunchEffort(config, state);
   const effort = loginMoveEffort(
     carried,
     chosen === undefined

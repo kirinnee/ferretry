@@ -99,6 +99,7 @@ export async function moveToLogin(
     config,
     state,
     requestedModel: request.model,
+    ...(request.effort === undefined ? {} : { requestedEffort: request.effort }),
     allowContextDowngrade: request.allowContextDowngrade,
     source: sourceCatalog,
     target: targetCatalog,

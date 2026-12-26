@@ -264,7 +264,9 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     if (own === undefined) throw new SessionMoveError('not_found', `no ferret ${id}`);
     if (request.expectedAgent !== undefined && own.runtime !== request.expectedAgent)
       throw new SessionMoveError('refused', 'it is no longer on the validated source login, so it was not moved');
-    if (own.runtime !== undefined && request.agent === own.runtime)
+    // A change of model or effort in a chat (`retune`, set only by Ferrets' own runtime control, never by the route) on the runtime the ferret is already on is a relaunch with it, a move onto its own runtime; a Restart keeps the model.
+    const retuned = request.retune === true;
+    if (own.runtime !== undefined && request.agent === own.runtime && !retuned)
       return await restartInPlace(relaunching(id, documents, request, own.runtime), id, request, documents.config);
     return await moveToLogin(relaunching(id, documents, request, request.agent), parts.login, id, request, documents);
   };

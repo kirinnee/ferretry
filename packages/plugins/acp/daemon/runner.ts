@@ -29,9 +29,12 @@ import {
   type AcpLaunchRegistration,
   AcpLaunchSchema,
   type AcpApi,
+  type AcpConfig,
   type AcpExtensionMethod,
+  type AcpModels,
   type AcpRecord,
   type AcpSendOutcome,
+  type AcpSetOutcome,
   CLOSE_GRACE_MS,
   MAX_QUEUED_PROMPTS,
   NewSessionResultSchema,
@@ -51,6 +54,7 @@ import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
 import { refusedRegisteredLaunch } from './lib/registered-launch.ts';
+import { agentModelsOf, confirmedOf } from './lib/agent-models.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
 import { hasUnmaskable, maskDeepAsync, scopeText, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
@@ -152,6 +156,10 @@ interface Live {
   exit: RunnerExit | undefined;
   /** The prompt this agent is running now, with every record it still has to write: the end waits for it. */
   prompting: Promise<void> | undefined;
+  /** What the agent listed as its models when the session opened (bounded, cleaned). */
+  models: AcpModels | undefined;
+  /** True while a live change of options is on its way: a prompt is held as busy until it ends. */
+  configuring: boolean;
   /** Resolves once the agent is gone AND every record it asked for is in its file (see `#finish`). */
   readonly ended: Promise<void>;
   readonly end: () => void;
@@ -164,6 +172,8 @@ const notReady = (why: 'busy' | 'dialog' | 'exited'): Error =>
 /** How long a loaded session's replay must be quiet before the agent counts as live, and the most a start waits for that. */
 const LOAD_SETTLE_MS = 150;
 const LOAD_SETTLE_MAX_MS = 1_000;
+/** How long an agent gets to answer one live `session/set_config_option`. */
+const SET_OPTION_DEADLINE_MS = 10_000;
 /** The most an ended agent's `ended` waits for its write queue to empty. */
 const SETTLE_WRITES_MS = 10_000;
 
@@ -423,6 +433,8 @@ export class AcpRunner implements Runner, AcpApi {
       warnedBackwards: false,
       exit: undefined,
       prompting: undefined,
+      models: undefined,
+      configuring: false,
       ended: new Promise<void>(resolve => {
         end = resolve;
       }),
@@ -452,6 +464,7 @@ export class AcpRunner implements Runner, AcpApi {
       const parsed = NewSessionResultSchema.safeParse(created.value);
       if (!parsed.success) return this.#failed(live, 'session/new', { kind: 'error', code: -32603 });
       sessionId = parsed.data.sessionId;
+      live.models = agentModelsOf(created.value);
     } else {
       live.replaying = launch.data.resume === 'session/load';
       // What this session's transcript already holds, BEFORE the agent speaks: the agent is told where to pick up (`lastSeq`), and
@@ -469,6 +482,7 @@ export class AcpRunner implements Runner, AcpApi {
         },
         deadline,
       );
+      if (reopened.ok) live.models = agentModelsOf(reopened.value);
       if (reopened.ok) await this.#settleReplay(live);
       live.replaying = false;
       if (!reopened.ok) return this.#failed(live, launch.data.resume, reopened.error);
@@ -770,7 +784,7 @@ export class AcpRunner implements Runner, AcpApi {
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
-    if (live.view.phase === 'busy') throw notReady('busy');
+    if (live.view.phase === 'busy' || live.configuring) throw notReady('busy');
     if (live.held !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
     await delivery.beforeWrite?.();
@@ -781,7 +795,7 @@ export class AcpRunner implements Runner, AcpApi {
   async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
-    if (live.view.phase === 'idle' && live.held === undefined) {
+    if (live.view.phase === 'idle' && live.held === undefined && !live.configuring) {
       this.#startPrompt(live, text);
       return 'left';
     }
@@ -793,7 +807,7 @@ export class AcpRunner implements Runner, AcpApi {
   async send(ferret: string, text: string): Promise<AcpSendOutcome> {
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited') return 'unavailable';
-    if (live.view.phase === 'idle' && live.held === undefined) {
+    if (live.view.phase === 'idle' && live.held === undefined && !live.configuring) {
       this.#startPrompt(live, text);
       return 'handed';
     }
@@ -847,6 +861,59 @@ export class AcpRunner implements Runner, AcpApi {
     live.extensionAsk = undefined;
     live.held = undefined;
     live.child?.respond(held.rpcId, { outcome: { outcome: 'cancelled' } });
+  }
+
+  /**
+   * Sets options on the ferret's LIVE session, one `session/set_config_option` per option, between turns only. `busy` (nothing sent) while a
+   * turn runs, a prompt is held or being written, or the agent waits for an answer. What counts afterwards is what the AGENT returns as
+   * current: an option it does not report is absent from `confirmed`, never filled in from the request. A call the agent answers with an
+   * error (or does not know) is `refused`, even when an earlier option of the same change was already taken (the caller reads the model
+   * the agent now runs from `agentModels`, which is updated from what each answer reported).
+   */
+  async setOptions(ferret: string, options: AcpConfig): Promise<AcpSetOutcome> {
+    const live = this.#byFerret.get(ferret as FerretId);
+    const child = live?.child;
+    if (live === undefined || child === undefined || live.sessionId === undefined || live.view.phase === 'exited')
+      return { kind: 'unavailable' };
+    if (
+      live.view.phase !== 'idle' ||
+      live.held !== undefined ||
+      live.sending !== undefined ||
+      live.prompting !== undefined ||
+      live.queue.length > 0 ||
+      live.configuring ||
+      live.replaying
+    )
+      return { kind: 'busy' };
+    live.configuring = true;
+    try {
+      const names = (Object.keys(options) as (keyof AcpConfig)[]).filter(name => options[name] !== undefined);
+      const confirmed: Record<string, string> = {};
+      for (const configId of names) {
+        const answered = await child.call(
+          'session/set_config_option',
+          { sessionId: live.sessionId, configId, value: options[configId] },
+          milliseconds(SET_OPTION_DEADLINE_MS),
+        );
+        if (!answered.ok) {
+          this.deps.log.warn('an ACP agent did not take a live config option', { ferret, configId });
+          return { kind: 'refused' };
+        }
+        Object.assign(confirmed, confirmedOf(answered.value, [configId]));
+      }
+      if (confirmed.model !== undefined && live.models !== undefined)
+        live.models = { ...live.models, current: confirmed.model };
+      return { kind: 'set', confirmed: confirmed as AcpConfig };
+    } finally {
+      live.configuring = false;
+      // A message that was held while the options went through goes now, so a change never costs a message its turn.
+      const next = live.queue.shift();
+      if (next !== undefined && live.view.phase === 'idle' && live.held === undefined) this.#startPrompt(live, next);
+    }
+  }
+
+  agentModels(ferret: string): AcpModels | undefined {
+    return this.#byFerret.get(ferret as FerretId)?.models;
   }
 
   async session(ferret: string): Promise<string | undefined> {
