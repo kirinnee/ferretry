@@ -153,6 +153,8 @@ export interface AskPageProps {
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
+  /** An old link, or the search, named a TOPIC: it is no item, so the page goes to where topics are read. Without it the topic's words stand here. */
+  readonly onTopic?: ((topic: { readonly id: string; readonly from?: string | undefined }) => void) | undefined;
 }
 
 /** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
@@ -228,6 +230,7 @@ export function AskPage({
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
   ofRequest,
+  onTopic,
   deck,
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
@@ -301,6 +304,11 @@ export function AskPage({
   const shown = read.kind === 'ready' ? read.ask : undefined;
   useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told once per topic; the callback is a new one on each draw
+  useEffect(() => {
+    if (topicAt !== undefined) onTopic?.(topicAt);
+  }, [topicAt?.id]);
   const request = subject?.request === undefined ? undefined : ofRequest;
   const onBack = request?.leave ?? backToList;
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
@@ -749,7 +757,9 @@ export function AskPage({
     );
   }
 
-  // A topic opens here from an old link, the Log or the search: while topics are off it says that, and shows nothing of the topic.
+  if (topicAt !== undefined) return null;
+
+  // A topic opens here from an old link or the search: while topics are off it says that, and shows nothing of the topic.
   if (topicsOff && subject.type === 'topic')
     return (
       <section

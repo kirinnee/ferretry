@@ -211,3 +211,10 @@ describe('how big a patch file may be', () => {
     expect(t.calls).toEqual([]);
   });
 });
+
+test('an older item’s file whose words YAML would drop is refused with its line, and nothing is written', async () => {
+  const t = rig({ file: 'etag: x\nkind: choice\ntitle: Pick #T3 first\n' });
+  expect(await t.verb('agenda put <id>', ['A3'], { file: 'f.yaml' })).toBe(1);
+  expect(t.err.join('')).toContain('f.yaml, line 3: YAML reads #T3 as a comment');
+  expect(t.calls.filter(call => !call.route.startsWith('GET '))).toEqual([]);
+});

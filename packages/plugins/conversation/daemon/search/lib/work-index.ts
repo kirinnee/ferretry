@@ -21,7 +21,7 @@
  * character summary, not the premise, history or resolution. An ask older than that is not found by WORDS; it is still
  * found by its reference (`^A12`), which the service reads with a point `show` (`WorkSource.lookup`).
  */
-import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
+import { ASK_REFERENCE_SIGIL_CLASS, askIdOfTopicReference } from '@ferretry/core-asks/contract/v2';
 import {
   SNIPPET_MAX_CHARS,
   type WorkHit,
@@ -389,7 +389,8 @@ export class WorkIndex {
     readonly named: ReadonlySet<string>;
   } {
     const text = query.q.trim();
-    const bare = text.replace(SIGILS, '');
+    const topic = text.startsWith('#') ? askIdOfTopicReference(text.toUpperCase()) : undefined;
+    const bare = topic ?? text.replace(SIGILS, '');
     const tokens = tokensOf(text);
     const scores = new Map<string, number>();
     const named = new Set<string>();

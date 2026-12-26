@@ -127,7 +127,7 @@ export function InboxPlace({
     rowsTell: true,
     topicOf: row => {
       const found = topicRows.get(topics.topicOfAgenda.get(row.id) ?? '');
-      return found === undefined ? undefined : { title: found.title, open: () => onOpenTopic(found) };
+      return found === undefined ? undefined : () => onOpenTopic(found);
     },
   });
 

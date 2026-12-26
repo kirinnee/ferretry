@@ -1,5 +1,6 @@
 import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
 import type { FerretQuestions } from '../../contract/v2/questions.ts';
+import { topicReference } from '../../contract/snapshot/ask-reference.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
 import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
@@ -26,6 +27,9 @@ import { pacific } from './rules.ts';
  * by title until their own words are in) and what was not is named. Only when not even the topic list was read does it throw,
  * and the hook then prints today's sentence.
  */
+
+/** A topic in a command to run: without the sign, which a shell would drop. */
+const typed = (id: string): string => topicReference(id).slice(1);
 
 /** The most the page may weigh (bytes of UTF-8). */
 const ALL_MAX_BYTES = 8 * 1024;
@@ -708,16 +712,19 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     openLine: boolean;
     closedLine: boolean;
   }
-  const topicHead = (view: TopicView): string => `${view.id}  ${view.title}  · last changed ${stamp(view.at, nowMs)}`;
+  const topicHead = (view: TopicView): string =>
+    `${topicReference(view.id)}  ${view.title}  · last changed ${stamp(view.at, nowMs)}`;
   const answeredMoreLine = (view: TopicView): string[] =>
     view.answeredMore > 0
-      ? [`    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${view.id} --state answered`]
+      ? [
+          `    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${typed(view.id)} --state answered`,
+        ]
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
-    view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${view.id}`] : [];
+    view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${typed(view.id)}`] : [];
   // Asked only for a topic with older closed items.
   const closedLine = (view: TopicView): string[] => [
-    `    older closed items are not listed: fy topic items ${view.id} --state closed`,
+    `    older closed items are not listed: fy topic items ${typed(view.id)} --state closed`,
   ];
   let hidden = 0;
   let hiddenAnswered = 0;
@@ -753,7 +760,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       ...(view.gotIts > 0 ? [`${view.gotIts} Got it answered`] : []),
     ];
     const oneLine = [
-      `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic items ${view.id} --state closed` : ''}`,
+      `${topicReference(view.id)}  ${view.title}  · ${counts.join(', ')}: fy topic show ${typed(view.id)}${view.moreClosed ? `; older closed: fy topic items ${typed(view.id)} --state closed` : ''}`,
     ];
     if (reserve(oneLine)) {
       entry.mode = 'line';
@@ -827,7 +834,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         ...(view.gotIts > 0 ? [`${view.gotIts} Got it answered`] : []),
       ];
       lines.push(
-        `${view.id}  ${view.title}  · ${counts.join(', ')}: fy topic show ${view.id}${view.moreClosed ? `; older closed: fy topic items ${view.id} --state closed` : ''}`,
+        `${topicReference(view.id)}  ${view.title}  · ${counts.join(', ')}: fy topic show ${typed(view.id)}${view.moreClosed ? `; older closed: fy topic items ${typed(view.id)} --state closed` : ''}`,
       );
       continue;
     }
@@ -909,7 +916,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   if (notices > 0) notes.push(`${plural(notices, 'notice')} read, not answered: \`fy agenda ls\`.`);
   if (unreadIds.length > 0)
     notes.push(
-      `Not read in time: ${plural(unreadIds.length, 'topic')}: ${unreadIds.slice(0, UNREAD_IDS_NAMED).join(', ')}${unreadIds.length > UNREAD_IDS_NAMED ? ', …' : ''}. \`fy topic show <id>\` reads one.`,
+      `Not read in time: ${plural(unreadIds.length, 'topic')}: ${unreadIds.slice(0, UNREAD_IDS_NAMED).map(topicReference).join(', ')}${unreadIds.length > UNREAD_IDS_NAMED ? ', …' : ''}. \`fy topic show <id>\` reads one.`,
     );
   if (unread > 0) notes.push(`${plural(unread, 'item')} shown by title only (could not be read in time).`);
   if (omittedOpen > 0)

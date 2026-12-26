@@ -17,6 +17,8 @@
  *   - `task` ....... machine-wide: `GET /v1/board/ids`, kept live by `board.changed`. href = the task's board page.
  *   - `attention` .. machine-wide (an ask's id is unique on its machine): one read of the ask by id, only for ids a text holds (`want`).
  *     href = the item's own page.
+ *   - `topic` ...... machine-wide: one read of the topic by id, only for ids a text holds. Topics' own, so it stands without the Agenda.
+ *     href = its ferret's chat with that topic open beside it.
  *   - `skill` ...... per ferret: the ferret's skills catalog. No route: `open` shows the Skills tab. Never `closed`.
  *   - `terminal` ... per ferret: the live terminals (Terminals); `closed` is the tombstone, only from a read that started after the
  *     key was named (`listed-proof.ts`). `open` opens the tab.
@@ -32,7 +34,7 @@ import { useAppHook } from '../shell/app-hooks.ts';
 import type { ReferenceSurface } from './reference-surface.tsx';
 
 /** The kinds a proof may be offered for. The reference grammar owns what each token looks like. */
-export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'skill', 'terminal', 'browser'] as const;
+export const REFERENCE_PROOF_KINDS = ['project', 'task', 'attention', 'topic', 'skill', 'terminal', 'browser'] as const;
 export type ReferenceProofKind = (typeof REFERENCE_PROOF_KINDS)[number];
 
 /** The app-hook name of a kind's proof (Conversation offers it; the owner of the kind provides it). */
