@@ -926,6 +926,9 @@ export async function load(root: string): Promise<Loaded> {
         try {
           const taken = serve.takeServed(() => {
             // `require` runs the module's top level synchronously, where its one `serveWorkerDb` call is answered.
+            // A second `load` in one process (a test, the writer after the check) must find the module again: forget it first.
+            // biome-ignore lint/style/noCommonJs: the kernel's own take-served seam is synchronous by design.
+            delete require.cache[require.resolve(file)];
             // biome-ignore lint/style/noCommonJs: the kernel's own take-served seam is synchronous by design.
             require(file);
           });
