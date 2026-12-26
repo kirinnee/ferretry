@@ -154,7 +154,7 @@ const refusalWith = (reason: unknown, refusal: StepUpRefusal): boolean =>
  * A browser with no passkey in front of a machine of ANOTHER BUILD: the app may ask that machine for an unlock (`frozen-routes.ts`), not
  * for a new passkey. So nothing on this page can go on, and the computer itself is the way.
  */
-export const NO_PASSKEY_ON_ANOTHER_BUILD = `This browser has no passkey for this computer, and cannot add one while the two are different versions. Open a terminal on the computer, run ${UPDATE_DAEMON_COMMAND}, then reload this page.`;
+export const NO_PASSKEY_ON_ANOTHER_BUILD = `This browser has no passkey for this computer, and can get one only when both have the same version. Run ${UPDATE_DAEMON_COMMAND} in a terminal on the computer, then reload this page.`;
 
 /** The one sentence for a failed ceremony. */
 export const describeStepUpFailure =
