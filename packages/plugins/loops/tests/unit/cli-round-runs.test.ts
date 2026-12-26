@@ -84,5 +84,8 @@ describe('fy round start | stop | status', () => {
     expect(r.sent[1]?.route).toBe('GET /v1/rounds/:task/run');
     expect(JSON.parse(r.out[1] ?? '{}').state).toBe('active');
     expect(await r.run('round status', [])).toBe(2);
+    // This row was written before there was one loop only: it says so, and says nothing of the kind for a run of today.
+    await r.run('round status', ['F12']);
+    expect(r.out.at(-1)).toContain('loop     an older kind, which is gone: only to read');
   });
 });

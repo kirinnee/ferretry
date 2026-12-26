@@ -77,7 +77,7 @@ export const passWords = (input: {
   /** Where the work lives, read from git at the pass; absent says nothing. */
   readonly placed?: Placement | undefined;
 }): string => {
-  const rule = "Merge only this commit, with your topic's grant or the owner's yes; else tell the owner.";
+  const rule = 'Merge only this commit, and only with leave to merge; else tell the owner.';
   // The Board's refusal is told in its own words first; when the message is tight it is cut shorter, then left out (the lead looks at
   // the Board for it): the pushed and main words and the pull request address are worth more than the reason.
   const headWith = (reasonMax: number): string => {
@@ -125,21 +125,6 @@ export const passWords = (input: {
   return `${headWith(50)} ${pointer} ${rule}`;
 };
 
-/** The helpers that stop with a run: as many names as fit, always how to go on with one. Every name and folder is in the task's note. */
-export const helpersWords = (task: string, names: readonly string[]): string => {
-  const words = (shown: number): string => {
-    const rest = names.length - shown;
-    const who =
-      shown === 0
-        ? String(names.length)
-        : `${names.slice(0, shown).join(', ')}${rest === 0 ? '' : ` and ${String(rest)} more`}`;
-    return `The loop is over, so the helpers of its workers stop too: ${who}. Their files stay; the folders are in the notes of ${task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
-  };
-  let shown = names.length;
-  while (shown > 0 && words(shown).length > LEAD_MESSAGE_MAX - (task.length + 2)) shown -= 1;
-  return words(shown);
-};
-
 /** "Rounds stopped": why, what happened to the task, and what the lead does next. */
 export const tripWords = (input: {
   readonly task: string;
@@ -149,7 +134,7 @@ export const tripWords = (input: {
   readonly moved: boolean;
   readonly reason?: string;
 }): string => {
-  const head = `Rounds stopped ${input.when}: ${clip(input.text, 80)}.`;
+  const head = `Rounds stopped ${input.when}: ${clip(input.text, 80).replace(/\.$/u, '')}.`;
   if (!input.moved)
     return `${head} ${input.task} was NOT moved to ${input.stage} (${clip(input.reason ?? 'the Board said no', 50)}): move it yourself. Nobody was asked: tell the owner what you need.`;
   if (input.stage === 'stalled')

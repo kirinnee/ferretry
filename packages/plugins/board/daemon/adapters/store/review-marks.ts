@@ -42,7 +42,18 @@ export class KernelReviewMarks implements ReviewMarks {
   }
 
   private async look(meanwhile: string): Promise<Pick<ReviewMarks, 'standing'>> {
-    if (!this.loopsOn()) return { standing: async () => ({ kind: 'off' }) };
+    // No loop is asked for: a pass is still told, and the lack of one (or a file that cannot be read) holds nothing.
+    if (!this.loopsOn()) {
+      const passes = await this.state.read(this.file);
+      return {
+        standing: async (task, stands) => {
+          const row = passes.ok ? passes.value?.tasks[task] : undefined;
+          return row !== undefined && (stands === undefined || row.specVersion === stands)
+            ? { kind: 'passed', specVersion: row.specVersion }
+            : { kind: 'off' };
+        },
+      };
+    }
     const decided = await this.decisions?.snapshot();
     const read = await this.state.read(this.file);
     if (!read.ok) this.diagnostics.warn(`the board review marks cannot be read; ${meanwhile}`);
