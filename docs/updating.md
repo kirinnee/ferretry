@@ -284,7 +284,8 @@ It finds out itself how Ferretry was installed, so it is right for a Nix install
 ends the running ferrets, keeps what you did since the copy in a folder called …-newer-…, and deletes nothing.
 
 - Only the version of the last update is kept, so it goes one update back, no further.
-- The update that brings a build of Dec 27, 2026 or later is still made by the older `fy`, which throws the version from before away. The update after that one keeps it, and so does [the one line](#a-computer-that-is-too-old-for-the-press) when that update is made with it.
+- An older `fy` throws the version from before away when its update ended well. The installer of a build from the evening of Dec 26, 2026 on keeps it all the same
+  (`<copy>.programs.kept`), and the line above finds it. An update to an earlier build with an older `fy` kept none: the line then says so and changes nothing.
 - The new version must still answer `fy --version` and `fy daemon stop`. When it does not, restart the computer, which ends the ferrets, and put both back by
   hand, with the date of your copy in place of `<date>`:
 
