@@ -133,11 +133,17 @@ check(
         nodes.map(node => {
           const by = node.querySelector<HTMLElement>('[data-answered-by]');
           const age = node.querySelector<HTMLElement>('.fy-ask-row__age');
-          const cut = (part: HTMLElement | null) => part !== null && part.scrollWidth > part.clientWidth + 1;
+          // By the hair: a box a fraction of a pixel too narrow already draws "…".
+          const cut = (part: HTMLElement | null) => {
+            if (part === null) return false;
+            const words = document.createRange();
+            words.selectNodeContents(part);
+            return words.getBoundingClientRect().right > part.getBoundingClientRect().right + 0.01;
+          };
           return {
             by: by?.textContent ?? null,
             whole: !cut(by) && !cut(age),
-            oneLine: by === null || Math.abs(by.offsetTop - (node.firstElementChild as HTMLElement).offsetTop) < 4,
+            oneLine: node.getBoundingClientRect().height < 40,
             inside: node.scrollWidth <= node.clientWidth + 1,
           };
         }),

@@ -60,7 +60,7 @@ export function InboxRow({
         <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
           <span className="fy-ask-row__title">{row.title}</span>
         </button>
-        <span className="fy-ask-row__meta fy-inbox-row__meta" data-one-line={answeredBy === undefined ? undefined : ''}>
+        <span className="fy-ask-row__meta fy-inbox-row__meta">
           {state ? <RowStateBadge from={from} row={row} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>

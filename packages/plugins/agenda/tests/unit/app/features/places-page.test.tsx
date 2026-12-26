@@ -358,6 +358,7 @@ describe('Requests', () => {
     expect(fold?.open).toBe(false);
     expect(fold?.querySelector('summary')?.textContent).toBe('Requests for later (1)');
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
+    expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
     await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual([]);
   });

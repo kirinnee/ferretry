@@ -111,24 +111,24 @@
 .fy-inbox-row__meta > .fy-ask-row__state + *::before {
   content: none;
 }
-/* Under Done, a line that says who answered stays one line: the topic gives way first, then the time; who answered stays whole. */
-.fy-inbox-row__meta[data-one-line] {
+/* The quiet line is ONE line: the topic takes what the rest leaves and gives way first (it starts from nothing, so the others are never squeezed by
+   a hair and cut to "…"), then the time, then the name; the state and who answered stay whole. */
+.fy-inbox-row__meta {
   flex-wrap: nowrap;
 }
-.fy-inbox-row__meta[data-one-line] > * {
+.fy-inbox-row__meta > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 1;
 }
-.fy-inbox-row__meta[data-one-line] > .fy-topic-text {
-  flex-shrink: 10000;
+.fy-inbox-row__meta > .fy-topic-text {
+  flex: 1 1 0;
 }
-.fy-inbox-row__meta[data-one-line] > .fy-ask-row__age {
+.fy-inbox-row__meta > .fy-ask-row__age {
   flex-shrink: 100;
 }
-.fy-inbox-row__meta[data-one-line] > .fy-ask-row__by {
+.fy-inbox-row__meta > :is(.fy-ask-row__state, .fy-ask-row__by) {
   flex-shrink: 0;
   max-width: 100%;
 }
