@@ -71,9 +71,15 @@ const versioned = (source: AnswerSource): { readonly askVersion?: number } =>
 export const isMachineAsk = (source: Pick<AskRow, 'from' | 'about'>): boolean =>
   source.from === undefined && source.about.kind === 'machine';
 
-/** The board an ask's answer is sent to: the ferret that raised it (or it is about), or the machine's own reserved id. */
-export const boardOf = (source: Pick<AskRow, 'from' | 'about'>): string =>
-  source.from ?? (source.about.kind === 'ferret' ? source.about.ref : MACHINE_AGENDA_ID);
+/**
+ * WHICH FERRET an ask is from: the one it names in `from`, else the one it is ABOUT; `undefined` for the machine's own. A part of the daemon
+ * that raises an ask for a ferret (Vault, for every password and secret) often says only whom it is about.
+ */
+export const ferretOf = (source: Pick<AskRow, 'from' | 'about'>): string | undefined =>
+  source.from ?? (source.about.kind === 'ferret' ? source.about.ref : undefined);
+
+/** The board an ask's answer is sent to: its ferret's ({@link ferretOf}), or the machine's own reserved id. */
+export const boardOf = (source: Pick<AskRow, 'from' | 'about'>): string => ferretOf(source) ?? MACHINE_AGENDA_ID;
 
 const resolveWith =
   (source: AnswerSource, response: AnswerResponse | undefined) =>
