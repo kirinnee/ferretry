@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import type { StepCall } from '../../../contract/index.ts';
 import {
@@ -402,7 +403,7 @@ describe('ToolsList in the first run', () => {
     expect(text()).not.toContain(' ; ');
   });
 
-  it('"Without tmux no ferret can start yet." stands whenever tmux is missing and nothing runs, also after a job that did not get it', async () => {
+  it('no amber sentence about tmux: its own row says it is needed (the daemon\'s words), also after a job that did not get it', async () => {
     const harness = stepHarness();
     const failed = job('finished', [
       {
@@ -423,7 +424,8 @@ describe('ToolsList in the first run', () => {
     await interact(() => lastAct(harness.calls)?.onClick());
     await wait(60);
     expect(lastAct(harness.calls)?.label).toBe('Try again');
-    expect(text()).toContain('Without tmux no ferret can start yet.');
+    expect(text()).not.toContain('Without tmux no ferret can start yet.');
+    expect(text()).toContain('tmux');
   });
 
   describe('the password part: one field where sudo asks, nothing where it does not', () => {
@@ -434,6 +436,11 @@ describe('ToolsList in the first run', () => {
         password: { computer: 'sam-laptop', user: 'sam', ...(until === undefined ? {} : { pausedUntil: until }) },
       });
     const field = (): HTMLInputElement | null => view?.container.querySelector('input[type="password"]') ?? null;
+    /** The press where sudo asks does not install: it shows the password view (the one place of the field). */
+    const toAsk = async (harness: ReturnType<typeof stepHarness>): Promise<void> => {
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(20);
+    };
     const typeInto = async (value: string): Promise<void> => {
       await interact(() => {
         const input = field();
@@ -443,22 +450,36 @@ describe('ToolsList in the first run', () => {
       });
     };
 
-    it('shows the words (computer, user, sudo, once, not kept), ONE masked field and the own-terminal line with Copy; the button waits for a password', async () => {
+    it('the press asks for the password on a view of its own (title, who and what, ONE masked field, What runs closed); Install waits for a password; Back returns to the list with its ticks', async () => {
       const harness = stepHarness();
       view = await mount(
         <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
       );
-      // sudo asks for the password of sam; the commands then run as root (not "as sam")
-      expect(text()).toContain('sudo on sam-laptop asks for the password of sam. The commands below then run as root.');
-      expect(text()).not.toContain('as sam');
-      expect(text()).toContain('Your password goes to sudo on this computer once and is not kept.');
+      // before the press: a list, no field, no words about a password
+      expect(field()).toBeNull();
+      expect(text()).not.toContain('Goes to sudo once');
+      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+      expect(lastAct(harness.calls)?.disabled).not.toBe(true);
+      await toAsk(harness);
+      const said = harness.calls.findLast(call => call.kind === 'say');
+      expect(said?.kind === 'say' ? said.words?.title : '').toBe('Your computer’s password');
+      expect(said?.kind === 'say' ? said.words?.line : '').toContain('To install on sam-laptop, as sam: ');
       expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(1);
       expect(field()?.getAttribute('autocomplete')).toBe('off');
-      expect(text()).toContain('Or paste this into your own terminal');
+      expect(text()).toContain('Goes to sudo once. Not kept.');
+      expect(view.container.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(view.container.querySelector('[data-tools-what-runs]')?.hasAttribute('open')).toBe(false);
+      // the own-terminal way stays, closed under "Do it yourself"
+      expect(text()).toContain('Do it yourself');
       expect(text()).toContain('sudo apt-get update ; sudo apt-get install -y tmux');
       expect(view.container.querySelector('[aria-label="Copy this line"]')).not.toBeNull();
-      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+      expect(lastAct(harness.calls)?.label).toBe('Install');
       expect(lastAct(harness.calls)?.disabled).toBe(true);
+      // Back: the list again, ticks kept, the field gone
+      await interact(() => lastAct(harness.calls)?.quiet?.onClick());
+      expect(field()).toBeNull();
+      expect(view.container.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')?.checked).toBe(true);
+      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
     });
 
     it('no password in the view: no field and no words about one', async () => {
@@ -483,6 +504,7 @@ describe('ToolsList in the first run', () => {
           }}
         />,
       );
+      await toAsk(harness);
       await typeInto(' MARKER-pw 9 ');
       expect(lastAct(harness.calls)?.disabled).not.toBe(true);
       await interact(() => lastAct(harness.calls)?.onClick());
@@ -496,6 +518,7 @@ describe('ToolsList in the first run', () => {
       view = await mount(
         <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
       );
+      await toAsk(harness);
       await typeInto('MARKER-pw');
       expect(field()?.value).toBe('MARKER-pw');
       await interact(() => {
@@ -511,6 +534,7 @@ describe('ToolsList in the first run', () => {
       view = await mount(
         <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
       );
+      await toAsk(harness);
       await typeInto('MARKER-pw');
       await interact(() => {
         pageClock?.advance(125_000);
@@ -540,12 +564,13 @@ describe('ToolsList in the first run', () => {
       view = await mount(
         <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
       );
+      await toAsk(harness);
       await typeInto('nope');
       await interact(() => lastAct(harness.calls)?.onClick());
       await wait(60);
       expect(text()).toContain('That password was not accepted. Nothing was changed. 2 tries left.');
       expect(field()?.value).toBe('');
-      expect(lastAct(harness.calls)?.label).toBe('Try again');
+      expect(lastAct(harness.calls)?.label).toBe('Install');
       expect(lastAct(harness.calls)?.disabled).toBe(true);
     });
 
@@ -561,7 +586,10 @@ describe('ToolsList in the first run', () => {
           install={async () => job('running', [])}
         />,
       );
-      expect(text()).toContain('sudo on sam-laptop asks for your password. The commands below then run as root.');
+      await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-tools-press]')?.click());
+      await wait(20);
+      expect(text()).toContain('To install on sam-laptop: ');
+      expect(text()).not.toContain(', as ');
       expect(text()).not.toMatch(/unknown|this user/);
     });
 
@@ -592,11 +620,14 @@ describe('ToolsList in the first run', () => {
         />,
       );
       expect(field()).toBeNull();
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
       paused = false;
       await interact(() => {
         pageClock?.advance(61_000);
       });
       await wait(40);
+      expect(lastAct(harness.calls)?.disabled).not.toBe(true);
+      await toAsk(harness);
       expect(field()?.value).toBe('');
       expect(text()).not.toContain('Too many wrong passwords');
     });
@@ -625,6 +656,7 @@ describe('ToolsList in the first run', () => {
         pageClock?.advance(5_100);
       });
       await wait(40);
+      await toAsk(harness);
       expect(field()?.value).toBe('');
       expect(text()).not.toContain('Too many wrong passwords');
     });
@@ -653,6 +685,7 @@ describe('ToolsList in the first run', () => {
         pageClock?.advance(5_100);
       });
       await wait(40);
+      await toAsk(harness);
       expect(field()?.value).toBe('');
     });
 
@@ -710,6 +743,7 @@ describe('ToolsList in the first run', () => {
           pollMs={10}
         />,
       );
+      await toAsk(harness);
       await typeInto('nope');
       await interact(() => lastAct(harness.calls)?.onClick());
       await wait(60);
@@ -765,17 +799,23 @@ describe('ToolsList in the first run', () => {
       second !== null &&
       (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
-    it('the field stands ABOVE the list of tools, so a dead button is explained where the eye is', async () => {
+    it('in Settings the same: the press shows the password view in place of the list, Back brings the list', async () => {
       view = await mount(<ToolsList read={async () => asks()} install={async () => job('running', [])} />);
+      expect(field()).toBeNull();
       const firstTool = view.container.querySelector('input[type="checkbox"], [data-tools-rows]');
       expect(firstTool).not.toBeNull();
-      expect(before(field(), firstTool)).toBe(true);
-      // the own-terminal way and What runs stay BELOW the list
-      expect(before(firstTool, view.container.querySelector('[data-tools-own-terminal]'))).toBe(true);
-      expect(before(firstTool, view.container.querySelector('[data-tools-what-runs]'))).toBe(true);
+      await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-tools-press]')?.click());
+      await wait(20);
+      expect(field()).not.toBeNull();
+      expect(text()).toContain('Your computer’s password');
+      expect(view.container.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(view.container.querySelector<HTMLButtonElement>('[data-tools-press]')?.disabled).toBe(true);
+      await interact(() => view?.container.querySelector<HTMLButtonElement>('[data-tools-back]')?.click());
+      expect(field()).toBeNull();
+      expect(view.container.querySelector('input[type="checkbox"]')).not.toBeNull();
     });
 
-    it('after a wrong password the sentence and the field stand above the rows, the sentence ONCE, and the rows only say Not installed', async () => {
+    it('after a wrong password the sentence stands at the field, ONCE, and Back brings the list', async () => {
       const harness = stepHarness();
       const wrong: InstallJob = {
         ...job('finished', [
@@ -792,19 +832,21 @@ describe('ToolsList in the first run', () => {
       view = await mount(
         <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
       );
+      await toAsk(harness);
       await typeInto('nope');
       await interact(() => lastAct(harness.calls)?.onClick());
       await wait(60);
-      const rows = view.container.querySelector('[data-tools-rows]');
-      expect(rows).not.toBeNull();
+      // the view of the password again: the sentence stands at the field, ONCE, and no rows stand beside it
+      expect(view.container.querySelector('[data-tools-rows]')).toBeNull();
       expect(before(view.container.querySelector('[data-tools-wrong-password]'), field())).toBe(true);
-      expect(before(field(), rows)).toBe(true);
       expect(text().split('That password was not accepted').length - 1).toBe(1);
-      expect(rows?.textContent).not.toContain('not accepted');
-      expect(rows?.textContent?.toLowerCase()).toContain('not installed');
+      // Back: the list again
+      await interact(() => lastAct(harness.calls)?.quiet?.onClick());
+      expect(field()).toBeNull();
+      expect(view.container.querySelector('input[type="checkbox"]')).not.toBeNull();
     });
 
-    it('the pause sentence stands above the list of tools', async () => {
+    it('the pause sentence stands above the list of tools (the press is dead, so no password view opens)', async () => {
       const until = new Date(Date.now() + 15 * 60_000).toISOString();
       view = await mount(
         <ToolsList read={async () => asks(undefined, until)} install={async () => job('running', [])} />,
@@ -844,6 +886,7 @@ describe('ToolsList in the first run', () => {
           pollMs={10}
         />,
       );
+      await toAsk(harness);
       await typeInto('nope');
       await interact(() => lastAct(harness.calls)?.onClick());
       await wait(60);
@@ -855,6 +898,87 @@ describe('ToolsList in the first run', () => {
       await typeInto('again');
       await interact(() => lastAct(harness.calls)?.onClick());
       expect(sent.at(-1)).toEqual(['tmux']);
+    });
+  });
+
+  describe('a frame that REALLY draws the page anew on every say and act', () => {
+    /** The real frame draws the list again each time the page speaks or sets its button; this host does it on EVERY call (the worst case). */
+    const drawAgain = (): { readonly calls: { say: number; act: number }; readonly press: () => void; readonly page: (props: Parameters<typeof ToolsList>[0]) => ReactNode } => {
+      const calls = { say: 0, act: 0 };
+      const inner = stepHarness().host;
+      let last: Parameters<typeof inner.act>[0] = null;
+      let redraw: () => void = () => undefined;
+      const host = {
+        ...inner,
+        say: (words: Parameters<NonNullable<typeof inner.say>>[0]): void => {
+          calls.say += 1;
+          inner.say?.(words);
+          redraw();
+        },
+        act: (spec: Parameters<typeof inner.act>[0]): void => {
+          calls.act += 1;
+          last = spec;
+          inner.act(spec);
+          redraw();
+        },
+      };
+      const Frame = (props: Parameters<typeof ToolsList>[0]): ReactNode => {
+        const [, setN] = useState(0);
+        redraw = () => setN(n => n + 1);
+        return <ToolsList {...props} step={host} />;
+      };
+      return { calls, press: () => last?.onClick(), page: Frame };
+    };
+    const failedTmux = (refused?: 'wrong-password'): InstallJob => ({
+      ...job('finished', [
+        { id: 'tmux', state: 'failed', why: 'It did not install.', byHand: 'sudo apt-get install -y tmux' },
+      ]),
+      ...(refused === undefined ? {} : { refused, triesLeft: 2 }),
+    });
+
+    it('after a failed install the calls come to rest (no endless drawing)', async () => {
+      const { calls, press, page: Frame } = drawAgain();
+      view = await mount(
+        <Frame
+          read={async () => viewOf([tmux], failedTmux())}
+          install={async () => failedTmux()}
+          pollMs={10}
+        />,
+      );
+      await wait(40);
+      await interact(press);
+      await wait(80);
+      const rest = { ...calls };
+      await wait(200);
+      expect(calls).toEqual(rest);
+      expect(rest.act).toBeLessThan(30);
+      expect(rest.say).toBeLessThan(30);
+    });
+
+    it('after a wrong password the calls come to rest as well', async () => {
+      const { calls, press, page: Frame } = drawAgain();
+      const withPassword = ToolsViewSchema.parse({
+        ...viewOf([tmux]),
+        handFirst: 'sudo apt-get update',
+        password: { computer: 'sam-laptop', user: 'sam' },
+      });
+      view = await mount(<Frame read={async () => withPassword} install={async () => failedTmux('wrong-password')} pollMs={10} />);
+      await wait(40);
+      await interact(press);
+      await wait(40);
+      const input = view.container.querySelector<HTMLInputElement>('input[type="password"]');
+      expect(input).not.toBeNull();
+      await interact(() => {
+        if (input === null) return;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'nope');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await interact(press);
+      await wait(80);
+      const rest = { ...calls };
+      await wait(200);
+      expect(calls).toEqual(rest);
+      expect(rest.act).toBeLessThan(40);
     });
   });
 
@@ -905,7 +1029,7 @@ describe('ToolsList in the first run', () => {
     });
   });
 
-  it('without tmux it says that no ferret can start yet', async () => {
+  it('without tmux and nothing Ferretry can run: the tmux row and its one line, and no amber sentence', async () => {
     const harness = stepHarness();
     view = await mount(
       <ToolsList
@@ -923,7 +1047,7 @@ describe('ToolsList in the first run', () => {
         install={async () => job('running', [])}
       />,
     );
-    expect(text()).toContain('Without tmux no ferret can start yet.');
+    expect(text()).not.toContain('Without tmux no ferret can start yet.');
     expect(text()).toContain('sudo apt-get install -y tmux');
     expect(lastAct(harness.calls)?.label).toBe('Check again');
   });
