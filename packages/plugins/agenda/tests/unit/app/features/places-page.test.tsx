@@ -563,6 +563,42 @@ describe('the search box', () => {
     expect(opened.cards).toEqual([]);
   });
 
+  it('finds a topic that has no open item (the list of topics is gone), and opens it', async () => {
+    const { root, opened, world } = await draw({ open: OPEN }, world => {
+      world.daemon.routes = {
+        'GET /v1/search': () => answer([hit('A40', { title: 'Phone file speed', ferret: 'lead' })]),
+      };
+    });
+    await search(root, 'phone');
+    expect(calledOn(world, 'GET /v1/search')[0]?.query).toMatchObject({ q: 'phone' });
+    expect(
+      [...root.querySelectorAll('[data-search-results] .fy-ask-row__title')].map(each => each.textContent),
+    ).toEqual(['Phone file speed']);
+    await click(root, '[data-hit="ask:A40"] button');
+    expect(opened.asks).toEqual(['lead/A40']);
+  });
+
+  it('finds an archived topic once the closed filter is on, and opens it', async () => {
+    const { root, opened, world } = await draw({ open: OPEN }, world => {
+      world.daemon.routes = {
+        'GET /v1/search': init =>
+          init.query?.state === 'closed'
+            ? answer([hit('A41', { title: 'Garden path', ferret: 'lead', state: 'closed', standing: 'closed' })])
+            : answer([]),
+      };
+    });
+    await search(root, 'garden');
+    await click(root, '[data-search-filter="state:closed"]');
+    await interact(() => clock.advance(DEBOUNCE_PASSES_MS));
+    await spin();
+    expect(calledOn(world, 'GET /v1/search').at(-1)?.query).toMatchObject({ q: 'garden', state: 'closed' });
+    expect(
+      [...root.querySelectorAll('[data-search-results] .fy-ask-row__title')].map(each => each.textContent),
+    ).toEqual(['Garden path']);
+    await click(root, '[data-hit="ask:A41"] button');
+    expect(opened.asks).toEqual(['lead/A41']);
+  });
+
   it('narrows by state and topic (agendas only), and brings the list back when the box is emptied', async () => {
     const { root, world } = await draw(
       { open: OPEN, topics: [row(40, { type: 'topic', title: 'Phone file speed' })] },
