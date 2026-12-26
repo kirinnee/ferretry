@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { type ReactNode, useState } from 'react';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import type { StepCall } from '../../../contract/index.ts';
 import {
@@ -897,6 +898,87 @@ describe('ToolsList in the first run', () => {
       await typeInto('again');
       await interact(() => lastAct(harness.calls)?.onClick());
       expect(sent.at(-1)).toEqual(['tmux']);
+    });
+  });
+
+  describe('a frame that REALLY draws the page anew on every say and act', () => {
+    /** The real frame draws the list again each time the page speaks or sets its button; this host does it on EVERY call (the worst case). */
+    const drawAgain = (): { readonly calls: { say: number; act: number }; readonly press: () => void; readonly page: (props: Parameters<typeof ToolsList>[0]) => ReactNode } => {
+      const calls = { say: 0, act: 0 };
+      const inner = stepHarness().host;
+      let last: Parameters<typeof inner.act>[0] = null;
+      let redraw: () => void = () => undefined;
+      const host = {
+        ...inner,
+        say: (words: Parameters<NonNullable<typeof inner.say>>[0]): void => {
+          calls.say += 1;
+          inner.say?.(words);
+          redraw();
+        },
+        act: (spec: Parameters<typeof inner.act>[0]): void => {
+          calls.act += 1;
+          last = spec;
+          inner.act(spec);
+          redraw();
+        },
+      };
+      const Frame = (props: Parameters<typeof ToolsList>[0]): ReactNode => {
+        const [, setN] = useState(0);
+        redraw = () => setN(n => n + 1);
+        return <ToolsList {...props} step={host} />;
+      };
+      return { calls, press: () => last?.onClick(), page: Frame };
+    };
+    const failedTmux = (refused?: 'wrong-password'): InstallJob => ({
+      ...job('finished', [
+        { id: 'tmux', state: 'failed', why: 'It did not install.', byHand: 'sudo apt-get install -y tmux' },
+      ]),
+      ...(refused === undefined ? {} : { refused, triesLeft: 2 }),
+    });
+
+    it('after a failed install the calls come to rest (no endless drawing)', async () => {
+      const { calls, press, page: Frame } = drawAgain();
+      view = await mount(
+        <Frame
+          read={async () => viewOf([tmux], failedTmux())}
+          install={async () => failedTmux()}
+          pollMs={10}
+        />,
+      );
+      await wait(40);
+      await interact(press);
+      await wait(80);
+      const rest = { ...calls };
+      await wait(200);
+      expect(calls).toEqual(rest);
+      expect(rest.act).toBeLessThan(30);
+      expect(rest.say).toBeLessThan(30);
+    });
+
+    it('after a wrong password the calls come to rest as well', async () => {
+      const { calls, press, page: Frame } = drawAgain();
+      const withPassword = ToolsViewSchema.parse({
+        ...viewOf([tmux]),
+        handFirst: 'sudo apt-get update',
+        password: { computer: 'sam-laptop', user: 'sam' },
+      });
+      view = await mount(<Frame read={async () => withPassword} install={async () => failedTmux('wrong-password')} pollMs={10} />);
+      await wait(40);
+      await interact(press);
+      await wait(40);
+      const input = view.container.querySelector<HTMLInputElement>('input[type="password"]');
+      expect(input).not.toBeNull();
+      await interact(() => {
+        if (input === null) return;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'nope');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await interact(press);
+      await wait(80);
+      const rest = { ...calls };
+      await wait(200);
+      expect(calls).toEqual(rest);
+      expect(rest.act).toBeLessThan(40);
     });
   });
 
