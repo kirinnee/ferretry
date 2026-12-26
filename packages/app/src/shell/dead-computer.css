@@ -107,3 +107,11 @@
     width: 100%;
   }
 }
+/* The bar stands over a page that is still being used (an open chat, the setup rail): on a phone its buttons go two to a row, so it
+   never grows into a block that pushes the page's own controls, the message box included, off the screen. It is a row of the status
+   strip, never an overlay. */
+@media (max-width: 479.98px) {
+  .fy-dead__bar .fy-dead__row > * {
+    flex: 1 1 calc(50% - 8px);
+  }
+}

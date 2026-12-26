@@ -123,9 +123,16 @@ describe.skipIf(!on)('a computer that does not answer never blocks the app', () 
           expect(buttons.some(words => /^(Try again|Reload|Look now|Pair again)$/u.test(words))).toBe(true);
           expect(buttons).toContain('Pair another computer');
           expect(buttons).toContain('Remove this computer');
-          const words = (await texts(page, 'main')).join(' ');
+          // The bar over a kept page is a row of the strip, outside main: both are read.
+          const words = (await texts(page, 'main, [data-dead-bar]')).join(' ');
           expect(words).toContain('Maple');
           if (entry.silent) expect(words).toMatch(/since/u);
+          // A bar over a kept page is a row of the strip, never a block that fills the screen (the message box stays reachable).
+          const bar = await page.evaluate(
+            () => document.querySelector('[data-dead-bar]')?.getBoundingClientRect().height ?? 0,
+          );
+          const screen = await page.evaluate(() => window.innerHeight);
+          expect(bar).toBeLessThanOrEqual(screen * 0.4);
           // Nothing runs past the screen's edge (390 and 1280 alike).
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           expect(overflow).toBeLessThanOrEqual(0);

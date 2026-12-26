@@ -276,4 +276,19 @@ describe('the ledger of silence', () => {
     expect(book.note('d', true)).toBe(false);
     expect(book.of('d')).toBeUndefined();
   });
+
+  test('a loss shorter than the grace is never long, so the bar never flickers on a short drop of the line', () => {
+    let now = 0;
+    const book = new QuietBook(() => now, 5000);
+    book.note('d', false);
+    now = 4999;
+    expect(book.of('d')?.long).toBe(false);
+    book.note('d', true);
+    expect(book.of('d')).toBeUndefined();
+    // The next loss starts its own clock from nothing.
+    now = 9000;
+    book.note('d', false);
+    now = 12000;
+    expect(book.of('d')).toEqual({ since: 9000, long: false });
+  });
 });
