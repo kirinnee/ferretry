@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { readFile, utimes } from 'node:fs/promises';
+import { readFile, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, Lines, reattached, type Held } from '../support/held-fixture.ts';
@@ -93,10 +93,16 @@ test('a clock that jumps does no harm: both files dated years back while the hol
   const w = await world({ nobodyAfterMs: 60_000, quietAfterMs: 60_000, watcherEveryMs: 1_000 });
   const pipe = await launch(w, [process.execPath, PROBE, 'log', join(w.root, 'silent.log')]);
   await pipe.detach();
+  // The handle's own first touch of `seen` is an asynchronous write that may still be on its way: let it land, THEN jump back.
+  await Bun.sleep(500);
   const long = new Date('2001-01-01T00:00:00Z');
   for (const name of ['seen', 'out.jsonl']) await utimes(join(w.folder(pipe.generation), name), long, long);
   // Three looks of the watcher (one second each) have passed: a date-comparing watcher would have ended it at the first.
   await Bun.sleep(3_500);
+  // The premise holds: nothing touched either file since (a touch would reset the watcher's counters and hide the point).
+  for (const name of ['seen', 'out.jsonl']) {
+    expect((await stat(join(w.folder(pipe.generation), name))).mtime.getUTCFullYear()).toBe(2001);
+  }
   expect(await endedFile(w, pipe.generation)).toBe('');
   expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
 });

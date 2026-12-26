@@ -60,6 +60,7 @@ export interface HeldDetach {
  * write never waits; only queued bytes are accepted. stderr stays empty (the agent's own error output is not kept at all: it can
  * hold a token). This port stops only the agent it started.
  * The ACP runner MUST place that agent in the ferret's own slice (the command it passes is already placed).
+ * `kill()` takes the same way out as `stop()`, and a stop detaches: output not yet read when the agent is killed is lost to this reader.
  */
 export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
   readonly kind: 'held';
