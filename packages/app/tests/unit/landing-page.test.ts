@@ -34,21 +34,64 @@ describe('the landing page', () => {
     expect(missing).toEqual([]);
   });
 
-  it('has one chapter for each pain, with the pain said in a person’s own words first', () => {
+  it('has the owner’s eight points in his order, each with the pain in a person’s own words before its headline', () => {
     const chapters = [...page.matchAll(/<section class="ch[^"]*"[\s\S]*?<\/section>/g)].map(match => match[0]);
-    const painful = chapters.filter(chapter => chapter.includes('class="pain"'));
-    expect(painful.length).toBe(7);
-    for (const chapter of painful) expect(chapter.indexOf('class="pain"')).toBeLessThan(chapter.indexOf('<h2'));
+    expect(chapters.map(chapter => /id="([a-z]+)"/.exec(chapter)?.[1])).toEqual([
+      'agents',
+      'pack',
+      'remote',
+      'safe',
+      'observe',
+      'change',
+      'share',
+      'long',
+    ]);
+    for (const chapter of chapters) expect(chapter.indexOf('class="pain"')).toBeGreaterThan(-1);
+    for (const chapter of chapters) expect(chapter.indexOf('class="pain"')).toBeLessThan(chapter.indexOf('<h2'));
+  });
+
+  it('shows the fan-out as an example, and every scene that is only an example says so', () => {
+    expect(page).toContain('class="sc fan"');
+    for (const scene of ['fan', 'pair', 'flame', 'game', 'link', 'flow'])
+      expect(page, scene).toMatch(new RegExp(`class="sc ${scene}"[^>]*>\\s*<p class="eg">An example</p>`));
+  });
+
+  it('names the programs that work today, and the early ones as early', () => {
+    expect(page).toMatch(
+      /<p class="w1"><b>Works with<\/b><span class="chip">Claude Code<\/span><span class="chip">Codex<\/span>/,
+    );
+    expect(page).toMatch(/<p class="w2"><b>Early<\/b>/);
+    for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
+      expect(page).toContain(`<span class="chip">${early}</span>`);
   });
 
   it('says only what 5.0 does today: no big promise, nothing it does not do', () => {
     const words = page.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-    for (const never of ['low latency', 'fully automatic', 'IDE', 'uses mosh', 'mosh protocol', 'Safari-proof'])
-      expect(words).not.toContain(never);
-    // what is not built yet wears a small "coming" mark, and Durian Markdown stands by its name
+    for (const never of [
+      'low latency',
+      'fully automatic',
+      'IDE',
+      'uses mosh',
+      'mosh protocol',
+      'Safari-proof',
+      'in minutes',
+      'as many',
+      'separate folders',
+      'face or your finger',
+      'One passkey opens',
+      'lasting changes',
+      'powerful',
+      'seamless',
+      'supercharge',
+    ])
+      expect(words).not.toMatch(new RegExp(`\\b${never}\\b`, 'i'));
+    // what is not built yet wears a small "coming" mark; the mosh idea is said the approved way
     expect(words).toContain('iPhone: coming');
-    expect(words).toContain('Durian Markdown');
-    expect(words).toContain('Loops are off until you switch them on');
+    expect(words).toContain('They start switched off');
+    expect(words).toContain(
+      'It works the way mosh does: you see what you typed at once, and after a drop you get the newest state, not everything you missed.',
+    );
+    expect(words).toContain('Adding a device always asks for your passkey');
   });
 
   it('keeps every ferret from spinning: the stylesheets turn nothing a full turn or tip it over', () => {
