@@ -19,7 +19,13 @@ const settle = async (): Promise<void> => {
 
 /** A machine whose answers a test changes, and a clock that moves only when the test looks again. */
 function page(first: unknown) {
-  const world = { answer: first, pressAnswer: door({ running: true }) as unknown, pressed: 0, now: 0 };
+  const world = {
+    answer: first,
+    pressAnswer: door({ running: true }) as unknown,
+    pressed: 0,
+    now: 0,
+    givenUp: undefined as AbortSignal | undefined,
+  };
   let next: (() => void) | undefined;
   const answer = async (value: unknown): Promise<unknown> => {
     if (value instanceof Error) throw value;
@@ -27,8 +33,9 @@ function page(first: unknown) {
   };
   const store = new UpdateDoorStore({
     read: async () => await answer(world.answer),
-    press: async () => {
+    press: async givenUp => {
       world.pressed += 1;
+      world.givenUp = givenUp;
       return await answer(world.pressAnswer);
     },
     later: work => {
@@ -122,6 +129,34 @@ describe('one press on a machine that is behind', () => {
     answer(door({ running: true }));
     await pressed;
     expect(store.view()).toMatchObject({ phase: 'updating', slow: false });
+    expect(world.givenUp?.aborted).toBe(false);
+  });
+
+  test('the wait for a passkey ends by itself after two minutes, and a passkey that comes after all starts nothing', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    let answer: (value: unknown) => void = () => undefined;
+    world.pressAnswer = new Promise(resolve => {
+      answer = resolve;
+    });
+    const pressed = store.press();
+    await look(10_000);
+    await look(110_000);
+    await pressed;
+    expect(store.view()).toMatchObject({
+      phase: 'open',
+      slow: false,
+      note: 'Nobody confirmed that it is you, so nothing was changed. On the computer itself, fy update does the same.',
+    });
+    // The client sends nothing for a call whose signal is aborted; the store takes no late answer either.
+    expect(world.givenUp?.aborted).toBe(true);
+    answer(door({ running: true }));
+    await settle();
+    expect(store.view().phase).toBe('open');
+    // And the button works again.
+    world.pressAnswer = door({ running: true });
+    await store.press();
+    expect([store.view().phase, world.pressed]).toEqual(['updating', 2]);
   });
 
   test('five minutes without an end is said, and it goes on looking', async () => {

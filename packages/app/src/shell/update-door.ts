@@ -32,7 +32,8 @@ export interface UpdateDoorView {
 
 export interface UpdateDoorPorts {
   read(): Promise<unknown>;
-  press(): Promise<unknown>;
+  /** Sends the press. Once `given up` is aborted nothing may be sent any more, also when a passkey comes after all. */
+  press(givenUp: AbortSignal): Promise<unknown>;
   later(work: () => void, milliseconds: number): () => void;
   now(): number;
 }
@@ -44,6 +45,7 @@ const WAITING_EVERY_MS = 30_000;
 const SLOW_AFTER_MS = 5 * 60_000;
 /** A passkey's window is there at once. A browser that has none for this machine may never be asked, and must not wait for ever. */
 const ASKING_LONG_MS = 10_000;
+const ASKING_ENDS_MS = 2 * 60_000;
 
 const LOOKING: UpdateDoorView = { door: undefined, phase: 'looking', down: false, slow: false, note: undefined };
 
@@ -79,16 +81,27 @@ export class UpdateDoorStore {
     this.#cancel?.();
     this.#before = this.#view.door?.last?.ended;
     this.#set({ phase: 'asking', slow: false, note: undefined });
-    this.#cancel = this.ports.later(() => {
-      if (this.#view.phase === 'asking') this.#set({ slow: true });
-    }, ASKING_LONG_MS);
+    const givenUp = new AbortController();
     try {
-      const door = DoorSchema.parse(await this.ports.press());
+      const door = DoorSchema.parse(await Promise.race([this.ports.press(givenUp.signal), this.#patience(givenUp)]));
       this.#updating(door);
     } catch (cause) {
       this.#set({ phase: 'open', slow: false, note: pressRefused(cause) });
       this.#again(WAITING_EVERY_MS);
     }
+  }
+
+  /** Never answers, and ends the wait when nobody confirmed for too long. The press is given up by it. */
+  #patience(givenUp: AbortController): Promise<never> {
+    return new Promise((_, reject) => {
+      this.#cancel = this.ports.later(() => {
+        this.#set({ slow: true });
+        this.#cancel = this.ports.later(() => {
+          givenUp.abort();
+          reject(new NobodyConfirmed());
+        }, ASKING_ENDS_MS - ASKING_LONG_MS);
+      }, ASKING_LONG_MS);
+    });
   }
 
   #updating(door: Door): void {
@@ -141,8 +154,12 @@ export class UpdateDoorStore {
   }
 }
 
+class NobodyConfirmed extends Error {}
+
 /** A press that started nothing: the passkey was not given, this browser may not, or the machine said no in its own words. */
 function pressRefused(cause: unknown): string {
+  if (cause instanceof NobodyConfirmed)
+    return 'Nobody confirmed that it is you, so nothing was changed. On the computer itself, fy update does the same.';
   const code = (cause as { code?: unknown }).code;
   if (code === 'grant_step_up_required' || code === 'unlock_required')
     return 'You did not confirm that it is you, so nothing was changed.';

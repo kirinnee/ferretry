@@ -6,7 +6,10 @@ import './update-now.css';
 
 /** The two calls of a machine's update door, over whichever client the caller has. */
 export interface UpdateDoorCalls {
-  call(route: string, init?: { readonly body?: unknown; readonly quiet?: boolean }): Promise<unknown>;
+  call(
+    route: string,
+    init?: { readonly body?: unknown; readonly quiet?: boolean; readonly signal?: AbortSignal },
+  ): Promise<unknown>;
 }
 
 export interface UpdateDoorHold {
@@ -23,9 +26,9 @@ export function useUpdateDoor(calls: UpdateDoorCalls | undefined): UpdateDoorHol
           if (calls === undefined) throw new Error('no machine');
           return await calls.call('GET /v1/update-door', { quiet: true });
         },
-        press: async () => {
+        press: async signal => {
           if (calls === undefined) throw new Error('no machine');
-          return await calls.call('POST /v1/update-door', { body: {} });
+          return await calls.call('POST /v1/update-door', { body: {}, signal });
         },
         later: (work, milliseconds) => {
           const timer = setTimeout(work, milliseconds);
