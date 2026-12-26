@@ -120,6 +120,10 @@ describe('a press while the machine has not answered', () => {
     expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
     expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
     expect(slow.sent).toHaveLength(1);
+    // The second tap of a double tap does not answer it: it takes no touch for half a second.
+    expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(true);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 550)));
+    expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(false);
     await slow.say(0);
     expect(shown(root)).toBe('A2');
     expect(slow.sent).toHaveLength(1);
