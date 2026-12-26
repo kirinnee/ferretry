@@ -834,6 +834,21 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     detail: { action: 'config-discard' },
     responseConfigKind: 'path',
   },
+  // One list, one touch: ONE row per call that names the files put into effect (paths only), never what changed.
+  {
+    method: 'POST',
+    path: '/v1/config/confirm-set',
+    event: 'fleet.configured',
+    detail: { action: 'config-confirm-set' },
+    responseNames: 'confirmed',
+  },
+  {
+    method: 'POST',
+    path: '/v1/config/discard-set',
+    event: 'fleet.configured',
+    detail: { action: 'config-discard-set' },
+    responseNames: 'discarded',
+  },
   // Today's `POST /v1/agent/config` rule (`fleet.configured`, `action: agent-config`), one per kernel config tool. A
   // tool's call is told under `POST /v1/tools/<plugin>/<tool>`, and so is a call through `POST /v1/agent/config`: its
   // handler records it as the tool the body names, with that tool's admitted standing (the Dispatcher admits the
