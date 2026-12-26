@@ -30,11 +30,11 @@ export const jsonSchemaOf = (schema: z.ZodType): unknown =>
   z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', cycles: 'ref', reused: 'inline' });
 
 /**
- * The text of a column's schema file: sorted keys, two spaces, and an array of plain values on one line when it fits in 80
+ * The text of a column's schema file: sorted keys, two spaces, and an array of plain values on one line when it fits in 120
  * columns, which is exactly how the repo's formatter (treefmt) writes JSON, so a commit with its hooks never rewrites the file.
  */
 export function schemaFileText(json: unknown): string {
-  const WIDTH = 80;
+  const WIDTH = 120;
   const scalar = (value: unknown): boolean => value === null || typeof value !== 'object';
   const render = (value: unknown, indent: string, prefix: string, comma: string): string => {
     if (Array.isArray(value)) {
@@ -44,15 +44,18 @@ export function schemaFileText(json: unknown): string {
         if (indent.length + inline.length <= WIDTH) return inline;
       }
       const inner = `${indent}  `;
-      const lines = value.map((item, index) => `${inner}${render(item, inner, '', index === value.length - 1 ? '' : ',')}`);
+      const lines = value.map(
+        (item, index) => `${inner}${render(item, inner, '', index === value.length - 1 ? '' : ',')}`,
+      );
       return `${prefix}[\n${lines.join('\n')}\n${indent}]${comma}`;
     }
     if (value !== null && typeof value === 'object') {
       const keys = Object.keys(value).sort();
       if (keys.length === 0) return `${prefix}{}${comma}`;
       const inner = `${indent}  `;
-      const lines = keys.map((key, index) =>
-        `${inner}${render((value as Record<string, unknown>)[key], inner, `${JSON.stringify(key)}: `, index === keys.length - 1 ? '' : ',')}`,
+      const lines = keys.map(
+        (key, index) =>
+          `${inner}${render((value as Record<string, unknown>)[key], inner, `${JSON.stringify(key)}: `, index === keys.length - 1 ? '' : ',')}`,
       );
       return `${prefix}{\n${lines.join('\n')}\n${indent}}${comma}`;
     }
@@ -326,7 +329,8 @@ export const COLUMNS: readonly ColumnSpec[] = [
 export const NOT_JSON: Readonly<Record<string, string>> = {
   'asks:asks.sqlite#ask_messages.text': 'the words of one message, plain text',
   'asks:asks.sqlite#asks_fts_state.value': 'a counter of the search index backfill, plain text',
-  'board:board.sqlite#card_events.text': 'the first 4 KiB of the event words, for lists: plain text (the event is in data)',
+  'board:board.sqlite#card_events.text':
+    'the first 4 KiB of the event words, for lists: plain text (the event is in data)',
   'board:board.sqlite#retention_marks.value': 'when the retention job last ran and how far it has read: a plain mark',
   'board:board.sqlite#tasks_fts_state.value': 'a counter of the search index backfill, plain text',
   'loops:loops.sqlite#unsent_wakes.message': 'the words of a wake that could not be sent, plain text',

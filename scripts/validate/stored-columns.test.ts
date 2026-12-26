@@ -545,7 +545,7 @@ describe('the guard: a column that holds JSON names its schema (or says why not)
         db.close();
       }
     }
-    expect(missing.join("\n")).toBe("");
+    expect(missing.join('\n')).toBe('');
   });
 
   test('a made-up column of a made-up store is caught by the same rule (the guard is not blind)', () => {
