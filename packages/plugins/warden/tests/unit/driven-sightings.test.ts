@@ -383,6 +383,34 @@ describe('telling the owner and taking it back', () => {
     should(raised[0]).match(/still waits, past its own time/u);
   });
 
+  it('should tell a ferret whose watcher died AGAIN in a later stretch of work: "Got it" counts for that stretch only', async () => {
+    // Arrange: the same ferret, no live watcher, in two different turns; the owner pressed Got it on the first
+    const lost = (startedAt: string) => [
+      view('d1', { status: 'running', startedAt }, {}, { hasLiveMonitor: false }),
+    ];
+    const first = drivenSightings(lost(ago(300)), NOW, options)[0] as DrivenSighting;
+    const second = drivenSightings(lost(ago(20)), NOW, options)[0] as DrivenSighting;
+    const h = ports({ [`d1|${drivenRef(first)}`]: 'dismissed' }, []);
+
+    // Act
+    await tellDriven(h.ports, [first]);
+    const again = await tellDriven(h.ports, [second]);
+
+    // Assert
+    should(drivenRef(first)).not.equal(drivenRef(second));
+    should(again.raised).equal(1);
+    should(h.told).eql([{ sessionId: 'd1', sourceRef: drivenRef(second) }]);
+  });
+
+  it('should say since when a dead watcher has stood, and that Got it holds for that stretch only', () => {
+    // Act
+    const words = drivenWords({ sessionId: 'd1', kind: 'dead_monitor', since: ago(90) }, 'alvina');
+
+    // Assert
+    should(words.why).match(/since/u);
+    should(words.howToResolve).match(/Got it/u);
+  });
+
   it('should count a notice the board refused as nothing told', async () => {
     // Arrange
     const h = ports({}, [], false);
