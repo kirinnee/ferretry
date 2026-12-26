@@ -17,7 +17,8 @@ set -euo pipefail
 #     that `fy` is the one of the entry in the nix profile. A Ferretry 4 machine is refused before anything is stopped.
 #   - No copy, no update. A copy gets its real name only when it is complete and on the disk. A daemon somebody started
 #     meanwhile (any `fy` command in another terminal does that) makes it invalid.
-#   - It starts Ferretry again only if it was running, and the last line says what is true after that.
+#   - Ferretry runs when this ends, also when it was off before, and the last line says what is true. When it does not start, that
+#     line says why, and how to go back.
 #   - It deletes nothing. Going back moves the newer folder aside, and only once no ferret writes into it any more.
 #   - What nix says it did is checked before "updated" is said and before any data moves. The copy remembers the nix
 #     generation it belongs to: a plain rollback goes to the number before, which any other change to the profile moves.
@@ -33,9 +34,10 @@ fail() {
 main() {
   fy_nix_update_started=1
   mode="${1:-}"
-  entry="${2:-v5}"
+  entry="${2:-}"
   stopped=no
   off=no
+  updated=no
   said="Nothing was changed."
   meanwhile="Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   scratch="$(mktemp -d)"
@@ -67,6 +69,7 @@ main() {
   home="$(cd "${home}" && pwd -P)"
   version="$(fy --version 2>/dev/null || true)"
   grep -Eq '(^|[^0-9.])5\.[0-9]' <<<"${version}" || fail "${refusal}: fy is ${version:-not there}"
+  [ -n "${entry}" ] || entry="$(entry_of_fy)"
   held="$(program_now)"
   [ -n "${held}" ] || fail "${refusal}: nix profile list has no entry called ${entry}"
   [ "$(readlink -f "$(command -v fy)")" = "$(readlink -f "${held}/bin/fy")" ] || fail "${refusal}: fy is $(command -v fy), not the one of the nix entry ${entry}"
@@ -90,6 +93,22 @@ main() {
 entry_fact() {
   FY_JSON="${scratch}/profile.json" FY_ENTRY="${entry}" nix eval --impure --raw --expr \
     "let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv \"FY_JSON\"))).elements.\${builtins.getEnv \"FY_ENTRY\"}; in $1" 2>/dev/null || true
+}
+
+# The entry of the nix profile whose program `fy` is, whatever it is called; v5, as the install line names it, when none is found.
+entry_of_fy() {
+  program="$(readlink -f "$(command -v fy)")"
+  nix profile list --json >"${scratch}/profile.json" 2>/dev/null || true
+  FY_JSON="${scratch}/profile.json" nix eval --impure --raw --expr \
+    'let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv "FY_JSON"))).elements; in builtins.concatStringsSep "" (builtins.concatMap (n: map (p: "${n} ${p}\n") e.${n}.storePaths) (builtins.attrNames e))' \
+    >"${scratch}/entries" 2>/dev/null || true
+  while read -r name path; do
+    if [ "$(readlink -f "${path}/bin/fy")" = "${program}" ]; then
+      printf %s "${name}"
+      return 0
+    fi
+  done <"${scratch}/entries"
+  printf v5
 }
 
 # When the newest version of the flake was made (its commit's time), read by nix itself. Empty when it cannot be read, and also when
@@ -117,7 +136,19 @@ runs_well() {
   answer="$(fy daemon status 2>/dev/null)" && ! grep -q OUTSIDE <<<"${answer}"
 }
 
-# The one way out. Ferretry runs again if it ran before, and only then is said how it ended.
+# Start it, and keep what it said: the last line of a start that failed is the reason a person reads. Into a file and not a pipe: a
+# daemon that keeps the pipe would hold this script.
+start_ferretry() {
+  fy daemon restart >"${scratch}/start" 2>&1 9<&- && result=0 || result=1
+  cat "${scratch}/start"
+  return "${result}"
+}
+
+why_not() {
+  { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^[^[:alnum:]~/]*//' "${scratch}/start" 2>/dev/null || true; } | awk 'NF { last = $0 } END { print substr(last, 1, 400) }'
+}
+
+# The one way out. Ferretry runs, also when it was off before, and only then is said how it ended.
 finish() {
   status=$?
   verdict="✅"
@@ -131,7 +162,7 @@ finish() {
     # restart that meets one half started fails. The next one finds it running and puts it under the service.
     # A restart also gives up on a service that is only slow to settle, so it is looked at once more before the next try.
     for pause in 5 15 40; do
-      fy daemon restart 9<&- && break
+      start_ferretry && break
       echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"
       sleep "${pause}"
       runs_well && break
@@ -139,14 +170,12 @@ finish() {
     if ! runs_well; then
       status=1
       verdict="${verdict/✅/❌}"
-      said="${said%.}. But Ferretry does not run as it should yet. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart; fy daemon logs says why"
+      reason="$(why_not)"
+      said="${said%.}. But Ferretry does not run as it should yet${reason:+: ${reason%.}}. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart"
+      [ "${updated}" = no ] || said="${said}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"
+    elif [ "${off}" = yes ]; then
+      said="${said%.}. Ferretry was off before and runs now"
     fi
-  fi
-  # Asked now and not at the stop: anybody's fy command may have started it since, on whatever version was there then.
-  if [ "${off}" = yes ] && is_running; then
-    said="${said%.}. Ferretry was off before, but was started meanwhile: run fy daemon restart, so that it runs the version you have now"
-  elif [ "${off}" = yes ]; then
-    said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"
   fi
   rm -rf "${scratch}"
   # Nix can leave its progress on an open row: the last line gets one of its own.
@@ -157,12 +186,21 @@ finish() {
 
 # A stop that is refused (a folder the service does not serve) leaves Ferretry running, and that is what is said.
 stop_ferretry() {
-  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; else off=yes; fi
+  if ! is_running && [ ! -e "${home}/run/daemon.json" ]; then off=yes; fi
+  stopped=yes
   if ! fy daemon stop; then
     if is_running; then stopped=no; fi
     fail "Ferretry could not be stopped"
   fi
   touch "${scratch}/stopped"
+}
+
+# Nothing to update, but it does not run: `finish` starts it.
+start_if_off() {
+  is_running || {
+    off=yes
+    stopped=yes
+  }
 }
 
 # A daemon of this folder that lives, also one that is only starting: it says so in `run/` once it is up, seconds after it began
@@ -230,7 +268,7 @@ update() {
     newest="$(newest_made "${flake%%#*}")"
     [ -n "${newest}" ] || fail "could not read when the newest version was made, so nobody knows whether it is newer than yours"
     if [ "${newest}" -le "${FY_UPDATE_STAMP}" ]; then
-      is_running || off=yes
+      start_if_off
       said="You already have the newest version of ${flake}. Nothing was changed."
       return 0
     fi
@@ -239,7 +277,7 @@ update() {
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")" || fail "the new version could not be built"
   if [ "${built}" = "${held}" ]; then
     # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
-    is_running || off=yes
+    start_if_off
     # GitHub answers a computer only so often in an hour. Nix then takes what it knew before, and says so in passing.
     if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep -E 'using cached version|continuing with the most recent version' >/dev/null; then
       fail "GitHub did not answer just now, so nobody knows whether there is a newer version. Try again in an hour"
@@ -265,6 +303,7 @@ update() {
   now="$(program_now)"
   [ -n "${now}" ] || fail "nix does not say which version it holds now"
   [ "${now}" != "${held}" ] || fail "nix still holds the old version"
+  updated=yes
   said="Ferretry is updated. The copy from before is at ${copy}"
 }
 

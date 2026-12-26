@@ -3,8 +3,8 @@ import { DaemonReplacedError } from '../../../src/session/session-error.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
 import { RELAY_CLOSE_CODES } from '../../../src/session/wire/index.ts';
-import { nixUpdateWithCopy, PREVIEW_INSTALLER } from '@ferretry/std';
-import { describeStop, nixWay, type StopKind, type StopWay, stopOf } from '../../../src/shell/machine-stop.ts';
+import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
+import { describeStop, type StopKind, stopOf } from '../../../src/shell/machine-stop.ts';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -13,12 +13,6 @@ import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
  * THE STATE MAPPING of the full-page "cannot use this machine" screen: every end state the runtime can be in for a machine
  * maps to exactly one page, and a machine that works (or only has one plugin blocked) maps to none.
  */
-
-const wayOf = (stop: { readonly ways?: readonly StopWay[] }, id: StopWay['id']): StopWay => {
-  const way = stop.ways?.find(candidate => candidate.id === id);
-  if (way === undefined) throw new Error(`no ${id} way on the page`);
-  return way;
-};
 
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -349,22 +343,16 @@ describe('the words of each page', () => {
     expect(stop.headline).toBe('This app and Orbstack machine are different builds');
     expect(stop.why).not.toContain('newer than this app');
     expect(stop.why).toContain('Both say version 5.0.0');
-    // `fy update` says "already up to date" on equal versions, so the page shows the two lines that really move it.
-    expect(stop.command).toBeUndefined();
-    expect(wayOf(stop, 'nix').command).toBe(nixUpdateWithCopy('v5'));
-    expect(wayOf(stop, 'installer').command).toBe(PREVIEW_INSTALLER);
-    expect(stop.ways?.map(way => way.command)).not.toContain('fy update');
+    expect(stop.command).toBe(UPDATE_LINE);
     expect(stop.why).toBe(
       'Both say version 5.0.0, so the app cannot tell which is older. Reload once. If this page comes back, update Orbstack machine.',
     );
-    expect(stop.next).toBeUndefined();
-    expect(wayOf(stop, 'nix').note).toBe(
-      'This keeps a copy of your data first. Run this in a terminal on Orbstack machine:',
+    expect(stop.next).toBe(
+      'Run this in a terminal on Orbstack machine: it keeps a copy of your data, then updates and starts Ferretry.',
     );
     expect(stop.primary.action).toBe('reload');
-    // The name hint is small, below the command, in front of the reference line, and only beside the nix command.
     expect(stop.reference).toBe(
-      'Is the Nix entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, update it the way you installed it, then run fy daemon restart. Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
+      'Reference: asks, vault, ferrets and mailbox were built differently in this app and on that machine.',
     );
   });
 
@@ -380,30 +368,43 @@ describe('the words of each page', () => {
     expect(stop.command).toBeUndefined();
   });
 
-  test('a machine older on the same version is told the nix upgrade, because `fy update` says it is up to date', () => {
+  test('a machine older on the same version gets ONE line and one sentence: no question which install it is', () => {
     const older = describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' });
-    expect(wayOf(older, 'nix').command).toBe(nixUpdateWithCopy('v5'));
-    expect(wayOf(older, 'nix').note).toBe('This keeps a copy of your data first. Run this in a terminal on laptop:');
-    expect(older.reference).toContain(
-      'Is the Nix entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, update it the way you installed it, then run fy daemon restart.',
+    expect(older.command).toBe(UPDATE_LINE);
+    expect(older.why).toBe(
+      'Run this in a terminal on laptop: it keeps a copy of your data, then updates and starts Ferretry.',
     );
-    const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
-    expect(plain.command).toBe('fy update');
-    // `fy update` is the right command there: no nix hint, but the machine is named all the same.
-    expect(plain.next).toBe('Run this in a terminal on laptop:');
-    expect(plain.reference).not.toContain('nix profile');
+    expect(older.next).toBeUndefined();
+    expect(older.reference).toBe('Reference: versions differ.');
+    expect(`${older.headline} ${older.why}`).not.toMatch(/nix|installed|~\/|\?/iu);
+    // The script finds the way itself; the line is one fixed commit of it and takes no word.
+    expect(UPDATE_LINE).toMatch(
+      /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/update\.sh\)$/u,
+    );
   });
 
-  test('the update page makes no promise that it opens by itself, and says to press Reload if it is still here', () => {
-    for (const sameVersion of [undefined, '5.0.0'] as const) {
-      const stop = describeStop({
-        kind: 'needs-update',
-        machine: 'laptop',
-        ...(sameVersion === undefined ? {} : { sameVersion }),
-      });
-      expect(stop.why).toBe('This app is newer than laptop. Update it, then press Reload if this page is still here.');
-      expect(stop.why).not.toMatch(/by itself|\d+ seconds|then reload here/u);
+  test('all the rest is under "It did not work": what the line says, another folder, and a Mac', () => {
+    for (const kind of ['needs-update', 'needs-reload'] as const) {
+      const { trouble } = describeStop({ kind, machine: 'laptop', sameVersion: '5.0.0' });
+      expect(trouble?.note).toContain('says what is wrong and what to do');
+      expect(trouble?.note).toContain('Run export FY_HOME=<that folder>');
+      expect(trouble?.ways.map(way => [way.heading, way.command])).toEqual([
+        ['On a Mac, installed with the install line', PREVIEW_INSTALLER],
+        ['On a Mac, installed with Nix', undefined],
+      ]);
+      const [installer, nix] = trouble?.ways ?? [];
+      // The copy comes before the line that makes none, and before the upgrade.
+      expect(installer?.note).toStartWith('This makes no copy of your data. To keep one, first run fy daemon stop');
+      expect(nix?.note.indexOf('copy the folder')).toBeLessThan(nix?.note.indexOf('nix profile upgrade') ?? -1);
     }
+  });
+
+  test('a machine on another version number keeps `fy update`, and makes no promise that the page opens by itself', () => {
+    const plain = describeStop({ kind: 'needs-update', machine: 'laptop' });
+    expect(plain.command).toBe('fy update');
+    expect(plain.next).toBe('Run this in a terminal on laptop:');
+    expect(plain.why).toBe('This app is newer than laptop. Update it, then press Reload if this page is still here.');
+    expect(plain.trouble).toBeUndefined();
   });
 
   test('no page words carry a backtick', () => {
@@ -418,80 +419,12 @@ describe('the words of each page', () => {
           stop.headline,
           stop.why,
           stop.next ?? '',
-          stop.check ?? '',
+          stop.trouble?.note ?? '',
           stop.reference,
-          ...(stop.ways ?? []).flatMap(way => [way.heading, way.note]),
+          ...(stop.trouble?.ways ?? []).flatMap(way => [way.heading, way.note]),
         ].join(' '),
       ).not.toContain('`');
     }
-  });
-
-  test('the nix update is always the one short line: the script at a fixed 40-character commit, the word update and the entry, never a bare upgrade', () => {
-    for (const stop of [
-      describeStop({ kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' }),
-      describeStop({ kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' }),
-    ]) {
-      const line = wayOf(stop, 'nix').command ?? '';
-      expect(line).toBe(nixUpdateWithCopy('v5'));
-      expect(line).toMatch(
-        /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/nix-update\.sh\) update v5$/u,
-      );
-      expect(line).not.toContain('nix profile upgrade');
-    }
-  });
-
-  test('an entry name the line cannot hold gives the steps in words and no ready line, never a broken page', () => {
-    for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
-      const way = nixWay('laptop', entry);
-      expect(way.command, entry).toBeUndefined();
-      expect(way.heading).toBe('You installed with Nix');
-      expect(way.note).toContain('fy daemon stop');
-      expect(way.note).toContain('copy the folder');
-      expect(way.note).toContain('fy daemon restart');
-    }
-    expect(nixWay('laptop', 'v5').command).toBe(nixUpdateWithCopy('v5'));
-  });
-
-  test('the update page names BOTH ways: the install line (the one spelling, no copy) and the Nix line (with the copy), and says how to tell them apart', () => {
-    for (const facts of [
-      { kind: 'needs-update', machine: 'laptop', sameVersion: '5.0.0' },
-      { kind: 'needs-reload', machine: 'laptop', sameVersion: '5.0.0' },
-    ] as const) {
-      const stop = describeStop(facts);
-      expect(stop.check).toBe(
-        'Not sure? Run command -v fy there. A path with nix in it means Nix, one with .local/bin means the install line.',
-      );
-      expect(stop.ways?.map(way => way.heading)).toEqual([
-        'You installed with Nix',
-        'You installed with the install line (curl or wget)',
-      ]);
-      const installer = wayOf(stop, 'installer');
-      expect(installer.command).toBe(PREVIEW_INSTALLER);
-      expect(installer.note).toBe(
-        'Not for a Nix install: it would put a second Ferretry beside it, and the Nix line would stop working. This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The line restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. Run this in a terminal on laptop:',
-      );
-      expect(installer.after).toBe('If this page is still here afterwards, wait two minutes and run the line again.');
-      // The copy comes before anything the line does.
-      expect(installer.note.indexOf('To keep one')).toBeLessThan(
-        installer.note.indexOf('The line restarts the daemon'),
-      );
-      // "keeps a copy" belongs to the Nix line only, wherever it is said on the page.
-      const said = (text: string): boolean => text.includes('keeps a copy');
-      expect(said(installer.note)).toBe(false);
-      expect(said(wayOf(stop, 'nix').note)).toBe(true);
-      expect(said([stop.why, stop.next ?? '', stop.check ?? '', stop.reference].join(' '))).toBe(false);
-      // The small print keeps the other entry name and the other folder; the installer is no longer its business.
-      expect(stop.reference).toContain('Is the Nix entry called something else');
-      expect(stop.reference).toContain('FY_HOME');
-      expect(stop.reference).not.toContain('with the installer');
-    }
-  });
-
-  test('the update page with different version numbers keeps only `fy update`: no ways, no check line', () => {
-    const stop = describeStop({ kind: 'needs-update', machine: 'laptop' });
-    expect(stop.command).toBe('fy update');
-    expect(stop.ways).toBeUndefined();
-    expect(stop.check).toBeUndefined();
   });
 
   test('a reference with any other cause keeps its own words', () => {

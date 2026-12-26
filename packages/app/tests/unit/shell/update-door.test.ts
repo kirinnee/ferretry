@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { describeStop, waysOfDoor } from '../../../src/shell/machine-stop.ts';
 import { UpdateDoorStore } from '../../../src/shell/update-door.ts';
 import { updateNowWords } from '../../../src/shell/update-now.tsx';
@@ -142,27 +143,29 @@ describe('one press on a machine that is behind', () => {
 
 describe('the ways on the page of a machine that is behind', () => {
   const stop = describeStop({ kind: 'needs-update', machine: 'office', sameVersion: '5.0.0' });
-  const ids = (way: { can: string; way: string } | undefined) => waysOfDoor(stop, 'office', way).ways?.map(it => it.id);
 
-  test('no door: both lines as before', () => {
-    expect(ids(undefined)).toEqual(['nix', 'installer']);
-    expect(ids({ can: 'line', way: 'other' })).toEqual(['nix', 'installer']);
+  test('no door, or one that names no way: the one line stays', () => {
+    expect(waysOfDoor(stop, 'office', undefined)).toBe(stop);
+    expect(waysOfDoor(stop, 'office', { can: 'line', way: 'other' })).toBe(stop);
+    expect(stop.command).toBe(UPDATE_LINE);
   });
 
-  test('a press: only the short command stays under the button', () => {
+  test('a press: only the button is seen; the short command is under "It did not work"', () => {
     const page = waysOfDoor(stop, 'office', { can: 'press', way: 'nix' });
-    expect(page.ways).toEqual([
-      { id: 'here', heading: 'Or in a terminal', note: 'The same on office itself:', command: 'fy update' },
-    ]);
     expect(page.why).toBe('This app is newer than office. One press updates it.');
-    expect(page.check).toBeUndefined();
-    expect(page.reference).not.toContain('nix profile list');
+    expect([page.command, page.next]).toEqual([undefined, undefined]);
+    expect(page.trouble).toEqual({
+      ways: [{ id: 'here', heading: 'Update in a terminal', note: 'The same on office itself:', command: 'fy update' }],
+    });
   });
 
-  test('a Mac: its own line, and with Nix the steps in words, because that line is for Linux', () => {
-    expect(ids({ can: 'line', way: 'mac' })).toEqual(['installer']);
-    const nix = waysOfDoor(stop, 'office', { can: 'line', way: 'mac-nix' }).ways;
-    expect(nix).toHaveLength(1);
-    expect([nix?.[0]?.id, nix?.[0]?.command]).toEqual(['nix', undefined]);
+  test('a Mac: its own line, and with Nix the steps in words, because the one line is for Linux', () => {
+    const mac = waysOfDoor(stop, 'office', { can: 'line', way: 'mac' });
+    expect(mac.command).toBe(PREVIEW_INSTALLER);
+    expect(mac.next).toStartWith('This makes no copy of your data.');
+    const nix = waysOfDoor(stop, 'office', { can: 'line', way: 'mac-nix' });
+    expect(nix.command).toBeUndefined();
+    expect(nix.next).toContain('nix profile upgrade --refresh');
+    for (const page of [mac, nix]) expect(JSON.stringify(page)).not.toContain('update.sh');
   });
 });

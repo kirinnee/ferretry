@@ -259,13 +259,23 @@ describe('installed with the install line', () => {
     expect(it.build()).toBe('fyd new');
   });
 
-  test('the newest version is there and off: it stays off, and no copy is made', () => {
+  test('the newest version is there and off: it is started, and no copy is made', () => {
     const it = machine({ nothingNew: true, running: false });
     const ran = it.run();
     expect(ran.code).toBe(0);
-    expect(ran.last).toStartWith('✅ You already have the newest version, and nothing was changed. Ferretry is off');
-    expect(ran.calls).toEqual([]);
+    expect(ran.last).toBe(
+      '✅ You already have the newest version. Nothing was changed. Ferretry was off before and runs now.',
+    );
+    expect(ran.calls).toEqual(['fy daemon restart']);
+    expect(it.running()).toBe(true);
     expect(it.beside()).toEqual([]);
+  });
+
+  test('there is no newer version than this one, and it is off: it is started', () => {
+    const it = machine({ running: false });
+    const ran = it.run({ FY_UPDATE_STAMP: String(STAMP + 1) });
+    expect([ran.code, ran.calls, it.build(), it.running()]).toEqual([0, ['fy daemon restart'], 'fyd old', true]);
+    expect(ran.last).toEndWith('Nothing was changed. Ferretry was off before and runs now.');
   });
 
   test('the installer fails after the stop: Ferretry runs again, and the copy is named', () => {
@@ -302,7 +312,9 @@ describe('installed with the install line', () => {
     expect(ran.code).toBe(1);
     expect(it.build()).toBe('fyd new');
     expect(kept(it)).toHaveLength(1);
-    expect(ran.last).toEndWith(`The programs from before are at ${join(it.user, kept(it)[0] ?? '')}.`);
+    expect(ran.last).toContain(
+      `The programs from before are at ${join(it.user, kept(it)[0] ?? '')}. How to go back: https://`,
+    );
   });
 
   test('after a good update the programs from before are not kept: only the copy of the data is', () => {
@@ -355,13 +367,37 @@ describe('installed with the install line', () => {
     expect(ran.calls).not.toContain(INSTALLED);
   });
 
-  test('Ferretry was off before: it is updated and stays off', () => {
+  test('Ferretry was off before: it is updated, and it runs', () => {
     const it = machine({ running: false });
     const ran = it.run();
     expect(ran.code).toBe(0);
-    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED.replace('service=1', 'service=0')]);
-    expect(ran.last).toContain('Ferretry was off before and still is');
-    expect(it.running()).toBe(false);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
+    expect(ran.last).toEndWith('Ferretry was off before and runs now.');
+    expect(it.running()).toBe(true);
+  });
+
+  test('Ferretry was off before and the installer fails: the version from before runs', () => {
+    const it = machine({ running: false, installer: 'exit 1' });
+    const ran = it.run();
+    expect([ran.code, it.running(), it.build()]).toEqual([1, true, 'fyd old']);
+    expect(ran.last).toEndWith('Ferretry was off before and runs now.');
+  });
+
+  test('it does not start: the last line gives the reason that the start gave, without its colours', () => {
+    const it = machine({
+      running: false,
+      nothingNew: true,
+      before: {
+        'fy daemon restart':
+          "printf 'starting\\n\\033[31m✖ the port 7421 is taken by another program.\\033[0m\\n' >&2; exit 1",
+      },
+    });
+    const ran = it.run();
+    expect(ran.code).toBe(1);
+    expect(ran.last).toContain(
+      'But Ferretry does not run as it should yet: the port 7421 is taken by another program. Wait a minute',
+    );
+    expect(ran.last).not.toContain('runs now');
   });
 
   test('the folder is a link: the data itself is copied, and the installer gets the name the service knows', () => {

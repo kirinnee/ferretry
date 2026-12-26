@@ -87,6 +87,15 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 /** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
+/** The commit of `scripts/release/update.sh` that {@link UPDATE_LINE} runs, as {@link NIX_UPDATE_SCRIPT_COMMIT} is for the Nix script. */
+export const UPDATE_SCRIPT_COMMIT = '950292dac82f4cd2d0bdeb3c5104699cbacf473f';
+
+/**
+ * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the
+ * data first and ends with Ferretry running. For a computer whose own `fy update` is too old to do it.
+ */
+export const UPDATE_LINE = `bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/${UPDATE_SCRIPT_COMMIT}/scripts/release/update.sh)`;
+
 /** The one-line installer for a computer that has `wget` and no `curl` (an Ubuntu desktop); `sh`, as INSTALLATION.md gives it. */
 export const wgetInstaller = (tag: string | undefined): string => {
   const release = releaseVersionOfTag(tag);

@@ -22,7 +22,7 @@ set -euo pipefail
 #   - The programs from before stand beside the copy until the new ones run. An installer that broke off half way gets them put back;
 #     when all the new ones are in and do not run, the last line says where the old ones are.
 #   - Ferretry that was stopped by this script is started again, also after Ctrl-C, and the last line says what is true.
-#     One that was off before stays off.
+#     One that was off before runs too: an update always ends with Ferretry on. When it does not start, that line says why.
 #   - It deletes nothing of yours.
 #
 # Functions, against the shell rules' default: `main` keeps a cut download from running, and `finish` is the one way out after
@@ -72,7 +72,7 @@ main() {
   [ -z "${FY_DAEMON_BIN:-}" ] || fail "FY_DAEMON_BIN names another program: run unset FY_DAEMON_BIN, then this line again"
 
   case "$(readlink -f "${fy}")" in
-  /nix/store/*) by_nix "${1:-v5}" ;;
+  /nix/store/*) by_nix "${1:-}" ;;
   "$(readlink -m "${HOME}/.local/bin")/fy") by_installer ;;
   *) fail "I do not know how this Ferretry was installed: it is ${fy}. Update it the way you installed it" ;;
   esac
@@ -125,6 +125,7 @@ by_installer() {
   need_space
   get_names
   if is_older; then
+    start_if_off
     said="There is no newer version than the one you have. Nothing was changed"
     return 0
   fi
@@ -138,7 +139,8 @@ by_installer() {
     return 0
   fi
   if same_programs && is_off; then
-    said="You already have the newest version, and nothing was changed. Ferretry is off: fy daemon restart starts it"
+    start_if_off
+    said="You already have the newest version. Nothing was changed"
     return 0
   fi
 
@@ -151,12 +153,9 @@ by_installer() {
   keep_programs
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
-  service=1
-  [ "${off}" = no ] || service=0
   VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
-    FY_INSTALL_SERVICE="${service}" FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
-  said="Ferretry is updated. The copy from before is at ${copy}"
-  [ "${off}" = yes ] || said="${said}. Now press Reload in the app"
+    FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
+  said="Ferretry is updated. The copy from before is at ${copy}. Now press Reload in the app"
 }
 
 # The release has only the newest programs, so these are the last ones of the build that runs here. They get their name when all are there.
@@ -251,6 +250,12 @@ is_off() {
   ! is_running && [ ! -e "${home}/run/daemon.json" ] && ! is_starting
 }
 
+# Nothing to update, but it does not run: `finish` starts it.
+start_if_off() {
+  is_running || stopped=yes
+  if is_off; then off=yes; fi
+}
+
 # A daemon of this folder that lives, also one that is only starting and says so nowhere yet; as in nix-update.sh. A daemon's
 # helpers run the same program with a word of their own and are left out by it; a word that is not known here counts as a daemon.
 is_starting() {
@@ -274,7 +279,8 @@ runs_well() {
 
 # A stop that is refused leaves Ferretry running, and that is what is said.
 stop_ferretry() {
-  if is_running || [ -e "${home}/run/daemon.json" ]; then stopped=yes; else off=yes; fi
+  if ! is_running && [ ! -e "${home}/run/daemon.json" ]; then off=yes; fi
+  stopped=yes
   if ! "${fy}" daemon stop; then
     if is_running; then stopped=no; fi
     fail "Ferretry could not be stopped"
@@ -312,7 +318,19 @@ copy_folder() {
   sync -f "$1"
 }
 
-# The one way out. Ferretry runs again if it ran before, and only then is said how it ended.
+# Start it, and keep what it said: the last line of a start that failed is the reason a person reads. Into a file and not a pipe: a
+# daemon that keeps the pipe would hold this script.
+start_ferretry() {
+  "${fy}" daemon restart >"${scratch}/start" 2>&1 9<&- && result=0 || result=1
+  cat "${scratch}/start"
+  return "${result}"
+}
+
+why_not() {
+  { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^[^[:alnum:]~/]*//' "${scratch}/start" 2>/dev/null || true; } | awk 'NF { last = $0 } END { print substr(last, 1, 400) }'
+}
+
+# The one way out. Ferretry runs, also when it was off before, and only then is said how it ended.
 finish() {
   status=$?
   verdict="✅"
@@ -331,7 +349,7 @@ finish() {
   # Ferretry that still answers now can be off a second later.
   if [ "${stopped}" = yes ] && { [ "${status}" != 0 ] || ! runs_well; }; then
     for pause in 5 15 40; do
-      "${fy}" daemon restart 9<&- && break
+      start_ferretry && break
       echo "📝 Ferretry does not run as it should yet, looking again in ${pause} seconds"
       sleep "${pause}"
       runs_well && break
@@ -339,13 +357,14 @@ finish() {
     if ! runs_well; then
       status=1
       verdict="${verdict/✅/❌}"
-      said="${said%.}. But Ferretry does not run as it should yet. Wait a minute and run fy daemon status. If it is off or outside its service, run fy daemon restart"
+      reason="$(why_not)"
+      said="${said%.}. But Ferretry does not run as it should yet${reason:+: ${reason%.}}. Wait a minute and run fy daemon status. If it is off or outside its service, run fy daemon restart"
     fi
   fi
   if [ -n "${keep}" ]; then
-    if [ "${status}" = 0 ] || [ "${back}" = yes ]; then rm -rf "${keep}"; else said="${said%.}. The programs from before are at ${keep}"; fi
+    if [ "${status}" = 0 ] || [ "${back}" = yes ]; then rm -rf "${keep}"; else said="${said%.}. The programs from before are at ${keep}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"; fi
   fi
-  if [ "${off}" = yes ] && ! is_running; then said="${said%.}. Ferretry was off before and still is: fy daemon restart starts it"; fi
+  if [ "${off}" = yes ] && runs_well; then said="${said%.}. Ferretry was off before and runs now"; fi
   rm -rf "${scratch}" ${work:+"${work}"}
   echo
   if [ "${status}" = 0 ]; then echo "${verdict} ${said%.}."; else echo "${verdict} ${said%.}." >&2; fi

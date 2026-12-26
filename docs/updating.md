@@ -133,13 +133,21 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   ([The standalone binary](#the-standalone-binary)).
 - **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
-  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Never
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
-  line names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
+  line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
+
+#### A computer that is too old for the press
+
+The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
+
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/update.sh)
+```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
 (`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
@@ -158,7 +166,7 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 **`fy update` (also spelled `fy daemon update`) takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
 
-- **A build from before Dec 26, 2026 has no such `fy update`:** it needs one line once, see [Going back to an older build](#going-back-to-an-older-build).
+- **A build from before Dec 26, 2026 has no such `fy update`:** it needs [the one line](#a-computer-that-is-too-old-for-the-press) once.
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
 - **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
@@ -210,7 +218,7 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
-To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
+**Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
 
 ```bash
 bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) update v5
@@ -244,6 +252,18 @@ Limits:
 Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
 
 Linux only. On a Mac the script refuses.
+
+**Installed with the install line.** An update keeps the programs from before only when the new ones do not run; its last line names both folders. Restart the computer first: that ends the ferrets, which would go on writing. Then, with the date of your copy in place of `<date>`:
+
+```bash
+fy daemon stop
+mv ~/.ferretry ~/.ferretry-newer
+cp -a ~/.ferretry-before-<date> ~/.ferretry
+cp --remove-destination ~/.ferretry-before-<date>.programs/* ~/.local/bin/
+fy daemon restart
+```
+
+What you did since the copy is in `~/.ferretry-newer`. What is said above about the app and about paired browsers holds here too.
 
 ### Back to one Ferretry when the installer ran on a Nix computer
 
