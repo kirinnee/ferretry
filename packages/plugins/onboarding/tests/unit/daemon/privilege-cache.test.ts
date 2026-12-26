@@ -118,8 +118,9 @@ describe('the installer with the kept answer', () => {
     const { cache, box } = counted();
     const slow = slowChild();
     const installer: ToolsInstaller = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => slow.child,
-      read: async () => await readTools({ probe, privilege: cache.get }),
+      read: async () => await readTools({ probe, privilege: cache.get, fonts: async () => 'present' }),
       privilege: cache.fresh,
       audit: async () => undefined,
     });
@@ -132,7 +133,7 @@ describe('the installer with the kept answer', () => {
       now: () => instantFromEpochMs(0),
       busy: () => installer.current()?.state === 'running',
     });
-    const reads = async () => await readTools({ probe, privilege: busyCache.get });
+    const reads = async () => await readTools({ probe, privilege: busyCache.get, fonts: async () => 'present' });
     for (let i = 0; i < 10; i += 1) await reads();
     expect(box.asks).toBe(1);
     const before = box.asks;
@@ -161,11 +162,12 @@ describe('the installer with the kept answer', () => {
     };
     let started = 0;
     const installer = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => {
         started += 1;
         return slowChild().child;
       },
-      read: async () => await readTools({ probe, privilege: async () => 'free' }),
+      read: async () => await readTools({ probe, privilege: async () => 'free', fonts: async () => 'present' }),
       privilege: async () => 'free',
       audit: async () => undefined,
     });
@@ -188,11 +190,12 @@ describe('the installer with the kept answer', () => {
     let children = 0;
     const slow = slowChild();
     const installer = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => {
         children += 1;
         return slow.child;
       },
-      read: async () => await readTools({ probe, privilege: async () => 'free' }),
+      read: async () => await readTools({ probe, privilege: async () => 'free', fonts: async () => 'present' }),
       privilege: async () => 'free',
       audit: async () => undefined,
     });

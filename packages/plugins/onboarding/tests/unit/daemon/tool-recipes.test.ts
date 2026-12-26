@@ -38,9 +38,9 @@ describe('managerFor', () => {
 });
 
 describe('toolsFor', () => {
-  test('Xvfb and x11vnc are Linux only; cloudflared is a Mac tool (on Linux it is a link to a website); the rest apply everywhere', () => {
+  test('Xvfb, x11vnc and the fonts are Linux only; cloudflared is a Mac tool (on Linux it is a link to a website); the rest apply everywhere', () => {
     expect(toolsFor('linux')).toEqual(TOOL_IDS.filter(id => id !== 'cloudflared'));
-    expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11'));
+    expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11' && id !== 'fonts'));
   });
 });
 
@@ -121,6 +121,15 @@ describe('what a person runs by hand', () => {
   test('Nix gets a nix profile line and nothing is run for it', () => {
     expect(byHandOf('nix', 'tmux')).toBe('nix profile install nixpkgs#tmux');
     expect(commandOf('nix', 'tmux')).toBeUndefined();
+  });
+  test('fonts: the package of each system, and by Nix the link that shows Chrome the profile’s fonts', () => {
+    expect(commandOf('apt', 'fonts')?.command).toBe('one fonts $apt install -y fonts-liberation');
+    expect(commandOf('dnf', 'fonts')?.command).toBe('one fonts dnf install -y liberation-fonts');
+    expect(byHandOf('apt', 'fonts')).toBe('sudo apt-get install -y fonts-liberation');
+    expect(byHandOf('dnf', 'fonts')).toBe('sudo dnf install -y liberation-fonts');
+    expect(byHandOf('nix', 'fonts')).toBe(
+      'nix profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix',
+    );
   });
   test('every tool has a non-empty line on every manager', () => {
     for (const manager of ['apt', 'dnf', 'brew', 'nix', 'none'] as const)

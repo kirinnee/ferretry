@@ -79,7 +79,8 @@ The owner chose friendliness here: **"once we unlock the app with a passkey, fee
   locks it again.
 - **Except adding access.** Pairing a new device, or giving a device more, always asks for a fresh
   passkey for that act.
-- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, moving a ferret to another
+- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, installing tools on this computer (where sudo asks, the
+  password goes to one sudo and is never kept: [details](security/tools-password.md)), moving a ferret to another
   machine (on each machine) and choosing
   "Use automatically" for an account always ask for a fresh passkey too, whether or not the unlock is on
   (owner ruling 2026-12-17). Approving a plugin and choosing "Use automatically" ask it of every caller, so the

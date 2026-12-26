@@ -54,6 +54,8 @@ export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
     need: 'recommended',
     linuxOnly: true,
   },
+  // A server often has no font at all: Chrome then draws every page empty, without a word.
+  fonts: { label: 'Fonts', use: 'so browser pages are not empty', need: 'recommended', linuxOnly: true },
   gh: { label: 'gh', use: 'GitHub from the command line', need: 'extra' },
   jq: { label: 'jq', use: 'reading JSON in scripts', need: 'extra' },
   cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra', darwinOnly: true },
@@ -169,6 +171,7 @@ const APT: Partial<Record<ToolId, Recipe>> = {
   git: pkg('git', 'apt-get', 'git'),
   chrome: { lines: APT_CHROME, from: APT_CHROME_FROM },
   x11: pkg('x11', 'apt-get', 'xvfb', 'x11vnc'),
+  fonts: pkg('fonts', 'apt-get', 'fonts-liberation'),
   gh: pkg('gh', 'apt-get', 'gh'),
   jq: pkg('jq', 'apt-get', 'jq'),
 };
@@ -178,6 +181,7 @@ const DNF: Partial<Record<ToolId, Recipe>> = {
   git: pkg('git', 'dnf', 'git'),
   chrome: { lines: DNF_CHROME, from: DNF_CHROME_FROM },
   x11: pkg('x11', 'dnf', 'xorg-x11-server-Xvfb', 'x11vnc'),
+  fonts: pkg('fonts', 'dnf', 'liberation-fonts'),
   gh: pkg('gh', 'dnf', 'gh'),
   jq: pkg('jq', 'dnf', 'jq'),
 };
@@ -251,21 +255,27 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
     if (id === 'chrome')
       return 'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list && { sudo apt-get update ; sudo apt-get install -y google-chrome-stable ; }';
     if (id === 'x11') return 'sudo apt-get install -y xvfb x11vnc';
+    if (id === 'fonts') return 'sudo apt-get install -y fonts-liberation';
     return `sudo apt-get install -y ${id}`;
   }
   if (manager === 'dnf') {
     if (id === 'chrome')
       return "printf '%s\\n' '[google-chrome]' 'name=google-chrome' 'baseurl=https://dl.google.com/linux/chrome/rpm/stable/$basearch' enabled=1 gpgcheck=1 gpgkey=https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/yum.repos.d/google-chrome.repo && sudo dnf install -y google-chrome-stable";
     if (id === 'x11') return 'sudo dnf install -y xorg-x11-server-Xvfb x11vnc';
+    if (id === 'fonts') return 'sudo dnf install -y liberation-fonts';
     return `sudo dnf install -y ${id}`;
   }
   if (manager === 'brew') {
     if (id === 'chrome') return 'brew install --cask google-chrome';
+    if (id === 'fonts') return 'brew install --cask font-liberation';
     return `brew install ${id}`;
   }
   if (manager === 'nix') {
     if (id === 'chrome') return 'nix profile install nixpkgs#chromium';
     if (id === 'x11') return 'nix profile install nixpkgs#xvfb nixpkgs#x11vnc';
+    // Chrome looks in ~/.local/share/fonts, not in the Nix profile: the link shows it the profile's fonts.
+    if (id === 'fonts')
+      return 'nix profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix';
     return `nix profile install nixpkgs#${id}`;
   }
   return `Install ${label} with your system’s package manager. Ferretry does not know which one this system uses.`;
