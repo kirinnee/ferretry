@@ -33,6 +33,6 @@ describe('the width', () => {
     expect(rule(overlay, '.fy-overlay__panel')).toContain('width: 100%;');
   });
   it('leaves running text a line that is read easily', () => {
-    expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 64ch;');
+    expect(rule(page, '.fy-ask-page')).toContain('--ask-measure: 43rem;');
   });
 });

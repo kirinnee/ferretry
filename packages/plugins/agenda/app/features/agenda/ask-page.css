@@ -224,13 +224,12 @@
   flex-direction: column;
   gap: var(--gap-md);
   min-width: 0;
-  padding: var(--ask-inset);
-  border-radius: var(--radius-panel);
-  background: var(--accent-soft);
+  /* The question and its answers stand on the page itself, on the edges of the words: no ground, no box, no line (the owner's side, 2026-12-26). The room
+     over and under them, about 16 px with the column's own gap, says that they belong together. */
+  margin-block: max(0px, calc(1rem - var(--gap-md)));
 }
 /* It ends where the words end. Another plugin's card in it (a table of changes) keeps all the room there is. */
 .fy-ask-need:not([data-owned]) {
-  box-sizing: border-box;
   max-width: var(--ask-measure);
 }
 /* What is asked is the only sign of what this is for: a step larger and stronger than the answers under it. */
@@ -240,10 +239,7 @@
 .fy-ask-need__words :is(p, h1, h2, h3, h4):first-child {
   font-weight: var(--weight-strong);
 }
-.fy-ask-need [data-agenda-after] {
-  color: var(--fg-soft, var(--fg));
-}
-/* A to-do and a long form answer in their own parts: the section is then left with nothing in it, and an empty tinted bar must not stand under them. */
+/* A to-do and a long form answer in their own parts: the section is then left with nothing in it, and must take no room under them. */
 .fy-ask-need:empty {
   display: none;
 }
@@ -462,13 +458,6 @@
   }
   .fy-ask-page {
     gap: 0;
-  }
-  /* What is asked is a band from edge to edge, so its answers stand where the text stands, not in a card in a card. */
-  .fy-ask-need,
-  .fy-ask-need:not([data-owned]) {
-    max-width: none;
-    margin-inline: calc(-1 * var(--ask-inset));
-    border-radius: 0;
   }
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);

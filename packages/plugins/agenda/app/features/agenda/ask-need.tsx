@@ -179,7 +179,7 @@ export function AskNeed({
           <strong>{picked.label}</strong>, because {because(why)}
         </p>
       )}
-      {after === undefined || choices.length + (owned === undefined ? 0 : 1) === 0 ? null : <AfterLine words={after} />}
+      {after === undefined ? null : <AfterLine words={after} />}
       {note}
       {closing === undefined ? null : (
         <div className="fy-ask-page__tools" data-ask-closing="">
