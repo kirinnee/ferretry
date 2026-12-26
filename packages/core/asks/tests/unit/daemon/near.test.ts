@@ -111,6 +111,30 @@ describe('near items: the sentence', () => {
   });
 });
 
+describe('near items: one the owner already answered', () => {
+  const answered = (title: string, more = {}) => open('A12', title, { card: 'A1', answered: true, ...more } as never);
+  it('the same question again is near, and the sentence names the result and the same item', () => {
+    const verdict = nearItem(made('Pick the relay plan', { card: 'A1' }), [
+      answered('Which relay plan should we pick?'),
+    ]);
+    const said = nearSentence(verdict as never, '^A12', 'fy', 'item', 'item');
+    should(said).containEql('which the owner already answered').and.not.containEql('which is open');
+    should(said).containEql('fy agenda done A12 --result').and.containEql('fy agenda put A12 --file f');
+    should(said).containEql('add the item file again with --new --reason');
+  });
+  it('another question on the same topic is not: sharing its words is enough only while the other one is open', () => {
+    const fresh = made('Approve the release notes', { card: 'A1' });
+    should(nearItem(fresh, [answered('Approve the release date')])).be.undefined();
+    should(nearItem(fresh, [answered('Approve the release date', { answered: false })])).not.be.undefined();
+  });
+  it("another ferret's: whose it is, never a command that is refused", () => {
+    const verdict = nearItem(made('Pick the relay plan'), [answered('Pick the relay plan', { from: 'bob' })]);
+    const said = nearSentence(verdict as never, '^A12');
+    should(said).containEql('which the owner already answered').and.containEql('fy send bob');
+    should(said).not.containEql('agenda put').and.not.containEql('agenda done');
+  });
+});
+
 describe('near items: the numbers the thresholds rest on (computed here, not remembered)', () => {
   it('"Test the new login screen" vs "Try the login screen change" share 2 of 6 words', () => {
     should(nearScore(made('Test the new login screen'), open('A1', 'Try the login screen change'))).be.approximately(

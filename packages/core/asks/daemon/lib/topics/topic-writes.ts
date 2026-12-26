@@ -76,8 +76,12 @@ export async function nearTopics(ctx: TopicsContext, by: string): Promise<readon
 /**
  * What a new topic or agenda of `by` may repeat. Topics: its own open ones. Agendas: the open ferret-made agendas of ANY ferret on the topic
  * (the topic is in the query, so nothing is cut before the topic is looked at); with no topic, its own open ones on every topic and on none.
- * A plugin's or the machine's agenda is never compared.
+ * A plugin's or the machine's agenda is never compared. With the open ones come those the owner answered in the last {@link ANSWERED_FOR_MS}:
+ * what came of an answer, and what is asked anew, go on that same item. A Got it they pressed is over, so it is not one of them.
  */
+/** How long an answered question is still the one a new item may repeat: three days, a weekend with its evening before. */
+const ANSWERED_FOR_MS = 72 * 60 * 60 * 1_000;
+
 export async function nearOpen(
   ctx: TopicsContext,
   by: string,
@@ -91,24 +95,28 @@ export async function nearOpen(
     raiser: string;
     topic_id: number | null;
     has_page: number | null;
+    answered: number;
   };
+  // The open ones come first, so what was answered never takes the place of one that is open.
+  const order = "ORDER BY a.state = 'open' DESC, a.id DESC LIMIT 50";
+  const since = new Date(Date.parse(ctx.deps.clock.now()) - ANSWERED_FOR_MS).toISOString();
   const base =
-    "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.state = 'open' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL";
+    "SELECT a.id, a.title, a.why, a.raiser, o.topic_id, json_type(o.body_json, '$.page') IS NOT NULL AS has_page, (a.state = 'answered' OR a.waiting = 'ferret') AS answered FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raise_key IS NULL AND r.ask_id IS NULL AND (a.state = 'open' OR (a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' AND a.closed_at >= ?))";
   const { store } = ctx.deps;
   const rows: readonly Row[] =
     kind === 'agenda' && topic === undefined
       ? // A new topic with its first item, or an item with no topic: every topic of this ferret, the same joins (an item is told from an old agenda, a Request is never compared).
-        await store.rows<Row>({ sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`, params: [by] })
+        await store.rows<Row>({ sql: `${base} AND a.raiser = ? ${order}`, params: [since, by] })
       : kind === 'agenda'
         ? [
             // Any ferret's open agendas on this topic, and this ferret's own on any topic: two reads, each cut at 50.
             ...(await store.rows<Row>({
-              sql: `${base} AND o.topic_id = ? ORDER BY a.id DESC LIMIT 50`,
-              params: [Number((topic as string).slice(1))],
+              sql: `${base} AND o.topic_id = ? ${order}`,
+              params: [since, Number((topic as string).slice(1))],
             })),
             ...(await store.rows<Row>({
-              sql: `${base} AND a.raiser = ? ORDER BY a.id DESC LIMIT 50`,
-              params: [by],
+              sql: `${base} AND a.raiser = ? ${order}`,
+              params: [since, by],
             })),
           ]
         : (
@@ -116,7 +124,7 @@ export async function nearOpen(
               sql: "SELECT id, title, why, raiser FROM asks WHERE raiser = ? AND kind = ? AND state = 'open' AND raised_by = 'agent' AND raise_key IS NULL ORDER BY id DESC LIMIT 50",
               params: [by, kind],
             })
-          ).map(row => ({ ...row, topic_id: null, has_page: 0 }));
+          ).map(row => ({ ...row, topic_id: null, has_page: 0, answered: 0 }));
   const seen = new Set<number>();
   return rows
     .filter(row => !seen.has(row.id) && seen.add(row.id))
@@ -127,6 +135,7 @@ export async function nearOpen(
       from: row.raiser,
       card: row.topic_id === null ? topic : idText(row.topic_id),
       ...(row.has_page === 1 ? { page: true } : {}),
+      ...(row.answered === 1 ? { answered: true } : {}),
     }));
 }
 
