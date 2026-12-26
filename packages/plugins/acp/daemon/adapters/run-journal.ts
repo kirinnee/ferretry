@@ -64,10 +64,33 @@ export class StateRunJournals implements RunJournals {
   readonly #open = new Map<FerretId, StateRunJournal>();
   /** Runs being made right now: their sealed values stand before their run file does, and the sweep must not take them. */
   readonly #creating = new Set<FerretId>();
+  readonly #chains = new Map<FerretId, Promise<unknown>>();
 
   constructor(private readonly deps: RunJournalDeps) {}
 
-  async create(run: AcpRun, secrets: readonly string[]): Promise<RunJournal | 'unavailable'> {
+  /** One chain per ferret for create, open, end and forget: one that starts waits for the one before it, so a removal still on its way cannot take a newer run. */
+  #serial<T>(ferret: FerretId, task: () => Promise<T>): Promise<T> {
+    const run = (this.#chains.get(ferret) ?? Promise.resolve()).then(task, task);
+    this.#chains.set(
+      ferret,
+      run.catch(() => undefined),
+    );
+    return run;
+  }
+
+  create(run: AcpRun, secrets: readonly string[]): Promise<RunJournal | 'unavailable'> {
+    return this.#serial(ferretOf(run), () => this.#create(run, secrets));
+  }
+
+  open(ferret: FerretId): Promise<RunOpening> {
+    return this.#serial(ferret, () => this.#openRun(ferret));
+  }
+
+  forget(ferret: FerretId): Promise<void> {
+    return this.#serial(ferret, () => this.#forget(ferret));
+  }
+
+  async #create(run: AcpRun, secrets: readonly string[]): Promise<RunJournal | 'unavailable'> {
     const ferret = ferretOf(run);
     if (!AcpRunSchema.safeParse(run).success) return 'unavailable';
     // The old journal is let go and its step on its way is over BEFORE anything of the new run is written: it can no longer write the
@@ -109,7 +132,7 @@ export class StateRunJournals implements RunJournals {
     cancel?.();
   }
 
-  async open(ferret: FerretId): Promise<RunOpening> {
+  async #openRun(ferret: FerretId): Promise<RunOpening> {
     await this.#open.get(ferret)?.retire();
     const read = await this.deps.state.read(ACP_RUNS, ferret).catch(() => undefined);
     if (read === undefined || !read.ok) return { kind: 'unreadable' };
@@ -160,7 +183,7 @@ export class StateRunJournals implements RunJournals {
     return runs;
   }
 
-  async forget(ferret: FerretId): Promise<void> {
+  async #forget(ferret: FerretId): Promise<void> {
     await this.#open.get(ferret)?.retire();
     await this.deps.state.remove(ACP_RUNS, ferret).catch(() => undefined);
     await this.deps.secrets.forget(ferret);
@@ -176,6 +199,7 @@ export class StateRunJournals implements RunJournals {
       dirty,
       () => this.#open.get(ferret) === journal,
       () => this.#open.delete(ferret),
+      task => this.#serial(ferret, task),
     );
     this.#open.set(ferret, journal);
     this.deps.transcripts.route(run.transcript, records => journal.commit(records, same));
@@ -217,6 +241,8 @@ class StateRunJournal implements RunJournal {
     /** Whether this is still THE journal of its ferret: one that was replaced touches nothing of the new run. */
     private readonly owns: () => boolean,
     private readonly onClose: () => void,
+    /** The ferret's chain of create, open, end and forget. */
+    private readonly chain: <T>(task: () => Promise<T>) => Promise<T>,
   ) {
     this.#run = run;
     this.#end = end;
@@ -244,6 +270,8 @@ class StateRunJournal implements RunJournal {
   async retire(): Promise<void> {
     this.close();
     await this.#queue;
+    // A sealing of renewed values on its way (it never rejects) is over before a new run seals its own over it.
+    await this.#sealing;
   }
 
   commit(records: readonly AcpRecord[], change: (run: AcpRun) => AcpRun): Promise<void> {
@@ -256,9 +284,9 @@ class StateRunJournal implements RunJournal {
     // Masked from this moment, whether or not they could be sealed.
     this.#values = longestFirst([...this.#values, ...values]);
     this.#scrub = scrubber(this.#values);
-    const sealed = this.#sealing.then(async () =>
-      this.#over ? false : (await this.deps.secrets.add(this.ferret, values)) !== undefined,
-    );
+    const sealed = this.#sealing
+      .then(async () => (this.#over ? false : (await this.deps.secrets.add(this.ferret, values)) !== undefined))
+      .catch(() => false);
     this.#sealing = sealed;
     return await sealed;
   }
@@ -273,13 +301,16 @@ class StateRunJournal implements RunJournal {
   }
 
   async end(): Promise<void> {
-    // A journal that was replaced is not the run any more: it removes nothing of the new one.
-    const mine = this.owns();
-    await this.retire();
-    if (!mine) return;
-    // The run file goes first: a value without its run is swept, a run without its value would only end and resume.
-    await this.deps.state.remove(ACP_RUNS, this.ferret).catch(() => undefined);
-    await this.deps.secrets.forget(this.ferret);
+    // On the ferret's chain, after a create that started before it: a journal that was replaced is not the run any more and removes
+    // nothing of the new one.
+    await this.chain(async () => {
+      const mine = this.owns();
+      await this.retire();
+      if (!mine) return;
+      // The run file goes first: a value without its run is swept, a run without its value would only end and resume.
+      await this.deps.state.remove(ACP_RUNS, this.ferret).catch(() => undefined);
+      await this.deps.secrets.forget(this.ferret);
+    });
   }
 
   async #step(records: readonly AcpRecord[], change: (run: AcpRun) => AcpRun): Promise<void> {
