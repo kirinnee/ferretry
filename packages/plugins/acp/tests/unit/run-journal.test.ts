@@ -81,7 +81,7 @@ function sealedFake() {
       }
       return map.get(name);
     },
-    getBytes: async (name: string) => (gate(), undefined),
+    getBytes: async (_name: string) => (gate(), undefined),
     delete: async (name: string) => (gate(), map.delete(name)),
   } as unknown as SealedDocumentHandle;
   return { map, control, handle };
