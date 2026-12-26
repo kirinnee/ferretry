@@ -16,6 +16,8 @@ const manifest = manifestOf('inbox', {
     screens: [
       { id: 'inbox', path: 'inbox', nav: { label: 'Inbox', order: 1 } },
       { id: 'thread', path: 'thread/:ferret', nav: { label: 'Thread', order: 2 } },
+      { id: 'projects', path: 'projects', nav: { label: 'Projects', order: 3 } },
+      { id: 'item', path: 'item', nav: { label: 'Item', order: 4 } },
     ],
   },
 });
@@ -23,7 +25,24 @@ const inbox = entryOf(
   manifest,
   provideToShell(
     implementApp(manifest, {
-      build: () => ({ screens: { inbox: () => <p>inbox page</p>, thread: () => <p>thread page</p> } }),
+      build: () => ({
+        screens: {
+          inbox: () => (
+            <div>
+              <h1 className="sr-only">Inbox</h1>
+              <p>inbox page</p>
+            </div>
+          ),
+          thread: () => <p>thread page</p>,
+          projects: () => (
+            <div>
+              <h1 id="own-title">Projects</h1>
+              <h2 id="own-sub">Registered</h2>
+            </div>
+          ),
+          item: () => <h1 id="own-title">Switch the booking page</h1>,
+        },
+      }),
     }),
     {},
   ),
@@ -42,6 +61,31 @@ describe('the phone title bar', () => {
     view = app.view;
     expect(q('[data-slot="phone-title"] h1')?.textContent).toBe('Inbox');
     expect(q('[data-slot="phone-title"] [data-page-theme-switch]')).not.toBeNull();
+  });
+
+  test("J12: a page heading with the bar's words is for screen readers only; the bar keeps the words on screen", async () => {
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'phone' });
+    view = app.view;
+    expect(q('#own-title')?.hasAttribute('data-phone-title-duplicate')).toBe(true);
+    expect(q('#own-title')?.tagName).toBe('H1');
+    expect(q('#own-sub')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
+    expect(q('[data-slot="phone-title"] .fy-phone-title__text')?.textContent).toBe('Projects');
+  });
+
+  test('J12: a heading with other words (an opened item) and an already hidden one (the Inbox) are left alone', async () => {
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/item', viewport: 'phone' });
+    view = app.view;
+    expect(q('#own-title')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
+    await view.unmount();
+    const other = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/inbox', viewport: 'phone' });
+    view = other.view;
+    expect(q('h1.sr-only')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
+  });
+
+  test('J12: a wide screen marks nothing', async () => {
+    const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'wide' });
+    view = app.view;
+    expect(q('#own-title')?.hasAttribute('data-phone-title-duplicate')).toBe(false);
   });
 
   test('E2 gap 31: a wide screen has no title bar (the nav already says where you are)', async () => {
