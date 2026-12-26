@@ -133,7 +133,16 @@ by_installer() {
 
   stamp="$(date +%Y%m%d-%H%M%S)"
   bin="$(dirname "$(readlink -f "${fy}")")"
+  take_kept_programs
   if [ "${mode}" = back ]; then go_back; else update_programs; fi
+}
+
+# The programs from before an update that an older updater made: it deletes its own, and the installer it ran kept them under this name.
+take_kept_programs() {
+  for kept in "${home}"-before-*.programs.kept; do
+    if [ -L "${kept}" ] || [ ! -d "${kept}" ] || [ ! -O "${kept}" ]; then continue; fi
+    if [ -e "${kept%.kept}" ]; then rm -rf --one-file-system "${kept}"; else mv -T "${kept}" "${kept%.kept}"; fi
+  done
 }
 
 update_programs() {
@@ -180,7 +189,7 @@ update_programs() {
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
-    FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
+    FY_UPDATE_KEEPS_PROGRAMS=1 FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}. Now press Reload in the app"
 }
 
