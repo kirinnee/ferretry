@@ -1263,9 +1263,15 @@ h4,
     background-size: 1100px 850px;
   }
 }
-@media (max-width: 560px) {
-  /* Room is short: fewer, smaller ferrets. The far ones stay home. */
+@media (max-width: 760px) {
+  /* Room is short: fewer ferrets. The far ones stay home. */
   .herd .pop.far {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  /* And on a phone the back row stays home too. */
+  .herd .hill:first-child .pop {
     display: none;
   }
 }
@@ -1280,5 +1286,45 @@ h4,
   .btn.alt {
     background: var(--paper);
     color: var(--ink);
+  }
+}
+
+/* The end: the same quiet ground for the words, the ferrets in their own band below. */
+.end {
+  height: auto;
+  background: var(--paper) url(paper.webp);
+}
+.end .t {
+  padding: clamp(40px, 8vh, 72px) 20px clamp(28px, 5vh, 44px);
+}
+.end .t h2 {
+  max-width: 14em;
+  margin: 0 auto;
+}
+.end .t p {
+  margin: 14px auto 24px;
+  max-width: 30em;
+  font-size: clamp(18px, 2.2vw, 21px);
+  line-height: 1.6;
+}
+.herd.endherd {
+  --h: 60px;
+  height: 400px;
+  background-position: center -460px;
+}
+@media (max-width: 760px) {
+  .herd.endherd {
+    height: 330px;
+    background-position: center -460px;
+    background-size: 1100px 850px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .end {
+    background: var(--paper);
+  }
+  .herd.endherd {
+    background-color: #343873;
+    background-blend-mode: multiply;
   }
 }
