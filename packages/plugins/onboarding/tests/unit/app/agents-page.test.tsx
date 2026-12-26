@@ -65,6 +65,8 @@ const fakeStep = () => {
       held.save = save;
     },
     busy: () => calls.push('busy'),
+    next: () => calls.push('next'),
+    say: () => undefined,
     act: (spec: { disabled?: boolean } | null) =>
       acts.push(spec === null ? 'cleared' : spec.disabled === true ? 'next-off' : 'next-on'),
   } as unknown as StepHost;
@@ -377,7 +379,7 @@ describe('Next installs what was ticked, and only that', () => {
     expect(rowText('codex')).toContain('Installing…');
     await interact(async () => {
       fail(new Error('Codex could not be installed: needs admin'));
-      await expect(running).rejects.toThrow('could not be installed');
+      await expect(running).rejects.toBeInstanceOf(SaidOnPage);
     });
     expect(rowText('codex')).not.toContain('Installing…');
   });
@@ -443,7 +445,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(sentence);
@@ -491,7 +493,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     const goOn = view?.container.querySelector<HTMLElement>('[data-install-go-on="codex"]');
@@ -520,7 +522,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
