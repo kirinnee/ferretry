@@ -6,10 +6,9 @@ const family = (key: string) => (key.startsWith('probe:') ? 'probe:request' : un
 const desired = (generation = 0): DesiredOneOff => ({
   key: `probe:request:${generation}`,
   input: { kind: 'notice', title: 'Code', why: 'Type it', raisedBy: 'daemon' },
-  after: 'Nothing until typed.',
 });
 
-test('the generic reconciler fills a missing pair, closes old generations and orphans, and is idempotent', async () => {
+test('the generic reconciler raises the missing card alone, closes old generations, orphans and what an older build made beside it, and is idempotent', async () => {
   const asks = withOneOff(new StubAsksV2Store().view('producer'));
   const line = new RequestLine();
   const reconcile = async (current: DesiredOneOff | undefined) =>
@@ -21,9 +20,14 @@ test('the generic reconciler fills a missing pair, closes old generations and or
       },
     );
   await reconcile(desired());
+  expect(await oneOffRows(asks, 'probe:')).toHaveLength(1);
+  // an older build made a small agenda beside the card: the next pass over the SAME card closes it and leaves the card
+  await asks.oneOff?.({ key: 'probe:request:0', title: 'Code', premise: 'Type it', after: 'Nothing until typed.' });
   expect(await oneOffRows(asks, 'probe:')).toHaveLength(2);
+  await reconcile(desired());
+  expect((await oneOffRows(asks, 'probe:')).map(row => row.key)).toEqual(['probe:request:0']);
   await reconcile(desired(1));
-  expect((await oneOffRows(asks, 'probe:')).map(row => row.key)).toEqual(['probe:request:1', 'probe:request:1']);
+  expect((await oneOffRows(asks, 'probe:')).map(row => row.key)).toEqual(['probe:request:1']);
   const before = await asks.find({ state: ['open'], limit: 200 });
   await reconcile(desired(1));
   expect(await asks.find({ state: ['open'], limit: 200 })).toEqual(before);
@@ -113,7 +117,7 @@ test('a raise while the reconciler reads actual Asks rows also cancels the close
   resume.resolve();
   await sweeping;
   expect(await raising).toBe(id);
-  expect((await oneOffRows(base, 'probe:')).length).toBe(2);
+  expect((await oneOffRows(base, 'probe:')).length).toBe(1);
 });
 
 test('actual-row walks cover every page, ignore disappeared/unkeyed rows, and never touch a sibling key', async () => {

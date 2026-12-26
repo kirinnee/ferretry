@@ -13,6 +13,7 @@
  *   ?busy=<ferret>          that ferret's turn is running (its composer is the busy one: Interrupt & send)
  *   ?title=<text>           the ferret page's ferret carries that task name (the header's name panel)
  *   ?theme=<family>-<mode>      ?style=<id>&palette=<id>&mode=light|dark (open wearing a look)      ?longProject=1 (one project named by a single long word)
+ *   ?agenda=off             the machine's Agenda plugin is off (the Inbox page without an Agenda); `window.__switchAgenda(on)` throws the switch while the page is open
  *   ?look=default           a fresh browser's own look (Paint); every other scene starts on Studio by name (support/browser/studio-start.ts)
  *
  * `window.__fakeRequests` lists every path the page asked for that the fake daemon has no answer for (a probe aid).
@@ -42,6 +43,12 @@ const surfaces = generated.surfaces;
 
 const unanswered: string[] = [];
 (window as unknown as { __fakeRequests: string[] }).__fakeRequests = unanswered;
+(window as unknown as { __switchAgenda: (on: boolean) => void }).__switchAgenda = (on: boolean) => {
+  agendaOn = on;
+  pluginsGeneration += 1;
+  transport.openFeed();
+  transport.emit({ name: 'kernel.plugins-changed', payload: { generation: pluginsGeneration } });
+};
 
 /** The routes a `?hold…=<ms>` parameter answers late, with how late. */
 const held: Readonly<Record<string, number>> = {
@@ -50,8 +57,12 @@ const held: Readonly<Record<string, number>> = {
   '/v1/ferrets': Number(params.get('holdFerrets') ?? 0),
 };
 
+/** Whether the machine's Agenda is on; `window.__switchAgenda` flips it and says so as the daemon does (`kernel.plugins-changed`). */
+let agendaOn = params.get('agenda') !== 'off';
+let pluginsGeneration = 1;
+
 const transport = new FakeTransport((request: TransportRequest): TransportAnswer | Promise<TransportAnswer> => {
-  if (request.path === '/v1/plugins') return json(inventoryOf(surfaces));
+  if (request.path === '/v1/plugins') return json(inventoryOf(surfaces, agendaOn ? {} : { agenda: { on: false } }));
   if (params.get('noRuntimes') === '1' && request.method === 'GET' && request.path === '/v1/runtimes')
     return json({ format: 'present', runtimes: [] });
   // `?holdRuntimes=<ms>` / `?holdProjects=<ms>`: a read arrives late, so a page that waits for it is on screen while it does.
@@ -110,6 +121,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
   // A route this scene has no answer for is a plain refusal, which every page already draws as "nothing here".
   return json({ code: 'not_found', error: 'the fake machine has no answer' }, 404);
 });
+// The scene machine is simply up: its live feed answers at once (a machine with no feed for 5 s is "not answering", and the bar says so over the page).
+transport.autoOpenFeed = true;
 const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
 list.add({ daemon: 'ws', machine: 'workshop-host', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
 const crypto = new WebCryptoRelayCrypto();
@@ -129,7 +142,7 @@ const daemonlessPorts: DaemonlessPorts = {
 };
 // The REAL passkey prompt (Access's), over a browser that has no passkey for this machine.
 const passkey = registeredPasskey(surfaces, {
-  clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+  clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
   daemons: list,
   origin: window.location.origin,
   credentials: {

@@ -17,7 +17,7 @@ export type AsksClient = Pick<PluginClient, 'call' | 'subscribe'>;
 const BOARD_ROUTE = 'GET /v1/ferrets/:ferretId/agenda';
 const ANSWER_ROUTE = 'POST /v1/ferrets/:ferretId/agenda';
 /** The live ferret list: a core route every paired caller reads. */
-const FERRETS_ROUTE = 'GET /v1/ferrets';
+export const FERRETS_ROUTE = 'GET /v1/ferrets';
 
 const FerretsSchema = z.array(
   z.looseObject({ id: z.string().min(1), name: z.string().optional() }).transform(row => ({

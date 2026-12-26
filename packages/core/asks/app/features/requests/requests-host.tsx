@@ -37,6 +37,7 @@ import {
   type BackgroundViewProps,
   type RequestCard,
   type RequestKind,
+  publishRequestCards,
   useLockedDaemons,
   useRequestKinds,
 } from '@ferretry/app';
@@ -122,8 +123,13 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     const open = now.kinds.flatMap(kind => now.states.get(kind)?.cards ?? []);
     now.cards = open;
     setCards(open);
+    // The lists of Requests learn here which of them open a card.
+    publishRequestCards(
+      daemon,
+      open.flatMap(card => (card.pending && card.ask !== undefined ? [card.ask] : [])),
+    );
     reselect(open);
-  }, [reselect]);
+  }, [daemon, reselect]);
 
   /**
    * Reads ONE kind. At most one read of a kind is out: a change (or poll) that comes while it is out marks the kind dirty,
@@ -214,6 +220,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     return () => {
       now.alive = false;
       unsubscribe();
+      publishRequestCards(daemon, []);
     };
   }, [daemon, openAsk]);
 

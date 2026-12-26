@@ -95,6 +95,35 @@ export function useRequestKinds(daemon: string): readonly RequestKind[] {
   );
 }
 
+// ─── which asks have a card ───────────────────────────────────────────────────────────────────────────────────────
+
+const carded = new Map<string, ReadonlySet<string>>();
+const cardedListeners = new Set<() => void>();
+const NO_ASKS: ReadonlySet<string> = new Set();
+
+/**
+ * For the Requests modal only: the asks (`A3`) that have a waiting card on `daemon` right now. The modal reads every kind anyway, so a list of
+ * Requests learns here which of them open a card, and reads nothing itself. An empty list when the modal goes.
+ */
+export function publishRequestCards(daemon: string, asks: readonly string[]): void {
+  const before = carded.get(daemon) ?? NO_ASKS;
+  if (before.size === asks.length && asks.every(ask => before.has(ask))) return;
+  carded.set(daemon, new Set(asks));
+  for (const listener of [...cardedListeners]) listener();
+}
+
+/** The asks that open a card on top on `daemon` ({@link openRequest}); any other Request is read on its own page. */
+export function useRequestCardAsks(daemon: string): ReadonlySet<string> {
+  return useSyncExternalStore(
+    listener => {
+      cardedListeners.add(listener);
+      return () => cardedListeners.delete(listener);
+    },
+    () => carded.get(daemon) ?? NO_ASKS,
+    () => NO_ASKS,
+  );
+}
+
 // ─── opening one Request ──────────────────────────────────────────────────────────────────────────────────────────
 
 /** One Request, named: the machine it waits on and the ask (`A3`) it was raised as. */

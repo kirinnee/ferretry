@@ -89,6 +89,9 @@ function serviceOver(
     hostTimeZone: () => 'UTC',
     meter,
     nowMs: () => world.now,
+    // These rows never wait out a time limit: a wait that is not answered here is simply not ended (service-hang.test.ts runs a clock).
+    sleep: async (_ms, signal) =>
+      await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true })),
     republish: async () => {
       if (world.publishFails === true) throw new Error('fleet_change_refused: another runtime is broken');
       world.republished += 1;
@@ -872,7 +875,11 @@ describe('BudgetService, the limit notice closes by itself', () => {
     world.openGate = new Promise<void>(resolve => {
       release = resolve;
     });
-    const tick = async (): Promise<void> => await BudgetService.prototype.tick.call(service);
+    // The raw tick: it never waits for the closing of notices (stuck on the slow list) or for the telling, which runs outside it; let the telling run.
+    const tick = async (): Promise<void> => {
+      await BudgetService.prototype.tick.call(service);
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+    };
     // The limit is raised and a tick asks for the list; Asks is slow.
     world.config = budgetOf(100);
     await tick();
@@ -896,7 +903,11 @@ describe('BudgetService, the limit notice closes by itself', () => {
     world.openGate = new Promise<void>(resolve => {
       release = resolve;
     });
-    const tick = async (): Promise<void> => await BudgetService.prototype.tick.call(service);
+    // The raw tick: it never waits for the closing of notices (stuck on the slow list) or for the telling, which runs outside it; let the telling run.
+    const tick = async (): Promise<void> => {
+      await BudgetService.prototype.tick.call(service);
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+    };
     // Tick 1: $61 of a $100 limit; its closing asks Asks for the list, and Asks is slow.
     await tick();
     should(world.notices).have.length(0);
@@ -919,7 +930,11 @@ describe('BudgetService, the limit notice closes by itself', () => {
     const service = serviceOver(world, ledger);
     world.openNever = true;
     // The tick itself (not the rows' waiting one) returns, though the closing hangs.
-    const tick = async (): Promise<void> => await BudgetService.prototype.tick.call(service);
+    // The raw tick: it never waits for the closing of notices (stuck on the slow list) or for the telling, which runs outside it; let the telling run.
+    const tick = async (): Promise<void> => {
+      await BudgetService.prototype.tick.call(service);
+      for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+    };
     await tick();
     ledger.spend('2026-10-30T09:00:00Z', 61);
     await tick();

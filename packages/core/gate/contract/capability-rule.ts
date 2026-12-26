@@ -22,6 +22,8 @@ export function demandNeedsStepUp(demand: CapabilityDemand): boolean {
   if (demand.narrowing === true) return false;
   // The handler asks the subject-bound passkey itself (the owner's value reveal): never an unnamed generic one first.
   if (demand.boundProof === true) return false;
+  // The grant is the whole demand: a device that reads and chats is refused by it, the owner's full device is asked nothing more.
+  if (demand.grantOnly === true) return false;
   if (demand.axis === 'configure') return true;
   const name = coreCapabilityName(demand.capability);
   // A capability Gate does not know is asked the stricter way.

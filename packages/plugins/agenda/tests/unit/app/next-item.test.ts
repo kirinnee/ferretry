@@ -16,35 +16,36 @@ describe('the next item', () => {
     row(3, { waiting: 'snoozed' }),
     row(4),
     row(5, { urgency: 3 }),
-    row(6, { type: 'input' }),
+    row(6, { type: 'permission', request: 'own' }),
     row(7),
   ];
 
-  it('is the one after it that needs the owner, then from the top, then the Requests; never news, a parked one or a secure entry', () => {
-    expect(nextItem(rows, 'A1', 'inbox')?.id as string).toBe('A4');
-    expect(nextItem(rows, 'A7', 'inbox')?.id as string).toBe('A5');
-    expect(nextItem([row(1), row(4)], 'A4', 'inbox')?.id as string).toBe('A1');
+  it('is the one after it that needs the owner, then from the top; never news or a parked one', () => {
+    expect(nextItem(rows, 'A1')?.id as string).toBe('A4');
+    expect(nextItem(rows, 'A4')?.id as string).toBe('A5');
+    expect(nextItem(rows, 'A7')?.id as string).toBe('A1');
+    expect(nextItem([row(1), row(4)], 'A4')?.id as string).toBe('A1');
     // A news item stands in no such list: the first one that needs him.
-    expect(nextItem(rows, 'A2', 'inbox')?.id as string).toBe('A1');
-    expect(nextItem([row(1), row(6, { type: 'input' })], 'A1', 'inbox')).toBeUndefined();
+    expect(nextItem(rows, 'A2')?.id as string).toBe('A1');
   });
 
-  it('starts with the Requests in Requests', () => {
-    expect(nextItem([...rows, row(8, { urgency: 3 })], 'A5', 'requests')?.id as string).toBe('A8');
-    expect(nextItem(rows, 'A5', 'requests')?.id as string).toBe('A1');
+  it('is never a Request: that is no agenda item, and stands on its own page', () => {
+    // A5 is followed by A6, a command to allow.
+    expect(nextItem(rows, 'A5')?.id as string).toBe('A7');
+    expect(nextItem([row(1), row(6, { type: 'permission', request: 'own' })], 'A1')).toBeUndefined();
   });
 
   it('puts what was refused first, the newest refusal on top', () => {
     const refusals = [{ itemId: 'A4' }, { itemId: 'A7' }];
     expect(ids(refusedFirst([row(1), row(4), row(7)], refusals))).toEqual(['A7', 'A4', 'A1']);
-    expect(nextItem(rows, 'A7', 'inbox', refusals)?.id as string).toBe('A4');
+    expect(nextItem(rows, 'A7', refusals)?.id as string).toBe('A4');
   });
 });
 
 describe('the address of the next item', () => {
   it('keeps the place and the chat it all began in, and not the last item', () => {
     expect(searchForNext('', 'ferret-1')).toBe('');
-    expect(searchForNext('?place=requests&ask=A1', undefined)).toBe('?place=requests');
+    expect(searchForNext('?place=topics&ask=A1', undefined)).toBe('?place=topics');
     expect(searchForNext('?from=chat', 'ferret-1')).toBe('?from=chat&chat=ferret-1');
     expect(searchForNext('?from=chat&chat=ferret-1', 'ferret-2')).toBe('?from=chat&chat=ferret-1');
     expect(chatOpenedFrom('?from=chat&chat=ferret-1', 'ferret-2')).toBe('ferret-1');

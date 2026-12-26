@@ -24,6 +24,7 @@ import type { IRestartGateway } from './restart/ports.ts';
 import type { ListedFerret } from './session/display.ts';
 import type { PinnedView, ISessionPinGateway } from './session/pin-agent.ts';
 import type {
+  AutoPreviewAnswer,
   FerretPromptRead,
   ISessionApi,
   RenameChange,
@@ -57,6 +58,8 @@ export const FERRET_ROUTES = {
   /** Who started, stopped and revived a ferret and why. */
   causes: 'GET /v1/ferrets/:ferretId/causes',
   start: 'POST /v1/ferrets',
+  /** What `--auto` would use, said before it starts (reads only). */
+  autoPreview: 'POST /v1/ferrets/auto-preview',
   recoverStart: 'GET /v1/ferrets/by-request/:requestId',
   stop: 'POST /v1/ferrets/:ferretId/stop',
   resume: 'POST /v1/ferrets/:ferretId/resume',
@@ -250,6 +253,14 @@ export class ClientSessionApi
   async suggestNames(count: number): Promise<string[]> {
     const answer = await this.client.call<unknown>(FERRET_ROUTES.names, { query: { count: String(count) } });
     return Array.isArray(answer) ? answer.filter((name): name is string => typeof name === 'string') : [];
+  }
+
+  async autoPreview(body: {
+    readonly model?: string;
+    readonly harness?: string;
+    readonly effort?: string;
+  }): Promise<AutoPreviewAnswer> {
+    return await this.client.call<AutoPreviewAnswer>(FERRET_ROUTES.autoPreview, { body });
   }
 
   async start(body: StartBody, given?: string): Promise<StartAnswer> {

@@ -141,6 +141,9 @@ export interface AsksApiV2 {
    */
   tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
   /**
+   * NOT FOR A REQUEST, which is said once: no producer calls this any more. It makes what an older build made beside one, so a test can stand on
+   * such a home (`closeTwin` ends it).
+   *
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
    * While topics are off it makes the agenda alone, with no topic.

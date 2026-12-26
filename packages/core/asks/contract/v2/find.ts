@@ -53,6 +53,8 @@ export const AskFindQuerySchema = z.strictObject({
    * requests it made again without knowing their ids, such as the ones that outlived a restart.
    */
   keyPrefix: RaiseKeySchema.optional(),
+  /** `only`: the owner's Requests and their twins; `none`: everything but them (`request-rows.ts`). Absent: both. */
+  requests: z.enum(['only', 'none']).optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
@@ -90,6 +92,19 @@ export const AskRowSchema = z.strictObject({
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
   /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
   harnessPromptId: z.string().max(200).optional(),
+  /** Present only on a Request (`own`) and on what was made beside one (`twin`): `requestMark`. Absent: an item or a notice. */
+  request: z.enum(['own', 'twin']).optional(),
+  /** Present (`true`) on a Request the owner may put away himself (an ended login, a signed-out GitHub account): `canPutAway`. */
+  putAway: z.literal(true).optional(),
+  /** With `request`: the short name a Request and its twins share (`withoutTwins`); absent when it was raised with no key. */
+  requestKey: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/u)
+    .optional(),
+  /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
+  gotIt: z.enum(['first', 'again']).optional(),
+  /** Present only on an ask that is over and was answered: who answered it, as {@link AskFull} says it (`host`, `device:<holder>`, or a ferret's id). A dismissal is no answer. */
+  answeredBy: z.string().min(1).max(256).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 

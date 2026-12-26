@@ -9,6 +9,7 @@ import {
   clipAtWord,
   clipLines,
   closeRequest,
+  closeTwin,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
@@ -16,6 +17,7 @@ import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './typ
 import {
   ENDED_HOW_TO_RESOLVE,
   endedContext,
+  endedHowTo,
   endedSubject,
   endedWhy,
   type LoginWords,
@@ -112,6 +114,11 @@ type Words = LoginWords;
 export class LoginNotices {
   /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets waited for it". In memory only: a restart loses a count, never an item. */
   readonly #lastWaiting = new Map<string, number>();
+  /**
+   * The ferrets that waited while an ended entry was said, so a put-away one is said again once per ferret. In memory only: after a restart the
+   * first look is the new measure, so a restart alone never repeats an item (a ferret that began to wait while Ferretry was down is not told).
+   */
+  readonly #toldWaiters = new Map<string, ReadonlySet<string>>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
   /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
@@ -176,7 +183,7 @@ export class LoginNotices {
   }
 
   /**
-   * The "needs signing in again" requests are one-off requests: each also has its own small topic and agenda (made in `#ended`). Every
+   * The "needs signing in again" requests: an older build also made a small agenda beside each. Every
    * one still open is found by the key of its sign-in, whatever became of its notice (the owner may have dismissed it, a crash may have
    * closed one half), and closed when that sign-in is no longer the login's ended one. A login not read keeps its request (absence is
    * not a restore). A pass's `closed` counts notices only.
@@ -253,7 +260,10 @@ export class LoginNotices {
     return page.rows[0];
   }
 
-  /** Raise or restate the one item for this sign-in. One already said and no longer open is settled, and never raised again. */
+  /**
+   * Raise or restate the one item for this sign-in. One already said and no longer open is settled (the owner put it away), and is said again
+   * ONLY when a ferret waits for the login that was not among those he was told about: nothing else tells him that it stands still.
+   */
   async #ended(
     asks: AsksApiV2,
     memory: MutableMemory,
@@ -266,7 +276,11 @@ export class LoginNotices {
     const isOpen = latest?.state === 'open';
     // Settled: we said this sign-in (or a later one) and the item is not open now, or the agenda shows it closed.
     // Our own record comes first: it outlives the agenda's cap on closed items.
-    if (!isOpen && ((memory.raised[row.id] ?? -1) >= signIn || latest !== undefined)) {
+    const settled = !isOpen && ((memory.raised[row.id] ?? -1) >= signIn || latest !== undefined);
+    const told = this.#toldWaiters.get(key);
+    const oneMoreWaits = told !== undefined && row.waiters?.some(ferret => !told.has(ferret)) === true;
+    if (settled && !oneMoreWaits) {
+      this.#tellWaiters(key, row);
       memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
       return false;
     }
@@ -278,23 +292,20 @@ export class LoginNotices {
         latest,
         { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
-        ENDED_HOW_TO_RESOLVE,
+        endedHowTo(row),
       );
-      // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
-      await asks
-        .oneOff?.({
-          key,
-          title: oneLine(endedSubject(row)) || 'Login',
-          premise: clipLines(endedWhy(row), MAX_WHY) || 'Login',
-          context: endedContext(row, reason),
-          after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
-          urgency: BLOCKING_URGENCY,
-        })
-        .catch(() => undefined);
+      await closeTwin(asks, key);
     });
+    this.#tellWaiters(key, row);
     this.#warned.delete(`${row.id}:pass`);
     memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
     return !isOpen;
+  }
+
+  /** Every ferret that waits now counts as told, for as long as this sign-in is the ended one. Unread ones change nothing. */
+  #tellWaiters(key: string, row: LoginNoticeRow): void {
+    if (row.waiters !== undefined)
+      this.#toldWaiters.set(key, new Set([...(this.#toldWaiters.get(key) ?? []), ...row.waiters]));
   }
 
   /** States the one item for `key` whole: a new ask when none is open, the same ask re-worded in place when one is. */
@@ -333,6 +344,7 @@ export class LoginNotices {
 
   /** Closes the item for `key` when one is open: an ended item first says "this login works again", then withdraws. */
   async #close(asks: AsksApiV2, key: string, row: LoginNoticeRow): Promise<boolean> {
+    this.#toldWaiters.delete(key);
     const latest = await this.#latest(asks, key);
     if (latest === undefined || latest.state !== 'open') return false;
     let id: AskId = latest.id;

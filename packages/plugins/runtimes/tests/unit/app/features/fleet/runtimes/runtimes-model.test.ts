@@ -305,9 +305,7 @@ describe('launchLabel', () => {
   });
 
   it('says Launch with the name, or why it cannot', () => {
-    expect(launchLabel(runtimeNamed('claude-default'), 'studio-mac', true)).toBe(
-      'Launch Claude · signed in on this machine (personal)',
-    );
+    expect(launchLabel(runtimeNamed('claude-default'), 'studio-mac', true)).toBe('Launch Claude · personal');
     expect(
       launchLabel(
         runtime({ name: 'claude-default', launch: { available: false, reason: 'Sign in first.' } }),

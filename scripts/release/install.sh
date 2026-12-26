@@ -699,8 +699,8 @@ main() {
   fi
   if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
     echo "🧪 test build: the rolling 5.0 preview (${PREVIEW_TAG}), replaced when the app of a newer build goes live"
-    echo "⚠️  unsigned: it is checked against its checksums only, carries no release signature and does not update itself."
-    echo "    Run this installer again to take the newest build."
+    echo "⚠️  unsigned: it is checked against its checksums only, carries no release signature."
+    echo "    Later, fy update takes the newest build."
   fi
 
   # Ferretry 5 over a home of an older Ferretry: say so BEFORE anything is downloaded or copied. A named 5 or newer (a v5+ tag, the

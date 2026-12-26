@@ -39,6 +39,7 @@ import {
   findRows,
   fitRow,
   harnessPromptFlag,
+  requestFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -519,6 +520,8 @@ export class StubAsksV2 implements AsksApiV2 {
             at,
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
+            ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),
       query,
@@ -807,6 +810,9 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       await fixture.view(lead).answer(answered, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api.show(answered))?.state).toBe('answered');
       expect((await api.show(answered))?.answeredBy).toBe(lead);
+      // The row of a list says it too, so a list of what is over names who answered; an open one has nobody to name.
+      const listed = (await api.find({ state: ['answered'] })).rows.find(row => row.id === answered);
+      expect(listed?.answeredBy).toBe(lead);
       expect((await api.answers({})).rows.map(row => row.by)).toEqual([lead]);
       const snoozed = await onSub(2);
       await fixture.view(lead).snooze(snoozed, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' });
@@ -1379,8 +1385,15 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       // The same answer retried after the restart is the same answer, not a second one.
       await fixture.view(lead).answer(keyed, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api().answers({})).rows).toHaveLength(2);
-      // A dismissal is never an answer: nobody is recorded as having answered it.
+      // A dismissal is never an answer: nobody is recorded as having answered it, on the item or in a list.
       expect((await api().show(plain))?.answeredBy).toBeUndefined();
+      const over = (await api().find({ state: ['answered', 'dismissed'] })).rows;
+      expect(over.map(row => [row.id, row.answeredBy]).sort()).toEqual(
+        [
+          [keyed, lead],
+          [plain, undefined],
+        ].sort(),
+      );
     });
   });
 }
