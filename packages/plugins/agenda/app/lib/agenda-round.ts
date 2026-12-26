@@ -39,10 +39,21 @@ export const readAgendaRound = async (client: AgendaCall, id: string): Promise<A
 /** What the owner says to the current round: a pick (`text`: the words that go with it, at most 2,048 characters), `got-it`, `later` (the daemon sets the return time), or a filled form. */
 export type AgendaRoundReply =
   | { readonly type: 'got-it' }
+  /** The owner's own words instead of a press ({@link takesWords}). */
+  | { readonly type: 'words'; readonly text: string }
   | { readonly type: 'later'; readonly until?: string }
   /** `match`: the word the owner typed to confirm a risky yes ({@link roundMatch}); sent once, never kept as an answer. */
   | { readonly type: 'choice'; readonly choice: string; readonly match?: string; readonly text?: string }
   | { readonly type: 'form'; readonly values: Readonly<Record<string, string | readonly string[]>> };
+
+/**
+ * Whether typed words ANSWER this item: one a ferret raised for itself, open now. A part of the machine (a plan, a sign-in, a Request)
+ * needs its button: words typed there go to the ferret as a message, and the page says so.
+ */
+export const takesWords = (
+  raisedBy: string | undefined,
+  round: Pick<AgendaRound, 'state' | 'answering' | 'request'>,
+): boolean => raisedBy === 'agent' && round.request === undefined && round.state === 'open' && round.answering !== true;
 
 /** A RISKY YES: the option of the current choice that counts only with its word typed in full, or nothing. The machine refuses it without. */
 export const roundMatch = (

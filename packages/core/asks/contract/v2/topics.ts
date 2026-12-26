@@ -265,6 +265,11 @@ export const AgendaReplyInputSchema = z.strictObject({
   etag: WriteEtagSchema,
   reply: z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('got-it') }),
+    /** The owner's own words instead of a press: they answer any round of an item a FERRET raised, and no other (a yes to a part needs its button). */
+    z.strictObject({
+      type: z.literal('words'),
+      text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+    }),
     /** `until` may be left out: the reply then returns after {@link LATER_DEFAULT_DAYS} days. */
     z.strictObject({ type: z.literal('later'), until: InstantSchema.optional() }),
     z.strictObject({
@@ -520,7 +525,7 @@ export const currentAction = (rounds: readonly { readonly action: AgendaAction }
  * not compared with the action here; the open, etag and authority checks around it stay.
  */
 export function replyProblem(action: AgendaAction, reply: AgendaReplyInput['reply']): string | undefined {
-  if (reply.type === 'later') return undefined;
+  if (reply.type === 'later' || reply.type === 'words') return undefined;
   if (reply.type !== action.type) return `this round asks for ${action.type}; the reply is ${reply.type}`;
   if (action.type === 'choice' && reply.type === 'choice') {
     if (!action.options.some(option => option.id === reply.choice))
@@ -575,6 +580,8 @@ export function answerOfReply(
   switch (reply.type) {
     case 'got-it':
       return { effect: 'done', version };
+    case 'words':
+      return { effect: 'clarify', text: reply.text, version };
     case 'choice':
       return {
         effect: 'choose',
