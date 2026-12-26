@@ -12,6 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
+import { useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -25,7 +26,8 @@ import {
   RuntimeSpeedControls,
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
-import { modelDisplayName } from '../../contract/index.ts';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { modelDisplayName, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
@@ -110,7 +112,7 @@ export const createRuntimePicker = (
     const [ask, setAsk] = useState(0);
     // Set while a failed first read waits to be asked again.
     const askAgain = useRef<(() => void) | null>(null);
-    // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
+    // The runtime this ferret runs on, as the roster read it: its name ("Claude"), or "gone" when
     // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
     // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
     const [runsOn, setRunsOn] = useState<RunsOn | null>(null);
@@ -126,6 +128,8 @@ export const createRuntimePicker = (
     const chip = useRef<HTMLButtonElement | null>(null);
     const panel = useRef<HTMLDivElement | null>(null);
     const refreshNow = useRef<() => void>(() => undefined);
+    /** The name beside the chooser: the first roster read and every event read share one rule (a read counts when it LANDS WELL). */
+    const rosters = useReadTickets();
     const lists = {
       model: useRef<HTMLDivElement | null>(null),
       effort: useRef<HTMLDivElement | null>(null),
@@ -168,9 +172,10 @@ export const createRuntimePicker = (
             );
           const wrapper = read.config.runtime;
           if (wrapper === undefined) return;
+          const mine = rosters.start({ restart: true });
           readAccountPickerCatalog(client).then(
             roster => {
-              if (!live) return;
+              if (!live || !rosters.land(mine)) return;
               const found = roster.accounts.find(account => account.wrapper === wrapper);
               setRunsOn(
                 found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
@@ -187,6 +192,33 @@ export const createRuntimePicker = (
         live = false;
       };
     }, [subject, ask]);
+
+    // The runtime's name beside the chooser ("runs on Claude 2") is read once per ferret above; a runtime that appeared later, or one
+    // renamed, is said when the machine says so. Only the roster is read again, in the background: what is chosen stays, and a read
+    // that fails leaves the name as it is.
+    const wrapperNow = view?.config.runtime;
+    const wrapperRef = useRef(wrapperNow);
+    wrapperRef.current = wrapperNow;
+    // ONE read at a time however many events one added login brings (its runtime, the default, the login): useReread, not three reads
+    // side by side where the slowest would win. A background read: quiet, and ended when the chat goes to another computer.
+    useReread(
+      client,
+      [
+        whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0),
+        whenEvent(LoginChanged, changed => changed.change !== 'status'),
+      ],
+      async call => {
+        const wrapper = wrapperRef.current;
+        if (wrapper === undefined) return;
+        const mine = rosters.start();
+        const roster = await readAccountPickerCatalog(client, call);
+        if (call.signal.aborted || wrapperRef.current !== wrapper || !rosters.land(mine)) return;
+        const found = roster.accounts.find(account => account.wrapper === wrapper);
+        setRunsOn(
+          found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+        );
+      },
+    );
 
     // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
     // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No

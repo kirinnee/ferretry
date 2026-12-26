@@ -5,7 +5,7 @@ import {
   type RequestEnded,
   type RequestSummary,
 } from '@ferretry/core-asks/contract/v2';
-import type { TopicsClient, TopicsIo } from './topics.ts';
+import type { TopicsClient, TopicsIo } from './agenda-doc.ts';
 
 /**
  * `fy request ls` and `fy request end <id> --reason <reason>` (Work wiring E24b): the owner's stack of open Requests, and the end of a

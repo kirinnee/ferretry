@@ -80,7 +80,7 @@ export function selfCheck(): void {
       },
       host: {
         firstUnitAt: 50,
-        sent: [{ at: 2_700, message: 'words', sendId: 'rig:1' }],
+        sent: [{ at: 2_700, message: 'words', sendId: 'rig-1' }],
         speakFrameAt: [10_520],
         replyAudioOutAt: [10_800],
         workingOutAt: [2_250],

@@ -1,0 +1,458 @@
+/**
+ * WHAT IS LEFT, ALL LOGINS TOGETHER: one number per KIND of login, when its next refresh is and how many points that gives back.
+ * A pure function of `GET /v1/logins` (the first page's "What is left" and the top of Insights draw the same answer); it reads
+ * nothing, stores nothing and asks nobody.
+ *
+ * The rules (owner, Dec 25: "the unified quota of all my accounts, in %, and when the next refresh is, and how many %"):
+ *   - A kind is Claude, ChatGPT (Codex), GLM, MiniMax, or another provider that measures a week under its preset's label. Kinds are
+ *     never mixed into one number. A login that is money stays money and is in no kind.
+ *   - The number of a kind is the mean of the WEEK's percent left over the logins that COUNT: signed in, switched on, the week
+ *     measured and its reset still ahead. A login paused by its own money limit counts, and says so.
+ *   - What does not count is NAMED with its reason, never read as 0.
+ *   - The points of a refresh are the rounded number after it minus the rounded number before, taken along the list in time order,
+ *     so they add up to what the page shows. Two logins that refill within the same minute are one line.
+ *   - Every login counts the same, unless EVERY counted login of a kind reports a week `limit` in one `unit`: then the number is
+ *     weighed by it. A plan's name is never turned into a size.
+ *   - One sign-in counts once: every `store: host` login of one tool is the same sign-in (docs/provider-quotas.md). The same email
+ *     is NOT proof of the same quota (two organisations), so nothing merges by email.
+ *
+ * The clock and the zone are parameters, so a row of a test pins the words.
+ */
+import { harnessWords } from './harness-words.ts';
+import { chipNames } from './login-names.ts';
+import type { LoginView, ProviderQuotaWindow } from './wire.ts';
+
+/** A login its own money limit holds still counts, and its row says so. */
+export const PAUSED_COUNTED = 'Paused by your limit, counted';
+/** What a login says that nobody has measured: a calm word, since right after an update every login of the computer's own stands here. */
+const NOT_KNOWN_YET = 'not known yet';
+/** The line said once under the numbers when no kind is weighed. */
+export const QUOTA_TOGETHER_NOTE = 'Every login counts the same. Plan sizes are not known.';
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** A reading with no reset time is believed this long, and no longer (a week; the five hours). */
+const WEEK_READING_MS = 7 * DAY_MS;
+const FIVE_HOUR_READING_MS = 5 * HOUR_MS;
+
+export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read' | 'not-read-recently';
+
+/** A login of a kind that does not count, and why, in words a person reads after its name. */
+export interface LeftOut {
+  readonly id: string;
+  /** Inside the kind's own block: "bea" (its label), or the full name where it has no label of its own. */
+  readonly name: string;
+  readonly reason: LeftOutReason;
+  readonly words: string;
+}
+
+/** A login that counts. */
+export interface Counted {
+  readonly id: string;
+  /** The full name, as the rows say it: "Claude · ember". */
+  readonly name: string;
+  /** Whole percent of the week left. */
+  readonly left: number;
+  /** "refills Sun 10:00 AM": when its week is full again, where that is known. */
+  readonly resets?: string;
+  /** Its own money limit holds it; it counts anyway. */
+  readonly paused?: true;
+  /** "5 h, refills in 1 h 40 min · week 41% left" (the row's own number is the tighter five hours, so the week it counts is said here): only where the five hours are tighter than the week. */
+  readonly fiveHour?: string;
+  /** Whole percent of the five hours left, said with `fiveHour`. */
+  readonly fiveLeft?: number;
+  /** "week 87% left": a login its limit holds counted by its week, which its row (it says why it is held) does not show. Absent where `fiveHour` already says it. */
+  readonly weekWords?: string;
+}
+
+/** One coming refresh: the logins that refill within one minute and the points the number gains. */
+export interface Refresh {
+  readonly at: number;
+  /** "Sunday 10:00 AM", with the date past six days. */
+  readonly when: string;
+  /** "Sun 10:00 AM", for a narrow column. */
+  readonly whenShort: string;
+  /** Inside the kind's block: labels only ("ember"), the full name where a login has no label of its own. */
+  readonly names: readonly string[];
+  readonly points: number;
+  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · gives back 17%". */
+  readonly words: string;
+}
+
+export interface KindTogether {
+  readonly id: string;
+  /** "Claude", "ChatGPT (Codex)", "GLM", "MiniMax", or a preset's label. */
+  readonly label: string;
+  /** The big number, whole percent left; absent when no login of the kind counts. */
+  readonly percent?: number;
+  readonly counted: number;
+  /** How many sign-ins of this kind there are; the number stands on `counted` of them. */
+  readonly of: number;
+  /** Every counted login reported a week limit in one unit, so the number is weighed by plan size. */
+  readonly weighed: boolean;
+  readonly members: readonly Counted[];
+  readonly leftOut: readonly LeftOut[];
+  /**
+   * Why the kind has no number (absent where it has one): `not-known` when EVERY login of it is only not measured yet (the view then
+   * says one calm line and no list of names for one login), `other` when something else (signed out, switched off, not read) is in it too.
+   */
+  readonly nothing?: 'not-known' | 'other';
+  /** A login that is the same sign-in as one that counts (every store: host login of one tool): counted once, said here. */
+  readonly sameSignIn: readonly { readonly id: string; readonly as: string }[];
+  /** The first refresh that gives points back. */
+  readonly next?: Refresh;
+  /** Every coming refresh in order of time, 0 points included. */
+  readonly refreshes: readonly Refresh[];
+}
+
+export interface QuotaTogether {
+  readonly kinds: readonly KindTogether[];
+  /** The one short line under the numbers; empty where no kind has a number (there is nothing to say how it counts). */
+  readonly note: string;
+}
+
+const KIND_ORDER = ['claude', 'chatgpt', 'glm', 'minimax'] as const;
+const FIXED_LABELS: Readonly<Record<(typeof KIND_ORDER)[number], string>> = {
+  claude: 'Claude',
+  chatgpt: 'ChatGPT (Codex)',
+  glm: 'GLM',
+  minimax: 'MiniMax',
+};
+
+interface WeekFacts {
+  /** Whole percent left; absent when nobody measured the week. */
+  readonly left?: number;
+  readonly resetsAt?: number;
+  /** When the week was read, from the reading it came from; absent when no age is known. */
+  readonly at?: number;
+  readonly limit?: number;
+  readonly unit?: string;
+  readonly fiveLeft?: number;
+  readonly fiveResetsAt?: number;
+}
+
+const instantMs = (at: string | undefined): number | undefined => {
+  if (at === undefined) return undefined;
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) ? undefined : ms;
+};
+const leftOf = (used: number): number => Math.max(0, Math.min(100, Math.round(100 - Math.round(used))));
+
+/**
+ * One window, with its percent, its reset and its age taken from the SAME reading: the login row's window when it says a percent
+ * (the provider's own week only when it says the same number, which is how the daemon lays one over the other), else the provider's.
+ */
+function pick(
+  row: { readonly usedPercent?: number; readonly resetsAt?: string },
+  rowAt: string | undefined,
+  provider: ProviderQuotaWindow | undefined,
+  providerAt: string | undefined,
+): { used?: number; resetsAt?: number; at?: number; provider?: ProviderQuotaWindow } {
+  const sameReading =
+    provider !== undefined && (row.usedPercent === undefined || provider.usedPercent === row.usedPercent);
+  if (row.usedPercent !== undefined && !sameReading) {
+    const resetsAt = instantMs(row.resetsAt);
+    const at = instantMs(rowAt);
+    return {
+      used: row.usedPercent,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(at === undefined ? {} : { at }),
+    };
+  }
+  if (row.usedPercent !== undefined) {
+    const resetsAt = instantMs(row.resetsAt ?? provider?.resetsAt);
+    const at = instantMs(rowAt ?? providerAt);
+    return {
+      used: row.usedPercent,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(at === undefined ? {} : { at }),
+      provider,
+    };
+  }
+  const resetsAt = instantMs(provider?.resetsAt);
+  const at = instantMs(providerAt);
+  return {
+    ...(provider?.usedPercent === undefined ? {} : { used: provider.usedPercent }),
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+    ...(at === undefined ? {} : { at }),
+    ...(provider === undefined ? {} : { provider }),
+  };
+}
+
+function weekFacts(login: LoginView, now: number): WeekFacts {
+  const { fiveHour, weekly, provider } = login.usage;
+  const windows = provider?.windows ?? [];
+  const week = pick(
+    weekly,
+    login.usage.at,
+    windows.find(window => window.label === 'week'),
+    provider?.at,
+  );
+  const five = pick(
+    fiveHour,
+    login.usage.at,
+    windows.find(window => window.label === '5h'),
+    provider?.at,
+  );
+  const sized = week.provider?.limit !== undefined && week.provider.limit > 0 && week.provider.unit !== undefined;
+  // The five hours are full again once their reset has passed, and a reading with no reset time is believed for five hours.
+  const fiveLive =
+    five.used !== undefined &&
+    (five.resetsAt !== undefined
+      ? five.resetsAt > now
+      : five.at === undefined || now - five.at <= FIVE_HOUR_READING_MS);
+  return {
+    ...(week.used === undefined ? {} : { left: leftOf(week.used) }),
+    ...(week.resetsAt === undefined ? {} : { resetsAt: week.resetsAt }),
+    ...(week.at === undefined ? {} : { at: week.at }),
+    ...(sized && week.provider !== undefined ? { limit: week.provider.limit, unit: week.provider.unit } : {}),
+    ...(fiveLive && five.used !== undefined ? { fiveLeft: leftOf(five.used) } : {}),
+    ...(fiveLive && five.resetsAt !== undefined ? { fiveResetsAt: five.resetsAt } : {}),
+  };
+}
+
+/** Which kind a login belongs to; `own` kinds (another provider) exist only where a week was measured. */
+function kindOfLogin(login: LoginView, measured: boolean): { readonly id: string; readonly label: string } | undefined {
+  const source = login.environment?.quotaSource;
+  if (source === 'zai-coding-plan') return { id: 'glm', label: FIXED_LABELS.glm };
+  if (source === 'minimax-token-plan') return { id: 'minimax', label: FIXED_LABELS.minimax };
+  if (login.provider === 'anthropic') return { id: 'claude', label: FIXED_LABELS.claude };
+  if (login.provider === 'openai') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
+  if (login.store !== 'environment') {
+    // The account a harness signs in to (Logins' own words, `harness-words.ts`), never the harness key itself.
+    const account = harnessWords(login.harness)?.account;
+    if (account === 'Claude') return { id: 'claude', label: FIXED_LABELS.claude };
+    if (account === 'ChatGPT') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
+  }
+  if (!measured) return undefined;
+  if (login.store === 'environment') {
+    const preset = login.environment?.preset;
+    return { id: `other:${preset?.id ?? source ?? login.id}`, label: preset?.label ?? 'API key' };
+  }
+  return { id: `other:${login.harness}`, label: login.harness };
+}
+
+/** The zone-aware words of an instant: "Sunday 10:00 AM", and the date after it when it is more than six days ahead. */
+export function quotaWhen(at: number, now: number, zone?: string, weekday: 'long' | 'short' = 'long'): string {
+  const options = zone === undefined ? {} : { timeZone: zone };
+  const part = (format: Intl.DateTimeFormatOptions): string =>
+    new Intl.DateTimeFormat('en-US', { ...options, ...format }).format(at).replace(/\u202f/gu, ' ');
+  const day = part({ weekday });
+  const date = at - now > 6 * DAY_MS ? ` ${part({ month: 'short', day: 'numeric' })}` : '';
+  return `${day}${date} ${part({ hour: 'numeric', minute: '2-digit' })}`;
+}
+
+const refillsIn = (at: number, now: number): string => {
+  const minutes = Math.max(1, Math.round((at - now) / MINUTE_MS));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `refills in ${String(minutes)} min`;
+  return `refills in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
+};
+
+/** The name inside its own kind's block: the label alone ("ember"), since the block already says the kind. */
+const shortName = (login: LoginView, full: string): string => {
+  if (login.label === undefined || login.store === 'environment') return full;
+  const at = full.indexOf(' · ');
+  return at === -1 ? full : full.slice(at + 3);
+};
+
+interface Entry {
+  readonly login: LoginView;
+  readonly name: string;
+  readonly facts: WeekFacts;
+}
+
+type Verdict =
+  | { readonly counts: true }
+  | { readonly counts: false; readonly reason: LeftOutReason; readonly words: string };
+
+function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict {
+  const { login, facts } = entry;
+  // A login that is a key has nothing to sign in to: it needs its key, as the signed-out lines of the first page say.
+  if (login.status.word === 'needs_sign_in')
+    return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
+  if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
+  if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
+  if (facts.resetsAt !== undefined && facts.resetsAt <= now)
+    return {
+      counts: false,
+      reason: 'refilled-not-read',
+      words: `refilled ${quotaWhen(facts.resetsAt, facts.resetsAt, zone)}, not read since`,
+    };
+  // A week with no reset time is believed for a week: older than that, it is not known to be true any more.
+  if (facts.resetsAt === undefined && facts.at !== undefined && now - facts.at > WEEK_READING_MS)
+    return {
+      counts: false,
+      reason: 'not-read-recently',
+      words: `not read for ${String(Math.floor((now - facts.at) / DAY_MS))} days`,
+    };
+  return { counts: true };
+}
+
+interface Row {
+  readonly entry: Entry;
+  left: number;
+}
+
+/** The kind's number from its rows: weighed by plan size only when every row reports a limit in one unit. */
+function meanOf(rows: readonly Row[], weighed: boolean): number {
+  if (rows.length === 0) return 0;
+  if (!weighed) return rows.reduce((sum, row) => sum + row.left, 0) / rows.length;
+  const total = rows.reduce((sum, row) => sum + (row.entry.facts.limit ?? 0), 0);
+  return rows.reduce((sum, row) => sum + row.left * (row.entry.facts.limit ?? 0), 0) / total;
+}
+
+function refreshesOf(
+  rows: readonly Row[],
+  weighed: boolean,
+  now: number,
+  names: ReadonlyMap<string, string>,
+  shorts: ReadonlyMap<string, string>,
+  zone?: string,
+) {
+  const withReset = rows
+    .filter(row => row.entry.facts.resetsAt !== undefined)
+    .map(row => ({ row, at: row.entry.facts.resetsAt ?? 0 }))
+    .sort((a, b) => a.at - b.at);
+  const groups: { minute: number; at: number; rows: Row[] }[] = [];
+  for (const { row, at } of withReset) {
+    const minute = Math.floor(at / MINUTE_MS);
+    const last = groups[groups.length - 1];
+    if (last !== undefined && last.minute === minute) last.rows.push(row);
+    else groups.push({ minute, at, rows: [row] });
+  }
+  const current = rows.map(row => ({ ...row }));
+  const byId = new Map(current.map(row => [row.entry.login.id, row]));
+  let before = Math.round(meanOf(current, weighed));
+  return groups.map((group): Refresh => {
+    for (const row of group.rows) {
+      const live = byId.get(row.entry.login.id);
+      if (live !== undefined) live.left = 100;
+    }
+    const after = Math.round(meanOf(current, weighed));
+    const points = after - before;
+    before = after;
+    const full = group.rows.map(row => names.get(row.entry.login.id) ?? row.entry.login.id);
+    const who = group.rows.map(row => shorts.get(row.entry.login.id) ?? row.entry.login.id);
+    const when = quotaWhen(group.at, now, zone);
+    return {
+      at: group.at,
+      when,
+      whenShort: quotaWhen(group.at, now, zone, 'short'),
+      names: who,
+      points,
+      words: `${when} · ${full.join(' + ')} · gives back ${String(points)}%`,
+    };
+  });
+}
+
+/** The pure answer: one block per kind that has a login, from the list as `GET /v1/logins` sent it. */
+export function quotaTogether(logins: readonly LoginView[], now: number, zone?: string): QuotaTogether {
+  const chip = chipNames(logins);
+  const names = new Map<string, string>();
+  const shorts = new Map<string, string>();
+  const byKind = new Map<string, { label: string; groups: Map<string, Entry[]> }>();
+  logins.forEach((login, index) => {
+    const name = chip[index] ?? login.id;
+    names.set(login.id, name);
+    shorts.set(login.id, shortName(login, name));
+    const facts = weekFacts(login, now);
+    const kind = kindOfLogin(login, facts.left !== undefined);
+    if (kind === undefined) return;
+    const block = byKind.get(kind.id) ?? { label: kind.label, groups: new Map<string, Entry[]>() };
+    byKind.set(kind.id, block);
+    // Every `store: host` login of one tool is the same sign-in: one group, counted once.
+    const key = login.store === 'host' ? `host:${login.harness}` : login.id;
+    const group = block.groups.get(key) ?? [];
+    group.push({ login, name, facts });
+    block.groups.set(key, group);
+  });
+  const kinds: KindTogether[] = [];
+  for (const [id, block] of byKind) {
+    const counted: Row[] = [];
+    const members: Counted[] = [];
+    const leftOut: LeftOut[] = [];
+    const sameSignIn: { id: string; as: string }[] = [];
+    for (const group of block.groups.values()) {
+      // The first of a shared sign-in that counts speaks for it; none counting, the first one says why.
+      const entry = group.find(candidate => verdictOf(candidate, now, zone).counts) ?? group[0];
+      if (entry === undefined) continue;
+      for (const other of group) if (other !== entry) sameSignIn.push({ id: other.login.id, as: entry.name });
+      const verdict = verdictOf(entry, now, zone);
+      if (!verdict.counts || entry.facts.left === undefined) {
+        const why = verdict.counts ? ({ reason: 'not-measured', words: NOT_KNOWN_YET } as const) : verdict;
+        leftOut.push({
+          id: entry.login.id,
+          name: shorts.get(entry.login.id) ?? entry.name,
+          reason: why.reason,
+          words: why.words,
+        });
+        continue;
+      }
+      const { facts, login } = entry;
+      const weekLeft: number = entry.facts.left;
+      const tighter = facts.fiveLeft !== undefined && facts.fiveLeft < weekLeft;
+      const five =
+        tighter && facts.fiveLeft !== undefined
+          ? facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
+            ? `5 h, ${refillsIn(facts.fiveResetsAt, now)} · week ${String(weekLeft)}% left`
+            : `5 h · week ${String(weekLeft)}% left`
+          : undefined;
+      const paused = login.budget !== undefined && login.budget.level !== 'ok';
+      counted.push({ entry, left: weekLeft });
+      members.push({
+        id: login.id,
+        name: entry.name,
+        left: weekLeft,
+        ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
+        ...(paused ? { paused: true as const } : {}),
+        ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
+        ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
+      });
+    }
+    // Keep the lists in the order the logins came.
+    const order = new Map(logins.map((login, index) => [login.id as string, index]));
+    const place = (loginId: string): number => order.get(loginId) ?? 0;
+    members.sort((a, b) => place(a.id) - place(b.id));
+    leftOut.sort((a, b) => place(a.id) - place(b.id));
+    const units = new Set(counted.map(row => row.entry.facts.unit));
+    const weighed =
+      counted.length >= 2 && counted.every(row => row.entry.facts.limit !== undefined) && units.size === 1;
+    const refreshes = refreshesOf(counted, weighed, now, names, shorts, zone);
+    const next = refreshes.find(refresh => refresh.points > 0);
+    kinds.push({
+      id,
+      label: block.label,
+      ...(counted.length === 0 ? {} : { percent: Math.round(meanOf(counted, weighed)) }),
+      counted: counted.length,
+      of: block.groups.size,
+      weighed,
+      members,
+      leftOut,
+      ...(counted.length > 0
+        ? {}
+        : {
+            nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+          }),
+      sameSignIn,
+      ...(next === undefined ? {} : { next }),
+      refreshes,
+    });
+  }
+  const rank = (kind: KindTogether): number => {
+    const at = (KIND_ORDER as readonly string[]).indexOf(kind.id);
+    return at === -1 ? KIND_ORDER.length : at;
+  };
+  kinds.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+  return { kinds, note: noteOf(kinds) };
+}
+
+function noteOf(kinds: readonly KindTogether[]): string {
+  if (!kinds.some(kind => kind.percent !== undefined)) return '';
+  const weighed = kinds.filter(kind => kind.weighed);
+  if (weighed.length === 0) return QUOTA_TOGETHER_NOTE;
+  if (weighed.length === kinds.length) return 'Weighed by plan size.';
+  return `Weighed by plan size: ${weighed.map(kind => kind.label).join(', ')}. Every other login counts the same.`;
+}

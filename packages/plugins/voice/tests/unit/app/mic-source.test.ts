@@ -1332,6 +1332,7 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
       pause: () => void pauses.push({ unit, callback }),
       resume: () => undefined,
       stop: () => undefined,
+      retire: () => undefined,
       interruptWork: () => undefined,
     });
     for (let index = 0; index < 75; index += 1) {

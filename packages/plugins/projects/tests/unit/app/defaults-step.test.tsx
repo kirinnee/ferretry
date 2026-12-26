@@ -6,7 +6,7 @@ import { CREATE_STEPS, createProgress } from '../../../app/features/create-proje
 import { DefaultsStep } from '../../../app/features/create-project/defaults-step.tsx';
 import { DoneStep } from '../../../app/features/create-project/done-step.tsx';
 import type { GitAccountsState } from '../../../app/features/create-project/use-git-accounts.ts';
-import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, emit, refusal, scripted } from './support/client.ts';
 import { ADOPT, LIST, listAnswer, row } from './support/worktree-fixtures.ts';
 
 const PROJECT = { ...ANSWERED, git: { commonDirectory: '/home/k/scratch/.git' } } as typeof ANSWERED;
@@ -78,11 +78,14 @@ function Harness({
   start,
   next,
   adopted,
+  names,
 }: {
   client: ReturnType<typeof scripted>;
   start: string;
   next: () => void;
   adopted?: (count: number) => void;
+  /** Each name the picked choice was shown by. */
+  names?: string[];
 }) {
   const [runtime, setRuntime] = useState(start);
   const [saved, setSaved] = useState('');
@@ -95,6 +98,7 @@ function Harness({
         progress={progress}
         runtime={runtime}
         onRuntimeChange={setRuntime}
+        onRuntimeName={name => names?.push(name)}
         saved={saved}
         onLoaded={setSaved}
         onAdopted={adopted ?? (() => {})}
@@ -125,6 +129,19 @@ const ready = (container: HTMLElement) =>
   );
 
 describe('Defaults step', () => {
+  it('tells the page the name the picked choice is shown by', async () => {
+    const calls: Call[] = [];
+    const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
+    const names: string[] = [];
+    const mounted = await mount(<Harness client={client} start="" next={() => {}} names={names} />);
+    await ready(mounted.container);
+    await pickRuntime(mounted.container, 'codex-default');
+    const shown = mounted.container.querySelector('[data-defaults-runtime] button')?.textContent ?? '';
+    expect(names.at(-1), 'a name was told').not.toBe('');
+    expect(shown).toContain(names.at(-1) ?? '');
+    await mounted.unmount();
+  });
+
   it('reads the runtimes, the machine’s permission line and where worktrees go', async () => {
     const calls: Call[] = [];
     const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
@@ -289,6 +306,79 @@ describe('Defaults step', () => {
   });
 });
 
+describe('Defaults step: an event during the first read of the runtimes', () => {
+  const newer = RuntimeCatalogSchema.parse({
+    format: 'present',
+    runtimes: [runtime('claude-opus'), runtime('codex-default'), runtime('claude-work')],
+  });
+  /** The runtimes route: the FIRST read is held; every later one answers `later` (a catalog, or an Error). */
+  const held = (later: () => unknown) => {
+    let release: () => void = () => undefined;
+    const open = new Promise<void>(resolve => (release = resolve));
+    let asked = 0;
+    return {
+      route: async () => {
+        asked += 1;
+        if (asked === 1) {
+          await open;
+          return catalog;
+        }
+        return later();
+      },
+      asked: () => asked,
+      release: () =>
+        interact(async () => {
+          release();
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }),
+    };
+  };
+  const dropdown = (container: HTMLElement): Element | null =>
+    container.querySelector('[data-defaults-runtime] button');
+  const offers = async (container: HTMLElement): Promise<string> => {
+    await press(must(dropdown(container), 'the runtime dropdown'));
+    const words = [...document.querySelectorAll('[role="option"]')].map(node => node.textContent ?? '').join('|');
+    await press(must(dropdown(container), 'the runtime dropdown'));
+    return words;
+  };
+
+  it('the event answers FIRST: the loading line ends with its list, and the older first answer never lands over it (red before: loading forever)', async () => {
+    const calls: Call[] = [];
+    const base = files({ text: '', exists: false }, calls);
+    const run = held(() => newer);
+    const client = scripted({ ...base.routes, [RUNTIMES]: run.route }, calls);
+    const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    await interact(async () => emit(client, { runtimes: ['claude-work'], profiles: [], modelSets: [] }));
+    await settleUntil(() => dropdown(mounted.container) !== null, 'the list from the event read', interact);
+    // The newer list has three choices (the machine default, then the three runtimes' own names).
+    expect((await offers(mounted.container)).split('|')).toHaveLength(4);
+    await run.release();
+    expect(
+      (await offers(mounted.container)).split('|'),
+      'the older first answer did not land over the newer list',
+    ).toHaveLength(4);
+    await mounted.unmount();
+  });
+
+  it('the event read FAILS while the first is on its way: the first answer is drawn when it lands (red before: loading forever)', async () => {
+    const calls: Call[] = [];
+    const base = files({ text: '', exists: false }, calls);
+    const run = held(() => refusal(502, 'relay dropped'));
+    const client = scripted({ ...base.routes, [RUNTIMES]: run.route }, calls);
+    const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
+    await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
+    await interact(async () => emit(client, { runtimes: ['claude-work'], profiles: [], modelSets: [] }));
+    await settleUntil(() => run.asked() >= 2, 'the event read is asked', interact);
+    expect(dropdown(mounted.container), 'still reading: the failed event read says nothing').toBeNull();
+    expect(mounted.container.querySelector('[data-defaults-runtime-error]')).toBeNull();
+    await run.release();
+    await settleUntil(() => dropdown(mounted.container) !== null, 'the first answer', interact);
+    expect(await offers(mounted.container)).toContain('codex-default');
+    await mounted.unmount();
+  });
+});
+
 describe('Done step', () => {
   const accounts = { accounts: [], error: null, stepUp: false, confirm: () => {} } as unknown as GitAccountsState;
   const props = { project: PROJECT, accounts, progress: createProgress('done', CREATE_STEPS), onClose: () => {} };
@@ -311,6 +401,24 @@ describe('Done step', () => {
     expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch&agent=claude-opus']);
     await press(button(mounted.container, 'Open the project'));
     expect(went[1]).toBe(`/d/workstation/projects/${PROJECT.id}`);
+    await mounted.unmount();
+  });
+
+  it('says the picked choice by the name the Defaults step showed, and still sends the stored one', async () => {
+    const went: string[] = [];
+    const mounted = await mount(
+      <DoneStep
+        {...props}
+        daemon="workstation"
+        runtime="claude-zai-glm"
+        runtimeName="GLM / Z.ai"
+        onNavigate={to => void went.push(to)}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).toContain('GLM / Z.ai');
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).not.toContain('claude-zai-glm');
+    await press(button(mounted.container, 'Start a ferret here'));
+    expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch&agent=claude-zai-glm']);
     await mounted.unmount();
   });
 

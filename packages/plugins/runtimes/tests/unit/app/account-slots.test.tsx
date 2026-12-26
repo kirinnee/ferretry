@@ -118,6 +118,27 @@ describe('Ferrets’ account slots and Runtimes’ panels', () => {
 });
 
 describe('the new-ferret account slot, Usage on', () => {
+  it('shows the tile of a runtime added while the page is open: one changed event, the real store, no reload', async () => {
+    // Kirin: "after adding logins or runtimes, the UI doesn't automatically show the new runtimes".
+    const changed: ((event: { runtimes: string[] }) => void)[] = [];
+    const subscribe = (event: { name: string }, handler: (event: { runtimes: string[] }) => void) => {
+      if (event.name === RuntimesChanged.name) changed.push(handler);
+      return () => undefined;
+    };
+    let roster = runtimeCatalog(runtimeView({ wrapper: 'claude-a' }));
+    const routes = { ...READS, 'GET /v1/runtimes': () => roster, 'GET /v1/usage': FEED };
+    const page: Page = { value: '', chosen: undefined };
+    const view = await draw(panelFor(NEW_FERRET_ACCOUNT_SLOT, routes, [], subscribe), page);
+    expect(tilesOf(view.container).map(tile => tile.dataset.runtimeTile)).toEqual(['claude-a']);
+
+    roster = runtimeCatalog(runtimeView({ wrapper: 'claude-a' }), runtimeView({ wrapper: 'claude-new' }));
+    await interact(async () => {
+      for (const handler of changed) handler({ runtimes: ['claude-new'] });
+    });
+    await settle();
+    expect(tilesOf(view.container).map(tile => tile.dataset.runtimeTile)).toEqual(['claude-a', 'claude-new']);
+  });
+
   it('draws every runtime as a tile, with health and Usage’s quota, and fills in the first usable one', async () => {
     const calls: Call[] = [];
     const page: Page = { value: '', chosen: undefined };

@@ -189,7 +189,14 @@ describe('the Agenda page of a locked device draws what the device held, read-on
         conditional: (async () => ({ status: 200, etag: '"seed"', body: page })) as typeof real.conditional,
       },
       'GET /v1/agenda/asks',
-      { query: { limit: '25', sort: '-urgency', state: 'open' } },
+      {
+        query: {
+          limit: '25',
+          sort: '-urgency',
+          state: 'open',
+          type: 'task,yesno,permission,choice,review,notice,reply,form,input,agenda',
+        },
+      },
     );
     await turnUnlockOnAtTheMachine(daemon);
     after = await openApp(

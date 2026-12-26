@@ -106,7 +106,7 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
-export { useCloseOverlay, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
+export { useCloseOverlay, useOverlayOwnChat, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -167,6 +167,8 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
+export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────
 export type { OwnerLayout } from './layout/daemon-layout.ts';
@@ -281,6 +283,8 @@ export {
 /** @public §5.2: the app build this browser runs, and how it stands against the machine (the stop page's own compare), so Updates can say whether it matches. */
 export { useAppBuildStanding, useAppVersion } from './shell/context.tsx';
 export type { BuildStanding } from './shell/runtime.ts';
+/** @public docs/updating.md: the one press that puts the newest preview in, for Settings › Updates; the stop page draws the same. */
+export { UpdateNow, type UpdateDoorHold, updateNowWords, useUpdateDoor } from './shell/update-now.tsx';
 /** @public Where a per-daemon view is drawn — its machine, feed and authority — and how a control shows for it (§5.2; shell contract S1). */
 export {
   type Authority,

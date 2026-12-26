@@ -43,8 +43,12 @@ type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 
 /** One file as it is on disk. */
-export async function readConfigFile(client: UsageClient, path: string): Promise<ConfigFileView> {
-  return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path } }));
+export async function readConfigFile(
+  client: UsageClient,
+  path: string,
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
+): Promise<ConfigFileView> {
+  return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path }, ...call }));
 }
 
 /** What a confirm says when the edit it named is no longer the one waiting. */

@@ -23,7 +23,7 @@ const progress = async (answer: DaemonAnswer, command: string, json = false, std
   )?.progress;
 };
 const NEW = 'fy new --runtime claude-auto-work "do it"';
-// A chat from before `--auto` was refused: it typed `--auto` and its stored answer is a started ferret.
+// A start typed with `--auto`: the daemon chose the runtime, and the stored answer is a started ferret like any other.
 const OLD = 'fy new --auto "do it"';
 
 describe('readPackCall over what `fy new` really prints', () => {
@@ -81,7 +81,7 @@ describe('readPackCall over what `fy new` really prints', () => {
     });
   });
 
-  test('an old chat that typed --auto and got a started ferret still draws its card', async () => {
+  test('a start typed with --auto that got a started ferret draws its card', async () => {
     const answer = { ferret: ferretSummary({ model: 'claude-opus-5-5', effort: 'high' }) };
     expect(await progress(answer, OLD)).toMatchObject({
       state: 'done',
@@ -89,13 +89,9 @@ describe('readPackCall over what `fy new` really prints', () => {
     });
   });
 
-  test('the real refusal of --auto is read as a failed start, with its own sentence', async () => {
-    const printed = await printedNew({ ferret: ferretSummary() }, ['do it'], false, { auto: true });
-    expect(printed.exit).toBe(1);
-    expect(readPackCall(tool(OLD, `Exit code 1\n${textOf(printed)}`, true), 'fy')?.progress).toEqual({
-      state: 'failed',
-      reason: expect.stringContaining('fy new --auto cannot choose a model yet'),
-    });
+  test('a --auto start the daemon could not choose for is a failed start, with the daemon’s own sentence', async () => {
+    const sentence = 'fy new --auto could not choose a model, so nothing was started: Pack mode is off.';
+    expect(await progress({ refused: sentence }, OLD)).toEqual({ state: 'failed', reason: sentence });
   });
 
   test('behind `| tail -1` only a line that names the id for sure is read', async () => {

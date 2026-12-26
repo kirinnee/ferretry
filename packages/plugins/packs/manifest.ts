@@ -1,5 +1,12 @@
 import { AUDIT_KINDS, cap } from '@ferretry/core-gate/contract';
-import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts, StartDecide } from '@ferretry/core-ferrets/contract';
+import {
+  ACTIONS_ROW_SLOT,
+  FerretsPort,
+  LaunchParts,
+  START_CHOOSE_KEY,
+  StartChoose,
+  StartDecide,
+} from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   CONVERSATION_MODES_SLOT,
@@ -245,7 +252,8 @@ export default definePlugin({
     readModels: ['view', 'recommend', 'routingLine', 'instructed', 'result', 'table'],
   },
 
-  hooks: { takes: [{ hook: StartDecide }, { hook: LaunchParts }] },
+  // `start.choose`: `fy new --auto` asks Packs which runtime, model and effort to start on (the routing prompt's order).
+  hooks: { takes: [{ hook: StartDecide }, { hook: LaunchParts }, { hook: StartChoose, key: START_CHOOSE_KEY }] },
 
   // No root, host or secret: a finished ferret's summary is read through Ferrets (`FerretsApi.summary`), Clean up refuses
   // to start while no folder for its ferret is handed to Pack mode, and the probe and the clean-up ferret run through
