@@ -178,3 +178,45 @@
     });
   });
 })();
+
+// One-screen parts: the feature names are tabs that switch the scene. No timer; without this file the first scene stays.
+(() => {
+  document.querySelectorAll('.part').forEach(part => {
+    const tabs = Array.from(part.querySelectorAll('.names [role="tab"]'));
+    const scenes = Array.from(part.querySelectorAll('.scene'));
+    if (!tabs.length || tabs.length !== scenes.length) return;
+    part.setAttribute('data-js', '');
+    const show = i => {
+      tabs.forEach((t, k) => {
+        t.setAttribute('aria-selected', String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      scenes.forEach((s, k) => (k === i ? s.setAttribute('data-on', '') : s.removeAttribute('data-on')));
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => show(i));
+      t.addEventListener('keydown', e => {
+        const d =
+          e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        const n = (i + d + tabs.length) % tabs.length;
+        show(n);
+        tabs[n].focus();
+      });
+    });
+  });
+})();
+
+// Part 1, scene 1: the Claude Code | Codex switch (one program at a time).
+(() => {
+  document.querySelectorAll('.scene.pairs').forEach(scene => {
+    const buttons = Array.from(scene.querySelectorAll('.pairsw button'));
+    buttons.forEach(btn =>
+      btn.addEventListener('click', () => {
+        scene.setAttribute('data-show', btn.dataset.k ?? 'claude');
+        buttons.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      }),
+    );
+  });
+})();

@@ -1,0 +1,249 @@
+/* One screen per part: heading, one line, ONE large scene, a few feature names that switch it. */
+.part {
+  box-sizing: border-box;
+  min-height: calc(100svh - 64px);
+  display: flex;
+  align-items: center;
+  padding: clamp(20px, 4vh, 44px) clamp(16px, 4vw, 40px);
+}
+.part-in {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 72px);
+  align-items: center;
+}
+.part h2 {
+  margin: 0;
+  font-family: Av, Georgia, serif;
+  font-weight: 700;
+  font-size: clamp(30px, 3.4vw, 50px);
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.part-lead {
+  margin: 14px 0 0;
+  font:
+    400 clamp(17px, 1.4vw, 19px) / 1.6 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  max-width: 34ch;
+}
+.names {
+  list-style: none;
+  margin: clamp(18px, 3vh, 30px) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.names button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font:
+    600 17px / 1.3 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0.74;
+}
+.names button:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.names button[aria-selected='true'] {
+  opacity: 1;
+  background: var(--ink);
+  color: var(--paper);
+}
+.names button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+.part .btn,
+.part .go {
+  margin-top: clamp(14px, 3vh, 26px);
+}
+.part-scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+.scene {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2vw, 28px);
+  width: 100%;
+}
+.scene[data-on] {
+  display: flex;
+}
+.scene picture {
+  display: block;
+  min-width: 0;
+}
+.scene img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(560px, calc(100svh - 150px));
+  border-radius: 22px;
+}
+@media (max-width: 760px) {
+  .part {
+    min-height: 0;
+    padding-top: 18px;
+    padding-bottom: 22px;
+  }
+  .part-in {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .part h2 {
+    font-size: clamp(28px, 8vw, 34px);
+  }
+  .part-lead {
+    margin-top: 8px;
+  }
+  .names {
+    flex-direction: row;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    margin: 12px -16px 0;
+    padding: 0 16px 4px;
+    gap: 4px;
+    align-items: stretch;
+  }
+  .names li {
+    flex: none;
+    scroll-snap-align: start;
+  }
+  .names button {
+    white-space: nowrap;
+  }
+  .scene {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .scene img {
+    max-height: none;
+    width: 100%;
+  }
+}
+
+/* the opening fits one screen: the painting is cut at its foot, the words and the buttons stay whole */
+.hero {
+  height: min(888px, calc(100svh - 88px));
+  min-height: 540px;
+}
+@media (max-width: 760px) {
+  .hero {
+    height: min(850px, calc(100svh - 88px));
+    min-height: 520px;
+  }
+}
+
+/* scene 1 of part 1: a terminal and the chat of the same work, one program at a time */
+.scene.pairs {
+  flex-direction: column;
+  gap: 14px;
+}
+.pairsw {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.pairsw button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font:
+    600 16px / 1 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.pairsw button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.pair {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.scene.pairs:not([data-show='codex']) .pair[data-pair='claude'],
+.scene.pairs[data-show='codex'] .pair[data-pair='codex'] {
+  display: flex;
+}
+.pair figure {
+  margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pair figcaption {
+  font:
+    600 15px / 1.3 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  margin: 0 0 8px 4px;
+}
+.pair .arrow {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-top: 3px solid currentColor;
+  border-right: 3px solid currentColor;
+  transform: rotate(45deg) scale(0.7);
+  opacity: 0.55;
+}
+.scene img {
+  box-shadow: 0 16px 40px rgb(35 38 79 / 14%);
+}
+.scene.pairs img,
+.scene.duo img {
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .pair {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pair .arrow {
+    transform: rotate(135deg) scale(0.6);
+  }
+  .pair figcaption {
+    margin-bottom: 4px;
+  }
+  .scene.duo {
+    flex-direction: column;
+  }
+}

@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="/landing/alive.css" />
     <link rel="stylesheet" href="/landing/chapters.css" />
     <link rel="stylesheet" href="/landing/ui.css" />
+    <link rel="stylesheet" href="/landing/stage.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -198,7 +199,7 @@
         </div>
       </section>
 
-      <section class="logos" data-marks="on" aria-labelledby="works-title">
+      <section class="logos" data-marks="off" aria-labelledby="works-title">
         <h2 id="works-title" class="vh">What it works with</h2>
         <div class="grp first">
           <b>Works with</b>
@@ -275,202 +276,308 @@
         </p>
       </section>
 
-      <section class="ch ui c-ui" id="agents" aria-labelledby="agents-title">
-        <div class="u-head">
-          <blockquote class="pain">“Every agent shows its work in its own way.”</blockquote>
-          <h2 id="agents-title">One beautiful app for every terminal coding agent.</h2>
-          <p class="lead">Two programs, one task, the same chat.</p>
-        </div>
-        <div class="u-stage">
-          <div class="u-switch" role="group" aria-label="Show one program" hidden>
-            <button type="button" data-show="claude" aria-pressed="true">Claude Code</button>
-            <button type="button" data-show="codex" aria-pressed="false">Codex</button>
-          </div>
-          <div
-            class="u-flow"
-            role="group"
-            aria-label="The same task done by Claude Code and by Codex. Each shows its work in its own terminal, and both come out as the same chat in Ferretry."
-          >
-            <div class="u-lane">
-              <p class="u-cap">Claude Code, in its terminal</p>
-              <figure class="u-win u-term">
-                <picture>
-                  <source
-                    media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s1r3-term-claude-390-dark.webp"
-                    width="390"
-                    height="520"
-                  />
-                  <img
-                    src="/landing/ui/s1r3-term-claude-390-light.webp"
-                    alt="The terminal of Claude Code after it fixed a login form: it changed two lines, ran the tests and said it was done."
-                    width="390"
-                    height="520"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <span class="u-down" aria-hidden="true"></span>
-              <p class="u-cap">The same work, in Ferretry</p>
-              <figure class="u-win u-chat">
-                <picture>
-                  <source
-                    media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s1-chat-claude-390-dark.webp"
-                    width="390"
-                    height="420"
-                  />
-                  <img
-                    src="/landing/ui/s1-chat-claude-390-light.webp"
-                    alt="The same work in Ferretry: a chat with the request, Kai’s answer, a row of the three tools it used, and the final message."
-                    width="390"
-                    height="420"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-            </div>
-            <div class="u-lane">
-              <p class="u-cap">Codex, in its terminal</p>
-              <figure class="u-win u-term">
-                <picture>
-                  <source
-                    media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s1r3-term-codex-390-dark.webp"
-                    width="390"
-                    height="520"
-                  />
-                  <img
-                    src="/landing/ui/s1r3-term-codex-390-light.webp"
-                    alt="The terminal of Codex after it fixed the same login form: it edited two lines, ran the tests and said it was done."
-                    width="390"
-                    height="520"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
-              <span class="u-down" aria-hidden="true"></span>
-              <p class="u-cap">The same work, in Ferretry</p>
-              <figure class="u-win u-chat">
-                <picture>
-                  <source
-                    media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s1-chat-codex-390-dark.webp"
-                    width="390"
-                    height="420"
-                  />
-                  <img
-                    src="/landing/ui/s1-chat-codex-390-light.webp"
-                    alt="The same work from Codex in Ferretry: the same kind of chat, with the request, Mika’s answer, a row of the three tools it used, and the final message."
-                    width="390"
-                    height="420"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </figure>
+      <section class="part" id="agents" aria-labelledby="agents-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="agents-title">One beautiful app for every terminal coding agent.</h2>
+            <p class="part-lead">Two programs, one task, the same chat.</p>
+            <ul class="names" role="tablist" aria-label="One beautiful app for every terminal coding agent.">
+              <li>
+                <button type="button" role="tab" id="agents-t1" aria-controls="agents-s1" aria-selected="true">
+                  One chat for Claude Code and Codex
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t2"
+                  aria-controls="agents-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Every change as a diff
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t3"
+                  aria-controls="agents-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Talk to it, it talks back
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t4"
+                  aria-controls="agents-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Charts in the answer
+                </button>
+              </li>
+            </ul>
+            <div class="cta">
+              <a class="btn" href="/start">Connect your first agent</a>
+              <a class="btn ghost" href="/app">Open the app</a>
             </div>
           </div>
+          <div class="part-scene">
+            <div class="scene pairs" id="agents-s1" role="tabpanel" aria-labelledby="agents-t1" data-on>
+              <div class="pairsw" role="group" aria-label="Choose the program">
+                <button type="button" aria-pressed="true" data-k="claude">Claude Code</button
+                ><button type="button" aria-pressed="false" data-k="codex">Codex</button>
+              </div>
+              <div class="pair" data-pair="claude">
+                <figure>
+                  <figcaption>Claude Code, in its terminal</figcaption>
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-term-claude-ph-dark.webp"
+                      width="340"
+                      height="198"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1-term-claude-ph-light.webp"
+                      width="340"
+                      height="198"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-term-claude-lap-dark.webp"
+                      width="400"
+                      height="400"
+                    />
+                    <img
+                      src="/landing/ui/p1-term-claude-lap-light.webp"
+                      alt="The terminal of Claude Code: it changed two lines, ran the tests and said it was done."
+                      width="400"
+                      height="400"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+                <span class="arrow" aria-hidden="true"></span>
+                <figure>
+                  <figcaption>The same work, in Ferretry</figcaption>
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-chat-claude-ph-dark.webp"
+                      width="340"
+                      height="173"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1-chat-claude-ph-light.webp"
+                      width="340"
+                      height="173"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-chat-claude-lap-dark.webp"
+                      width="400"
+                      height="336"
+                    />
+                    <img
+                      src="/landing/ui/p1-chat-claude-lap-light.webp"
+                      alt="The same work in Ferretry: Kai answers in a chat, a row of the tools it used, and the final message."
+                      width="400"
+                      height="336"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+              </div>
+              <div class="pair" data-pair="codex">
+                <figure>
+                  <figcaption>Codex, in its terminal</figcaption>
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-term-codex-ph-dark.webp"
+                      width="340"
+                      height="198"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1-term-codex-ph-light.webp"
+                      width="340"
+                      height="198"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-term-codex-lap-dark.webp"
+                      width="400"
+                      height="400"
+                    />
+                    <img
+                      src="/landing/ui/p1-term-codex-lap-light.webp"
+                      alt="The terminal of Codex: it changed two lines, ran the tests and said it was done."
+                      width="400"
+                      height="400"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+                <span class="arrow" aria-hidden="true"></span>
+                <figure>
+                  <figcaption>The same work, in Ferretry</figcaption>
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-chat-codex-ph-dark.webp"
+                      width="340"
+                      height="173"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1-chat-codex-ph-light.webp"
+                      width="340"
+                      height="173"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1-chat-codex-lap-dark.webp"
+                      width="400"
+                      height="336"
+                    />
+                    <img
+                      src="/landing/ui/p1-chat-codex-lap-light.webp"
+                      alt="The same work in Ferretry: Mika answers in a chat, a row of the tools it used, and the final message."
+                      width="400"
+                      height="336"
+                      decoding="async"
+                    />
+                  </picture>
+                </figure>
+              </div>
+            </div>
+            <div class="scene" id="agents-s2" role="tabpanel" aria-labelledby="agents-t2">
+              <picture>
+                <source
+                  media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-diff-ph-dark.webp"
+                  width="340"
+                  height="275"
+                />
+                <source
+                  media="(max-width: 760px)"
+                  srcset="/landing/ui/p1-diff-ph-light.webp"
+                  width="340"
+                  height="275"
+                />
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-diff-lap-dark.webp"
+                  width="520"
+                  height="321"
+                />
+                <img
+                  src="/landing/ui/p1-diff-lap-light.webp"
+                  alt="The diff of a file a ferret changed: two lines out, two lines in, with the old and new line numbers."
+                  width="520"
+                  height="321"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+            <div class="scene duo" id="agents-s3" role="tabpanel" aria-labelledby="agents-t3">
+              <picture>
+                <source
+                  media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-voice-listen-ph-dark.webp"
+                  width="340"
+                  height="264"
+                />
+                <source
+                  media="(max-width: 760px)"
+                  srcset="/landing/ui/p1-voice-listen-ph-light.webp"
+                  width="340"
+                  height="264"
+                />
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-voice-listen-lap-dark.webp"
+                  width="400"
+                  height="349"
+                />
+                <img
+                  src="/landing/ui/p1-voice-listen-lap-light.webp"
+                  alt="The chat with a live sound wave in the message box while you speak."
+                  width="400"
+                  height="349"
+                  decoding="async"
+                />
+              </picture>
+              <picture>
+                <source
+                  media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-voice-speak-ph-dark.webp"
+                  width="340"
+                  height="263"
+                />
+                <source
+                  media="(max-width: 760px)"
+                  srcset="/landing/ui/p1-voice-speak-ph-light.webp"
+                  width="340"
+                  height="263"
+                />
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-voice-speak-lap-dark.webp"
+                  width="400"
+                  height="318"
+                />
+                <img
+                  src="/landing/ui/p1-voice-speak-lap-light.webp"
+                  alt="The reply being read to you, with a Stop button."
+                  width="400"
+                  height="318"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+            <div class="scene" id="agents-s4" role="tabpanel" aria-labelledby="agents-t4">
+              <picture>
+                <source
+                  media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-chart-ph-dark.webp"
+                  width="340"
+                  height="410"
+                />
+                <source
+                  media="(max-width: 760px)"
+                  srcset="/landing/ui/p1-chart-ph-light.webp"
+                  width="340"
+                  height="410"
+                />
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/p1-chart-lap-dark.webp"
+                  width="520"
+                  height="480"
+                />
+                <img
+                  src="/landing/ui/p1-chart-lap-light.webp"
+                  alt="An answer in the chat that holds a bar chart of tokens used each day, with its legend."
+                  width="520"
+                  height="480"
+                  decoding="async"
+                />
+              </picture>
+            </div>
+          </div>
         </div>
-        <ul class="u-feats c2" aria-label="More in the same chat">
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 367">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12r3-diff-view-390-dark.webp"
-                  width="390"
-                  height="299"
-                />
-                <img
-                  src="/landing/ui/f12r3-diff-view-390-light.webp"
-                  alt="The diff view of a file called login-form.ts: two lines removed in red and two lines added in green, with line numbers."
-                  width="390"
-                  height="299"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Every change, as a diff</h3>
-            <p>Open a file a ferret touched and see what changed, line by line.</p>
-          </li>
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 367">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12-voice-listen-390-dark.webp"
-                  width="390"
-                  height="367"
-                />
-                <img
-                  src="/landing/ui/f12-voice-listen-390-light.webp"
-                  alt="The chat on a phone with a message being spoken: in the box a green sound wave moves, with a microphone, a speaker and a stop button beside it."
-                  width="390"
-                  height="367"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Talk to it</h3>
-            <p>Press Talk and speak. A live wave shows that it is listening.</p>
-          </li>
-        </ul>
-        <ul class="u-feats c2" aria-label="More in the same chat, part two">
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 465">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12r3-chart-390-dark.webp"
-                  width="390"
-                  height="465"
-                />
-                <img
-                  src="/landing/ui/f12r3-chart-390-light.webp"
-                  alt="An answer in the chat that holds a bar chart of tokens used on each day of a week by three ferrets, with the key beneath."
-                  width="390"
-                  height="465"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>A chart in the answer</h3>
-            <p>Ask how the week went and the answer can come back as a chart.</p>
-          </li>
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 465">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12-voice-speak-390-dark.webp"
-                  width="390"
-                  height="437"
-                />
-                <img
-                  src="/landing/ui/f12-voice-speak-390-light.webp"
-                  alt="The chat on a phone while a reply is read aloud: a line above the box says Reading the reply, with a Stop button."
-                  width="390"
-                  height="437"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>It reads the answer to you</h3>
-            <p>With reading on, the reply is spoken. Speak, or press Stop.</p>
-          </li>
-        </ul>
-        <p class="go">
-          <a class="btn" href="/start">Connect your first agent</a>
-          <a class="btn alt" href="/app">Open the app</a>
-        </p>
       </section>
 
       <section class="ch ui c-ui" id="pack" aria-labelledby="pack-title">
