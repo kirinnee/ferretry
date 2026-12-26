@@ -118,7 +118,7 @@ export async function answerAsk(
 export const UNFIT_ANSWER = 'Update this computer or try again.';
 
 /** What a failed ANSWER says when the machine's reply does not fit: the answer may have been taken, so it never says "try again". */
-export const UNFIT_REPLY = 'The answer may have gone through. Look again before you send it twice.';
+const UNFIT_REPLY = 'The answer may have gone through. Look again before you send it twice.';
 
 /** A read that failed in the app's own checker (an answer of another shape), whatever the checker calls itself. */
 const unfit = (error: unknown): boolean =>
