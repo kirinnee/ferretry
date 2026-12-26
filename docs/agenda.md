@@ -209,8 +209,8 @@ they would want to hear about in the same place, against the same background, an
 - **Always one:** things that depend on each other — cause and effect, a dependency, one blocking the other.
   Splitting them would make the owner decide half a thing.
 - **Two answers become one item when the owner is better served by reading them together, in one look** ("what is A?", soon
-  after "and what about B?"; the owner, 2026-12-25: _"will the information be useful TOGETHER in one look"_). The same topic
-  alone is no reason. A second question that comes while the first item is open rewrites that item whole.
+  after "and what about B?"; the owner, 2026-12-25: _"will the information be useful TOGETHER in one look"_). The same topic,
+  or a question that begins with "and", is no reason. A second question that comes while the first item is open rewrites that item whole.
 - **Always two:** one item that would ask two independent decisions with different backgrounds, or at different
   speeds.
 - **Search, check, then open.** A ferret opens a new agenda only when something needs the owner, or soon will, and

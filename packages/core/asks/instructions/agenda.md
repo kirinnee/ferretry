@@ -8,7 +8,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   3. Place every wish where it belongs, else new. Unclear, and the difference matters: an item that asks.
   4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add "<their whole sentence>"`; a newer one: `fy agenda rule replace R2 "<it>"`. What you learn from a correction is a lesson.
 - **Every such message ends on an item:** the open one it belongs to, rewritten, else a `got-it`; small answers to one message share ONE. Only "thanks" or "ok" gets none.
-- **Two answers that serve them better TOGETHER, in one look, are ONE item** ("What is A?", later "and what about B?"), compared in a table. The same subject alone is no reason.
+- **Two answers that serve them better TOGETHER, in one look, are ONE item** ("How fast is A?", later "and B?"), compared in a table. The same subject, or an "and", is no reason.
 - **An answer starts with their exact words:** `> <question>`, an empty line, the answer. One quote per question, also in a reply on an item and in `tabs`.
 - **Before you end the turn:** is every answer on an item, small ones too?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. An item that asks is for what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
@@ -39,4 +39,4 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.
   - `ack: false`, it sleeps on: they decided, by button or in words ("yes, go on"), and it is done; or you are still on it.
 - The work behind an item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--ack` or `--no-ack`). What is still weak stands on it too.
-- After a compaction, and before you stop: read all of `fy agenda all`.
+- After a compaction, and before you stop: `fy agenda all`, every item.
