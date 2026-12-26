@@ -9,9 +9,7 @@ import { daemonHomeHref, useAppHook, useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { type AsksClient, readEveryBoard } from './asks-api.ts';
-import { AsksList } from './asks-list.tsx';
-import { newestFirst } from './asks-model.ts';
-import { QuestionList } from './question-list.tsx';
+import { RequestRows } from './requests-rows.tsx';
 import { useAsks } from './use-asks.ts';
 import { useQuestions } from './use-questions.ts';
 
@@ -20,7 +18,7 @@ export interface WaitingScreenProps {
   readonly daemon: string | undefined;
 }
 
-const PAGE = 'mx-auto flex w-full min-w-0 max-w-prose flex-col gap-4 p-4';
+const PAGE = 'flex w-full min-w-0 flex-col gap-4 p-4';
 
 export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
   const router = useOptionalRouter();
@@ -49,32 +47,24 @@ function Everything({ client, daemon }: WaitingScreenProps) {
   const router = useOptionalRouter();
   const view = useAsks(client, quiet => readEveryBoard(client, { quiet }));
   const questions = useQuestions(client, 'all');
-  // "Nothing is waiting on you" is said of BOTH lists, so only when both were read and hold nothing.
-  const { read } = view;
-  const noAsks = read.status === 'ready' && read.asks.length === 0 && read.unread.length === 0;
-  const nothing = noAsks && questions.read.status === 'ready' && questions.read.questions.length === 0;
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
   return (
     <main className={PAGE} data-waiting-on-you="">
       <h1 className="sr-only">Inbox</h1>
-      <QuestionList asksToo={read.status === 'confirm' || read.status === 'loading'} view={questions} />
-      {noAsks && !nothing ? null : (
-        <AsksList
-          asks={newestFirst}
-          empty="Nothing is waiting on you."
-          ferretLink={ask => (
-            <RouteLink
-              className="min-w-0 break-words font-semibold text-fg underline"
-              data-ask-ferret={ask.ferret.id}
-              to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
-              {...(router === null ? {} : { onNavigate: router.navigate })}
-            >
-              {ask.ferret.name}
-            </RouteLink>
-          )}
-          view={view}
-        />
-      )}
+      <RequestRows
+        asks={view}
+        ferretLink={ask => (
+          <RouteLink
+            className="min-w-0 break-words font-semibold text-fg underline"
+            data-ask-ferret={ask.ferret.id}
+            to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
+            {...(router === null ? {} : { onNavigate: router.navigate })}
+          >
+            {ask.ferret.name}
+          </RouteLink>
+        )}
+        questions={questions}
+      />
     </main>
   );
 }

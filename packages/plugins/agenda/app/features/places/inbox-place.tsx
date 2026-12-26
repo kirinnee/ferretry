@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
-import { agendaInPlace, opensFirst, ROUND_CHANGED, shownReply } from '../../lib/agenda-reply.ts';
+import { agendaInPlace, ROUND_CHANGED, shownReply } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
@@ -24,7 +24,6 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
-  opensInstead,
   requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
@@ -112,22 +111,12 @@ export function InboxPlace({
       if (each.itemId !== undefined && each.message === CHANGED_SINCE) stale.current(each.itemId);
   }, [kept]);
 
-  /** What a row says instead of an answer it must not give; it then opens the item. */
-  const insteadOf = (row: AskRow): ReturnType<typeof opensInstead> => {
-    const shown = topics.shown.get(row.id);
-    return opensInstead(row, shown !== undefined, opensFirst(row, shown));
-  };
-
-  /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
+  /** What a row offers on its face: ONLY a plain "Got it". An item with more than one answer (a choice, an approval) has no button: a press opens it. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
     const ask = inPlaceAnswer(row);
-    if (ask !== undefined) return { key: ask.key, label: ask.label };
-    const shown = topics.shown.get(row.id);
-    const agenda = agendaInPlace(row, shown);
-    if (agenda !== undefined) return { key: 'agenda', label: agenda.label };
-    // A raiser that does not act on the answer: the row opens the item instead of giving a button that changes nothing.
-    const opens = insteadOf(row);
-    return opens === undefined ? undefined : { key: 'open', label: opens };
+    if (ask !== undefined) return ask.label === 'Got it' ? { key: ask.key, label: ask.label } : undefined;
+    const agenda = agendaInPlace(row, topics.shown.get(row.id));
+    return agenda?.label === 'Got it' ? { key: 'agenda', label: agenda.label } : undefined;
   };
 
   const answer = useCallback(
@@ -207,8 +196,7 @@ export function InboxPlace({
             held={showing.list.held}
             key={row.id}
             menu={doorOf(row)}
-            onAnswer={insteadOf(row) === undefined ? answer : onOpen}
-            reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
+            onAnswer={answer}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}
             refused={refusedOf(row.id)}

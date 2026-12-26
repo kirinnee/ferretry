@@ -40,18 +40,44 @@
   font-size: var(--text-base);
 }
 /* A calm row: the words at the left, the answer at the right, the quiet line under the words. */
-.fy-inbox-row {
+/* ONE ROW on one line of the grid: the title and the quiet line at the left, at the RIGHT the answer button (only a plain "Got it") and the "…" menu.
+   The three-class selectors beat the shared row's rule that puts every other child on a line of its own. */
+.fy-ask-row.fy-inbox-row {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
+  overflow: hidden;
 }
-.fy-inbox-row > .fy-asks__status,
-.fy-inbox-row > :not(.fy-inbox-row__main, .fy-inbox-row__slot, .fy-ask-row__more) {
+.fy-ask-row.fy-inbox-row > .fy-inbox-row__main {
+  grid-column: 1;
+  grid-row: 1;
+}
+.fy-ask-row.fy-inbox-row > .fy-inbox-row__slot {
+  grid-column: 2;
+  grid-row: 1;
+}
+.fy-ask-row.fy-inbox-row > .fy-ask-row__more {
+  grid-column: 3;
+  grid-row: 1;
+}
+.fy-ask-row.fy-inbox-row > :not(.fy-inbox-row__main, .fy-inbox-row__slot, .fy-ask-row__more) {
   grid-column: 1 / -1;
 }
 .fy-inbox-row__main {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.fy-inbox-row .fy-ask-row__open {
+  padding: var(--gap-sm) var(--gap-md) 0;
+  min-height: 0;
+}
+/* The title is two lines at most, here and on a Request. */
+.fy-inbox-row .fy-ask-row__title,
+.fy-request-row .fy-ask-row__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .fy-inbox-row__meta {
   padding: 0 var(--gap-md) var(--gap-sm);
@@ -78,15 +104,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The answer button's slot: the size of the button, held before the round read arrives, so the row never grows when it lands. */
+/* The answer button's slot: only there when the row has a plain "Got it"; the "…" menu stands beside it. */
 .fy-inbox-row__slot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex: none;
-  min-width: 5rem;
-  min-height: 2.75rem;
-  padding-inline-end: var(--gap-xs);
 }
 .fy-topic-dot {
   display: inline-block;
@@ -191,16 +214,20 @@
   align-items: center;
   gap: var(--gap-xs);
   padding-inline-start: var(--gap-md);
+  overflow: hidden;
 }
 .fy-requests-group .fy-request-row > * {
   grid-column: auto;
+}
+.fy-requests-group .fy-request-row .fy-ask-row__open {
+  padding-inline-start: var(--gap-xs);
 }
 .fy-request-row__sign {
   display: inline-flex;
   color: var(--accent);
 }
 .kt-btn.fy-request-row__act {
-  min-height: 2.75rem;
+  min-height: 2.25rem;
   margin-inline-end: var(--gap-sm);
 }
 /* "Agenda": the heading of the agenda items, shown above the search and the filters only when Requests stand above it. */
