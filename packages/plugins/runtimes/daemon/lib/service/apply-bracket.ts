@@ -91,7 +91,8 @@ export const takesRuntimeOffItsLogin = (
     name =>
       runtimeFileLoosens(runtimeFileOf(before.runtimes[name]), runtimeFileOf(after.runtimes[name]), {
         name,
-        names: () => logins,
+        // only Logins' folder is known here; a shell of the runtime's own name is not, and the config layer still holds that file
+        names: collection => (collection === 'logins' ? logins : []),
       }).length > 0,
   );
 

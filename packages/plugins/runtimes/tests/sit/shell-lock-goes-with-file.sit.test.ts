@@ -58,6 +58,17 @@ async function allowHeld(): Promise<number> {
   return held.length;
 }
 
+/** The owner's Allow of every edit that waits for them under one folder of the configuration (`runtimes`, `shells`). */
+async function allowHeldUnder(folder: string): Promise<number> {
+  const status = await daemon.call('GET', '/v1/config/status');
+  const held = ((status.json?.pending ?? []) as { path: string; etag: string }[]).filter(item =>
+    item.path.startsWith(folder),
+  );
+  for (const item of held)
+    expect((await daemon.call('POST', '/v1/config/confirm', { path: item.path, etag: item.etag })).status).toBe(200);
+  return held.length;
+}
+
 /** Adds a shell the way the app does, and gets it locked (a held add is allowed, then locked like the owner's relock does). */
 async function addAndLock(name: string, packages: readonly string[]): Promise<void> {
   const added = await daemon.call('POST', '/v1/shells', {
@@ -262,5 +273,75 @@ describe('a shell added again after it was removed starts with the NEW content o
     expect((await shellOf(name)).lock?.source?.packages, 'the lock is not the one that was put there').toEqual([
       'hello',
     ]);
+  });
+});
+
+describe("a runtime file's own shell field names the shell it enters (SIT)", () => {
+  it('a runtime that says `shell: toolbox` enters toolbox, though no runtime is called toolbox: the real start is not refused', async () => {
+    await addAndLock('toolbox', ['jq']);
+    await apply({
+      kind: 'runtime.put',
+      name: 'field-claude',
+      credential: 'claude-you',
+      profile: 'claude-starter',
+      create: true,
+      addAnother: true,
+    });
+    // The person writes the field into the runtime's file: a shell newly entered waits for the owner, whose Allow puts it in effect.
+    const file = path.join(daemon.home, 'config/runtimes/field-claude.yaml');
+    await writeFile(file, `${(await readFile(file, 'utf8')).trimEnd()}\nshell: toolbox\n`);
+    await waitFor(
+      'the edit to wait for the owner',
+      () => allowHeldUnder('runtimes'),
+      held => held > 0,
+    );
+    await startFerret('field-claude');
+    // The ferret's launch read the field and tried to build THAT shell: no runtime of its name exists, so only the field can have done it.
+    expect((await shellOf('toolbox')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
+  });
+});
+
+describe("a ferret changing a runtime's shell waits for the owner, and a start in between enters the one in effect (SIT)", () => {
+  it("shell: alpha -> shell: beta is held: a start before the owner's yes still enters alpha, after the yes beta", async () => {
+    await addAndLock('alpha', ['jq']);
+    await addAndLock('beta', ['jq']);
+    await apply({
+      kind: 'runtime.put',
+      name: 'swap-claude',
+      credential: 'claude-you',
+      profile: 'claude-starter',
+      create: true,
+      addAnother: true,
+    });
+    const file = path.join(daemon.home, 'config/runtimes/swap-claude.yaml');
+    const plain = (await readFile(file, 'utf8')).trimEnd();
+    await writeFile(file, `${plain}\nshell: alpha\n`);
+    await waitFor(
+      'the first edit to wait for the owner',
+      () => allowHeldUnder('runtimes'),
+      held => held > 0,
+    );
+    // the change a ferret would make: alpha -> beta, with the real config port. It is held for the owner.
+    await writeFile(file, `${plain}\nshell: beta\n`);
+    await waitFor(
+      'the change to wait for the owner',
+      async () =>
+        (((await daemon.call('GET', '/v1/config/status')).json?.pending ?? []) as { path: string }[]).some(item =>
+          item.path.startsWith('runtimes'),
+        ),
+      waiting => waiting,
+    );
+    // a start before the yes enters the shell IN EFFECT (alpha), never the one that waits
+    await startFerret('swap-claude');
+    expect((await shellOf('alpha')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
+    expect((await shellOf('beta')).summary.build, 'the shell that waits for the owner was entered').toBe('not-built');
+    // after the yes, beta
+    await waitFor(
+      'the yes',
+      () => allowHeldUnder('runtimes'),
+      held => held > 0,
+    );
+    await startFerret('swap-claude');
+    expect((await shellOf('beta')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
   });
 });

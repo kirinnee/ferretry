@@ -247,6 +247,23 @@ export function runtimeLoosening(
 /** The folder of Logins' files, which this contract may not import: `LOGINS_CONFIG.collection` (a test holds the two together). */
 const LOGIN_FILES = 'logins';
 
+/** The folder of Shells' files, which this contract may not import: `SHELLS_CONFIG.collection` (a test holds the two together). */
+const SHELL_FILES = 'shells';
+
+/**
+ * A runtime file WITHOUT the field that has none now (new, or the field taken out) enters the shell of its own name when there is
+ * one: the name decides. That is the same move as writing the field, so it says the same line.
+ */
+function entersShellByName(
+  before: RuntimeFile | undefined,
+  after: RuntimeFile | undefined,
+  place: LooseningPlace | undefined,
+): readonly string[] {
+  if (after === undefined || after.shell !== undefined || place?.name === undefined) return [];
+  if (before !== undefined && before.shell === undefined) return [];
+  return place.names(SHELL_FILES).includes(place.name) ? [`a runtime now enters the shell "${place.name}"`] : [];
+}
+
 /** A first runtime file under the name of another login's own runtime. Three short sentences: the card shows each above its button. */
 function takesALoginsName(after: RuntimeFile | undefined, place: LooseningPlace | undefined): readonly string[] {
   if (after === undefined || place?.name === undefined) return [];
@@ -284,8 +301,9 @@ export const runtimesFileLoosens = (
  * runtime needs no file, so its first file on another login is the same move, and every ferret set to run on it would follow.
  *
  * A shell newly entered (Q18, new in 5.0, so no rule of today's) is held too, on a new file as well: the shell's build then runs
- * with this runtime's login in its environment, which the owner approved for other runtimes only. Dropping the shell, or keeping
- * the same one, loosens nothing.
+ * with this runtime's login in its environment, which the owner approved for other runtimes only. Keeping the same one loosens
+ * nothing, and neither does dropping it unless a shell is called by the runtime's own name: then the name decides, and the file
+ * says the same line as one that wrote that shell (the new file without the field is the same).
  *
  * A REMOVAL (`after` undefined: the kernel judges a removed file with that) is judged by `before` alone and never
  * throws. It is HELD like a re-point: today held a removed runtime off a budgeted login ({@link runtimeLoosening},
@@ -314,4 +332,5 @@ export const runtimeFileLoosens = (
   ...(after?.shell === undefined || after.shell === before?.shell
     ? []
     : [`a runtime now enters the shell "${after.shell}"`]),
+  ...entersShellByName(before, after, place),
 ];

@@ -271,6 +271,22 @@ describe('runtimes contract', () => {
     expect(runtimeFileLoosens(file('dev'), file())).toEqual([]);
   });
 
+  test('a file without the field enters the shell of its own name: held with the same line, new or with the field taken out', () => {
+    const file = (shell?: string) => RuntimeFileSchema.parse({ login: 'a', profile: 'p', ...(shell ? { shell } : {}) });
+    const placeOf = (name: string, shells: readonly string[]) => ({
+      name,
+      names: (collection: string) => (collection === 'shells' ? shells : []),
+    });
+    const held = ['a runtime now enters the shell "toolbox"'];
+    expect(runtimeFileLoosens(undefined, file(), placeOf('toolbox', ['toolbox']))).toEqual(held);
+    expect(runtimeFileLoosens(file('dev'), file(), placeOf('toolbox', ['toolbox']))).toEqual(held);
+    // no shell of its name, or the file already had none: nothing new
+    expect(runtimeFileLoosens(undefined, file(), placeOf('toolbox', ['other']))).toEqual([]);
+    expect(runtimeFileLoosens(file(), file(), placeOf('toolbox', ['toolbox']))).toEqual([]);
+    // no place (the kernel's own call with two arguments): as before
+    expect(runtimeFileLoosens(file('dev'), file())).toEqual([]);
+  });
+
   test('a change names one intent and is strict', () => {
     expect(AccountChangeRequestSchema.safeParse({ change: { kind: 'runtime.remove', name: 'x' } }).success).toBe(true);
     expect(

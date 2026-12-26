@@ -1,5 +1,6 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import manifest from '../manifest.ts';
 import { nixTool } from './adapters/nix.ts';
 import { lockKeeper } from './lib/lock-keeper.ts';
@@ -13,9 +14,12 @@ import { createShellsService } from './lib/service.ts';
  * names to that ferret's launch through `launch.parts`. Without nix every ferret keeps the machine's tools.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel }) => {
+  build: ({ kernel, uses }) => {
     const service = createShellsService({
       config: kernel.config,
+      // Runtimes' own answer (its summary carries the file's `shell`), never its config file: the settings port hands a plugin
+      // only the files it declared itself. Runtimes off: unbound, and a shell is the one a runtime of its name enters.
+      runtimeShell: async (runtime: string) => (await uses.runtimes.current()?.get(runtime as RuntimeId))?.shell,
       state: kernel.state,
       nix: nixTool(kernel.spawn, nixLocator(kernel)),
       clock: kernel.clock,

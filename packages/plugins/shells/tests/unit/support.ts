@@ -145,9 +145,16 @@ export function shellsHarness(
     forced?: ConfigWriteOutcome;
     client?: NonNullable<Parameters<typeof createShellsService>[0]['client']>;
     zone?: string;
+    /** The `shell` each runtime's own file names, by runtime name (Runtimes' field). Left out: no runtime file names one. */
+    runtimeShells?: Readonly<Record<string, string>>;
+    /** Runtimes' answer fails (it is off or broken) instead of naming a shell. */
+    runtimeShellFails?: true;
+    /** Runtimes never answers (it hangs): the timer the start waits on is the fake clock's, fired by the test. */
+    runtimeShellHangs?: true;
   } = {},
 ) {
   const warned: Array<{ message: string; fields: unknown }> = [];
+  const timers: { delayMs: number; fire: () => void; cancelled: boolean }[] = [];
   const log: Log = {
     ...silent,
     warn: (message: string, fields?: Parameters<Log['warn']>[1]) => void warned.push({ message, fields }),
@@ -163,11 +170,31 @@ export function shellsHarness(
     config: tree.port,
     state: state.port,
     nix,
-    clock: { now: () => '2026-11-07T10:00:00.000Z' as Instant },
+    clock: {
+      now: () => '2026-11-07T10:00:00.000Z' as Instant,
+      after: (delay, fire) => {
+        const timer = { delayMs: Number(delay), fire, cancelled: false };
+        timers.push(timer);
+        return () => {
+          timer.cancelled = true;
+        };
+      },
+    },
     events,
     log,
     ...(options.client === undefined ? {} : { client: options.client }),
     ...(options.zone === undefined ? {} : { zone: options.zone }),
+    ...(options.runtimeShells === undefined &&
+    options.runtimeShellFails === undefined &&
+    options.runtimeShellHangs === undefined
+      ? {}
+      : {
+          runtimeShell: async (runtime: string) => {
+            if (options.runtimeShellFails) throw new Error('runtimes is not answering');
+            if (options.runtimeShellHangs) return await new Promise<string | undefined>(() => undefined);
+            return options.runtimeShells?.[runtime];
+          },
+        }),
   });
-  return { service, tree, state, nix, published, warned };
+  return { service, tree, state, nix, published, warned, timers };
 }
