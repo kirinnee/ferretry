@@ -398,11 +398,11 @@ export class ReplyOut {
     this.stopStep = this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp);
     void (async () => {
       try {
-        const { state } = await reply.view();
-        if (state !== 'ready') {
-          // Only a voice that is NOT installed brings no load with a line: one that is installing (a computer switching from the slow
-          // voice to the fast one, also during a call) or that failed may be ready by the next line.
-          this.mayRetry = state !== 'not_installed';
+        // Only a voice that is NOT installed brings no load. One that is installing (the fast voice downloading on a computer that has
+        // the slow one: its files are on the disk and work, also for a call opened meanwhile) or that failed goes on: warm() loads
+        // what is there and throws when nothing is, and then the next line tries again.
+        if ((await reply.view()).state === 'not_installed') {
+          this.mayRetry = false;
           throw new Error('not installed');
         }
         await reply.freed?.();
