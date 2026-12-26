@@ -44,7 +44,7 @@ const wordsOf = (since: number, waiting: number): MachineRaise => ({
  */
 export class OutageNotice {
   private tail: Promise<unknown> = Promise.resolve();
-  /** The outage (its `since`) the item was last raised for by this process: words are written once per outage and process. */
+  /** The outage (its `since`) the item was last raised for since this daemon started: its words are written once per outage and start. */
   private raised: number | undefined;
   /** Whether an item left by an earlier process was closed at the first look that found no outage on. */
   private settled = false;
