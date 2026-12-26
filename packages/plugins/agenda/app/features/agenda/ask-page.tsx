@@ -6,7 +6,7 @@
  *   head    the topic (short; two lines at most), a clock (Later), "…" (Skip, Later at…, Copy link, Not needed) and an X; under it only a state that matters (snoozed until, answered), never who, when or its number
  *   about   one short part (its first lines, with "More"), so the need stands in the first screen
  *   need    WHAT I NEED FROM YOU: the ask, then the options BELOW it, all the same size, my pick marked (Skip, Later and Not needed are the clock and "…" on top)
- *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs; each part has a quiet "Ask" that quotes it into the composer
+ *   look up where we are · background (closed when long) · links · tasks, then the ferret's further tabs. The first two have no heading on screen: where they stand says what they are
  *   reply   that ferret's own composer (Conversation's panel in the `agenda.conversation` slot), always on screen, never scrolled away
  *
  * A REPLY IS AN ORDINARY MESSAGE in that ferret's conversation, which names the ask. There is no second text box: words typed below
@@ -420,7 +420,6 @@ export function AskPage({
     },
     [composer, setDraftIs],
   );
-  const onAsk = canType ? askAbout : undefined;
 
   /** When a Later with no other word comes back: this device's own choice (Settings), the same as in the deck. */
   const sorting = useSortPreferences();
@@ -764,7 +763,12 @@ export function AskPage({
     !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
   // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
-  const namesFerret = overOwnChat !== undefined && overOwnChat !== `${daemon}/${ferret ?? ''}` && who !== undefined;
+  // Where the message box is drawn it says so itself ("Reply to <name>..."): said once.
+  const namesFerret =
+    !(drawsComposer && usable !== false) &&
+    overOwnChat !== undefined &&
+    overOwnChat !== `${daemon}/${ferret ?? ''}` &&
+    who !== undefined;
   const drawn =
     shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
       ? {}
@@ -936,6 +940,7 @@ export function AskPage({
         laterAt={usualLater}
         laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
+        onAskAbout={canType ? () => askAbout('About', plainTitle(subject.title)) : undefined}
         onCopyLink={copyLink}
         onLater={
           canLater && deck === undefined
@@ -1296,9 +1301,9 @@ export function AskPage({
               <div data-ask-why="">
                 <AskSection
                   brief
+                  unnamed
                   docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
                   label="What this is about"
-                  onAsk={onAsk}
                   part="about"
                   // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
                   // an option, an answer or the record of what was approved is drawn exactly as written).
@@ -1323,7 +1328,6 @@ export function AskPage({
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
                 after={itemAnswers ? after : undefined}
-                onAsk={onAsk}
                 answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
                 onWorking={working}
@@ -1393,9 +1397,6 @@ export function AskPage({
                       }
                 }
                 note={note}
-                onAsk={
-                  onAsk === undefined ? undefined : () => onAsk('What I need from you', once.need ?? subject.title)
-                }
                 owned={card}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
@@ -1481,7 +1482,7 @@ export function AskPage({
                 read={readyRound}
                 runtime={runtime}
               >
-                <AgendaRoundRest daemon={daemon} id={id} onAsk={onAsk} round={readyRound} words={once} />
+                <AgendaRoundRest daemon={daemon} id={id} round={readyRound} words={once} />
               </ItemRound>
             )}
             {(readyRound === undefined
@@ -1492,7 +1493,6 @@ export function AskPage({
                 docKey={`agenda:${id}:tab:${tab.name}`}
                 key={tab.name}
                 label="Where we are"
-                onAsk={onAsk}
                 part="where"
                 text={tab.body}
               />
@@ -1501,7 +1501,6 @@ export function AskPage({
               <AskSection
                 docKey={`agenda:${id}:context`}
                 label="Background"
-                onAsk={onAsk}
                 part="background"
                 shut={isLong(once.background)}
                 text={once.background}
@@ -1512,7 +1511,6 @@ export function AskPage({
                 docKey={`agenda:${id}:tab:${tab.name}`}
                 key={tab.name}
                 label="Links"
-                onAsk={onAsk}
                 part="links"
                 text={tab.body}
               />
@@ -1535,7 +1533,6 @@ export function AskPage({
                 docKey={`agenda:${id}:tab:${tab.name}`}
                 key={tab.name}
                 label={tab.name}
-                onAsk={onAsk}
                 part="tab"
                 shut
                 text={tab.body}

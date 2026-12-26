@@ -6,7 +6,6 @@
  * ask's answers and an agenda round's choices.
  */
 
-import { MessageCircleQuestion } from 'lucide-react';
 import { Fragment, type ReactNode, useId } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
 import { Button } from '../../shell.ts';
@@ -46,11 +45,9 @@ export interface AskNeedProps {
   readonly whyLabel?: string;
   /** The controls of the plugin that owns the answer, in place of the choices. */
   readonly owned?: ReactNode;
-  /** Puts a quote of the ask into the composer, as every other part does. */
-  readonly onAsk?: (() => void) | undefined;
   /** "Close it without an answer?", asked once, in the page, after Not needed. */
   readonly closing?: { readonly close: () => void; readonly keep: () => void } | undefined;
-  /** The "What I need from you" heading and its Ask: false where the item page draws that heading itself (it is said once). */
+  /** The "What I need from you" heading (for a screen reader): false where the item page draws that heading itself (it is said once). */
   readonly titled?: boolean;
   /** A risky yes: the option `key` counts only with `text` typed in full, in a field right above its button. */
   readonly confirm?:
@@ -75,7 +72,6 @@ export function AskNeed({
   why: reason,
   whyLabel = 'Why:',
   owned,
-  onAsk,
   closing,
   confirm,
   note,
@@ -106,25 +102,7 @@ export function AskNeed({
       data-ask-answer=""
       data-asks-nothing={asksNothing ? '' : undefined}
     >
-      {titled && !asksNothing ? (
-        <div className="fy-ask-part__head">
-          <h2 className="fy-ask-part__label fy-ask-need__label">What I need from you</h2>
-          {onAsk === undefined ? null : (
-            <Button
-              aria-label="Ask about: What I need from you"
-              className="fy-ask-part__ask"
-              data-ask-about="need"
-              icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
-              onClick={onAsk}
-              size="sm"
-              type="button"
-              variant="quiet"
-            >
-              Ask
-            </Button>
-          )}
-        </div>
-      ) : null}
+      {titled && !asksNothing ? <h2 className="sr-only">What I need from you</h2> : null}
       {children}
       {owned}
       {choices.length === 0 ? null : (

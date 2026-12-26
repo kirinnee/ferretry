@@ -1,13 +1,11 @@
 /**
- * ONE PART OF AN OPEN ASK: its label, its words, and a quiet "Ask" that puts a quote of the part into the ferret's composer, so a
- * question is always about something. A part may show only its first lines, with "More" under them, or start closed (a long background, the ferret's further tabs): the question stays near.
+ * ONE PART OF AN OPEN ASK: its label (said to a screen reader alone where the place says it) and its words. A part may show only its first lines, with "More" under them, or start closed (a long background, the ferret's further tabs): the question stays near.
  * An agenda is a smaller view of a conversation: there is no text field here, only the way to the one below.
  */
 
-import { MessageCircleQuestion } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
-import { Button, WorkProse } from '../../shell.ts';
+import { WorkProse } from '../../shell.ts';
 
 export interface AskSectionProps {
   /** Names the part (`about`, `background`, `where`): a test and the stylesheet read it. */
@@ -15,8 +13,8 @@ export interface AskSectionProps {
   readonly label: string;
   readonly text: string;
   readonly docKey: string;
-  /** Puts a quote of this part into the composer. Absent: there is no composer here, so no Ask. */
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
+  /** The heading is said to a screen reader and not drawn: where the part stands says what it is (the owner, 2026-12-26). */
+  readonly unnamed?: boolean;
   /** Closed until it is opened: only its label shows. */
   readonly shut?: boolean;
   /** Only the first lines of a long text, and "More" under them: what stands below must stay in the first screen. */
@@ -30,7 +28,7 @@ export function AskSection({
   label,
   text,
   docKey,
-  onAsk,
+  unnamed = false,
   shut = false,
   brief = false,
   postProcessing,
@@ -56,8 +54,8 @@ export function AskSection({
   }, [cut, text]);
   return (
     <section aria-label={label} className="fy-ask-part" data-ask-part={part}>
-      <div className="fy-ask-part__head">
-        <h2 className="fy-ask-part__label">
+      <div className={unnamed ? undefined : 'fy-ask-part__head'}>
+        <h2 className={unnamed ? 'sr-only' : 'fy-ask-part__label'}>
           {shut ? (
             <button
               aria-controls={body}
@@ -72,20 +70,6 @@ export function AskSection({
             label
           )}
         </h2>
-        {onAsk === undefined || !open ? null : (
-          <Button
-            aria-label={`Ask about: ${label}`}
-            className="fy-ask-part__ask"
-            data-ask-about={part}
-            icon={<MessageCircleQuestion aria-hidden="true" size={15} />}
-            onClick={() => onAsk(label, text)}
-            size="sm"
-            type="button"
-            variant="quiet"
-          >
-            Ask
-          </Button>
-        )}
       </div>
       {open ? (
         <div className="fy-ask-part__text" data-brief={cut ? (fits ? 'fits' : 'cut') : undefined} id={body} ref={words}>

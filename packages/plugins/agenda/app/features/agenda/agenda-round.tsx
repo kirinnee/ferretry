@@ -159,7 +159,6 @@ export function AgendaRoundRest({
   daemon,
   round,
   words,
-  onAsk,
 }: {
   readonly id: string;
   /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
@@ -167,7 +166,6 @@ export function AgendaRoundRest({
   readonly round: AgendaRound;
   /** What is still to be said of it (`saidOnce`). */
   readonly words: PageWords;
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
 }) {
   const { agenda } = round;
   const says = saysOf(round);
@@ -175,14 +173,13 @@ export function AgendaRoundRest({
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
       {words.where === undefined ? null : (
-        <AskSection docKey={`agenda:${id}:where`} label="Where we are" onAsk={onAsk} part="where" text={words.where} />
+        <AskSection docKey={`agenda:${id}:where`} label="Where we are" part="where" text={words.where} />
       )}
       {words.background === undefined ? null : (
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
             label={says === undefined ? 'Background' : `What ${displayCallsign(says.name)} says`}
-            onAsk={onAsk}
             part="background"
             shut={says === undefined && isLong(words.background)}
             text={words.background}
@@ -190,9 +187,7 @@ export function AgendaRoundRest({
         </div>
       )}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
-      {papers === '' ? null : (
-        <AskSection docKey={`agenda:${id}:links`} label="Links" onAsk={onAsk} part="links" text={papers} />
-      )}
+      {papers === '' ? null : <AskSection docKey={`agenda:${id}:links`} label="Links" part="links" text={papers} />}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>

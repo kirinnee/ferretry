@@ -121,7 +121,7 @@
   display: none;
 }
 .fy-ask-sheet > .fy-ask-parts {
-  padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
+  padding: var(--gap-sm) var(--ask-inset) var(--ask-inset);
 }
 
 /* ---- one part ---------------------------------------------------------------------------------------------------- */
@@ -136,8 +136,7 @@
   min-height: 1.75rem;
 }
 /* A target may be a finger tall; the line it stands on is not. */
-.fy-ask-part__toggle,
-.kt-btn.fy-ask-part__ask {
+.fy-ask-part__toggle {
   margin-block: -0.5rem;
 }
 /* The room between the parts is the column's, not the prose's first and last lines'. */
@@ -177,18 +176,13 @@
 .fy-ask-part__toggle[aria-expanded='true']::before {
   rotate: 90deg;
 }
-/* Quiet until it is wanted: small, muted, at the end of the part's own label line. */
-.kt-btn.fy-ask-part__ask {
-  flex: none;
-  color: var(--muted);
-  font-weight: var(--weight-medium);
-}
-.kt-btn.fy-ask-part__ask:hover {
-  color: var(--accent);
-}
 .fy-ask-part__text {
   font-size: var(--text-base);
   overflow-wrap: anywhere;
+}
+/* What a to-do or a long form asks has no box around it: its words stand out from those over them. */
+.fy-ask-part[data-ask-part='need'] .fy-ask-part__text {
+  font-weight: var(--weight-medium);
 }
 
 /* The first lines of a long part, and "More": what stands under it is in the first screen. A key's focus in the hidden lines shows them. */
@@ -231,10 +225,6 @@
 /* A to-do and a long form answer in their own parts: the section is then left with nothing in it, and an empty tinted bar must not stand under them. */
 .fy-ask-need:empty {
   display: none;
-}
-.fy-ask-need__label {
-  color: var(--accent);
-  font-size: var(--text-md);
 }
 .fy-ask-need__why {
   margin: 0;
@@ -486,7 +476,6 @@
   }
 }
 @media (pointer: coarse) {
-  .kt-btn.fy-ask-part__ask,
   .fy-ask-page__tools .kt-btn,
   [data-ask-later-bar] .kt-btn {
     min-height: 2.75rem;

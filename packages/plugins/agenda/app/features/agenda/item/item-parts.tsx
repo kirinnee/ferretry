@@ -53,8 +53,6 @@ export interface ItemAskProps {
   readonly onRefresh?: (() => void) | undefined;
   /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
   readonly wordsStay?: boolean | undefined;
-  /** Puts a quote of a part into the composer; absent: no Ask. */
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
 }
 
 export interface ItemPartsProps {
@@ -138,7 +136,6 @@ export function ItemAsk({
   onRefresh,
   onWorking,
   wordsStay,
-  onAsk,
 }: ItemAskProps) {
   const page = itemPageOf(read);
   const open = read.state === 'open' && read.answering !== true;
@@ -169,7 +166,7 @@ export function ItemAsk({
         <AskSection
           docKey={`agenda:${read.id}:need`}
           label={open ? 'What I need from you' : 'What I needed from you'}
-          onAsk={onAsk}
+          unnamed={open}
           part="need"
           text={need}
         />

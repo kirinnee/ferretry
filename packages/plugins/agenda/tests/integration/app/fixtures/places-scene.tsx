@@ -124,6 +124,7 @@ const ITEM_ACTION = {
   options: [
     { id: 'north', label: 'On the north side', detail: 'It has shade until four.' },
     { id: 'middle', label: 'In the middle', detail: 'Everybody passes it.' },
+    { id: 'wall', label: 'Along the wall', detail: 'It is out of the wind.' },
   ],
 };
 const ITEM = {

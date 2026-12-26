@@ -180,11 +180,12 @@ check('an old address of the Topics or the Log is the Inbox', () =>
 );
 
 for (const [width, wide, column] of [
-  [390, '', 390],
-  [1280, '', 1280],
+  [390, '', 'all'],
+  [1280, '', 'all'],
   [1440, '&wide=readable', 720],
   [1920, '&wide=balanced', 1200],
-  [1920, '', 1920],
+  [1920, '', 'all'],
+  [1440, '', 'all'],
 ] as const)
   check(`an open item is one column, the answers in the first screen, at ${width} ${wide}`, () =>
     scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
@@ -201,6 +202,9 @@ for (const [width, wide, column] of [
         const order = ['about', 'background', 'links'].map(part => box(`[data-ask-part="${part}"]`));
         const [about, background, links] = order;
         const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
+        const main = document.querySelector('.fy-main') as HTMLElement;
+        const frame = getComputedStyle(main);
+        const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
         const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
         return {
           // from the top: about, the answers, then what is looked up; all begin at one edge
@@ -212,7 +216,10 @@ for (const [width, wide, column] of [
           more: document.querySelector('[data-brief="cut"]') !== null,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
           narrowWords: (words?.width ?? 9_999) < 760,
-          page: Math.round(page?.width ?? 0),
+          page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
+          // a calm head, and the first real words right under it
+          head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
+          firstWords: (words?.top ?? 99) - (page?.top ?? 0) <= 72,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -225,6 +232,8 @@ for (const [width, wide, column] of [
         repeated: false,
         narrowWords: true,
         page: column,
+        head: true,
+        firstWords: true,
         middle: true,
         sideways: false,
       });
