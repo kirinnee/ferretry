@@ -48,7 +48,7 @@ export interface HomeNeedLine {
   /** Absent for a notice whose words only repeat the title: a notice asks nothing, so there is no filler line. */
   readonly why?: string | undefined;
   /** The one button's words. */
-  readonly act: 'Answer' | 'Look' | 'Open Agenda';
+  readonly act: 'Answer' | 'Look' | 'Open Inbox';
   /** Where the button goes, under the machine's own address. */
   readonly to: { readonly kind: 'ask'; readonly ferret: string; readonly ask: string } | { readonly kind: 'agenda' };
 }
@@ -85,7 +85,7 @@ const ferretLines = (
           tone: 'accent',
           title: `${plural(rest, 'more ferret', 'more ferrets')} ${rest === 1 ? 'asks' : 'ask'} you`,
           why: 'They are waiting on an answer.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -136,7 +136,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
           tone: 'accent',
           title: `${plural(rest, 'more approval', 'more approvals')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'Warden is asking before it moves a ferret.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -208,7 +208,7 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
           tone: 'quiet',
           title: `${plural(rest, 'more notice', 'more notices')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'This computer has more to tell you.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];

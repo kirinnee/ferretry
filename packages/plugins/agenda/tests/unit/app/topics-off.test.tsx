@@ -1,5 +1,5 @@
 /**
- * TOPICS SWITCHED OFF ON A MACHINE: the Agenda offers no Topics place, chip, filter or word, asks the machine for no topic, and an old link
+ * TOPICS SWITCHED OFF ON A MACHINE: the Inbox offers no topic chip, filter or word, asks the machine for no topic, and an old link
  * or a topic's page inside an item says ONE true sentence. The Inbox keeps its answers. On, or on a machine that never heard of the plugin,
  * everything is as it was. The shell here is a stand-in that only says which plugins are listed.
  */
@@ -13,7 +13,6 @@ import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../app/features/agenda/item/item-round.tsx';
 import { PlacesPage } from '../../../app/features/places/places-page.tsx';
 import { TOPICS_OFF_LINE, TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
-import type { Place } from '../../../app/lib/places.ts';
 import { AGENDA_SCREENS, click, goTo, mountShell, spin, tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
 import { full, row } from '../../support/app/ask-world.ts';
 import { calledOn, placesWorld } from '../../support/app/places-world.ts';
@@ -73,7 +72,7 @@ const draw = async (says: Says, view: ReactNode, others: readonly string[] = [])
 
 const TOPIC = row(40, { type: 'topic', title: 'Release', from: 'lead' });
 
-const places = async (says: Says, place: Place, page?: unknown, others: readonly string[] = []) => {
+const places = async (says: Says, page?: unknown, others: readonly string[] = []) => {
   const world = placesWorld({
     open: [row(1, { type: 'agenda', waiting: 'owner', title: 'Ship it' })],
     topics: [TOPIC],
@@ -96,27 +95,19 @@ const places = async (says: Says, place: Place, page?: unknown, others: readonly
   };
   const root = await draw(
     says,
-    <PlacesPage
-      onOpen={() => undefined}
-      onOpenCard={() => undefined}
-      onPlace={() => undefined}
-      place={place}
-      runtime={tableOf(world).runtime}
-    />,
+    <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={tableOf(world).runtime} />,
     others,
   );
   return { root, world };
 };
 
-const tabs = (root: ParentNode) =>
-  [...root.querySelectorAll('[data-places-nav] [data-place]')].map(each => each.getAttribute('data-place'));
 const topicReads = (world: ReturnType<typeof placesWorld>) =>
   calledOn(world, 'GET /v1/topics/:id').length + world.daemon.asked.filter(each => each.query?.type === 'topic').length;
 
-describe('the places while topics are off', () => {
-  it('has no Topics tab, no chip and no topic word, reads no topic, and an old link to the place is the Inbox', async () => {
-    const { root, world } = await places('off', 'topics');
-    expect(tabs(root)).toEqual(['requests', 'inbox', 'log']);
+describe('the Inbox while topics are off', () => {
+  it('has no chip and no topic word, reads no topic, and an old link to the Topics place is the Inbox', async () => {
+    const { root, world } = await places('off');
+    expect(root.querySelector('[data-places-nav]')).toBeNull();
     expect(root.querySelector('[data-place-body="inbox"]')).not.toBeNull();
     expect(root.querySelector('[data-topic-chip]')).toBeNull();
     expect(root.textContent?.toLowerCase()).not.toContain('topic');
@@ -124,31 +115,29 @@ describe('the places while topics are off', () => {
   });
 
   it('keeps the answer on an Inbox row', async () => {
-    const { root } = await places('off', 'inbox');
+    const { root } = await places('off');
     expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
   });
 
   it('opens an item with a page of a topic instead of answering it on its row, where nothing says that a page is hidden', async () => {
     const page = { type: 'got-it', tabs: [{ id: 'garden', fromTopic: 'status' }] };
-    const off = (await places('off', 'inbox', page)).root.querySelector('[data-ask="A1"]');
+    const off = (await places('off', page)).root.querySelector('[data-ask="A1"]');
     expect(off?.querySelector('[data-row-answer]')?.getAttribute('data-row-answer')).toBe('open');
     expect(off?.querySelector('[data-row-answer]')?.textContent).toBe('Open');
     await mounted?.unmount();
-    const on = (await places('on', 'inbox', page)).root.querySelector('[data-ask="A1"]');
+    const on = (await places('on', page)).root.querySelector('[data-ask="A1"]');
     expect(on?.querySelector('[data-row-answer]')?.textContent).toBe('Got it');
   });
 
-  it('does not tell of topics in the Log or in the search box, and the Log still reads to its end', async () => {
-    const { root } = await places('off', 'log');
-    expect([...root.querySelectorAll('.fy-ask-row__title')].map(each => each.textContent)).toEqual(['Spec approved']);
-    expect(root.querySelector('[data-asks-reading]')).toBeNull();
+  it('does not tell of topics in the search box: it names the inbox and its filters have no topic', async () => {
+    const { root } = await places('off');
+    await click(root, '[data-search-toggle]');
     const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
-    expect(box.placeholder).toBe('Search agendas and tasks');
+    expect(box.placeholder).toBe('Search the inbox');
     // The box waits until the typing pauses: on a busy computer that pause would really pass here.
     const clock = installManualClock();
     try {
       await typeInto(box, 'ship');
-      expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
       expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
     } finally {
       clock.restore();
@@ -156,63 +145,42 @@ describe('the places while topics are off', () => {
   });
 
   for (const says of ['on', 'never heard of it'] as const)
-    it(`has them all on a machine where the plugin is ${says}`, async () => {
-      const { root, world } = await places(says, 'topics');
-      expect(tabs(root)).toEqual(['requests', 'inbox', 'topics', 'log']);
-      expect(root.querySelector('[data-place-body="topics"]')?.textContent).toContain('Release');
-      expect(root.querySelector<HTMLInputElement>('[data-place-search] input')?.placeholder).toBe(
-        'Search agendas, topics and tasks',
-      );
+    it(`has the chips and the topic filter on a machine where the plugin is ${says}`, async () => {
+      const { root, world } = await places(says);
+      expect(root.querySelector('[data-place-search]')).toBeNull();
       expect(topicReads(world)).toBeGreaterThan(0);
+      await click(root, '[data-search-toggle]');
+      expect(root.querySelector<HTMLInputElement>('[data-place-search] input')?.placeholder).toBe('Search the inbox');
     });
 });
 
-describe('the search box while Tasks are off', () => {
-  const searched = async (says: Says, others: readonly string[]) => {
-    const { root, world } = await places(says, 'inbox', undefined, others);
-    world.daemon.routes = {
-      ...world.daemon.routes,
-      'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }),
-    };
-    const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
-    // The box waits until the typing pauses: that pause is a turn of the hand clock, never a real wait.
-    const clock = installManualClock();
-    try {
-      await typeInto(box, 'ship');
-      await interact(() => clock.advance(1_000));
-    } finally {
-      clock.restore();
+describe('the search box, whatever is switched off', () => {
+  it('asks for agendas only (topics and tasks are found by the search of the whole app) and offers no kind filter', async () => {
+    for (const [says, others] of [
+      ['on', []],
+      ['on', ['board']],
+      ['off', ['board']],
+    ] as const) {
+      const { root, world } = await places(says, undefined, others);
+      world.daemon.routes = {
+        ...world.daemon.routes,
+        'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }),
+      };
+      await click(root, '[data-search-toggle]');
+      const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
+      const clock = installManualClock();
+      try {
+        await typeInto(box, 'ship');
+        await interact(() => clock.advance(1_000));
+      } finally {
+        clock.restore();
+      }
+      await spin();
+      const asked = world.daemon.asked.filter(each => each.route === 'GET /v1/search').at(-1)?.query;
+      expect(asked?.kind, `${says} ${others.join()}`).toBe('ask');
+      expect(root.querySelectorAll('[data-search-filter^="kind:"]')).toHaveLength(0);
+      await mounted?.unmount();
     }
-    await spin();
-    const asked = world.daemon.asked.filter(each => each.route === 'GET /v1/search').at(-1)?.query;
-    return {
-      root,
-      box,
-      asked,
-      kinds: [...root.querySelectorAll('[data-search-filter^="kind:"]')].map(each => each.textContent),
-    };
-  };
-
-  it('names no task, has no filter for them and asks for none', async () => {
-    const { root, box, asked, kinds } = await searched('on', ['board']);
-    expect(box.placeholder).toBe('Search agendas and topics');
-    expect(kinds).toEqual([]);
-    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('task');
-    expect(asked?.kind).toBe('ask');
-  });
-
-  it('speaks of agendas alone with Topics off too', async () => {
-    const { box, asked } = await searched('off', ['board']);
-    expect(box.placeholder).toBe('Search agendas');
-    expect(asked?.kind).toBe('ask');
-  });
-
-  it('is as it was with both on: every kind, and no kind asked for', async () => {
-    const { box, asked, kinds } = await searched('on', []);
-    expect(box.placeholder).toBe('Search agendas, topics and tasks');
-    expect(kinds).toEqual(['All', 'Agendas and topics', 'Tasks']);
-    expect(asked).toBeDefined();
-    expect(asked?.kind).toBeUndefined();
   });
 });
 
