@@ -61,7 +61,7 @@ import {
   type RaiseMeta,
   RaiseMetaSchema,
   type RequestMeta,
-  AnswerMetaSchema,
+  RequestMetaSchema,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
@@ -268,7 +268,7 @@ export class StubAsksV2 implements AsksApiV2 {
     authorize: (by: string, ask: StubAsk) => void | Promise<void>,
     patch: (ask: StubAsk, by: string) => Promise<Partial<AskFull> | undefined>,
   ): Promise<void> {
-    const { requestId } = AnswerMetaSchema.parse(meta);
+    const { requestId } = RequestMetaSchema.parse(meta);
     const by = this.#by(meta, verb.startsWith('owner-') ? 'ownerAction' : (verb as AskVerb));
     const store = this.#store;
     await store.receipts.once(by, requestId, digestOf(verb, [ref, payload]), async () => {

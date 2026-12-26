@@ -827,9 +827,11 @@ them ask.
   rule have one raise key for life and nobody who comes back, so being seen ends them, as an answer that is told to nobody. Both stand under
   **Done** as "Seen".
 - **Older notices** are those raised before notices counted on this machine (`since` in the same file: written once, at the first start with this
-  rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates below a heading that says how many,
+  rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates as one closed row ("3 older notices")
   with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no ferret. One whose words change stays
-  under that heading until it is pressed.
+  among them until it is pressed. More than five of the Warden's about single ferrets are one row too ("Warden: 6 ferrets to look at") and count
+  as one; there the press for all stands only in the opened list.
+- The file keeps 500 marks. The marks of notices that are over go first, so one that still stands stays seen.
 
 ## The machine agenda
 
@@ -1882,7 +1884,7 @@ its old name until a later release renames it; its files are [on disk](#on-disk)
 "only on receipt (the harness receive the 'item reply'), then it can be considered 'DONE', else it surfaces
 back as an item again".
 
-A bare **Got it** (or Done with no words) on an `info` item is never delivered: it resolves the item quietly, for the ferret to see in `fy agenda ls`, and starts no turn. Words the owner typed, a dismiss and every other kind still go through the steps below.
+A bare **Got it** (or Done with no words) on an `info` item or a notice is never delivered: it resolves the item quietly, for the ferret to see in `fy agenda ls`, and starts no turn. Words the owner typed, a dismiss and every other kind still go through the steps below.
 
 1. **Held.** The action goes to the ferret's outbox (`agenda-replies.json`, beside the agenda's own
    file). It is due **10 seconds after the last item action**: every further action on that ferret's items

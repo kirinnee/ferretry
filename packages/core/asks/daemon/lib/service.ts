@@ -55,9 +55,7 @@ import {
   RaiseInputSchema,
   RaiseMetaSchema,
   type RaiseParsed,
-  type AnswerMeta,
   type RequestMeta,
-  AnswerMetaSchema,
   RequestMetaSchema,
   type SnoozeInput,
   SnoozeInputSchema,
@@ -477,17 +475,13 @@ export class AsksService {
     throw new AskRefusedError('the ask kept changing while it was raised; try again', 'busy');
   }
 
-  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: AnswerMeta): Promise<void> {
+  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
     const answer = AnswerInputSchema.parse(input);
-    const { requestId, quiet } = AnswerMetaSchema.parse(meta);
+    const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'answer');
     await this.#act(by, requestId, 'answer', ref, answer, {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
-      decide: async row => {
-        const decided = await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false });
-        // A quiet answer is recorded like any other and typed into no ferret.
-        return quiet === true ? { ...decided, outbox: [] } : decided;
-      },
+      decide: async row => await this.#decideAnswer(by, requestId, row, answer, { ref, durable: false }),
     });
   }
 
@@ -1316,7 +1310,10 @@ export class AsksService {
     };
   }
 
-  /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
+  /**
+   * An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. A bare Got
+   * it on a notice says only that the owner read it, so it is recorded and typed into nobody: it would start a turn that has nothing to do.
+   */
   #deliver(
     row: AskDb,
     by: string,
@@ -1327,6 +1324,7 @@ export class AsksService {
     choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
     return [
       {
         effectId: `deliver:${answerId}`,

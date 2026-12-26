@@ -127,16 +127,21 @@ describe('a notice that only tells', () => {
 });
 
 describe('the older notices', () => {
-  it('stand under Updates below the rest, with how many and one press that ends exactly them', async () => {
+  it('stand under Updates below the rest as one closed line, with how many and one press that ends exactly them', async () => {
     const open = [notice(1, 'old'), notice(2, 'told'), notice(3, 'old')];
     const { root, world } = await draw(open, () => {
       open.splice(0, open.length, notice(2, 'told'));
       return { done: ['A1', 'A3'] };
     });
     await show(root, 'updates');
-    expect(titles(root)).toEqual(['Notice 2', 'Notice 1', 'Notice 3']);
-    expect(root.querySelector('[data-notice-pile="older"] h2')?.textContent).toBe('Older notices 2');
-    expect(root.querySelector('[data-notice-pile-got-it]')?.textContent).toBe('Got it, all 2');
+    expect(titles(root)).toEqual(['Notice 2', '2 older notices']);
+    expect(root.querySelector('[data-notice-pile="older"]')?.textContent, 'nothing else is said').toBe(
+      '2 older noticesGot it, all 2',
+    );
+    await click(root, '[data-notice-pile-open]');
+    expect(titles(root)).toEqual(['Notice 2', '2 older notices', 'Notice 1', 'Notice 3']);
+    await click(root, '[data-notice-pile-open]');
+    expect(titles(root)).toHaveLength(2);
     await click(root, '[data-notice-pile-got-it]');
     expect(sent(world)).toEqual([
       {
@@ -152,17 +157,37 @@ describe('the older notices', () => {
   });
 
   it('come back with the reason when the machine refuses, and one whose words changed says so', async () => {
-    const { root, world } = await draw([notice(1, 'old'), notice(3, 'old')], () => {
+    const open = [notice(1, 'old'), notice(3, 'old')];
+    const { root, world } = await draw(open, () => {
       throw Object.assign(new Error('This device may not answer.'), { status: 403, code: 'forbidden' });
     });
     await show(root, 'updates');
     await click(root, '[data-notice-pile-got-it]');
-    expect(titles(root).sort()).toEqual(['Notice 1', 'Notice 3']);
+    expect(titles(root)).toEqual(['2 older notices']);
     expect(root.querySelector('[data-notice-pile-said]')?.textContent).toContain('This device may not answer.');
-    world.daemon.routes = { [ROUTE]: () => ({ done: ['A1'] }) };
+    world.daemon.routes = {
+      [ROUTE]: () => {
+        open.splice(0, 1);
+        return { done: ['A1'] };
+      },
+    };
     await click(root, '[data-notice-pile-got-it]');
-    expect(titles(root)).toContain('Notice 3');
+    expect(titles(root)).toEqual(['1 older notice']);
+    expect(root.querySelector('[data-notice-pile-got-it]')?.textContent).toBe('Got it');
     expect(root.querySelector('[data-notice-pile-said]')?.textContent).toContain('Some changed');
+  });
+
+  it('stand open when one of them says why its answer was not taken', async () => {
+    const { root, world } = await draw([notice(1, 'old'), notice(3, 'old')]);
+    world.daemon.answer = { status: 403, code: 'forbidden', message: 'This device may not answer.' };
+    await show(root, 'updates');
+    await click(root, '[data-notice-pile-open]');
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toContain('may not answer');
+    await show(root, 'needs');
+    await show(root, 'updates');
+    expect(root.querySelector('[data-notice-pile-open]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')).not.toBeNull();
   });
 });
 
@@ -188,9 +213,11 @@ describe('the Warden’s notices about single ferrets', () => {
       return { done: ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'] };
     });
     expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
-    expect(titles(root)).toEqual(['Ask 20']);
+    expect(titles(root)).toEqual(['Ask 20', 'Warden: 6 ferrets to look at']);
+    expect(root.querySelector('[data-notice-pile-got-it]'), 'no press for all on the closed row').toBeNull();
     await click(root, '[data-notice-pile-open]');
-    expect(titles(root)).toHaveLength(7);
+    expect(titles(root)).toHaveLength(8);
+    expect(root.querySelector('[data-notice-pile-got-it]')?.textContent).toBe('Got it, all 6');
     await click(root, '[data-notice-pile-got-it]');
     expect(sent(world)).toHaveLength(1);
     expect(titles(root)).toEqual(['Ask 20']);

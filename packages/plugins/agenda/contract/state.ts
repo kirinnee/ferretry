@@ -53,6 +53,8 @@ export const NOTICES = defineState({
   store: 'json',
   format: 1,
   schema: NoticesFileSchema,
+  // At most 500 marks (`SEEN_KEPT`), each under 130 bytes even with the longest id and version a number can write: 65 kB, so twice that is room.
+  maxBytes: 128 * 1024,
 });
 
 /** `config/agenda.yaml`: nothing here widens authority or spend. */
