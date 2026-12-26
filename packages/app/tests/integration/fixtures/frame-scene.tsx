@@ -513,7 +513,7 @@ const projectsManifest = stub('projects', [
   { id: 'projects', path: 'projects', label: 'Projects', icon: 'folder', order: 35 },
 ]);
 // The default nav lists Asks (`layouts/default.yaml`): without its screen a device layout laid over the default is refused.
-const asksManifest = stub('asks', [{ id: 'asks', path: 'asks', label: 'Waiting on you', icon: 'inbox', order: 11 }]);
+const asksManifest = stub('asks', [{ id: 'asks', path: 'asks', label: 'Requests', icon: 'inbox', order: 11 }]);
 const usageManifest = manifestOf('usage', {
   ui: {
     screens: [{ id: 'insights', path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 3 } }],
@@ -679,10 +679,7 @@ const surfaces: readonly SurfaceEntry[] = [
   ),
   entryOf(
     asksManifest,
-    provideToShell(
-      implementApp(asksManifest, { build: () => ({ screens: { asks: page('Waiting on you') } }) } as never),
-      {},
-    ),
+    provideToShell(implementApp(asksManifest, { build: () => ({ screens: { asks: page('Requests') } }) } as never), {}),
   ),
   entryOf(
     usageManifest,

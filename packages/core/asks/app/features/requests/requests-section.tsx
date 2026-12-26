@@ -39,7 +39,7 @@ const NOW = (): Date => new Date();
 /** What a row of the "ended" list says it is. */
 const endedWord = (row: AskRow): string => (row.state === 'answered' ? 'Answered' : 'Ended');
 
-const ROW = 'flex min-w-0 flex-col gap-2 rounded-card border border-line bg-surface p-3';
+const ROW = 'flex min-w-0 flex-col gap-2 rounded-panel border border-line bg-surface p-3';
 const META = 'm-0 min-w-0 break-words text-cell leading-base text-muted';
 
 /** One row's two facts, always on one line under the title, in the same place in every row: who asks, and when. */

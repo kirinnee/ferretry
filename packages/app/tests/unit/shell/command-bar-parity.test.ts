@@ -106,7 +106,7 @@ describe('Ctrl+K at rest', () => {
     expect(places.map(entry => entry.label)).toEqual([
       'Ferrets',
       'Agenda',
-      'Waiting on you',
+      'Requests',
       'Queue',
       'Board',
       'Projects',
@@ -283,7 +283,7 @@ describe('the app nav', () => {
     expect(navWithout(['agenda', 'board', 'loops'])).toEqual([
       'Ferrets',
       'Topics',
-      'Waiting on you',
+      'Requests',
       'Projects',
       'Insights',
       'settings',
@@ -292,14 +292,6 @@ describe('the app nav', () => {
   });
 
   it('has no Conversations place (O8-12) and carries Projects between Board and Insights, as v4’s bar did', () => {
-    expect(navWithout([])).toEqual([
-      'Ferrets',
-      'Agenda',
-      'Waiting on you',
-      'Board',
-      'Projects',
-      'Insights',
-      'settings',
-    ]);
+    expect(navWithout([])).toEqual(['Ferrets', 'Agenda', 'Requests', 'Board', 'Projects', 'Insights', 'settings']);
   });
 });
