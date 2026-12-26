@@ -1587,6 +1587,23 @@ button.fy-receipt {
   > [data-composer-send] {
   order: 1;
 }
+/* THE CALL IN THE ONE KEY ROW (castiel's find, natalie's decision, 2026-12-26): with the call on, + and Send share ONE row with the call's keys, and
+   what gives way is decided by the ROW's own width (a container query on `fy-composer-row`, never the screen's; a 390px phone's row holds about 348):
+     400px and more   the lock shows its icon and its word (`.fy-speaker-mark__word`), the wave is 72px and may shrink to 36;
+     330 to 399px     the lock shows its icon alone; the wave 72 down to 36;
+     under 330px      the wave goes ONLY while Send stands there (words typed), else it keeps 36px.
+   Never two rows of keys, never a key over another, Send and Stop never touch. The lock's word stays in its name, on hover and in the menu. */
+@container fy-composer-row (max-width: 399.98px) {
+  .fy-composer .fy-speaker-mark__word {
+    display: none;
+  }
+}
+@container fy-composer-row (max-width: 329.98px) {
+  .fy-composer[data-composer-size='large']:not([data-composer-empty]) .fy-voice-wave,
+  .fy-composer[data-composer-layout='phone'][data-composer-tall]:not([data-composer-empty]) .fy-voice-wave {
+    display: none;
+  }
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;
