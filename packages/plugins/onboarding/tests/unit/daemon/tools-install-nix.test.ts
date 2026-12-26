@@ -278,3 +278,52 @@ describe('a home whose name our text cannot hold', () => {
     expect(view.tools.length).toBeGreaterThan(0);
   });
 });
+
+describe('a daemon whose home is not the default folder', () => {
+  test('no Nix way: one fixed sentence, the system manager runs, no download, nothing is made in another home', async () => {
+    const w = world({ root: programs => (programs.add('tmux'), ['@@begin', '@@start tmux', '@@ok tmux', '@@end']) });
+    // the same world, but the daemon cannot name its home as the default one
+    const other = new ToolsInstaller({
+      now: () => instantFromEpochMs(1_800_000_000_000),
+      start: (program, args): InstallChild => {
+        w.runs.push({ program, text: args.at(-1) ?? '' });
+        return {
+          stdout: stream(['@@begin', '@@start tmux', '@@ok tmux', '@@end']),
+          stderr: stream([]),
+          exited: Promise.resolve(0),
+        };
+      },
+      read: async () =>
+        await readTools({
+          probe: {
+            platform: 'linux',
+            which: async name => (w.programs.has(name) ? `/x/${name}` : name === 'apt-get' ? '/x/apt-get' : undefined),
+            cloudflared: async () => 'absent',
+            isDirectory: async () => false,
+            home: () => '/home/sam',
+            commandLineTools: async () => 'installed',
+          },
+          privilege: async () => 'free',
+          fonts: async () => 'present',
+          nix: async () => ({ look: { ...LOOK, there: false, way: 'nix' }, elsewhere: true }),
+        }),
+      privilege: async () => 'free',
+      audit: async () => {},
+      nix: {
+        download: async () => {
+          w.calls.push('download');
+          return undefined;
+        },
+        cleanup: async () => {},
+        switchLink: async () => false,
+        fontsLink: async () => {},
+        note: async () => {},
+        fyHome: async () => undefined,
+      },
+    });
+    const job = await finished(other, await other.start(['tmux'], BY, undefined, 'nix'));
+    expect(job.nix?.why).toContain('keeps its files in a folder of its own');
+    expect(w.calls).not.toContain('download');
+    expect(w.runs.every(run => !run.text.includes('nixgo') && !run.text.includes('profile install'))).toBe(true);
+  });
+});

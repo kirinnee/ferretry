@@ -58,6 +58,10 @@ const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/u;
 export const ODD_HOME =
   'The folder Ferretry lives in has a name Nix cannot use here, so the system’s own packages are used.';
 
+/** The one sentence when this daemon's home is not the default folder: the Nix way is not offered (it would write into another's). */
+export const HOME_ELSEWHERE =
+  'This Ferretry keeps its files in a folder of its own, so the system’s own packages are used.';
+
 /** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
 export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
 

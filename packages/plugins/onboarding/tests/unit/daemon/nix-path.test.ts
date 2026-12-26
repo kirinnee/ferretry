@@ -4,6 +4,14 @@ import { nixBinDirs, whichWithNix } from '../../../daemon/lib/nix-path.ts';
 const folders = nixBinDirs('/h/.ferretry', '/h');
 
 describe('programs from Nix are looked for at the end, when the folder exists, at every read', () => {
+  test('no home of ours known: only the person’s and the system’s folders', () => {
+    expect(nixBinDirs(undefined, '/h')).toEqual([
+      '/h/.nix-profile/bin',
+      '/nix/var/nix/profiles/default/bin',
+      '/run/current-system/sw/bin',
+    ]);
+  });
+
   test('the folders and their order', () => {
     expect(folders).toEqual([
       '/h/.ferretry/nix/now/bin',

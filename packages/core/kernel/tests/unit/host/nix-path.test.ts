@@ -2,15 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import { nixFolders, withNixFolders } from '../../../host/nix-path.ts';
 
 describe('the search path with Nix at the end', () => {
-  test('only folders that exist, behind the path that was there', () => {
-    const folders = nixFolders('/h/.ferretry', '/h');
-    const got = withNixFolders('/usr/bin:/bin', '/h/.ferretry', '/h', f => f === folders[1]);
-    expect(got).toBe('/usr/bin:/bin:/h/.nix-profile/bin');
+  test('the folders are added always, at the end, whether they exist or not', () => {
+    expect(withNixFolders('/usr/bin:/bin', '/h/.ferretry', '/h')).toBe(
+      '/usr/bin:/bin:/h/.ferretry/nix/now/bin:/h/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin',
+    );
+    expect(nixFolders('/h/.ferretry', '/h')).toHaveLength(4);
   });
-  test('nothing exists: the path is left as it was; a folder already on it is not added again', () => {
-    expect(withNixFolders('/usr/bin', '/h/.ferretry', '/h', () => false)).toBe('/usr/bin');
-    expect(withNixFolders('/h/.nix-profile/bin:/usr/bin', '/h/.ferretry', '/h', () => true)).toBe(
+  test('a folder already on the path is not added again; a name with a colon is left out', () => {
+    expect(withNixFolders('/h/.nix-profile/bin:/usr/bin', '/h/.ferretry', '/h')).toBe(
       '/h/.nix-profile/bin:/usr/bin:/h/.ferretry/nix/now/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin',
+    );
+    expect(withNixFolders('/usr/bin', '/h:x/.ferretry', '/h:x')).toBe(
+      '/usr/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin',
     );
   });
 });

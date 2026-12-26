@@ -3,7 +3,7 @@
  * downloaded AS THE PERSON, the link `$FY_HOME/nix/now` switched by a new link and a rename, the fonts link and our own note.
  * Every act is a fixed text with the paths as ARGUMENTS; nothing of a request reaches here.
  */
-import type { FetchPort, SpawnPort, StatePort } from '@ferretry/kernel/contract';
+import type { FetchPort, PathsPort, SpawnPort, StatePort } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
 import { EMPTY_NIX_NOTE, ONBOARDING_NIX, type NixNote, type ToolWay } from '../../contract/index.ts';
 import type { NixProbe } from '../lib/nix-look.ts';
@@ -33,6 +33,8 @@ const LINK_SCRIPT = [
   'profile=$1; now=$2',
   'mkdir -p "$(dirname "$now")"',
   'rm -f "$now.new"',
+  // A new pin makes a new profile that holds only what was asked: the link moves only when nothing the old one had is missing.
+  'if [ -d "$now/bin" ]; then for f in "$now"/bin/*; do [ -e "$profile/bin/${f##*/}" ] || exit 3; done; fi',
   'ln -s "$profile" "$now.new"',
   'mv -fT "$now.new" "$now" 2>/dev/null || mv -fh "$now.new" "$now"',
   // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link, only when no tmux is found anywhere and
@@ -55,15 +57,13 @@ const WRITE_SCRIPT = ['set -e', 'umask 077', 'mkdir -p "$1"', 'cat > "$1/$2"'].j
 
 export interface NixGearDeps {
   readonly spawn: Pick<SpawnPort, 'run'>;
+  readonly paths: Pick<PathsPort, 'stateHomeHolding'>;
   readonly fetch: Pick<FetchPort, 'request'>;
   readonly state: StatePort;
   readonly platform: string;
   readonly home: () => string;
   readonly now: () => string;
 }
-
-/** The real home folder is asked of a child that inherits the daemon's own environment (the kernel names no fact for it). */
-const HOME_SCRIPT = 'printf %s "${FY_HOME:-}"';
 
 /** The CPU the installer table names, from `uname -m`. */
 const archOf = (word: string | undefined): string =>
@@ -74,24 +74,30 @@ const archOf = (word: string | undefined): string =>
       : (word ?? 'unknown');
 
 export function nixGear(deps: NixGearDeps) {
-  /** Ferretry's own home: the daemon's FY_HOME when it has one, else the default place. Never a guess from another home. */
-  const fyHome = async (): Promise<string> => {
+  /**
+   * Ferretry's own home, ONLY when this daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
+   * (`stateHomeHolding` names the configured home for a path inside it). Anything else, or a throw: `undefined`, and the Nix way is not
+   * offered (a second Ferretry on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
+   */
+  const fyHome = async (): Promise<string | undefined> => {
+    const standard = `${deps.home()}/.ferretry`;
     try {
-      const ran = await deps.spawn.run('sh', ['-c', HOME_SCRIPT], { timeout: seconds(5), env: LOCALE });
-      const said = ran.exitCode === 0 ? ran.stdout.trim() : '';
-      if (said.startsWith('/')) return said;
+      return (await deps.paths.stateHomeHolding(standard)) === standard ? standard : undefined;
     } catch {
-      // the default place below
+      return undefined;
     }
-    return `${deps.home()}/.ferretry`;
   };
-  const base = async (): Promise<string> => `${await fyHome()}/nix`;
+  const base = async (): Promise<string | undefined> => {
+    const home = await fyHome();
+    return home === undefined ? undefined : `${home}/nix`;
+  };
   /** The installer of THIS computer's system, and where its file goes. */
   const target = async (): Promise<{ readonly path: string; readonly installer: NixInstaller } | undefined> => {
     const system = nixSystemOf(deps.platform, await arch());
     if (system === undefined) return undefined;
     const installer = NIX_INSTALLERS[system];
-    return { path: `${await base()}/download/${installer.file}`, installer };
+    const root = await base();
+    return root === undefined ? undefined : { path: `${root}/download/${installer.file}`, installer };
   };
   const arch = async (): Promise<string> => {
     try {
@@ -205,7 +211,9 @@ export function nixGear(deps: NixGearDeps) {
         const bytes = new Uint8Array(await response.arrayBuffer());
         // The size is known: a different number of bytes is not the file (root checks the sha256 on its OWN copy as well).
         if (bytes.byteLength !== installer.bytes) return undefined;
-        const folder = `${await base()}/download`;
+        const root = await base();
+        if (root === undefined) return undefined;
+        const folder = `${root}/download`;
         const wrote = await deps.spawn.run('sh', ['-c', WRITE_SCRIPT, 'write', folder, installer.file], {
           timeout: seconds(120),
           sealed: true,
@@ -220,9 +228,11 @@ export function nixGear(deps: NixGearDeps) {
     },
     switchLink: async (): Promise<boolean> => {
       try {
+        const root = await base();
+        if (root === undefined) return false;
         const ran = await deps.spawn.run(
           'sh',
-          ['-c', LINK_SCRIPT, 'link', `${await base()}/${pinFolder()}/profile`, `${await base()}/now`],
+          ['-c', LINK_SCRIPT, 'link', `${root}/${pinFolder()}/profile`, `${root}/now`],
           { timeout: seconds(15), sealed: true, env: LOCALE, discardOutput: true },
         );
         return ran.exitCode === 0;
@@ -231,16 +241,14 @@ export function nixGear(deps: NixGearDeps) {
       }
     },
     fontsLink: async (): Promise<void> => {
-      await deps.spawn.run(
-        'sh',
-        ['-c', FONTS_SCRIPT, 'fonts', `${await base()}/now`, `${deps.home()}/.local/share/fonts`],
-        {
-          timeout: seconds(15),
-          sealed: true,
-          env: LOCALE,
-          discardOutput: true,
-        },
-      );
+      const root = await base();
+      if (root === undefined) return;
+      await deps.spawn.run('sh', ['-c', FONTS_SCRIPT, 'fonts', `${root}/now`, `${deps.home()}/.local/share/fonts`], {
+        timeout: seconds(15),
+        sealed: true,
+        env: LOCALE,
+        discardOutput: true,
+      });
     },
   };
 }

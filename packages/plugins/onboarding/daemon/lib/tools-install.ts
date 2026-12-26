@@ -21,6 +21,7 @@ import type { NixInstaller } from './nix-pin.ts';
 import {
   isPlainPath,
   NIX_LEFT_OUT_WORDS,
+  HOME_ELSEWHERE,
   ODD_HOME,
   type NixLeftOutWord,
   nixIdsOf,
@@ -66,7 +67,7 @@ export interface ToolsInstallDeps {
     /** Our own note: began (before the installer) or done (after the programs are in). Words for the page only. */
     note(state: 'began' | 'done'): Promise<void>;
     /** Ferretry's own home folder (the profile lives under it): the daemon's real one. */
-    fyHome(): Promise<string>;
+    fyHome(): Promise<string | undefined>;
   };
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
@@ -237,7 +238,10 @@ export class ToolsInstaller {
       if (carried.length === 0) {
         // Nothing Nix carries is missing: no Nix at all.
       } else if (nixGear === undefined || look === undefined) nixState = { state: 'left-out', why: NO_WAY };
-      else if (!isPlainPath(await nixGear.fyHome().catch(() => ''))) nixState = { state: 'left-out', why: ODD_HOME };
+      else if ((await nixGear.fyHome().catch(() => undefined)) === undefined)
+        nixState = { state: 'left-out', why: HOME_ELSEWHERE };
+      else if (!isPlainPath((await nixGear.fyHome().catch(() => undefined)) ?? ''))
+        nixState = { state: 'left-out', why: ODD_HOME };
       else if (look.there) {
         // Nix was there before us: nothing says "Nix is installing", so the job has no Nix part.
         useNix = true;
@@ -307,7 +311,9 @@ export class ToolsInstaller {
     const manager = view.manager;
     const plan = { manager, rootRun, runNix, needsInstall: needsInstall && canRoot, privilege, usePassword };
     void this.go(job, plan, by, password).catch(() => {
-      // Whatever the press could not finish is said, never left "waiting" behind a finished job.
+      // Whatever the press could not finish is said, never left "waiting" or "installing" behind a finished job.
+      if (job.nix?.state === 'installing' || job.nix?.state === 'waiting')
+        job.nix = { state: 'left-out', why: LEFT_OUT.installer };
       for (const tool of job.tools) {
         if (tool.state === 'waiting' || tool.state === 'installing') {
           tool.state = 'failed';
@@ -427,7 +433,8 @@ export class ToolsInstaller {
     ids: readonly ToolId[],
     manager: ToolsView['manager'],
   ): Promise<void> {
-    const script = personScriptFor(await gear.fyHome(), ids);
+    const home = await gear.fyHome();
+    const script = home === undefined ? undefined : personScriptFor(home, ids);
     if (script === undefined) return;
     const outcome = await this.step(job, manager, ids, '/bin/sh', ['-c', script], undefined, ids, true);
     const answered = ids.filter(id => outcome.answers.has(id));

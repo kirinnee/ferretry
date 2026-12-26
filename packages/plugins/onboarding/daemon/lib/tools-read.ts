@@ -13,6 +13,7 @@ import {
   fromOf,
   isPlainPath,
   NIX_CHROMIUM_MB,
+  HOME_ELSEWHERE,
   ODD_HOME,
   NIX_PACKAGES,
   nixCarries,
@@ -59,6 +60,8 @@ export interface ToolsEnvironment {
         readonly download?: { readonly path: string; readonly installer: NixInstaller };
         /** Ferretry's own home folder, to see whether our fixed text can hold its name. */
         readonly home?: string;
+        /** This daemon's home is not the default folder: no Nix way. */
+        readonly elsewhere?: boolean;
       }
     | undefined
   >;
@@ -117,7 +120,8 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
   const chromeMissing = states.some(entry => entry.id === 'chrome' && entry.state === 'missing');
   const seen = anyMissing ? await env.nix?.(chromeMissing).catch(() => undefined) : undefined;
-  const oddHome = seen?.home !== undefined && !isPlainPath(seen.home);
+  const elsewhere = seen?.elsewhere === true;
+  const oddHome = elsewhere || (seen?.home !== undefined && !isPlainPath(seen.home));
   // The root lines of the way nix (for "What runs"): only where Nix has still to be installed, by apt or dnf; empty while Nix is there.
   const rootText =
     seen !== undefined &&
@@ -135,7 +139,7 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       : {
           ...seen.look,
           // A home whose name our fixed text cannot hold: Nix does not fit, with one sentence, and nothing reaches the text.
-          ...(oddHome ? { fits: false, reason: ODD_HOME, way: 'system' as const } : {}),
+          ...(oddHome ? { fits: false, reason: elsewhere ? HOME_ELSEWHERE : ODD_HOME, way: 'system' as const } : {}),
           prelude: [...(rootText?.prelude ?? [])],
           end: [...(rootText?.end ?? [])],
         };

@@ -35,6 +35,7 @@ export default implementDaemon(manifest, {
     });
     const gear = nixGear({
       spawn: kernel.spawn,
+      paths: kernel.paths,
       fetch: kernel.fetch,
       state: kernel.state,
       platform: kernel.selfCounters.platform,
@@ -71,6 +72,7 @@ export default implementDaemon(manifest, {
             look: lookAtNix(await gear.probe(chromeMissing)),
             download: await gear.target(),
             home: await gear.fyHome(),
+            elsewhere: (await gear.fyHome()) === undefined,
           };
           lastNix = { value, until: addDuration(kernel.clock.now(), minutes(1)) };
           return value;
