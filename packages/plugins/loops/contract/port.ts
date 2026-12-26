@@ -9,6 +9,14 @@ export interface LoopsRefusal {
   readonly message: string;
 }
 
+/** The pull request a merge is of, as GitHub names it now: whose checks count for the commit. */
+export interface JudgedPull {
+  /** `owner/name`. */
+  readonly repo: string;
+  /** The branch it goes into. */
+  readonly base?: string | undefined;
+}
+
 /**
  * What other plugins and the app read through Loops. READ-ONLY today (W0a): the verbs that change a loop are L1's
  * `fy loop …` (the only agent door), and nothing here loosens anything. `report` is the one write, and it is a ferret
@@ -30,8 +38,9 @@ export interface LoopsApi {
   ): Promise<Result<RunRow, LoopsRefusal>>;
   /**
    * Whether the judge passed `task`'s rounds on exactly the commit `head`, under the spec that is approved now. Merge paths
-   * read it before a merge on the owner's topic grant (D18). Rejects when the task cannot be read. Additive.
+   * read it before a merge on the owner's topic grant (D18). A loop pushes nothing, so GitHub's checks run only after its pass: they
+   * must be green on `head` in `pull` too, and without `pull` the answer is no. Rejects when the task cannot be read. Additive.
    */
-  judgePassed?(task: string, head: string): Promise<boolean>;
+  judgePassed?(task: string, head: string, pull?: JudgedPull): Promise<boolean>;
 }
 export const LoopsPort = definePort<LoopsApi>('loops');

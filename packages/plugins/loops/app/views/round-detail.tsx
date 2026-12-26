@@ -20,7 +20,7 @@ function Findings({
 }: {
   readonly title: string;
   readonly lines: readonly Finding[];
-  /** The lines are needs or to be verified: their reason is not the small one even when an earlier need now comes back called low. */
+  /** The lines are needs: their reason is not the small one even when an earlier need now comes back called low. */
   readonly blocking?: boolean;
 }) {
   if (lines.length === 0) return null;
@@ -140,7 +140,6 @@ export function RoundDetailSections({
             </ul>
           )}
           <Findings title="Needs" lines={detail.needs} blocking />
-          <Findings title="To verify" lines={detail.verify} blocking />
           <Findings title="Notes" lines={detail.notes.filter(note => !isSmallNote(note))} />
           <Findings title="Small notes, not fixed" lines={detail.notes.filter(isSmallNote)} />
           {judge === null ? null : (
