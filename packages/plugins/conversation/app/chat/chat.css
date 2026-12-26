@@ -1634,6 +1634,15 @@ button.fy-receipt {
     min-height: 44px;
   }
 }
+/* T3: the place for the agenda number at the right end of the row under the box; nothing in it, no room. */
+.fy-composer-agenda {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.fy-composer-agenda:empty {
+  display: none;
+}
 /* The composer's readouts (model, effort, context, quota) lay out as items of the status line. */
 .fy-composer-status-chrome {
   display: contents;
@@ -1653,6 +1662,10 @@ button.fy-receipt {
   }
   html[data-keyboard='open']
     .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip, [data-runtime-chip='model'])) {
+    display: none;
+  }
+  /* The agenda number steps aside with the readouts while the keyboard is up. */
+  html[data-keyboard='open'] .fy-composer-agenda {
     display: none;
   }
   html[data-keyboard='open'] .fy-composer {

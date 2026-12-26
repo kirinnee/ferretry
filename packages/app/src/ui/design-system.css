@@ -2446,6 +2446,11 @@ body {
 .fy-chat-input .fy-slot > .fy-panel:empty {
   display: none;
 }
+/* A panel that draws only its zero-size anchor (the agenda number lives in the row under the box and is placed there by a portal) is as
+   empty as one with nothing in it. */
+.fy-slot > .fy-panel:has(> [data-dock-anchor]:only-child) {
+  display: none;
+}
 /* Voice's `auto-read` is never :empty: it holds a line for the screen reader only (`role=status`, `.sr-only`) that must live on, so it is
    taken out of the flow instead of hidden: no gap, no height, still read. A reading in progress puts a real child there and it stands again. */
 .fy-chat-input .fy-slot > .fy-panel:has(> .sr-only:only-child) {
