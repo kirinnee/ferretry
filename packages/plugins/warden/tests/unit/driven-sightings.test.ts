@@ -287,6 +287,7 @@ describe('telling the owner and taking it back', () => {
           closed.push(...ids);
         },
         nameOf: async () => 'Sub 2-2',
+        mask: async text => text,
       },
     };
   };
@@ -323,6 +324,61 @@ describe('telling the owner and taking it back', () => {
     should(drivenRef(first)).not.equal(drivenRef(second));
     should(again.raised).equal(1);
     should(h.told).eql([{ sessionId: 'd1', sourceRef: drivenRef(second) }]);
+  });
+
+  it('should mask the ferret own words BEFORE they are cut: the first part of a secret never stands in a notice', async () => {
+    // Arrange: a made-up secret that straddles the cut at 117 characters, and a mask that knows it only whole
+    const secret = 'sk-FAKE0123456789ABCDEFGHIJKLMN';
+    const condition = `${'a'.repeat(100)} ${secret} and then some more words`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+    const whole = /sk-[A-Za-z0-9]{20,}/gu;
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => text.replace(whole, '[masked]'),
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert: no part of the secret, and the cut still keeps the line short
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/sk-/u);
+    should(raised[0]).match(/\[masked\]/u);
+  });
+
+  it('should leave the ferret own words out, and still tell, when the mask fails: nothing unmasked is ever told', async () => {
+    // Arrange
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition: 'the build' } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async () => {
+          throw new Error('the vault is away');
+        },
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/the build/u);
+    should(raised[0]).match(/still waits, past its own time/u);
   });
 
   it('should count a notice the board refused as nothing told', async () => {

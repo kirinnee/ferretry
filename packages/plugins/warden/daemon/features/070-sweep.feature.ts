@@ -152,6 +152,7 @@ function register({
             open: async () => (await agenda.openOldNotices()).map(({ id, key }) => ({ id, key })),
             close: async ids => await agenda.closeOldNotices(ids),
             nameOf: async sessionId => (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.name,
+            mask,
           },
           sightings,
         );
