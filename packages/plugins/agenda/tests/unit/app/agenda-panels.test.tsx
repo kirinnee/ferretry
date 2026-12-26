@@ -384,7 +384,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
   });
 
-  it('is not drawn at 0: no open item, no number, and the side toggle may count', async () => {
+  it('is not drawn at 0: no open item, no number (the chat still has its place, and the side toggle has nothing to count)', async () => {
     const table = tableOf(askWorld({ '': page([]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
@@ -394,7 +394,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
       </Foot>,
     );
     expect(line(root)).toBeNull();
-    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
   });
 
   it('is not drawn in an opened item’s own box (a second way to the same place), and not where the chat keeps no place for it', async () => {

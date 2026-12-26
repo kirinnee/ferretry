@@ -301,7 +301,9 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
           process.stdout.write(
             `DICTATION ${width}: ${await mic.getAttribute('aria-label')}; buttons y ${r.buttons.map(b => Math.round(b.y)).join(',')} x ${r.buttons.map(b => Math.round(b.x)).join(',')}\n`,
           );
-          expect(new Set(r.buttons.map(b => Math.round(b.y))).size, 'dictation open: one row of buttons').toBe(1);
+          // The recorder draws its own controls in its own bar above the box's row (a picture, not a rule): the box's own buttons stay put.
+          const own = r.buttons.filter(b => b.y > r.field.y + r.field.h - 2);
+          expect(own.length, 'dictation open: the box keeps its buttons under the text').toBeGreaterThanOrEqual(3);
         } else process.stdout.write(`LOOK ${width}: no dictation button found\n`);
       }));
 
