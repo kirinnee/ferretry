@@ -55,6 +55,16 @@ describe('a layout that never names hidden', () => {
   });
 });
 
+describe('a layout that names a screen that has no nav', () => {
+  test('draws nothing for it: no second entry and no entry without an icon (a saved layout from before the one Inbox)', () => {
+    expect(keys(layoutWith({ items: ['move', 'board', 'ferrets'] }))).toEqual([
+      'board.board',
+      'ferrets.ferrets',
+      'settings',
+    ]);
+  });
+});
+
 describe('a layout that names hidden', () => {
   test('items are an order; every other nav place follows by its declared order, Settings last', () => {
     expect(keys(layoutWith({ items: ['board'], hidden: [] }))).toEqual([

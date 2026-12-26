@@ -193,7 +193,9 @@ function navEntries(nav: ResolvedLayout['nav'], views: Views): readonly NavEntry
     if (shellNav.includes(item)) listed.push({ kind: 'shell', item: item as (typeof SHELL_ITEMS.nav)[number] });
     else {
       const screen = views.screens.get(item);
-      if (screen !== undefined) listed.push({ kind: 'screen', screen });
+      // A screen that declares no nav (Asks' overlay page, the Board) is no entry of the nav: a saved layout or a browser override that
+      // still names it would draw it twice (a second "Inbox") or with no icon.
+      if (screen !== undefined && screen.navOrder !== undefined) listed.push({ kind: 'screen', screen });
       listed.push(...standInsFor(item, views));
     }
   }

@@ -391,6 +391,24 @@ describe('what a task asks, with Agenda off', () => {
     expect(sent).toMatchObject({ reply: { type: 'choice', choice: 'approve', match: 'backups' } });
   });
 
+  it('says "Nothing is waiting on you" only once the questions were read too, never while they are still coming', async () => {
+    const w = await board();
+    const { call } = w.client;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    w.client.call = async (route, init) => {
+      if (route === 'GET /v1/questions') await held;
+      return await call(route, init);
+    };
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(root.querySelector('[data-asks-empty]')).toBeNull();
+    release();
+    await settle();
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing is waiting on you.');
+  });
+
   it('a machine that wants the passkey shows one button on a page with both lists, and the questions after it', async () => {
     const w = await board();
     await w.raise('f1', CHOICE);
