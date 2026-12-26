@@ -12,7 +12,7 @@ import {
   type Stage,
   step,
   type Watch,
-} from '../../../app/features/agents/install-watch.ts';
+} from '../../../app/features/import-kit/install-watch.ts';
 
 const SLOW = 180_000;
 const item = (harness: string, stage: Stage, sentence?: string): Item => ({

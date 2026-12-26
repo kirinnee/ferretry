@@ -16,7 +16,7 @@ import {
   step,
   type Stage,
   type Watch,
-} from '../../../app/features/agents/install-watch.ts';
+} from '../../../app/features/import-kit/install-watch.ts';
 
 const SLOW = 180_000;
 const TOOLS = ['claude-code', 'codex', 'chrome'] as const;
