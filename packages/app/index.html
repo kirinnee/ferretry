@@ -232,8 +232,8 @@
           <svg class="wires" viewBox="0 0 1000 540" preserveAspectRatio="none" aria-hidden="true">
             <path d="M170 150 C 300 180 330 200 360 215" />
             <path d="M830 150 C 700 180 670 200 640 215" />
-            <path d="M170 400 C 300 370 330 350 360 330" />
-            <path d="M830 400 C 700 370 670 350 640 330" />
+            <path d="M170 400 C 280 380 300 320 340 262" />
+            <path d="M830 400 C 720 380 700 320 660 262" />
           </svg>
           <div class="who w1">
             <img
@@ -244,7 +244,7 @@
               height="1000"
               loading="lazy"
               style="width: 100%"
-            /><span class="tag"><b>Plan</b><i>strong model · account A</i></span>
+            /><span class="tag"><b>Kai · Plan</b><i>Claude Code · strong model</i></span>
           </div>
           <div class="who w2">
             <img
@@ -255,7 +255,7 @@
               height="1000"
               loading="lazy"
               style="width: 100%"
-            /><span class="tag"><b>Chores</b><i>fast model · account B</i></span>
+            /><span class="tag"><b>Mika · Chores</b><i>Codex · fast model</i></span>
           </div>
           <div class="who w3">
             <img
@@ -266,7 +266,7 @@
               height="1000"
               loading="lazy"
               style="width: 100%"
-            /><span class="tag"><b>Tests</b><i>Codex · account C</i></span>
+            /><span class="tag"><b>Nova · Tests</b><i>Ferretry’s own agent</i></span>
           </div>
           <div class="who w4">
             <img
@@ -277,7 +277,7 @@
               height="1000"
               loading="lazy"
               style="width: 100%"
-            /><span class="tag"><b>Review</b><i>another model</i></span>
+            /><span class="tag"><b>Rex · Review</b><i>Codex · another model</i></span>
           </div>
           <div class="cd feed">
             <small>All messages · you read every one</small>
@@ -551,7 +551,7 @@
           </div>
           <div class="bottom">
             <div class="cd secret">
-              <small>Secret</small><b>GITHUB_TOKEN</b><span>The agent can use it. It never sees it.</span>
+              <small>Secret</small><b>GITHUB_TOKEN</b><span>The agent can use it. It is never handed over.</span>
             </div>
             <img class="fe pf" src="/landing/f-sit-key-night.svg" alt="" width="904" height="1000" loading="lazy" />
           </div>
@@ -562,7 +562,7 @@
             <b>Adding a device always asks for your passkey.</b> Each device holds its own key that cannot be copied.
           </li>
           <li><b>Sealed from end to end.</b> The relay in the middle carries your data and cannot read it.</li>
-          <li><b>The agent uses your secrets and never sees them.</b> Ferretry runs the command with the key.</li>
+          <li><b>The agent uses your secrets without ever being handed them.</b> Ferretry runs the command with the key.</li>
         </ul>
         <p class="go"><a class="btn" href="%FY_REPO_URL%/blob/main/docs/security.md">How we keep it safe</a></p>
       </section>
@@ -574,14 +574,15 @@
             <h2 id="observe-title">Every minute, every token, every dollar.</h2>
             <ul class="pts">
               <li><b>A flame chart of the work.</b> Which step was slow, and what it waited for.</li>
-              <li><b>Tokens, cost and context</b> for each agent, model and sign-in.</li>
+              <li><b>Tokens, cost (at API prices) and context</b> for each agent, model and sign-in.</li>
               <li><b>Tools and commands:</b> what ran, how often, how long, what failed.</li>
               <li><b>How full are my plans?</b> One look before something big.</li>
             </ul>
             <p class="small">Cost is at API prices. Flame charts for Claude Code and Codex agents.</p>
-            <p class="go"><a class="btn" href="%FY_REPO_URL%/tree/main/docs">Read the docs</a></p>
+            <p class="go"><a class="btn" href="#observe-example">See an example</a></p>
           </div>
           <div
+            id="observe-example"
             class="sc flame"
             role="img"
             aria-label="An example. A flame chart of three agents over one night: bars for working, waiting for tests and waiting for you. Next to it, tokens and cost for each agent, and how full two plans are."
@@ -672,9 +673,10 @@
               <li><b>Built from plugins.</b> Switch off what you do not need.</li>
               <li><b>Every setting is a file</b> that you or an agent can edit.</li>
             </ul>
-            <p class="go"><a class="btn" href="%FY_REPO_URL%/tree/main/docs">Read about plugins</a></p>
+            <p class="go"><a class="btn" href="#change-example">See an example</a></p>
           </div>
           <div
+            id="change-example"
             class="sc game"
             role="img"
             aria-label="An example drawing: a chat on the left and, next to it, a small game panel a ferret wrote, with an Approve button."
