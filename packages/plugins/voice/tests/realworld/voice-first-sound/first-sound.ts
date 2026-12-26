@@ -45,7 +45,9 @@ const COLD = process.env.RIG_COLD === '1';
 
 /** Invented lines. w6/w12: the first (and only) piece has that many words; l12: a 12-word first sentence, then two more; w18: one long sentence with commas. */
 const CELLS: Record<string, string> = {
+  w4: 'I fixed it now.',
   w6: 'Okay, I will fix it now.',
+  w9: 'I found the login redirect in the settings module.',
   w12: 'I found the login redirect in the settings module and fixed it.',
   l12: 'I found the login redirect in the settings module and fixed it. Then I ran the whole test suite again and everything passed. Nothing else broke.',
   w18: 'Okay, I found the login redirect in the settings module, so I fixed it and ran the whole test suite again, and it passed.',
