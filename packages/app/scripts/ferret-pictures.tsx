@@ -94,7 +94,7 @@ function Figure({ ferret }: { readonly ferret: LandingFerret }) {
 }
 
 /** One ferret as a whole svg file's text (no trailing newline). */
-function ferretPictureSvg(ferret: LandingFerret): string {
+function ferretPictureSvg(ferret: LandingFerret, tap = false): string {
   const text = renderToStaticMarkup(
     // biome-ignore lint/a11y/noSvgWithoutTitle: a decorative picture; the page shows it in an <img> with its own alt.
     <svg viewBox={BOX} xmlns="http://www.w3.org/2000/svg">
@@ -103,7 +103,7 @@ function ferretPictureSvg(ferret: LandingFerret): string {
   );
   const coated = ferret.coat === undefined ? text : wearCoat(text, ferret.coat);
   // The picture lives by itself: its own style, placed first, so the parts it names are found as they are drawn.
-  return coated.replace('<defs>', `<style>${ferretMotionCss(ferretFileName(ferret), ferret.pose)}</style><defs>`);
+  return coated.replace('<defs>', `<style>${ferretMotionCss(ferretFileName(ferret), ferret.pose, tap)}</style><defs>`);
 }
 
 /** Every picture the page shows. */
@@ -150,5 +150,9 @@ export const LANDING_DIR = 'packages/app/public/landing';
 /** The `SVG_FILES` rows for every landing picture. */
 export const landingSvgFiles = (): Record<string, () => string> =>
   Object.fromEntries(
-    LANDING_FERRETS.map(ferret => [`${LANDING_DIR}/${ferretFileName(ferret)}`, () => ferretPictureSvg(ferret)]),
+    LANDING_FERRETS.flatMap(ferret => [
+      [`${LANDING_DIR}/${ferretFileName(ferret)}`, () => ferretPictureSvg(ferret)],
+      // The same picture a touch swaps in for a moment: its ears twitch, an eye blinks, a free paw waves.
+      [`${LANDING_DIR}/${ferretFileName(ferret).replace(/\.svg$/, '-tap.svg')}`, () => ferretPictureSvg(ferret, true)],
+    ]),
   );

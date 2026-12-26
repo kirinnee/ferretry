@@ -1,16 +1,16 @@
 /*
  * The ferrets answer a touch. Each ferret picture on the landing page and on the get-started page keeps its own small life
  * inside its svg (ears, blink, breathing, bobbing: `scripts/ferret-motion.ts`); this file adds the ANSWER: a click, a tap, or
- * Enter and Space on the big one makes it jump, nod, hop twice or step aside, in turns, in a small bubble. The sleeping one wakes up.
+ * Enter and Space on the big one makes its ears twitch, an eye blink or a free paw wave (never the whole ferret), in a small
+ * bubble. The sleeping one opens its eyes.
  *
- * Rules it keeps: it moves only `translate`, `rotate` and `opacity` (never layout, never the `transform` the page's own
- * rise and sway use); a ferret that is not clicked costs nothing; under "reduce motion" nothing moves and the answer is the
- * bubble alone; it never covers a link or a button, because the bubble takes no pointer. It reads the page, writes
- * `textContent` only, and asks nothing of any other address.
+ * Rules it keeps: a ferret that is not touched costs nothing; under "reduce motion" nothing moves and the answer is the bubble
+ * alone; it never covers a link or a button, because the bubble takes no pointer. It reads the page, writes `textContent` and
+ * an image address on the page's own pictures only, and asks nothing of any other address.
  */
 (function () {
   'use strict';
-  var SELECTOR = '.pop, .sf, .perch, .big, .mess > img, .hero-ferret';
+  var SELECTOR = '.pop, .sf, .perch, .big, .mess > img, .hero-ferret, .sc .fe';
   var WORDS = [
     'Squeak!',
     'Hi!',
@@ -48,60 +48,31 @@
     }, 2100);
   }
 
-  /** The five answers; each takes the ferret's own box so a big one and a small one both move by their own size. */
-  var MOVES = [
-    function (el) {
-      return el.animate(
-        [
-          { translate: '0 0', easing: 'cubic-bezier(.2,.7,.3,1)' },
-          { translate: '0 -22%', offset: 0.4, easing: 'cubic-bezier(.6,0,.8,.4)' },
-          { translate: '0 0', offset: 0.75 },
-          { translate: '0 -6%', offset: 0.88 },
-          { translate: '0 0' },
-        ],
-        620,
-      );
-    },
-    function (el) {
-      return el.animate(
-        [
-          { rotate: '0deg' },
-          { rotate: '-3deg' },
-          { rotate: '3deg' },
-          { rotate: '-2deg' },
-          { rotate: '1deg' },
-          { rotate: '0deg' },
-        ],
-        700,
-      );
-    },
-    function (el) {
-      return el.animate(
-        [
-          { translate: '0 0', easing: 'ease-out' },
-          { translate: '0 -14%', offset: 0.25, easing: 'ease-in' },
-          { translate: '0 0', offset: 0.5, easing: 'ease-out' },
-          { translate: '0 -8%', offset: 0.75, easing: 'ease-in' },
-          { translate: '0 0' },
-        ],
-        760,
-      );
-    },
-    function (el) {
-      return el.animate(
-        [
-          { translate: '0 0' },
-          { translate: '-5% -9%', rotate: '-2deg', offset: 0.25 },
-          { translate: '5% 0', rotate: '2deg', offset: 0.5 },
-          { translate: '-3% -6%', rotate: '-1deg', offset: 0.75 },
-          { translate: '0 0', rotate: '0deg' },
-        ],
-        780,
-      );
-    },
-  ];
-
+  var tapped = new WeakMap();
   var sleeping = new WeakMap();
+
+  /** The picture a touch swaps in: the same ferret, whose ears twitch, an eye blinks and a free paw waves, once. */
+  function tapSrc(src) {
+    return src.replace(/\.svg(#.*)?$/, '-tap.svg');
+  }
+
+  /** Swap to the touched picture once it is ready, so there is no blank frame, and back when its one move is over. */
+  function playTap(img, src, ms) {
+    var next = tapSrc(src);
+    var probe = new Image();
+    probe.src = next;
+    var show = function () {
+      if (tapped.has(img)) return;
+      tapped.set(img, src);
+      img.setAttribute('src', next);
+      window.setTimeout(function () {
+        if (img.getAttribute('src') === next) img.setAttribute('src', src);
+        tapped.delete(img);
+      }, ms);
+    };
+    if (probe.decode) probe.decode().then(show, show);
+    else show();
+  }
 
   function wake(img) {
     var asleep = img.getAttribute('src');
@@ -115,17 +86,22 @@
     return true;
   }
 
+  /**
+   * A touch answers with the ferret's OWN parts: both ears twitch, an eye blinks, a free paw waves. The whole ferret never
+   * jumps, turns or steps. The sleeping one opens its eyes (a thinking picture) and twitches an ear.
+   */
   function answer(el) {
     var img = el.tagName === 'IMG' ? el : el.querySelector('img');
     if (img && wake(img)) {
       say(el, 'Mm? I am up!');
-      if (!reduced.matches) MOVES[0](el);
+      if (!reduced.matches) playTap(img, '/landing/f-think-cinnamon.svg', 1300);
       return;
     }
     var n = turn++;
     say(el, WORDS[(n * 3 + 1) % WORDS.length]);
-    if (reduced.matches || !el.animate) return;
-    MOVES[n % MOVES.length](el);
+    if (reduced.matches || !img) return;
+    var src = tapped.get(img) || img.getAttribute('src');
+    if (src && src.indexOf('.svg') > 0 && src.indexOf('-tap.svg') < 0) playTap(img, src, 1800);
   }
 
   function target(node) {

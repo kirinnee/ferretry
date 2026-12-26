@@ -91,46 +91,44 @@ function boot(options: { reduced?: boolean; src?: string } = {}) {
 }
 
 describe('a ferret answers a click', () => {
-  test('it moves and says something in a bubble', () => {
+  test('its own picture plays one move of its parts, and a bubble says something', () => {
     const page = boot();
     page.click(page.ferret);
-    expect(page.ferret.animations).toHaveLength(1);
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave-tap.svg');
     expect(page.body.children).toHaveLength(1);
     expect(page.body.children[0]?.className).toBe('fy-say');
     expect(page.body.children[0]?.textContent.length).toBeGreaterThan(0);
   });
 
-  test('the answers come in turns, each a different move', () => {
-    const page = boot();
-    for (let turn = 0; turn < 4; turn += 1) page.click(page.ferret);
-    const shapes = new Set(page.ferret.animations.map(frames => JSON.stringify(frames)));
-    expect(shapes.size).toBe(4);
-  });
-
-  test('only translate, rotate and nothing that lays out is moved', () => {
-    const page = boot();
-    for (let turn = 0; turn < 4; turn += 1) page.click(page.ferret);
-    const properties = new Set(
-      page.ferret.animations.flatMap(frames => (frames as object[]).flatMap(frame => Object.keys(frame))),
-    );
-    for (const name of properties) expect(['translate', 'rotate', 'easing', 'offset']).toContain(name);
-  });
-
-  test('a ferret never spins or tips over: no turn goes past a few degrees', () => {
+  test('the whole ferret never moves: nothing is animated from the page at all', () => {
     const page = boot();
     for (let turn = 0; turn < 8; turn += 1) page.click(page.ferret);
-    const turns = page.ferret.animations.flatMap(frames =>
-      (frames as { rotate?: string }[]).flatMap(frame =>
-        frame.rotate === undefined ? [] : [Math.abs(Number.parseFloat(frame.rotate))],
-      ),
-    );
-    expect(turns.length).toBeGreaterThan(0);
-    expect(Math.max(...turns)).toBeLessThanOrEqual(4);
+    expect(page.ferret.animations).toHaveLength(0);
+    expect(page.picture.animations).toHaveLength(0);
+    expect(source).not.toMatch(/\.animate\(|translate|rotate|scale\(/);
   });
+
+  test('it goes back to the resting picture when the move is over', () => {
+    const page = boot();
+    page.click(page.ferret);
+    for (const run of page.timers) run();
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave.svg');
+  });
+
+  test('a second touch during the move does not stack a second picture', () => {
+    const page = boot();
+    page.click(page.ferret);
+    page.click(page.ferret);
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave-tap.svg');
+    for (const run of page.timers) run();
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave.svg');
+  });
+
   test('a click on nothing in particular does nothing', () => {
     const page = boot();
     page.click(null);
     expect(page.body.children).toHaveLength(0);
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave.svg');
   });
 
   test('a bubble goes away by itself, and only a few stay at once', () => {
@@ -143,20 +141,20 @@ describe('a ferret answers a click', () => {
 });
 
 describe('under reduced motion', () => {
-  test('the answer is the bubble alone: nothing moves', () => {
+  test('the answer is the bubble alone: the picture stays as it is', () => {
     const page = boot({ reduced: true });
     page.click(page.ferret);
     page.click(page.ferret);
-    expect(page.ferret.animations).toHaveLength(0);
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave.svg');
     expect(page.body.children).toHaveLength(2);
   });
 });
 
 describe('the sleeping ferret', () => {
-  test('wakes on a click and goes back to sleep later', () => {
+  test('opens its eyes on a click (a thinking picture, with its ears twitching) and goes back to sleep later', () => {
     const page = boot({ src: '/landing/f-sleep-cinnamon.svg' });
     page.click(page.ferret);
-    expect(page.picture.getAttribute('src')).toBe('/landing/f-think-cinnamon.svg');
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-think-cinnamon-tap.svg');
     for (const run of page.timers) run();
     expect(page.picture.getAttribute('src')).toBe('/landing/f-sleep-cinnamon.svg');
   });
@@ -170,9 +168,11 @@ describe('the big ferret by keyboard', () => {
     expect(page.big.getAttribute('aria-label')).toBeTruthy();
     const press = (key: string) => page.keys[0]?.({ key, preventDefault: () => undefined });
     press('Enter');
+    expect(page.picture.getAttribute('src')).toBe('/landing/f-wave-tap.svg');
+    for (const run of page.timers) run();
     press(' ');
     press('a');
-    expect(page.big.animations).toHaveLength(2);
+    expect(page.body.children.length).toBeGreaterThanOrEqual(2);
   });
 });
 
