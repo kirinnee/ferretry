@@ -243,6 +243,24 @@ describe('readOwnMessageFiles', () => {
     expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: ['att_1'] })).toEqual({
       message: 'The Continue button is hidden',
       attachments: [{ filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' }],
+      // Words + list is the text again: an edit of the words puts the list back as it was.
+      list: ONE.slice('The Continue button is hidden'.length),
+    });
+    // A record that names no ids takes the rule for no record.
+    expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: [] })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
+    ]);
+    // The first moment: the text names no file, the outbox has uploaded one.
+    expect(
+      readOwnMessageFiles('thanks', {
+        ferretId: 's1',
+        attachmentIds: ['a'],
+        uploaded: [{ id: 'a', filename: 'x.png', mime: 'image/png' }],
+      }),
+    ).toEqual({
+      message: 'thanks',
+      list: '',
+      attachments: [{ filename: 'x.png', mime: 'image/png', attachmentId: 'a' }],
     });
     expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: undefined })?.attachments).toEqual([
       { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
