@@ -473,7 +473,7 @@ export class Uploads {
   }
 
   /** The note and the done record: what a finished large file leaves. Nothing here moves a file. */
-  private async settle(ferret: string, record: UploadRecord, id: string, name: string): Promise<void> {
+  private async settle(ferret: string, record: UploadRecord, id: string): Promise<void> {
     if (record.size > this.smallBytes) {
       const note: LargeFileNote = {
         format: 1,
@@ -509,7 +509,7 @@ export class Uploads {
     if (held === undefined) {
       // A stop between the move and the note: the part is gone and the file stands at its place with the right size.
       if (record.landed !== undefined && (await door.sizeOf(record.landed, name)) === record.size)
-        return await this.settle(ferret, record, record.landed, name);
+        return await this.settle(ferret, record, record.landed);
       return await this.fail(ferret, record, GONE);
     }
     if (held.size !== record.size) throw new Damaged();
@@ -531,7 +531,7 @@ export class Uploads {
       if (createHash('sha256').update(whole).digest('hex') !== sha256) throw new Damaged();
       await this.needs.store.upload(ferret, { filename: record.filename, mime: record.mime, bytes: whole });
       await door.abandon(record.uploadId);
-      return await this.settle(ferret, record, id, name);
+      return await this.settle(ferret, record, id);
     }
     // The id is written BEFORE the move: a stop after it leaves the file at its place and this record to say which.
     const landing = await this.save(ferret, { ...record, landed: id });
@@ -554,7 +554,7 @@ export class Uploads {
         );
       await door.abandon(record.uploadId);
     }
-    await this.settle(ferret, landing, id, name);
+    await this.settle(ferret, landing, id);
   }
 
   /** Every unfinished check of every ferret goes on after a restart: called once when the daemon is up. */

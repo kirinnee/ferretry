@@ -80,8 +80,9 @@ async function world(): Promise<World> {
   const other = (name: 'downloads' | 'fleet'): RootHandle =>
     rootsPortFor(
       real,
-      { home: `${parent}/home`, plugin: 'ferrets', worktrees: `${parent}/worktrees` },
-      ['sessions', 'downloads', 'fleet'],
+      // The fleet root belongs to the runtimes plugin, the downloads root is free: each is held by a plugin that may.
+      { home: `${parent}/home`, plugin: name === 'fleet' ? 'runtimes' : 'ferrets', worktrees: `${parent}/worktrees` },
+      [name],
       () => folders,
     ).root(name);
   return { parent, folder, open, other };

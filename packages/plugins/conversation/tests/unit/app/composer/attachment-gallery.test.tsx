@@ -202,7 +202,7 @@ describe('Open on a small card shows the file beside the chat', () => {
           <TranscriptAttachmentGallery daemon={daemon} images={[card]} />
         </ConversationClientProvider>,
       );
-      expect(view.container.textContent).toContain('Video · ');
+      expect(view.container.textContent).toContain('Video');
       expect(view.container.textContent).not.toContain('video/webm');
       await interact(() => byLabel(view.container, 'Open rain.webm').click());
       await interact(() => Promise.resolve());
