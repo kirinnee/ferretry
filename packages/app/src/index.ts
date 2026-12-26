@@ -106,14 +106,7 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
-export {
-  type AgendaTarget,
-  agendaOverlay,
-  closeAgenda,
-  openAgenda,
-  useAgendaOverlay,
-  useAgendaTarget,
-} from './shell/agenda-overlay.ts';
+export { useCloseOverlay } from './shell/overlay-layers.tsx';
 export {
   type AskRef,
   openRequest,
