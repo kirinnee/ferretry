@@ -76,6 +76,7 @@ function boot(options: { reduced?: boolean; src?: string } = {}) {
     },
     createElement: (tag: string) => el(tag.toUpperCase()),
     querySelector: (selector: string) => (selector === '.pop[data-big]' ? big : null),
+    querySelectorAll: () => [],
   };
   const window = {
     scrollX: 0,
@@ -172,7 +173,7 @@ describe('the big ferret by keyboard', () => {
     for (const run of page.timers) run();
     press(' ');
     press('a');
-    expect(page.body.children.length).toBeGreaterThanOrEqual(2);
+    expect(page.body.children).toHaveLength(1);
   });
 });
 
