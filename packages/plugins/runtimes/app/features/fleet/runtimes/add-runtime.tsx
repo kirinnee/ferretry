@@ -9,7 +9,7 @@
 
 import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { ChevronLeft } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { harnessName } from '../../../../contract/harness-words.ts';
 import {
   type LayeredProfileView,
@@ -134,6 +134,13 @@ export function AddRuntimeForm({
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [made, setMade] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // The first account of an agent that had none: the row is made by itself once it shows (no form between a finished sign-in and a ready row).
+  const [autoFor, setAutoFor] = useState<string | null>(null);
+  const autoRun = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    if (autoFor === null) return;
+    if (autoRun.current()) setAutoFor(null);
+  });
   const id = useId();
   const runtimes = data.runtimes.runtimes;
   const { logins } = data.credentials;
@@ -257,9 +264,11 @@ export function AddRuntimeForm({
     set({ login, model: null, profile: null, ...(opened.agent === undefined ? { harness: null } : {}) });
   // A login added in place: re-read the machine so it is listed, close the panel, and come back with it picked.
   const added = (login: string): void => {
+    const first = candidates.length === 0;
     void reload().then(() => {
       setAdding(false);
       pickLogin(login);
+      if (first) setAutoFor(login);
     });
   };
 
@@ -333,6 +342,13 @@ export function AddRuntimeForm({
   };
 
   const agentLabel = harness === undefined ? undefined : harnessLabel(harness);
+  // Ready to be made by itself: this account is the one just added, nothing is held back, and no sign-in is left.
+  autoRun.current = (): boolean => {
+    if (autoFor === null || credential?.id !== autoFor || !ready || !online || changes.busy || needsSignIn)
+      return false;
+    void create();
+    return true;
+  };
   const usedBy = (item: PickableLogin): string =>
     runtimes
       .filter(runtime => runtime.credential.id === item.id)

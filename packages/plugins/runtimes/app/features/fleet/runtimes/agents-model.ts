@@ -17,10 +17,16 @@ export interface AgentGroup {
   readonly installed: boolean;
   /** The agent's own rows, in the order the page draws rows. */
   readonly rows: readonly RuntimeRow[];
+  /** How many accounts or keys on this machine this agent can use. With none, its button asks for one ("Sign in", "Add key"), not "Add". */
+  readonly accounts: number;
 }
 
 /** The agents of the machine in tool order, each with its rows. `machine` unread: only the agents that have a row, still in order. */
-export const agentGroups = (machine: MachineView | null, rows: readonly RuntimeRow[]): readonly AgentGroup[] => {
+export const agentGroups = (
+  machine: MachineView | null,
+  rows: readonly RuntimeRow[],
+  accountsOf: (harness: string) => number = () => 1,
+): readonly AgentGroup[] => {
   const tools: readonly MachineTool[] = machine?.tools ?? [];
   const named = new Set(tools.map(tool => tool.harness as string));
   const strays = [...new Set(rows.map(row => row.runtime.harness as string))]
@@ -31,6 +37,7 @@ export const agentGroups = (machine: MachineView | null, rows: readonly RuntimeR
     label: tool.label,
     installed: tool.installed,
     rows: rows.filter(row => row.runtime.harness === tool.harness),
+    accounts: accountsOf(tool.harness),
   }));
 };
 

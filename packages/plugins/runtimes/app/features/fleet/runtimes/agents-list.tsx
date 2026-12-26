@@ -12,7 +12,7 @@ import type { MachineView } from '../../../../contract/index.ts';
 import { Button } from '../../../ui.ts';
 import './runtime-list.css';
 import { type AgentGroup, agentAbout, agentGroups } from './agents-model.ts';
-import { machineDetailHash } from './machine-data.ts';
+import { machineDetailHash, type ToolWay } from './machine-data.ts';
 import type { RuntimeRow } from './runtime-rows.ts';
 import { runtimeModelWords } from './runtimes-model.ts';
 
@@ -21,30 +21,41 @@ export interface AgentsListProps {
   readonly rows: readonly RuntimeRow[];
   readonly machineName: string;
   /** What the daemon says each agent takes, by tool key. */
-  readonly takes?: ReadonlyMap<string, string> | undefined;
+  readonly takes?: ReadonlyMap<string, ToolWay> | undefined;
+  /** How many accounts and keys of this machine an agent can use. */
+  readonly accountsOf: (harness: string) => number;
   /** The name of the account of a row: its login's name as the app says it everywhere. */
   readonly accountOf: (row: RuntimeRow) => string | undefined;
   readonly onAdd: (harness: string) => void;
 }
 
+/** "Add" is one more; an agent with no account yet asks for one: the way it takes (its own sign-in, or a key), in one or two words. */
+const addWordOf = (group: AgentGroup, way: ToolWay | undefined): string =>
+  group.accounts > 0 || way === undefined || way.action === 'machine'
+    ? 'Add'
+    : way.action === 'add-key'
+      ? 'Add key'
+      : 'Sign in';
+
 function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): ReactNode {
+  const addWord = addWordOf(group, list.takes?.get(group.harness));
   return (
     <li className="fy-agent-group" data-agent-group={group.harness}>
       <AgentHead
         agentKey={group.harness}
         letter={group.label}
         name={group.label}
-        about={agentAbout({ ...group, takes: list.takes?.get(group.harness) })}
+        about={agentAbout({ ...group, takes: list.takes?.get(group.harness)?.words })}
         action={
           <Button
             type="button"
             variant="secondary"
             className="min-h-[44px]"
-            aria-label={`Add ${group.label}`}
+            aria-label={`${addWord} ${group.label}`}
             data-add-agent={group.harness}
             onClick={() => list.onAdd(group.harness)}
           >
-            Add
+            {addWord}
           </Button>
         }
       />
@@ -73,7 +84,7 @@ function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): R
 }
 
 export function AgentsList(props: AgentsListProps) {
-  const groups = agentGroups(props.machine, props.rows);
+  const groups = agentGroups(props.machine, props.rows, props.accountsOf);
   return (
     <ul className="kt-panel fy-agents-list" aria-label="Coding agents">
       {groups.map(group => (

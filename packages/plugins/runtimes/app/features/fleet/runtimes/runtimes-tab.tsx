@@ -36,6 +36,7 @@ import type { MachineTabProps } from '../shell/machine-tab.ts';
 import { skippedItems } from '../shell/skipped-model.ts';
 import { AddRuntime } from './add-runtime.tsx';
 import { DefaultRuntimeControl } from './default-runtime.tsx';
+import { isDefaultRuntime } from './default-runtime-model.ts';
 import { HowItWorks } from './how-it-works.tsx';
 import { InstallHarness } from './install-harness.tsx';
 import { addRuntimeOf, type MachineData, useMachineData, useMachineDetail } from './machine-data.ts';
@@ -99,6 +100,8 @@ interface RuntimePageProps {
   readonly changes: AccountChanges;
   readonly reload: () => Promise<unknown>;
   readonly install: InstallHere;
+  /** Offered while this is not the machine's default and it can be: the pick goes to the one apply panel on the list. */
+  readonly onMakeDefault?: () => void;
 }
 
 /** The switch on a runtime: its own, or its login's when that is what holds it off. */
@@ -150,6 +153,7 @@ function RuntimePage({
   changes,
   reload,
   install,
+  onMakeDefault,
 }: RuntimePageProps) {
   const installed = harnessInstalled(machine, runtime.harness);
   const word = runtimeWord(runtime);
@@ -222,6 +226,23 @@ function RuntimePage({
             <p className="m-0 text-meta leading-base text-warn" data-runtime-actions-refused="">
               {refusal}
             </p>
+          )}
+          {isDefaultRuntime(machine, runtime) ? (
+            <p className="m-0 text-ui text-muted" data-runtime-default-badge="">
+              New ferrets start on this one unless you choose another.
+            </p>
+          ) : onMakeDefault === undefined || runtime.disabled !== undefined ? null : (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-[44px]"
+                data-runtime-make-default=""
+                onClick={onMakeDefault}
+              >
+                Make default
+              </Button>
+            </div>
           )}
           {made ? (
             <p className="m-0 text-ui text-muted" data-runtime-made="">
@@ -583,6 +604,12 @@ export function RuntimesTab({
       />
     );
 
+  // A page's Make default fills the control's pick, so the one apply panel is the only way to save it.
+  const makeDefault = (name: string): void => {
+    changes.clear();
+    setPickedDefault(name);
+  };
+
   const runtime = detail === null ? undefined : runtimes.find(item => item.name === detail);
   if (runtime !== undefined)
     return (
@@ -603,16 +630,19 @@ export function RuntimesTab({
           changes={changes}
           reload={reload}
           install={install}
+          {...(machine === null
+            ? {}
+            : {
+                onMakeDefault: () => {
+                  openDetail(null);
+                  makeDefault(runtime.name);
+                },
+              })}
         />
         {dialog}
       </>
     );
 
-  // A row's Make default fills the control's pick, so the one apply panel is the only way to save it.
-  const makeDefault = (name: string): void => {
-    changes.clear();
-    setPickedDefault(name);
-  };
   return (
     <section className="flex min-w-0 flex-col gap-4" data-runtimes-tab="">
       <LoginFileNotices client={client} knownLogins={data.credentials.logins.map(item => item.id)} />
@@ -661,6 +691,10 @@ export function RuntimesTab({
         rows={rows}
         machineName={machineName}
         takes={data.takes}
+        accountsOf={harness =>
+          data.credentials.logins.filter(item => item.harnesses.includes(harness as never)).length +
+          (machine?.tools.some(tool => tool.harness === harness && tool.signIn === 'machine' && tool.installed) ? 1 : 0)
+        }
         accountOf={row =>
           data.credentials.logins.find(item => item.id === row.runtime.credential.id)?.email ?? row.words.login
         }
