@@ -178,7 +178,7 @@ export function SignInLine({
               <Button
                 type="button"
                 variant={opened ? 'secondary' : 'primary'}
-                className="flex-auto sm:flex-none"
+                className="flex-auto max-sm:!gap-1.5 max-sm:!px-2 sm:flex-none"
                 icon={<ExternalLink size={16} />}
                 busy={busy}
                 busyLabel={busyLabel}
@@ -190,7 +190,7 @@ export function SignInLine({
               <Button
                 type="button"
                 variant="secondary"
-                className="flex-auto sm:flex-none"
+                className="flex-auto max-sm:!gap-1.5 max-sm:!px-2 sm:flex-none"
                 icon={copied ? <Check size={16} /> : <Link2 size={16} />}
                 busy={busy}
                 busyLabel={busyLabel}

@@ -352,7 +352,7 @@ export function SignInPage({
         </details>
       )}
       {blocked ? (
-        <p className="m-0 text-cell leading-base text-muted" data-sign-in-missing="">
+        <p className="sr-only" data-sign-in-missing="">
           {missingLine(rows)}
         </p>
       ) : null}
