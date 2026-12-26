@@ -105,7 +105,29 @@ for (const cell of CELLS)
         const top = await foot(page);
         if (cell.height !== 500) await run.shot(page, `${cell.width}-light-scroll`);
         expect(top.stuck, 'at the top of a long page the foot is stuck').toBe(true);
-        expect(top.fillAlpha, 'a stuck foot lets the painting through (not a plain block)').toBeLessThan(1);
+        // No word of the page shows behind a stuck foot: everything of the body is painted magenta, and no pixel inside the foot's box is.
+        await page.addStyleTag({
+          content: '.fy-spf__body, .fy-spf__body * { background: #ff00ff !important; color: #ff00ff !important }',
+        });
+        const box = await page.evaluate(() => {
+          const rect = (document.querySelector('.fy-spf__footer') as HTMLElement).getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        for (const [x, y] of [
+          [box.left + 4, box.top + 4],
+          [(box.left + box.right) / 2, box.top + 6],
+          [box.right - 4, box.top + 4],
+          [box.left + 4, box.bottom - 4],
+          [box.right - 4, box.bottom - 4],
+        ] as const) {
+          const [r = 0, g = 0, b = 0] = await pixel(page, Math.round(x), Math.round(Math.min(y, top.vh - 1)));
+          expect(
+            r > 200 && g < 60 && b > 200,
+            `no word of the body shows in the foot at ${Math.round(x)},${Math.round(y)} (${r},${g},${b})`,
+          ).toBe(false);
+        }
+        // The foot's strip runs to the lower edge of the window.
+        expect(top.footerBottom, 'the foot ends at the lower edge of the window').toBeGreaterThanOrEqual(top.vh - 1);
         expect(top.footerBottom, 'the foot is in view').toBeLessThanOrEqual(top.vh + 1);
         await page.locator('[data-scene-main]').evaluate(el => el.scrollTo(0, el.scrollHeight));
         await page.waitForTimeout(250);

@@ -386,7 +386,7 @@ const flow = (
 if (root !== null)
   createRoot(root).render(
     inShell ? (
-      <div style={{ bottom: 0, display: 'flex', left: 0, position: 'fixed', right: 0, top: 0 }} data-scene-frame="">
+      <div className="fy-frame" data-chrome="none" data-scene-frame="">
         <main
           className="fy-main"
           style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', position: 'relative' }}
