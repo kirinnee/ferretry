@@ -13,7 +13,7 @@ import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
-import { questionsFirst } from './group-asks.ts';
+import { needsYouCount, questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
 const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
@@ -113,9 +113,12 @@ export const countLabel = (count: number, cut: boolean): string =>
 
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
-/** "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26). */
+/**
+ * "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26). It is
+ * {@link needsYouCount}, the ONE rule the nav badge and the chip above the message box count by, so the three never differ.
+ */
 export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({
-  needs: inboxRows(rows, 'needs').length + requestsOf(rows).length,
+  needs: needsYouCount(rows),
   updates: inboxRows(rows, 'updates').length,
   later: inboxRows(rows, 'later').length,
 });

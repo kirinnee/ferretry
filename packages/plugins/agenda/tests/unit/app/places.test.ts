@@ -16,6 +16,7 @@ import {
   requestsOf,
 } from '../../../app/lib/places.ts';
 import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
+import { needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
@@ -101,6 +102,8 @@ describe('the Inbox filters', () => {
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
     // Needs you counts the items under it AND the Requests above it.
     expect(inboxCounts(rows)).toEqual({ needs: 2 + requestsOf(rows).length, updates: 2, later: 1 });
+    // The chip on the Inbox, the nav badge and the chip above the message box are ONE rule: they cannot differ.
+    expect(inboxCounts(rows).needs).toBe(needsYouCount(rows));
   });
 
   it('read Done from closed rows, newest first, and never a topic', () => {
