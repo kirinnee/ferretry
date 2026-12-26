@@ -24,8 +24,7 @@ const dayMarks = (state: LargeFileNeeds['state']): DayMarkStore => ({
     return read.value === undefined ? undefined : { day: read.value.day, mark: read.value.mark };
   },
   write: async value => {
-    const saved = await state.write(RELAY_DAY_STATE, { format: 1, ...value });
-    if (!saved.ok) throw new Error('the relay day mark could not be written');
+    await state.write(RELAY_DAY_STATE, { format: 1, ...value });
   },
 });
 

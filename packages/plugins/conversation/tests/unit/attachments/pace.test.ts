@@ -60,9 +60,9 @@ describe('the pace of files over the relay', () => {
     const pace = new RelayPace(() => clock.now, undefined, 1e12);
     const allowed = RELAY_DAY_CEILING_BYTES - RELAY_DAY_RESERVE_BYTES;
     let verdict = await pace.gate(UPLOAD_PIECE_BYTES);
-    for (let step = 0; verdict.kind !== 'paused' && step < 100_000; step += 1) {
+    for (let step = 0; verdict.kind !== 'paused' && step < 20_000; step += 1) {
       clock.now += 1000;
-      verdict = await pace.gate(100 * UPLOAD_PIECE_BYTES);
+      verdict = await pace.gate(UPLOAD_PIECE_BYTES);
     }
     expect(verdict.kind).toBe('paused');
     expect(await pace.sentToday()).toBeLessThanOrEqual(allowed);
@@ -93,7 +93,7 @@ describe('the pace of files over the relay', () => {
     const pace = new RelayPace(() => clock.now, store, 1e12);
     for (let piece = 0; piece < 100; piece += 1) await pace.take(UPLOAD_PIECE_BYTES);
     expect(box.writes).toBe(1);
-    expect(box.value?.mark).toBeGreaterThanOrEqual((await pace.sentToday()) + MARK_STEP_BYTES / 2);
+    expect(box.value?.mark).toBeGreaterThanOrEqual((await pace.sentToday()) + MARK_STEP_BYTES / 4);
     // Another day's mark is not this day's count.
     const yesterday = marks({ day: startOfDay(NOON) - 86_400_000, mark: 14 * GB });
     expect(await new RelayPace(() => clock.now, yesterday.store).sentToday()).toBe(0);

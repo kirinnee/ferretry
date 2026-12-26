@@ -48,7 +48,29 @@ export interface Plan {
   readonly remote?: string;
   readonly bytes: number;
   readonly largest: readonly { readonly path: string; readonly size: number }[];
+  /** Files above 32 MiB lie once in `attachments/large`: they stay on this computer, and the person is told how many and how big. */
+  readonly staysLarge?: { readonly count: number; readonly bytes: number };
 }
+
+/** A size a person reads in the plain units of a disk: `33 MB`, `6.4 GB`. */
+const diskWords = (bytes: number): string => {
+  const unit = bytes >= 1e9 ? ['GB', 1e9] : bytes >= 1e6 ? ['MB', 1e6] : ['KB', 1e3];
+  const value = bytes / (unit[1] as number);
+  return `${value >= 10 || Number.isInteger(value) ? Math.round(value) : value.toFixed(1)} ${unit[0] as string}`;
+};
+
+/** The row of "Stays on this machine" that names the large files that do not move. */
+export const staysLargeRow = (stay: {
+  readonly count: number;
+  readonly bytes: number;
+}): { id: string; label: string; why: string } => ({
+  id: 'large-files',
+  label: `${stay.count === 1 ? '1 large file' : `${stay.count} large files`} (${diskWords(stay.bytes)}) ${stay.count === 1 ? 'stays' : 'stay'} on this computer.`,
+  why: `The moved ferret cannot open ${stay.count === 1 ? 'it' : 'them'}.`,
+});
+
+/** Where files above 32 MiB lie below a ferret's `attachments` (Conversation's `LARGE_FOLDER`, spelt whole). */
+const LARGE_FOLDER = 'attachments/large';
 
 const refuse = (error: unknown): string =>
   error instanceof Error && error.message !== '' ? error.message : 'this ferret’s working tree could not be read';
@@ -97,8 +119,9 @@ export async function plan(inputs: SnapshotInputs): Promise<Plan> {
     (file.area === 'history'
       ? file.path === 'history.jsonl'
       : (FERRET_READABLE_FOLDERS as readonly string[]).includes(file.path.split('/')[0] ?? ''));
-  const files = listed.filter(travels);
-  const untravelled = listed.filter(file => !travels(file)).map(file => file.path);
+  const large = listed.filter(file => file.area === 'session' && file.path.startsWith(`${LARGE_FOLDER}/`));
+  const files = listed.filter(file => travels(file) && !large.includes(file));
+  const untravelled = listed.filter(file => !travels(file) && !large.includes(file)).map(file => file.path);
   bytes += files.reduce((sum, file) => sum + file.size, 0);
   const sizes: { path: string; size: number }[] = files.map(file => ({ path: file.path, size: file.size }));
 
@@ -117,6 +140,9 @@ export async function plan(inputs: SnapshotInputs): Promise<Plan> {
     ...(head === undefined ? {} : { head }),
     ...(remote === undefined ? {} : { remote }),
     bytes,
+    ...(large.length === 0
+      ? {}
+      : { staysLarge: { count: large.length, bytes: large.reduce((sum, file) => sum + file.size, 0) } }),
     largest: refusals.length > 0 ? [...sizes].sort((a, b) => b.size - a.size).slice(0, 5) : [],
   });
   const overBudget = (): boolean => {
@@ -190,7 +216,10 @@ export function preflightView(found: Plan, summary: Pick<FerretSummary, 'harness
     ok: found.refusals.length === 0,
     refusals: [...found.refusals],
     moves: MOVES.map(row => ({ ...row })),
-    stays: STAYS.map(row => ({ ...row })),
+    stays: [
+      ...STAYS.map(row => ({ ...row })),
+      ...(found.staysLarge === undefined ? [] : [staysLargeRow(found.staysLarge)]),
+    ],
     files: found.files.length + found.untracked.length,
     bytes: found.bytes,
     largest: found.largest.map(file => ({ ...file })),
