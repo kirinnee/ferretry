@@ -1,6 +1,6 @@
 /**
- * A PLUGIN THAT IS OFF IS NOT TALKED ABOUT. A verb or an option of another plugin may speak of a plugin (`withPlugin`: Board's
- * `task triage --loop` speaks of Loops). While that one is off on the machine this `fy` talks to, no help lists the verb, the option or the
+ * A PLUGIN THAT IS OFF IS NOT TALKED ABOUT. A verb or an option of one plugin may speak of another
+ * (`withPlugin`). While that one is off on the machine this `fy` talks to, no help lists the verb, the option or the
  * plugin's own verbs, and no help lists the verbs of any plugin that is off, and an option given all the same is left out. When nobody answers, everything is listed as built.
  */
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
