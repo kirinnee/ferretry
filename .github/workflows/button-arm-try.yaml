@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      X: 42760903c43e484f5b20c06c20116d51cf4db277
+      X: 6e391bc0d5c3e0bfbe984870357b90aa1956f785
       R: git+https://github.com/kirinnee/ferretry?ref=rebuild/preview
     steps:
       - name: Nix
