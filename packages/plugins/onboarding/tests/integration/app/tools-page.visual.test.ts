@@ -109,7 +109,7 @@ for (const variant of VARIANTS)
         );
       } catch {
         throw new Error(
-          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}`,
+          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}; installs asked: ${await tab.evaluate(() => (window as unknown as { __installs?: number }).__installs ?? 0)}; button: ${await mainButton.innerText()}; disabled: ${await mainButton.isDisabled()}`,
         );
       }
     };

@@ -167,6 +167,8 @@ const read = async (): Promise<ToolsView> => {
   );
 };
 const install = async (): Promise<InstallJob> => {
+  (window as unknown as { __installs?: number }).__installs =
+    ((window as unknown as { __installs?: number }).__installs ?? 0) + 1;
   current = scene === 'failed' ? FAILED : DONE;
   return current;
 };
