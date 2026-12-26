@@ -85,7 +85,7 @@ export const LeftBehind = createContext<string | undefined>(undefined);
 /** The labels of the /start steps already walked, drawn in front of Express's own bar (empty: the bar is Express's three alone). */
 export const WalkedBefore = createContext<readonly string[]>([]);
 
-/** The foot line while programs install ("tmux and git are installing. You can go on."): the pages after the first question say it. */
+/** The quiet line under the first line of a page while programs install ("tmux, git and Chrome are installing. You can go on."): the pages after the first question say it. */
 export const ToolsNote = createContext<string | undefined>(undefined);
 
 export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
@@ -93,28 +93,26 @@ export function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
   const installing = useContext(ToolsNote);
   const progress = withWalkedSteps(props.progress, useContext(WalkedBefore));
   const note =
-    login === undefined && installing === undefined ? (
+    login === undefined ? (
       props.note
     ) : (
-      <>
-        {installing === undefined ? null : (
-          <p role="status" className="m-0 text-cell leading-base text-muted" data-express-installing="">
-            {installing}
-          </p>
-        )}
-        {login === undefined ? null : (
-          <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
-            The login {login} is still on this computer. You can remove it under Accounts.
-          </p>
-        )}
-      </>
+      <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
+        The login {login} is still on this computer. You can remove it under Accounts.
+      </p>
     );
   return (
     <StepPageFrame
       {...props}
       {...(progress === undefined ? {} : { progress })}
       {...(note === undefined ? {} : { note })}
-    />
+    >
+      {installing === undefined ? null : (
+        <p role="status" className="fy-ex-small" data-express-installing="">
+          {installing}
+        </p>
+      )}
+      {props.children}
+    </StepPageFrame>
   );
 }
 
@@ -655,7 +653,7 @@ export function ReadyPage({
         )}
         {problem === undefined || works ? null : <Problem words={problem} onRetry={onRetry} />}
         {(notes ?? []).map(note => (
-          <p key={note} className="fy-ex-said m-0" data-express-note="">
+          <p key={note} className="fy-ex-small" data-express-note="">
             {note}
           </p>
         ))}

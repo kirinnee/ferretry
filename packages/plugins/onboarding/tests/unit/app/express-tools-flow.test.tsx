@@ -223,9 +223,7 @@ describe('the first question says what Express installs (E1)', () => {
     await press('[data-express-go="express"]');
     expect(state.presses).toHaveLength(1);
     expect(text()).toContain('What do you have?');
-    expect(find('[data-express-installing]')?.textContent).toBe(
-      'tmux, git, Chrome, sign-in window and fonts are installing. You can go on.',
-    );
+    expect(find('[data-express-installing]')?.textContent).toBe('tmux, git and Chrome are installing. You can go on.');
   });
 
   it('a press that is refused comes back to the first question with the sentence', async () => {

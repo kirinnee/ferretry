@@ -295,12 +295,6 @@
   padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
-/* ...unless the frame has a foot line to keep on screen ("tmux and git are installing. You can go on."). */
-/* The page has no button of its own to make room for: the foot is just the line (on a phone the frame draws it over the page, above the foot). */
-.fy-spf__page:has(.fy-ex-choices):has(.fy-spf__note) .fy-spf__footer {
-  display: block;
-  min-height: 0;
-}
 .fy-ex-go__extra {
   color: var(--fg-soft);
 }

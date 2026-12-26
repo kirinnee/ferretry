@@ -69,7 +69,10 @@ const verbOf = (ids: readonly ToolId[]): 'is' | 'are' => (ids.length === 1 && id
 
 /** The foot line of the pages while the programs install; nothing when nothing installs. */
 export function footNote(view: ToolsView | undefined): string | undefined {
-  const ids = workingIds(view);
+  const working = workingIds(view);
+  // Only the names of the card (tmux, git, Chrome); the sign-in window and the fonts are named only when nothing else is left.
+  const loud = working.filter(id => !QUIET.includes(id));
+  const ids = loud.length === 0 ? working : loud;
   if (view === undefined || ids.length === 0) return undefined;
   return `${andList(ids.map(id => named(view, id)))} ${verbOf(ids)} installing. You can go on.`;
 }

@@ -102,12 +102,12 @@ export function AskPage({
           </p>
         )}
         {wrong && !asking ? (
-          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-tools-wrong-password="">
+          <p role="alert" className="m-0 text-cell text-err" data-tools-wrong-password="">
             {wrongPasswordWords(job?.triesLeft)}
           </p>
         ) : null}
         {paused ? (
-          <p role="alert" className="fy-ex-said m-0" data-tone="err" data-tools-paused="">
+          <p role="alert" className="m-0 text-cell text-err" data-tools-paused="">
             {pausedUntil === undefined ? PAUSED_WORDS : pausedWords(Date.parse(pausedUntil), zone)}
           </p>
         ) : null}
