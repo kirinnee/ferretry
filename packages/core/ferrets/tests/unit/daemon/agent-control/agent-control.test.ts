@@ -139,9 +139,9 @@ describe('instructions', () => {
         'Sections ferret wren launched with (auto):',
         '  ✓ Hypermedia: on',
         '  ✗ Pack mode: off. The owner turns it on in Ferretry: open this ferret › Actions › Pack mode. It takes effect when this ferret next restarts (Actions › Restart). Settings › Pack mode, the machine’s switch, must be on too.',
-        '  ✗ Agenda mode: off. The owner turns it on in Ferretry: open this ferret › Actions › Agenda mode. It takes effect when this ferret next restarts (Actions › Restart).',
+        '  ✗ Agenda mode: off. The owner turns it on in Ferretry: open this ferret › Options › Agenda. You are told with your next message.',
         '  ✓ Lessons: on',
-        'These are fixed for this run: a switch changed now is in the system prompt from the next launch.',
+        'These are fixed for this run: a switch changed now is in the system prompt from the next launch (Agenda: you are told with your next message).',
       ].join('\n'),
     );
   });
