@@ -1,0 +1,103 @@
+/**
+ * THE TOOLS READ: what this machine has of the tools the page offers, how each missing one is got, and whether the way Ferretry
+ * runs it needs a password. Pure over an injected probe (`HostProbe`, as `readHostTools`) plus two small asks: the programs of the
+ * package managers on the search path, and what `sudo` says. Nothing is installed here and nothing is run to find a tool.
+ *
+ * Whether a tool is present is the SAME reading as the older `GET /v1/onboarding/host-tools` makes (`readHostTools`), so the two
+ * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
+ */
+import type { ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
+import { type HostProbe, readHostTools } from './host-tools.ts';
+import {
+  byHandOf,
+  commandOf,
+  endOf,
+  handFirstOf,
+  MANAGER_PROGRAMS,
+  managerFor,
+  needsRoot,
+  preludeOf,
+  TOOL_INFO,
+  toolsFor,
+} from './tool-recipes.ts';
+
+/**
+ * How the daemon would run a root-needing install: it is already `root`, `sudo -n -k true` says yes without a password (`free`),
+ * sudo would ask for one (`asks`), or it could not be told (`unknown`: no sudo, or the ask failed).
+ */
+export type Privilege = 'root' | 'free' | 'asks' | 'unknown';
+
+export interface ToolsEnvironment {
+  readonly probe: HostProbe;
+  /** Asked only when a package manager that needs root applies and something is missing. */
+  privilege(): Promise<Privilege>;
+  /** Linux only: whether this machine has any font a browser could draw text with. */
+  fonts(): Promise<ToolState>;
+}
+
+/** Which tools of the older host-tools reading map to the new ids. `undefined`: look the name up directly. */
+const HOST_ROW: Readonly<Partial<Record<ToolId, string>>> = {
+  tmux: 'tmux',
+  git: 'git',
+  chrome: 'chrome',
+  x11: 'x11',
+  cloudflared: 'cloudflared',
+};
+
+/** The folder every Nix machine has: Nix counts as there even when the daemon's search path does not name its programs. */
+const NIX_STORE = '/nix/store';
+
+async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
+  const found = await Promise.all(
+    MANAGER_PROGRAMS.map(async program => ({ program, path: await probe.which(program).catch(() => undefined) })),
+  );
+  const there = new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
+  if (await probe.isDirectory(NIX_STORE).catch(() => false)) there.add('nix');
+  return there;
+}
+
+/** How a missing tool is got: Ferretry's own command when it can run it without asking for a password, else the line for a terminal. */
+function getFor(manager: ToolManager, id: ToolId, privilege: Privilege): ToolGet {
+  const recipe = commandOf(manager, id);
+  const runnable = recipe !== undefined && (!needsRoot(manager) || privilege === 'root' || privilege === 'free');
+  return runnable && recipe !== undefined
+    ? { command: recipe.command, from: [...recipe.from] }
+    : { byHand: byHandOf(manager, id) };
+}
+
+export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
+  const { probe } = env;
+  const host = await readHostTools(probe);
+  const manager = managerFor(probe.platform, await managersThere(probe));
+  const stateOf = async (id: ToolId): Promise<ToolRow['state']> => {
+    const hostRow = host.tools.find(row => row.id === HOST_ROW[id]);
+    if (hostRow !== undefined) return hostRow.state;
+    try {
+      if (id === 'fonts') return await env.fonts();
+      return (await probe.which(id)) === undefined ? 'missing' : 'present';
+    } catch {
+      return 'unknown';
+    }
+  };
+  const states = await Promise.all(toolsFor(probe.platform).map(async id => ({ id, state: await stateOf(id) })));
+  const anyMissing = states.some(entry => entry.state === 'missing');
+  // sudo is asked about only when a root-needing install could run and something is missing: a read of a complete machine asks nothing.
+  const privilege: Privilege =
+    anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
+  const tools: ToolRow[] = states.map(({ id, state }) => {
+    const info = TOOL_INFO[id];
+    const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
+    return state === 'missing'
+      ? { ...row, get: getFor(manager, id, privilege), ...(manager === 'none' ? {} : { hand: byHandOf(manager, id) }) }
+      : row;
+  });
+  const handFirst = handFirstOf(manager);
+  return {
+    platform: probe.platform,
+    manager,
+    tools,
+    ...(handFirst === undefined ? {} : { handFirst }),
+    prelude: [...preludeOf(manager)],
+    end: [...endOf(manager)],
+  };
+}

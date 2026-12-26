@@ -1,0 +1,462 @@
+/**
+ * THE TOOLS LIST: one component for the first-run page, Settings › Computer tools and (later) the question a ferret's browser
+ * raises, so a person sees the same list, the same words and the same press everywhere.
+ *
+ *   - It lists the tools the machine lacks, the needed one first, with what each is for. What Ferretry can get is ticked (extras
+ *     stand unticked); what it cannot get here shows ONE line to run in the person's own terminal and is never ticked.
+ *   - Under a closed "What runs" it shows the EXACT lines that run and where each tool comes from, before anything is pressed.
+ *   - ONE press installs every ticked tool. While it runs the page reads the machine every second and each row says its own state
+ *     (waiting, installing, installed, did not work), as a list (no tick boxes). "Installed" is said only from the daemon's second
+ *     look at the machine.
+ *   - First run (`step` given): the shell's own button is the press ("Install 3 tools"), "Check again" when only a line for the
+ *     terminal is left, "Continue" when everything is installed, "Try again" for the tools that did not work. The frame's own
+ *     "Skip for now" is the one way to leave; the page adds no second word for it. The page skips itself when nothing needed or
+ *     recommended is missing. Settings (no `step`): the list draws its own primary Install and quiet Check again.
+ */
+import { ChoiceList, CodeBlock } from '@ferretry/app';
+import {
+  Badge,
+  type BadgeTone,
+  browserClipboardWriter,
+  Button,
+  type ClipboardWriter,
+  CopyButton,
+} from '@ferretry/app/ui';
+import type { StepHost } from '@ferretry/kernel/contract';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { InstallJob, JobTool, ToolId, ToolsView } from '../../../contract/index.ts';
+import {
+  byHandPlan,
+  COULD_NOT_READ,
+  failedIds,
+  GROUP_WORDS,
+  initialTicks,
+  isRunning,
+  JOB_WORDS,
+  MISSING_WORD,
+  lacksTmux,
+  lineOf,
+  mainLabel,
+  NO_TMUX_WORDS,
+  type Phase,
+  phaseOf,
+  pressIds,
+  RESTARTED_WORDS,
+  RUN_BY_HAND_THEN_AGAIN,
+  rowsOfNeed,
+  showsInFirstRun,
+  titleOf,
+  type ToolsRead,
+  waitsForHand,
+  whatRuns,
+} from './tools-model.ts';
+
+export interface ToolsListProps {
+  /** The first-run step host. Absent in Settings. */
+  readonly step?: StepHost | undefined;
+  /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
+  readonly read: () => Promise<ToolsView>;
+  /** Starts the one install job for these ids; answers the job (the running one when a job already runs). */
+  readonly install: (ids: readonly ToolId[]) => Promise<InstallJob>;
+  /** How often the machine is read while a job runs. */
+  readonly pollMs?: number;
+  readonly write?: ClipboardWriter;
+}
+
+type RowState = JobTool['state'] | 'missing';
+
+const TONE: Readonly<Record<RowState, BadgeTone>> = {
+  missing: 'pend',
+  waiting: 'pend',
+  installing: 'accent',
+  here: 'ok',
+  failed: 'err',
+};
+
+interface ToolRow {
+  readonly id: string;
+  readonly title: string;
+  /** What it is for; for a tool that did not install only why, when that is known. */
+  readonly value?: string | undefined;
+  readonly state: RowState;
+}
+
+/** A finished or running row is a LIST, not a disabled choice: the name as dark as its description, a state label, no tick box. */
+function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
+  return (
+    <ul
+      className="m-0 flex min-w-0 list-none flex-col divide-y divide-border rounded-lg border border-border p-0"
+      data-tools-rows=""
+    >
+      {rows.map(row => (
+        <li
+          key={row.id}
+          className="flex min-w-0 items-start justify-between gap-3 px-3 py-2.5"
+          data-tool={row.id}
+          data-state={row.state}
+        >
+          <div className="min-w-0">
+            <p className="m-0 text-cell text-fg">{row.title}</p>
+            {row.value === undefined || row.value === '' ? null : <p className="m-0 text-meta text-fg">{row.value}</p>}
+          </div>
+          <Badge tone={TONE[row.state]} className="shrink-0">
+            {row.state === 'missing' ? MISSING_WORD : JOB_WORDS[row.state]}
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsListProps): ReactNode {
+  const [result, setResult] = useState<ToolsRead | undefined>();
+  const [ticked, setTicked] = useState<readonly ToolId[]>([]);
+  const [job, setJob] = useState<InstallJob | undefined>();
+  const [pressing, setPressing] = useState(false);
+  const [checking, setChecking] = useState(false);
+  /** "Check again" was pressed and the machine read afresh. */
+  const [looked, setLooked] = useState(false);
+  /** The job whose end was followed by a fresh reading of the machine: "done" is said only after one. */
+  const [settledJob, setSettledJob] = useState<string | undefined>();
+  /** The daemon was restarted while the job ran: said above the list when something is still missing. */
+  const [restarted, setRestarted] = useState(false);
+  const [said, setSaid] = useState<string | undefined>();
+  const [reader, setReader] = useState(() => read);
+  /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
+  const pressed = useRef(false);
+  const writer = write ?? browserClipboardWriter();
+
+  const view = result?.kind === 'view' ? result.view : undefined;
+
+  // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
+  useEffect(() => {
+    let live = true;
+    reader().then(
+      next => {
+        if (!live) return;
+        setResult({ kind: 'view', view: next });
+        setTicked(initialTicks(next));
+        setJob(next.job?.state === 'running' ? next.job : undefined);
+        if (next.job?.state === 'running') pressed.current = true;
+      },
+      () => {
+        if (live) setResult({ kind: 'unreadable' });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [reader]);
+
+  // First run: skip when nothing needed or recommended is missing, before the page draws anything; else ask to be shown.
+  const decision =
+    result === undefined
+      ? undefined
+      : view === undefined
+        ? 'show'
+        : step === undefined || showsInFirstRun(view) || pressed.current
+          ? 'show'
+          : 'hide';
+  useEffect(() => {
+    if (decision === 'hide') step?.skip('not-needed');
+    else if (decision === 'show') step?.ready();
+  }, [decision, step]);
+
+  // While a job runs the machine is read every second; when it ends one last read shows what is really installed.
+  const running = isRunning(job);
+  useEffect(() => {
+    if (!running) return;
+    let live = true;
+    const timer = setInterval(() => {
+      read().then(
+        next => {
+          if (!live) return;
+          setResult({ kind: 'view', view: next });
+          if (next.job !== undefined) setJob(next.job);
+          else {
+            // The page thinks a job runs and the daemon says it has none: it was restarted meanwhile. The job is gone; the fresh
+            // reading decides (everything there: done; else the choice list again, with what is still missing).
+            setJob(undefined);
+            setLooked(true);
+            setRestarted(true);
+            setTicked(initialTicks(next));
+          }
+          // the reading and the job come from the one answer: a job that ended in it is settled by that reading
+          if (next.job?.state === 'finished') setSettledJob(next.job.id);
+        },
+        () => undefined,
+      );
+    }, pollMs);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [running, read, pollMs]);
+
+  const press = useCallback(
+    (ids: readonly ToolId[]): void => {
+      if (ids.length === 0 || pressing) return;
+      pressed.current = true;
+      setPressing(true);
+      setSaid(undefined);
+      install(ids).then(
+        started => {
+          setJob(started);
+          setPressing(false);
+          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
+          if (started.state === 'finished')
+            read().then(
+              next => {
+                setResult({ kind: 'view', view: next });
+                setSettledJob(started.id);
+              },
+              () => setSettledJob(started.id),
+            );
+        },
+        cause => {
+          setSaid(
+            cause instanceof Error && cause.message.trim() !== ''
+              ? cause.message
+              : 'The machine did not start the install.',
+          );
+          setPressing(false);
+        },
+      );
+    },
+    [install, pressing, read],
+  );
+
+  /** Reads the machine again without taking the page away: what the person ran by hand shows, and a complete machine says so. */
+  const check = useCallback(() => {
+    if (checking) return;
+    pressed.current = true;
+    setChecking(true);
+    setSaid(undefined);
+    read().then(
+      next => {
+        setResult({ kind: 'view', view: next });
+        setTicked(initialTicks(next));
+        setJob(undefined);
+        setLooked(true);
+        setChecking(false);
+      },
+      () => {
+        setSaid(COULD_NOT_READ);
+        setChecking(false);
+      },
+    );
+  }, [checking, read]);
+
+  const again = useCallback(() => {
+    setJob(undefined);
+    setResult(undefined);
+    setReader(() => () => read());
+  }, [read]);
+
+  // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
+  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
+  const finished = job?.state === 'finished' ? job : undefined;
+  const phase: Phase =
+    view === undefined
+      ? 'idle'
+      : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
+  /** The computer's name as the frame shows it (only when this run is of exactly one computer). */
+  const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
+  const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
+
+  // The words in the frame's heading (first run only).
+  useEffect(() => {
+    if (step?.say === undefined || view === undefined) return;
+    const line = lineOf(view, phase, machine);
+    step.say({
+      title: titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
+      ...(line === undefined ? {} : { line }),
+      pose: 'think',
+    });
+    return () => step.say?.(null);
+  }, [step, view, phase, finished, machine]);
+
+  // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
+  useEffect(() => {
+    if (step?.act === undefined || result === undefined) return;
+    if (phase === 'running') step.act({ label: 'Installing…', onClick: () => undefined, busy: true, disabled: true });
+    else if (phase === 'done') step.act({ label: 'Continue', onClick: () => step.next() });
+    else if (phase === 'failed' && finished !== undefined)
+      step.act({ label: 'Try again', onClick: () => press(failedIds(finished)) });
+    else if (pick.length > 0) step.act({ label: mainLabel(pick.length), onClick: () => press(pick) });
+    else if (handOnly)
+      step.act({ label: 'Check again', onClick: check, busy: checking, disabled: checking, busyLabel: 'Checking…' });
+    else step.act(null);
+    return () => step.act?.(null);
+  }, [step, result, phase, finished, pick, press, handOnly, check, checking]);
+
+  if (result === undefined || decision === 'hide') return null;
+  if (view === undefined)
+    return (
+      <div className="flex min-w-0 flex-col gap-3" data-testid="tools-list" data-outcome="unreadable">
+        <p className="m-0 text-cell text-muted">{COULD_NOT_READ}</p>
+        <div>
+          <Button size="sm" onClick={again} data-tools-again="">
+            Check again
+          </Button>
+        </div>
+      </div>
+    );
+
+  const runs = whatRuns(view, ticked);
+  const missingAny = view.tools.some(row => row.state === 'missing');
+  const label = (id: ToolId): string => view.tools.find(row => row.id === id)?.label ?? id;
+  const use = (id: ToolId): string => view.tools.find(row => row.id === id)?.use ?? '';
+  const jobRows: readonly ToolRow[] | undefined =
+    job === undefined
+      ? undefined
+      : job.tools.map(tool => ({
+          id: tool.id,
+          title: label(tool.id),
+          value: tool.state === 'failed' ? tool.why : (tool.why ?? use(tool.id)),
+          state: tool.state,
+        }));
+  // Settings lists what is installed too, with the same word, as a list.
+  const installedRows: readonly ToolRow[] =
+    step !== undefined || job !== undefined
+      ? []
+      : view.tools
+          .filter(row => row.state === 'present')
+          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'here' as const }));
+  const pickGroups = (['required', 'recommended', 'extra'] as const).flatMap(need => {
+    const rows = rowsOfNeed(view, need);
+    return rows.length === 0
+      ? []
+      : [
+          {
+            id: need,
+            label: GROUP_WORDS[need],
+            options: rows.map(row => ({
+              id: row.id,
+              title: row.label,
+              value: row.use,
+              status: 'not-installed' as const,
+            })),
+          },
+        ];
+  });
+  // ONE line for everything a person must run by hand before a press (no label; it is said once, in the heading's line). After a
+  // press, each tool that did not work keeps its own line, named.
+  const plan = byHandPlan(view);
+  const byHand =
+    job === undefined
+      ? [
+          ...(plan.all === '' ? [] : [{ id: 'all', label: '', line: plan.all }]),
+          ...plan.extras.map(extra => ({ ...extra, label: `${extra.label} · Optional` })),
+        ]
+      : job.tools.flatMap(tool =>
+          tool.byHand === undefined ? [] : [{ id: tool.id, label: label(tool.id), line: tool.byHand }],
+        );
+  // The tools only a terminal can get, named above the line (name and what for), as a list without tick boxes.
+  const handRows: readonly ToolRow[] =
+    job !== undefined || view.manager === 'none'
+      ? []
+      : view.tools
+          .filter(row => row.state === 'missing' && row.get !== undefined && 'byHand' in row.get)
+          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'missing' as const }));
+  // With no known package manager an entry is a sentence: words, never code, never a copy button.
+  const wordEntries = view.manager !== 'none' ? [] : job === undefined ? plan.words : byHand;
+  const settingsLine = step === undefined && missingAny && job === undefined ? lineOf(view, phase, machine) : undefined;
+  const settingsPress =
+    step !== undefined ? undefined : (
+      <div className="flex flex-wrap items-center gap-2">
+        {phase === 'running' ? null : phase === 'failed' && finished !== undefined ? (
+          <Button variant="primary" onClick={() => press(failedIds(finished))} data-tools-press="">
+            Try again
+          </Button>
+        ) : pick.length > 0 && job === undefined ? (
+          <Button variant="primary" onClick={() => press(pick)} data-tools-press="">
+            {mainLabel(pick.length)}
+          </Button>
+        ) : null}
+        <Button variant="quiet" onClick={check} disabled={phase === 'running' || checking} data-tools-again="">
+          Check again
+        </Button>
+      </div>
+    );
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-testid="tools-list" data-outcome={phase}>
+      {!missingAny && job === undefined ? (
+        <p className="m-0 text-cell text-muted" data-tools-all-here="">
+          All tools are here.
+        </p>
+      ) : null}
+      {settingsLine === undefined ? null : <p className="m-0 text-cell text-muted">{settingsLine}</p>}
+      {restarted && job === undefined && missingAny ? (
+        <p className="m-0 text-cell text-muted" data-tools-restarted="">
+          {RESTARTED_WORDS}
+        </p>
+      ) : null}
+      {lacksTmux(view) && phase !== 'running' ? (
+        <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
+          {NO_TMUX_WORDS}
+        </p>
+      ) : null}
+      {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
+      {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
+      {jobRows === undefined && pickGroups.length > 0 ? (
+        <ChoiceList
+          label="Tools"
+          mode="many"
+          value={ticked}
+          onChange={ids => setTicked(ids as readonly ToolId[])}
+          groups={pickGroups}
+          disabled={pressing}
+        />
+      ) : null}
+      {installedRows.length === 0 ? null : <ToolRows rows={installedRows} />}
+      {said === undefined ? null : (
+        <p className="m-0 text-cell text-err" role="alert" data-tools-said="">
+          {said}
+        </p>
+      )}
+      {wordEntries.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand-words="">
+          {wordEntries.map(entry => (
+            <p key={entry.id} className="m-0 text-cell text-fg" data-tool={entry.id}>
+              {entry.line}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {byHand.length === 0 || view.manager === 'none' ? null : (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
+          {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
+          {byHand.map(entry => (
+            <div key={entry.id} className="flex min-w-0 items-start gap-2" data-tool={entry.id}>
+              <div className="min-w-0 flex-1">
+                {entry.label === '' ? null : <p className="m-0 text-meta text-muted">{entry.label}</p>}
+                <CodeBlock code={entry.line} lang="bash" />
+              </div>
+              <CopyButton
+                text={entry.line}
+                label={entry.label === '' ? 'Copy this line' : `Copy the line for ${entry.label}`}
+                write={writer}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {runs === undefined || job !== undefined ? null : (
+        <details className="min-w-0" data-tools-what-runs="">
+          <summary className="cursor-pointer text-cell text-muted">What runs</summary>
+          <div className="mt-2 flex min-w-0 flex-col gap-2">
+            <ul className="m-0 list-none p-0 text-meta text-muted">
+              {runs.from.map(from => (
+                <li key={from}>{from}</li>
+              ))}
+            </ul>
+            <CodeBlock code={runs.lines} lang="bash" />
+          </div>
+        </details>
+      )}
+      {settingsPress}
+    </div>
+  );
+}
