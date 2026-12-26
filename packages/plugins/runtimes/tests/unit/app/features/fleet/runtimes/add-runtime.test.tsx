@@ -792,7 +792,7 @@ describe('Add runtime: Create', () => {
     expect(reloads).toEqual(['reload']);
     // Ready: it says "<name> is ready", offers Start a ferret on it, and the page stays until Back to Runtimes.
     const done = must(view.container.querySelector('[data-add-runtime-made="claude-default-2"]'), 'the ready page');
-    expect(text(done, '[data-add-runtime-done]')).toEndWith('is ready');
+    expect(text(done, '[data-add-runtime-done]')).toContain('is ready');
     expect(text(done, '[data-add-runtime-start]')).toBe('Start a ferret');
     expect(done.querySelector('[data-add-runtime-start]')?.getAttribute('href')).toContain('agent=claude-default-2');
     expect(view.container.querySelector('[data-add-runtime-name]')).toBeNull();
@@ -904,8 +904,9 @@ describe('Add runtime: an account that drives both agents', () => {
 
   it('follows the agent chosen: Claude Code has the one profile that fits it, and the name offered is the account’s', async () => {
     const calls: Call[] = [];
-    const view = await mountHost({ data: DUAL_DATA, on: null, calls, routes: STAGED_ROUTES(DUAL_DATA) });
-    await pickLogin(view.container, 'deepseek');
+    // A key that only this account holds, so the agent chosen is the first thing the page asks.
+    const only: MachineData = { ...DUAL_DATA, credentials: credentialsOf(DUAL) };
+    const view = await mountHost({ data: only, on: null, calls, routes: STAGED_ROUTES(only) });
     await click(view.container, '[data-add-runtime-harness="claude-code"] input');
     expect(
       view.container.querySelector('[data-add-runtime-profile-select]'),

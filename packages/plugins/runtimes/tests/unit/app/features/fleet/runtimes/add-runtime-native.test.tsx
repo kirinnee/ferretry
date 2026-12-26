@@ -209,7 +209,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     );
     expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
     expect(view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
-      'Signs in on this machine through agy',
+      'Uses the sign-in this computer already has',
     );
     await interact(async () => {
       view.container.querySelector<HTMLButtonElement>('[data-change-submit]')?.click();
@@ -232,7 +232,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     const once = await mountMachine(machine({ tools: tools(true) }), held);
     expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
     expect(once.view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
-      'Signs in on this machine through agy',
+      'Uses the sign-in this computer already has',
     );
   });
 
@@ -275,7 +275,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
   it('opens on the tool a link names, with its plain profile made for it, so Add runtime is one press', async () => {
     const { view, calls } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { tool: 'antigravity' });
     expect(view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
-      'Signs in on this machine through agy',
+      'Uses the sign-in this computer already has',
     );
     const sent = await addIt(view, calls);
     expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', createPlainProfile: true }]);
