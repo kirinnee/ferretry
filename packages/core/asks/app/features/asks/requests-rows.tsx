@@ -12,6 +12,7 @@ import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
+import { UNFIT_ANSWER } from './asks-api.ts';
 import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
 import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
@@ -160,7 +161,13 @@ function RequestsLine({ count }: { readonly count: number }) {
           className="inline-flex items-center justify-center border-0 bg-transparent text-fg"
           data-overlay-close=""
           onClick={close}
-          style={{ width: '2.5rem', height: '2.75rem', borderRadius: 'var(--radius-control)', cursor: 'pointer' }}
+          style={{
+            width: '2.25rem',
+            minWidth: '2.25rem',
+            height: '2.75rem',
+            borderRadius: 'var(--radius-control)',
+            cursor: 'pointer',
+          }}
           type="button"
         >
           <svg
@@ -254,10 +261,13 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         <Loading kind="page" compact label="Reading what waits on you" />
       </Page>
     );
+  // A machine's own sentence follows a colon; an answer that did not fit says one plain sentence ("Could not read your requests. Update this computer or try again.").
+  const said = (what: string, message: string): string =>
+    message === UNFIT_ANSWER ? `Could not read ${what}. ${UNFIT_ANSWER}` : `Could not read ${what}: ${message}`;
   const failures = [
-    a.status === 'failed' ? `Could not read your asks: ${a.message}` : '',
-    q.status === 'failed' ? `Could not read the questions for you: ${q.message}` : '',
-    r.status === 'failed' ? `Could not read your requests: ${r.message}` : '',
+    a.status === 'failed' ? said('your asks', a.message) : '',
+    q.status === 'failed' ? said('the questions for you', q.message) : '',
+    r.status === 'failed' ? said('your requests', r.message) : '',
   ].filter(line => line !== '');
   // "Nothing is waiting on you" is said only when ALL THREE lists were read and nothing was left unread (not a request either), never while one is still coming.
   const allRead =
