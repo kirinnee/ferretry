@@ -2006,9 +2006,16 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
         (view?.container.querySelector(COMMIT_ERROR) ?? view?.container.querySelector('[data-install-retry-error]'))
           ?.textContent ?? '';
       expect(pageKey()).toBe('onboarding.agents');
-      // The daemon's own sentence for any refusal that is not "another install"; the page's words for that one.
-      expect(words.length).toBeGreaterThan(0);
-      if (code !== 'fleet_setup_busy') expect(words).toContain(message.slice(0, 20));
+      // The daemon's own sentence for any refusal that is not "another install". CHANGED ROW: for that one nothing is said above Next any more:
+      // the row says Waiting and the page starts the install again by itself when the other one has ended.
+      if (code === 'fleet_setup_busy')
+        expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe(
+          'Waiting',
+        );
+      else {
+        expect(words.length).toBeGreaterThan(0);
+        expect(words).toContain(message.slice(0, 20));
+      }
     });
   }
 
@@ -2085,16 +2092,18 @@ describe('"Which AI tools should your ferrets use?" decides which harness segmen
     await later(300);
     const nextButton = (): HTMLButtonElement | null | undefined =>
       view?.container.querySelector<HTMLButtonElement>('[data-step-next]');
-    expect(nextButton()?.disabled).not.toBe(true);
+    // CHANGED ROW (the installing page): Next is not lit while a failed row has no answer; the failure is said on its row only.
+    expect(nextButton()?.disabled).toBe(true);
     expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull(); // the failed install is said on its card only
     await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
     await later(100);
     expect(nextButton()?.disabled, 'Next is off while the Retry runs').toBe(true);
     end?.();
     await later(300);
-    expect(nextButton()?.disabled, 'Next is on again after the Retry failed').not.toBe(true);
+    // CHANGED ROW: after the Retry failed the failed row still has no answer, so Next stays off; Try again in the row installs, and the page goes on.
+    expect(nextButton()?.disabled, 'Next stays off while the failed row has no answer').toBe(true);
     expect(view?.container.querySelector('[data-flow-commit-error]')).toBeNull();
-    await next();
+    await interact(() => view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]')?.click());
     await later(300);
     expect(calls).toBe(3);
   });

@@ -117,6 +117,24 @@ function Cards({ host, height }: { readonly host: StepHost; readonly height: num
     </div>
   );
 }
+/** A long form: cards, then three text fields, the last marked `data-last-field` (a phone's keyboard must never leave it behind the foot). */
+function Form({ host }: { readonly host: StepHost }): ReactNode {
+  useEffect(() => host.ready(), [host]);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Cards host={{ ...host, ready: () => undefined }} height={900} />
+      {['one', 'two', 'three'].map(name => (
+        <input
+          key={name}
+          aria-label={name}
+          className="kt-input"
+          style={{ minHeight: 44, border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}
+          {...(name === 'three' ? { 'data-last-field': '' } : {})}
+        />
+      ))}
+    </div>
+  );
+}
 const Quiet = (): ReactNode => <p>Fake page that has not answered yet.</p>;
 function Busy({ host }: { readonly host: StepHost }): ReactNode {
   useEffect(() => {
@@ -332,11 +350,13 @@ function Scene(): ReactNode {
       ? () => <Quiet />
       : scene === 'busy'
         ? (host: StepHost) => <Busy host={host} />
-        : scene === 'mid' || scene === 'tall'
-          ? (host: StepHost) => <Cards host={host} height={scene === 'mid' ? 560 : 1_600} />
-          : scene === 'legacy'
-            ? () => <p>A page that has not been moved to the step host yet.</p>
-            : (host: StepHost) => <Choice host={host} />;
+        : scene === 'field'
+          ? (host: StepHost) => <Form host={host} />
+          : scene === 'mid' || scene === 'tall'
+            ? (host: StepHost) => <Cards host={host} height={scene === 'mid' ? 560 : 1_600} />
+            : scene === 'legacy'
+              ? () => <p>A page that has not been moved to the step host yet.</p>
+              : (host: StepHost) => <Choice host={host} />;
   return (
     <FlowPage
       {...common}
@@ -356,7 +376,7 @@ if (scene === 'transition') {
 
 const root = document.getElementById('root');
 /** The real shell draws a chrome-less screen inside `.fy-frame > .fy-main` (a fixed box whose main area scrolls, no padding). */
-const inShell = scene === 'mid' || scene === 'tall' || scene === 'commit-tall';
+const inShell = scene === 'mid' || scene === 'tall' || scene === 'commit-tall' || scene === 'field';
 const flow = (
   <div className="fy-sf-root" data-scene-ready="">
     <LivingBackground />
@@ -366,8 +386,9 @@ const flow = (
 if (root !== null)
   createRoot(root).render(
     inShell ? (
-      <div style={{ bottom: 0, display: 'flex', left: 0, position: 'fixed', right: 0, top: 0 }} data-scene-frame="">
+      <div className="fy-frame" data-chrome="none" data-scene-frame="">
         <main
+          className="fy-main"
           style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', position: 'relative' }}
           data-scene-main=""
         >
