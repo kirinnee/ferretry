@@ -7,6 +7,7 @@
  * No React here: the page and Settings › Updates draw one store, and it can be proved without a browser.
  */
 import { z } from 'zod';
+import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 
 const DoorSchema = z.looseObject({
   door: z.literal(1),
@@ -55,6 +56,8 @@ export class UpdateDoorStore {
   #since = 0;
   #open = true;
   #cancel: (() => void) | undefined;
+  /** The press that waits for a passkey. Aborted, it is over for good: nothing is sent, whatever is confirmed later. */
+  #givenUp: AbortController | undefined;
   readonly #listeners = new Set<() => void>();
 
   constructor(private readonly ports: UpdateDoorPorts) {}
@@ -73,6 +76,7 @@ export class UpdateDoorStore {
     return () => {
       this.#open = false;
       this.#cancel?.();
+      this.#givenUp?.abort();
     };
   }
 
@@ -82,6 +86,7 @@ export class UpdateDoorStore {
     this.#before = this.#view.door?.last?.ended;
     this.#set({ phase: 'asking', slow: false, note: undefined });
     const givenUp = new AbortController();
+    this.#givenUp = givenUp;
     try {
       const door = DoorSchema.parse(await Promise.race([this.ports.press(givenUp.signal), this.#patience(givenUp)]));
       this.#updating(door);
@@ -98,7 +103,7 @@ export class UpdateDoorStore {
         this.#set({ slow: true });
         this.#cancel = this.ports.later(() => {
           givenUp.abort();
-          reject(new NobodyConfirmed());
+          reject(Object.assign(new Error('nobody confirmed'), { code: 'unlock_required' }));
         }, ASKING_ENDS_MS - ASKING_LONG_MS);
       }, ASKING_LONG_MS);
     });
@@ -154,15 +159,11 @@ export class UpdateDoorStore {
   }
 }
 
-class NobodyConfirmed extends Error {}
-
 /** A press that started nothing: the passkey was not given, this browser may not, or the machine said no in its own words. */
 function pressRefused(cause: unknown): string {
-  if (cause instanceof NobodyConfirmed)
-    return 'Nobody confirmed that it is you, so nothing was changed. On the computer itself, fy update does the same.';
   const code = (cause as { code?: unknown }).code;
   if (code === 'grant_step_up_required' || code === 'unlock_required')
-    return 'You did not confirm that it is you, so nothing was changed.';
+    return `You did not confirm that it is you, so nothing was changed. On the computer itself, ${UPDATE_DAEMON_COMMAND} does the same.`;
   const said = cause instanceof Error ? cause.message.replace(/[.\s]+$/u, '') : '';
   return said === '' ? 'The update did not start.' : `The update did not start: ${said}.`;
 }

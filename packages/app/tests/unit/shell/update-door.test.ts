@@ -46,7 +46,7 @@ function page(first: unknown) {
     },
     now: () => world.now,
   });
-  store.start();
+  const leave = store.start();
   const look = async (after = 3_000): Promise<void> => {
     world.now += after;
     const work = next;
@@ -54,7 +54,7 @@ function page(first: unknown) {
     work?.();
     await settle();
   };
-  return { store, world, look, waiting: () => next !== undefined };
+  return { store, world, look, leave, waiting: () => next !== undefined };
 }
 const GONE = new Error('not reachable');
 
@@ -105,7 +105,7 @@ describe('one press on a machine that is behind', () => {
     await store.press();
     expect(store.view()).toMatchObject({
       phase: 'open',
-      note: 'You did not confirm that it is you, so nothing was changed.',
+      note: 'You did not confirm that it is you, so nothing was changed. On the computer itself, fy update does the same.',
     });
     world.pressAnswer = new Error('this computer is updated by hand.');
     await store.press();
@@ -146,7 +146,7 @@ describe('one press on a machine that is behind', () => {
     expect(store.view()).toMatchObject({
       phase: 'open',
       slow: false,
-      note: 'Nobody confirmed that it is you, so nothing was changed. On the computer itself, fy update does the same.',
+      note: 'You did not confirm that it is you, so nothing was changed. On the computer itself, fy update does the same.',
     });
     // The client sends nothing for a call whose signal is aborted; the store takes no late answer either.
     expect(world.givenUp?.aborted).toBe(true);
@@ -157,6 +157,17 @@ describe('one press on a machine that is behind', () => {
     world.pressAnswer = door({ running: true });
     await store.press();
     expect([store.view().phase, world.pressed]).toEqual(['updating', 2]);
+  });
+
+  test('pressed, the page left while the passkey is asked for: the press is given up', async () => {
+    const { store, world, leave } = page(door());
+    await settle();
+    world.pressAnswer = new Promise(() => undefined);
+    void store.press();
+    expect(world.givenUp?.aborted).toBe(false);
+    leave();
+    // An aborted call is never sent again, whatever is confirmed later (`passkey-retry.test.ts`).
+    expect(world.givenUp?.aborted).toBe(true);
   });
 
   test('five minutes without an end is said, and it goes on looking', async () => {

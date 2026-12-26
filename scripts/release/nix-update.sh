@@ -99,6 +99,7 @@ entry_fact() {
 entry_of_fy() {
   program="$(readlink -f "$(command -v fy)")"
   nix profile list --json >"${scratch}/profile.json" 2>/dev/null || true
+  # shellcheck disable=SC2016 # what is in the quotes is Nix, not the shell
   FY_JSON="${scratch}/profile.json" nix eval --impure --raw --expr \
     'let e = (builtins.fromJSON (builtins.readFile (builtins.getEnv "FY_JSON"))).elements; in builtins.concatStringsSep "" (builtins.concatMap (n: map (p: "${n} ${p}\n") e.${n}.storePaths) (builtins.attrNames e))' \
     >"${scratch}/entries" 2>/dev/null || true
