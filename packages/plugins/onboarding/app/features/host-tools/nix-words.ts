@@ -66,3 +66,17 @@ export function nixRow(
 
 /** E6: the title of the page that gives the one line. */
 export const ONE_LINE_TITLE = 'One line for you';
+
+/**
+ * The words of a row that is only OFFERED (never ticked by itself). On a computer that had Nix before us and apt or dnf, Chrome is left out
+ * so the system's manager is never touched; where Google has no Chrome at all, Chromium from Nix is offered with its size.
+ */
+export function offeredWords(
+  manager: 'apt' | 'dnf' | 'brew' | 'nix' | 'none',
+  nixThere: boolean,
+  nixMb: number | undefined,
+): string {
+  if (nixThere && (manager === 'apt' || manager === 'dnf'))
+    return `Google’s Chrome needs ${manager}, so we left it out. Tick it to install it.`;
+  return `Google has no Chrome for this system. Chromium from Nix: about ${nixMb === undefined ? '2' : Math.round(nixMb / 1000)} GB.`;
+}

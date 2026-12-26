@@ -27,7 +27,7 @@ import {
   type ToolWay,
 } from '../../../contract/index.ts';
 import './tools-pick.css';
-import { fromWords, nixBox, noBoxLine, nixUsable, offLine } from './nix-words.ts';
+import { fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -509,9 +509,12 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       : {
           id: row.id,
           title: row.label,
-          value: [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
-            .filter(word => word !== '' && word !== 'from ')
-            .join(' · '),
+          value:
+            row.offered === true
+              ? offeredWords(view.manager, nixLook?.there === true, row.sizeMb?.nix)
+              : [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
+                  .filter(word => word !== '' && word !== 'from ')
+                  .join(' · '),
         };
   const mainRows = listedRows(view, false);
   const extraRows = listedRows(view, true);

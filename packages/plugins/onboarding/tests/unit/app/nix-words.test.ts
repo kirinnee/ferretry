@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { NixLook, ToolRow, ToolsView } from '../../../contract/index.ts';
 import { installLine, installRows, planOf } from '../../../app/features/express/express-tools.ts';
-import { fromWords, nixBox, noBoxLine, offLine } from '../../../app/features/host-tools/nix-words.ts';
+import { fromWords, nixBox, noBoxLine, offeredWords, offLine } from '../../../app/features/host-tools/nix-words.ts';
 import { initialTicks } from '../../../app/features/host-tools/tools-model.ts';
 
 const look = (more: Partial<NixLook> = {}): NixLook => ({
@@ -83,5 +83,17 @@ describe('nix words, Express', () => {
       state: 'left-out',
       reason: 'The Nix installer stopped.',
     });
+  });
+});
+
+describe('nix words, a row that is only offered', () => {
+  it('says why Chrome was left out where Nix was there before us, else offers Chromium with its size', () => {
+    expect(offeredWords('apt', true, 2000)).toBe(
+      'Google’s Chrome needs apt, so we left it out. Tick it to install it.',
+    );
+    expect(offeredWords('dnf', true, undefined)).toContain('needs dnf');
+    expect(offeredWords('none', false, 2000)).toBe(
+      'Google has no Chrome for this system. Chromium from Nix: about 2 GB.',
+    );
   });
 });
