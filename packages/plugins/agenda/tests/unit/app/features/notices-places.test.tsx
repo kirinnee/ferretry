@@ -182,7 +182,11 @@ describe('the Warden’s notices about single ferrets', () => {
     expect(few.root.querySelector('[data-notice-pile]')).toBeNull();
     expect(few.root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 6');
     await mounted?.unmount();
-    const { root, world } = await draw([...flags(6), row(20)], () => ({ done: ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'] }));
+    const open = [...flags(6), row(20)];
+    const { root, world } = await draw(open, () => {
+      open.splice(0, 6);
+      return { done: ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'] };
+    });
     expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
     expect(titles(root)).toEqual(['Ask 20']);
     await click(root, '[data-notice-pile-open]');

@@ -140,6 +140,30 @@ describe('a press while the machine has not answered', () => {
     }
   });
 
+  it('refused, the next item no longer says "Answered": it says that the answer was not taken, and why', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-0"]');
+    expect(shown(root)).toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+    await slow.say(0, { status: 403, code: 'forbidden', message: 'This device may not answer.' });
+    expect(shown(root), 'the page he reads stays').toBe('A2');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe(
+      'Your answer to “Ask 1” was not taken. This device may not answer.',
+    );
+    expect(root.textContent).not.toContain('Answered “Ask 1”');
+  });
+
+  it('refused after the last one, the list drops the line: the row says why', async () => {
+    const slow = slowWorld([choice(1)]);
+    const root = await open(slow, item(1));
+    await click(root, '[data-answer="choice-1"]');
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toContain('Red');
+    await slow.say(0, REFUSED);
+    expect(root.querySelector('[data-agenda-answered]')).toBeNull();
+    expect(root.querySelector('[data-ask="A1"] [data-row-refused]')).not.toBeNull();
+  });
+
   it('goes back to the list, or to the chat the first item came from, when nothing else needs the owner', async () => {
     const slow = slowWorld([choice(1), choice(2, { from: 'ferret-2' })]);
     const root = await open(slow, `${item(1)}?from=chat`);
