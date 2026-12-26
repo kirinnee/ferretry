@@ -202,7 +202,8 @@
 .fy-ask-part__text[data-brief='cut'] {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
 }
-.fy-ask-part__text[data-brief]:has(:focus-visible) {
+/* A card of a citation or a word is drawn inside the message (Durian portals it into its own root) and the box would cut it. */
+.fy-ask-part__text[data-brief]:has(:focus-visible, .dh-pop) {
   max-height: none;
   mask-image: none;
 }
