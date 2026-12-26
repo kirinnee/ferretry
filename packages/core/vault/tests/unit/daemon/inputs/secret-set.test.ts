@@ -537,6 +537,8 @@ describe('a card of many secrets', () => {
       );
       should(first.state).equal('pending');
       should(first.results?.find(each => each.id === 'd')?.status).equal('refused');
+      // The card is still open, so the rows the finishing press left empty are not recorded as not given.
+      should(first.results?.find(each => each.id === 'c')).equal(undefined);
       should(w.told).eql([]);
 
       EXISTING.add('DEMO_ALPHA');

@@ -333,6 +333,8 @@ export async function deliverSet(
   }
   const results: SecretRowResult[] = [];
   /** Every row's word so far: the ones written before this press, then this press's own. */
+  /** Rows this finishing press left empty: they read `not given` only if the card really ends, so a refusal elsewhere leaves them unsaid. */
+  const endedEmpty = new Set<string>();
   const snapshot = (): SecretRowResult[] => [...settled.values(), ...results.filter(result => !settled.has(result.id))];
   try {
     for (const row of rows.filter(isSecretRow)) {
@@ -346,6 +348,7 @@ export async function deliverSet(
       if (value === undefined || saw === undefined) {
         // An empty row is `not given` only by the press that ENDS the card; any other press leaves it open and unsaid.
         if (finish || saw === undefined) results.push({ id: row.id, status: 'not_given' });
+        if (finish && saw !== undefined) endedEmpty.add(row.id);
         else {
           // A row the daemon refused and the owner has not typed again keeps its word, so the card still says it was not saved.
           const refused = before.find(result => result.id === row.id && result.status === 'refused');
@@ -402,8 +405,9 @@ export async function deliverSet(
     throw error;
   }
   const secretRows = rows.filter(isSecretRow);
-  const all = secretRows.flatMap(row => results.find(result => result.id === row.id) ?? []);
-  const complete = all.length === secretRows.length && all.every(result => SETTLED.has(result.status));
+  const every = secretRows.flatMap(row => results.find(result => result.id === row.id) ?? []);
+  const complete = every.length === secretRows.length && every.every(result => SETTLED.has(result.status));
+  const all = complete ? every : every.filter(result => !endedEmpty.has(result.id));
   const answers = rows.flatMap(row => {
     const text = isSecretRow(row) ? undefined : typed.answers.get(row.id);
     return text === undefined || isSecretRow(row) ? [] : [{ label: row.label, text }];

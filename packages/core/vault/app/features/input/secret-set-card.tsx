@@ -229,7 +229,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
         {SET_PROMISE}
       </p>
       <p className="m-0 text-meta text-muted">
-        Type what you have; leave a row empty to skip it. One press saves every row you filled.
+        Save what you have; the card stays open until you finish. One press saves every row you filled.
       </p>
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
         {rows.map(row =>

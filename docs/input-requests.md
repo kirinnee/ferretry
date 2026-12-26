@@ -153,7 +153,7 @@ exists in an agenda form ([agenda](agenda.md)).
   are locked, the ordinary answers stay filled on the screen, and **the ferret is told nothing** until the card is settled whole.
   A second press never writes a saved row again, whatever the body says. A row that can never be saved (the store is full, a limit is
   unreadable) does not keep the ferret waiting for ever: he empties that row and finishes, and it reads **not given**. The page empties every box when it is left (a tab change, a password manager) and says so in one line,
-  naming no row and no value; a dismissed card tells the ferret the names that were saved.
+  naming no row and no value; a dismissed card tells the ferret the names that were saved. The ordinary answers live only in the page until the card ends: a reload between two presses empties them, and the owner types them again.
 - **Only the owner.** The deliver route refuses a ferret before it reads a body; the results come only from the Vault's record.
   A device needs `secrets.configure`, with ONE passkey unlock for the whole press (one card, one press).
 - **No value is kept anywhere.** The values live only in the uncontrolled boxes and the sealed deliver body (padded to a 256-byte
