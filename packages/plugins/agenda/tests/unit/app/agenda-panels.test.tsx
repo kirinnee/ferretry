@@ -349,7 +349,11 @@ describe('the agenda number in the row under the message box (T3)', () => {
     const table = tableOf(gotItWorld(), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-1')} />);
+    const root = await draw(
+      <Foot>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
     await click(root, '[data-agenda-line]');
     await answersOnItsRow(sheet(root) as HTMLElement, table.world);
   });
