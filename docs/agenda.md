@@ -579,7 +579,7 @@ only the 30-minute silence nudge ([States](#states)) speaks. The turn-end nudge 
 rests, waiting on you. Answer on it: `fy agenda put A5 --file f` with `answer:` in the file (back on their list), or `fy agenda done A5`
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
 
-**An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). The owner reads the agenda,
+**An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). Only the agenda is sure to reach the owner,
 so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
 a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
