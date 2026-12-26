@@ -140,6 +140,8 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
       client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => undefined),
     ]);
     const runtimes = readyRuntimes(runtimesAnswer, logins);
+    // The answer of a computer the page has left is never drawn.
+    if (call.signal.aborted) return;
     setRead(previous => (previous.kind === 'read' ? { ...previous, runtimes } : previous));
   });
 

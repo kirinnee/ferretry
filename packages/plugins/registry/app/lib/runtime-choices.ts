@@ -14,7 +14,7 @@ const NONE: readonly RuntimeChoice[] = [];
 
 export const readRuntimeChoices = async (
   client: Pick<PluginClient, 'call'>,
-  call: { readonly quiet?: true } = {},
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
 ): Promise<readonly RuntimeChoice[]> =>
   RuntimeCatalogSchema.parse(await client.call<unknown>('GET /v1/runtimes', call)).runtimes.map(runtime => ({
     id: runtime.id,
@@ -46,7 +46,8 @@ export function useRuntimeChoices(client: Pick<PluginClient, 'call'> & RereadCli
   useReread(client, [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0)], async call => {
     const mine = ++newest.current;
     const list = await readRuntimeChoices(client, call);
-    if (newest.current === mine) setRuntimes(list);
+    // The answer of a computer the page has left is never drawn.
+    if (newest.current === mine && !call.signal.aborted) setRuntimes(list);
   });
   return runtimes;
 }

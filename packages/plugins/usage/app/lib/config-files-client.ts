@@ -46,7 +46,7 @@ const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.b
 export async function readConfigFile(
   client: UsageClient,
   path: string,
-  call: { readonly quiet?: true } = {},
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
 ): Promise<ConfigFileView> {
   return ConfigFileViewSchema.parse(await client.call('GET /v1/config/file', { query: { path }, ...call }));
 }

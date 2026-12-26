@@ -57,7 +57,8 @@ export function useMachineView(client: LiveRuntimesClient) {
   // The Try again button: reads again as the person's own press, so the passkey prompt can open.
   const press = useCallback((): void => load(readPress(true)), [load]);
   useEffect(reload, [reload]);
-  useMachineChanges(client, ['runtimes'], reload);
+  // An event or the computer coming back is a background read (quiet); the first read and "Try again" stay as they were.
+  useMachineChanges(client, ['runtimes', 'loginList'], () => load({ quiet: true }));
   return { read, reload, press };
 }
 

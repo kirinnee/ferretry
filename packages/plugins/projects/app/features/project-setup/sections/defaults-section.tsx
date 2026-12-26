@@ -103,6 +103,8 @@ export function DefaultsSection({
   const adopted = useRef(0);
   // A newer read, or leaving the page, makes an older read's answer stale.
   const ticket = useRef(0);
+  /** The runtimes LIST has one ticket for the first read and every event read: a slow older list never lands over a newer one. */
+  const listTicket = useRef(0);
 
   // The page's callbacks are read when an answer arrives, so a new function from the page never starts a new read.
   const latest = useRef({ onChange, onLoaded, onChosenName });
@@ -111,11 +113,13 @@ export function DefaultsSection({
   const readAll = useCallback(() => {
     const mine = ++ticket.current;
     const live = (): boolean => ticket.current === mine;
+    const mineList = ++listTicket.current;
+    const liveList = (): boolean => live() && listTicket.current === mineList;
     setRuntimes({ phase: 'reading' });
     setStrays({ phase: 'reading' });
     readRuntimes(client).then(
-      read => live() && setRuntimes({ phase: 'ready', ...read }),
-      (cause: unknown) => live() && setRuntimes({ phase: 'failed', message: reasonOf(cause) }),
+      read => liveList() && setRuntimes({ phase: 'ready', ...read }),
+      (cause: unknown) => liveList() && setRuntimes({ phase: 'failed', message: reasonOf(cause) }),
     );
     readSavedRuntime(client, project.id).then(
       saved => {
@@ -144,14 +148,14 @@ export function DefaultsSection({
 
   // A runtime that appeared (a login added, a tool that came later) or a new machine default is offered at once: only the LIST is read
   // again, in the background; what was chosen, and what is typed, stay. A read that fails leaves the list as it was.
-  const listTicket = useRef(0);
   useReread(
     client,
     [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0), whenEvent(RuntimesDefaultChanged)],
-    async () => {
+    async call => {
       const mine = ++listTicket.current;
-      const read = await readRuntimes(client);
-      if (listTicket.current === mine)
+      const read = await readRuntimes(client, call.signal);
+      // Not the answer of a computer the page has left, and not an older list over a newer one.
+      if (listTicket.current === mine && !call.signal.aborted)
         setRuntimes(previous => (previous.phase === 'ready' ? { phase: 'ready', ...read } : previous));
     },
   );

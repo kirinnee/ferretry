@@ -4,6 +4,8 @@
  * located issues. NO REAL CREDENTIAL APPEARS HERE.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { useState } from 'react';
+import { interact, WithViewPlace } from '@ferretry/app/testing';
 import { openOrder } from './order-fold.ts';
 import type { ReactNode } from 'react';
 import {
@@ -312,6 +314,63 @@ describe('Edit as YAML over the kernel’s /v1/config/file', () => {
     // Assert
     expect(field()).toBe(`${edited}# mine\n`);
     expect(calls.filter(call => call.route === GET)).toHaveLength(2);
+  });
+
+  it('reads the file again when the computer comes back, an untouched draft follows it and text a person is typing stays', async () => {
+    const calls: Call[] = [];
+    const script: Script = {};
+    let online: (value: boolean) => void = () => undefined;
+    function Place() {
+      const [on, setOn] = useState(true);
+      online = setOn;
+      return (
+        <WithViewPlace
+          place={{
+            daemon: 'd1',
+            machine: 'laptop',
+            online: on,
+            authority: () => ({ kind: 'open' }),
+            authorityOf: () => ({ kind: 'open' }),
+            press: act => act(),
+          }}
+        >
+          <ConfigFileEditor client={configClient(script, calls)} path={PATH} onClose={() => {}} onChanged={() => {}} />
+        </WithViewPlace>
+      );
+    }
+    mounted = await mountSettled(<Place />);
+    const root = document as ParentNode;
+    const field = () => (root.querySelector('[data-config-editor-text]') as HTMLTextAreaElement).value;
+    const back = async () => {
+      await interact(async () => online(false));
+      await interact(async () => online(true));
+      await settle();
+    };
+    // The feed has no memory: the file moved while the link was down; an untouched draft follows it once the computer is back.
+    const edited = '# edited while away\nlayers: []\n';
+    script.read = {
+      path: PATH,
+      absolutePath: `/home/fy/config/${PATH}`,
+      exists: true,
+      text: edited,
+      etag: 'e9',
+      issues: [],
+    };
+    await back();
+    expect(field()).toBe(edited);
+    expect(calls.filter(call => call.route === GET)).toHaveLength(2);
+    // Text a person is typing stays, whatever the machine now says.
+    await type(root, '[data-config-editor-text]', `${edited}# mine\n`);
+    script.read = {
+      path: PATH,
+      absolutePath: `/home/fy/config/${PATH}`,
+      exists: true,
+      text: '# again\n',
+      etag: 'e10',
+      issues: [],
+    };
+    await back();
+    expect(field()).toBe(`${edited}# mine\n`);
   });
 
   it('Cancel closes it', async () => {

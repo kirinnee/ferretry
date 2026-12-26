@@ -47,7 +47,7 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   const reads = useRef(newestReads<BudgetsState>(next => next.status !== 'failed'));
 
   const read = useCallback(
-    async (call: { readonly quiet?: true } = {}): Promise<BudgetsState> => {
+    async (call: { readonly quiet?: true; readonly signal?: AbortSignal } = {}): Promise<BudgetsState> => {
       try {
         const [logins, standing] = await Promise.all([
           client.call('GET /v1/logins', call).then(answer => LoginListSchema.parse(answer)),
@@ -102,7 +102,11 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   useReread(client, [whenEvent(LoginChanged, changed => changed.change !== 'status')], async call => {
     await reads.current.run(
       () => read(call),
-      next => setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next)),
+      next => {
+        // The answer of a computer the page has left is never drawn.
+        if (call.signal.aborted) return;
+        setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
+      },
     );
   });
 

@@ -12,6 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
+import { useReread, whenEvent } from '@ferretry/app';
 import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -25,9 +26,9 @@ import {
   RuntimeSpeedControls,
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
-import { modelDisplayName } from '../../contract/index.ts';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { modelDisplayName, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
-import { useMachineChanges } from '../hooks/use-machine-changes.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
@@ -195,20 +196,25 @@ export const createRuntimePicker = (
     const wrapperNow = view?.config.runtime;
     const wrapperRef = useRef(wrapperNow);
     wrapperRef.current = wrapperNow;
-    useMachineChanges(client, ['runtimes', 'loginList'], () => {
-      const wrapper = wrapperRef.current;
-      if (wrapper === undefined) return;
-      void readAccountPickerCatalog(client).then(
-        roster => {
-          if (wrapperRef.current !== wrapper) return;
-          const found = roster.accounts.find(account => account.wrapper === wrapper);
-          setRunsOn(
-            found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
-          );
-        },
-        () => undefined,
-      );
-    });
+    // ONE read at a time however many events one added login brings (its runtime, the default, the login): useReread, not three reads
+    // side by side where the slowest would win. A background read: quiet, and ended when the chat goes to another computer.
+    useReread(
+      client,
+      [
+        whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0),
+        whenEvent(LoginChanged, changed => changed.change !== 'status'),
+      ],
+      async call => {
+        const wrapper = wrapperRef.current;
+        if (wrapper === undefined) return;
+        const roster = await readAccountPickerCatalog(client, call);
+        if (call.signal.aborted || wrapperRef.current !== wrapper) return;
+        const found = roster.accounts.find(account => account.wrapper === wrapper);
+        setRunsOn(
+          found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+        );
+      },
+    );
 
     // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
     // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No

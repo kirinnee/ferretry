@@ -25,7 +25,10 @@ export type RuntimeNames = ReadonlyMap<string, string>;
 const NONE: RuntimeNames = new Map();
 
 /** Every runtime's words, by stored name; empty when Runtimes cannot be read (it may be off on this machine). */
-const readRuntimeNames = async (client: McpClient, call: { readonly quiet?: true } = {}): Promise<RuntimeNames> => {
+const readRuntimeNames = async (
+  client: McpClient,
+  call: { readonly quiet?: true; readonly signal?: AbortSignal } = {},
+): Promise<RuntimeNames> => {
   try {
     const runtimes = RuntimeCatalogSchema.parse(
       await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES, ...call }),
@@ -77,7 +80,7 @@ export const useRuntimeNames = (client: McpClient & RereadClient, enabled = true
       const mine = ++newest.current;
       const read = await readRuntimeNames(client, call);
       // A failed background read says NONE; the names already on screen stay then.
-      if (newest.current === mine && read.size > 0) setNames(read);
+      if (newest.current === mine && !call.signal.aborted && read.size > 0) setNames(read);
     },
   );
   return names;

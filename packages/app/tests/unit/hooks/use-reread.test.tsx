@@ -151,6 +151,38 @@ describe('useReread', () => {
     await view.unmount();
   });
 
+  test('the read of a computer the screen has left is ended: its signal is aborted when the client changes or the screen closes', async () => {
+    const first = feed();
+    const second = feed();
+    const signals: AbortSignal[] = [];
+    let release: () => void = () => undefined;
+    let swap: () => void = () => undefined;
+    function Screen() {
+      const [which, setWhich] = useState<'a' | 'b'>('a');
+      swap = () => setWhich('b');
+      useReread((which === 'a' ? first : second).client, [whenEvent(Moved)], call => {
+        signals.push(call.signal);
+        return new Promise<void>(resolve => {
+          release = resolve;
+        });
+      });
+      return null;
+    }
+    const view = await mount(<Screen />);
+    await interact(async () => first.say('test.moved', { n: 1 }));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    // The page goes to another computer while that read is still on its way.
+    await interact(async () => swap());
+    expect(signals[0]?.aborted).toBe(true);
+    await interact(async () => release());
+    // The new computer's read gets a signal of its own, alive.
+    await interact(async () => second.say('test.moved', { n: 2 }));
+    expect(signals.at(-1)?.aborted).toBe(false);
+    await view.unmount();
+    expect(signals.at(-1)?.aborted).toBe(true);
+  });
+
   test('a client with no feed hears nothing and breaks nothing', async () => {
     let reads = 0;
     function Screen() {

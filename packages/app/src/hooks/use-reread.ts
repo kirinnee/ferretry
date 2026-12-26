@@ -39,9 +39,14 @@ export const whenEvent = <Name extends string, Payload>(
     }) ?? (() => undefined),
 });
 
-/** What a background read is told: it is the page's own, never a person's, so it must not open a passkey prompt. */
+/**
+ * What a background read is told: it is the page's own, never a person's, so it must not open a passkey prompt (`quiet`), and it
+ * ENDS when the screen goes to another computer or closes (`signal`): a screen passes both to its call and draws the answer only
+ * while `!signal.aborted`, so an old computer's list never stands under the new one's name.
+ */
 export interface BackgroundRead {
   readonly quiet: true;
+  readonly signal: AbortSignal;
 }
 
 /**
@@ -53,8 +58,8 @@ export interface BackgroundRead {
  *   what changed while a phone slept or the link was down is never sent later).
  * - ONE read at a time and at most ONE waiting: events that come while a read is on its way set a single "once more", so ten events
  *   are two reads, not ten, and nothing is lost. Never a timer.
- * - A BACKGROUND read: `read` gets `{ quiet: true }` for its call, so it never opens the passkey dialog. A read that fails leaves the
- *   old list where it is, and nothing is said.
+ * - A BACKGROUND read: `read` gets `{ quiet: true, signal }` for its call, so it never opens the passkey dialog and ends (aborted) when
+ *   the client changes or the screen closes. A read that fails leaves the old list where it is, and nothing is said.
  * - `sources` may be a new array on every render: only the events' names say whether it is the same subscription.
  *
  * The screen keeps what a person typed or chose in its own state; this hook only asks it to swap its LIST.
@@ -67,6 +72,8 @@ export function useReread(
   const latest = useRef(read);
   latest.current = read;
   const live = useRef(true);
+  /** The reads of the current client share one signal; a new client (another computer) or closing the screen aborts it. */
+  const ending = useRef(new AbortController());
   const running = useRef(false);
   const again = useRef(false);
   const fire = useRef<() => void>(() => undefined);
@@ -80,13 +87,13 @@ export function useReread(
       try {
         do {
           again.current = false;
-          if (!live.current) return;
+          if (!live.current || ending.current.signal.aborted) return;
           try {
-            await latest.current({ quiet: true });
+            await latest.current({ quiet: true, signal: ending.current.signal });
           } catch {
             // Quiet: the list on screen stays, nothing jumps up.
           }
-        } while (again.current && live.current);
+        } while (again.current && live.current && !ending.current.signal.aborted);
       } finally {
         running.current = false;
       }
@@ -98,9 +105,11 @@ export function useReread(
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the identity of the events listened to
   useEffect(() => {
     live.current = true;
+    ending.current = new AbortController();
     const stops = held.current.map(source => source.attach(client, () => fire.current()));
     return () => {
       live.current = false;
+      ending.current.abort();
       for (const stop of stops) stop();
     };
   }, [client, key]);
