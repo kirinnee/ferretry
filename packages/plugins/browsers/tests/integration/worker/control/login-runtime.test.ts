@@ -1,5 +1,5 @@
 import { afterEach, describe, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { bunSpawn } from '@ferretry/kernel/host';
@@ -11,8 +11,9 @@ import {
   XvfbDisplay,
 } from '../../../../daemon/worker/control/adapters/login-runtime.ts';
 import type { BrowserLoginChild } from '../../../../daemon/worker/control/adapters/login-window.ts';
+import { ProcListenerProver } from '../../../../daemon/worker/control/adapters/listener-prover.ts';
 import { BrowserControlError } from '../../../../daemon/worker/control/policy.ts';
-import { hostListenerProver, unprovenListenerProver } from '../../../support/listener-prover.ts';
+import { hostListenerProver, REFUSING_FACTS, unprovenListenerProver } from '../../../support/listener-prover.ts';
 import { loginProcesses } from '../../../support/process-workers.ts';
 
 /** The window's processes and time on real children (`kernel.spawn` and the clock, as the daemon half binds them). */
@@ -69,6 +70,50 @@ function fakeChild(exited: Promise<number>): BrowserLoginChild & { readonly sign
       signals.push(signal);
     },
   };
+}
+
+/** A profile folder whose SingletonLock is a LINK with this text and no file behind it, as Chrome makes it. */
+async function linkedProfile(root: string, text: string): Promise<string> {
+  const profile = await mkdtemp(join(root, 'linked-'));
+  await symlink(text, join(profile, 'SingletonLock'));
+  return profile;
+}
+
+/** A prover that reads a staged process list: `parents` maps each pid to the pid that started it. */
+function treeProver(parents: Readonly<Record<number, number>>): ProcListenerProver {
+  return new ProcListenerProver({
+    ...REFUSING_FACTS,
+    pids: async () => Object.keys(parents).map(Number),
+    procFile: async (pid, file) => {
+      const parent = parents[Number(pid)];
+      if (file !== 'stat' || parent === undefined) throw new Error('gone');
+      return `${String(pid)} (chrome) S ${String(parent)} 1 1 0 -1`;
+    },
+  });
+}
+
+/** The runtime the lock rows drive: this computer is "host", the started child is pid 4242, a deadline is 7 ms. */
+function lockRuntime(
+  root: string,
+  options: {
+    readonly prover?: ProcListenerProver;
+    readonly alive?: readonly number[];
+    readonly sleep?: () => Promise<void>;
+    readonly timeoutMs?: number;
+  },
+): NodeBrowserLoginRuntime {
+  return new NodeBrowserLoginRuntime({
+    listenerProver: options.prover ?? unprovenListenerProver(),
+    processes: PROCESSES,
+    display: fakeDisplay(),
+    secretsDirectory: root,
+    hostname: 'host',
+    isProcessAlive: pid => options.alive?.includes(pid) === true,
+    readinessTimeoutMs: options.timeoutMs ?? 7,
+    pollIntervalMs: 1,
+    now: tickingClock(1),
+    sleep: options.sleep ?? noSleep,
+  });
 }
 
 /** Never resolves: a child that is neither ready nor dead, which is what a deadline is for. */
@@ -932,32 +977,133 @@ describe('NodeBrowserLoginRuntime', () => {
     should(await Bun.file(file).exists()).be.false();
   });
 
-  it("should wait for Chrome's startup marker inside the profile it was pointed at", async () => {
+  it("should take Chrome's startup link as ready though it leads to no file, as Chrome makes it on Linux", async () => {
+    // Chrome's SingletonLock is a LINK "<computer>-<pid>" to no file: a check that follows it never sees it.
+    // The link appears during the wait's first poll interval, so this is a wait rather than a check.
     // Arrange
     const root = await workspace();
     const profile = join(root, 'profile');
     await mkdir(profile, { recursive: true });
-    // The marker appears during the wait's first poll interval, which is what makes this a wait rather than a
-    // check — and it is written by the wait's own sleep port, so no real time decides when.
     let polls = 0;
-    const subject = new NodeBrowserLoginRuntime({
-      listenerProver: unprovenListenerProver(),
-      processes: PROCESSES,
-      display: fakeDisplay(),
-      secretsDirectory: root,
-      pollIntervalMs: 1,
+    const subject = lockRuntime(root, {
+      alive: [4242],
       sleep: async () => {
         polls += 1;
-        if (polls === 1) await writeFile(join(profile, 'SingletonLock'), '');
+        if (polls === 1) await symlink('host-4242', join(profile, 'SingletonLock'));
       },
     });
-    const child = fakeChild(running());
 
     // Act
-    await subject.waitForChrome(profile, child);
+    await subject.waitForChrome(profile, fakeChild(running()), undefined);
 
     // Assert
     should(polls).equal(1);
+  });
+
+  it('should take the link as ready when its pid is a program the started one started', async () => {
+    // A wrapper script (Nix's) runs the real Chrome below it: the link names the grandchild, not the child.
+    // Arrange
+    const root = await workspace();
+    const profile = await linkedProfile(root, 'host-6000');
+    const subject = lockRuntime(root, { prover: treeProver({ 5000: 4242, 6000: 5000 }), alive: [6000] });
+
+    // Act + Assert
+    await subject.waitForChrome(profile, fakeChild(running()), undefined);
+  });
+
+  it('should not take a link that names a living program the started one did not start', async () => {
+    // Arrange
+    const root = await workspace();
+    const profile = await linkedProfile(root, 'host-7000');
+    const subject = lockRuntime(root, { prover: treeProver({ 5000: 4242 }), alive: [7000] });
+
+    // Act + Assert
+    await should(subject.waitForChrome(profile, fakeChild(running()), undefined)).be.rejectedWith(
+      /Chrome was not ready within 7ms/,
+    );
+  });
+
+  it('should not take the link that was lying there before the start, even when its pid lives again', async () => {
+    // Arrange: the pid of the old link is alive by chance and is even the started program's own number.
+    const root = await workspace();
+    const profile = await linkedProfile(root, 'host-4242');
+    const subject = lockRuntime(root, { alive: [4242] });
+
+    // Act + Assert
+    await should(subject.waitForChrome(profile, fakeChild(running()), 'host-4242')).be.rejectedWith(
+      /Chrome was not ready within 7ms/,
+    );
+    await subject.waitForChrome(profile, fakeChild(running()), 'host-1');
+  });
+
+  it('should wait out an old link of a dead program until Chrome replaces it by its own', async () => {
+    // Arrange
+    const root = await workspace();
+    const profile = await linkedProfile(root, 'host-9000');
+    let polls = 0;
+    const subject = lockRuntime(root, {
+      alive: [4242],
+      sleep: async () => {
+        polls += 1;
+        if (polls === 2) {
+          await rm(join(profile, 'SingletonLock'));
+          await symlink('host-4242', join(profile, 'SingletonLock'));
+        }
+      },
+      timeoutMs: 1_000,
+    });
+
+    // Act
+    await subject.waitForChrome(profile, fakeChild(running()), 'host-9000');
+
+    // Assert
+    should(polls).equal(2);
+  });
+
+  it('should not take a link of another computer, a plain file or no link at all, and not throw', async () => {
+    // Arrange
+    const root = await workspace();
+    const other = await linkedProfile(root, 'elsewhere-4242');
+    const plain = join(root, 'plain');
+    await mkdir(plain, { recursive: true });
+    await writeFile(join(plain, 'SingletonLock'), '');
+    const empty = join(root, 'empty');
+    await mkdir(empty, { recursive: true });
+    const subject = lockRuntime(root, { alive: [4242] });
+
+    // Act + Assert
+    for (const profile of [other, plain, empty]) {
+      await should(subject.waitForChrome(profile, fakeChild(running()), undefined)).be.rejectedWith(
+        /Chrome was not ready within 7ms/,
+      );
+    }
+  });
+
+  it('should take a living pid as enough where the process tree cannot be read, and a dead one not', async () => {
+    // Arrange: no /proc (macOS) \u2014 the links were cleared right before the start, so a living pid is the new Chrome.
+    const root = await workspace();
+    const living = await linkedProfile(root, 'host-8000');
+    const dead = join(root, 'dead');
+    await mkdir(dead, { recursive: true });
+    await symlink('host-8001', join(dead, 'SingletonLock'));
+    const subject = lockRuntime(root, { alive: [8000] });
+
+    // Act + Assert
+    await subject.waitForChrome(living, fakeChild(running()), undefined);
+    await should(subject.waitForChrome(dead, fakeChild(running()), undefined)).be.rejectedWith(
+      /Chrome was not ready within 7ms/,
+    );
+  });
+
+  it("should read the profile's lock link before the start, and say nothing where there is none", async () => {
+    // Arrange
+    const root = await workspace();
+    const linked = await linkedProfile(root, 'host-31');
+    const subject = lockRuntime(root, {});
+
+    // Act + Assert
+    should(await subject.chromeLock(linked)).equal('host-31');
+    should(await subject.chromeLock(join(root, 'nowhere'))).be.undefined();
   });
 
   it('should report a Chrome that exited before it started, however it exited', async () => {
