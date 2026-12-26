@@ -107,6 +107,12 @@ export function useLayers(): {
   readonly over: OverlayRoute | undefined;
   /** The overlay's own history entry (the page under it reads another). */
   readonly overKey: string;
+  /**
+   * The chat (`computer/ferret`) the sheet was OPENED over when it was an item of that chat's own ferret, else null. Fixed when the
+   * sheet opens and kept until it closes: the next item may belong to another ferret, and the sheet must not jump from the messages to
+   * the whole page then (it was opened over this chat, and its X leads back there).
+   */
+  readonly ownChat: string | null;
 } {
   const { route, entryKey, index } = useRouter();
   const held = useRef<HeldPage | undefined>(undefined);
@@ -116,18 +122,25 @@ export function useLayers(): {
     held.current = { route, entryKey, href, index };
   }
   const under = over === undefined ? (held.current as HeldPage) : underOf(over, held.current);
-  return { under, over, overKey: entryKey };
+  const opened = useRef<string | null | undefined>(undefined);
+  if (over === undefined) opened.current = undefined;
+  else if (opened.current === undefined) {
+    opened.current = overOwnChat(under, over) ? `${over.daemon}/${over.params.ferret ?? ''}` : null;
+  }
+  return { under, over, overKey: entryKey, ownChat: opened.current ?? null };
 }
 
 /** The overlay: closes by going back to the held page, taking the overlay's own history steps out. */
 export function OverlayFrame({
   over,
   overKey,
+  ownChat: chatKey,
   under,
   children,
 }: {
   readonly over: OverlayRoute;
   readonly overKey: string;
+  readonly ownChat: string | null;
   readonly under: HeldPage;
   readonly children?: ReactNode;
 }) {
@@ -173,8 +186,6 @@ export function OverlayFrame({
   // OVER ITS OWN CHAT: the sheet takes the rectangle of the chat's message area (below the chat's head and tabs, as wide as the messages,
   // down to the foot where the chat's own box stands, which the item's box row then lies over). Measured from the chat, kept up to date.
   const frame = useRef<HTMLDivElement | null>(null);
-  const ownChat = overOwnChat(under, over);
-  const chatKey = `${over.daemon}/${over.params.ferret ?? ''}`;
   const [chatRect, setChatRect] = useState<{
     readonly top: number;
     readonly left: number;
@@ -182,7 +193,7 @@ export function OverlayFrame({
   } | null>(null);
   useLayoutEffect(() => {
     const sheet = frame.current;
-    if (!ownChat || sheet === null) {
+    if (chatKey === null || sheet === null) {
       setChatRect(null);
       return undefined;
     }
@@ -219,7 +230,7 @@ export function OverlayFrame({
       window.removeEventListener('resize', measure);
       watch?.disconnect();
     };
-  }, [ownChat, chatKey]);
+  }, [chatKey]);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
   return (

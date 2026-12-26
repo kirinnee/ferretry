@@ -72,6 +72,9 @@ const half = provideToShell(
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              <a data-testid="next-item-other-ferret" href="/d/d1/agenda/f2/A9">
+                next
+              </a>
               {/* A suggestion list that answers Escape by shutting itself, and only that. */}
               <textarea
                 data-testid="box"
@@ -214,7 +217,12 @@ describe('an overlay screen', () => {
     await settle();
     expect(overlay()?.className).toContain('fy-overlay--over-chat');
     expect(q('chat'), 'the chat stays mounted under it').not.toBeNull();
-    await interact(() => window.history.back());
+    // The NEXT item belongs to another ferret: the sheet keeps its size until it is closed (it was opened over this chat).
+    await interact(() => must(q('next-item-other-ferret'), 'the next item link').click());
+    await settle();
+    expect(q('item')?.textContent).toBe('item A9');
+    expect(overlay()?.className).toContain('fy-overlay--over-chat');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the sheet'), 'Escape'));
     await settle();
     expect(overlay()).toBeNull();
     await interact(() => must(q('open-other-ferret-item'), 'the other ferret link').click());
