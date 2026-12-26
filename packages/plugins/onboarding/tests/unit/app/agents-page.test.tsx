@@ -1465,6 +1465,45 @@ describe('the ways out of the installing page', () => {
     expect(view?.container.querySelector('[data-choice]')).not.toBeNull();
     expect(calls).not.toContain('next');
     expect(acts.at(-1)).not.toBe('next-off');
+    // Ticking the same failed tool again does not bring the failed page back: only the press on Next does.
+    await interact(() => box('codex').click());
+    await settle(80);
+    expect(view?.container.querySelector('[data-installing-view]')).toBeNull();
+    expect(view?.container.querySelector('[data-install-item="codex"]')).toBeNull();
+    expect(calls).not.toContain('next');
+  });
+
+  it('after a good install the installing page stays until the next read is in: the list never comes back for a moment, and the page then goes on', async () => {
+    let installed = false;
+    let release: () => void = () => undefined;
+    let held: Promise<void> | null = null;
+    const { calls } = await mountPage({
+      list: async () =>
+        installed ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
+      install: async () => {
+        installed = true;
+        // The read of the machine that follows the answer is held until the test lets it go.
+        held = new Promise<void>(resolve => {
+          release = resolve;
+        });
+      },
+      readProgress: async () => {
+        if (held !== null) await held;
+        return { running: false, items: [] };
+      },
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(60);
+    // The answer is in, the next read is not: the installing page, not the list, and the page has not gone on yet.
+    expect(view?.container.querySelector('[data-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-installing-view]')).not.toBeNull();
+    expect(calls).not.toContain('next');
+    release();
+    await settle(60);
+    expect(calls.filter(call => call === 'next')).toEqual(['next']);
   });
 
   it('"Go on without" as the last open answer goes on at once when the rest is ready', async () => {

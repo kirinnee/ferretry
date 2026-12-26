@@ -331,6 +331,10 @@ export function AgentsPage({
   const [waiting, setWaiting] = useState<readonly InstallTarget[]>([]);
   /** The install this page started ended well (the daemon answered, nothing failed): with nothing left to install the page goes on by itself even when the daemon's progress lists nothing. */
   const [ranOk, setRanOk] = useState(false);
+  /** The daemon said the install ended well and the registry's list is not yet read again: the installing page stays (its rows are done) until it is. */
+  const [afterRead, setAfterRead] = useState(false);
+  /** Failed tools the person left out ("Choose another"): their old failure stays in the watch, but it is no longer the page's to show until they are installed again. */
+  const [left, setLeft] = useState<readonly string[]>([]);
   /** Every event goes through the one model (`install-watch.ts`); the page only feeds it and draws what it says. */
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -381,6 +385,7 @@ export function AgentsPage({
   const failedItems = cards(watch).filter(
     item =>
       item.stage === 'failed' &&
+      !left.includes(item.harness) &&
       (pick.ticked.includes(item.harness) || watch.found.has(item.harness)) &&
       !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
   );
@@ -481,7 +486,9 @@ export function AgentsPage({
   /** ONE way to install, for Next and for Retry: the same request, the same answers (the busy refusal = another install runs, found by the next read). */
   const runInstall = useCallback(
     async (run: readonly InstallTarget[]): Promise<{ readonly kind: Answer['kind']; readonly error?: unknown }> => {
-      fire({ type: 'started', keys: run.map(target => target.harness.key), now: Date.now() });
+      const keys = run.map(target => target.harness.key);
+      setLeft(previous => previous.filter(key => !keys.includes(key)));
+      fire({ type: 'started', keys, now: Date.now() });
       let answer: Answer = { kind: 'done' };
       let error: unknown;
       try {
@@ -495,12 +502,14 @@ export function AgentsPage({
               ? { kind: 'busy' }
               : { kind: 'error' };
       }
+      if (answer.kind === 'done') setAfterRead(true);
       fire({ type: 'answered', answer, now: Date.now() });
       await readNow();
-      listHarnesses.current().then(
+      const listed = listHarnesses.current().then(
         list => setHarnessRead({ kind: 'ready', value: list }),
         () => undefined,
       );
+      void listed.finally(() => setAfterRead(false));
       return { kind: answer.kind, ...(error === undefined ? {} : { error }) };
     },
     [fire, readNow],
@@ -677,6 +686,7 @@ export function AgentsPage({
     pickNow.current = next;
     setChosen(next);
     setWaiting(previous => previous.filter(target => target.harness.key !== key));
+    setLeft(previous => (previous.includes(key) ? previous : [...previous, key]));
     const open = failedItems.some(item => item.harness !== key) || working || foreign(watch);
     if (!anotherIsHere || open) return;
     // The frame turns the page the moment next() is called: the closing pages read what is remembered NOW.
@@ -717,6 +727,12 @@ export function AgentsPage({
           )
           .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'waiting' }))
       : []),
+    // Between the daemon's answer and the next read of the registry's list nothing lists these tools: they are done, and the page says so.
+    ...(afterRead
+      ? asked
+          .filter(key => !progressItems.some(item => item.harness === key) && !watch.own.has(key))
+          .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'done' }))
+      : []),
   ];
   const installingMode =
     harnessRead.kind === 'ready' &&
@@ -724,7 +740,7 @@ export function AgentsPage({
       foreign(watch) ||
       waiting.length > 0 ||
       failedItems.length > 0 ||
-      (shown.current && !wentOn && rows.length > 0));
+      ((shown.current || afterRead) && !wentOn && rows.length > 0));
   const showInstalling = installingMode;
   if (showInstalling) shown.current = true;
   const words = installingWords(rows, { plural: 'coding agents', byName: true });
