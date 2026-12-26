@@ -833,8 +833,9 @@ describe('WardenSettingsForm: moving, the remaining choices', () => {
     // Assert
     expect(last(changes).autoMove.targets).toEqual(['glm-a']);
     // The list says the names every other screen says, never the stored ones.
-    expect(text(renderer)).toContain('Tried in this order: GLM / Z.ai.');
-    expect(text(renderer)).not.toContain('Tried in this order: glm-a');
+    // (the page is read as a tree: the sentence is its text pieces side by side)
+    expect(text(renderer)).toContain('Tried in this order: ","GLM / Z.ai"');
+    expect(text(renderer)).not.toContain('Tried in this order: ","glm-a"');
     run(() => renderer.unmount());
   });
 });
