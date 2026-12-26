@@ -52,6 +52,14 @@ describe('the address of the next item', () => {
   });
 });
 
+const ROUND = {
+  id: 'A9',
+  etag: 'etag-1',
+  state: 'open',
+  action: { type: 'got-it' },
+  agenda: { premise: 'p', context: '', whereWeAre: '', links: {}, rounds: [{ action: { type: 'got-it' } }] },
+};
+
 describe('reading ahead', () => {
   const client = (answers: Record<string, unknown>) =>
     ({
@@ -65,11 +73,13 @@ describe('reading ahead', () => {
     const c = client({
       'GET /v1/agenda/asks/:ask': full(9, { type: 'agenda' }),
       'GET /v1/agenda/asks/:ask/:child': tabsPage([]),
+      'GET /v1/agendas/:id': ROUND,
     });
     expect(aheadOf(c, 'A9')).toEqual({});
-    await readAhead(c, 'A9', false);
+    await readAhead(c, 'A9', true);
     expect(aheadOf(c, 'A9').ask?.id as string).toBe('A9');
     expect(aheadOf(c, 'A9').tabs).toEqual([]);
+    expect(aheadOf(c, 'A9').round?.etag).toBe('etag-1');
     expect(aheadOf(c, 'A1')).toEqual({});
   });
 

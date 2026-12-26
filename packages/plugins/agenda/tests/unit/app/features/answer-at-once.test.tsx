@@ -4,7 +4,7 @@
  * into the list with the owner's words and the reason, also after a reload.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, type Mounted } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
@@ -106,27 +106,32 @@ const CHANGED = { status: 409, code: 'ask_changed', message: 'It changed.' };
 
 describe('a press while the machine has not answered', () => {
   it('stands on the next item, whole, says what was pressed, and sends one answer', async () => {
-    const slow = slowWorld([choice(1), choice(2, { title: 'The second question' }), choice(3)]);
-    const root = await open(slow, item(1));
-    // Only the frame of the press: no read of the next item is waited for.
-    await interact(() => root.querySelector<HTMLElement>('[data-answer="choice-0"]')?.click());
-    await spin(3);
-    expect(shown(root)).toBe('A2');
-    expect(here()).toBe(item(2));
-    expect(root.textContent).toContain('The second question');
-    expect(root.querySelector('[data-answer="choice-0"]')).not.toBeNull();
-    expect(root.textContent).not.toContain('Reading');
-    // It can be answered in that same frame: its notes were read ahead too.
-    expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
-    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
-    expect(slow.sent).toHaveLength(1);
-    // The second tap of a double tap does not answer it: it takes no touch for half a second.
-    expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(true);
-    await interact(() => new Promise(resolve => setTimeout(resolve, 550)));
-    expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(false);
-    await slow.say(0);
-    expect(shown(root)).toBe('A2');
-    expect(slow.sent).toHaveLength(1);
+    const clock = installManualClock();
+    try {
+      const slow = slowWorld([choice(1), choice(2, { title: 'The second question' }), choice(3)]);
+      const root = await open(slow, item(1));
+      // Only the frame of the press: no read of the next item is waited for.
+      await interact(() => root.querySelector<HTMLElement>('[data-answer="choice-0"]')?.click());
+      await spin(3);
+      expect(shown(root)).toBe('A2');
+      expect(here()).toBe(item(2));
+      expect(root.textContent).toContain('The second question');
+      expect(root.querySelector('[data-answer="choice-0"]')).not.toBeNull();
+      expect(root.textContent).not.toContain('Reading');
+      // It can be answered in that same frame: its notes were read ahead too.
+      expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
+      expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
+      expect(slow.sent).toHaveLength(1);
+      // The second tap of a double tap does not answer it: it takes no touch for half a second.
+      expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(true);
+      await interact(() => clock.advance(550));
+      expect(root.querySelector('[data-ask-page]')?.hasAttribute('inert')).toBe(false);
+      await slow.say(0);
+      expect(shown(root)).toBe('A2');
+      expect(slow.sent).toHaveLength(1);
+    } finally {
+      clock.restore();
+    }
   });
 
   it('goes back to the list, or to the chat the first item came from, when nothing else needs the owner', async () => {

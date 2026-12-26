@@ -14,7 +14,7 @@ const agendaPagePath = (daemonId: string): string => `${daemonHomeHref(daemonId)
 
 /** What an ask's address carries when its ferret's chat opened it. */
 const FROM_CHAT = 'from=chat';
-export const openedFromChat = (search: string): boolean => new URLSearchParams(search).get('from') === 'chat';
+const openedFromChat = (search: string): boolean => new URLSearchParams(search).get('from') === 'chat';
 
 /** Which chat an item's address goes back to when the items after the first one are of other ferrets: the one it all began in. */
 const CHAT = 'chat';
