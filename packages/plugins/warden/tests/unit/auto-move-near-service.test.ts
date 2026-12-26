@@ -384,6 +384,39 @@ describe('moving a ferret before its login is cut off', () => {
     ]);
   });
 
+  describe('a marked login with room comes first, also near the limit', () => {
+    it('should move to the marked login when an unmarked one has MORE room: no question', async () => {
+      const r = rig({ markedOnly: ['a', 'b'], others: { b: 40, c: 10 } });
+      await r.sweep([view('s1')]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.proposed).toEqual([]);
+    });
+
+    it('should do the same when the marked login\u2019s number is a minute old (inside the near rule, past the 30 second one)', async () => {
+      const r = rig({ markedOnly: ['a', 'b'], others: { b: 40, c: 10 }, targetAge: 60 });
+      await r.sweep([view('s1')]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.proposed).toEqual([]);
+    });
+
+    it('should still ask ONE question when only unmarked logins have room', async () => {
+      const r = rig({ markedOnly: ['a'], others: { b: 10, c: 10 } });
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.moves).toEqual([]);
+      expect([...new Set(r.proposed)]).toEqual(['claude-a-wrapper is at 96% of its 5-hour limit']);
+    });
+
+    it('should ask nothing when the marked login took a ferret in this sweep: the next look moves the next ferret', async () => {
+      const r = rig({ markedOnly: ['a', 'b'], others: { b: 10, c: 10 } });
+      const first = await r.sweep([view('s1'), view('s2'), view('s3')]);
+      // one ferret to the marked login; the rest wait, and an unmarked login with room does not turn the wait into a question
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+      expect(r.proposed).toEqual([]);
+      expect(r.leads).toEqual([]);
+      expect([...first.moved].length).toBe(1);
+    });
+  });
+
   it('should move nothing when the targets’ readings go stale between the choice and the gate', async () => {
     const r = rig({ others: { b: 10, c: 10 }, ageAfter: 300 });
     const result = await r.sweep([view('s1')]);

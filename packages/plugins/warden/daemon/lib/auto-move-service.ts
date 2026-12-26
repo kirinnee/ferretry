@@ -134,6 +134,14 @@ const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): bool
 const askable = (runtimes: readonly FleetRuntimeView[], facts: PackFleetFacts): readonly FleetRuntimeView[] =>
   runtimes.filter(runtime => !isTerminalLogin(runtime, facts));
 
+/** The targets a ferret of `source` may be moved to by itself: a marked pair, never the terminal's own sign-in. Nothing here asks for a number. */
+const markedPairs = (
+  runtimes: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+  source: string,
+): readonly FleetRuntimeView[] =>
+  runtimes.filter(runtime => !isTerminalLogin(runtime, facts) && allowedMove(facts, source, runtime) !== undefined);
+
 /**
  * The targets a move can use right now: a marked pair (the ferret's login and the target), never the terminal's own sign-in, and a number
  * that is there (no `noFreshReading`). One login whose read fails must not hold back the one that has a good number.
@@ -143,12 +151,7 @@ const usableNow = (
   facts: PackFleetFacts,
   source: string,
 ): readonly FleetRuntimeView[] =>
-  runtimes.filter(
-    runtime =>
-      !isTerminalLogin(runtime, facts) &&
-      allowedMove(facts, source, runtime) !== undefined &&
-      noFreshReading(runtime, facts) === undefined,
-  );
+  markedPairs(runtimes, facts, source).filter(runtime => noFreshReading(runtime, facts) === undefined);
 
 /** What a ferret of an ended login is told while the ask for numbers is paused for the hour and no marked login has a number. */
 const HOLD_WORDS =
@@ -1172,7 +1175,26 @@ export class WardenAutoMoveService {
       const untried = ready.filter(runtime => !hasFailed(failed, runtime));
       // A marked target with a fresh number comes first (and the spread is among THEM): one login whose number stays old, because its
       // read fails, must neither hold the others back (the pause below) nor be picked for the room its old number shows (a question).
-      const usable = subject.near === undefined ? usableNow(untried, facts, subject.agent) : [];
+      // Near the limit the target was already judged by its OWN 90 s rule (`nearTargets`): usableNow's 30 s rule would put a marked login
+      // whose number is a minute old behind an unmarked one, and an unmarked one is a question. So the marked pairs come first here too.
+      const usable =
+        subject.near === undefined
+          ? usableNow(untried, facts, subject.agent)
+          : markedPairs(untried, facts, subject.agent);
+      // A marked login with room that is held back only because it took another ferret in this sweep will take this one at the next
+      // look: nothing is asked now (an unmarked login must not turn that wait into a question).
+      if (
+        subject.near !== undefined &&
+        usable.length === 0 &&
+        markedPairs(
+          nearTargets(askable(ranked.ready, facts), facts, subject, config, new Set()).filter(
+            runtime => !hasFailed(failed, runtime),
+          ),
+          facts,
+          subject.agent,
+        ).length > 0
+      )
+        return { memory, moved: false };
       const first =
         usable.length > 0
           ? pickSpread(usable, facts, wave?.placed ?? this.lookPlaced)
