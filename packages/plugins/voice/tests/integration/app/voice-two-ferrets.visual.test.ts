@@ -91,6 +91,12 @@ describe('Voice mode belongs to one ferret', () => {
       const go = async (to: 'a' | 'b' | 'home'): Promise<void> => {
         await tab.evaluate(target => (window as unknown as { __go: (to: string) => void }).__go(target), to);
       };
+      /** How many streams were closed and how many times the microphone was stopped, as the page counted them. */
+      const released = async (): Promise<[number, number]> =>
+        await tab.evaluate(() => {
+          const seen = (window as unknown as { __fake: Fake }).__fake;
+          return [seen.closed.length, seen.micStopped] as [number, number];
+        });
       const overflow = async (): Promise<number> =>
         await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       const count = async (selector: string): Promise<number> => await tab.locator(selector).count();
@@ -106,10 +112,7 @@ describe('Voice mode belongs to one ferret', () => {
         // Home does NOT end it: the stream stays, the microphone stays, the call bar is drawn.
         await go('home');
         await tab.locator('[data-call-bar]').waitFor({ state: 'visible' });
-        expect({ closed: (await fake()).closed.length, micStopped: (await fake()).micStopped }).toEqual({
-          closed: 0,
-          micStopped: 0,
-        });
+        expect(await released()).toEqual([0, 0]);
         expect(await overflow()).toBeLessThanOrEqual(0);
 
         // Another ferret's chat ends it there and then, and the new page says so.
@@ -118,10 +121,7 @@ describe('Voice mode belongs to one ferret', () => {
         await tab.locator('[data-voice-mode-notice]').waitFor({ state: 'visible' });
         expect(await tab.locator('[data-voice-mode-notice]').innerText()).toContain(SENTENCE);
         await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.micStopped === 1);
-        expect({ closed: (await fake()).closed.length, micStopped: (await fake()).micStopped }).toEqual({
-          closed: 1,
-          micStopped: 1,
-        });
+        expect(await released()).toEqual([1, 1]);
         expect(await count('[data-call-bar]')).toBe(0);
         expect(await count('[data-voice-mode-controls]')).toBe(0);
         expect((await fake()).starts).toHaveLength(1);
