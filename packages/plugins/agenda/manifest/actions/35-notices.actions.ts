@@ -10,6 +10,8 @@ export default manifestFragment({
       // The right a pressed Got it needs: a device that may not answer marks nothing as seen.
       capability: ANSWER_RIGHT,
       noStore: true,
+      naturallyIdempotent:
+        'a mark or a Got it for the words that were drawn; a repeat finds it made and changes nothing',
       audit: {
         skip: 'a Got it on a notice is an answer and stands in its own history; a look changes nothing but a seen mark',
       },
