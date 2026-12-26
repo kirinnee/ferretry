@@ -111,6 +111,9 @@ describe('the project page', () => {
             selected: scene.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? null,
             strip: scene.querySelector('[data-project-needs]')?.textContent ?? null,
             facts: scene.querySelector('[data-project-facts]')?.textContent ?? '',
+            headHeight: Math.round(scene.querySelector('[data-project-head]')?.getBoundingClientRect().height ?? -1),
+            tabsTop: Math.round(scene.querySelector('[role="tablist"]')?.getBoundingClientRect().top ?? -1),
+            dotsHidden: scene.querySelector<HTMLElement>('[data-project-more-panel]')?.hidden ?? false,
             smallTargets,
           };
         });
@@ -118,6 +121,10 @@ describe('the project page', () => {
         expect(m.widest).toBeLessThanOrEqual(m.viewportWidth + 0.5);
         expect(m.scrollWidth).toBeLessThanOrEqual(PHONE.width);
         expect(m.smallTargets).toEqual([]);
+        process.stdout.write(`J1 ${name}: head ${m.headHeight} px, tabs at ${m.tabsTop} px\n`);
+        // J1: the head is ONE line (the first thing under it, the tabs, starts within 90 px of the top) and the extras wait behind the dots.
+        expect(m.headHeight, `${name}: the head is one line`).toBeLessThanOrEqual(72);
+        expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
         expect(m.facts).toContain('@fake-octo');
         expect(m.facts).toContain('zinc');
         expect(m.facts).toContain('active');

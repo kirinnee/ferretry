@@ -136,6 +136,23 @@ describe('ProjectDetailPage', () => {
     await mounted.unmount();
   });
 
+  it('J1: the head is one line; handle, facts, Settings and Edit lanes wait behind the three dots, all still there and pressable', async () => {
+    const mounted = await mount(
+      detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
+    );
+    await shown(mounted);
+    const panel = must(mounted.container.querySelector<HTMLElement>('[data-project-more-panel]'), 'the panel');
+    const dots = must(mounted.container.querySelector<HTMLButtonElement>('[data-project-more]'), 'the three dots');
+    expect(panel.hidden, 'closed at first').toBe(true);
+    expect(dots.getAttribute('aria-expanded')).toBe('false');
+    for (const selector of ['[data-project-handle]', '[data-project-facts]', '[data-project-settings-link]'])
+      expect(panel.querySelector(selector), `${selector} is in the panel`).not.toBeNull();
+    await press(dots);
+    expect(panel.hidden, 'the dots open it').toBe(false);
+    expect(dots.getAttribute('aria-expanded')).toBe('true');
+    await mounted.unmount();
+  });
+
   it('offers "Copy +handle" in the header for a project with a handle, and nothing for one without', async () => {
     const withHandle = await mount(
       detail(client([], { [LIST]: [{ ...PROJECT, handle: 'ferretry' }] }), PROJECT.id, 'workstation', 'ferrets'),
@@ -329,7 +346,9 @@ describe('ProjectDetailPage', () => {
     expect(starts.map(button => button.textContent?.trim())).toEqual(['Start a ferret here']);
     expect(mounted.container.querySelector('#project-launch-runtime-name')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Top-level interactive');
-    expect(mounted.container.textContent).toContain('Starts in this project’s folder');
+    // J1: the everyday sentence under the button is gone; a note is drawn only when there is something to warn about.
+    expect(mounted.container.textContent).not.toContain('Starts in this project’s folder');
+    expect(mounted.container.querySelector('[data-project-start-note]')).toBeNull();
 
     await press(buttonSaying(mounted, 'Start a ferret here'));
     expect(`${window.location.pathname}${window.location.search}`).toBe(
@@ -403,7 +422,7 @@ describe('ProjectDetailPage header (follow-ups)', () => {
 
     const there = await mount(detail(client([], { [FOLDER]: { present: true } })));
     await settled(there, c => c.querySelector<HTMLButtonElement>('[data-project-start]')?.disabled === false, 'Start');
-    expect(noteOf(there)).toContain('Starts in this project');
+    expect(noteOf(there), 'J1: nothing to warn about, so no sentence').toBe('');
     await there.unmount();
   });
 
