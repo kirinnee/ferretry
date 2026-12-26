@@ -404,6 +404,7 @@ export * from './references/asked-proof.ts';
 export * from './references/reference-demand.ts';
 export { TopicMark } from './references/topic-mark.tsx';
 export * from './references/reference-proof-props.ts';
+export { besideWay, chatAddress, useOpenBeside } from './references/open-beside.ts';
 export { type CodeDecorationRequest, type CodeNode, decoratedCodeNodes } from './references/code-spans.ts';
 
 // ─── browser-side names and records (§9.4) ─────────────────────────────────────────────────────────────────────────
