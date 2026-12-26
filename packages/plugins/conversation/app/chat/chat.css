@@ -1712,8 +1712,17 @@ button.fy-receipt {
   .fy-composer-actions p {
     max-width: 60%;
   }
+  /* THE ROW IS 32 PX ON A PHONE (the dock's fourth place), its keys 44 px to a finger: the visible key is 32, an invisible band above and
+     below it (`::after`, 6 px each way) makes the target 44. The runtime chips and the number are wider than they are tall, so the band is the
+     height they lack. */
   .fy-composer-actions button {
-    min-height: 44px;
+    min-height: 32px;
+    position: relative;
+  }
+  .fy-composer-actions button::after {
+    content: '';
+    inset: -6px -2px;
+    position: absolute;
   }
 }
 /* T3: the place for the agenda number at the right end of the row under the box; nothing in it, no room. */
@@ -2552,11 +2561,22 @@ button.fy-context-ring::after {
     padding-top: 0;
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn {
-    min-height: 44px;
+    min-height: 32px;
     min-width: 44px;
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn::after {
-    content: none;
+    content: '';
+    inset: -6px -2px;
+    position: absolute;
+  }
+  /* THE PICKER KEEPS ITS CHIPS WHOLE; THE MODEL'S NAME GIVES WAY FIRST (fransisco, measured on the joined foot: the picker was narrower than
+     its chips, so they ran under the rings). The picker never goes below the width of its chips, the model chip is the one that shrinks
+     (an ellipsis), and the speed is its icon alone on a phone: its word stays in its name and its menu. */
+  .fy-composer-actions .fy-runtime-picker {
+    min-width: min-content;
+  }
+  .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] > span {
+    display: none;
   }
 }
 
