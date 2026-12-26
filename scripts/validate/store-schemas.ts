@@ -1094,7 +1094,7 @@ async function main(argv: readonly string[]): Promise<never> {
   const loaded = await load(root);
   const path = join(root, RECORD);
   const record = existsSync(path) ? parseRecord(readFileSync(path, 'utf8')) : [];
-  const baseRead = baseRecord(root, 'origin/rebuild/5.0-after');
+  const baseRead = baseRecord(root, process.env.FY_CHECK_BASE ?? 'origin/rebuild/5.0-after');
   const base = baseRead.rows;
   if (list) {
     for (const store of loaded.stores)
