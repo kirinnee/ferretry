@@ -51,6 +51,7 @@ const post = async (path: string, who: unknown, body: unknown) =>
 const item = (who: unknown, title: string) =>
   post('/v1/agendas', who, {
     item: {
+      newTopic: `${title} (topic)`,
       title,
       type: 'got-it',
       about: 'Why it matters.',
@@ -64,7 +65,9 @@ const add = (ferret: string, who: unknown, extra: Record<string, unknown>) =>
   post(`/v1/ferrets/${ferret}/agenda`, who, {
     action: 'add',
     subject: 'The colour of the gate',
-    body: 'Green or red?',
+    why: 'The paint is bought.',
+    howToResolve: 'Answer green or red.',
+    ask: { kind: 'multiple-choice', options: [{ label: 'Green' }, { label: 'Red' }] },
     ...extra,
   });
 const refusal = (answer: { status: number }) => [
@@ -80,7 +83,9 @@ describe('agenda off for one ferret', () => {
   });
 
   test('a notice still goes out, and so does everything of another ferret and of the owner', async () => {
-    expect((await add(OFF, agentIn(OFF), { notice: true, subject: 'The pond leaks' })).status).toBe(200);
+    expect(
+      (await add(OFF, agentIn(OFF), { notice: true, subject: 'The pond leaks', kind: 'info', ask: undefined })).status,
+    ).toBe(200);
     expect((await item(agentIn(ON), 'The shed')).status).toBe(200);
     expect((await add(ON, agentIn(ON), {})).status).toBe(200);
     expect((await add(OFF, human, { subject: 'Written by the owner' })).status).toBe(200);

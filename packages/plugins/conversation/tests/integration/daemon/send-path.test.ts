@@ -358,7 +358,7 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
         expect(await note(words, id)).toMatchObject({ ok: true, value: { fate: 'delivered' } });
       expect(await note('Agenda is OFF for you.', 'm3'), 'the same press again').toMatchObject({ ok: true });
       expect(w.ferrets.typed).toEqual([]);
-      const typed = () => JSON.stringify([w.ferrets.typed, w.ferrets.documents]);
+      const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
       await w.api().send(F1, { kind: 'owner' }, { message: '/model', sendId: 'command' });
       expect(typed()).toContain('/model');
       expect(typed()).not.toContain('Agenda is');

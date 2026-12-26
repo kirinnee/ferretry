@@ -259,12 +259,12 @@ describe('the nudge words', () => {
     );
   });
 
-  test('nobody is sent to a notice, with agenda mode off too: the same words as with it on', () => {
+  test('nobody is sent to a notice; with its agenda off a ferret is reminded of nothing', () => {
     const asked = finishedTurn([said('user', 'go'), said('assistant', ASKING)]) as FinishedTurn;
     const [on, off] = [true, false].map(agenda => attentionNudge(asked, { ...subject, agenda }, 'fy')?.message);
     expect(on).toContain('fy agenda add');
-    expect(off).toBe(on as string);
-    for (const words of [off, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
+    expect(off).toBeUndefined();
+    for (const words of [on, answerNudgeMessage('fy')]) expect(words).not.toMatch(/notify|notice|notification/iu);
   });
 
   test('an answer that stands only in the chat: it may never be read, only the agenda is guaranteed', () => {
