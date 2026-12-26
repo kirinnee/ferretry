@@ -67,6 +67,7 @@ export function page(
       effects.push('stop');
       hooks.stop?.(turn);
     },
+    retire: () => undefined,
     interruptWork: turn => {
       effects.push('interruptWork');
       hooks.interrupt?.(turn);
