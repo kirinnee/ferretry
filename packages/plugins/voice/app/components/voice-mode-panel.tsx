@@ -534,9 +534,12 @@ export function VoiceModeSession({
         lines?.outdate(ids);
         deviceLive.outdate(ids);
       },
+      // A plain hush of everything the voice had (the tab went away, a newer message or the person's own message took the floor): the
+      // lines, the phone's voice AND an end-of-turn reading the session's speaker is saying or has queued. The ferret is told nothing.
       quiet: () => {
         lines?.quiet();
         deviceLive.quiet();
+        reader.stop('automatic');
       },
     });
     const backlog = backlogWatch();

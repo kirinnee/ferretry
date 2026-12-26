@@ -20,6 +20,10 @@ import {
  * without waiting for the next event. The cost of one record is the turn so far, not one line: the reader re-splits every
  * assistant row of the turn (at most 256 rows of 16 KiB each, see `contract/voice-reader.ts`), so the step is bounded but not tiny.
  *
+ * ONLY THE NEWEST MESSAGE SPEAKS (owner 2026-12-24): the reader says `newer` (the first closed line of a newer message) or `newTurn`
+ * (the person's own message), and the lines of the older ones this stream still holds are taken back before the new line is said. A
+ * line whose first sound already went down cannot be recalled from the phone's player; only what is not sent yet is dropped.
+ *
  * AT THE END OF A TURN only the closed `<voice>` lines not said live are read. A reply that used no tags is shown as text: reading
  * markdown aloud is the app's rule (`app/lib/voice-chat/speakable.ts`: code, tables and links described, one reading capped), and a
  * second copy of it here would sound different. It joins the daemon path with the move of that rule (V-3b).
@@ -87,6 +91,12 @@ function startTailSpeak(host: TailSpeakHost): () => void {
   };
 
   const speak = (reader: TailReader, looked: TailLooked): void => {
+    // ONLY THE NEWEST MESSAGE SPEAKS: the first closed line of a newer message, or the person's own new message, takes back every
+    // line of the older ones that the machine still holds (a plain drop: the ferret is told nothing), before the new line is said.
+    if (looked.newTurn === true || looked.newer === true) {
+      for (const entry of waiting) host.out.dropLine(entry.id);
+      waiting = [];
+    }
     for (const line of looked.lines) {
       const id = host.out.say(line.text);
       if (id === undefined) continue;
@@ -99,7 +109,10 @@ function startTailSpeak(host: TailSpeakHost): () => void {
     prune();
     if (looked.reading === undefined || looked.reading === '') return;
     // The end of the turn: the tagged lines nobody said live. An untagged reply has none, and stays text.
-    for (const text of closedLines(looked.reading, true)) host.out.say(text);
+    for (const text of closedLines(looked.reading, true)) {
+      const id = host.out.say(text);
+      if (id !== undefined) waiting.push({ readerId: '', id, kind: 'line', progress: false });
+    }
   };
 
   const follow = async (): Promise<void> => {
