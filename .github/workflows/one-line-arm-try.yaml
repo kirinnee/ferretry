@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 150
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      WAIT_MINUTES: '100'
+      WAIT_MINUTES: '0'
       SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
     steps:
       - name: A user service manager, the relay off
