@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { PasskeyNeed } from '../passkey/passkey.ts';
 import { useOptionalRouter } from '../router/router.tsx';
-import { useBanner } from './banner-queue.ts';
+import { useBanner, useSetupHolder } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { routeDaemon } from './nav-targets.ts';
 import { useOverlayDaemon, useOverlayEntry } from './overlay-layers.tsx';
@@ -48,7 +48,10 @@ export function PasskeyBar() {
   // the unlock is that banner: a machine that asks THIS device for no unlock (a phone) never claims it, and a part of a
   // page that wants one confirmation takes the quieter `confirm` place beside it.
   const { turn } = useBanner(daemon, need?.kind === 'unlock' ? 'unlock' : 'confirm', need !== undefined);
-  if (daemon === undefined || need === undefined || !turn) return null;
+  // An item opened from a link lies over the machine's Home, where unfinished setup steps hold every banner back. They are not on
+  // screen then, and without this line the item could not be unlocked at all, so over a page it does not wait for them.
+  const passesSetup = useSetupHolder(daemon) !== undefined && overEntry !== undefined;
+  if (daemon === undefined || need === undefined || !(turn || passesSetup)) return null;
   const words = WORDS[need.kind];
   // Never disabled: the prompt hands focus back to this button when it closes. A second press while one is open is a no-op.
   const press = (): void => {
