@@ -12,6 +12,7 @@
  *     encoded project folder), and the daemon's reader renders, masks and serves them as it serves any transcript.
  * No harness hook is involved; the daemon reads the file as it does for any ferret.
  */
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -75,7 +76,17 @@ export const plantTalk = async (home: string): Promise<void> => {
       stateAt: AT,
     })}\n`,
   );
-  await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
+  // A second ferret that only writes settings through its own tool; its made-up credential stays in this process.
+  const writer = `fys_${randomBytes(32).toString('base64url')}`;
+  (globalThis as unknown as { writerToken?: string }).writerToken = writer;
+  await put(
+    'state/ferrets/mwbn0009-1a2b3c4d/ferret.json',
+    `${JSON.stringify({ format: 1, id: 'mwbn0009-1a2b3c4d', name: 'Wil', role: 'lead', mode: 'auto', harness: 'claude-code', runner: 'tmux', folder: work, state: 'starting', createdAt: AT, stateAt: AT })}\n`,
+  );
+  await put(
+    'state/ferrets/tokens.json',
+    `${JSON.stringify({ format: 1, tokens: [{ ferret: 'mwbn0009-1a2b3c4d', digest: createHash('sha256').update(writer).digest('hex'), issuedAt: AT }] })}\n`,
+  );
   await put(
     'config/plugins.yaml',
     'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
