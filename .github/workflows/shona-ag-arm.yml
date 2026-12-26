@@ -1,0 +1,30 @@
+name: Shona Antigravity ARM walk
+
+# THROWAWAY (branch test/shona-ag-arm-1225, never a pull request, never landed). Installs the real Antigravity on Linux on ARM with the
+# rolling v5-preview build and looks. No secret, no sign-in. Relay off.
+on:
+  push:
+    branches: [test/shona-ag-arm-1225]
+
+permissions:
+  contents: read
+
+jobs:
+  arm:
+    name: Antigravity on ARM
+    timeout-minutes: 40
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Walk
+        run: mkdir -p out && bash walk-throwaway/ag-arm.sh 2>&1 | tee "$GITHUB_WORKSPACE/out/walk.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ag-arm-out
+          path: |
+            out
+          retention-days: 3
+          if-no-files-found: warn
