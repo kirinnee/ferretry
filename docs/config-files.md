@@ -919,8 +919,9 @@ turning it back on from off is held for the owner); with it off the lead is only
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit or ended login
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: while
-> jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
-> ended. `waitMinutes` does not delay an approved move, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
+> jobs that block the move are running, your Yes is **kept** (`state/warden/approved-waits.json`, written before the Yes is answered), the row says
+> "It moves to <login> as soon as its background jobs end (at most 60 minutes; none for a login that ended)", and the move is made without a second Yes once they have ended.
+> The 60 minutes are fixed and count from your click; `waitMinutes` does not change them, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -997,7 +998,18 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
   once. When the wait has run out the ferret stays where it is, the lead is told once with the names of the jobs, and the Warden
   checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **A move you
-  approved does not wait:** if jobs are running when you approve it is refused at once, and you approve it again once they have ended.
+  approved waits too, for a fixed 60 minutes from your click** (not `waitMinutes`): the Yes is kept in `approved-waits.json`, every sweep reads the
+  jobs again, and the ferret is moved once, with no second Yes, when they are gone. Nothing else moves, or asks about, that ferret meanwhile.
+  The Yes ends with one row saying why when the ferret is gone or was moved by a person, a No came after it, or the 60 minutes ran out
+  (the Warden switched off only pauses it: nothing moves, the time runs on); after a run-out the Warden asks again with a NEW question that says
+  "Your earlier Yes ran out after 60 minutes". For a ferret at or near a **limit** the Yes also ends when the limit is over, and only with proof: its
+  reset has passed (looked at first, even while the status still reads rate_limited), or for a near one a young number below the threshold, or for a
+  full one five minutes of work without the limit coming back; anything unknown keeps waiting, and a near Yes is carried out at a quiet prompt (not
+  when the login is full). A Yes for a login that **ended** has **no 60 minutes**: it is for every ferret of that login (kept two days), so the row says
+  it moves when the background jobs end, however long that takes; it ends only when the login signs in again ("it works again"), a later No (also one for the same end on ANOTHER ferret's question), a
+  person's move, the ferret is gone or the two days are over, and when the login of the Yes cannot take it any more the Warden asks ONE new question
+  and moves it to no other login by itself. A move that was being made when the daemon stopped is looked at, never repeated: on the new login it
+  is done, on the old one the row tells you to move it yourself (`fy ferret move <id> -a <login>`). A damaged file keeps no Yes: move it by hand.
   A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer. **Not in effect yet:**
   `forceStopBackground` is read but the part that stops a job is not built, so `true`
   and `false` give the same result (one warning says so when it is not at its default).

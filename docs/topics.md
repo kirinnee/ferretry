@@ -42,6 +42,11 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 ## Topic
 
+**A topic is no agenda item** (owner, 25 Dec 2026: "topic is not an agenda … it doesn't ask for anything"). It is in no list of items and in no
+number: not the chip above the composer, its list, the tab beside the chat, the number on the menu, a ferret's row, the first page, the stop message or
+`in: 'me'`. The Agenda's lists leave it out where they are read (`ITEM_KINDS` in `plugins/agenda/app/lib/ask-find.ts`). A new `got-it` a ferret writes
+with `need: not-needed` asks nothing, so it is refused in one sentence that names `fy topic new`; what stands already is left as it is.
+
 - A title, a **premise**, a **context** and free-form **tabs** `{id, title, type, body}`. The tab's `type` is free text (status, summary,
   history, explainer…). The topic has no type and no action. All prose is Durian Markdown.
 - Written WHOLE: `PUT /v1/topics/:id` with `{etag, topic}`. There is no append route. The same document is a no-op; a stale etag is a 409.
@@ -185,13 +190,13 @@ is typed on its own form; a phone approval ends on the phone); the agenda is onl
 
 Every producer of a one-off request, its key and how it ends:
 
-| Producer                        | Key                                    | Closed by                                                                                  | After a restart                                                                                                                                                                         |
-| ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vault input request             | `vault.input:<request>:<n>`            | every way the request ends (the journal's final write reconciles it, a dismissal included) | the inputs restore, after its replay, makes the pieces match the request records: it closes every one no pending request waits on and re-creates a missing ask or agenda of one that is |
-| Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)                            | `accounts.phone-approvals-restore` closes every one no approval holds (none outlives a restart)                                                                                         |
-| Accounts device code            | `accounts.device-code:<id>`            | `DeviceCodeAsksAdapter.close` (used, expired, refused, its ferret ended)                   | `accounts.device-codes-restore` closes every one still open (none outlives a restart)                                                                                                   |
-| Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended)                    | `accounts.task-plans-restore` closes every one no plan holds (plans live in memory)                                                                                                     |
-| Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one                      | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                                                                        |
+| Producer                       | Key                                    | Closed by                                                                                  | After a restart                                                                                                                                                                         |
+| ------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vault input request            | `vault.input:<request>:<n>`            | every way the request ends (the journal's final write reconciles it, a dismissal included) | the inputs restore, after its replay, makes the pieces match the request records: it closes every one no pending request waits on and re-creates a missing ask or agenda of one that is |
+| Accounts phone approval        | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)                            | `accounts.phone-approvals-restore` closes every one no approval holds (none outlives a restart)                                                                                         |
+| Accounts device code           | `accounts.device-code:<id>`            | `DeviceCodeAsksAdapter.close` (used, expired, refused, its ferret ended)                   | `accounts.device-codes-restore` closes every one still open (none outlives a restart)                                                                                                   |
+| Accounts sign-in plan          | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended)                    | `accounts.task-plans-restore` closes every one no plan holds (plans live in memory)                                                                                                     |
+| Logins "Sign in <login> again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one                      | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                                                                        |
 
 Not one-off requests, so plain asks (no topic): Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed
 stage (standing proposals and decisions of the owner's, each with its own lifecycle), Logins reminders, the Warden's escalations and the
@@ -259,7 +264,7 @@ The start text also tells a ferret that the owner reads only the agenda (every a
 ## Declared gaps
 
 - The topic page (E16) and the Agenda places with the topic list (E21) are built; search is [work-search.md](work-search.md) (E22, E22b); there is no writing prompt (E19).
-- A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
+- A login deleted from config keeps its open "needs signing in again" notice and its "Sign in <login> again" agenda (a login not read keeps its request; an agenda made under the old title is found by its key and closed all the same), so that
   topic is not pruned.
 - A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and
   `--state <state> --before <id>` for a filtered one. An old item's own ask is a row of the list only under the state it is in.

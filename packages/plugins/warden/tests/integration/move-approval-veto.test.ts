@@ -9,6 +9,8 @@ import { type AutoMoveMemory } from '../../daemon/lib/auto-move.ts';
 import { proposalOfKey, proposalKey, proposalWords, type MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import type { AgentJob } from '../../daemon/lib/foreign.ts';
+import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
 const DAY = 86_400_000;
 const START = Date.parse('2026-11-01T12:00:00.000Z');
@@ -77,6 +79,8 @@ async function world() {
   let refuseRaise = false;
   let beforeFacts: (() => void) | undefined;
   let beforeMove: (() => void) | undefined;
+  let running: readonly AgentJob[] = [];
+  let waitsFile: ApprovedWaitsFile = { format: 1, waits: {}, ranOut: {} };
   const moves: string[] = [];
   const buzzes: string[] = [];
   const proposals: MoveProposal[] = [];
@@ -102,7 +106,14 @@ async function world() {
     launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => agent,
     ownerHold: async () => undefined,
-    blockingJobs: async () => [],
+    blockingJobs: async () => running,
+    waits: {
+      read: async () => waitsFile,
+      update: async change => {
+        waitsFile = change(waitsFile);
+        return waitsFile;
+      },
+    },
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (_id, request) => {
       beforeMove?.();
@@ -122,10 +133,10 @@ async function world() {
       },
     },
     approvals: async (...args) => await agenda.moveApprovals(...args),
-    propose: async next => {
+    propose: async (next, _because, reading, standing, ranOut) => {
       proposals.push(next);
       if (refuseRaise) return { refused: 'board full' };
-      await agenda.proposeMove(next, proposalWords(next, 'f1', 'limit'));
+      await agenda.proposeMove(next, proposalWords(next, 'f1', 'limit', reading, standing, ranOut));
       return 'raised';
     },
     notifyOwner: async notice => {
@@ -142,7 +153,7 @@ async function world() {
         ? { refused: 'no proposal' }
         : await mover
             .approve(next, config, now, answer.ask)
-            .then(result => (result === 'moved' ? ('applied' as const) : result));
+            .then(result => (result === 'moved' || result === 'waiting' ? ('applied' as const) : result));
     },
   });
   const sweep = async (status = 'rate_limited', snapshotAgent = agent) =>
@@ -180,6 +191,13 @@ async function world() {
     later: (days = 30) => {
       now = START + days * DAY;
     },
+    clock: (ms: number) => {
+      now = START + ms;
+    },
+    jobs: (next: readonly AgentJob[]) => {
+      running = next;
+    },
+    waitsFile: () => waitsFile,
     setAgent: (value: string) => {
       agent = value;
     },
@@ -270,7 +288,7 @@ describe('Warden permanent approval holds with the real Asks queue and database'
           const next = proposalOfKey(answer.raiseKey);
           if (next === undefined) return { refused: 'no proposal' };
           const result = await w.mover.approve(next, config, START + 30 * DAY, answer.ask);
-          return result === 'moved' ? 'applied' : result;
+          return result === 'moved' || result === 'waiting' ? 'applied' : result;
         },
       });
       const sweeping = w.sweep();
@@ -550,5 +568,88 @@ describe('Warden permanent approval holds with the real Asks queue and database'
     } finally {
       await w.rig.dispose();
     }
+  });
+
+  describe('the owner’s Yes that waits for background jobs, over the real Asks queue', () => {
+    const MINUTE = 60_000;
+    const program: AgentJob = { pid: 4242, command: 'bun run dev' };
+    const askedAbout = async (w: Awaited<ReturnType<typeof world>>) => {
+      w.unmark();
+      w.jobs([program]);
+      await w.sweep();
+      const [row] = (await w.api.find({ state: ['open'] })).rows;
+      if (row === undefined) throw new Error('nothing was asked');
+      return row.id;
+    };
+
+    test('an answered Yes waits with its ask CLOSED, then moves the ferret once when the jobs are gone', async () => {
+      const w = await world();
+      try {
+        const id = await askedAbout(w);
+        await w.owner.answer(id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+        expect((await w.api.show(id))?.state).not.toBe('open');
+        expect(Object.keys(w.waitsFile().waits)).toEqual(['f1']);
+        expect(w.moves).toEqual([]);
+        w.clock(10 * MINUTE);
+        await w.sweep();
+        expect(w.moves).toEqual([]);
+        w.jobs([]);
+        w.clock(20 * MINUTE);
+        await w.sweep();
+        await w.sweep();
+        expect(w.moves).toEqual(['claude-b-wrapper']);
+        expect(w.waitsFile().waits).toEqual({});
+        expect(w.proposals).toHaveLength(1);
+        expect(w.closed()).toBe(0);
+      } finally {
+        await w.rig.dispose();
+      }
+    });
+
+    test('a Yes ended as "limit over" and a limit that comes back in the same episode is a NEW open question, without the words about 60 minutes', async () => {
+      const w = await world();
+      try {
+        const id = await askedAbout(w);
+        await w.owner.answer(id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+        // The ferret reads "running" for five minutes and more: the limit is over, the Yes is ended
+        w.clock(1 * MINUTE);
+        await w.sweep('running');
+        w.clock(7 * MINUTE);
+        await w.sweep('running');
+        expect(w.waitsFile().waits).toEqual({});
+        expect(w.proposals).toHaveLength(1);
+        // The same limit comes back in the same hour: the closed ask keeps its key, so the question has a new one
+        w.clock(8 * MINUTE);
+        await w.sweep('rate_limited');
+        expect(w.proposals).toHaveLength(2);
+        const open = (await w.api.find({ state: ['open'] })).rows;
+        expect(open).toHaveLength(1);
+        expect(open[0]?.id).not.toBe(id);
+        expect(JSON.stringify(await w.api.show(open[0]!.id))).not.toContain('ran out after 60 minutes');
+        expect(w.moves).toEqual([]);
+      } finally {
+        await w.rig.dispose();
+      }
+    });
+
+    test('a Yes that ran out is asked about again as a NEW open question that says why, and the old one stays closed', async () => {
+      const w = await world();
+      try {
+        const id = await askedAbout(w);
+        await w.owner.answer(id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+        w.clock(61 * MINUTE);
+        await w.sweep();
+        expect(w.moves).toEqual([]);
+        expect(w.waitsFile().waits).toEqual({});
+        expect(w.proposals).toHaveLength(2);
+        const open = (await w.api.find({ state: ['open'] })).rows;
+        expect(open).toHaveLength(1);
+        expect(open[0]?.id).not.toBe(id);
+        expect(JSON.stringify(await w.api.show(open[0]!.id))).toContain('ran out after 60 minutes');
+        expect((await w.api.show(id))?.state).not.toBe('open');
+      } finally {
+        await w.rig.dispose();
+      }
+    });
   });
 });

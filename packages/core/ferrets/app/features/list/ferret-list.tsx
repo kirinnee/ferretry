@@ -14,7 +14,16 @@
  * their folders, still bold and badged. Without a provider the list draws none of it.
  */
 
-import { useAppHook, useDeviceControls, useDeviceViewport, useFerretsAsking, useOptionalRouter } from '@ferretry/app';
+import {
+  daemonHomeHref,
+  useAppHook,
+  useDeviceControls,
+  useDeviceViewport,
+  useFerretsAsking,
+  useOptionalRouter,
+  usePluginOffered,
+  useScreenHref,
+} from '@ferretry/app';
 import { EmptyFerret, Loading, pageLines, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
@@ -61,6 +70,9 @@ import {
   showAllOffer,
 } from './list-model.ts';
 import { STALE_LIST, useFerretList } from './use-ferret-list.ts';
+
+/** The plugin that draws the first page's "What is left" card. */
+const LOGINS_PLUGIN = 'logins';
 
 export function FerretList({ client }: { readonly client: LiveFerretsClient }): ReactNode {
   const daemon = useListDaemon();
@@ -126,6 +138,10 @@ export function FerretListBody({
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
   const offline = useListOffline(daemon, read.kind === 'loading' && !locked);
+  // "What is left" stands at the top of Insights (and as a card on the first page, which a phone shows only after a scroll): the row
+  // leads to Insights, to the first page where Usage has none, and exists only where Logins is on.
+  const loginsOffered = usePluginOffered(daemon, LOGINS_PLUGIN);
+  const screenHref = useScreenHref();
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -250,6 +266,9 @@ export function FerretListBody({
         </fieldset>
         <ListOptions
           onOpen={extras.readMarks}
+          {...(loginsOffered && onNavigate !== undefined
+            ? { onWhatIsLeft: () => onNavigate(screenHref(daemon, 'usage', 'insights') ?? daemonHomeHref(daemon)) }
+            : {})}
           restart={restart}
           toggles={{
             showStopped,

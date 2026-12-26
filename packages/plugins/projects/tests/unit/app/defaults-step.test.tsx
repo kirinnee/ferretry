@@ -78,11 +78,14 @@ function Harness({
   start,
   next,
   adopted,
+  names,
 }: {
   client: ReturnType<typeof scripted>;
   start: string;
   next: () => void;
   adopted?: (count: number) => void;
+  /** Each name the picked choice was shown by. */
+  names?: string[];
 }) {
   const [runtime, setRuntime] = useState(start);
   const [saved, setSaved] = useState('');
@@ -95,6 +98,7 @@ function Harness({
         progress={progress}
         runtime={runtime}
         onRuntimeChange={setRuntime}
+        onRuntimeName={name => names?.push(name)}
         saved={saved}
         onLoaded={setSaved}
         onAdopted={adopted ?? (() => {})}
@@ -125,6 +129,19 @@ const ready = (container: HTMLElement) =>
   );
 
 describe('Defaults step', () => {
+  it('tells the page the name the picked choice is shown by', async () => {
+    const calls: Call[] = [];
+    const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
+    const names: string[] = [];
+    const mounted = await mount(<Harness client={client} start="" next={() => {}} names={names} />);
+    await ready(mounted.container);
+    await pickRuntime(mounted.container, 'codex-default');
+    const shown = mounted.container.querySelector('[data-defaults-runtime] button')?.textContent ?? '';
+    expect(names.at(-1), 'a name was told').not.toBe('');
+    expect(shown).toContain(names.at(-1) ?? '');
+    await mounted.unmount();
+  });
+
   it('reads the runtimes, the machine’s permission line and where worktrees go', async () => {
     const calls: Call[] = [];
     const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
@@ -311,6 +328,24 @@ describe('Done step', () => {
     expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch&agent=claude-opus']);
     await press(button(mounted.container, 'Open the project'));
     expect(went[1]).toBe(`/d/workstation/projects/${PROJECT.id}`);
+    await mounted.unmount();
+  });
+
+  it('says the picked choice by the name the Defaults step showed, and still sends the stored one', async () => {
+    const went: string[] = [];
+    const mounted = await mount(
+      <DoneStep
+        {...props}
+        daemon="workstation"
+        runtime="claude-zai-glm"
+        runtimeName="GLM / Z.ai"
+        onNavigate={to => void went.push(to)}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).toContain('GLM / Z.ai');
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).not.toContain('claude-zai-glm');
+    await press(button(mounted.container, 'Start a ferret here'));
+    expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch&agent=claude-zai-glm']);
     await mounted.unmount();
   });
 

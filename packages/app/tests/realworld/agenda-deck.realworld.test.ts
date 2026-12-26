@@ -157,7 +157,7 @@ const drag = async (selector: string, dx: number, dy: number, release = true): P
 
 const title = async (): Promise<string> =>
   (await page.locator('[data-deck] [data-ask-page] h1').first().innerText()).trim();
-const count = async (): Promise<string> => (await page.locator('[data-deck-count]').innerText()).trim();
+const count = async (): Promise<string> => (await page.locator('[data-deck-count] .sr-only').innerText()).trim();
 /** The head of the card: the one part that does not scroll, so a pull up or down on it is ours. */
 const HEAD = '[data-deck] .fy-ask-head';
 /** The meta line under the head: a place in the body that is no control. */
@@ -214,6 +214,47 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await title()).toBe('Where the holiday photos live');
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
+
+  // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
+  // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
+  await page.setViewportSize({ width: 360, height: 480 });
+  await sleep(700);
+  const places = () =>
+    page.evaluate(() => {
+      const at = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? null : { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+      };
+      return {
+        screen: window.innerHeight,
+        head: at(document.querySelector('[data-deck] .fy-ask-head')),
+        box: at(document.querySelector('[data-deck] [data-ask-reply]')),
+        last: at([...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)),
+      };
+    });
+  const before = await places();
+  if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
+  expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
+  expect(before.box.bottom - before.box.top, 'one line of message box').toBeLessThanOrEqual(64);
+  expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
+  expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
+  for (let pull = 0; pull < 4; pull += 1) {
+    const from = before.box.top - 30;
+    await touch('touchStart', 150, from);
+    // A thumb: up, and a little sideways.
+    for (let step = 1; step <= 10; step += 1) await touch('touchMove', 150 + step * 2, from - step * 14);
+    await touch('touchEnd');
+    await sleep(500);
+  }
+  const after = await places();
+  expect(after.last?.bottom, 'the last answer is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
+  expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
+    head: before.head,
+    box: before.box,
+  });
+  expect(await title()).toBe('Where the holiday photos live');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(700);
 
   // The finger says what letting go does, and a short drag does nothing.
   await drag(BODY, -90, 0, false);
@@ -840,11 +881,10 @@ const MORE_ALL = [
   'Copy link',
   'Not needed',
 ];
-const MORE_SOME = ['Skip', 'Copy link', 'Not needed'];
 const EXPECTED = {
-  Menu: { headerLater: 0, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
-  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_SOME, swipeMoves: false },
-  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_SOME, swipeMoves: true },
+  Menu: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: false },
+  Buttons: { headerLater: 1, headerSkip: 1, menu: MORE_ALL, swipeMoves: false },
+  Swipe: { headerLater: 1, headerSkip: 0, menu: MORE_ALL, swipeMoves: true },
 } as const;
 
 for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
@@ -868,7 +908,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     wireItem = ids[item] ?? '';
 
     // The controls: exactly these in the header, exactly these in the card's "…".
-    expect(await page.locator('[data-deck-later-button]').count()).toBe(want.headerLater);
+    expect(await page.locator('[data-deck] [data-ask-later]').count()).toBe(want.headerLater);
     expect(await page.locator('[data-deck] button', { hasText: /^Skip$/u }).count()).toBe(want.headerSkip);
     await page.locator('[data-deck] [data-ask-more]').first().click();
     await sleep(600);
@@ -886,7 +926,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
       await sleep(500);
       await page.getByRole('menuitem', { name: /^Later: 1 hour$/u }).click();
     } else {
-      await page.locator('[data-deck-later-button]').click();
+      await page.locator('[data-deck] [data-ask-later]').click();
     }
     await laterBar().waitFor({ timeout: 15_000 });
     await sleep(1_500);
@@ -959,7 +999,7 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   const first = await title();
   const key = KEY_OF[first];
   expect(key, 'the first card is a known item: ' + first).toBeDefined();
-  await page.locator('[data-deck-later-button]').click();
+  await page.locator('[data-deck] [data-ask-later]').click();
   await laterBar().waitFor({ timeout: 15_000 });
   await sleep(1_500);
   expect((await stateOf(key as string)).snoozed).toBe(true);

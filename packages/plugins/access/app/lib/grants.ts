@@ -117,7 +117,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'loosen-config': 'put a configuration change into effect',
   'clone-secrets': 'copy secrets to another machine',
   'loosen-security': 'make this machine ask for your passkey less often',
-  'registry-install': 'install something from a shared registry',
+  'registry-install': 'install a tool, or something from a shared registry, on this computer',
   'publish-registry': 'make a registry public so anyone can read and install it',
   'share-registry': 'share a registry with someone',
   'publish-code': 'Publish or export plugin code from this review',

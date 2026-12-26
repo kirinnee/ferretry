@@ -8,6 +8,7 @@ import { displayCallsign } from '../../lib/callsign.ts';
 import {
   wardenExhaustionLabel,
   wardenLoginProblem,
+  wardenHeldOnStandingFlag,
   wardenNeedsYouFerrets,
   wardenSelfWatchLine,
   wardenWaitingNotices,
@@ -134,7 +135,7 @@ export const wardenHomeNeeds = (status: WardenStatusView, now: number = Date.now
   const items: WardenHomeNeed[] = [];
   for (const ferret of wardenNeedsYouFerrets(status)) {
     const flag = status.flags.find(entry => entry.ferret === ferret);
-    const held = status.actions.some(entry => entry.ferret === ferret && entry.outcome === 'held');
+    const held = status.actions.some(entry => entry.ferret === ferret && wardenHeldOnStandingFlag(status, entry));
     items.push({
       kind: 'ferret',
       key: `ferret:${ferret}`,

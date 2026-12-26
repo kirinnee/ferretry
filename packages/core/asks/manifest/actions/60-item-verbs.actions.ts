@@ -30,6 +30,10 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
     flag: '--result <text>',
     help: 'when the work is done: what came out. The item becomes this result and a Got it; the old words stay in its log',
   },
+  {
+    flag: '--ack | --no-ack',
+    help: 'with --result: --ack when it could not be done (the owner has to press Got it), --no-ack for what they decided (nothing to press)',
+  },
   { flag: '--approve | --reject', help: 'answer a permission ask' },
   { flag: '--choice <label>', help: 'answer a multiple-choice ask with one option label' },
   { flag: '--yes | --no', help: 'answer a yes-or-no item' },
