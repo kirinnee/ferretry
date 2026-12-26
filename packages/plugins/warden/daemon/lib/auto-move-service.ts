@@ -1,5 +1,6 @@
 import {
   episodeOf,
+  yesOverOlderNo,
   proposalEpisode,
   vetoEpisode,
   proposedFrom,
@@ -923,7 +924,10 @@ export class WardenAutoMoveService {
           'Not moved: the move approval could not be checked. No move or new approval is allowed until Asks can be read.',
         );
       const asked = sessionMemory(resolved, subject.id).proposed;
-      if (asked?.from === subject.agent) {
+      // An older No of this ferret does not hold in a later end of its login once the owner said Yes to that end's question: the move goes on
+      // to the gate, which checks it again.
+      const oldNo = asked?.rejected === true && yesOverOlderNo(resolved, subject, asked);
+      if (asked?.from === subject.agent && !oldNo) {
         if (asked.askId === undefined)
           return this.hold(
             subject,
@@ -1821,10 +1825,13 @@ export class WardenAutoMoveService {
     if ((seen.open > 0 || seen.rejected) && seen.approval === undefined)
       return { kind: 'hold', why: 'the move approval identity could not be checked.' };
     if (askId === undefined) {
-      if (seen.open > 0 || seen.rejected)
+      // The Yes of THIS end passes an OLDER end's No (by the end, never by the clock); a No of this end, an open question, or a No that
+      // cannot be tied to an end holds.
+      const noHolds = seen.rejected && !yesOverOlderNo(memory, subject, seen.approval ?? {}, to);
+      if (seen.open > 0 || noHolds)
         return {
           kind: 'hold',
-          why: seen.rejected
+          why: noHolds
             ? 'your No prevents an automatic move off this login.'
             : 'the move approval is still unanswered.',
         };
