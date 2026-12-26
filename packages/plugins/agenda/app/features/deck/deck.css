@@ -49,7 +49,11 @@
 /* The stage holds the ground (what letting go does) and the card that slides over it. */
 .fy-deck__stage {
   position: relative;
-  /* Sideways is ours; up and down are the page's own scrolling. */
+}
+/* Sideways is ours; up and down are the item's own scrolling. It must stand on the sheet itself: a browser reads it only up to the nearest box that
+   scrolls. A wide table is a box of its own and slides under the finger. */
+.fy-deck__stage,
+.fy-deck__stage .fy-ask-sheet {
   touch-action: pan-y;
 }
 .fy-deck__card {

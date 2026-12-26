@@ -438,6 +438,11 @@
   .fy-ask-page {
     gap: 0;
   }
+  /* What is asked is a band from edge to edge, so its answers stand where the text stands, not in a card in a card. */
+  .fy-ask-need {
+    margin-inline: calc(-1 * var(--ask-inset));
+    border-radius: 0;
+  }
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);
   }
