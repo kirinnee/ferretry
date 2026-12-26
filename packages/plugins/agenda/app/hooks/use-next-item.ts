@@ -11,11 +11,12 @@ import { OPEN_QUERY } from '../lib/places.ts';
 import { readAhead } from '../lib/read-ahead.ts';
 import { useAskList } from './use-ask-list.ts';
 
-export function useNextItem(runtime: AgendaRuntime, current: string): () => AskRow | undefined {
+/** `ferret`: the chat the item was opened from; the next item is then of that ferret only. */
+export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: string): () => AskRow | undefined {
   const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
   const daemon = runtime.connection.daemonId;
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
-  const following = current === '' ? undefined : nextItem(list.rows, current, refusals);
+  const following = current === '' ? undefined : nextItem(list.rows, current, refusals, ferret);
   const id = following?.id;
   const agenda = following?.type === 'agenda';
   const version = following?.at;
@@ -29,7 +30,8 @@ export function useNextItem(runtime: AgendaRuntime, current: string): () => AskR
         runtime.store.list(daemon, OPEN_QUERY).rows,
         current,
         runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
+        ferret,
       ),
-    [runtime, daemon, current],
+    [runtime, daemon, current, ferret],
   );
 }
