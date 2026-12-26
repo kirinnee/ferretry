@@ -102,10 +102,9 @@ export const loginWords = (
     if (!known.has(runtime.credential.id) && !stood.has(runtime.credential.id))
       stood.set(runtime.credential.id, standIn(runtime, catalogs.get(runtime.credential.id)));
   // ONE pass over every login there is, so "Claude 2" is the same on every screen.
-  // In login-id order, as Logins' own list comes (sorted by id), so a list that is read and one that is not give the same numbers.
-  const pool = [...listed, ...stood.values()].sort((left, right) =>
-    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
-  );
+  // Logins' own list comes sorted by login id, so the ones it does not hold are numbered in that order too: a failed read cannot swap "Claude" and "Claude 2".
+  const byId = (left: WordsLogin, right: WordsLogin): number => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+  const pool = [...listed, ...[...stood.values()].sort(byId)];
   const names = chipNames(pool);
   const plain = (name: string): string => name.replace(/ \d+$/u, '');
   const entries = pool.map((login, at) => ({ login, name: names[at] ?? login.id }));
