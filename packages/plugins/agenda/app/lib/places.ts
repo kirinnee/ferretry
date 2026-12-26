@@ -132,10 +132,15 @@ export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>
  * of their own. The items by {@link needsYouCount}, and every Request once, whatever its kind (an ended login is a notice and waits all the
  * same): the rule of the nav badge, so the two never differ.
  */
-export const inboxCounts = (rows: readonly AskRow[], requests: readonly AskRow[] = []): InboxCounts => ({
+export const inboxCounts = (
+  rows: readonly AskRow[],
+  requests: readonly AskRow[] = [],
+  parked: readonly AskRow[] = [],
+): InboxCounts => ({
   needs: needsYouCount(rows.filter(row => row.request === undefined)) + requests.length,
   updates: inboxRows(rows, 'updates').length,
-  later: inboxRows(rows, 'later').length,
+  // A Request he put off stands under Later only, so Later's number counts it (the nav badge does not: it is not waiting on him now).
+  later: inboxRows(rows, 'later').length + parked.length,
 });
 
 /** The kinds a row can answer in place with ONE tap and no words: what the tap says is the answer's own label. */

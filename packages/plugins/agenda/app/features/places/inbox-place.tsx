@@ -120,7 +120,8 @@ export function InboxPlace({
       <PlaceStatus
         empty={notDone ?? (requests.clear ? EMPTY[filter] : EMPTY_BESIDE_REQUESTS[filter])}
         list={showing.list}
-        none={rows.length === 0}
+        // A Request put off stands under Later in the fold above this list: the list is not empty to the eye, so it says nothing is put away.
+        none={rows.length === 0 && !(filter === 'later' && requests.parked.length > 0)}
         // An open Request waits on the owner in its own group, so there is nothing to cheer (or to call done) beside it.
         pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />

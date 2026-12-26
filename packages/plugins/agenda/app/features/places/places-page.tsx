@@ -112,7 +112,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows, requests.rows)}
+          counts={inboxCounts(open.list.rows, requests.rows, requests.parked)}
           cut={cut}
           filter={filter}
           menu={

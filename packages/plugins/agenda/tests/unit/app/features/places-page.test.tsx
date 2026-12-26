@@ -395,6 +395,9 @@ describe('Requests', () => {
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
     expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
     expect(titles(root, 'inbox')).toEqual([]);
+    // Later's number counts it, and the list under it does not say nothing is put away while it is.
+    expect(root.querySelector('[data-inbox-filter="later"]')?.textContent).toBe('Later 1');
+    expect(root.textContent).not.toContain('Nothing is put away for later.');
   });
 });
 
