@@ -31,31 +31,36 @@ const findDirs = async (root: string, name: string, depth = 6): Promise<string[]
 };
 
 beforeAll(async () => {
-  const user = await mkdtemp(join(tmpdir(), 'fy-user-home-'));
+  // The daemon's own idea of the computer's home is fixed when the process starts (os.homedir ignores a later process.env.HOME), so the
+  // invented home is handed in from outside: HOME=<dir> bun test, FY_USER_HOME=<dir>.
+  const user = process.env.FY_USER_HOME ?? (await mkdtemp(join(tmpdir(), 'fy-user-home-')));
   await mkdir(join(user, '.claude'), { recursive: true });
-  const signInFile = JSON.stringify({ claudeAiOauth: { accessToken: 'fake-access', refreshToken: 'fake-refresh', expiresAt: NOW + 3_600_000 } });
+  const signInFile = JSON.stringify({
+    claudeAiOauth: { accessToken: 'fake-access', refreshToken: 'fake-refresh', expiresAt: NOW + 3_600_000 },
+  });
   await writeFile(join(user, '.claude', '.credentials.json'), signInFile, { mode: 0o600 });
-  process.env.HOME = user;
+  if (process.env.FY_USER_HOME === undefined) process.env.HOME = user;
   world = await startWorld({ seed: 12, board: false });
   // HOME stays the invented one: the daemon reads the computer's home lazily.
   // The 64 percent arrives as a ferret's status line hands it in: the real `fy statusline`, with the login named in its environment.
   const folderPath0 = join(world.daemon.home, 'state', 'logins', 'credentials', 'terminal');
   folderPath = folderPath0;
-  const payload = JSON.stringify({
-    rate_limits: {
-      five_hour: { used_percentage: 10, resets_at: Math.trunc((NOW + 2 * 3_600_000) / 1000) },
-      seven_day: { used_percentage: 64, resets_at: Math.trunc((NOW + 3 * 86_400_000) / 1000) },
-    },
-  });
-  const child = Bun.spawn({
-    cmd: ['bun', join(process.cwd(), 'packages/cli/bin/fy.ts'), 'statusline'],
-    env: { ...process.env, FY_HOME: world.daemon.home, FY_CREDENTIAL: 'terminal', HOME: user },
-    stdin: new TextEncoder().encode(payload),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  console.log(`STATUSLINE exit ${await child.exited} ${(await new Response(child.stderr).text()).slice(0, 300)}`);
-  console.log(`USAGE FILE ${(await readdir(folderPath0).catch(() => ['missing'])).join(',')}`);
+  const writeNumber = async (percent: number) => {
+    const payload = JSON.stringify({
+      rate_limits: {
+        five_hour: { used_percentage: 10, resets_at: Math.trunc((NOW + 2 * 3_600_000) / 1000) },
+        seven_day: { used_percentage: percent, resets_at: Math.trunc((NOW + 3 * 86_400_000) / 1000) },
+      },
+    });
+    const child = Bun.spawn({
+      cmd: ['bun', join(process.cwd(), 'packages/cli/bin/fy.ts'), 'statusline'],
+      env: { ...process.env, FY_HOME: world.daemon.home, FY_CREDENTIAL: 'terminal', HOME: user },
+      stdin: new TextEncoder().encode(payload),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    console.log(`STATUSLINE ${percent} exit ${await child.exited}`);
+  };
   const staged = await world.adminCall('POST', '/v1/logins/changes', {
     kind: 'login.add',
     id: 'terminal',
@@ -63,8 +68,17 @@ beforeAll(async () => {
     store: 'host',
   });
   if (staged.status !== 200) throw new Error(`stage ${staged.status} ${staged.text.slice(0, 300)}`);
-  const applied = await world.adminCall('POST', `/v1/logins/changes/${(JSON.parse(staged.text) as { id: string }).id}/apply`, {});
+  const applied = await world.adminCall(
+    'POST',
+    `/v1/logins/changes/${(JSON.parse(staged.text) as { id: string }).id}/apply`,
+    {},
+  );
   if (applied.status !== 200) throw new Error(`apply ${applied.status} ${applied.text.slice(0, 300)}`);
+  // one look first (the list), then the number as a ferret's status line hands it in: 63, then 64
+  await world.adminCall('GET', '/v1/logins');
+  await writeNumber(63);
+  await world.adminCall('GET', '/v1/logins');
+  await writeNumber(64);
   const target = await world.pairTarget();
   ({ page } = await world.phone());
   await page.goto(target.url);
