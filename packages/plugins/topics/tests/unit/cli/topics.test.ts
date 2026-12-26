@@ -340,6 +340,7 @@ describe('fy topic show --changes', () => {
 
   for (const kind of ['topic'] as const) {
     const id = 'A1';
+    const word = 'T1';
     const route = 'GET /v1/topics/:id';
     const verb = 'topic show <id>';
     const body = TOPIC_READ.topic;
@@ -357,7 +358,7 @@ describe('fy topic show --changes', () => {
           [`${route}/previous`]: { of: `${id}.v3`, at: PREVIOUS.at, [kind]: { ...body, premise: 'Ship Tuesday' } },
         },
       );
-      expect(await r.verb(verb, [id], { changes: true })).toBe(0);
+      expect(await r.verb(verb, [word], { changes: true })).toBe(0);
       expect(r.calls.map(call => call.route)).toEqual([route, `${route}/previous`, route, `${route}/previous`]);
       expect(r.out.join('\n')).toContain('- Ship Tuesday\n\n+ Ship Wednesday');
       expect(r.out.join('\n')).not.toContain('nothing changed');
@@ -371,7 +372,7 @@ describe('fy topic show --changes', () => {
           [`${route}/previous`]: { of: `${id}.v3`, at: PREVIOUS.at, [kind]: body },
         },
       );
-      expect(await r.verb(verb, [id], { changes: true })).toBe(1);
+      expect(await r.verb(verb, [word], { changes: true })).toBe(1);
       expect(r.calls).toHaveLength(4);
       expect(r.out).toEqual([]);
       expect(r.err.join('\n')).toContain('is being rewritten right now, try again');
@@ -385,7 +386,8 @@ describe('fy topic show --changes', () => {
           [`${route}/previous`]: { of: `${id}.v2`, at: PREVIOUS.at, [kind]: body },
         },
       );
-      expect(await r.verb(verb, [id], { changes: true })).toBe(1);
+      expect(await r.verb(verb, [word], { changes: true })).toBe(1);
+      expect(r.calls.map(call => call.route)).toContain(route);
       expect(r.out).toEqual([]);
     });
   }
