@@ -7,6 +7,8 @@ import {
   type StepperFacts,
   UNKNOWN_FACTS,
   hasKnownOpenStep,
+  holdsPage,
+  lineWords,
   withFact,
 } from '../../../app/features/stepper/stepper-model.ts';
 
@@ -22,7 +24,13 @@ const states = (input: StepperFacts): string[] => deriveSteps(input).map(step =>
 describe('the first-run stepper derivation', () => {
   it('lists the five steps in the owner’s order', () => {
     expect(deriveSteps(UNKNOWN_FACTS).map(step => step.id)).toEqual([...STEP_IDS]);
-    expect(deriveSteps(UNKNOWN_FACTS).map(step => step.title)).toEqual(['Pair', 'Passkey', 'Name', 'Setup', 'Project']);
+    expect(deriveSteps(UNKNOWN_FACTS).map(step => step.title)).toEqual([
+      'Paired',
+      'Passkey',
+      'Name',
+      'Setup',
+      'Project',
+    ]);
   });
 
   it('a fresh machine: paired, everything else open, the passkey the one to do now', () => {
@@ -98,5 +106,31 @@ describe('the first-run stepper derivation', () => {
     expect(hasKnownOpenStep(deriveSteps(facts({ passkey: 'locked', setup: 'locked' })))).toBe(false);
     expect(hasKnownOpenStep(deriveSteps(facts({ passkey: 'locked', setup: false })))).toBe(true);
     expect(hasKnownOpenStep(deriveSteps(facts({})))).toBe(false);
+  });
+});
+
+describe('what holds the page, and what the line says', () => {
+  const ALL_HELD: StepperFacts = { passkey: true, name: true, setup: true, project: true };
+
+  it('holds the page ALONE only while Setup itself is open', () => {
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, setup: false }))).toBe(true);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, passkey: false, setup: false }))).toBe(true);
+    // Setup done, a passkey, a name or a project left: Home stays whole under one line.
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, passkey: false }))).toBe(false);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, name: false }))).toBe(false);
+    expect(holdsPage(deriveSteps({ ...ALL_HELD, project: false }))).toBe(false);
+    // Nothing open at all holds nothing.
+    expect(holdsPage(deriveSteps(ALL_HELD))).toBe(false);
+  });
+
+  it('says "Last step: add a passkey" for one step, and counts for more; a short form leaves the reason out', () => {
+    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false }), true)).toBe(
+      'Last step: add a passkey, so only you can open this computer from here',
+    );
+    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false }), false)).toBe('Last step: add a passkey');
+    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false, project: false }), false)).toBe(
+      '2 steps left: add a passkey',
+    );
+    expect(lineWords(deriveSteps({ ...ALL_HELD, project: false }), false)).toBe('Last step: add a project');
   });
 });

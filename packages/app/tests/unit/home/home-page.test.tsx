@@ -237,6 +237,9 @@ describe('a computer’s first page', () => {
   test('keeps a place for what any plugin still puts in `daemon.status`, and draws each home place once', async () => {
     const { view, page } = await opened();
     expect(page().querySelectorAll('[data-testid="other"]').length).toBe(1);
+    // It stands over the columns, in the head (the first-run steps' line), never among them.
+    expect(page().querySelector('.fy-home__head [data-area="more"] [data-testid="other"]')).not.toBeNull();
+    expect(page().querySelector('.fy-home__columns [data-testid="other"]')).toBeNull();
     expect(page().querySelector('[data-area="left"]')?.textContent).toContain('What is left');
     await view.unmount();
   });
