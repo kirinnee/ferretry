@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
 import { SET_PROMISE, READS_TAG } from '../../../app/features/input/secret-set-card.tsx';
+import { pasteRoute, titleWords } from '../../../app/lib/input-card.ts';
 import { InputRequestSchema, unpadInputValue } from '../../../contract/index.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { interact, mount, must } from '../../support/app/dom.ts';
@@ -308,6 +309,14 @@ describe('the card of many secrets', () => {
       if (original === undefined) Reflect.deleteProperty(document, 'visibilityState');
       else Object.defineProperty(document, 'visibilityState', original);
     }
+  });
+
+  it('should title the request by how many secrets it asks for, and name the store when a paste looks at the secret store', () => {
+    expect(titleWords(setRequest(), 'Hadi')).toBe('^A7 · Hadi needs secrets');
+    const one = setRequest({ target: { kind: 'secrets', key: 'set', rows: ROWS.slice(0, 1) } });
+    expect(titleWords(one, 'Hadi')).toBe('^A7 · Hadi needs a secret');
+    const pasted = { ...setRequest(), source: { kind: 'sealed', name: 'vercel', from: { kind: 'clipboard' } } };
+    expect(pasteRoute(pasted as unknown as Parameters<typeof pasteRoute>[0])?.to).toBe('the secret store');
   });
 
   it('should keep the same press id after a lost answer, and take a new one after the daemon refused', async () => {
