@@ -129,6 +129,14 @@ function paneAnswered(events: readonly TranscriptEvent[], open: Question): boole
   );
 }
 
+/** THROWAWAY (count-callers): names a look for the disk counter; runs it plainly when the counter is not there. */
+const counted = <T>(name: string, run: () => T): T => {
+  const count = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('fy.count-callers')] as
+    | ((name: string, run: () => T) => T)
+    | undefined;
+  return count === undefined ? run() : count(name, run);
+};
+
 /** The harness whose asking leaves a hook file: Claude Code's. */
 const CLAUDE_CODE = 'claude-code';
 /** The harness whose asking is read from its transcript: Codex's `request_user_input`. */
@@ -195,7 +203,12 @@ export class QuestionWatch {
    */
   async look(ferret: string, harness?: string, working = true): Promise<void> {
     const previous = this.#looking.get(ferret) ?? Promise.resolve();
-    const mine = previous.catch(() => undefined).then(async () => await this.#lookNow(ferret, harness, working));
+    const mine = previous.catch(() => undefined).then(
+      async () =>
+        await counted(`look: question watch, ${working ? 'working' : 'idle'}`, () =>
+          this.#lookNow(ferret, harness, working),
+        ),
+    );
     this.#looking.set(ferret, mine);
     try {
       await mine;

@@ -2,6 +2,7 @@ import type { Duration } from '@ferretry/std';
 import { milliseconds } from '@ferretry/std';
 import type { Pacer } from '../contract/pacer.ts';
 import type { Cancel, Clock, JobSchedule, JobSpec, JobsPort, Log } from '../contract/ports.ts';
+import { counted } from './count-callers.ts';
 import type { SliceLog } from './pacer.ts';
 
 /** What `fy doctor` hears about a job. */
@@ -262,7 +263,9 @@ export class JobRunner {
       try {
         const { signal } = job.controller;
         const slices = this.options.slices;
-        await (slices === undefined ? job.spec.run(signal) : slices.job(job.key, () => job.spec.run(signal)));
+        await counted(`job: ${job.key}`, () =>
+          slices === undefined ? job.spec.run(signal) : slices.job(job.key, () => job.spec.run(signal)),
+        );
         job.runs += 1;
         job.consecutive = 0;
       } catch (error) {
