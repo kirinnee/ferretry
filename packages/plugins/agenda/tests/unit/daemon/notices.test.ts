@@ -72,16 +72,26 @@ function world(start?: NoticesFile) {
 const fromFerret = { raisedBy: 'agent', from: 'f1', about: { kind: 'ferret', ref: 'f1' } } as Partial<RaiseInput>;
 const named = (id: AskId, version = 1) => ({ id, version });
 
+const BEFORE = at('2026-12-27T16:59:59.000Z');
+const ofFerret = { raisedBy: 'agent', raiser: 'f1', from: 'f1' } as const;
+
 describe('noticeAs', () => {
   test('a notice waits for a Got it, unless it only tells or was there before notices counted', () => {
     expect(noticeAs(row({}), file())).toBe('counts');
     expect(noticeAs(row({ told: true }), file())).toBe('told');
-    expect(noticeAs(row({ at: at('2026-12-27T16:59:59.000Z') }), file())).toBe('old');
+    expect(noticeAs(row({ ...ofFerret, at: BEFORE }), file())).toBe('old');
     expect(noticeAs(row({ told: true, at: at('2026-12-27T16:59:59.000Z') }), file())).toBe('told');
   });
 
-  test('a spend limit that still stands waits for him however old it is: it closes itself once it no longer holds', () => {
-    expect(noticeAs(row({ raiser: 'usage', at: at('2026-12-27T16:59:59.000Z') }), file())).toBe('counts');
+  test('a notice of the computer that still stands counts however old it is: a spend limit, a login that ends soon, the Warden', () => {
+    for (const raiser of ['usage', 'logins', 'warden'])
+      expect([raiser, noticeAs(row({ raiser, at: BEFORE }), file())]).toEqual([raiser, 'counts']);
+  });
+
+  test('a ferret’s from before is news again with new words, or when its item is finished after', () => {
+    const old = { ...ofFerret, at: BEFORE };
+    expect(noticeAs(row({ ...old, saidAt: '2026-12-27T16:59:59.500Z' }), file())).toBe('old');
+    expect(noticeAs(row({ ...old, saidAt: '2026-12-27T17:00:00.001Z' }), file())).toBe('counts');
   });
 
   test('seen is for exactly the words that were drawn: new words come back', () => {

@@ -59,6 +59,9 @@ describe('the groups', () => {
     ]);
     expect(needsYouCount(rows)).toBe(2);
     expect(groupOf(row(6, { type: 'notice', noticeAs: 'counts', waiting: 'snoozed' }))).toBe('later');
+    const result = row(7, { type: 'notice', noticeAs: 'counts', waiting: 'ferret' });
+    expect(groupOf(result), 'the result of an item he had answered waits on nobody').toBe('info');
+    expect(needsYouCount([result])).toBe(0);
   });
 
   it('has the deck take the questions first too, however urgent a Got it is', () => {

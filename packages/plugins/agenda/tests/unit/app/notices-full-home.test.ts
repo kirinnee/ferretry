@@ -109,8 +109,7 @@ describe('the number on a made-up full home', () => {
     });
   });
 
-  it('is 6 on the first day: of what was there before only the two spend limits that still hold count', async () => {
-    const first = by(await home('2030-01-01T00:00:00.000Z'));
-    expect(first).toMatchObject({ 'questions of ferrets': 4, money: 2, all: 6 });
+  it('is 19 on the first day: of what was there before only the notices of ferrets do not count', async () => {
+    expect(by(await home('2030-01-01T00:00:00.000Z'))).toMatchObject({ 'notices of ferrets': 0, all: 19 });
   });
 });

@@ -37,14 +37,17 @@ export const SEEN_KEPT = 500;
 const isPlain = (row: Pick<AskRow, 'type' | 'state' | 'request'>): boolean =>
   row.type === 'notice' && row.state === 'open' && row.request === undefined;
 
-/** Budgets close their own notice once it no longer holds, so one that still stands is true and waits for him, however old it is. */
-const NEVER_OLD = 'usage';
+/**
+ * A FERRET's notice whose last words are from before notices counted. New words, or an item finished since, are news. The computer's own are never old:
+ * whoever raised one ends it once it no longer holds, so what still stands is true and waits for him.
+ */
+const isOld = (row: AskRow, since: string): boolean => row.raisedBy === 'agent' && (row.saidAt ?? row.at) < since;
 
 /** Where one row stands; nothing for a row that is no open notice. With no file at all it counts: the safe side. */
 export function noticeAs(row: AskRow, file: NoticesFile | undefined): NoticeAs | undefined {
   if (!isPlain(row)) return undefined;
   if (row.told === true) return file?.seen[row.id]?.version === row.version ? 'seen' : 'told';
-  return file !== undefined && row.at < file.since && row.raiser !== NEVER_OLD ? 'old' : 'counts';
+  return file !== undefined && isOld(row, file.since) ? 'old' : 'counts';
 }
 
 export class Notices {

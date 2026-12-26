@@ -116,7 +116,10 @@ export function InboxPlace({
   const cutOpen = typeof open.list.next === 'string';
   const current = piled.length === 0 ? rows : rows.filter(row => !piled.includes(row));
   const box = useRef<HTMLElement | null>(null);
-  const told = rows.flatMap(row => (row.noticeAs === 'told' ? [`${row.id}:${String(row.version)}`] : [])).join(',');
+  // A held list is watched by nobody, so the live one with the same rows must start the watching: held is part of what was drawn.
+  const told = open.list.held
+    ? 'held'
+    : rows.flatMap(row => (row.noticeAs === 'told' ? [`${row.id}:${String(row.version)}`] : [])).join(',');
   useSeenRows(runtime, box, told, filter === 'updates');
   const sortKey = rows.map(each => each.id).join(',');
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are compared by their ids

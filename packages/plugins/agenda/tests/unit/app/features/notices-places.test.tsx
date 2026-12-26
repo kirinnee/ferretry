@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
-import { click, mountShell, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 import { calledOn, placesWorld } from '../../../support/app/places-world.ts';
 import { row } from '../../../support/app/ask-world.ts';
 
@@ -22,7 +22,11 @@ let clock: ManualClock;
 class Screen {
   static open: Screen[] = [];
   readonly #rows = new Set<Element>();
-  constructor(private readonly heard: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+  constructor(
+    private readonly heard: (
+      entries: { target: Element; isIntersecting: boolean; intersectionRatio: number }[],
+    ) => void,
+  ) {
     Screen.open.push(this);
   }
   observe(row: Element): void {
@@ -32,10 +36,12 @@ class Screen {
   disconnect(): void {
     this.#rows.clear();
   }
-  static move(id: string, isIntersecting: boolean): void {
+  /** `ratio`: how much of the row is on the screen. A browser calls a mere strip intersecting too. */
+  static move(id: string, isIntersecting: boolean, ratio = isIntersecting ? 1 : 0): void {
     for (const screen of Screen.open)
       for (const target of screen.#rows)
-        if (target.getAttribute('data-ask') === id) screen.heard([{ target, isIntersecting }]);
+        if (target.getAttribute('data-ask') === id)
+          screen.heard([{ target, isIntersecting, intersectionRatio: ratio }]);
   }
 }
 const real = globalThis.IntersectionObserver;
@@ -95,6 +101,41 @@ describe('a notice that only tells', () => {
     await show(root, 'updates');
     await show(root, 'needs');
     expect(sent(world), 'nothing was on the screen this time').toHaveLength(1);
+  });
+
+  it('is seen in a list that was first drawn from what this device held, with the same rows', async () => {
+    const world = placesWorld({ open: [notice(1, 'told')] });
+    world.daemon.routes = { [ROUTE]: () => ({ done: [] }) };
+    const open = async () => {
+      const { runtime } = tableOf(world, DAEMON);
+      mounted = await mountShell(
+        <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />,
+      );
+      return mounted.container;
+    };
+    await show(await open(), 'updates');
+    await mounted?.unmount();
+    world.daemon.refuse = 503;
+    const root = await open();
+    await show(root, 'updates');
+    expect(root.querySelector('[data-asks-held]')).not.toBeNull();
+    expect(root.querySelector('[data-told]'), 'nobody watches a held row').toBeNull();
+    world.daemon.refuse = undefined;
+    await interact(() => world.changed());
+    await spin();
+    expect(root.querySelector('[data-asks-held]')).toBeNull();
+    const before = sent(world).length;
+    await interact(() => Screen.move('A1', true));
+    await show(root, 'needs');
+    expect(sent(world).slice(before)).toEqual([{ act: 'seen', asks: [{ id: 'A1', version: 1 }] }]);
+  });
+
+  it('is not seen when only a strip of its row was on the screen', async () => {
+    const { root, world } = await draw([notice(1, 'told')]);
+    await show(root, 'updates');
+    await interact(() => Screen.move('A1', true, 0.2));
+    await show(root, 'needs');
+    expect(sent(world)).toEqual([]);
   });
 
   it('is not seen while the page is behind another; it is once the page is in front, and then put away', async () => {

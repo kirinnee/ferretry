@@ -75,6 +75,35 @@ test('the start-up kick indexes an ask a crash left marked: no write and no sear
   expect(found.partial).toBe(false);
 });
 
+describe('since when a notice says what it says', () => {
+  test('a ferret’s row says it once the words are newer than the raise: reworded, or its item finished; the computer’s and an unchanged one do not', async () => {
+    const rig = await fresh();
+    const mine = rig.service().view('f1');
+    const of = (n: number, extra: Partial<RaiseInput> = {}): RaiseInput =>
+      ask(n, { raisedBy: 'agent', from: 'f1', about: { kind: 'ferret', ref: 'f1' }, ...extra });
+    const standing = (requestId: string) => ({ requestId, raiseKey: 'bench', mode: 'standing' as const });
+    const still = await mine.raise(of(1, { kind: 'notice' }), { requestId: 'n1' });
+    const reworded = await mine.raise(of(2, { kind: 'notice' }), standing('n2'));
+    const finished = await mine.raise(of(3), { requestId: 'n3' });
+    const machine = rig.service().view('plugin-a');
+    const computer = await machine.raise(ask(4, { kind: 'notice' }), standing('n4'));
+    await mine.raise(of(2, { kind: 'notice', why: 'other words' }), standing('n5'));
+    await rig.service().finish(finished, 'It is painted.', { requestId: 'n6', by: 'f1' });
+    await machine.raise(ask(4, { kind: 'notice', why: 'other words' }), standing('n7'));
+    const rows = (
+      await rig
+        .service()
+        .view('agenda')
+        .find({ state: ['open'] })
+    ).rows;
+    const said = (ref: AskRef) => {
+      const row = rows.find(each => each.id === ref);
+      return row === undefined ? 'no row' : row.saidAt === undefined ? 'nothing' : row.saidAt > row.at;
+    };
+    expect([still, reworded, finished, computer].map(said)).toEqual(['nothing', true, true, 'nothing']);
+  });
+});
+
 describe('a bare Got it on a notice', () => {
   test('is recorded like any other answer and typed into no ferret; one with words is told to it', async () => {
     const rig = await fresh();

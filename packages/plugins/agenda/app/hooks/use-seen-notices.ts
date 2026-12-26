@@ -51,7 +51,8 @@ export function useSeenRows(
     const watch = new IntersectionObserver(
       entries => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) {
+          // Not `isIntersecting`: that is true for a strip of a row too, and the first call comes for every row whatever the threshold.
+          if (entry.intersectionRatio < MOST_OF_IT) {
             inside.current.delete(entry.target);
             continue;
           }

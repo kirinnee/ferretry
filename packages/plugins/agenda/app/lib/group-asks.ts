@@ -41,7 +41,8 @@ export const hasNewAnswer = (row: Pick<AskRow, 'type' | 'waiting'>): boolean =>
 /** The group one open row belongs to; none for a topic, which asks for nothing. */
 export const groupOf = (row: Pick<AskRow, 'type' | 'waiting' | 'noticeAs'>): GroupId | undefined => {
   if (row.type === 'topic' || row.noticeAs === 'seen') return undefined;
-  if (row.type === 'notice' && row.noticeAs !== 'counts') return 'info';
+  // One that waits on its ferret is the result of an item he had answered: it is there to be read.
+  if (row.type === 'notice' && (row.noticeAs !== 'counts' || row.waiting === 'ferret')) return 'info';
   if (row.waiting === 'owner') return 'needs-you';
   if (row.waiting === 'snoozed') return 'later';
   return hasNewAnswer(row) ? 'answers' : 'waiting';

@@ -826,10 +826,11 @@ them ask. A bare Got it is recorded and wakes no ferret; one with words is told 
   beside it in `state/agenda/notices.json`; closed, it would come back as a new one at the raiser's next look. A ferret's own and a word about a
   rule have one raise key for life and nobody who comes back, so being seen ends them, as an answer that is told to nobody. Both stand under
   **Done** as "Seen".
-- **Older notices** are those raised before notices counted on this machine, except a spend limit's, which closes itself when it no longer holds (`since` in the same file: written once, at the first start with this
-  rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates as one closed row ("3 older notices")
-  with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no ferret. One whose words change stays
-  among them until it is pressed. More than five of the Warden's about single ferrets are one row too ("Warden: 6 ferrets to look at") and count
+- **Older notices** are those of FERRETS whose last words are from before notices counted on this machine (`since` in the same file: written once,
+  at the first start with this rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates as one
+  closed row ("3 older notices") with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no
+  ferret. New words, or an item finished since, are news and count (`saidAt` on the row, read from the version the words were kept with). A notice of
+  the computer is never older: whoever raised it ends it once it no longer holds, so one that still stands counts. More than five of the Warden's about single ferrets are one row too ("Warden: 6 ferrets to look at") and count
   as one; there the press for all stands only in the opened list.
 - The file keeps 500 marks. The marks of notices that are over go first, so one that still stands stays seen.
 
