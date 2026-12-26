@@ -21,7 +21,7 @@ import { join } from 'node:path';
 /** The talking ferret's id: the shape `fy` mints (`<time>-<random>`). */
 export const TALK_FERRET = 'mwbn0003-5e55c4ee';
 /** The talking ferret's own bearer (made up; only its digest is written), for a test that calls the agent tools AS the ferret. */
-export const TALK_TOKEN = 'fys_made-up-talking-ferret-token-0000000000000000';
+export const TALK_TOKEN = 'fys_made-up-talking-ferret-bearer-0000000000000';
 /** The synthetic secret name the talking ferret's login names (its value is invented and goes nowhere). */
 const TALK_SECRET = 'BN_TALK_TOKEN';
 const AT = '2026-12-02T10:00:00.000Z';
