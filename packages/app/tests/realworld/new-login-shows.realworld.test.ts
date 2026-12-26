@@ -40,7 +40,7 @@ beforeAll(async () => {
   await page
     .waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 })
     .catch(async () => {
-      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click();
+      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).first().click();
       await page.waitForURL(url => !url.pathname.startsWith('/pair'), { timeout: 60_000 });
     });
 });

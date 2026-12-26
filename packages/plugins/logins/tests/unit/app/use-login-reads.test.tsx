@@ -42,7 +42,8 @@ const start = async (holding?: { current: ReadonlySet<string> }) => {
   view = await mount(<Page />);
   const container = view.container;
   return {
-    shows: () => container.textContent,
+    shows: () => container.textContent?.split(' | ')[0],
+    statuses: () => container.textContent?.split(' | ')[1],
     reload: () => interact(() => void reload()),
     changed: () =>
       interact(() => {
@@ -82,7 +83,7 @@ describe('a read in the background brings a login that was added or removed', ()
     await page.answerAll(0, ['one', 10], ['two', 20]);
     await page.changed();
     await page.answerAll(1, ['one', 15], ['two', 25], ['three', 5]);
-    expect(page.shows()).toStartWith('one 15, two 25, three 5 |');
+    expect(page.shows()).toBe('one 15, two 25, three 5');
     expect(page.reads()).toBe(2);
   });
 
@@ -93,11 +94,11 @@ describe('a read in the background brings a login that was added or removed', ()
     await page.changed();
     await page.answerAll(1, ['one', 10]);
     // `three` is gone; `two` stays while it is open, keeping what it showed.
-    expect(page.shows()).toStartWith('one 10, two 20 |');
+    expect(page.shows()).toBe('one 10, two 20');
     // Leaving the page is the moment the held-back change is shown.
     holding.current = new Set();
     await page.settle();
-    expect(page.shows()).toStartWith('one 10 |');
+    expect(page.shows()).toBe('one 10');
   });
 });
 
@@ -107,10 +108,10 @@ describe('a login the background added is not yet held by the page', () => {
     await page.answerStatus(0, ['one', 'ready']);
     await page.changed();
     await page.answerStatus(1, ['one', 'ready'], ['new', 'needs_sign_in']);
-    expect(page.shows()).toEndWith('| one ready, new needs_sign_in');
+    expect(page.statuses()).toBe('one ready, new needs_sign_in');
     await page.changed();
     await page.answerStatus(2, ['one', 'ready'], ['new', 'ready']);
-    expect(page.shows()).toEndWith('| one ready, new ready');
+    expect(page.statuses()).toBe('one ready, new ready');
   });
 
   it('keeps a login it holds open as it is, and the logins that were there before, still', async () => {
@@ -123,7 +124,7 @@ describe('a login the background added is not yet held by the page', () => {
     await page.changed();
     await page.answerStatus(2, ['one', 'needs_sign_in'], ['new', 'ready']);
     // `one` was there before: it keeps still but its numbers; `new` is open: it keeps what it shows.
-    expect(page.shows()).toEndWith('| one ready, new needs_sign_in');
+    expect(page.statuses()).toBe('one ready, new needs_sign_in');
   });
 
   it('is held by the page after a whole read: later background reads take only its numbers', async () => {
@@ -135,7 +136,7 @@ describe('a login the background added is not yet held by the page', () => {
     await page.answerStatus(2, ['one', 'ready'], ['new', 'needs_sign_in']);
     await page.changed();
     await page.answerStatus(3, ['one', 'ready'], ['new', 'ready']);
-    expect(page.shows()).toEndWith('| one ready, new needs_sign_in');
+    expect(page.statuses()).toBe('one ready, new needs_sign_in');
   });
 });
 
@@ -189,7 +190,7 @@ describe('reads of the logins that overlap', () => {
     await page.answer(0, 'one', 10);
     await page.changed();
     await page.fail(1);
-    expect(page.shows()).toStartWith('one 10 |');
+    expect(page.shows()).toBe('one 10');
     await page.reload();
     await page.fail(2);
     expect(page.shows()).toBe('failed');
