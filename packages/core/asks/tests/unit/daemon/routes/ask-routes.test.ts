@@ -199,6 +199,34 @@ describe('verbs 5.0 removed are refused as an invalid request (no special 410), 
   }
 });
 
+describe('a removed verb never wakes an item that is put off', () => {
+  test.each(REMOVED_ACTIONS)('%s, with a whole body, is refused and the item stays put off', async action => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: `Put off ${action}` })),
+    );
+    const id = added.items.find(item => item.subject === `Put off ${action}`)?.id as string;
+    await send(FERRET, device('phone'), { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' });
+    const whole = {
+      action,
+      id,
+      step: 0,
+      done: true,
+      note: 'n',
+      why: 'w',
+      from: 'A2',
+      text: 't',
+      mode: 'reply',
+      item: ADD,
+    };
+    for (const who of [human, agentIn(FERRET)]) expect((await send(FERRET, who, whole)).status).toBe(400);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.waiting).toBe('snoozed');
+  });
+});
+
 describe('who may do what', () => {
   test('a ferret writes only its own board; a stranger’s ask reads as an absent one on every route, byte for byte', async () => {
     const mine = AgendaSnapshotSchema.parse(
