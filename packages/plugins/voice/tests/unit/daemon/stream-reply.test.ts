@@ -587,11 +587,8 @@ describe('the voice stream: the reply voice', () => {
     release?.();
     await r.run(600);
     try {
-      expect(r.fake.spoken).toEqual([
-        'I looked through the logs',
-        'and the build failed',
-        'because one dependency was missing.',
-      ]);
+      // The first piece is made and sent; the second is being made (held at the gate), the third not yet asked for.
+      expect(r.fake.spoken).toEqual(['I looked through the logs', 'and the build failed']);
       expect(r.audio().some(unit => unit.samples > 0)).toBe(true);
       expect(r.audio().every(unit => unit.snapshot.audio?.last === false)).toBe(true);
     } finally {
