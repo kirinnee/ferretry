@@ -73,7 +73,9 @@ const HANGS: Behaviour = { answer: () => new Promise(() => {}) };
 /** An older daemon than the app: it answers, but its version does not fit. */
 const OLDER: Behaviour = {
   answer: request =>
-    request.path === '/v1/plugins' ? json(inventoryOf(CORE)) : json({ protocol: 1, version: '4.0.0', build: 1 }),
+    request.path === '/v1/plugins'
+      ? json(inventoryOf(CORE, { gate: { contract: 'another' } }))
+      : json({ protocol: 1, version: '4.0.0', build: 1 }),
 };
 
 const NOW = 1_800_000_000_000;
@@ -94,10 +96,10 @@ async function render(options: {
       deviceId: `dev-${computer.id}`,
       address: 'http://127.0.0.1:40245',
     });
-    transports.set(
-      computer.id,
-      computer.behaviour === 'none' ? undefined : new FakeTransport(computer.behaviour.answer),
-    );
+    const transport = computer.behaviour === 'none' ? undefined : new FakeTransport(computer.behaviour.answer);
+    // A machine that is simply up has its live feed open: that is what "answering" means.
+    if (transport !== undefined) transport.autoOpenFeed = true;
+    transports.set(computer.id, transport);
   }
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
@@ -167,7 +169,7 @@ describe('every way a computer can be dead leaves the three ways on, on the page
   test('d. it answers nothing for ever: after the grace the page stops waiting, says which and since when', async () => {
     const { view } = await render({ computers: [{ id: 'd1', name: 'Maple', behaviour: HANGS }], path: '/d/d1' });
     expectThreeWays(view, 'silent');
-    expect(view.container.querySelector('[data-stop-since]')?.textContent).toBe(silentLine('Maple', NOW, NOW));
+    expect(view.container.querySelector('[data-stop-since]')?.textContent).toBe(silentLine('Maple', NOW, Date.now()));
     expect(view.container.querySelector('h1')?.textContent).toBe("Maple isn't answering");
     // A page that only waits is gone: no loader stands on it.
     expect(view.container.querySelector('[data-loading]')).toBeNull();
