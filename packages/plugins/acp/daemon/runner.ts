@@ -39,7 +39,6 @@ import {
   NewSessionResultSchema,
   PromptResultSchema,
   type RpcFailure as ExtensionFailure,
-  type RunJournal,
   RESTART_CUT_OFF,
   RESTART_LEFTOVER,
   SessionUpdateSchema,
@@ -50,19 +49,15 @@ import {
 import type { AcpHarnessDirectory } from '../contract/harness-entry.ts';
 import { AgentChild, type AgentPeer, type RpcFailure as ChildFailure } from './adapters/child.ts';
 import { type HeldLine, HeldAgentChild, RunSteps } from './adapters/held-agent.ts';
+import { HeldJoins } from './held-join.ts';
 import {
   BIG_PROMPT_BYTES,
-  endBlind,
   endExact,
-  endThen,
-  liveOfRun,
   queueHasRoom,
   runFits,
   ferretOfHandle,
   type HeldDeps,
-  otherFormat,
   SAID,
-  SIGN_WAIT_MS,
   withoutPrompt,
 } from './held-runs.ts';
 import type { ChildLedger } from './adapters/children.ts';
@@ -243,14 +238,30 @@ export class AcpRunner implements Runner, AcpApi {
   #reaped: Promise<void> | undefined;
   /** The harnesses' own answer to "ask or allow once", read at the moment a question comes, for an agent that was joined again. */
   readonly #modes = new Map<string, (ferret: string) => 'ask' | 'allow-once'>();
-  /** Each held ferret's join (boot): every door of that ferret waits for it, no other ferret does. */
-  readonly #joins = new Map<FerretId, Promise<void>>();
-  /** The boot's listing of the runs: every door waits for it, then for its own ferret's join. */
-  #booted: Promise<void> | undefined;
-  /** Ferrets whose held agent could not be proved gone: nothing is started beside it, and it is never "gone". */
-  readonly #stuck = new Map<FerretId, AcpRun | undefined>();
 
-  constructor(private readonly deps: AcpDeps) {}
+  readonly #held: HeldJoins;
+
+  constructor(private readonly deps: AcpDeps) {
+    this.#held = new HeldJoins(deps, {
+      events: live => this.#events(live),
+      askPorts: live => this.#askPorts(live),
+      commitFailed: (ferret, error) => this.#commitFailed(ferret, error),
+      stepEnd: async (live, line) => await this.#stepEnd(live, line),
+      register: live => {
+        this.#owned.add(live);
+        this.#byHandle.set(live.handle, live);
+        this.#byFerret.set(live.ferret, live);
+      },
+      resumePrompt: async (live, keeper, id) => await this.#resumePrompt(live, keeper, id),
+      unsure: live => this.#unsure(live),
+      startPrompt: (live, text) => this.#startPrompt(live, text),
+    });
+  }
+
+  /** Boot: every run on the disk is joined (each ferret's doors wait for its own join, and for no other). */
+  boot(): void {
+    this.#held.boot();
+  }
 
   /** A harness says how its ferrets' questions are met (a function read NOW, so a changed setting counts); none said, they are asked. */
   permissionsFor(harness: string, resolve: (ferret: string) => 'ask' | 'allow-once'): void {
@@ -259,19 +270,6 @@ export class AcpRunner implements Runner, AcpApi {
 
   #modeOf(live: Live): 'ask' | 'allow-once' {
     return live.fromRun ? (this.#modes.get(live.harness)?.(live.ferret) ?? 'ask') : live.permissions;
-  }
-
-  /** A door of the runner: waits for the boot's join of THAT ferret (a handle names it), never for another's. */
-  async #ready(whose: string | undefined): Promise<void> {
-    if (this.#booted === undefined) return;
-    await this.#booted;
-    const ferret =
-      whose === undefined
-        ? undefined
-        : this.#joins.has(whose as FerretId)
-          ? (whose as FerretId)
-          : ferretOfHandle(whose);
-    if (ferret !== undefined) await this.#joins.get(ferret);
   }
 
   harnesses(): AcpHarnessDirectory | undefined {
@@ -310,18 +308,19 @@ export class AcpRunner implements Runner, AcpApi {
    * or start runs it and every later one waits for it (so a resume never races an old agent for the same ferret). The ferrets it ended say so when they are next settled.
    */
   reap(): Promise<void> {
-    this.#reaped ??= (
-      this.deps.held === undefined ? Promise.resolve([]) : this.deps.held.journals.list().catch(() => [])
-    )
-      .then(kept => this.deps.children.reap(new Set(kept)))
-      .then(
-        ferrets => {
-          for (const ferret of ferrets) this.#leftovers.add(ferret);
-          if (ferrets.length > 0)
-            this.deps.log.warn('ACP agents the previous daemon left running were stopped', { count: ferrets.length });
-        },
-        () => undefined,
-      );
+    this.#reaped ??= (async () => {
+      // The runs on the disk are joined, never ended here. A list that fails is NOT "no runs": nothing is ended on that guess, and no
+      // ferret is called gone (see `#unlisted`).
+      const kept = this.deps.held === undefined ? [] : await this.deps.held.journals.list().catch(() => undefined);
+      if (kept === undefined) {
+        this.#held.unlisted = true;
+        return;
+      }
+      const ferrets = await this.deps.children.reap(new Set(kept));
+      for (const ferret of ferrets) this.#leftovers.add(ferret);
+      if (ferrets.length > 0)
+        this.deps.log.warn('ACP agents the previous daemon left running were stopped', { count: ferrets.length });
+    })().catch(() => undefined);
     return this.#reaped;
   }
 
@@ -337,9 +336,9 @@ export class AcpRunner implements Runner, AcpApi {
 
   /** One ferret has one agent, and one start at a time: a second start while the first is coming up is refused, not raced. */
   async #launch(spec: RunSpec, conversation: string | undefined): Promise<Result<RunningFerret, StartRefusal>> {
-    await this.#ready(spec.ferret);
+    await this.#held.ready(spec.ferret);
     // A held agent that could not be proved gone: nothing is started beside it.
-    if (this.#stuck.has(spec.ferret)) return err('failed');
+    if (this.#held.stuck.has(spec.ferret) || this.#held.unlisted) return err('failed');
     if (this.#starting.has(spec.ferret)) {
       this.deps.log.warn('an ACP start was refused: this ferret is already starting an agent', { ferret: spec.ferret });
       return err('failed');
@@ -717,111 +716,6 @@ export class AcpRunner implements Runner, AcpApi {
     await steps.commit().catch(() => this.#commitFailed(live.ferret));
   }
 
-  /** Boot: every run on the disk is joined. Each ferret's doors wait for its own join, and for no other. */
-  boot(): void {
-    const journals = this.deps.held?.journals;
-    if (journals === undefined) return;
-    this.#booted = journals.list().then(
-      ferrets => {
-        for (const ferret of ferrets)
-          this.#joins.set(
-            ferret,
-            this.#join(ferret).catch(() => {
-              // A join that broke is never "gone": nothing is started beside the agent until it is proved ended.
-              this.#stuck.set(ferret, undefined);
-            }),
-          );
-      },
-      () => undefined,
-    );
-  }
-
-  async #join(ferret: FerretId): Promise<void> {
-    const held = this.deps.held;
-    if (held === undefined) return;
-    const opened = await held.journals.open(ferret).catch(() => ({ kind: 'unreadable' }) as const);
-    if (opened.kind === 'none') return;
-    if (opened.kind !== 'open')
-      return await this.#ended(ferret, undefined, await endBlind(this.deps, ferret, SAID[opened.kind]));
-    const { journal, secrets } = opened;
-    const run = journal.run;
-    const found = await held
-      .pipes()
-      ?.reattach(ferret, { generation: run.generation, offset: run.place })
-      .catch(() => undefined);
-    if (found === undefined || !found.ok) {
-      this.#stuck.set(ferret, run);
-      return;
-    }
-    const target = found.value;
-    if (target === undefined)
-      return await this.#ended(ferret, run, await endThen(this.deps, ferret, journal, SAID.gone, false));
-    if (target.kind === 'other-format')
-      return await this.#ended(ferret, run, await otherFormat(this.deps, ferret, journal));
-    if (target.kind === 'erased')
-      return await this.#ended(ferret, run, await endThen(this.deps, ferret, journal, SAID.erased, true));
-    await this.#adopt(ferret, journal, secrets, target);
-  }
-
-  /** A join that could not prove the agent gone leaves nothing to start beside it. */
-  #ended(ferret: FerretId, run: AcpRun | undefined, result: 'ended' | 'stuck'): void {
-    if (result === 'stuck') this.#stuck.set(ferret, run);
-  }
-
-  /** The agent is there and is ours to read again: its door is open from here. */
-  async #adopt(ferret: FerretId, journal: RunJournal, secrets: readonly string[], pipe: HeldPipe): Promise<void> {
-    const { clock } = this.deps;
-    const run = journal.run;
-    if (pipe.pid !== run.pid || pipe.start !== run.start) {
-      await pipe.stop().catch(() => undefined);
-      return await this.#ended(ferret, run, await endThen(this.deps, ferret, journal, SAID.unreadable, false));
-    }
-    const toolIds = await this.deps.transcripts.toolIds(ferret).catch(() => undefined);
-    if (toolIds === undefined) {
-      await pipe.detach().catch(() => undefined);
-      this.#stuck.set(ferret, run);
-      return;
-    }
-    const life = run.life + 1;
-    const steps = new RunSteps(error => this.#commitFailed(ferret, error));
-    steps.attach(journal);
-    // The new life is on the disk before any number of it is used.
-    steps.change(current => ({ ...current, life }));
-    await steps.commit();
-    let live!: Live;
-    live = liveOfRun(
-      run,
-      steps,
-      secrets,
-      toolIds.correlate,
-      await this.deps.transcripts.highSeq(run.transcript),
-      new AskDesk(
-        this.#askPorts(() => live),
-        run.asks,
-      ),
-    );
-    const keeper = new HeldAgentChild(pipe, this.#events(live), clock, life, run.place);
-    live.keeper = keeper;
-    live.child = keeper;
-    keeper.steps(line => this.#stepEnd(live, line));
-    this.#owned.add(live);
-    this.#byHandle.set(live.handle, live);
-    this.#byFerret.set(ferret, live);
-    this.deps.log.info('a held ACP agent was joined', { ferret, life });
-    // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
-    live.desk.reopen();
-    if (run.prompt !== undefined) {
-      const running = this.#resumePrompt(live, keeper, run.prompt.id).finally(() => {
-        if (live.prompting === running) live.prompting = undefined;
-      });
-      live.prompting = running;
-      clock.after(milliseconds(SIGN_WAIT_MS), () => this.#unsure(live));
-    } else {
-      const next = live.queue.shift();
-      if (next !== undefined) this.#startPrompt(live, next);
-    }
-  }
-
   async #resumePrompt(live: Live, keeper: HeldAgentChild, id: number): Promise<void> {
     await this.#afterPrompt(live, await keeper.expect(id, result => this.#promptEnded(live, result)));
   }
@@ -1132,7 +1026,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'busy') throw notReady('busy');
@@ -1144,7 +1038,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async queue(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'idle' && live.desk.head === undefined) {
@@ -1159,7 +1053,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async send(ferret: string, text: string): Promise<AcpSendOutcome> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited') return 'unavailable';
     if (live.view.phase === 'idle' && live.desk.head === undefined) {
@@ -1208,12 +1102,12 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async session(ferret: string): Promise<string | undefined> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     return this.#byFerret.get(ferret as FerretId)?.sessionId;
   }
 
   async recordFile(ferret: string): Promise<string | undefined> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     // The open session's file, never the one written last while a session is open: a late write into an older one would move
     // the Tail to it and back.
     const name =
@@ -1222,7 +1116,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async records(ferret: string, limit: number): Promise<readonly AcpRecord[]> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     const live = this.#byFerret.get(ferret as FerretId);
     const name = live?.transcript ?? (await this.deps.transcripts.latest(ferret as FerretId));
     return name === undefined ? [] : await this.deps.transcripts.records(name, limit);
@@ -1244,7 +1138,7 @@ export class AcpRunner implements Runner, AcpApi {
   // ── turns, requests, signals ────────────────────────────────────────────────────────────────────────────────────
 
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     const working = live.view.phase === 'busy';
@@ -1269,13 +1163,13 @@ export class AcpRunner implements Runner, AcpApi {
     answer: RunnerRequestAnswer,
     ferret?: FerretId,
   ): Promise<RunnerRequestOutcome> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     return live === undefined ? 'gone' : await live.desk.answer(requestId, answer);
   }
 
   async signal(handle: RunnerHandle, signal: 'interrupt' | 'terminate', ferret?: FerretId): Promise<void> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) return;
     // The runner's own interrupt is the protocol's cancel: no key exists here, and no signal that could end the agent.
@@ -1286,19 +1180,19 @@ export class AcpRunner implements Runner, AcpApi {
   // ── stop, attach, the facts a turn watch reads ──────────────────────────────────────────────────────────────────
 
   async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#byHandle.get(handle);
     const stuck = ferretOfHandle(handle);
     if (
       live === undefined &&
       stuck !== undefined &&
-      this.#stuck.has(stuck) &&
+      this.#held.stuck.has(stuck) &&
       (ferret === undefined || ferret === stuck)
     ) {
       // Exactly this agent, proved by the holder; only then is it let go.
       if ((await endExact(this.deps.held?.pipes(), stuck)) !== 'stuck') {
         await this.deps.held?.journals.forget(stuck).catch(() => undefined);
-        this.#stuck.delete(stuck);
+        this.#held.stuck.delete(stuck);
       }
       return;
     }
@@ -1335,11 +1229,11 @@ export class AcpRunner implements Runner, AcpApi {
     _reader?: HarnessScreenReader,
     ferret?: FerretId,
   ): Promise<Result<RunningFerret, AttachRefusal>> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#byHandle.get(handle);
     // An agent that could not be joined is not "gone": it is named as it was, and only a stop (proved) ends it.
     const stuck = ferretOfHandle(handle);
-    const saved = stuck === undefined ? undefined : this.#stuck.get(stuck);
+    const saved = stuck === undefined ? undefined : this.#held.stuck.get(stuck);
     if (live === undefined && saved !== undefined && saved.handle === handle)
       return ok({ handle, pid: saved.pid, startedAt: saved.startedAt as RunningFerret['startedAt'] });
     if (live === undefined || live.view.phase === 'exited' || live.child === undefined) return err('gone');
@@ -1348,25 +1242,25 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async alive(handle: RunnerHandle, ferret?: FerretId): Promise<boolean> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     return this.#liveOf(handle, ferret) !== undefined;
   }
 
   /** Proved gone: this daemon holds no agent for the ferret at all (every child dies with the daemon). */
   async gone(ferret: FerretId): Promise<boolean> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     await this.reap();
-    return !this.#byFerret.has(ferret) && !this.#stuck.has(ferret);
+    return !this.#byFerret.has(ferret) && !this.#held.stuck.has(ferret) && !this.#held.unlisted;
   }
 
   async exited(ferret: FerretId, handle: RunnerHandle): Promise<RunnerExit | undefined> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#byFerret.get(ferret);
     return live !== undefined && live.handle === handle && live.view.phase === 'exited' ? (live.exit ?? {}) : undefined;
   }
 
   async identify(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneIdentity | 'gone' | undefined> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#byHandle.get(handle);
     if (live === undefined) return 'gone';
     if (ferret !== undefined && live.ferret !== ferret) return undefined;
@@ -1374,7 +1268,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async look(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerLook | undefined> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) return undefined;
     return await this.deps.redaction.read(scope =>
@@ -1388,7 +1282,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   async observe(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerPaneObservation | undefined> {
-    await this.#ready(handle);
+    await this.#held.ready(handle);
     const live = this.#byHandle.get(handle);
     if (live === undefined || (ferret !== undefined && live.ferret !== ferret)) return undefined;
     return await this.deps.redaction.read(scope => ({
@@ -1407,7 +1301,7 @@ export class AcpRunner implements Runner, AcpApi {
    * daemon runs, answers `undefined`.
    */
   async interruption(ferret: FerretId): Promise<string | undefined> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     await this.reap();
     if (this.#byFerret.has(ferret)) return undefined;
     return await this.#settleCutOff(ferret);
@@ -1436,7 +1330,7 @@ export class AcpRunner implements Runner, AcpApi {
    * a turn for says nothing.
    */
   async interrupted(ferret: FerretId): Promise<string | undefined> {
-    await this.#ready(ferret);
+    await this.#held.ready(ferret);
     if (this.#byFerret.get(ferret)?.view.phase === 'busy') return undefined;
     const now = this.deps.clock.nowMs();
     const kept = this.#interrupts.get(ferret);
