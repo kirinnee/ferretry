@@ -12,9 +12,10 @@ import { pageClock } from '../../support/app/page-clock.ts';
 import { PANEL_CLASS, replyUnit } from '../../support/app/stream-wire.ts';
 
 /**
- * ONE REPLY VOICE PER VOICE-MODE SESSION. The machine's voice is the session's from the stream's first `ready`; late sound waits
- * ("Catching up…") and never switches; the phone's own voice takes over ONLY when the machine's voice is gone, says so once, and
- * never gives the session back. The page half is real (panel, stream client, machine speaker, live lines, the read-aloud
+ * ONE REPLY VOICE PER VOICE-MODE SESSION, FOR THE WHOLE CALL (owner 2026-12-24). The machine's voice is the call's when the machine has a
+ * reply voice installed (read at the start of the call); late sound waits ("Catching up…"); a broken voice speaks nothing, says so once and
+ * is tried again by the next message; the phone's own voice speaks ONLY when the person chose it, the machine has none installed, or this
+ * device cannot play the machine's sound. The page half is real (panel, stream client, machine speaker, live lines, the read-aloud
  * controller); the machine, the microphone, the player and the phone's own voice are fakes. The lines are made up.
  */
 
@@ -25,18 +26,19 @@ afterEach(async () => {
 });
 
 const NONCE = 'dddddddddddddddd';
-const GONE_SENTENCE = "desk's voice stopped working, so this phone's voice reads the rest.";
+const STOPPED_SENTENCE =
+  "desk's voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.";
 
 const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
 
-function rig() {
+function rig(options: { readonly replyVoice?: 'ready' | 'not_installed' } = {}) {
   const sent: (string | Uint8Array)[] = [];
   let listeners: PluginSocketListeners | undefined;
   let sockets = 0;
   const socket: PluginSocket = { send: frame => void sent.push(frame), close: () => undefined };
   const client = {
     call: async () => ({
-      state: 'ready',
+      state: options.replyVoice ?? 'ready',
       machine: 'desk',
       label: 'Speech',
       sizeBytes: 1,
@@ -159,8 +161,8 @@ describe('late machine sound waits; it never switches voice', () => {
   }, 15_000);
 });
 
-describe('the machine voice going away is the only thing that moves the session to the phone', () => {
-  test('mid-session the stream says absent: the next live line goes to the phone, it is said once, and a later ready on a reopened stream does not move it back', async () => {
+describe('a broken machine voice speaks nothing, says so once, and the phone’s voice never takes over', () => {
+  test('mid-session the stream says absent: the sentence says the voice stopped, the next line is still asked of the machine, the phone says nothing, a reopen changes nothing', async () => {
     const r = rig();
     const restore = spy(r);
     try {
@@ -171,35 +173,51 @@ describe('the machine voice going away is the only thing that moves the session 
       expect(r.deviceSaid).toEqual([]);
       // The machine's voice is gone.
       await r.frame({ reply: 'absent' });
-      expect(said(r).sentence).toContain(GONE_SENTENCE);
-      expect(r.log).toEqual([['[voice-mode] reply voice', { from: 'machine', to: 'device', reason: 'reply_absent' }]]);
+      expect(said(r).sentence).toContain(STOPPED_SENTENCE);
+      expect(r.log).toEqual([['[voice-mode] reply voice', { broken: true, reason: 'reply_absent' }]]);
+      // The next message tries the machine's voice again (it is handed to the machine, never to the phone).
       expect(say(r, 'Next step.')).toBe(true);
-      expect(r.deviceSaid.map(each => each.segments)).toEqual([['Next step.']]);
-      expect(r.lineFrames()).toHaveLength(1);
-      // The stream is lost and reopened, and the machine says ready again: the session stays on the phone.
+      expect(r.lineFrames().map(frame => ('text' in frame ? frame.text : frame.t))).toEqual([
+        'Looking now.',
+        'Next step.',
+      ]);
+      expect(r.deviceSaid).toEqual([]);
+      // The stream is lost and reopened, and the machine says ready again: still the machine's, said once.
       await r.close(1011);
       await until(() => r.sockets() === 2, 'the second stream to be opened');
       await r.open();
       await r.frame({ reply: 'ready' });
       expect(say(r, 'Another step.')).toBe(true);
-      expect(r.deviceSaid.map(each => each.segments)).toEqual([['Next step.'], ['Another step.']]);
-      expect(r.lineFrames()).toHaveLength(1);
-      // Said once, never repeated.
-      expect(said(r).sentence.split(GONE_SENTENCE)).toHaveLength(2);
+      expect(r.deviceSaid).toEqual([]);
+      expect(said(r).sentence.split(STOPPED_SENTENCE)).toHaveLength(2);
       expect(r.log).toHaveLength(1);
     } finally {
       restore();
     }
   });
 
-  test('a line that fails as reply_voice_absent moves the session to the phone the same way', async () => {
+  test('a line that fails as reply_voice_absent or reply_voice_slow is the same: nothing is spoken by the phone, one sentence, and the machine speaking again ends it', async () => {
     const r = rig();
     await begin(r);
     expect(say(r, 'Looking now.')).toBe(true);
-    await r.frame({ audio: { id: 0, samples: 0, last: true, failed: 'reply_voice_absent' } });
-    expect(said(r).sentence).toContain(GONE_SENTENCE);
+    await r.frame({ audio: { id: 0, samples: 0, last: true, failed: 'reply_voice_slow' } });
+    expect(said(r).sentence).toContain(STOPPED_SENTENCE);
     expect(say(r, 'Next step.')).toBe(true);
-    expect(r.deviceSaid.map(each => each.segments)).toEqual([['Next step.']]);
+    expect(r.deviceSaid).toEqual([]);
+    // The next message's line sounds: the machine's voice is back, and the sentence is gone.
+    await r.frame({ audio: { id: 1, samples: 100, last: false } });
+    expect(said(r).sentence).not.toContain(STOPPED_SENTENCE);
+    expect(r.deviceSaid).toEqual([]);
+  });
+
+  test('the end-of-turn reading of a reply the broken voice could not make is NOT read by the phone: the words stay in the chat', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.reader.read('k', REPLY));
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
+    await r.frame({ audio: { id: 0, samples: 0, last: true, failed: 'reply_voice_absent' } });
+    expect(r.deviceSaid).toEqual([]);
+    expect(r.reader.getState().status).toBe('failed');
   });
 
   test('a line refused queue_full is skipped: the machine stays the voice, nothing is read by the phone, nothing is said', async () => {
@@ -268,4 +286,46 @@ describe('nothing said during a reconnect is lost', () => {
     expect(told).toEqual([]);
     expect(r.deviceSaid).toEqual([]);
   });
+});
+
+describe('who spoke each line: one voice for the whole call', () => {
+  test('a machine with NO reply voice installed: the phone’s voice speaks every line, from the first, whatever its stream says later', async () => {
+    const r = rig({ replyVoice: 'not_installed' });
+    await begin(r);
+    await wait(50);
+    await r.frame({ reply: 'absent' });
+    expect(say(r, 'One.')).toBe(true);
+    await r.frame({ reply: 'ready' });
+    // The phone's voice says one line at a time: the second waits for the first, and neither goes to the machine.
+    expect(say(r, 'Two.')).toBe(true);
+    expect(r.deviceSaid.map(each => each.segments)).toEqual([['One.']]);
+    expect(r.lineFrames()).toEqual([]);
+    expect(said(r).sentence).not.toContain('stopped');
+  });
+
+  test('a call with a slow voice, one that fails in the middle and a lost stream with reconnect: every line is the machine’s, the phone speaks none', async () => {
+    const r = rig();
+    await begin(r);
+    await wait(50);
+    // Late: the first line waits ("Catching up…"), well past the old limit, and is still the machine's.
+    expect(say(r, 'One.')).toBe(true);
+    await wait(1_700);
+    expect(said(r).sentence).toContain('Catching up…');
+    await r.frame({ audio: { id: 0, samples: 100, last: true } });
+    // Fails in the middle: the next line is made badly, the one after tries the machine again.
+    expect(say(r, 'Two.')).toBe(true);
+    await r.frame({ audio: { id: 1, samples: 0, last: true, failed: 'reply_voice_absent' } });
+    expect(said(r).sentence).toContain(STOPPED_SENTENCE);
+    expect(say(r, 'Three.')).toBe(true);
+    // A lost stream, reconnected: a line said in the gap goes to the next stream, still the machine's.
+    await r.close(1011);
+    expect(say(r, 'Four.')).toBe(true);
+    await until(() => r.sockets() === 2, 'the second stream to be opened');
+    await r.open();
+    await r.frame({ reply: 'ready' });
+    expect(say(r, 'Five.')).toBe(true);
+    const machine = r.lineFrames().map(frame => ('text' in frame ? frame.text : frame.t));
+    expect(machine).toEqual(expect.arrayContaining(['One.', 'Two.', 'Three.', 'Four.', 'Five.']));
+    expect(r.deviceSaid).toEqual([]);
+  }, 15_000);
 });

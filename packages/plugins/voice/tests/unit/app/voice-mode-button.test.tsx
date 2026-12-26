@@ -87,7 +87,7 @@ describe('the Voice mode button', () => {
     );
     await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-voice-mode-start]')?.click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm', 'GET /v1/voice/reply-voice']);
     expect(store.get('ferret-1')).toMatchObject({ active: true });
     expect(sockets).toBe(0);
     // It is the call's: once the call ends, nothing of it waits on (for an unlock) or is sent again.
