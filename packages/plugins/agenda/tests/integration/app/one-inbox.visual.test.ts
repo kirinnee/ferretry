@@ -29,11 +29,16 @@ describe('the one inbox', () => {
           // ONE row is about 70 px (five stand on the first screen), and a press in its MIDDLE opens it
           const box = await page.evaluate(() => {
             const rect = document.querySelector('[data-ask="A1"]')?.getBoundingClientRect();
+            const h = (selector: string): string => {
+              const found = document.querySelector(`[data-ask="A1"] ${selector}`)?.getBoundingClientRect();
+              return found === undefined ? '-' : `${Math.round(found.height)}`;
+            };
+            const parts = `row ${Math.round(rect?.height ?? 0)} main ${h('.fy-inbox-row__main')} open ${h('.fy-ask-row__open')} title ${h('.fy-ask-row__title')} meta ${h('.fy-inbox-row__meta')} topic ${h('.fy-topic-text')} more ${h('.fy-ask-row__more')}`;
             return rect === undefined
               ? null
-              : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+              : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, parts };
           });
-          expect(box?.height ?? 999, 'a row is at most 84 px high').toBeLessThanOrEqual(84);
+          expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
           const target = await page.evaluate(
             ({ x, y }) => document.elementFromPoint(x, y)?.closest('.fy-ask-row__open, .fy-inbox-row') !== null,
             { x: box?.x ?? 0, y: box?.y ?? 0 },
