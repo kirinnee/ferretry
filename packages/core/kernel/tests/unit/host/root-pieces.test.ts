@@ -238,13 +238,15 @@ describe('a file written in pieces', () => {
 
   test('a host that reaches no open folder by a path refuses and writes nothing', async () => {
     const { open, folder } = await world();
+    const begun = open();
+    const part = named(begun, '.uploads/u1.part');
+    await pieces(begun).begin(part);
     const root = open(disk => ({
       ...disk,
       openDirectory: async path => ({ ...(await disk.openDirectory(path)), openPiece: undefined }),
     }));
-    const part = named(root, '.uploads/u1.part');
     expect(await refusal(async () => await pieces(root).write(part, 0, bytes('x')))).toBe('no_descriptor_reach');
-    expect((await readdir(`${folder}/.uploads`).catch(() => [])).length).toBeLessThanOrEqual(0);
+    expect(await readFile(`${folder}/.uploads/u1.part`, 'utf8')).toBe('');
   });
 
   test('a read-only root offers no write', async () => {
