@@ -309,15 +309,15 @@ export function ScreenView({
   /** Drawn beside the page (the side column), so it waits on the top bar, not a second page loader. */
   readonly aside?: boolean;
 }) {
-  const { views, offeredOn } = useShell();
+  const shell = useOptionalShell();
   const daemonless = screen.path.startsWith('/');
   // A page whose plugin is off on this machine is drawn by the page that stands in for it (`nav.insteadOf`), so a person standing on it when the
   // plugin is switched, or following an old link to it, lands on the one entry's other page and not on a "turned off" line.
   const standIn =
-    daemon === undefined || daemonless || offeredOn(daemon, screen.plugin)
+    shell === null || daemon === undefined || daemonless || shell.offeredOn(daemon, screen.plugin)
       ? undefined
-      : [...views.screens.values()].find(
-          each => each.insteadOf === `${screen.plugin}.${screen.id}` && offeredOn(daemon, each.plugin),
+      : [...shell.views.screens.values()].find(
+          each => each.insteadOf === `${screen.plugin}.${screen.id}` && shell.offeredOn(daemon, each.plugin),
         );
   if (standIn !== undefined) return <ScreenView aside={aside} daemon={daemon} params={params} screen={standIn} />;
   // A daemon-less screen is drawn without a daemon and ONLY without one: never under a `/d/<daemon>/` prefix.
