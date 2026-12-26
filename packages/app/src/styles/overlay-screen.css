@@ -79,6 +79,11 @@
     width: 100%;
     border-left: 0;
   }
+  /* A screen that fills the sheet and brings its own head runs to the window's edges. */
+  .fy-overlay__body:has(> .fy-page-fill, > * > .fy-page-fill) {
+    padding-top: 0;
+    padding-inline: 0;
+  }
   .fy-overlay__scrim {
     display: none;
   }

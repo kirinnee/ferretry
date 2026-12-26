@@ -254,7 +254,12 @@ export function AskPage({
   /** The item has an earlier version, and whether the owner asked to see what changed since ("…" on top). */
   const [hasChanges, setHasChanges] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
-  const closeChanges = useCallback(() => setChangesOpen(false), []);
+  const closeChanges = useCallback(() => {
+    // The keyboard goes back to where the comparison was asked for, unless it left it by itself.
+    const at = document.activeElement?.closest('[data-what-changed]');
+    at?.closest('[data-ask-page]')?.querySelector<HTMLElement>('[data-ask-more]')?.focus();
+    setChangesOpen(false);
+  }, []);
   /** The field for a time of the owner's own is open. */
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;

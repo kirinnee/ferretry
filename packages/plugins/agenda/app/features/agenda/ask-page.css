@@ -82,6 +82,12 @@
   gap: var(--gap-md);
   min-width: 0;
 }
+/* Short parts share the width; with less than two readable columns of room they stand one under the other. */
+.fy-ask-parts[data-short-parts] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--gap-md) calc(var(--gap-lg) * 2);
+}
 .fy-ask-sheet > .fy-ask-parts {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
 }
@@ -236,6 +242,11 @@
 [data-listed] .fy-ask-choice__words {
   flex: 1 1 0;
 }
+/* In a row the words stand in the middle, a badge that wraps under them too. */
+.fy-ask-page__answers:not([data-listed]) :is(.fy-ask-choice__words, .fy-ask-choice__top) {
+  align-items: center;
+  justify-content: center;
+}
 .fy-ask-choice__top {
   display: flex;
   flex-wrap: wrap;
@@ -369,6 +380,9 @@
 @media (max-width: 767.98px) {
   .fy-ask-page {
     padding-top: 0;
+  }
+  .fy-overlay__body .fy-ask-reply {
+    padding-inline: var(--gap-sm);
   }
   .kt-panel.fy-ask-sheet {
     border-width: 0 0 var(--stroke-panel);
