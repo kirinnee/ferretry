@@ -15,7 +15,7 @@ import { SPEAKER_THRESHOLDS, type SpeakerThresholds } from './thresholds.ts';
  * the other way round); a test holds that. The bars read directly (`bareStopScore`, `loneScore`, `stageTwoMaxSeconds`) are the same
  * in all three levels.
  */
-export type LevelBars = Pick<SpeakerThresholds, 'otherScore' | 'stageTwoMidScore' | 'stageTwoLongScore'>;
+type LevelBars = Pick<SpeakerThresholds, 'otherScore' | 'stageTwoMidScore' | 'stageTwoLongScore'>;
 
 const LEVELS: Readonly<Record<Exclude<SpeakerLevel, 'normal'>, Partial<LevelBars>>> = {
   loose: { stageTwoLongScore: 0.46 },
