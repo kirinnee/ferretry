@@ -1724,6 +1724,10 @@ button.fy-receipt {
     inset: -6px -2px;
     position: absolute;
   }
+  /* The agenda number asks 44 px high of a coarse pointer (agenda-chip.css) because its row was meant to be 32: here the band is the finger's. */
+  .fy-composer-actions .fy-agenda-number {
+    min-height: 32px;
+  }
 }
 /* T3: the place for the agenda number at the right end of the row under the box; nothing in it, no room. */
 .fy-composer-agenda {
