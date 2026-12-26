@@ -16,6 +16,13 @@ export default implementDaemon(manifest, {
       () => ctx.uses.mcp.current() !== undefined,
     );
     return {
+      // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
+      // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
+      beforeListen: async () => {
+        ctx.uses.acp
+          .current()
+          ?.permissionsFor?.('kiro', () => (config().permissionMode === 'skip' ? 'allow-once' : 'ask'));
+      },
       hooks: {
         // MCP's inventory words a Kiro ferret by this switch; MCP offers the hook so it never has to use Kiro.
         'mcp.harness-trust': () => [

@@ -23,6 +23,13 @@ export default implementDaemon(manifest, {
     // ONE read of the catalog's provider variables, shared by the launch strip and the reservation (and warmed before a start builds its environment).
     const providers = providerCatalog(() => opencodeProviderEnvironment(ctx.uses.logins.current()));
     return {
+      // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
+      // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
+      beforeListen: async () => {
+        ctx.uses.acp
+          .current()
+          ?.permissionsFor?.('opencode', () => (config().permissionMode === 'skip' ? 'allow-once' : 'ask'));
+      },
       hooks: {
         'harnesses:opencode': opencodeHarness(
           ctx.kernel,

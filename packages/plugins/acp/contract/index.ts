@@ -440,6 +440,12 @@ export interface AcpApi {
    * `DYLD_*`, `BUN_*`, `NPM_*` and the like. Repeating a name is harmless.
    */
   trustEnvironment(names: readonly string[]): void;
+  /**
+   * A harness says how its ferrets' questions are met: `allow-once` takes the one-time allow, `ask` holds each for a person. A function,
+   * read at each question of an agent that was joined again after a restart (its mode is never kept in the run file), so a setting
+   * changed meanwhile counts. A harness that says nothing is asked. Repeating a harness replaces its function.
+   */
+  permissionsFor?(harness: string, resolve: (ferret: string) => 'ask' | 'allow-once'): void;
   /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
   session(ferret: string): Promise<string | undefined>;
   /**
