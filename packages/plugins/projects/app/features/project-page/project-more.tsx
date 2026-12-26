@@ -58,12 +58,11 @@ export function ProjectMore({
       >
         <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      <section
+      <div
         className="kt-panel absolute right-0 top-full z-20 mt-xs grid w-[min(360px,86vw)] min-w-0 gap-sm p-panel"
         data-project-more-panel=""
         hidden={!open}
         id={panelId}
-        aria-label="About this project"
       >
         {project.handle === undefined ? null : (
           // The mark to paste into any message, written out and with a copy right beside it: copying needs no chat to be open.
@@ -100,7 +99,7 @@ export function ProjectMore({
             </button>
           )}
         </div>
-      </section>
+      </div>
     </div>
   );
 }
