@@ -38,13 +38,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* The bottom padding is the one gap between the conversation's last line and the composer: a whole
-   scale step, so the newest message, the live row and the box under them never touch. */
+/* The bottom padding is the one gap between the conversation's last line and the composer, 12px: the height of the transcript's soft edge
+   (the mask below), so the newest message, the live row and the box under them never touch and no more room is spent. */
 .fy-transcript-content {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--flow-3) var(--flow-4) var(--flow-4);
+  padding: var(--flow-3) var(--flow-4) 12px;
 }
 .fy-transcript-content > * {
   max-width: 100%;
