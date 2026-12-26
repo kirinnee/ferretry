@@ -146,7 +146,10 @@ export const ProgressSchema = z.strictObject({
 });
 export type Progress = z.infer<typeof ProgressSchema>;
 
-export const ONBOARDING_CODES = { unknownStep: 'onboarding_unknown_step' } as const;
+export const ONBOARDING_CODES = {
+  unknownStep: 'onboarding_unknown_step',
+  toolsRefused: 'onboarding_tools_refused',
+} as const;
 
 /** The daemon refused an answer because it knows no such step (its plugin was turned off meanwhile). */
 export const isUnknownStep = (error: unknown): boolean =>

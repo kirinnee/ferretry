@@ -1,0 +1,197 @@
+import { describe, expect, test } from 'bun:test';
+import { byHandAll, type HostPlatform, type ToolState, ToolsViewSchema } from '../../../contract/index.ts';
+import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
+import { type Privilege, readTools } from '../../../daemon/lib/tools-read.ts';
+
+interface Machine {
+  readonly platform: HostPlatform;
+  readonly commands?: Readonly<Record<string, string>>;
+  readonly privilege?: Privilege;
+  readonly fonts?: ToolState;
+}
+
+const probeOf = (machine: Machine): HostProbe => ({
+  platform: machine.platform,
+  which: async name => machine.commands?.[name],
+  cloudflared: async () =>
+    machine.commands?.cloudflared === undefined ? 'absent' : { path: machine.commands.cloudflared },
+  isDirectory: async () => false,
+  home: () => '/home/sam',
+  commandLineTools: async () => 'installed',
+});
+
+const read = async (machine: Machine) => {
+  const asked: string[] = [];
+  const view = await readTools({
+    probe: probeOf(machine),
+    privilege: async () => {
+      asked.push('sudo');
+      return machine.privilege ?? 'asks';
+    },
+    fonts: async () => {
+      if (machine.platform !== 'linux') asked.push('fonts');
+      return machine.fonts ?? 'missing';
+    },
+  });
+  return { view, asked };
+};
+
+const row = (view: Awaited<ReturnType<typeof read>>['view'], id: string) => view.tools.find(entry => entry.id === id);
+
+describe('readTools', () => {
+  test('a Linux box with apt and nothing else: the view is a valid wire shape and every tool is missing, tmux first', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });
+    expect(ToolsViewSchema.safeParse(view).success).toBe(true);
+    expect(view.manager).toBe('apt');
+    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
+    expect(view.tools.map(entry => entry.need)).toEqual([
+      'required',
+      'recommended',
+      'recommended',
+      'recommended',
+      'recommended',
+      'extra',
+      'extra',
+    ]);
+    expect(view.tools.every(entry => entry.state === 'missing')).toBe(true);
+  });
+
+  test('where sudo needs no password a missing tool carries the command Ferretry runs and where it comes from', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' });
+    const chrome = row(view, 'chrome')?.get;
+    expect(chrome !== undefined && 'command' in chrome ? chrome.from.join(' ') : '').toContain('dl.google.com');
+    const tmux = row(view, 'tmux')?.get;
+    expect(tmux !== undefined && 'command' in tmux ? tmux.command : '').toBe('one tmux $apt install -y tmux');
+  });
+
+  test('where sudo would ask for a password the row gets the line for the own terminal, nothing Ferretry runs', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks' });
+    expect(row(view, 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
+    expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
+  });
+
+  test('NIX WINS: Ubuntu with apt-get and nix is a Nix computer: only the lines, no sudo asked, no command', async () => {
+    const { view, asked } = await read({
+      platform: 'linux',
+      commands: { 'apt-get': '/usr/bin/apt-get', nix: '/nix/var/nix/profiles/default/bin/nix' },
+      privilege: 'free',
+    });
+    expect(view.manager).toBe('nix');
+    expect(asked).toEqual([]);
+    expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
+    expect(view.tools.find(entry => entry.id === 'tmux')?.get).toEqual({ byHand: 'nix profile install nixpkgs#tmux' });
+    expect(view.prelude).toEqual([]);
+  });
+
+  test('the /nix/store folder alone makes it a Nix computer (the daemon’s search path may not name nix)', async () => {
+    const probe = {
+      ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }),
+      isDirectory: async (path: string) => path === '/nix/store',
+    };
+    const view = await readTools({ probe, privilege: async () => 'free', fonts: async () => 'missing' });
+    expect(view.manager).toBe('nix');
+  });
+
+  test('every missing tool carries its one hand line, and apt carries the update line to run first', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks' });
+    expect(view.handFirst).toBe('sudo apt-get update');
+    expect(view.tools.find(entry => entry.id === 'git')?.hand).toBe('sudo apt-get install -y git');
+    expect(byHandAll(view, ['tmux', 'git'])).toBe(
+      'sudo apt-get update ; sudo apt-get install -y tmux ; sudo apt-get install -y git',
+    );
+    const dnf = await read({ platform: 'linux', commands: { dnf: '/x' }, privilege: 'asks' });
+    expect(dnf.view.handFirst).toBeUndefined();
+  });
+
+  test('already root: no password, so the command stands', async () => {
+    const { view } = await read({ platform: 'linux', commands: { dnf: '/x' }, privilege: 'root' });
+    expect(view.manager).toBe('dnf');
+    expect(row(view, 'git')?.get).toHaveProperty('command');
+  });
+
+  test('fonts: missing is a recommended row with a command, present says nothing, a look that failed is "unknown"', async () => {
+    const box = { platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' } as const;
+    expect(row((await read(box)).view, 'fonts')).toMatchObject({
+      label: 'Fonts',
+      need: 'recommended',
+      state: 'missing',
+      hand: 'sudo apt-get install -y fonts-liberation',
+      get: { command: 'one fonts $apt install -y fonts-liberation' },
+    });
+    const there = row((await read({ ...box, fonts: 'present' })).view, 'fonts');
+    expect([there?.state, there?.get]).toEqual(['present', undefined]);
+    const failed = await readTools({
+      probe: probeOf(box),
+      privilege: async () => 'free',
+      fonts: async () => await Promise.reject(new Error('no shell')),
+    });
+    expect(row(failed, 'fonts')?.state).toBe('unknown');
+  });
+
+  test('sudo is asked about only when something is missing and the manager needs root', async () => {
+    const complete = await read({
+      platform: 'linux',
+      commands: {
+        'apt-get': '/x',
+        tmux: '/x',
+        git: '/x',
+        chromium: '/x',
+        Xvfb: '/x',
+        x11vnc: '/x',
+        gh: '/x',
+        jq: '/x',
+        cloudflared: '/x',
+      },
+      fonts: 'present',
+    });
+    expect(complete.asked).toEqual([]);
+    expect(complete.view.tools.every(entry => entry.state === 'present' && entry.get === undefined)).toBe(true);
+    const brew = await read({ platform: 'darwin', commands: { brew: '/x' } });
+    expect(brew.asked).toEqual([]);
+    expect(brew.view.manager).toBe('brew');
+    expect(row(brew.view, 'tmux')?.get).toHaveProperty('command');
+  });
+
+  test('the view carries the fixed lines around the tools, so "What runs" shows the whole script', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' });
+    expect(view.prelude[0]).toBe('exec </dev/null');
+    expect(view.end).toEqual(["echo '@@end'"]);
+    const nix = await read({ platform: 'linux', commands: { nix: '/x' } });
+    expect([nix.view.prelude, nix.view.end]).toEqual([[], []]);
+  });
+
+  test('a Mac has no Xvfb row; Nix gets a line and no command; no manager is said so', async () => {
+    const mac = await read({ platform: 'darwin', commands: { nix: '/x' } });
+    expect(mac.view.tools.some(entry => entry.id === 'x11' || entry.id === 'fonts')).toBe(false);
+    expect(mac.asked).toEqual([]);
+    expect(row(mac.view, 'tmux')?.get).toEqual({ byHand: 'nix profile install nixpkgs#tmux' });
+    const bare = await read({ platform: 'linux' });
+    const line = row(bare.view, 'tmux')?.get;
+    expect(line !== undefined && 'byHand' in line ? line.byHand : '').toContain('package manager');
+    // words, not a command: nothing for the page to join with " ; " or to offer a copy button for
+    expect(row(bare.view, 'tmux')?.hand).toBeUndefined();
+    expect(bare.view.handFirst).toBeUndefined();
+    expect(byHandAll(bare.view, ['tmux', 'git'])).toBe('');
+  });
+
+  test('a program the probe cannot look up is "unknown", never a guess, and the view is still a valid shape', async () => {
+    const probe = { ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }) };
+    const failing = {
+      ...probe,
+      which: async (name: string) => (name === 'jq' ? Promise.reject(new Error('no')) : probe.which(name)),
+    };
+    const view = await readTools({ probe: failing, privilege: async () => 'free', fonts: async () => 'missing' });
+    expect(row(view, 'jq')?.state).toBe('unknown');
+    expect(ToolsViewSchema.safeParse(view).success).toBe(true);
+  });
+
+  test('gh and jq are looked up by name', async () => {
+    const { view } = await read({
+      platform: 'linux',
+      commands: { 'apt-get': '/x', gh: '/usr/bin/gh' },
+      privilege: 'free',
+    });
+    expect(row(view, 'gh')?.state).toBe('present');
+    expect(row(view, 'jq')?.state).toBe('missing');
+  });
+});
