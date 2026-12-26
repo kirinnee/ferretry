@@ -46,6 +46,12 @@ export function mayReadEmail(call: EmailCall | undefined): boolean {
   return call.governance?.decide(HOLDS_CONFIGURE).allowed === true;
 }
 
+/** A label that IS the address (an older copy made one of it, trimmed, in any case) counts as no label; one a person typed stays. */
+export const labelBesidesEmail = (label: string | undefined, email: string | undefined): string | undefined =>
+  label !== undefined && email !== undefined && label.trim().toLowerCase() === email.trim().toLowerCase()
+    ? undefined
+    : label;
+
 /**
  * One login with its email taken off. A sentence made in the daemon never holds the address (it is stored in proposals that others read
  * later), so the field is all there is to take off. A label that IS the address (an older copy made one of it) goes too; a label a
@@ -54,8 +60,7 @@ export function mayReadEmail(call: EmailCall | undefined): boolean {
 export function withoutEmail(view: LoginView): LoginView {
   const { email, ...rest } = view;
   if (email === undefined) return view;
-  const sameWord = (word: string | undefined): boolean => word?.trim().toLowerCase() === email.trim().toLowerCase();
-  if (!sameWord(rest.label)) return rest;
+  if (labelBesidesEmail(rest.label, email) !== undefined || rest.label === undefined) return rest;
   const { label: _label, ...unlabelled } = rest;
   return unlabelled;
 }

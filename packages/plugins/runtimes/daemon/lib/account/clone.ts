@@ -33,6 +33,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import { labelBesidesEmail } from '@ferretry/plugin-logins/contract';
 import {
   CLONE_BUNDLE_FORMAT,
   type CloneBundle,
@@ -151,7 +152,7 @@ export function buildCloneBundle(input: CloneBundleInput): CloneBundleDraft {
       return {
         id,
         harness: harnessKeyOfKind(credential.harness),
-        ...(credential.label === undefined ? {} : { label: credential.label }),
+        ...(labelBesidesEmail(credential.label, email) === undefined ? {} : { label: credential.label }),
         ...(email === undefined ? {} : { email }),
         // An environment login travels as its file does: plain values, secret NAMES, its references.
         ...(credential.store === 'environment' ? environmentDescriptor(credential) : {}),
@@ -468,7 +469,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
     if (id !== credential.id) renamed.push({ what: 'login', from: credential.id, to: id });
     credentialIds.set(credential.id, id);
     // The label is the person's own word, never the email: a stored label is read by ferrets as the login's short name.
-    const label = credential.label;
+    const label = labelBesidesEmail(credential.label, credential.email);
     credentials[id] =
       credential.store === 'environment'
         ? ({ ...environmentCredential(credential), ...origin, ...keyed(`login/${credential.id}`) } as Credential)
@@ -485,7 +486,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
         outcome: here.candidates === undefined ? 'slot' : 'ask',
         harness: harnessKindOfKey(credential.harness),
         target: id,
-        name: credential.label ?? credential.id,
+        name: labelBesidesEmail(credential.label, credential.email) ?? credential.id,
         ...(here.candidates === undefined ? {} : { candidates: here.candidates }),
       });
     }
@@ -674,7 +675,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
       return {
         id: login.target,
         harness: login.harness,
-        ...(descriptor?.label === undefined ? {} : { label: descriptor.label }),
+        ...(labelBesidesEmail(descriptor?.label, descriptor?.email) === undefined ? {} : { label: descriptor?.label }),
         runtimes: login.runtimes,
       };
     });

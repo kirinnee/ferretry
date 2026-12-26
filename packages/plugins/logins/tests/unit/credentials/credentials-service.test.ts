@@ -527,6 +527,14 @@ describe('FleetCredentialsService — listing', () => {
     should(list.logins.find(login => login.id === 'two')?.signOut.sentence).startWith('Sign out of two?');
   });
 
+  it('should not name a login by a label that is the address (an older copy made one of it)', async () => {
+    const found = files({ one: { harness: 'claude-code', label: 'Ada@Studio.example' } });
+    const { service } = serviceOf({ email: async () => 'ada@studio.example' }, {}, found);
+    const [one] = (await service.list()).logins;
+    should(one?.signOut.sentence).startWith('Sign out of one?');
+    should(one?.signOut.sentence).not.match(/studio\.example/iu);
+  });
+
   it('should carry where a clone came from, a disabled block and a budget it was stood against', async () => {
     const special = files({
       cloned: {

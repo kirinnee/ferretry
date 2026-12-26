@@ -199,3 +199,13 @@ describe('every answer a ferret may ask for', () => {
     expect(asked.toSorted()).toEqual(Object.keys(routes).toSorted());
   });
 });
+
+describe('a label that is the address', () => {
+  it('counts as no label wherever a sentence is made, and a typed one stays', async () => {
+    const { labelBesidesEmail } = await import('../../../contract/email-door.ts');
+    expect(labelBesidesEmail(' Ada@Studio.Example ', ADDRESS)).toBeUndefined();
+    expect(labelBesidesEmail('studio', ADDRESS)).toBe('studio');
+    expect(labelBesidesEmail(ADDRESS, undefined)).toBe(ADDRESS);
+    expect(labelBesidesEmail(undefined, ADDRESS)).toBeUndefined();
+  });
+});

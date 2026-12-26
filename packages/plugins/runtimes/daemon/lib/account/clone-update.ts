@@ -39,6 +39,7 @@
  * out. Reading and writing is the setup service's.
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
+import { labelBesidesEmail } from '@ferretry/plugin-logins/contract';
 import type { Instant } from '@ferretry/std';
 import {
   CLONE_OUTCOME_CHOICES,
@@ -1351,7 +1352,7 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
       here = undefined;
     } else if (here === undefined && asked?.outcome === 'ask') {
       throw new CloneRefusal(
-        `Choose which login on ${input.machine} ${descriptor.label ?? credential} is: ${(asked.candidates ?? []).join(', ')}, or a new empty one.`,
+        `Choose which login on ${input.machine} ${labelBesidesEmail(descriptor.label, descriptor.email) ?? credential} is: ${(asked.candidates ?? []).join(', ')}, or a new empty one.`,
       );
     }
     if (here !== undefined) {
@@ -1361,7 +1362,7 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
     // An empty slot (or a copy of an environment login's own configuration): a new login, never an existing one.
     const id = freeName(credential, candidate => credentials[candidate] !== undefined);
     // The label is the person's own word, never the email: a stored label is read by ferrets as the login's short name.
-    const label = descriptor.label;
+    const label = labelBesidesEmail(descriptor.label, descriptor.email);
     credentials[id] = (
       descriptor.store === 'environment'
         ? { ...(source.credentials[credential] as Credential), ...origin, ...keyed(`login/${credential}`) }
