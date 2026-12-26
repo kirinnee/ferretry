@@ -89,9 +89,11 @@ const addIt = async (view: Mounted, calls: Call[]): Promise<readonly Record<stri
 describe('Add runtime: a first runtime on a native login (the daemon’s own eligibility)', () => {
   it('uses the existing profile when its pinned model is one the login offers, and makes no plain one', async () => {
     const { view, calls } = await mountFor(withNativeModels(['Sonnet 5.5']));
-    expect(view.container.querySelector('[data-add-runtime-harness="opencode"]')?.textContent).toContain('OpenCode');
-    // One profile fits: there is nothing to choose, so "More" is not drawn.
-    expect(view.container.querySelector('[data-add-runtime-more]')).toBeNull();
+    // The one agent this key drives is not asked about: the form is already on it.
+    expect(view.container.querySelector('[data-add-runtime-part="harness"]')).toBeNull();
+    // One profile fits: there is nothing to choose, so the closed row only names it.
+    expect(view.container.querySelector('[data-add-runtime-profile-select]')).toBeNull();
+    expect(view.container.querySelector('[data-add-runtime-profile-only]')?.textContent).toBe('pinned');
     const sent = await addIt(view, calls);
     expect(sent).toMatchObject([
       { kind: 'runtime.put', credential: 'deepseek-key', profile: 'pinned', harness: 'opencode' },
@@ -206,7 +208,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
       }),
     );
     expect(view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
-    expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+    expect(view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
       'Signs in on this machine through agy',
     );
     await interact(async () => {
@@ -220,7 +222,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
   });
 
   it('is data-driven: the same tool without the machine fact is not offered, and one already holding a runtime is offered again for a second', async () => {
-    const plain = await mountMachine(machine({ tools: tools(false) }));
+    const plain = await mountMachine(machine({ tools: tools(false) }), NO_LOGINS, { tool: 'antigravity' });
     expect(plain.view.container.querySelector('[data-add-runtime-no-logins]')).not.toBeNull();
     expect(plain.view.container.textContent).not.toContain('signed in on this machine');
     const held: MachineData = {
@@ -229,7 +231,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     };
     const once = await mountMachine(machine({ tools: tools(true) }), held);
     expect(once.view.container.querySelector('[data-add-runtime-no-logins]')).toBeNull();
-    expect(once.view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+    expect(once.view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
       'Signs in on this machine through agy',
     );
   });
@@ -272,14 +274,17 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
 
   it('opens on the tool a link names, with its plain profile made for it, so Add runtime is one press', async () => {
     const { view, calls } = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN, { tool: 'antigravity' });
-    expect(view.container.querySelector('[data-add-runtime-login-sub]')?.textContent).toContain(
+    expect(view.container.querySelector('[data-add-runtime-account="antigravity"]')?.textContent).toContain(
       'Signs in on this machine through agy',
     );
     const sent = await addIt(view, calls);
     expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', createPlainProfile: true }]);
     // Not asked for: the same form opens on the first login.
     const plain = await mountMachine(machine({ tools: tools(true) }), OTHER_LOGIN);
-    expect(plain.view.container.querySelector('[data-add-runtime-login-sub]')).toBeNull();
+    expect(
+      plain.view.container.querySelector<HTMLInputElement>('[data-add-runtime-account="antigravity"] input')?.checked,
+    ).toBe(false);
+
     expect(await addIt(plain.view, plain.calls)).toEqual([]);
   });
 
@@ -316,7 +321,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     expect(sent).toMatchObject([{ change: { harness: 'antigravity', createPlainProfile: true } }]);
     const note = mounted_.container.querySelector('[data-add-runtime-machine-sign-in]');
     expect(note?.textContent).toContain(
-      'Antigravity signs in once for the whole computer. Sign in below, then start a ferret on it.',
+      'Antigravity signs in once on this computer. Sign in below, then start a ferret on it.',
     );
   });
 
