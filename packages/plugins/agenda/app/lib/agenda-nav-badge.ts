@@ -7,14 +7,14 @@
  * is a FLOOR (`partial()`: the pill says '25+', never a wrong exact number); when it holds nobody on the owner's turn yet it reads a few
  * more pages (bounded) before it says so. A page this device only HOLDS is never counted, and until a
  * live read has ended the last complete number stands (the nav entry is unmounted and mounted again as the owner moves, and a
- * fresh read must not show 12 → 0 → 12). The badge reads only once the shell subscribes; the last unsubscribe stops it.
+ * fresh read must not show 12 → 0 → 12). The Requests that wait are in the number too (they stand first in the Inbox), from a read of their own, each once. The badge reads only once the shell subscribes; the last unsubscribe stops it.
  */
 
-import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { AsksChangedV2, withoutTwins } from '@ferretry/core-asks/contract/v2';
 import { browserListRefreshEnvironment, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
 import { daemonOfClient } from '../shell.ts';
 import type { RuntimeClient } from './agenda-runtime.ts';
-import { ME_QUERY } from './ask-find.ts';
+import { ME_QUERY, ME_REQUESTS_QUERY } from './ask-find.ts';
 import { AskStore } from './ask-store.ts';
 import { needsYouCount } from './group-asks.ts';
 import { daemonConnection } from './machine.ts';
@@ -43,6 +43,9 @@ export const inboxBadgeOf = (
   let stop: (() => void) | undefined;
   /** The last count taken from a LIVE read: what stands while a fresh one is read. */
   let known = 0;
+  /** The same of the Requests: read, and kept, apart from the items. */
+  let requests = 0;
+  let requestsFloor = false;
   /** Whether `known` is a floor (the live list had more behind it and the machine gave no exact count). */
   let floor = false;
 
@@ -52,6 +55,11 @@ export const inboxBadgeOf = (
       known = list.total ?? needsYouCount(list.rows);
       floor = list.total === undefined && list.next !== null;
     }
+    const asked = store?.list(connection.daemonId, ME_REQUESTS_QUERY);
+    if (asked !== undefined && !asked.held && asked.next !== undefined && !asked.failed) {
+      requests = withoutTwins(asked.rows.filter(row => row.request !== undefined)).length;
+      requestsFloor = requests > 0 && asked.next !== null;
+    }
   };
 
   const start = (): (() => void) => {
@@ -59,7 +67,10 @@ export const inboxBadgeOf = (
     store = reads;
     const refresh = new ListRefresh(
       async () => {
-        await reads.read(connection.daemonId, client, ME_QUERY);
+        await Promise.all([
+          reads.read(connection.daemonId, client, ME_QUERY),
+          reads.read(connection.daemonId, client, ME_REQUESTS_QUERY),
+        ]);
         // Nobody on the owner's turn in the first page, and more pages wait: look a little further before saying so.
         if (needsYouCount(reads.list(connection.daemonId, ME_QUERY).rows) === 0)
           await reads.walk(connection.daemonId, client, ME_QUERY, BADGE_WALK_PAGES);
@@ -83,11 +94,11 @@ export const inboxBadgeOf = (
   return {
     count: () => {
       measure();
-      return known;
+      return known + requests;
     },
     partial: () => {
       measure();
-      return floor;
+      return floor || requestsFloor;
     },
     subscribe: listener => {
       listeners.add(listener);

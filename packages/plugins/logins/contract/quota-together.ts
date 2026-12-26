@@ -36,7 +36,13 @@ const DAY_MS = 24 * HOUR_MS;
 const WEEK_READING_MS = 7 * DAY_MS;
 const FIVE_HOUR_READING_MS = 5 * HOUR_MS;
 
-export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read' | 'not-read-recently';
+export type LeftOutReason =
+  | 'signed-out'
+  | 'switched-off'
+  | 'not-measured'
+  | 'no-week'
+  | 'refilled-not-read'
+  | 'not-read-recently';
 
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
@@ -45,6 +51,8 @@ export interface LeftOut {
   readonly name: string;
   readonly reason: LeftOutReason;
   readonly words: string;
+  /** Only for `signed-out`: what it needs, so a view says 'Sign in' or 'Add key' (a key has nothing to sign in to). */
+  readonly needs?: 'sign-in' | 'key';
 }
 
 /** A login that counts. */
@@ -94,8 +102,10 @@ export interface KindTogether {
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
   /**
-   * Why the kind has no number (absent where it has one): `not-known` when EVERY login of it is only not measured yet (the view then
-   * says one calm line and no list of names for one login), `other` when something else (signed out, switched off, not read) is in it too.
+   * Why the kind has no number (absent where it has one): `not-known` when AT LEAST ONE login of it is one a check could bring a number
+   * for (not measured yet, its week refilled and not read since, not read lately: `CHECKABLE`), so the view says "Not known yet" with
+   * the button where a check can reach one, and the row keeps its own reason; `other` when none is (signed out, switched off, no weekly
+   * number: no line, the rows say why). A kind with no number never has neither a line nor a row.
    */
   readonly nothing?: 'not-known' | 'other';
   /**
@@ -251,9 +261,6 @@ export function quotaWhen(at: number, now: number, zone?: string, weekday: 'long
   return `${day}${date} ${part({ hour: 'numeric', minute: '2-digit' })}`;
 }
 
-/** "Tue" for "Tue 8:41 AM" (and "Tue Jan 5" for "Tue Jan 5 8:41 AM"): the hour goes, so a name beside it is not cut for it. */
-const dayOf = (when: string): string => when.replace(/ \d{1,2}:\d{2} [AP]M$/u, '');
-
 const refillsIn = (at: number, now: number): string => {
   const minutes = Math.max(1, Math.round((at - now) / MINUTE_MS));
   const hours = Math.floor(minutes / 60);
@@ -285,6 +292,9 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
   if (login.status.word === 'needs_sign_in')
     return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
   if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
+  // Read, but this kind has no week to read (a one-window plan): said as it is, and nothing a press could change.
+  if (facts.left === undefined && facts.fiveLeft !== undefined)
+    return { counts: false, reason: 'no-week', words: 'no weekly number' };
   if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
     return {
@@ -404,6 +414,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
           name: shorts.get(entry.login.id) ?? entry.name,
           reason: why.reason,
           words: why.words,
+          ...(why.reason === 'signed-out'
+            ? { needs: entry.login.store === 'environment' ? ('key' as const) : ('sign-in' as const) }
+            : {}),
         });
         continue;
       }
@@ -422,9 +435,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         id: login.id,
         name: entry.name,
         left: weekLeft,
-        ...(facts.resetsAt === undefined
-          ? {}
-          : { resets: `refills ${dayOf(quotaWhen(facts.resetsAt, now, zone, 'short'))}` }),
+        ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
         ...(paused ? { paused: true as const } : {}),
         ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
@@ -452,7 +463,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       ...(counted.length > 0
         ? {}
         : {
-            nothing: leftOut.every(out => out.reason === 'not-measured') ? ('not-known' as const) : ('other' as const),
+            nothing: leftOut.some(out => CHECKABLE.has(out.reason)) ? ('not-known' as const) : ('other' as const),
           }),
       checkIds:
         counted.length > 0
@@ -479,6 +490,7 @@ const MISSING_WORDS: Readonly<Record<LeftOutReason, string>> = {
   'signed-out': 'signed out',
   'switched-off': 'switched off',
   'not-measured': NOT_KNOWN_YET,
+  'no-week': 'no weekly number',
   'refilled-not-read': 'not read since its refill',
   'not-read-recently': 'not read lately',
 };
@@ -489,6 +501,7 @@ function missingWords(leftOut: readonly LeftOut[]): string {
     'signed-out',
     'switched-off',
     'not-measured',
+    'no-week',
     'refilled-not-read',
     'not-read-recently',
   ];

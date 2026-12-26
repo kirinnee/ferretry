@@ -5,7 +5,12 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import { aboutThisLoginOnly, checkTogetherKind, NO_NUMBER_WORDS } from '../../../contract/quota-check.ts';
+import {
+  aboutThisLoginOnly,
+  checkTogetherKind,
+  NO_NUMBER_WORDS,
+  NO_NUMBER_WORDS_SIGNED_OUT,
+} from '../../../contract/quota-check.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
@@ -57,6 +62,16 @@ describe('checking the logins of one kind', () => {
     expect(NO_NUMBER_WORDS).toBe('No number came. Try again later, or sign in again in Logins.');
   });
 
+  it('names Logins only where no login of the kind is known signed out: else it says no more than "try again later"', async () => {
+    const said = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }), { signedOut: true });
+    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false });
+    expect(NO_NUMBER_WORDS_SIGNED_OUT).toBe('No number came. Try again later.');
+    expect(NO_NUMBER_WORDS_SIGNED_OUT).not.toContain('Logins');
+    // Said the other way round: nobody signed out, the sentence still sends a person to Logins, with its link.
+    const plain = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }), { signedOut: false });
+    expect(plain).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS });
+  });
+
   it('says the reason the program KNOWS as itself: a login that is not ready says why in its own words', async () => {
     const signedOut = sampleLogin('main', {
       store: 'host',
@@ -69,9 +84,61 @@ describe('checking the logins of one kind', () => {
         lastCheckInconclusive: false,
       },
     });
+    // The reason names its login, so with several logins of a kind a person knows which one it is about.
     expect(await checkTogetherKind(['main'], hands({ main: signedOut }))).toEqual({
       kind: 'no-number',
-      words: 'Signed out. Sign in again in Logins.',
+      words: 'Claude: Signed out. Sign in again in Logins.',
+    });
+  });
+
+  it('a login the press found signed out is not said again in the answer when another login of the kind was checked', async () => {
+    const signedOut = sampleLogin('main', {
+      store: 'host',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'not_signed_in',
+        explanation: 'Signed out. Sign in again in Logins.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['main', 'bea'], hands({ main: signedOut, bea: unmeasured('bea', 'host') }));
+    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false });
+  });
+
+  it('says a login whose token ran out and renews itself in easy words, naming it', async () => {
+    const renews = sampleLogin('ember', {
+      label: 'ember',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'refresh_due',
+        label: 'Refresh due',
+        reason: 'access_expired_refreshable',
+        explanation: 'The access token has expired. It renews itself the next time it is used.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['ember'], hands({ ember: renews }));
+    expect(said).toEqual({ kind: 'no-number', words: 'Claude · ember: no number until it is used again.' });
+  });
+
+  it('a login that works but whose kind gives no usage numbers is a known reason: trying again will not help', async () => {
+    const works = sampleLogin('ember', {
+      label: 'ember',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'ready',
+        label: 'Ready',
+        reason: 'usage_scope_unavailable',
+        explanation: 'Signed in. Its usage cannot be read.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const said = await checkTogetherKind(['ember'], hands({ ember: works }));
+    expect(said).toEqual({
+      kind: 'no-number',
+      words: 'Claude · ember: it works, but its kind gives no usage numbers.',
     });
   });
 

@@ -61,7 +61,7 @@ package_line() {
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
     elif command -v nix >/dev/null 2>&1; then
-      echo "nix profile install nixpkgs#$1"
+      echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -80,7 +80,7 @@ package_line() {
   elif command -v brew >/dev/null 2>&1; then
     echo "brew install $1"
   elif command -v nix >/dev/null 2>&1; then
-    echo "nix profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
   else
     echo "install $1 with your package manager"
   fi
@@ -106,7 +106,7 @@ git_is_usable() {
 # Tools, said as what it is: large, and the stub /usr/bin/git is never run to find out.
 git_hint() {
   git_is_usable && return 0
-  git_line="$(package_line git)"
+  git_line="$(tool_line git)"
   case "${git_line}" in
   "brew install git   ("*) git_line="xcode-select --install (Apple's Command Line Tools, several hundred megabytes), or get Homebrew from https://brew.sh and run: brew install git" ;;
   "install git with your package manager") git_line="use your package manager to install git" ;;
@@ -245,6 +245,16 @@ tools_script() {
 # Whether this computer has Nix: then nothing is installed behind its configuration's back and only the line is said.
 has_nix() {
   command -v nix >/dev/null 2>&1 || [ -d "${FY_INSTALL_NIX_STORE:-/nix/store}" ]
+}
+
+# The line that gets tool $1 on THIS computer. A computer with Nix gets the Nix line, never the system manager's (apt beside Nix would
+# work behind its configuration's back); package_line itself keeps its order, pinned to packages/std/src/package-managers.ts.
+tool_line() {
+  if has_nix; then
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+  else
+    package_line "$1"
+  fi
 }
 
 # Whether a program is there: on the search path, or where a Nix or per-user install puts it (nothing is asked for what is there).
@@ -402,7 +412,7 @@ fonts_hint() {
 # One line, only when tmux is missing, on an UPDATE (a first install says it in first_install_hint). Never stops the install.
 tmux_hint() {
   tool_here tmux && return 0
-  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(package_line tmux)"
+  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(tool_line tmux)"
 }
 
 # A FIRST install ends with ONE line, naming only what is missing of tmux, git and Google Chrome (the setup in the app, which opens next,
@@ -417,10 +427,20 @@ first_install_hint() {
   *,*) installs="installs them" ;;
   *) installs="installs it" ;;
   esac
-  if tool_here tmux; then
+  if has_nix; then
+    # The app installs nothing on a computer with Nix: it shows the line for each tool (nix profile install ...).
+    if tool_here tmux; then
+      case "${still}" in
+      *,*) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for each." ;;
+      *) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for it." ;;
+      esac
+    else
+      echo "ℹ️  Still missing: ${still}. Ferrets need at least:  $(tool_line tmux)"
+    fi
+  elif tool_here tmux; then
     echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}."
   else
-    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(package_line tmux)"
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(tool_line tmux)"
   fi
 }
 
@@ -502,11 +522,11 @@ find_missing() {
 say_missing() {
   if [ "${missing_curl}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 curl is missing. This installer downloads ${BINARY} with it."
-    [ "$2" = 0 ] || echo "   Install curl:  $(package_line curl)"
+    [ "$2" = 0 ] || echo "   Install curl:  $(tool_line curl)"
   fi
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
-    [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
+    [ "$2" = 0 ] || echo "   Install tmux:  $(tool_line tmux)"
   fi
 }
 
@@ -531,6 +551,9 @@ stop_with_lines() {
 find_installer() {
   pm=""
   elevate=""
+  # A computer with Nix is never installed to behind its configuration's back (apt, dnf, brew): nothing is asked, nothing is run, and
+  # the stop says the Nix line. Also under FY_INSTALL_YES=1.
+  has_nix && return 1
   if [ "${os}" = "darwin" ]; then
     # Every Mac ships curl, so one without it is no fresh machine: the person gets the line.
     [ "${missing_curl}" != 1 ] || return 1
@@ -1095,7 +1118,7 @@ main() {
   elif ! command -v curl >/dev/null 2>&1; then
     # FY_INSTALL_SKIP_PREFLIGHT skips the tools a ferret needs. This one the installer needs itself.
     echo "❌ curl is missing. This installer downloads ${BINARY} with it." >&2
-    echo "   Install curl:  $(package_line curl)" >&2
+    echo "   Install curl:  $(tool_line curl)" >&2
     exit 1
   fi
 
@@ -1256,11 +1279,19 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing a browser ..."
   if [ -t 1 ]; then
     pair_ok=0
-    "${cli}" pair </dev/null || pair_ok=1
+    if [ "${ASSUME_YES}" = "1" ]; then
+      # Nobody answers: the link, without a question.
+      "${cli}" pair --link </dev/null || pair_ok=1
+    elif open_terminal; then
+      # The keyboard goes to fy pair, so it can ask how to connect (as confirm() reads its own answers). No terminal to open = the full screen, as before.
+      "${cli}" pair <&3 || pair_ok=1
+    else
+      "${cli}" pair </dev/null || pair_ok=1
+    fi
   else
+    echo "📱 pairing a browser ..."
     pair_ok=0
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
@@ -1273,8 +1304,8 @@ main() {
       exit 1
     fi
     if [ -t 1 ]; then
-      echo "ℹ️  nothing new was paired: the reason is above. Ferretry itself is installed and running."
-      echo "   For a new link, which works for 2 minutes:  ${cli} pair"
+      # fy pair has just said what happened and the command for a new one: one more line, that the install itself is fine.
+      echo "ℹ️  Ferretry itself is installed and running."
       return 0
     fi
     echo "❌ no pairing link could be made: the reason is above. Ferretry itself is installed and running." >&2
@@ -1283,7 +1314,11 @@ main() {
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  if [ -t 1 ]; then
+    echo "✅ Next: go on in the browser."
+  else
+    echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  fi
 }
 
 main "$@"
