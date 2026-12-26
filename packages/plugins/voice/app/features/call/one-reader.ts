@@ -58,3 +58,30 @@ export function useOneReader(subject: string): boolean {
     () => false,
   );
 }
+
+/**
+ * WHAT THE ONE READER IS READING, for the others to show. With an agenda item open over the chat, the reader's own Stop button can lie
+ * under the item, and the item's own chat (a silent panel of the same ferret) is the one in view: it shows the Stop too, for as long as
+ * the reader reads, and a press stops THE ONE reading (the reader's own stop). Nothing is read twice and nothing starts from here.
+ */
+export interface ReadingShown {
+  readonly stop: () => void;
+}
+const shown = new Map<string, ReadingShown>();
+
+/** The reader says it is reading (`undefined`: it is not, or it left). */
+export function showReading(subject: string, value: ReadingShown | undefined): void {
+  if (value === undefined) {
+    if (!shown.delete(subject)) return;
+  } else shown.set(subject, value);
+  tell();
+}
+
+/** What `subject`'s reader is reading now, or `undefined`. */
+export function useShownReading(subject: string): ReadingShown | undefined {
+  return useSyncExternalStore(
+    subscribe,
+    () => shown.get(subject),
+    () => undefined,
+  );
+}
