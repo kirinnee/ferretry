@@ -55,6 +55,9 @@ import {
 } from '@ferretry/plugin-runtimes/import-kit';
 import { SaidOnPage } from '../setup-flow/held-save.ts';
 
+/** The error an install that left tools behind throws (the import kit's): re-offered so a test of this page raises the same one without reaching into Runtimes. */
+export { InstallFailure };
+
 /** An install on the same step this long (or progress unreadable this long) frees Next; the daemon alone says when it ended. */
 const SLOW_MS = 180_000;
 /** How often the page asks what a running install is doing. */
@@ -525,7 +528,7 @@ export function AgentsPage({
             if (left.length > 0 && !warned.current) {
               warned.current = true;
               throw new SaidOnPage(
-                `Could not check whether ${left.map(harness => harness.label).join(' and ')} is on this computer. Press Next to go on: its install card is on the sign-in page.`,
+                `Could not check whether ${left.map(harness => harness.label).join(' and ')} is on this computer. Press Next to go on: you can install it on the sign-in page.`,
               );
             }
             if (wanted.current.length === 0) return;

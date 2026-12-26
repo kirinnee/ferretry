@@ -22,9 +22,9 @@ const SCAN_ROUTE = 'GET /v1/runtimes/setup/scan' as const;
 const PROGRESS_ROUTE = 'GET /v1/runtimes/machine/tools/install/progress' as const;
 
 /** How often a feed asks while nothing installs and nobody pressed: an install started on another device is found within this. */
-export const IDLE_MS = 15_000;
+const IDLE_MS = 15_000;
 /** A scan read answered this recently is handed to a card that opens now, instead of reading again. */
-export const SCAN_SHARED_MS = 2_000;
+const SCAN_SHARED_MS = 2_000;
 /** A progress read this recent is handed to a card that starts wanting it now, instead of reading again. */
 const FRESH_MS = 1_000;
 
@@ -66,7 +66,7 @@ export function readScanShared(client: RuntimesClient, fresh = false, now: numbe
  * or an end of its own request ignores every answer numbered at or below the feed's count at that moment, as the model does for its own
  * reads (install-watch.ts), so a read sent before the failure cannot bring the failed tool back as "running".
  */
-export type ProgressRead =
+type ProgressRead =
   | { readonly kind: 'read'; readonly progress: Progress; readonly at: number; readonly seq: number }
   | { readonly kind: 'lost'; readonly at: number; readonly seq: number };
 

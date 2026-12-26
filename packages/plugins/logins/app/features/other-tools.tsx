@@ -144,7 +144,8 @@ function MachineToolTile({
                 label: tool.label,
                 quiet: true,
                 onInstalled: () => setFound('here'),
-                onChecked: here => setFound(here === undefined ? 'unknown' : here ? 'here' : 'missing'),
+                onChecked: (here: boolean | undefined) =>
+                  setFound(here === undefined ? 'unknown' : here ? 'here' : 'missing'),
               }}
             />
           </div>

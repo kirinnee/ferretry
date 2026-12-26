@@ -86,6 +86,8 @@ export function InstallHarness({
   /** Pressed while the installer was busy: it starts by itself when the daemon is free, at most every {@link RETRY_MS}. */
   const [queued, setQueued] = useState(false);
   const lastTry = useRef(0);
+  /** The person pressed "Try again" on a card that could not look: the button shows it works until the scan answers. */
+  const [looking, setLooking] = useState(false);
   /** A refusal that is not an install ending (the machine changed, the connection said no): said above the button. */
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const onDone = useRef(onInstalled);
@@ -281,7 +283,11 @@ export function InstallHarness({
             variant="secondary"
             className="w-fit"
             data-install-look=""
-            onClick={() => void readPlan(true)}
+            busy={looking}
+            onClick={() => {
+              setLooking(true);
+              void readPlan(true).finally(() => setLooking(false));
+            }}
           >
             Try again
           </Button>
@@ -330,6 +336,7 @@ export function InstallHarness({
                 disabled={queued}
                 className={className ?? 'w-fit'}
                 data-install-run={harness}
+                busy={queued}
                 onClick={() => void install()}
               >
                 {failed === undefined && refusal === undefined ? `Install ${label}` : 'Try again'}

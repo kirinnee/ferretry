@@ -126,7 +126,7 @@ describe('the install card', () => {
   });
 
   it('draws nothing for a tool that is here, and tells the caller so', async () => {
-    const seen: boolean[] = [];
+    const seen: (boolean | undefined)[] = [];
     const { view } = await card({ [SCAN]: here, [PROGRESS]: IDLE }, { onChecked: value => seen.push(value) });
     expect(text(view)).toBe('');
     expect(seen).toEqual([true]);

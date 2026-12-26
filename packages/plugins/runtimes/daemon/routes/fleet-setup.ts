@@ -23,7 +23,6 @@ import {
   queryValue,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
-import { homedir } from 'node:os';
 import type { z } from 'zod';
 import {
   CloneBundleSchema,
@@ -74,10 +73,8 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
 }
 
 /** The sentence with the person's home folder written as `~`: a log line names no home. */
-const withoutHome = (sentence: string): string => {
-  const home = homedir();
-  return home.length > 1 ? sentence.split(home).join('~') : sentence;
-};
+const withoutHome = (sentence: string): string =>
+  sentence.replace(/(?:\/home\/|\/Users\/)[^/\s]+|\/root(?=\/|\s|$)/gu, '~');
 
 /**
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are

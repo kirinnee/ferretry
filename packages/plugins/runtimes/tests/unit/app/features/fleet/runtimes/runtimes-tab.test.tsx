@@ -10,6 +10,7 @@ import { runtimeWords } from '../../../../../../app/lib/runtime-words.ts';
 import { conversationsHref } from '../../../../../../app/lib/conversations-link.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, mount, must } from '../../../../support/dom.ts';
+import { scanOf } from '../../import-wizard/scans.ts';
 import {
   APPLIED,
   type Call,
@@ -441,6 +442,21 @@ describe('a runtime’s own page', () => {
       machine: machine({
         tools: [{ harness: 'claude-code', label: 'Claude Code', installed: false }],
       }),
+      // The card reads the scan: with none scripted it could not look, and says so instead of "Not on this computer yet".
+      routes: {
+        ...reads(),
+        'GET /v1/runtimes/setup/scan': {
+          ...scanOf({ claude: 'absent', codex: 'absent' }),
+          tools: [
+            {
+              harness: 'claude-code',
+              label: 'Claude Code',
+              installed: false,
+              install: { kind: 'runnable', command: 'download Claude Code', pinned: true },
+            },
+          ],
+        },
+      },
     });
     const note = must(view.container.querySelector('[data-runtime-note="missing"]'), 'missing note');
     expect(note.textContent).toContain('Not on this computer yet');
