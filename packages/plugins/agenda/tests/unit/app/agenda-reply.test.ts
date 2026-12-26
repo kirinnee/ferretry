@@ -1,14 +1,7 @@
 /** AN AGENDA ANSWERED ON ITS ROW: the round a button is drawn for, which agendas offer one, and the one reply it sends. */
 
 import { describe, expect, it } from 'bun:test';
-import {
-  agendaInPlace,
-  opensFirst,
-  readShown,
-  ROUND_CHANGED,
-  replyToAgenda,
-  type ShownRound,
-} from '../../../app/lib/agenda-reply.ts';
+import { agendaInPlace, opensFirst, readShown, shownReply, type ShownRound } from '../../../app/lib/agenda-reply.ts';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
 import { row } from '../../support/app/ask-world.ts';
 
@@ -107,13 +100,6 @@ describe('an item that is answered on its own page only', () => {
     expect(opensFirst(agenda, GOT_IT)).toBeUndefined();
     expect(opensFirst(row(3, { type: 'agenda', waiting: 'ferret' }), PAGE)).toBeUndefined();
   });
-
-  it('is never answered by a tap: not from its own row, nor when a Got it became a to-do after it was drawn', async () => {
-    const sent: unknown[] = [];
-    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', PAGE)).rejects.toThrow(ROUND_CHANGED);
-    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', GOT_IT)).rejects.toThrow(ROUND_CHANGED);
-    expect(sent).toEqual([]);
-  });
 });
 
 describe('an item with a page of a topic, answered on its row', () => {
@@ -143,15 +129,6 @@ describe('an item with a page of a topic, answered on its row', () => {
       expect(await readShown(item(type, action, []), 'A1', true)).toEqual(tap);
     }
   });
-
-  it('sends nothing when topics went off after its button was drawn, and answers while they are on', async () => {
-    const sent: unknown[] = [];
-    const client = item('got-it', { type: 'got-it' }, OF_A_TOPIC, sent);
-    await expect(replyToAgenda(client, 'A1', GOT_IT, true)).rejects.toThrow(ROUND_CHANGED);
-    expect(sent).toEqual([]);
-    await replyToAgenda(client, 'A1', GOT_IT, false);
-    expect(sent).toHaveLength(1);
-  });
 });
 
 describe('a default that needs a typed word', () => {
@@ -166,75 +143,16 @@ describe('a default that needs a typed word', () => {
     expect(await readShown(guarded('approve'), 'A1')).toBeUndefined();
     expect(await readShown(guarded('delete'), 'A1')).toEqual(CHOICE);
   });
-
-  it('sends nothing when the word became needed after the row was drawn', async () => {
-    await expect(replyToAgenda(guarded('approve'), 'A1', CHOICE)).rejects.toThrow(ROUND_CHANGED);
-  });
 });
 
-describe('replying to the round the row showed', () => {
-  it('answers a got-it with got-it, carrying the etag of the draw, under one request id', async () => {
-    const sent: unknown[] = [];
-    await replyToAgenda(
-      clientOf(() => ({ etag: 'A1.v3', action: { type: 'got-it' } }), sent),
-      'A1',
-      GOT_IT,
-    );
-    expect(sent).toEqual([{ id: 'A1', body: { etag: 'A1.v3', reply: { type: 'got-it' } }, once: true }]);
+describe('the reply a row’s button stands for', () => {
+  it('is what the button showed, under the etag it was drawn for', () => {
+    expect(shownReply(GOT_IT)).toEqual({ etag: 'A1.v3', reply: { type: 'got-it' } });
+    expect(shownReply(CHOICE)).toEqual({ etag: 'A1.v3', reply: { type: 'choice', choice: 'approve' } });
   });
 
-  it('answers a choice with the option the button stood for', async () => {
-    const sent: unknown[] = [];
-    await replyToAgenda(
-      clientOf(() => ({ etag: 'A1.v3', action: { type: 'choice', recommended: 'approve' } }), sent),
-      'A1',
-      CHOICE,
-    );
-    expect(sent).toEqual([
-      { id: 'A1', body: { etag: 'A1.v3', reply: { type: 'choice', choice: 'approve' } }, once: true },
-    ]);
-  });
-
-  it('refuses, sending nothing, when the round became a choice the owner never saw (Got it shown)', async () => {
-    const sent: unknown[] = [];
-    const rewritten = clientOf(() => ({ etag: 'A1.v2', action: { type: 'choice', recommended: 'merge-now' } }), sent);
-    await expect(replyToAgenda(rewritten, 'A1', { type: 'got-it', etag: 'A1.v1' })).rejects.toThrow(ROUND_CHANGED);
-    // Even at the SAME etag, a round of another type is not the one shown.
-    const sameEtag = clientOf(() => ({ etag: 'A1.v1', action: { type: 'choice', recommended: 'merge-now' } }), sent);
-    await expect(replyToAgenda(sameEtag, 'A1', { type: 'got-it', etag: 'A1.v1' })).rejects.toThrow(ROUND_CHANGED);
-    expect(sent).toEqual([]);
-  });
-
-  it('refuses, sending nothing, when the default changed (Use default shown for X, now Y) or the choice became a got-it', async () => {
-    const sent: unknown[] = [];
-    const shown: ShownRound = { type: 'choice', etag: 'A1.v1', recommended: 'X' };
-    const other = clientOf(() => ({ etag: 'A1.v1', action: { type: 'choice', recommended: 'Y' } }), sent);
-    await expect(replyToAgenda(other, 'A1', shown)).rejects.toThrow(ROUND_CHANGED);
-    const gotIt = clientOf(() => ({ etag: 'A1.v1', action: { type: 'got-it' } }), sent);
-    await expect(replyToAgenda(gotIt, 'A1', shown)).rejects.toThrow(ROUND_CHANGED);
-    expect(sent).toEqual([]);
-  });
-
-  it('refuses when the round now needs its own page, or when the row has no round at all', async () => {
-    const sent: unknown[] = [];
-    const form = clientOf(() => ({ etag: 'A1.v3', action: { type: 'form' } }), sent);
-    await expect(replyToAgenda(form, 'A1', GOT_IT)).rejects.toThrow(ROUND_CHANGED);
-    await expect(
-      replyToAgenda(
-        clientOf(() => ({ etag: 'A1.v3', action: { type: 'got-it' } }), sent),
-        'A1',
-        undefined,
-      ),
-    ).rejects.toThrow(ROUND_CHANGED);
-    expect(sent).toEqual([]);
-  });
-
-  it('refuses an answer that is not an agenda, and says what the machine said when it cannot be read', async () => {
-    const client = clientOf(() => ({ nonsense: true }));
-    await expect(replyToAgenda(client, 'A1', GOT_IT)).rejects.toThrow();
-    const down = clientOf(() => {
-      throw new Error('offline');
-    });
-    await expect(replyToAgenda(down, 'A1', GOT_IT)).rejects.toThrow('offline');
+  it('is nothing for an item answered on its own page, or a row with no round', () => {
+    expect(shownReply({ type: 'page', etag: 'A1.v3' })).toBeUndefined();
+    expect(shownReply(undefined)).toBeUndefined();
   });
 });

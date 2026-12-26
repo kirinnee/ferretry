@@ -21,6 +21,8 @@ export interface ScreenRef {
   readonly insteadOf?: string;
   /** `none`: drawn without the shell's chrome (`ScreenDecl.chrome`). */
   readonly chrome?: 'none';
+  /** `overlay`: drawn over the page the person was on, which stays mounted (`ScreenDecl.layer`). */
+  readonly layer?: 'overlay';
 }
 
 export interface PanelRef {
@@ -58,6 +60,7 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
         ...(screen.nav === undefined ? {} : { navOrder: screen.nav.order }),
         ...(screen.nav?.insteadOf === undefined ? {} : { insteadOf: screen.nav.insteadOf }),
         ...(screen.chrome === undefined ? {} : { chrome: screen.chrome }),
+        ...(screen.layer === undefined ? {} : { layer: screen.layer }),
       };
       screens.set(`${entry.id}.${screen.id}`, ref);
       bare.set(screen.id, [...(bare.get(screen.id) ?? []), ref]);
