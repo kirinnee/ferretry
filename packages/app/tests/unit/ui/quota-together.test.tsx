@@ -98,12 +98,26 @@ describe('what is left, all logins together', () => {
     await view.unmount();
   });
 
-  test('no login of a kind counts: no number, only the names and the reason', async () => {
-    const none = claude({ percent: undefined, counted: 0, next: undefined, refreshes: [] });
+  test('no login of a kind counts and none is not known yet: no number, no line of "no login counts", the rows say why', async () => {
+    const none = claude({
+      percent: undefined,
+      counted: 0,
+      nothing: 'other',
+      leftOut: [
+        { id: 'a', name: 'ada', words: 'switched off', reason: 'switched-off' },
+        { id: 'b', name: 'bea', words: 'signed out', reason: 'signed-out', needs: 'sign-in' },
+      ],
+      next: undefined,
+      refreshes: [],
+    });
     const view = await mount(<QuotaTogether kinds={[none]} note="n" />);
     expect(view.container.querySelector('.fy-together__num')).toBeNull();
-    expect(view.container.textContent).toContain('No login of this kind counts right now.');
-    expect(view.container.textContent).toContain('signed out');
+    const text = view.container.textContent ?? '';
+    expect(text).not.toContain('No login of this kind');
+    expect(text).not.toContain('Not known yet');
+    expect(view.container.querySelector('section')?.getAttribute('aria-label')).toBe('Claude');
+    expect(text).toContain('bea: signed out');
+    expect(text).toContain('adaswitched off');
     await view.unmount();
   });
 
@@ -115,7 +129,7 @@ describe('what is left, all logins together', () => {
       nothing: 'not-known',
       // A login a check could read: the line says where it is read, as no button is offered here.
       checkIds: ['a'],
-      leftOut: [{ id: 'a', name: 'main', words: 'not known yet' }],
+      leftOut: [{ id: 'a', name: 'main', words: 'not known yet', reason: 'not-measured' }],
       next: undefined,
       refreshes: [],
     });
@@ -147,9 +161,107 @@ describe('what is left, all logins together', () => {
     await view.unmount();
     const other = claude({ percent: undefined, counted: 0, of: 2, nothing: 'other', next: undefined, refreshes: [] });
     const again = await mount(<QuotaTogether kinds={[other]} note="" />);
-    expect(again.container.textContent).toContain('No login of this kind counts right now.');
+    expect(again.container.textContent).not.toContain('No login of this kind');
     expect(again.container.textContent).not.toContain('0 of');
+    // Never neither a line nor a row: the two logins left out are both drawn.
+    expect(again.container.textContent).toContain('ada');
+    expect(again.container.textContent).toContain('bea');
     await again.unmount();
+  });
+
+  describe('a signed-out login', () => {
+    const signed = (count: number, needs: 'sign-in' | 'key' = 'sign-in'): TogetherKindView =>
+      claude({
+        percent: undefined,
+        counted: 0,
+        of: count + 1,
+        nothing: 'not-known',
+        checkIds: ['m'],
+        leftOut: [
+          { id: 'm', name: 'ember', words: 'not known yet', reason: 'not-measured' },
+          ...Array.from({ length: count }, (_, at) => ({
+            id: `s${String(at)}`,
+            name: ['atlas', 'birch', 'cedar', 'dune', 'elm'][at] ?? 'x',
+            words: needs === 'key' ? 'needs a key' : 'signed out',
+            reason: 'signed-out',
+            needs,
+          })),
+        ],
+        next: undefined,
+        refreshes: [],
+      });
+
+    test('is on its own line, name first, with "Not known yet" and the button beside the one not known', async () => {
+      const view = await mount(<QuotaTogether check={{ onCheck: () => undefined }} kinds={[signed(1)]} note="" />);
+      const lines = [...view.container.querySelectorAll('.fy-together__signed > li')].map(li => li.textContent);
+      expect(lines).toEqual(['atlas: signed out']);
+      const text = view.container.textContent ?? '';
+      expect(text).toContain('Not known yet.');
+      expect(view.container.querySelector('[data-check-kind]')).not.toBeNull();
+      // ember is the one the "Not known yet" line is, so it has no row of its own.
+      expect(view.container.querySelector('.fy-together__out')).toBeNull();
+      // Home draws no link: its own button stands in "Needs you".
+      expect(view.container.querySelector('.fy-together__signed a')).toBeNull();
+      await view.unmount();
+    });
+
+    test('carries "Sign in" to THAT login where the address can name it, "Add key" for a key', async () => {
+      const to = (id: string) => `/d/box/settings/logins/logins#machines/box/sign-ins/${id}`;
+      const view = await mount(<QuotaTogether kinds={[signed(1)]} note="" signInTo={to} />);
+      const link = view.container.querySelector('.fy-together__signed a');
+      expect(link?.textContent).toBe('Sign in');
+      expect(link?.getAttribute('href')).toBe('/d/box/settings/logins/logins#machines/box/sign-ins/s0');
+      await view.unmount();
+      const keys = await mount(<QuotaTogether kinds={[signed(1, 'key')]} note="" signInTo={to} />);
+      expect(keys.container.querySelector('.fy-together__signed a')?.textContent).toBe('Add key');
+      await keys.unmount();
+    });
+
+    test('several: the first two as lines, then "and 3 more signed out"', async () => {
+      const view = await mount(<QuotaTogether kinds={[signed(5)]} note="" />);
+      const lines = [...view.container.querySelectorAll('.fy-together__signed > li')].map(li => li.textContent);
+      expect(lines).toEqual(['atlas: signed out', 'birch: signed out', 'and 3 more signed out']);
+      await view.unmount();
+    });
+  });
+
+  test('a week that refilled and was not read since: "Not known yet.", the button and the row with its own reason', async () => {
+    const refilled = claude({
+      percent: undefined,
+      counted: 0,
+      of: 1,
+      nothing: 'not-known',
+      checkIds: ['a'],
+      leftOut: [
+        { id: 'a', name: 'ada', words: 'refilled Sunday 10:00 AM, not read since', reason: 'refilled-not-read' },
+      ],
+      next: undefined,
+      refreshes: [],
+    });
+    const pressed: string[] = [];
+    const view = await mount(<QuotaTogether check={{ onCheck: id => pressed.push(id) }} kinds={[refilled]} note="" />);
+    expect(view.container.textContent).toContain('Not known yet.');
+    await interact(() => view.container.querySelector<HTMLButtonElement>('[data-check-kind]')?.click());
+    expect(pressed).toEqual(['claude']);
+    expect([...view.container.querySelectorAll('.fy-together__out > li')].map(li => li.textContent)).toEqual([
+      'adarefilled Sunday 10:00 AM, not read since',
+    ]);
+    await view.unmount();
+    // Nothing a press could bring (switched off): no button, the row says why.
+    const off = claude({
+      percent: undefined,
+      counted: 0,
+      of: 1,
+      nothing: 'other',
+      checkIds: [],
+      leftOut: [{ id: 'a', name: 'ada', words: 'switched off', reason: 'switched-off' }],
+      next: undefined,
+      refreshes: [],
+    });
+    const none = await mount(<QuotaTogether check={{ onCheck: () => undefined }} kinds={[off]} note="" />);
+    expect(none.container.querySelector('[data-check-kind]')).toBeNull();
+    expect(none.container.textContent).toContain('switched off');
+    await none.unmount();
   });
 
   test('one login says "1 login"; nothing left out says only how many', () => {
@@ -210,6 +322,10 @@ describe('Check now, and the words of the NOON round', () => {
     const view = await mount(<QuotaTogether check={{ onCheck: kind => asked.push(kind) }} kinds={[none()]} note="" />);
     expect(view.container.querySelector('.fy-together__none')?.textContent).toBe('Not known yet.');
     expect(view.container.querySelector('.fy-together__check')?.textContent).toBe('Check now');
+    // The button stands in the SAME row as the words (at its right), so the card stays low.
+    const row = view.container.querySelector('.fy-together__nothingrow');
+    expect(row?.querySelector('.fy-together__none')).not.toBeNull();
+    expect(row?.querySelector('.fy-together__check')).not.toBeNull();
     expect(asked).toEqual([]);
     await pressed(view);
     expect(asked).toEqual(['claude']);
@@ -291,7 +407,12 @@ describe('Check now, and the words of the NOON round', () => {
     expect(view.container.querySelector('.fy-together__stands')?.textContent).toBe(
       '4 of 6 logins counted, 2 signed out',
     );
-    expect(view.container.querySelector('.fy-together__out > li')?.getAttribute('data-reason')).toBe('signed-out');
+    // A signed-out login is on its own line (not in the list of the rest), in the text colour, name first.
+    expect(view.container.querySelector('.fy-together__signed > li')?.getAttribute('data-reason')).toBe('signed-out');
+    expect(view.container.querySelector('.fy-together__signed > li')?.textContent).toBe('ada: signed out');
+    expect([...view.container.querySelectorAll('.fy-together__out > li')].map(li => li.textContent)).not.toContain(
+      'adasigned out',
+    );
     await view.unmount();
   });
 

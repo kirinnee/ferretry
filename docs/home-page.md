@@ -31,6 +31,12 @@ A plugin that is off leaves its place empty and the page closes over it.
 - At most six lines stand (`NEEDS_VISIBLE`), the loudest first to stay (blocked work, then questions, then the rest) in the page's own
   order; "Show 4 more" opens the others in place. A new device is never folded away (`keep`).
 
+- **Install as an app** is one quiet line, drawn by Updates' panel (`updates.updates-needs`) on a phone that is set up already, only by the
+  FIRST paired computer, and **only when nothing else waits for the person**: every other place of "Needs you" has answered with no line
+  (`useNeedsAnswers`, this panel's own id left out; none still reading, held or failed, and a place the page waits for that has not spoken
+  counts as waiting), the update read is settled and there is no update line. It goes away when something comes. Any answer (Install,
+  Not now, Got it) puts it away for good (`fy-install-dismissed-v1`); the same answer is asked once on the setup's last page, and the
+  shell's `useInstallOffer` holds it for both.
 - An answer is sure only NOW: one from before the page was left, the tab was hidden (over 10 seconds) or the link dropped keeps its
   lines but says `reading` until its fresh read is in, and `failed` when that read fails (`computer-back.ts`). No timer is added for it.
 
