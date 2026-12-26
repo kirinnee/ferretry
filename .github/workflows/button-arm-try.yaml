@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      J: dbbf3251f733e55552e0f3d3723b800ec5ac4829
+      J: 9b3f68f6427aced10914d642aec67cba21a53d0e
       L: 776642d9de79c58629adca995097d3e5a67a7021
       R: git+https://github.com/kirinnee/ferretry?ref=rebuild/preview
     steps:
