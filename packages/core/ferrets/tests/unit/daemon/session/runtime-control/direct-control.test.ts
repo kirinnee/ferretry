@@ -63,6 +63,11 @@ interface World {
   observed: string | undefined;
   /** What the relaunched agent reports when it is not the model it was started with (it kept its own). */
   agentAfterRestart: string | undefined;
+  /** What breaks or what the ledger says, for the rows that read the edges of the control. */
+  servedFails: boolean;
+  viewMode: 'ok' | 'throws' | 'missing';
+  ledgerBreaks: { inspect?: true; begin?: true; settle?: true };
+  ledgerSays: { inspect?: 'conflict' | 'unsettled' | 'settled'; begin?: 'conflict' | 'unsettled' | 'settled' };
 }
 
 function world(options: { readonly harness?: 'none' | 'present'; readonly served?: RuntimeModelCatalog } = {}): World {
@@ -80,6 +85,10 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
     agentModel: undefined,
     observed: undefined,
     agentAfterRestart: undefined,
+    servedFails: false,
+    viewMode: 'ok',
+    ledgerBreaks: {},
+    ledgerSays: {},
     control: undefined as never,
   };
   const harness: HarnessDirectSwitch = {
@@ -120,23 +129,42 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
       // The relaunched agent is a new process: it reports what it was started with.
       state.agentModel = state.agentAfterRestart ?? state.running.model;
     },
-    view: async () =>
-      viewOf(
+    view: async () => {
+      if (state.viewMode === 'throws') throw new Error('the documents could not be read');
+      if (state.viewMode === 'missing') return undefined;
+      return viewOf(
         state.status,
         {
           model: state.running.model,
           ...(state.running.effort === undefined ? {} : { launchReasoningEffort: state.running.effort }),
         },
         state.observed === undefined ? {} : { observedModel: state.observed },
-      ),
+      );
+    },
     journal: async (_id, event, data) => {
       state.journal.push({ event, data });
     },
     quarantine: async () => undefined,
-    effects: () => state.effects,
+    effects: () => ({
+      inspect: async (key, fingerprint) => {
+        if (state.ledgerBreaks.inspect) throw new Error('the ledger could not be read');
+        return state.ledgerSays.inspect ?? (await state.effects.inspect(key, fingerprint));
+      },
+      begin: async (key, fingerprint) => {
+        if (state.ledgerBreaks.begin) throw new Error('the ledger could not be written');
+        return state.ledgerSays.begin ?? (await state.effects.begin(key, fingerprint));
+      },
+      settle: async (key, fingerprint) => {
+        if (state.ledgerBreaks.settle) throw new Error('the ledger could not settle');
+        await state.effects.settle(key, fingerprint);
+      },
+    }),
     stopHeld: async () => undefined,
     serial: new RecordingSerial(),
-    served: async () => options.served ?? SERVED,
+    served: async () => {
+      if (state.servedFails) throw new Error('the runtime could not be asked');
+      return options.served ?? SERVED;
+    },
     clock: { now: () => NOW },
     sleeper: { sleep: async () => undefined },
     clientName: 'fy',
@@ -390,32 +418,150 @@ describe('a model taken and a level refused', () => {
   });
 });
 
-describe('what the restarted agent says it runs', () => {
-  it('is not claimed to run the model asked when it reports another one the runtime serves: said, and recorded as it is', async () => {
+describe('what the agent says it runs after a change', () => {
+  const kept = 'The agent kept running alpha; it did not take beta.';
+
+  it('after a restart: the model it ran BEFORE means the change was not taken, said, and recorded as it is', async () => {
     const w = world();
     w.answer = { kind: 'restart' };
-    w.agentAfterRestart = 'gamma';
+    w.agentAfterRestart = 'alpha';
     const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
     expect(refused.failure).toBe('failed');
-    expect(refused.message).toBe('The agent kept running gamma; it did not take beta.');
-    expect(w.recorded).toEqual([{ model: 'gamma' }]);
+    expect(refused.message).toBe(kept);
+    expect(w.recorded).toEqual([{ model: 'alpha' }]);
   });
 
-  it('a word the runtime does not serve is said but never written down as the start option', async () => {
+  it('after a restart: a third word (asked for "auto", it says which it picked) is the change taken: no error, the journal keeps the word', async () => {
     const w = world();
     w.answer = { kind: 'restart' };
-    w.agentAfterRestart = 'odd word!';
-    const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
-    expect(refused.message).toBe('The agent kept running odd word!; it did not take beta.');
+    w.agentAfterRestart = 'picked-for-auto';
+    const view = await w.control.control(undefined, 's1', model('beta'), 'r1');
+    expect(view.config.model).toBe('beta');
     expect(w.recorded).toEqual([]);
+    should(w.journal.at(-1)?.data).containEql({
+      via: 'restart',
+      requestedModel: 'beta',
+      confirmedModel: 'picked-for-auto',
+    });
   });
 
-  it('a model it took live under a word the runtime does not serve is not written down either', async () => {
+  it('live: the model it ran before means the change was not taken, said, and recorded as it is', async () => {
     const w = world();
-    w.answer = { kind: 'set', confirmed: { model: 'odd word!' } };
+    w.answer = { kind: 'set', confirmed: { model: 'alpha' } };
     const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
-    expect(refused.message).toBe('The agent kept running odd word!; it did not take beta.');
-    expect(w.recorded).toEqual([]);
+    expect(refused.message).toBe(kept);
+    expect(w.recorded).toEqual([{ model: 'alpha' }]);
+  });
+
+  it('live: a third word is the change taken: no error, what the person asked for is recorded, the journal keeps the word', async () => {
+    const w = world();
+    w.answer = { kind: 'set', confirmed: { model: 'picked-for-auto' } };
+    const view = await w.control.control(undefined, 's1', model('beta'), 'r1');
+    expect(w.recorded).toEqual([{ model: 'beta' }]);
+    expect(view.config.model).toBe('beta');
+    should(w.journal.at(-1)?.data).containEql({
+      via: 'live',
+      requestedModel: 'beta',
+      confirmedModel: 'picked-for-auto',
+    });
+  });
+});
+
+describe('the edges of the control', () => {
+  it('says so when the runtime cannot be asked what it serves', async () => {
+    const w = world();
+    w.servedFails = true;
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'))).failure).toBe(
+      'catalog_unavailable',
+    );
+  });
+
+  it('check: takes what control would take, and refuses what it would refuse, touching nothing', async () => {
+    const w = world();
+    await w.control.check(undefined, 's1', model('beta'));
+    expect((await refusal(w.control.check(undefined, 's1', model('nonesuch')))).failure).toBe('unsupported');
+    w.status = 'stopped';
+    expect((await refusal(w.control.check(undefined, 's1', model('beta')))).failure).toBe('refused');
+    expect(w.told).toEqual([]);
+  });
+
+  it('a request that names no model is refused in words', async () => {
+    const w = world();
+    expect((await refusal(w.control.control(undefined, 's1', { action: 'model' }, 'r1'))).failure).toBe('unsupported');
+  });
+
+  it('a level the model does not take is said with the levels it does', async () => {
+    const w = world();
+    const none = await refusal(w.control.control(undefined, 's1', model('gamma', 'low'), 'r1'));
+    expect(none.message).toBe('Gamma takes no thinking level');
+    const some = await refusal(w.control.control(undefined, 's1', model('beta', 'high'), 'r2'));
+    expect(some.message).toBe('Beta takes these thinking levels: low');
+  });
+
+  it('a ferret that stopped before the change was applied is not changed', async () => {
+    const w = world();
+    const refused = await refusal(
+      w.control.control(undefined, 's1', { ...model('beta'), expectedHandle: 'another' }, 'r1'),
+    );
+    expect(refused.failure).toBe('refused');
+    expect(w.told).toEqual([]);
+  });
+
+  it('documents that cannot be read, or are not there, are a failure said in words', async () => {
+    const w = world();
+    w.viewMode = 'throws';
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'))).failure).toBe('failed');
+    w.viewMode = 'missing';
+    const gone = await refusal(w.control.control(undefined, 's1', model('beta'), 'r2'));
+    expect(gone.message).toContain('do not satisfy the protocol');
+  });
+
+  it('a level the agent kept is said as such', async () => {
+    const w = world();
+    w.answer = { kind: 'set', confirmed: { model: 'beta', effort: 'low' } };
+    const refused = await refusal(w.control.control(undefined, 's1', model('alpha', 'high'), 'r1'));
+    expect(refused.message).toBe('The agent kept its thinking level at low; it did not take high.');
+  });
+
+  it('a turn that began while the change was on its way: nothing changed, the caller asks again', async () => {
+    const w = world();
+    w.answer = { kind: 'busy' };
+    const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
+    expect(refused.message).toBe('a turn began while the change was on its way; nothing was changed. Try again.');
+  });
+
+  it('the request ledger: broken, spent on another change, begun and not settled', async () => {
+    const w = world();
+    w.ledgerBreaks = { begin: true };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'))).failure).toBe('failed');
+    w.ledgerBreaks = {};
+    w.ledgerSays = { begin: 'conflict' };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r2'))).failure).toBe('conflict');
+    w.ledgerSays = { begin: 'unsettled' };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r3'))).failure).toBe('unsettled');
+    w.ledgerSays = { begin: 'settled' };
+    expect((await w.control.control(undefined, 's1', model('beta'), 'r4')).config.model).toBe('alpha');
+    expect(w.told).toEqual([]);
+  });
+
+  it('a ledger that cannot be settled or read is a failure, in words', async () => {
+    const w = world();
+    w.ledgerBreaks = { settle: true };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'))).failure).toBe('failed');
+    w.ledgerBreaks = { inspect: true };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r2'))).failure).toBe('failed');
+    expect((await refusal(w.control.requestUsed(undefined, 's1', 'r2'))).failure).toBe('failed');
+  });
+
+  it('a settled id whose change never reached the ferret is not read as done', async () => {
+    const w = world();
+    w.ledgerSays = { inspect: 'settled' };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'))).failure).toBe('refused');
+    expect(
+      (await refusal(w.control.control(undefined, 's1', { action: 'effort', effort: 'high' }, 'r2'))).failure,
+    ).toBe('refused');
+    w.ledgerSays = { inspect: 'unsettled' };
+    expect((await refusal(w.control.control(undefined, 's1', model('beta'), 'r3'))).failure).toBe('unsettled');
   });
 });
 

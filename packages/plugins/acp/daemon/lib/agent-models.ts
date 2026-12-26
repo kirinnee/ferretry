@@ -10,7 +10,7 @@ import { type AcpConfig, type AcpModels, MAX_AGENT_MODELS, MAX_AGENT_WORD } from
 const CONTROL = /\p{Cc}|\p{Cf}/gu;
 
 /** One line, no control or format characters, trimmed, at most {@link MAX_AGENT_WORD} characters; empty becomes `undefined`. */
-export function cleanWord(value: unknown): string | undefined {
+function cleanWord(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const cleaned = value.replace(CONTROL, ' ').replace(/\s+/gu, ' ').trim().slice(0, MAX_AGENT_WORD).trim();
   return cleaned === '' ? undefined : cleaned;

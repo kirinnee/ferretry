@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import {
-  RuntimeEffortControls,
   RuntimeModelChoices,
   RuntimeModelControls,
   RuntimeSpeedControls,

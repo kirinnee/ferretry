@@ -125,17 +125,19 @@ export class DirectRuntimeControlService {
       if (error instanceof SessionRuntimeError) throw error;
       throw new SessionRuntimeError('refused', failureMessage(error));
     });
+    // The restarted agent's own word comes last. Only the model it ran BEFORE the change means the change was not taken; any other
+    // word (asked for "auto", it says which one it picked) is the change taken, and the journal keeps what it said.
+    const said = this.ports.harness?.reported?.(this.ports.ferret)?.model;
+    const asked = decided.change.model;
     await this.ports.journal('control.runtime_model', {
       via: 'restart',
-      ...(decided.change.model === undefined ? {} : { requestedModel: decided.change.model }),
+      ...(asked === undefined ? {} : { requestedModel: asked }),
       ...(decided.change.effort === undefined ? {} : { requestedEffort: decided.change.effort }),
+      ...(said === undefined ? {} : { confirmedModel: said }),
     });
-    // The restarted agent's own word comes last: one that runs another model than was asked is not claimed to run the asked one.
-    const kept = this.ports.harness?.reported?.(this.ports.ferret)?.model;
-    const asked = decided.change.model;
-    if (asked !== undefined && kept !== undefined && kept !== asked) {
-      if (await this.#recordable(kept, asked)) await this.ports.record({ model: kept });
-      throw new SessionRuntimeError('failed', `The agent kept running ${kept}; it did not take ${asked}.`);
+    if (asked !== undefined && said !== undefined && said !== asked && said === decided.before) {
+      await this.ports.record({ model: said });
+      throw new SessionRuntimeError('failed', `The agent kept running ${said}; it did not take ${asked}.`);
     }
     return await this.#view();
   }
@@ -144,7 +146,9 @@ export class DirectRuntimeControlService {
   async #live(
     request: RuntimeControlRequest,
     requestId: string,
-  ): Promise<{ readonly kind: 'done' } | { readonly kind: 'restart'; readonly change: DirectChange }> {
+  ): Promise<
+    { readonly kind: 'done' } | { readonly kind: 'restart'; readonly change: DirectChange; readonly before?: string }
+  > {
     const { ports } = this;
     const fingerprint = runtimeRequestFingerprint(request);
     if (request.expectedHandle !== undefined && ports.currentHandle?.() !== request.expectedHandle)
@@ -165,7 +169,10 @@ export class DirectRuntimeControlService {
         'The agent is in the middle of a turn. Try again when this turn has ended.',
       );
     // THE LIVE AGENT cannot be told (no way, or it is not running as an ACP agent): not live, so a restart.
-    if (harness === undefined || idle === 'gone') return await this.#restartInstead(requestId, fingerprint, change);
+    // The model the ferret ran before this change: the only one an agent can "keep".
+    const before = this.#running(view);
+    if (harness === undefined || idle === 'gone')
+      return await this.#restartInstead(requestId, fingerprint, change, before);
     const admission = await ports.effects.begin(this.#key(requestId), fingerprint, ports.clock.now()).catch(error => {
       throw new SessionRuntimeError('failed', failureMessage(error));
     });
@@ -191,7 +198,7 @@ export class DirectRuntimeControlService {
         'a turn began while the change was on its way; nothing was changed. Try again.',
       );
     }
-    if (outcome.kind === 'restart') return await this.#restartInstead(requestId, fingerprint, change, true);
+    if (outcome.kind === 'restart') return await this.#restartInstead(requestId, fingerprint, change, before, true);
     const reported = outcome.confirmed;
     const taken = {
       ...(reported.model === undefined ? {} : { model: reported.model }),
@@ -199,12 +206,11 @@ export class DirectRuntimeControlService {
     };
     // What the agent confirmed is recorded BEFORE anything else is tried (a model taken and a level refused: if the restart that
     // follows is then refused, the agent runs B and the record says B).
-    // A model the agent reports is written down only when it is the one asked for or one the runtime serves: an odd word there would
-    // stop the next start.
+    // The model written down is the one asked for, unless the agent says it kept the one it ran before: a word it makes up (the model
+    // it picked for "auto") is never a start option, an odd one there would stop the next start.
+    const kept = taken.model !== undefined && taken.model === before && taken.model !== change.model;
     const writable = {
-      ...(taken.model !== undefined && (await this.#recordable(taken.model, change.model))
-        ? { model: taken.model }
-        : {}),
+      ...(taken.model === undefined ? {} : { model: kept ? taken.model : (change.model ?? taken.model) }),
       ...(taken.effort === undefined ? {} : { effort: taken.effort }),
     };
     if (Object.keys(writable).length > 0) await ports.record(writable);
@@ -213,7 +219,7 @@ export class DirectRuntimeControlService {
       (change.model !== undefined && reported.model === undefined) ||
       (change.effort !== undefined && reported.effort === undefined)
     )
-      return await this.#restartInstead(requestId, fingerprint, change, true);
+      return await this.#restartInstead(requestId, fingerprint, change, before, true);
     await ports.journal('control.runtime_model', {
       via: 'live',
       ...(change.model === undefined ? {} : { requestedModel: change.model }),
@@ -222,8 +228,8 @@ export class DirectRuntimeControlService {
       ...(taken.effort === undefined ? {} : { confirmedEffort: taken.effort }),
     });
     await this.#settle(requestId, fingerprint);
-    // The agent kept another one: what it reports is what is recorded and shown, and the person is told it was not taken.
-    if (change.model !== undefined && taken.model !== undefined && taken.model !== change.model)
+    // The agent kept the one it ran before: the person is told it was not taken. Another word is the change taken.
+    if (change.model !== undefined && kept)
       throw new SessionRuntimeError(
         'failed',
         `The agent kept running ${taken.model}; it did not take ${change.model}.`,
@@ -236,22 +242,16 @@ export class DirectRuntimeControlService {
     return { kind: 'done' };
   }
 
-  /** Whether a model an agent reported may be written as the ferret's start option: the one asked for, or one its runtime serves. */
-  async #recordable(model: string, asked: string | undefined): Promise<boolean> {
-    if (model === asked) return true;
-    const served = await this.models().catch(() => undefined);
-    return served !== undefined && choiceOf(served, model) !== undefined;
-  }
-
   /** The id's live attempt is over (nothing was or could be told); the restart is the change. */
   async #restartInstead(
     requestId: string,
     fingerprint: string,
     change: DirectChange,
+    before: string | undefined,
     spent = false,
-  ): Promise<{ readonly kind: 'restart'; readonly change: DirectChange }> {
+  ): Promise<{ readonly kind: 'restart'; readonly change: DirectChange; readonly before?: string }> {
     if (spent) await this.#settle(requestId, fingerprint);
-    return { kind: 'restart', change };
+    return { kind: 'restart', change, ...(before === undefined ? {} : { before }) };
   }
 
   async #settle(requestId: string, fingerprint: string): Promise<void> {
@@ -280,7 +280,7 @@ export class DirectRuntimeControlService {
     this.#offered(request);
     const served = await this.models();
     const model = request.action === 'model' ? request.model : undefined;
-    const effort = request.effort;
+    const effort = request.action === 'model' || request.action === 'effort' ? request.effort : undefined;
     const customIds = served.catalog?.customIds === true;
     if (model !== undefined && choiceOf(served, model) === undefined && !customIds)
       throw new SessionRuntimeError(
