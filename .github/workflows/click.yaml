@@ -1,0 +1,98 @@
+name: The button without Nix, one try
+on:
+  push:
+    branches: [nixreal/page-click]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        state: [locked]
+    name: Click ${{ matrix.state }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      V: ${{ matrix.state }}
+      N: 91e9a663ee1080be097977a442b746c896ab65af
+      SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
+    steps:
+      - name: A user service manager, the relay off
+        run: |
+          uname -m
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: The files, and the public version installed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v tmux || { sudo apt-get update -qq; sudo apt-get install -y -qq tmux >/dev/null; }
+          gh run download 52019930382 -R kirinnee/ferretry -n "files-$N" -D /tmp/n
+          cat /tmp/n/preview.txt
+          curl -fsSL --max-time 60 "$SITE/install.sh" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -4
+          cp ~/.local/bin/fyd /tmp/fyd-public
+          ln -sfn /tmp/n /tmp/now
+      - name: A stand-in for the download page, only on this throwaway computer
+        run: |
+          mkdir -p /tmp/ca && cd /tmp/ca
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj '/CN=walk test CA' 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -keyout s.key -out s.csr -subj '/CN=github.com' 2>/dev/null
+          printf 'subjectAltName=DNS:github.com' >ext.txt
+          openssl x509 -req -in s.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out s.crt 2>/dev/null
+          sudo cp ca.crt /usr/local/share/ca-certificates/walk.crt && sudo update-ca-certificates 2>&1 | tail -1
+          cat >srv.mjs <<'JS'
+          import { createServer } from 'node:https';
+          import { createReadStream, existsSync, readFileSync, statSync, appendFileSync } from 'node:fs';
+          const base = '/kirinnee/ferretry/releases/download/v5-preview/';
+          createServer({ key: readFileSync('/tmp/ca/s.key'), cert: readFileSync('/tmp/ca/s.crt') }, (q, r) => {
+            const path = new URL(q.url, 'https://github.com').pathname, name = path.slice(base.length), file = '/tmp/now/' + name;
+            const ok = path.startsWith(base) && /^[A-Za-z0-9_.-]+$/.test(name) && existsSync(file);
+            appendFileSync('/tmp/ca/seen.txt', q.method + ' ' + path + ' ' + (ok ? 200 : 404) + '\n');
+            if (!ok) { r.writeHead(404); r.end(); return; }
+            r.writeHead(200, { 'content-length': statSync(file).size }); createReadStream(file).pipe(r);
+          }).listen(443, '127.0.0.1');
+          JS
+          sudo nohup "$(command -v node)" srv.mjs >/tmp/ca/log.txt 2>&1 &
+          sleep 2
+          echo '127.0.0.1 github.com' | sudo tee -a /etc/hosts
+          curl -fsS https://github.com/kirinnee/ferretry/releases/download/v5-preview/preview.txt
+          systemctl --user set-environment NODE_EXTRA_CA_CERTS=/tmp/ca/ca.crt
+          systemctl --user restart fyd
+          sleep 6
+      - name: The click
+        run: |
+          set +e
+          mkdir -p ~/pw /tmp/pn; tar -xzf /tmp/n/fy_linux_amd64.tar.gz -C /tmp/pn; cd ~/pw
+          echo 'H4sIAAAAAAAAA71ZbXPbNhL+nl+xnfEUZCSRspM0jRwl47jONJM28dlOMx3HbSByJSGhABYATbmSZu7X3A+7X3Kz4IuoF8tJ766fLJPAYrEvzz67FJNUaQsziMZaTUQ2gQUMtZoASxN+k2sxGttOpDSyw3uRksZCIuRn6IPHcy4svMhkMBQJeqlWERoToLwOfnz78wm0gIVpHtJy5gcWp9bz/cBqMfH8StZAq9yghj4U0iolgoRnMhp7M8ApRpnlgwRPuR33gIWZ0eFAyHCk1CjBjtuCrA1j5HGCxvTA6gzbwPXI9OCSdTpSdQyX8UBNWRtYpzNWxnY0GpVco+7oLEHT//noFO4HudKfUZsgxmvYP3gcdINusN97wq5gUesc2Wmtb6l/IDE/VtLdcQbXAnMyag9mkIuYtH7wpEsKkjF78P3Dh7Bog0F9LSJ8XxzZAzZIVPSZtSFFPRHGCCWd/lEi0oHiOu5o5DHdYPkk18LS3VmiIp50JFq6QYdH5IoVrX94dX7x+9uX5Dgf+s9gi7u8oUYzhufAQp6mHd1l0Ct/W5WyWtTFr6cn5z04w0jp+KmxWshRG4q/z6APMxjbSdIDRvYI6TdrwydTPfjEr7mJtEgta0Nk6ueRMW6dkj1gPE0TEXErlAzpEWuDuR71gIkJH2ForketqZObq+HwoAdsqKQN3T9kQblcmsoRLcPBhEsxRGPXpFePW+UxOTeTtSX0iMHi8F4YQjrmBmEfUi60gVzYMdgxQpoNEhEBT1NQQ/fkGjW50P2O1CTNLGoYc3NYpFch5wDKFRJzGGQiiUEYFxkY30vQQuGSfu0urkfXlw+voN/vA5OYs8N7ZebYaaBVZtFjY2tT0wvDIWqNVt90rh8FKR+hC+vw/n3WBm5uZARuPQXD7B6AGIL3TTMq3r5/8/vR6akPGm2mZbE6iJS0QmZIOQywjC3oVyHWfJNC313t3dlPXrFf4x8ZGuv5QaYTAoSU27HkEzwEuu8I+ktIcXJbEGOkYnx39upYTVIlUVov9d0hpHP424fQ42k6j+fkk/knJeRc40gYq2/mZsw1xvMR2rlBa4UcGd/7EM73/DCwpEfqw7ffwjfhh+CSd/7sdp5ctfbqV/5WfVxKhELGOA1cdPuHgIlBp04aoIzNe2HHHgvZLRJSkrIioHJAiaqjAKfCWOP5/pr9h1kyFEnizcBYbjPTg4fdh20YqPimB4y5jIcSnW7bcdDttslBFqW9uEmxV6T0pTcKyBPw/Dkw5gcmTYT1WMD8IFWp5xfPr9yfZnqoyKLtGKuRT1ilyotsOEQdUKzXd+Ja85vihef7TtUlQFGELuuAnRKmnvKRC7QSeON0fcHxD6fn6KDSo/1+nQ1xGhiUscfe4+Aos2MZoKQiskSxGfDMjlFauobSr2JYLKVvbudx/IvQNuPJUXMba8MMVEp2MIT3qVZWRYrQL7I8JTCymktT1AMmpEUtOQHXmJszNCJGaV/jTVW0xty8M6h/QS2GpX2rV6LxBuO6ymVWTbgV0alGgzLCczHJksZGWDhDhyHgNeobSLkxn/EGMgpYA0oiuIx0WKUKMENtlHT4w81njKEP3cMyo22XMp1bDKTKPb96zG1dWTxv+Ro6YLs+hLDf7Xb9wKqXYoqxt09pH59brq33nU/JAAaIYMRpoGTD6pFGMpDgyZExqC1S/SuOmRW6tVqFCirBIFEjj1vPCbz48QROj87PX5/8Cu+PzuHo/PXJD/Dy7Rl4DFrlvVrAfMreZRSSOfrg2V5Zz9xRNtCYJjxCL/xgWuGoDQzYOpWhGkYB5JC1UFFJLGOfgjPAa55k3KJXvI1VlE1Q2oASJhBSor7AqfWDiNtoXC5ijJCOPGHGyjYdkYpoeZxc0XcGjVNNpBEl7fZmQGDbg497s/XyvyCqtjc7d0K8VovWN5x00AbWZf6iszeTi+BTOvrYBuuQg31KkQrsHxlPhL3pweMuLFbvMFuQies812hMQ3M+wUp5mMMZjk6maRsmtOSgS1GzcaMR2hc3ZypBjw0ya13VngEJagNOeWR7Tjc1dM+KUlkcQPAYDIV29SdKRPTZm4EVE1SZ7dGZpOm2aHJKYwwUOiTUP2wqRL9eKn1RCPL2H3W7xY2tvnG1tam8ssojTkw60+N30goHF2oyEdYB+A7Z35FFlgjv9PLYsZISI7usIyt04VFFFxTlPvNXrbmuPBn9FitIVaMHj2OMXeoUpY9uOVQaPApVUcSpgKfwoOvKq/dF7usBO4pj4PUpUuVs6VMHZn4QqUxSK3EIotXyd11lq602T6hBLCOidaeK7yTxdLBjYSBGovAbOh46JxTHZrXCq3psEbPT8w9cVNXMKvoiXY9LtrZTw+gWDevNO/V6VFl5Ueq2kTtcaKpXlDvliVUzaBIRoddtU6b7y1NE5JW7Kt9UMlnpN6pbTdOtSN9SvUdoj+tSQm3Glurv+41yY4IE5ciOG/FDJM71W7e2uuk+tWL7pHQ+Fgku+dydXXJ6wPwm59sRB6W57+wMYD7f/tLkPGUkgnJ1QG1IGUqOkS9rnfchjD+El7+FVy0/uB+2ge3tbzgk5wY4URtoOVmNUlnvpq1hHP77n/+iaraBhrTtdjTcLCV3oWPRFhyPlTII+Rg1FqFi+QCoPTYlv1+JxTVUdFlF5XjNY+cXb8iuLOLJpCPF1KDd7xQptwZTq2VmW0W8A7rWUZjxOKbELGy9zWG3WfyWxHRUj49wd2o+3pKaI8ejKyjKRbxk7tuYzmUQBDXb+SNDfXOOCUZW6aMk8RjxH7jP/CtKEYvaK3rSUjoNhwp/qEzGQo6OE4HSnmFkiX5WzVHgJi3wDFzB0YEbXMEzcLzqvXvXgn2ienVmr1rXjqk5BHWN2pHgQgDGlX3oll+FBgMcKo0dB6Y1LhR3kkSiHQWt2dw6rabcLFgHMaHu1sJ+UCZ0otTnRlmvhlJRogy1T8tZz1RYz1GTbdIelNIyV5hc+Da5QrNq0U1K5Sr+bSGmKzj30zDKKu2xS60S7MeCJ2p01bsWRrgWLEg4pcZ2klGsLmy+JNBxd8mQ15KJeVJJ9NmWelIOGUmxuPslVX1nnRx0l4WytnW3SvAVi+zK7Ye3Eyw+pCFRocrurNz/bj0rC7eVpGyVc25WkNsUGCtnjB0HP9mAA9qzRhEM2l/KIei5+BO9eg66f/B9YxD6pEu9wi5AL8no2mkdykV2yxUcGt19j1VY26n05vB2OXxykFvNi2pI9v2/UFe39AlOCMFJNbsKszTmFuu/7K91Ed/fHgHVSV8bBdW+zVnWFzBqd5ndbN93Lcb2QvbmLbx4d3Hx9k27mHE4KK8mq3dXOGp5iiFEIeV8ZfkqohXKN6CMJ8mrCpiIugUTnnqERwENIj0GcyhLcFUusxon/wogVbxipcXYAkx343X+xXjdPCtfOWt7AspY5esAnndL1G/ieMMJDzcQe7njbwXuxd388r+D7k1CtQ7d/6f82ar3gFMTWs79aAQ7uIExl06XvxmO6OqNylUGcPNuNFnprjqsbGMoUqAPzPU1ZfO1MoZMu/AUvHKc2e8TBXsOj0keuIE4CW5ijIX4i9OjdlnJVSqjr9AUJ76KbyIkO30a/ubRgLZsd+eRkkOhJ/TXteTzImT8vVDcggmDO5RYj4Mj+Me7k/OLV2/fbFCvLYm7MaNsUK8NZlKNl5chNdgcvjlPbOv2VpOz4Z8c+ndMWGeNuc72/sNjlzG3vFPEb0eq/Ir5wA38ePHzTycJ0g6Yg8ySpG41MngOGTnvyFotBu6T25oQVpSTubNktjQcfU+ti1X5+pYxcKM8PXbJsU56XbJO1DUaor7LGMzhm37f5cMtrs6puyjSJS8ixo2Wn8L+Q7/pNmqVVxFpPaGeFQlJDVf4mxcrifMhFwnG/vzCtd3CgFT0ARB19T205Eo5USSN/HOh+E4GuHW69PHF0fFrKFB3b7b2zSHd+s1hAaYNNPp2AbWoIoueFbjQAdld1KPBKmzNx3Vutr0qNEzn1Fq2exSpzWKw3tfT6pzruCRd+daqWC8XFgy/MVDUjGJLWPwzL+pPKGojf03DSg6sGtW6uZf7datajXirT7tqCJfLWkA7y0/OxW8+QhlzdrU+WWlUkvR/M/ZpdFQWpjuN/XFvli565eefht/3F+3SoDQiig3szUJR2XjNrFN/0YO92XS1G1t8dLmyAKc4eLiefuzk7Mw5q/zIgg3QpNkuueGD/DrmgForF2iL8sPneu9/7z8OP9EV4CMAAA==' | base64 -d | gzip -d >page.ts
+          npm init -y >/dev/null; npm i --no-audit --no-fund bun playwright-core 2>&1 | tail -1; google-chrome --version
+          bad=0; on() { r=other; cmp -s ~/.local/bin/fyd /tmp/fyd-public && r=PUBLIC; cmp -s ~/.local/bin/fyd /tmp/pn/fyd && r=NEW; echo "WALK on $r, $(fy daemon status 2>&1 | head -1), $(grep -o -E 'terminals|browsers' ~/.ferretry/config/limits.yaml | tr '\n' ' ')"; [ "$r" = "$1" ] || { echo "WALK WRONG: expected $1"; bad=1; }; }
+          printf 'agentControl:\n  terminals: true\n' | fy config write limits.yaml | tail -1
+          sudo grep -c . /tmp/ca/seen.txt; on PUBLIC
+          (umask 077; fy pair --no-wait 2>&1 | grep -ao 'https://ferretry-v5[^[:space:]]*#[^[:space:]]*' | head -1 >link); [ -s link ] || { echo "WALK WRONG: no link"; bad=1; }
+          [ $V = nopass ] && touch p2
+          HOSTN=$(hostname) timeout 420 npx bun page.ts press - swap $V >out.txt 2>&1 & W=$!
+          for i in $(seq 1 240); do [ -e p1 ] && break; kill -0 $W 2>/dev/null || break; sleep 0.5; done
+          U=~/.ferretry/state/access/unlocks.json
+          if [ $V = locked ]; then fy daemon stop >/dev/null 2>&1; jq -c '(.. | .unlockedAt? // empty) |= "2026-12-26T02:00:00.000Z"' $U >~/u.tmp && cat ~/u.tmp >$U; fy daemon restart >/dev/null 2>&1; sleep 4; fi
+          touch p2; wait $W; rm -f link
+          sed -E 's/#v1[^ ]+/#/g; s/^/WALK | /' out.txt | cut -c1-700
+          on NEW; jq -r '"WALK report "+.outcome+": "+.message' "$(find ~/.ferretry/state -name report.json | head -1)"
+          printf 'agentControl:\n  browsers: true\n' | fy config write limits.yaml | tail -1
+          printf '\n' | bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/4b1d7b07397eac1bfada811b675c4449ee9a3bc7/scripts/release/update.sh) back >/tmp/o.txt 2>&1; echo "WALK back exit $?: $(grep -v '^ *$' /tmp/o.txt | tail -1)"; on NEW; grep -q browsers ~/.ferretry/config/limits.yaml || { echo "WALK WRONG: settings changed"; bad=1; }
+          grep -q '^BACK after' out.txt || bad=1; echo "WALK END bad=$bad"; exit $bad
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pictures-${{ matrix.state }}
+          path: ~/pw/*.jpg
+          retention-days: 2
