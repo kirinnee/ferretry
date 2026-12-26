@@ -1,5 +1,5 @@
 /**
- * THE ROUND OF AN AGENDA ASK ON ITS PAGE (E3' fix 2): the agenda's own words (premise, context, where we are, the tasks it links)
+ * THE ROUND OF AN AGENDA ASK ON ITS PAGE (E3' fix 2): the agenda's own words (premise, where we are, context, the tasks it links)
  * and the choices its current action offers. Generic: it reads any agenda round whoever raised it. The page draws both in the same
  * parts as a plain ask (`ask-section.tsx`, `ask-need.tsx`), so an agenda looks like every other thing the owner is asked. A form
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
@@ -12,13 +12,12 @@ import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { aheadOf } from '../../lib/read-ahead.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
-import { isLong } from '../../lib/ask-view.ts';
+import { isLong, type PageWords } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
 import type { AskChoice } from './ask-need.tsx';
 import { AskSection } from './ask-section.tsx';
-import { squash } from '../../lib/ask-view.ts';
 
 export type RoundRead =
   | { readonly kind: 'reading' }
@@ -122,71 +121,74 @@ export function AgendaRoundForm({
   );
 }
 
-/** What an agenda says before it asks: what it is about, the background, where we are and the tasks it is about. */
-export function AgendaRoundWords({
-  id,
-  daemon,
-  round,
-  onAsk,
-}: {
-  readonly id: string;
-  /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
-  readonly daemon: string;
-  readonly round: AgendaRound;
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
-}) {
+/** The words of the round as the page compares them: a part the item leaves out is none, and the plain `context` of an item with a page only repeats the need and the tabs. */
+export const roundWords = (round: AgendaRound, need: string | undefined): PageWords => {
   const { agenda } = round;
-  // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
-  // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
   const page = itemPageOf(round);
-  // The card of a task's result: what its ferret said stands open under the ferret's name, the rest of the background stays as it was.
-  const says = agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
-  const papers = linksText(
+  return {
+    about: partShown(page, 'about') ? agenda.premise : undefined,
+    need: page === undefined ? need : partShown(page, 'need') ? page.need : undefined,
+    where: partShown(page, 'where') ? agenda.whereWeAre : undefined,
+    background: page === undefined ? (saysOf(round)?.words ?? agenda.context) : undefined,
+  };
+};
+
+/** The card of a task's result: what its ferret said stands open under the ferret's name. */
+const saysOf = ({ agenda }: AgendaRound): ReturnType<typeof ferretSaysOf> =>
+  agenda.links.tasks.length === 0 ? undefined : ferretSaysOf(agenda.context);
+
+const papersOf = ({ agenda }: AgendaRound): string =>
+  linksText(
     (agenda.links.artifacts ?? []).map(paper => ({
       label: paper.title,
       target: paper.ref,
       meaning: `the ${paper.kind}`,
     })),
   );
+
+/** Whether {@link AgendaRoundRest} has nothing to draw. */
+export const nothingToLookUp = (round: AgendaRound, words: PageWords): boolean =>
+  words.where === undefined &&
+  words.background === undefined &&
+  round.agenda.links.tasks.length === 0 &&
+  papersOf(round) === '';
+
+/** What an agenda holds to look up, under its answers: where we are, the background, its links and the tasks it is about. */
+export function AgendaRoundRest({
+  id,
+  daemon,
+  round,
+  words,
+  onAsk,
+}: {
+  readonly id: string;
+  /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
+  readonly daemon: string;
+  readonly round: AgendaRound;
+  /** What is still to be said of it (`saidOnce`). */
+  readonly words: PageWords;
+  readonly onAsk?: ((label: string, text: string) => void) | undefined;
+}) {
+  const { agenda } = round;
+  const says = saysOf(round);
+  const papers = papersOf(round);
   return (
-    <div
-      className="fy-ask-parts"
-      data-agenda-action={round.action.type}
-      data-agenda-round=""
-      // An item's parts are a few sentences each by contract: side by side where there is room.
-      data-short-parts={page === undefined ? undefined : ''}
-    >
-      {partShown(page, 'about') ? (
-        <AskSection
-          docKey={`agenda:${id}:premise`}
-          label="What this is about"
-          onAsk={onAsk}
-          part="about"
-          text={agenda.premise}
-        />
-      ) : null}
-      {agenda.context.trim() === '' || page !== undefined ? null : (
+    <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
+      {words.where === undefined ? null : (
+        <AskSection docKey={`agenda:${id}:where`} label="Where we are" onAsk={onAsk} part="where" text={words.where} />
+      )}
+      {words.background === undefined ? null : (
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
             label={says === undefined ? 'Background' : `What ${displayCallsign(says.name)} says`}
             onAsk={onAsk}
             part="background"
-            shut={says === undefined && isLong(agenda.context)}
-            text={says === undefined ? agenda.context : says.words}
+            shut={says === undefined && isLong(words.background)}
+            text={words.background}
           />
         </div>
       )}
-      {/* The daemon copies the premise here for every machine request: said once, not twice. */}
-      {partShown(page, 'where') && squash(agenda.whereWeAre) !== squash(agenda.premise) ? (
-        <AskSection
-          docKey={`agenda:${id}:where`}
-          label="Where we are"
-          onAsk={onAsk}
-          part="where"
-          text={agenda.whereWeAre}
-        />
-      ) : null}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
       {papers === '' ? null : (
         <AskSection docKey={`agenda:${id}:links`} label="Links" onAsk={onAsk} part="links" text={papers} />

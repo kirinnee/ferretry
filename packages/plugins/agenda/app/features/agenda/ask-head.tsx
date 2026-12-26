@@ -13,6 +13,7 @@ export function AskHead({
   closeLabel,
   onClose,
   tools,
+  whole: shownWhole = false,
 }: {
   readonly title: string;
   /** What the X is called to a screen reader: where it goes. */
@@ -20,9 +21,12 @@ export function AskHead({
   readonly onClose: () => void;
   /** The clock and "…", before the X. */
   readonly tools?: ReactNode;
+  /** Shown whole from the start: a part of the page was left out because the title says it. */
+  readonly whole?: boolean;
 }) {
   const deck = useContext(DeckHeadContext);
-  const [whole, setWhole] = useState(false);
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const whole = pressed ?? shownWhole;
   return (
     <header className="fy-ask-head">
       <h1 className="fy-ask-page__title">
@@ -30,7 +34,7 @@ export function AskHead({
           aria-expanded={whole}
           className="fy-ask-head__title"
           data-whole={whole ? '' : undefined}
-          onClick={() => setWhole(!whole)}
+          onClick={() => setPressed(!whole)}
           title={title}
           type="button"
         >

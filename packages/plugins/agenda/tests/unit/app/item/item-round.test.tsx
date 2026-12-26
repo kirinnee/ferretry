@@ -6,6 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { deviceControls } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../../app/features/agenda/item/item-round.tsx';
@@ -114,6 +115,109 @@ describe('an item on the ask page', () => {
     expect(root.textContent?.split('The garden needs two chores.').length).toBe(2);
     expect(root.textContent?.split('Both are open.').length).toBe(2);
     expect(root.textContent).not.toContain('A plain copy of the page.');
+  });
+
+  /** The parts as they stand on the page, from the top: the labels of its parts, and "answers" for the buttons. */
+  const order = (root: HTMLElement): (string | null)[] =>
+    [...root.querySelectorAll('.fy-ask-sheet h2, .fy-ask-page__answers')].map(each =>
+      each.matches('h2') ? each.textContent : 'answers',
+    );
+  const CHOICE = {
+    type: 'choice',
+    options: [
+      { id: 'red', label: 'Red', detail: 'red.' },
+      { id: 'blue', label: 'Blue', detail: 'It hides the rust.' },
+    ],
+    recommended: 'blue',
+    why: 'It hides the rust.',
+  };
+  const choicePage = (over: Record<string, unknown> = {}) => ({
+    type: 'choice',
+    need: 'Pick the gate colour.',
+    leftOut: [],
+    tabs: [{ id: 'notes', title: 'Notes', body: 'Ten a week.' }],
+    ticks: { round: 1, done: {} },
+    ...over,
+  });
+  /** An item whose agenda says these words; its links and its tasks are there to look up. */
+  const saying = (page: unknown, words: Record<string, unknown>) => {
+    const item = agendaOf(page, CHOICE);
+    return {
+      ...item,
+      agenda: {
+        ...item.agenda,
+        links: { tasks: ['F1'], artifacts: [{ kind: 'spec', title: 'Gate', ref: 'https://example.com/gate' }] },
+        ...words,
+      },
+    };
+  };
+
+  it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    expect(order(root).slice(0, 5)).toEqual([
+      'What this is about',
+      'What I need from you',
+      'answers',
+      'Where we are',
+      'Links',
+    ]);
+    const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+    for (const below of ['[data-agenda-tasks]', '[role="tablist"]'])
+      expect(
+        answers.compareDocumentPosition(root.querySelector(below) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    // No part of it is laid out beside another.
+    expect(root.querySelector('[data-short-parts]')).toBeNull();
+    await mounted?.unmount();
+    const old = await open(saying(undefined, {}));
+    const parts = order(old.root);
+    expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
+    expect(parts.indexOf('Where we are')).toBeLessThan(parts.indexOf('Background'));
+  });
+
+  it('says nothing twice: a part that only repeats the title or a part over it is not drawn, and the title is then shown whole', async () => {
+    const { root } = await open(
+      saying(choicePage({ need: 'pick the gate colour' }), {
+        title: 'Pick the gate colour',
+        premise: 'Pick the gate colour.',
+        whereWeAre: 'Pick the gate col...',
+      }),
+    );
+    expect(root.querySelector('[data-ask-part="about"]')).toBeNull();
+    expect(root.querySelector('[data-ask-part="where"]')).toBeNull();
+    expect(root.textContent?.toLowerCase().split('pick the gate col').length).toBe(2);
+    expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBe('');
+    // The box of the answers keeps its heading, and the answers are there.
+    expect(order(root).slice(0, 2)).toEqual(['What I need from you', 'answers']);
+  });
+
+  it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
+    const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(12)}The last word.`;
+    const { root } = await open(saying(choicePage(), { title: 'Pick the gate colour', premise: more }));
+    const about = root.querySelector('[data-ask-part="about"]') as HTMLElement;
+    expect(about.textContent).toContain('The last word.');
+    expect(about.querySelector('[data-brief]')).not.toBeNull();
+    expect(root.querySelector('.fy-ask-head__title')?.getAttribute('data-whole')).toBeNull();
+    await click(root, '[data-ask-more-words]');
+    expect(about.querySelector('[data-brief]')).toBeNull();
+    await click(root, '[data-ask-more-words]');
+    expect(about.querySelector('[data-brief]')).not.toBeNull();
+  });
+
+  it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
+    const { root } = await open(saying(choicePage(), {}));
+    const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);
+    expect(details).toEqual(['It hides the rust.']);
+    expect(root.textContent?.split('It hides the rust.').length).toBe(2);
+  });
+
+  it('is as wide as the owner chose the conversation; nothing chosen is the full width', async () => {
+    const { root } = await open(agendaOf(todoPage()));
+    const page = root.querySelector('[data-ask-page]') as HTMLElement;
+    expect(page.getAttribute('data-page-width')).toBe('full');
+    await interact(() => void deviceControls().setDeviceControls({ chatWidth: 'readable' }));
+    expect(page.getAttribute('data-page-width')).toBe('readable');
+    await interact(() => void deviceControls().setDeviceControls({ chatWidth: 'full' }));
   });
 
   it('a to-do is answered in ONE place: its ticks. No round form, no Got it, one heading', async () => {
@@ -251,15 +355,7 @@ describe('a page of the topic inside an item', () => {
     world.topic = topicRead();
     mounted = await mountShell(
       <ItemTopicPageShell>
-        <ItemRound
-          disabled={false}
-          onAnswer={() => {}}
-          onRefresh={() => {}}
-          pressed={null}
-          read={read}
-          runtime={world.runtime}
-          wordsStay={false}
-        />
+        <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
     await click(mounted.container, '[data-item-tab="garden"]');
@@ -277,15 +373,7 @@ describe('a page of the topic inside an item', () => {
     world.topic = topicRead();
     mounted = await mountShell(
       <SlotShell>
-        <ItemRound
-          disabled={false}
-          onAnswer={() => {}}
-          onRefresh={() => {}}
-          pressed={null}
-          read={read}
-          runtime={world.runtime}
-          wordsStay={false}
-        />
+        <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </SlotShell>,
     );
     await click(mounted.container, '[data-item-tab="garden"]');
@@ -299,15 +387,7 @@ describe('a page of the topic inside an item', () => {
     world.topic = { status: 500 };
     mounted = await mountShell(
       <ItemTopicPageShell>
-        <ItemRound
-          disabled={false}
-          onAnswer={() => {}}
-          onRefresh={() => {}}
-          pressed={null}
-          read={read}
-          runtime={world.runtime}
-          wordsStay={false}
-        />
+        <ItemRound onRefresh={() => {}} read={read} runtime={world.runtime} />
       </ItemTopicPageShell>,
     );
     await click(mounted.container, '[data-item-tab="garden"]');
@@ -342,13 +422,9 @@ describe('the pages of its topic beside an item, by themselves', () => {
     mounted = await mountShell(
       <ItemTopicPageShell off={off ? ['topics'] : []}>
         <ItemRound
-          disabled={false}
-          onAnswer={() => {}}
           onRefresh={() => {}}
-          pressed={null}
           read={item as Parameters<typeof ItemRound>[0]['read']}
           runtime={world.runtime}
-          wordsStay={false}
         />
       </ItemTopicPageShell>,
     );

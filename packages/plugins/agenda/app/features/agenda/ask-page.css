@@ -116,11 +116,9 @@
   gap: var(--gap-md);
   min-width: 0;
 }
-/* Short parts share the width; with less than two readable columns of room they stand one under the other. */
-.fy-ask-parts[data-short-parts] {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
-  gap: var(--gap-md) 2.5rem;
+/* One column at every width (the owner, 2026-12-26: "left and right"). A group with nothing in it takes no room between two parts. */
+.fy-item:empty {
+  display: none;
 }
 .fy-ask-sheet > .fy-ask-parts {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
@@ -191,6 +189,33 @@
 .fy-ask-part__text {
   font-size: var(--text-base);
   overflow-wrap: anywhere;
+}
+
+/* The first lines of a long part, and "More": what stands under it is in the first screen. A key's focus in the hidden lines shows them. */
+.fy-ask-part__text[data-brief] {
+  max-height: 7.5em;
+  overflow: hidden;
+}
+.fy-ask-part__text[data-brief='cut'] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent);
+}
+.fy-ask-part__text[data-brief]:has(:focus-visible) {
+  max-height: none;
+  mask-image: none;
+}
+.fy-ask-part__more {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin-block: -0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-align: start;
+  cursor: pointer;
 }
 
 /* ---- what I need from you ------------------------------------------------------------------------------------------ */
