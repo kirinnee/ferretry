@@ -258,12 +258,16 @@ Nothing is lost and there is no hurry: the second one works, and `fy update` upd
    mkdir ~/ferretry-second && mv ~/.local/bin/fy ~/.local/bin/fyd ~/.local/bin/fyd-browser-worker ~/.local/bin/fyw ~/ferretry-second/
    ```
 
-2. Open a **new** terminal and run the Nix update line [above](#going-back-to-an-older-build). Go on only when its last line begins with a green tick.
-   No green tick: put the programs back, and all is as before. Begin again at step 1 another time.
+2. Open a **new** terminal and run the Nix update line [above](#going-back-to-an-older-build). Its last line decides:
+   - **A green tick:** go on with step 3.
+   - **"Ferretry is updated", but it "does not run as it should yet":** the new version is in. Do **not** put the programs back. Do what the line says, and go on with step 3 when `fy daemon status` is good.
+   - **"NOT done", or only an error of `curl`:** put the programs back, and all is as before. Begin again at step 1 another time.
 
-   ```bash
-   mv ~/ferretry-second/* ~/.local/bin/ && rmdir ~/ferretry-second
-   ```
+     ```bash
+     mv ~/ferretry-second/* ~/.local/bin/ && rmdir ~/ferretry-second
+     ```
+
+   - **Cut off, none of these:** run the line again.
 
 3. Give the service to the Nix one:
 
