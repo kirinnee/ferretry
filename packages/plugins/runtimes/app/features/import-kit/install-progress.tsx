@@ -7,7 +7,7 @@
  */
 import { Button } from '@ferretry/app';
 import { Spinner } from '@ferretry/app/ui';
-import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
+import type { ToolInstallProgress } from '../../../../contract/index.ts';
 import type { ReactNode } from 'react';
 
 type Item = ToolInstallProgress['items'][number];

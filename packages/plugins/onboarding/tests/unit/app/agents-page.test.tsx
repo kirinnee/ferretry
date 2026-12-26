@@ -16,7 +16,7 @@ import {
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
-import { InstallFailure } from '../../../app/features/agents/install-failure.ts';
+import { InstallFailure } from '@ferretry/plugin-runtimes/import-kit';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
 import { type Harness, type HostTool, type Provider, hostToolsOf } from '../../../app/features/agents/agents-model.ts';

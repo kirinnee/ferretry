@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { installFailureSentence } from '../../../app/features/agents/install-failure.ts';
+import { installFailureSentence } from '../../../app/features/import-kit/install-failure.ts';
 
 const failed = (cause: 'failed' | 'not-found-after-install', reason: string) =>
   ({ harness: 'kiro', outcome: 'failed', cause, reason, manualCommand: 'install Kiro yourself', output: [] }) as const;

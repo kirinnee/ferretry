@@ -37,14 +37,14 @@ import {
 } from './agents-model.ts';
 import { signsInHere } from '../sign-in/sign-in-model.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
-import { InstallFailure } from './install-failure.ts';
-import { InstallProgressList } from './install-progress.tsx';
 import {
   type Answer,
   blind,
   cards,
   type Event,
   foreign,
+  InstallFailure,
+  InstallProgressList,
   initial,
   nextAction,
   noteOf,
@@ -52,7 +52,7 @@ import {
   running,
   step as advance,
   type Watch,
-} from './install-watch.ts';
+} from '@ferretry/plugin-runtimes/import-kit';
 import { SaidOnPage } from '../setup-flow/held-save.ts';
 
 /** An install on the same step this long (or progress unreadable this long) frees Next; the daemon alone says when it ended. */

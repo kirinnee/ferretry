@@ -3,7 +3,7 @@
  * already names the tool or already says "could not be installed" is a whole sentence and is never wrapped again, and a tool that WAS
  * installed but cannot be found is never called "not installed".
  */
-import type { ToolInstallOutcome } from '@ferretry/plugin-runtimes/contract';
+import type { ToolInstallOutcome } from '../../../../contract/index.ts';
 
 type Failed = Extract<ToolInstallOutcome, { readonly outcome: 'failed' }>;
 
