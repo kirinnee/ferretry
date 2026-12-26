@@ -2,7 +2,7 @@ import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { readConfigText } from '@ferretry/std/yaml';
 import manifest from '../manifest.ts';
-import { MAX_OBJECT_FILE_BYTES } from '../contract/v2/index.ts';
+import { MAX_OBJECT_FILE_BYTES, stripAskReferenceSigil } from '../contract/v2/index.ts';
 import { ANSWER_ON_ITEM, callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { agendaAll, ALL_BUDGET_MS, ALL_GRACE_MS } from './lib/all.ts';
@@ -76,7 +76,12 @@ export default implementCli(manifest, {
       io.err(`${message}\n`);
       return 1;
     };
-    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    const id = (invocation: VerbInvocation): string => {
+      const named = text(invocation.args[0]);
+      if (named === undefined)
+        throw new Error('nothing is named: write its number, like A12 (a shell drops a bare # and all behind it)');
+      return stripAskReferenceSigil(named);
+    };
     const addWithFlags = item('add', async (c, args, f) => void (await c.add(args, f)));
     const showOld = item('show', async (c, [id], f) => void (await c.show(id as string, f)));
     const putOld = item('put', async (c, [id], f) => void (await c.put(id as string, f)));

@@ -12,8 +12,10 @@ import {
   MAX_OBJECT_FILE_BYTES,
   agendaChanges,
   changesText,
+  stripAskReferenceSigil,
+  topicReference,
 } from '@ferretry/core-asks/contract/v2';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 
 const ChangeReadSchema = z.object({
@@ -180,7 +182,7 @@ export class AgendaDocController {
     const body = { item: document, ...(distinct ? { newItem: { reason: (reason as string).trim() } } : {}) };
     const made = await this.#sendItem('POST /v1/agendas', this.#parse(ItemCreateSchema, body, file));
     // An item that names no topic comes back with its own id, or none: then it stands on no topic and the line says so by saying nothing.
-    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${made.topic}` : '';
+    const onTopic = made.topic !== undefined && made.topic !== made.id ? ` on ${topicReference(made.topic)}` : '';
     this.io.success(`item ${made.id ?? ''} created${onTopic} (${made.etag ?? ''})`);
   }
 
@@ -270,7 +272,9 @@ export class AgendaDocController {
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
       );
-    return read.read.value;
+    const lost = lostWordsIn(written);
+    if (lost !== undefined) throw new Error(`${path}, ${lost}`);
+    return withTopicId(read.read.value);
   }
 
   #parse<Schema extends z.ZodType>(schema: Schema, value: unknown, path: string | undefined): z.output<Schema> {
@@ -298,6 +302,17 @@ export class AgendaDocController {
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
     this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
   }
+}
+
+/** `topic: T12` (or `"#T12"`, `^A12`) of a file, or of its `agenda:`, as the id the topic is kept under. */
+function withTopicId(document: unknown): unknown {
+  if (document === null || typeof document !== 'object' || Array.isArray(document)) return document;
+  const held = document as Record<string, unknown>;
+  return {
+    ...held,
+    ...(typeof held.topic === 'string' ? { topic: stripAskReferenceSigil(held.topic) } : {}),
+    ...(typeof held.agenda === 'object' ? { agenda: withTopicId(held.agenda) } : {}),
+  };
 }
 
 /** A rewrite stands on the version it was read at: a file made by hand has none, so the refusal names the way that works, in one line to run. */

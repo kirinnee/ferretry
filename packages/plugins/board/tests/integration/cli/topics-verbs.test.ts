@@ -53,14 +53,14 @@ describe('fy topic tasks', () => {
     const result = await run('topic tasks', { args: ['A1'], answers: { 'GET /v1/board/topics/:ask': TREE } });
     should(result.code).equal(0);
     should(result.out)
-      .match(/\^A1 Big topic/u)
+      .match(/#T1 Big topic/u)
       .and.match(/&F1 \[spec\] First — lead/u);
   });
 
-  it('should refuse a topic that is not an ask id, on stderr, exit 1', async () => {
+  it('should refuse what is no topic, on stderr, exit 1, with the cure', async () => {
     const result = await run('topic tasks', { args: ['topic'] });
     should(result.code).equal(1);
-    should(result.err).match(/the topic must be an ask id/u);
+    should(result.err).match(/"topic" is no topic: write it like T12/u);
   });
 });
 
@@ -104,7 +104,7 @@ describe('fy topic split and move', () => {
       answers: { 'POST /v1/board/topics/:ask/move': { from: 'A1', to: 'A2', moved: ['F1', 'F2'], already: [] } },
     });
     should(result.code).equal(0);
-    should(result.out).equal('moved &F1 &F2 from ^A1 to ^A2\n');
+    should(result.out).equal('moved &F1 &F2 from #T1 to #T2\n');
     should(result.calls[0]?.init).eql({ params: { ask: 'A1' }, body: { to: 'A2', tasks: ['F1', 'F2'], agenda: 'A5' } });
   });
 });
