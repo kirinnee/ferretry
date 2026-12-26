@@ -13,7 +13,13 @@ afterEach(() => {
 
 const openPanel = async (harness?: 'claude-code') => {
   const client = scripted({
-    'GET /v1/logins/presets': { presets: [] },
+    'GET /v1/logins/presets': {
+      presets: [],
+      tools: [
+        { key: 'claude-code', label: 'Claude Code' },
+        { key: 'codex', label: 'Codex' },
+      ],
+    },
     'GET /v1/logins': loginList(),
     'GET /v1/grants': { capabilities: [] },
   });
@@ -23,15 +29,19 @@ const openPanel = async (harness?: 'claude-code') => {
 };
 
 describe('the Add a login page', () => {
-  it('keeps API keys and providers behind one closed fold, under the Claude and Codex choice', async () => {
+  it('keeps API keys and providers behind one closed fold, under the Claude Code and Codex tiles', async () => {
     const view = await openPanel();
     const fold = view.container.querySelector<HTMLDetailsElement>('[data-add-login-more]');
     expect(fold).not.toBeNull();
     expect(fold?.open).toBe(false);
     expect(fold?.querySelector('summary')?.textContent).toBe('API keys and providers');
-    // The tool choice is above the fold, not inside it.
-    expect(fold?.textContent).not.toContain('Anthropic’s coding agent');
-    expect(view.container.textContent).toContain('Anthropic’s coding agent');
+    // The two tools stand in the one list above the fold, not inside it.
+    const tile = view.container.querySelector('[data-other-tool="claude-code"]');
+    expect(tile).not.toBeNull();
+    expect(fold?.contains(tile)).toBe(false);
+    expect(fold?.textContent).not.toContain('Sign in to Claude Code');
+    expect(view.container.textContent).toContain('Sign in to Claude Code');
+    expect((tile as Element).compareDocumentPosition(fold as Element) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     await view.unmount();
   });
 

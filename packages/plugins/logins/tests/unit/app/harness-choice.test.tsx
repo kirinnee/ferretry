@@ -1,8 +1,14 @@
-import { describe, expect, it } from 'bun:test';
-import { useState } from 'react';
-import { AddLoginPanel } from '../../../app/features/add-login-panel.tsx';
-import { HarnessChoice } from '../../../app/features/harness-choice.tsx';
-import type { HarnessKind } from '../../../app/lib/logins-view.ts';
+await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+// The tool choice is gone: each tool has its own tile with its own sign-in and its own Add button.
+expect(view.container.querySelector('[data-add-login-sign-in] input[type="radio"]')).toBeNull();
+const claude = must(
+  view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in]'),
+  'Claude Code',
+);
+const codex = must(view.container.querySelector('[data-other-tool="codex"] [data-add-login-sign-in]'), 'Codex');
+expect(claude.textContent).toContain('Add a Claude Code login');
+expect(codex.textContent).toContain('Add a Codex login');
+expect(calls.map(call => call.route).filter(route => route.startsWith('POST'))).toEqual([]);
 import { interact, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from './support/client.ts';
 
@@ -38,11 +44,17 @@ describe('the CLI choice', () => {
     await view.unmount();
   });
 
-  it('writes nothing on the machine while the choice moves: only the Add button does', async () => {
+  it('writes nothing on the machine while the tiles stand: only an Add button does', async () => {
     const calls: Call[] = [];
     const client = scripted(
       {
-        'GET /v1/logins/presets': { presets: [] },
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code' },
+            { key: 'codex', label: 'Codex' },
+          ],
+        },
         'GET /v1/logins': { format: 1, machine: 'box', logins: [] },
         'GET /v1/grants': {
           capabilities: [{ capability: 'fleet', use: true, configure: true, configureRefusal: 'granted' }],
@@ -51,11 +63,16 @@ describe('the CLI choice', () => {
       calls,
     );
     const view = await mount(<AddLoginPanel client={client} />);
-    const form = must(view.container.querySelector('[data-add-login-sign-in]'), 'the sign-in form');
-    const radios = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
-    await interact(() => must(radios[1] ?? null, 'Codex').click());
-    expect(form.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.value).toBe('codex');
-    expect(form.textContent).toContain('Add a Codex login');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 50)));
+    // The tool choice is gone: each tool has its own tile with its own sign-in and its own Add button.
+    expect(view.container.querySelector('[data-add-login-sign-in] input[type="radio"]')).toBeNull();
+    const claude = must(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in]'),
+      'Claude Code',
+    );
+    const codex = must(view.container.querySelector('[data-other-tool="codex"] [data-add-login-sign-in]'), 'Codex');
+    expect(claude.textContent).toContain('Add a Claude Code login');
+    expect(codex.textContent).toContain('Add a Codex login');
     expect(calls.map(call => call.route).filter(route => route.startsWith('POST'))).toEqual([]);
     await view.unmount();
   });
