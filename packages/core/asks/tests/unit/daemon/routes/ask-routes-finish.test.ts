@@ -34,7 +34,7 @@ beforeAll(async () => {
         subFerrets: { ...NO_SUB_FERRETS, leadOf: async () => undefined, addressOf: async id => `callsign-${id}` },
         focus: { focusOf: async () => null },
         reach: { mayTouch: async (caller, target) => caller === target, startedByWarden: async () => false },
-        finishAgenda: (ref, result, meta) => topics.finishAgenda(ref, result, meta),
+        finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
       },
       { now: NOW },
     ),
@@ -78,12 +78,12 @@ const raiseItem = async (): Promise<string> => {
   return (jsonBody(made) as { id: string }).id;
 };
 
-const resolveWith = async (who: object, id: string, ferret = RAISER) =>
+const resolveWith = async (who: object, id: string, ferret = RAISER, over: Record<string, unknown> = {}) =>
   await viaAsks({
     method: 'POST',
     path: `/v1/ferrets/${ferret}/agenda`,
     headers: who as never,
-    body: JSON.stringify({ action: 'resolve', id, result: 'We went with the small one.' }),
+    body: JSON.stringify({ action: 'resolve', id, result: 'We went with the small one.', ...over }),
   });
 
 const stateOf = async (id: string) =>
@@ -104,6 +104,25 @@ describe('done --result on an agenda item, through the agenda route', () => {
     expect(read.agenda.rounds.at(-1)?.action.type).toBe('got-it');
     expect(read.agenda.whereWeAre).toContain('You did not answer this:');
     expect(read.agenda.whereWeAre).toContain('We went with the small one.');
+  });
+
+  test('what they decided by a press and could not be done comes back with ack; ack without a result is refused', async () => {
+    const id = await raiseItem();
+    const { etag } = (await stateOf(id)) as unknown as { etag: string };
+    const answered = await viaTopics({
+      method: 'POST',
+      path: `/v1/agendas/${id}/answer`,
+      headers: human as never,
+      body: JSON.stringify({ etag, reply: { type: 'choice', choice: 'small' } }),
+    });
+    expect(answered.status).toBe(200);
+    const bare = await resolveWith(agentIn(RAISER), id, RAISER, { result: undefined, ack: true });
+    expect([bare.status, JSON.stringify(bare.body)]).toEqual([
+      400,
+      expect.stringContaining('--ack and --no-ack go with --result'),
+    ] as never);
+    expect((await resolveWith(agentIn(RAISER), id, RAISER, { ack: true })).status).toBe(200);
+    expect(await stateOf(id)).toMatchObject({ state: 'open', waiting: 'owner' });
   });
 
   test('only the ferret that raised it may finish it with a result: the owner and another ferret are refused, and nothing changes', async () => {

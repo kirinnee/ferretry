@@ -43,7 +43,11 @@ describe('the Asks instructions', () => {
       'Only a sign-in or a setting they asked for is pressed in the chat.',
       'What is still weak stands on it too.',
       // An answered item wakes for a new question only, and that question is never a second item.
-      'An answered item sleeps, a result never wakes it.',
+      'An answered item sleeps.',
+      // Whether a Got it on it waits for a press: they asked, or it could not be done; not what they decided, by button or in words.
+      '`ack: true`: they asked, on it or in the chat',
+      'could NOT be done. It comes back and counts.',
+      '`ack: false`: they decided, by button or in words ("yes, go on")',
       'Ask anew on that same item (`put`), not beside it.',
       'Every such message ends on an item',
       'Only "thanks" or "ok" gets none',

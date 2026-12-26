@@ -73,6 +73,7 @@ import {
   questionOf,
   sleepsWithWords,
   turnAfter,
+  waitsForThem,
 } from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
@@ -147,7 +148,12 @@ async function itemCreatedOf(
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
-  if (who.raisedBy === 'agent' && !isOwner(by) && item.type === 'got-it' && item.need === NOT_NEEDED)
+  if (
+    who.raisedBy === 'agent' &&
+    !isOwner(by) &&
+    item.type === 'got-it' &&
+    (item.need === NOT_NEEDED || item.ack === false)
+  )
     throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
@@ -280,13 +286,14 @@ async function itemCreatedOf(
 /**
  * `done --result` on an agenda the caller raised: the item becomes a Got it holding the result, written through the one door
  * ({@link replaceItem}) under the etag just read. An open round he has not answered is replaced in place; an answered one stays, with his
- * answer, and the Got it is the next round, on an item that goes on sleeping (`new-need.ts`). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
+ * answer, and the Got it is the next round; whether it waits for his press is `new-need.ts`'s to say (`ack`: he must see it). A Request (expiry, default, match) is never finished this way. The same words again are a no-op.
  */
 export async function finishAgenda(
   ctx: TopicsContext,
   ref: AskRef,
   result: string,
   meta: RequestMeta & { readonly by: string },
+  ack?: boolean,
 ): Promise<{ readonly finished: boolean }> {
   const text = result.trim();
   if (text === '') throw new AskRefusedError('say what came out: --result "<a line or two>"', 'invalid');
@@ -337,6 +344,7 @@ export async function finishAgenda(
     need: NOT_NEEDED,
     tabs: words.length > MAX_PART ? [{ id: 'result', title: 'What came out', body: words }] : NOT_NEEDED,
     after: 'Nothing is asked of you: it is finished.',
+    ...(ack === undefined ? {} : { ack }),
     links: read.agenda.links,
   };
   // The same words again: already a Got it saying this (a long result is compared whole, from its page).
@@ -350,7 +358,7 @@ export async function finishAgenda(
 
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
 const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
-  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it goes on sleeping), or put something NEW you need on this same item${
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it could not be done: add \`--ack\`; they decided it in words: \`--no-ack\`), or put something NEW you need on this same item${
     inOwnWords(answer)
       ? '. If their words asked you something back, answer it in `where` and say in `need` what is still open'
       : ''
@@ -493,7 +501,10 @@ export async function replaceItem(
             : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
         );
-      if (sleepsWithWords(row) && (await askedBefore(ctx, row.id, stored, current.action, now)))
+      // Asleep with a result on it, or back for a Got it they have not pressed: the question of before is answered either way.
+      const told =
+        sleepsWithWords(row) || (!answered && last.action.type === 'got-it' && lastAnswered(stored.rounds) > 0);
+      if (told && (await askedBefore(ctx, row.id, stored, current.action, now)))
         throw new AskRefusedError(
           `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
@@ -551,7 +562,7 @@ export async function replaceItem(
       return {
         write,
         reopen: answered,
-        turn: turnAfter(row, asksTheOwner(current.action, page)),
+        turn: turnAfter(row, waitsForThem(asksTheOwner(current.action, page), theirs, item.ack)),
         wake: parent?.kind === 'topic' ? parent.id : undefined,
         pageChanged,
       };
