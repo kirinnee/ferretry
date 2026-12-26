@@ -7,11 +7,11 @@
  * proved `:name` reference, the message, and where it got to, drawn with the same receipt marks the
  * reader's own messages wear. A failure names its reason in the CLI's own words.
  *
- * The call it came from is still one tap away, under "Show command", because a card that hid the
+ * The call it came from is still there, under "Show command" in the opened state, because a card that hid the
  * command entirely would leave the reader nothing to check it against (`peer-delivery.ts` reads it).
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { clockOfInstant } from '@ferretry/app';
 import type { SentMessage, SentState } from './peer-delivery.ts';
@@ -95,6 +95,8 @@ export function SentMessageRow({
   const heldWhy = sent.state !== 'held' ? undefined : over ? `it was due at ${due}` : heldDetail(sent, due);
   const state = heldWhy === undefined ? known : { ...known, detail: heldWhy };
   const reason = sent.state === 'failed' && sent.reason !== undefined && sent.reason !== '' ? sent.reason : undefined;
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
   return (
     <article
       className="fy-message fy-message-sent"
@@ -102,19 +104,12 @@ export function SentMessageRow({
       data-transcript-kind="sent"
       {...rhythm}
     >
+      {/* THE HEAD LINE (D13 3), the shape of a received message: "to" and the name (it opens that ferret's chat), where it got to,
+          one quiet word when it waits for a reply, the time and ticks at the end. A failure's reason, in the CLI's own words,
+          is the one thing that takes a line of its own, and it stays in the open. */}
       <header className="fy-sent-head">
-        <span className="fy-sent-label">Sent to</span>
+        <span className="fy-sent-label">to</span>
         <PeerName peer={{ name: sent.to }} surface={surface} />
-        {sent.ask ? <span className="fy-peer-kind">waiting for a reply</span> : null}
-      </header>
-      {sent.body === null ? (
-        <p className="fy-sent-unseen">{unseenBody(sent)}</p>
-      ) : (
-        <Markdown className="fy-sent-body" text={sent.body} {...surface} />
-      )}
-      {/* ONE LINE (&F949): where it got to · Show command, the time at the right. A failure's reason, in the CLI's own
-          words, is the one thing that takes a line of its own. */}
-      <div className="fy-sent-foot">
         <span
           className="fy-sent-state"
           data-sent-state={sent.state}
@@ -129,28 +124,59 @@ export function SentMessageRow({
             {reason === undefined ? null : <span className="sr-only">: {reason}</span>}
           </span>
         </span>
-        {/* The separator belongs to the item AFTER it, so a foot that must wrap never strands it at a line's end. */}
-        <span className="fy-sent-command">
-          <span aria-hidden="true" className="fy-sent-dot">
-            ·
-          </span>
-          <button
-            aria-expanded={showCommand}
-            className="fy-sent-command-toggle"
-            onClick={() => setShowCommand(current => !current)}
-            type="button"
-          >
-            {showCommand ? 'Hide command' : 'Show command'}
-          </button>
-        </span>
+        {sent.ask ? <span className="fy-peer-kind">waits for a reply</span> : null}
         <MessageFooter clock={clockOfInstant(entry.at)} side="other" />
-      </div>
+      </header>
       {reason === undefined ? null : (
         <p aria-hidden="true" className="fy-sent-reason" data-sent-reason="">
           {reason}
         </p>
       )}
-      {showCommand && entry.tools !== undefined ? <ToolGroup calls={entry.tools} isLast={isLast} live={live} /> : null}
+      {/* TWO LINES at rest, cut by the stylesheet alone; a press on the words opens the rest (not on a link, not over a selection). */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the keyboard and a screen reader have the toggle button */}
+      <div
+        className="fy-sent-text"
+        data-open={open ? '' : undefined}
+        id={bodyId}
+        onClick={event => {
+          if ((event.target as HTMLElement).closest('a, button') !== null) return;
+          if ((globalThis.getSelection?.()?.toString() ?? '') !== '') return;
+          setOpen(current => !current);
+        }}
+      >
+        {sent.body === null ? (
+          <p className="fy-sent-unseen">{unseenBody(sent)}</p>
+        ) : (
+          <Markdown className="fy-sent-body" text={sent.body} {...surface} />
+        )}
+      </div>
+      <button
+        aria-controls={bodyId}
+        aria-expanded={open}
+        className="fy-peer-more"
+        onClick={() => setOpen(current => !current)}
+        type="button"
+      >
+        {open ? 'Show less' : 'Show more'}
+      </button>
+      {/* "Show command" lives only in the opened state: the call it came from, for checking, one press further. */}
+      {open ? (
+        <div className="fy-sent-foot">
+          <span className="fy-sent-command">
+            <button
+              aria-expanded={showCommand}
+              className="fy-sent-command-toggle"
+              onClick={() => setShowCommand(current => !current)}
+              type="button"
+            >
+              {showCommand ? 'Hide command' : 'Show command'}
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {open && showCommand && entry.tools !== undefined ? (
+        <ToolGroup calls={entry.tools} isLast={isLast} live={live} />
+      ) : null}
     </article>
   );
 }

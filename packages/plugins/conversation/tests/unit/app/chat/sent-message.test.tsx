@@ -51,19 +51,20 @@ describe('a message this ferret sent', () => {
     const task = must(view.container.querySelector<HTMLElement>('.fy-message-sent'), 'the card');
     expect(task.dataset['sentState']).toBe('delivered');
     expect(task.dataset['transcriptDensity']).toBe('message');
-    expect(task.textContent).toContain('Sent to');
+    expect(task.querySelector('.fy-sent-label')?.textContent).toBe('to');
     expect(must(task.querySelector('a'), 'the recipient link').getAttribute('href')).toBe(
       '/d1/conversation/chat?ferret=mvtanna-1',
     );
     expect(must(task.querySelector('.fy-sent-body strong'), 'the bold word').textContent).toBe('there');
     expect(words(task.querySelector('.fy-sent-state'))).toBe('Delivered');
-    // The separator leads the command, not the state: a wrap never strands it at a line's end.
-    expect(task.querySelector('.fy-sent-state .fy-sent-dot')).toBeNull();
-    expect(task.querySelector('.fy-sent-command > .fy-sent-dot')?.getAttribute('aria-hidden')).toBe('true');
-    expect(task.querySelector('.fy-sent-dot + .fy-sent-command-toggle')).not.toBeNull();
     expect(task.querySelector('[role="alert"]')).toBeNull();
-    // The command is one tap away, and folds back.
+    // At rest there is no command and no dot: "Show command" is only in the opened state.
+    expect(task.querySelector('.fy-sent-command-toggle')).toBeNull();
     expect(task.querySelector('.fy-message-tools, [data-tool-group]')).toBeNull();
+    const textBox = must(task.querySelector<HTMLElement>('.fy-sent-text'), 'the words');
+    expect(textBox.dataset['open']).toBeUndefined();
+    await interact(() => textBox.click());
+    expect(must(task.querySelector<HTMLElement>('.fy-sent-text'), 'the words').dataset['open']).toBe('');
     const toggle = must(task.querySelector<HTMLButtonElement>('.fy-sent-command-toggle'), 'the toggle');
     expect(toggle.textContent).toBe('Show command');
     await interact(() => toggle.click());
@@ -110,7 +111,7 @@ describe('a message this ferret sent', () => {
     const asked = await mount(
       <TranscriptRow entry={sentRow({ ask: true, body: null, messageFile: '/tmp/brief.md' }, null)} />,
     );
-    expect(asked.container.querySelector('.fy-peer-kind')?.textContent).toBe('waiting for a reply');
+    expect(asked.container.querySelector('.fy-peer-kind')?.textContent).toBe('waits for a reply');
     expect(asked.container.querySelector('.fy-sent-unseen')?.textContent).toBe(
       'The message was read from /tmp/brief.md.',
     );
@@ -191,6 +192,7 @@ describe('a message this ferret sent', () => {
   test('opens nothing when the card carries no calls', async () => {
     const { tools: _tools, ...bare } = sentRow();
     const view = await mount(<TranscriptRow entry={bare} />);
+    await interact(() => must(view.container.querySelector<HTMLElement>('.fy-sent-text'), 'words').click());
     await interact(() =>
       must(view.container.querySelector<HTMLButtonElement>('.fy-sent-command-toggle'), 'toggle').click(),
     );
@@ -200,16 +202,23 @@ describe('a message this ferret sent', () => {
 });
 
 describe('the sent card is compact (&F949)', () => {
-  test('its foot is ONE row: where it got to · Show command, then the time', async () => {
+  test('is ONE head line: to, the name, where it got to, then the time; no foot at rest', async () => {
     const view = await mount(<TranscriptRow entry={sentRow({ state: 'held' })} />);
-    const foot = must(view.container.querySelector<HTMLElement>('.fy-sent-foot'), 'the foot');
-    // The state, the dot, the command toggle and the time are the foot's own children: no line above it.
-    expect(foot.querySelector('.fy-sent-state')).not.toBeNull();
-    expect(foot.querySelector('.fy-sent-command-toggle')).not.toBeNull();
-    expect(foot.querySelector('time')?.textContent).not.toBe('');
-    expect(view.container.querySelectorAll('.fy-message-sent > .fy-sent-state')).toHaveLength(0);
-    // The head is a meta line: "Sent to" and the name, in the head's own class.
-    expect(view.container.querySelector('.fy-sent-head')?.textContent).toContain('Sent to');
+    const head = must(view.container.querySelector<HTMLElement>('.fy-sent-head'), 'the head');
+    expect(head.querySelector('.fy-sent-state')).not.toBeNull();
+    expect(head.querySelector('time')?.textContent).not.toBe('');
+    expect(view.container.querySelector('.fy-sent-foot')).toBeNull();
+    expect(head.textContent).not.toContain('Sent to');
+    await view.unmount();
+  });
+
+  test('a failure keeps its reason and its alert in the open at rest', async () => {
+    const view = await mount(
+      <TranscriptRow entry={sentRow({ state: 'failed', reason: 'session not found: tanna' })} />,
+    );
+    expect(view.container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-sent-reason]')?.textContent).toBe('session not found: tanna');
+    expect(view.container.querySelector<HTMLElement>('.fy-sent-text')?.dataset['open']).toBeUndefined();
     await view.unmount();
   });
 });
