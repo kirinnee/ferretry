@@ -121,7 +121,7 @@ describe('browser control policy', () => {
     should(chromeInstallCommand('linux', has('dnf'))).equal('sudo dnf install -y chromium');
     should(chromeInstallCommand('linux', has('pacman'))).equal('sudo pacman -S --noconfirm chromium');
     should(chromeInstallCommand('linux', has('zypper'))).equal('sudo zypper install -y chromium');
-    should(chromeInstallCommand('linux', has('nix'))).equal('nix profile install nixpkgs#chromium');
+    should(chromeInstallCommand('linux', has('nix'))).equal('nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#chromium');
     should(chromeInstallCommand('linux', has())).be.undefined();
   });
 
@@ -398,7 +398,7 @@ describe('browser control policy', () => {
     should(xvfbInstallCommand(has('dnf'))).equal('sudo dnf install -y xorg-x11-server-Xvfb');
     should(xvfbInstallCommand(has('pacman'))).equal('sudo pacman -S --noconfirm xorg-server-xvfb');
     should(xvfbInstallCommand(has('zypper'))).equal('sudo zypper install -y xvfb-run');
-    should(xvfbInstallCommand(has('nix'))).equal('nix profile install nixpkgs#xvfb');
+    should(xvfbInstallCommand(has('nix'))).equal('nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#xvfb');
     should(xvfbInstallCommand(has())).be.undefined();
     should(xvfbMissingMessage(has('apt-get'))).equal(
       'Browser mode is Real window, which needs Xvfb on Linux and this host has none: install it with `sudo apt-get install -y xvfb`, or set Browser mode back to Headless.',

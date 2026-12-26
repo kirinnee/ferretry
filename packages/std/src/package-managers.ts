@@ -8,6 +8,17 @@
  * Nothing here runs a program: a line is OFFERED to a person, never executed by Ferretry.
  */
 
+/**
+ * THE ONE LINE THAT INSTALLS nixpkgs PACKAGES WITH NIX, for a person to run. A fresh Nix (the official installer, no `nix.conf`) has
+ * `nix-command` and flakes switched off, and a bare `nix profile install` then fails with "experimental Nix feature 'nix-command' is
+ * disabled"; the two features are named on the command itself, in double quotes (the line is pasted into sh, bash and zsh), so it works
+ * everywhere. Every Nix line for a nixpkgs package reads THIS (the installer's `package_line` and `tool_line` spell it once more, pinned
+ * by `scripts/release/tests/package-managers.test.ts`). A line for Ferretry itself (`github:kirinnee/ferretry`) is not one of them.
+ */
+export function nixInstallLine(...packages: readonly string[]): string {
+  return `nix --extra-experimental-features "nix-command flakes" profile install ${packages.map(each => `nixpkgs#${each}`).join(' ')}`;
+}
+
 /** One manager: the program that proves it is there, and the line that installs a package with it. */
 interface PackageManager {
   readonly id: 'apt' | 'dnf' | 'yum' | 'pacman' | 'zypper' | 'apk' | 'brew' | 'nix';
@@ -29,7 +40,7 @@ export const PACKAGE_MANAGERS: readonly PackageManager[] = [
   { id: 'zypper', program: 'zypper', line: pkg => `sudo zypper install ${pkg}` },
   { id: 'apk', program: 'apk', line: pkg => `sudo apk add ${pkg}` },
   { id: 'brew', program: 'brew', line: pkg => `brew install ${pkg}` },
-  { id: 'nix', program: 'nix', line: pkg => `nix profile install nixpkgs#${pkg}` },
+  { id: 'nix', program: 'nix', line: pkg => nixInstallLine(pkg) },
 ];
 
 /** Every program the table looks for, so a probe knows what to ask. */

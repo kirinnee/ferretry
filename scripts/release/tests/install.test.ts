@@ -1642,7 +1642,7 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
       env: NIX,
     });
     expect(result.out).toContain(
-      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix profile install nixpkgs#tmux',
+      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
     );
     expect(result.out).not.toContain('apt');
     expect(result.out).not.toContain('The setup in the app');
@@ -1660,13 +1660,43 @@ describe('install.sh on a FIRST install ends with ONE line naming what is missin
   test('an UPDATE on a Nix computer with tmux missing says the Nix line for tmux, never apt (the stop and the hint)', async () => {
     // No manager to install with: the stop prints the line, and on a Nix computer it is the Nix line.
     const stopped = await runUpdate({ stubs: { tmux: null }, env: NIX });
-    expect(stopped.err).toContain('Install tmux:  nix profile install nixpkgs#tmux');
+    expect(stopped.err).toContain('Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux');
     const hint = await runUpdate({
       stubs: { tmux: null, ...manager('apt-get') },
       env: { ...NIX, FY_INSTALL_SKIP_PREFLIGHT: '1' },
     });
-    expect(hint.out).toContain('To get it:  nix profile install nixpkgs#tmux');
+    expect(hint.out).toContain('To get it:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux');
     expect(hint.out).not.toContain('sudo apt install tmux');
+  });
+
+  // A computer with Nix is never installed to by apt, dnf or brew: nothing is asked, nothing runs, the stop says the Nix line.
+  const APT_AND_SUDO = { ...manager('apt-get'), sudo: SUDO, id: USER_ID };
+
+  test('Nix + apt there, tmux missing, an UPDATE: no question, no apt or sudo call, the Nix line, exit 1', async () => {
+    const result = await runUpdate({ stubs: { tmux: null, ...APT_AND_SUDO }, env: NIX, answers: 'y\n' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux');
+    expect(result.out + result.err).not.toContain('now?');
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('Nix + apt there, tmux missing, FIRST install under FY_INSTALL_YES=1: never apt, the Nix line, exit 1', async () => {
+    const result = await run({
+      stubs: { tmux: null, ...APT_AND_SUDO },
+      env: { ...NIX, FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux');
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('Nix + apt there, curl missing: the Nix line for curl', async () => {
+    const result = await runUpdate({ stubs: { curl: null, ...APT_AND_SUDO }, env: NIX });
+    expect(result.err).toContain('Install curl:  nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#curl');
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
   });
 
   test('nothing of the three missing: no line at all', async () => {
