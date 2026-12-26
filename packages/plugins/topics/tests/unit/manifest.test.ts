@@ -33,9 +33,18 @@ describe('the Topics manifest', () => {
     ]);
     expect(manifest.ui.screens.every(screen => !('nav' in screen))).toBe(true);
   });
-  test('needs Asks and has no verb or capability of its own yet', () => {
+  test('needs Asks, declares the eight topic verbs, and has no capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
-    expect('cli' in manifest.actions).toBe(false);
+    expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
+      'topic autonomy <id> <value>',
+      'topic items <id>',
+      'topic ls',
+      'topic new',
+      'topic pin <id> <text>',
+      'topic put <id>',
+      'topic show <id>',
+      'topic unpin <id> <pin-id>',
+    ]);
     expect(manifest.actions.routes.every(route => route.capability === undefined)).toBe(true);
   });
 });

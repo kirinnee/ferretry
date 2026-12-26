@@ -309,6 +309,8 @@ export default implementDaemon(manifest, {
           show: ref => v2.show(ref),
           readAgenda: (ref, options) => topics.readAgenda(ref, options),
           ferretsOf: context.ferretsOf,
+          tasksOf: context.tasksOf,
+          waitingAbout: (tasks, limit) => v2.waitingAbout('asks', tasks, limit),
         }),
         ...ruleRoutes(rules),
       },

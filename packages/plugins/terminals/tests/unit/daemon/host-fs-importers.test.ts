@@ -34,6 +34,8 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/host-facts.ts',
         // Lists the runtime folder of ferret-slice drop-ins and reads one slice's own `cgroup.events`; removal is systemctl's.
         'daemon/adapters/cgroups/leftover-slices.ts',
+        // Reads one cgroup's `cgroup.procs` and `/proc/<pid>/{stat,comm}` of a pane or of a process under it: who its parent is, when it started, what it runs.
+        'daemon/adapters/cgroups/proc-pane-processes.ts',
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
         // Reads current/generations/identity/pid/start/exit metadata (at most 256 bytes) and pinned out.jsonl windows

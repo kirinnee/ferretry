@@ -27,6 +27,12 @@ export class SessionStop {
     else this.#scopes.set(session, scope);
   }
 
+  /** Records `scope` only while the scope recorded for this ferret is still `expected`: a look that outlived a stop and a new start must not overwrite the new start's scope. */
+  async recordScopeIf(ferret: string, expected: string | undefined, scope: string): Promise<void> {
+    if (this.#scopes.get(ferretTmuxSession(ferret)) !== expected) return;
+    await this.recordScope(ferret, scope);
+  }
+
   rememberPane(ferret: string, handle: RunnerHandle): void {
     this.#byHandle.set(handle, ferret);
   }

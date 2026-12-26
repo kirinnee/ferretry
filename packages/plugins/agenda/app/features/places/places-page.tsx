@@ -101,7 +101,12 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   );
 
   return (
-    <main className="fy-asks fy-places" data-asks-page="" data-current-place="inbox">
+    // While sorting it fills the screen: the item in it scrolls by itself, its head and its message box stay in sight.
+    <main
+      className={deck === null ? 'fy-asks fy-places' : 'fy-asks fy-places fy-page-fill'}
+      data-asks-page=""
+      data-current-place="inbox"
+    >
       {/* While sorting, the deck takes the whole place: no heading, no tabs; its X brings them back. */}
       {deck !== null ? null : (
         <header className="fy-asks__head">

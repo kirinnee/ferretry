@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { INSTALL_STEPS, stepStates } from '../../../app/features/agents/install-progress.tsx';
+import { INSTALL_STEPS, stepStates } from '../../../app/features/import-kit/install-progress.tsx';
 
 describe('the steps of an install, as the daemon reports them', () => {
   it('has the three steps in order, and marks the one being worked on, those left behind and those not reached', () => {

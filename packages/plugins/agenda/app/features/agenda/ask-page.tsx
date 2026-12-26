@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -90,6 +91,7 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
+import { DeckHeadContext } from '../deck/deck-head.ts';
 import { DeckReporter } from '../deck/deck-reporter.tsx';
 import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
@@ -403,8 +405,11 @@ export function AskPage({
   /** When a Later with no other word comes back: this device's own choice (Settings), the same as in the deck. */
   const sorting = useSortPreferences();
   const usualLater = (now: Date): Date => laterUntil(sorting.later, now);
-  /** In a deck whose owner chose the menu: the page's clock and "…" put the item off through the deck. */
-  const inMenu = deck?.laterAt !== undefined && sorting.show === 'menu';
+  /** In a deck the page's clock and "…" put the item off through the deck: its lock, its line, Change and Undo. */
+  const byDeck = deck?.laterAt !== undefined;
+  /** In Sort quickly nothing but the X can be pressed while an answer is on its way or the item is new. */
+  const deckHead = useContext(DeckHeadContext);
+  const still = deckHead?.still;
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   /** This page has put the round off once: its etag has moved, so the next Later reads it again. */
@@ -881,7 +886,6 @@ export function AskPage({
       () => setHint('Could not copy the link.'),
     );
   };
-  // In a deck the page draws "…" once (Skip, Copy link, Not needed) and no clock: the deck's one Later is its swipe, with its own bar, Change and Undo.
   /** What is on screen, in one word: the item's version and its round's. The deck puts off only what was seen. */
   const seenVersion = `${shown?.version ?? 0}:${readyRound?.etag ?? ''}`;
   const tools =
@@ -889,12 +893,13 @@ export function AskPage({
       <AskTools
         disabled={!sendable}
         laterAt={usualLater}
+        laterTitle={deckHead?.laterTitle}
         onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onLater={
           canLater && deck === undefined
             ? at => void snooze(at, later)
-            : canLater && inMenu
+            : canLater && byDeck
               ? at => deck?.laterAt?.({ id, version: seenVersion }, at)
               : undefined
         }
@@ -910,6 +915,7 @@ export function AskPage({
       <AskTools
         disabled
         laterAt={usualLater}
+        laterTitle={deckHead?.laterTitle}
         onChanges={() => setChangesOpen(true)}
         onCopyLink={copyLink}
         onOwnTime={() => undefined}
@@ -1160,9 +1166,11 @@ export function AskPage({
       inert={fresh}
       onKeyDown={onKeyDown}
     >
-      {/* Flat, from edge to edge; only in Sort quickly it is a card, which is swiped. */}
-      <article className={deck === undefined ? 'fy-ask-sheet' : 'kt-panel fy-ask-sheet'}>
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
+      {/* Flat, from edge to edge, and the same in Sort quickly. */}
+      <article className="fy-ask-sheet">
+        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools} />
+        {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
+        <div className="fy-ask-state">
           {namesFerret ? (
             <p className="fy-ask-page__meta" data-ask-ferret="">
               {who}
@@ -1182,9 +1190,9 @@ export function AskPage({
           {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
-        </AskHead>
+        </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
-          <div className="fy-ask-parts">
+          <div className="fy-ask-parts" inert={still}>
             {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
             {subject.type === 'topic' || subject.type === 'agenda' ? (
               <WhatChanged
@@ -1474,7 +1482,7 @@ export function AskPage({
       </article>
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
-        <div className="fy-ask-reply" data-ask-reply="">
+        <div className="fy-ask-reply" data-ask-reply="" inert={still}>
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
       ) : null}

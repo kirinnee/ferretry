@@ -102,7 +102,7 @@ export function deriveRows(capture: Capture, runSeconds: number): RunRows {
   const steps: Record<string, Value> = {};
 
   // voice-1: last word left the phone → the ferret was sent the message (the recorder's receive time).
-  const utterance = host.sent.find(item => item.sendId.endsWith(':1'));
+  const utterance = host.sent.find(item => item.sendId.endsWith('-1'));
   const voice1: Value =
     first === undefined
       ? why('no speech reached the uplink')

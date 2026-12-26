@@ -273,6 +273,8 @@ export function LoginSignIn({
           <p className="m-0 text-row font-semibold text-fg">Sign in to {title ?? name}</p>
           <p className="mb-0 mt-1 text-cell leading-base text-muted">{signInCoverage(login, machineName)}</p>
         </div>
+        {/* A tool that is not on the machine installs right here, and the sign-in begins when it is. Nothing is drawn for a tool that is. */}
+        <InstallTool client={client} harness={login.harness} onInstalled={() => void start(false)} />
         <ChangeApplyPanel
           machineName={machineName}
           authority={authority}

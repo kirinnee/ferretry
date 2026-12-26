@@ -167,7 +167,7 @@ describe('where the button is', () => {
       state: 'listening',
       turn: 1,
       ...words('being heard now', 1, true),
-      last: { turn: 0, outcome: 'sent', sendId: 'stream-1:0' },
+      last: { turn: 0, outcome: 'sent', sendId: 'stream-1-0' },
     });
     expect(q('[data-live-draft-claim]')).toBeNull();
     await hear(r, { state: 'hearing', turn: 1, ...words('no words', 0, false, 1) });
@@ -187,7 +187,7 @@ describe("the machine's answer", () => {
     await interact(() => q('[data-live-draft-claim]')?.click());
     await hear(r, {
       ...DROPPED,
-      speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1:0' }] },
+      speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1-0' }] },
     });
     expect(q('.fy-voice-chip')).toBeNull();
     expect(q('[data-live-draft="0"]')?.textContent).toBe('buy it now today');
@@ -238,13 +238,13 @@ describe('the draft reducer', () => {
   test('a sent claim pins the draft once; repeating it changes nothing', () => {
     const claimed = draftOnSnapshot(
       dropped(),
-      snap({ speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 's:0' }] } }),
+      snap({ speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 's-0' }] } }),
     );
-    expect(claimed.drafts).toEqual([{ turn: 0, text: 'hello there', final: true, sendId: 's:0' }]);
+    expect(claimed.drafts).toEqual([{ turn: 0, text: 'hello there', final: true, sendId: 's-0' }]);
     expect(
       draftOnSnapshot(
         claimed,
-        snap({ speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 's:0' }] } }),
+        snap({ speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 's-0' }] } }),
       ),
     ).toBe(claimed);
   });
@@ -254,7 +254,7 @@ describe('the draft reducer', () => {
     expect(
       draftOnSnapshot(
         state,
-        snap({ speaker: { lock: 'locked', claims: [{ turn: 9, outcome: 'sent', sendId: 's:9' }] } }),
+        snap({ speaker: { lock: 'locked', claims: [{ turn: 9, outcome: 'sent', sendId: 's-9' }] } }),
       ),
     ).toBe(state);
   });

@@ -83,11 +83,14 @@ export const DEFAULT_PACK_CONFIG: PackConfig = {
 // ── the routing prompt ────────────────────────────────────────────────────────
 
 /**
- * The most a routing prompt may say. It rides WHOLE in the Pack section of every Pack ferret's system
- * prompt, whose total is held under a size test (docs/pack-mode.md § Size), so it is a paragraph, not a
- * document.
+ * The most the OWNER'S OWN routing prompt may say, and the number the ban reader reads to (one constant: no second copy to drift).
+ * The prompt rides WHOLE in the Pack section of every Pack ferret's system prompt, but the size test
+ * (docs/pack-mode.md § Size) holds the FIXED text of that section apart from it: the fixed text keeps the room it had
+ * (8,250 minus the 1,209 the old limit took = 7,041) and does not grow, and this limit is the owner's own room on top.
+ * A text longer than this is refused with its number, never cut; an older build reads a longer one as not checking and keeps
+ * the last good version.
  */
-export const MAX_ROUTING_PROMPT_CHARS = 1_200;
+export const MAX_ROUTING_PROMPT_CHARS = 4_000;
 
 /**
  * The most a ROUGH prompt handed to Clean up may be: an owner may paste a mess and have it rewritten to
@@ -342,6 +345,8 @@ export const PackModelOptionSchema = z.strictObject({
   quota: PackQuotaSchema,
   /** Where the routing prompt first names it: 1 for the first model it names. Absent: not named. */
   named: PositiveIntegerSchema.optional(),
+  /** The routing prompt says not to use it ("never …"): `--auto` never starts it. Then `named` is absent. */
+  forbidden: z.literal(true).optional(),
   /** The effort the routing prompt names right after it ("claude-opus-5-5 at max"), when one of its own. */
   effort: NonEmpty.optional(),
   /** The command that starts it, when it is ready. */
@@ -384,10 +389,15 @@ export const PackRecommendationSchema = z.strictObject({
   routing: RoutingPromptViewSchema,
   available: z.array(PackModelOptionSchema).readonly(),
   /**
-   * The command `fy new --auto` would try first: the first ready model the routing prompt names, else the
-   * ready one with the most headroom.
+   * The command `fy new --auto` starts: the first ready model the routing prompt names and does not forbid. Absent when
+   * there is none (it never falls back to a model the prompt does not name).
    */
   next: NonEmpty.optional(),
+  /**
+   * One sentence for what `fy new --auto` does now, from the same reading as `next` and the start itself: `Auto will use A,
+   * then B. Never: C, the Astra family.` or `Auto finds no ready model.` Shown first by `fy recommend`.
+   */
+  autoSummary: NonEmpty.optional(),
 });
 export type PackRecommendation = z.infer<typeof PackRecommendationSchema>;
 
