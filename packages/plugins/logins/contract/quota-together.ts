@@ -19,15 +19,19 @@
  * The clock and the zone are parameters, so a row of a test pins the words.
  */
 import { chipNames } from './login-names.ts';
-import type { LoginView } from './wire.ts';
+import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
 /** The line said once under the numbers when no kind is weighed. */
 export const QUOTA_TOGETHER_NOTE = 'Every login counts the same. Plan sizes are not known.';
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 86_400_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** A reading with no reset time is believed this long, and no longer (a week; the five hours). */
+const WEEK_READING_MS = 7 * DAY_MS;
+const FIVE_HOUR_READING_MS = 5 * HOUR_MS;
 
-export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read';
+export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 'refilled-not-read' | 'not-read-recently';
 
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
@@ -97,6 +101,8 @@ interface WeekFacts {
   /** Whole percent left; absent when nobody measured the week. */
   readonly left?: number;
   readonly resetsAt?: number;
+  /** When the week was read, from the reading it came from; absent when no age is known. */
+  readonly at?: number;
   readonly limit?: number;
   readonly unit?: string;
   readonly fiveLeft?: number;
@@ -110,22 +116,76 @@ const instantMs = (at: string | undefined): number | undefined => {
 };
 const leftOf = (used: number): number => Math.max(0, Math.min(100, Math.round(100 - Math.round(used))));
 
-function weekFacts(login: LoginView): WeekFacts {
+/**
+ * One window, with its percent, its reset and its age taken from the SAME reading: the login row's window when it says a percent
+ * (the provider's own week only when it says the same number, which is how the daemon lays one over the other), else the provider's.
+ */
+function pick(
+  row: { readonly usedPercent?: number; readonly resetsAt?: string },
+  rowAt: string | undefined,
+  provider: ProviderQuotaWindow | undefined,
+  providerAt: string | undefined,
+): { used?: number; resetsAt?: number; at?: number; provider?: ProviderQuotaWindow } {
+  const sameReading =
+    provider !== undefined && (row.usedPercent === undefined || provider.usedPercent === row.usedPercent);
+  if (row.usedPercent !== undefined && !sameReading) {
+    const resetsAt = instantMs(row.resetsAt);
+    const at = instantMs(rowAt);
+    return {
+      used: row.usedPercent,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(at === undefined ? {} : { at }),
+    };
+  }
+  if (row.usedPercent !== undefined) {
+    const resetsAt = instantMs(row.resetsAt ?? provider?.resetsAt);
+    const at = instantMs(rowAt ?? providerAt);
+    return {
+      used: row.usedPercent,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(at === undefined ? {} : { at }),
+      provider,
+    };
+  }
+  const resetsAt = instantMs(provider?.resetsAt);
+  const at = instantMs(providerAt);
+  return {
+    ...(provider?.usedPercent === undefined ? {} : { used: provider.usedPercent }),
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+    ...(at === undefined ? {} : { at }),
+    ...(provider === undefined ? {} : { provider }),
+  };
+}
+
+function weekFacts(login: LoginView, now: number): WeekFacts {
   const { fiveHour, weekly, provider } = login.usage;
   const windows = provider?.windows ?? [];
-  const providerWeek = windows.find(window => window.label === 'week');
-  const providerFive = windows.find(window => window.label === '5h');
-  const weekUsed = weekly.usedPercent ?? providerWeek?.usedPercent;
-  const fiveUsed = fiveHour.usedPercent ?? providerFive?.usedPercent;
-  const resetsAt = instantMs(weekly.resetsAt ?? providerWeek?.resetsAt);
-  const fiveResetsAt = instantMs(fiveHour.resetsAt ?? providerFive?.resetsAt);
-  const sized = providerWeek?.limit !== undefined && providerWeek.limit > 0 && providerWeek.unit !== undefined;
+  const week = pick(
+    weekly,
+    login.usage.at,
+    windows.find(window => window.label === 'week'),
+    provider?.at,
+  );
+  const five = pick(
+    fiveHour,
+    login.usage.at,
+    windows.find(window => window.label === '5h'),
+    provider?.at,
+  );
+  const sized = week.provider?.limit !== undefined && week.provider.limit > 0 && week.provider.unit !== undefined;
+  // The five hours are full again once their reset has passed, and a reading with no reset time is believed for five hours.
+  const fiveLive =
+    five.used !== undefined &&
+    (five.resetsAt !== undefined
+      ? five.resetsAt > now
+      : five.at === undefined || now - five.at <= FIVE_HOUR_READING_MS);
   return {
-    ...(weekUsed === undefined ? {} : { left: leftOf(weekUsed) }),
-    ...(resetsAt === undefined ? {} : { resetsAt }),
-    ...(sized && providerWeek !== undefined ? { limit: providerWeek.limit, unit: providerWeek.unit } : {}),
-    ...(fiveUsed === undefined ? {} : { fiveLeft: leftOf(fiveUsed) }),
-    ...(fiveResetsAt === undefined ? {} : { fiveResetsAt }),
+    ...(week.used === undefined ? {} : { left: leftOf(week.used) }),
+    ...(week.resetsAt === undefined ? {} : { resetsAt: week.resetsAt }),
+    ...(week.at === undefined ? {} : { at: week.at }),
+    ...(sized && week.provider !== undefined ? { limit: week.provider.limit, unit: week.provider.unit } : {}),
+    ...(fiveLive && five.used !== undefined ? { fiveLeft: leftOf(five.used) } : {}),
+    ...(fiveLive && five.resetsAt !== undefined ? { fiveResetsAt: five.resetsAt } : {}),
   };
 }
 
@@ -178,7 +238,9 @@ type Verdict =
 
 function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict {
   const { login, facts } = entry;
-  if (login.status.word === 'needs_sign_in') return { counts: false, reason: 'signed-out', words: 'signed out' };
+  // A login that is a key has nothing to sign in to: it needs its key, as the signed-out lines of the first page say.
+  if (login.status.word === 'needs_sign_in')
+    return { counts: false, reason: 'signed-out', words: login.store === 'environment' ? 'needs a key' : 'signed out' };
   if (login.disabled !== undefined) return { counts: false, reason: 'switched-off', words: 'switched off' };
   if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: 'week not measured' };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
@@ -186,6 +248,13 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
       counts: false,
       reason: 'refilled-not-read',
       words: `refilled ${quotaWhen(facts.resetsAt, facts.resetsAt, zone)}, not read since`,
+    };
+  // A week with no reset time is believed for a week: older than that, it is not known to be true any more.
+  if (facts.resetsAt === undefined && facts.at !== undefined && now - facts.at > WEEK_READING_MS)
+    return {
+      counts: false,
+      reason: 'not-read-recently',
+      words: `not read for ${String(Math.floor((now - facts.at) / DAY_MS))} days`,
     };
   return { counts: true };
 }
@@ -246,7 +315,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
   logins.forEach((login, index) => {
     const name = chip[index] ?? login.id;
     names.set(login.id, name);
-    const facts = weekFacts(login);
+    const facts = weekFacts(login, now);
     const kind = kindOfLogin(login, facts.left !== undefined);
     if (kind === undefined) return;
     const block = byKind.get(kind.id) ?? { label: kind.label, groups: new Map<string, Entry[]>() };
