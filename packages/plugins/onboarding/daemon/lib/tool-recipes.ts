@@ -12,6 +12,7 @@
  * The scripts print marker lines: `@@begin` (sudo said yes), `@@start <id>`, `@@ok <id>` / `@@failed <id>`, `@@end`. A marker
  * says progress only: whether a tool is HERE comes from reading the machine again afterwards, never from a marker or an exit code.
  */
+import { nixInstallLine } from '@ferretry/std';
 import type { HostPlatform, ToolId, ToolManager, ToolNeed } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
 
@@ -271,12 +272,12 @@ export function byHandOf(manager: ToolManager, id: ToolId): string {
     return `brew install ${id}`;
   }
   if (manager === 'nix') {
-    if (id === 'chrome') return 'nix profile install nixpkgs#chromium';
-    if (id === 'x11') return 'nix profile install nixpkgs#xvfb nixpkgs#x11vnc';
+    if (id === 'chrome') return nixInstallLine('chromium');
+    if (id === 'x11') return nixInstallLine('xvfb', 'x11vnc');
     // Chrome looks in ~/.local/share/fonts, not in the Nix profile: the link shows it the profile's fonts.
     if (id === 'fonts')
-      return 'nix profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix';
-    return `nix profile install nixpkgs#${id}`;
+      return `${nixInstallLine('liberation_ttf')} && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix`;
+    return nixInstallLine(id);
   }
   return `Install ${label} with your system’s package manager. Ferretry does not know which one this system uses.`;
 }
