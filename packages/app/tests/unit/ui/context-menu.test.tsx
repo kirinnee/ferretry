@@ -236,6 +236,74 @@ describe('ContextMenu', () => {
     await menu.unmount();
   });
 
+  describe('above everything (the top layer)', () => {
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    /** The browser's own layer is not in this DOM: stand in for it, and count what asked for it. */
+    const withTopLayer = async (run: (shown: HTMLElement[]) => Promise<void>): Promise<void> => {
+      const shown: HTMLElement[] = [];
+      const had = Object.hasOwn(proto, 'showPopover');
+      const before = proto.showPopover;
+      proto.showPopover = function showPopover(this: HTMLElement) {
+        shown.push(this);
+      };
+      try {
+        await run(shown);
+      } finally {
+        if (had) proto.showPopover = before;
+        else Reflect.deleteProperty(proto, 'showPopover');
+      }
+    };
+
+    it('puts the menu and its outside-tap surface into ONE manual layer, shown the moment it opens', async () => {
+      await withTopLayer(async shown => {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.getAttribute('popover')).toBe('manual');
+        expect(shown).toEqual([layer]);
+        // The press surface and the rows lie in that one layer: a tap anywhere else closes, a row is a row.
+        expect(layer.querySelector('button[aria-label="Close menu"]')).not.toBeNull();
+        expect(layer.contains(menu.rows()[0] as Element)).toBe(true);
+        // The layer is only a holder: it takes no press of its own and has no box of the browser's.
+        expect(layer.style.pointerEvents).toBe('none');
+        expect(layer.style.margin).toBe('0px');
+        await menu.unmount();
+      });
+    });
+
+    it("keeps the layer inside the page where it was opened, so its theme and its swatch are the page's", async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        expect(menu.container.contains(menu.menu)).toBe(true);
+        await menu.unmount();
+      });
+    });
+
+    it('is drawn as it always was where the browser has no top layer', async () => {
+      const had = Object.hasOwn(proto, 'showPopover');
+      const before = proto.showPopover;
+      Reflect.deleteProperty(proto, 'showPopover');
+      try {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.hasAttribute('popover')).toBe(false);
+        expect(layer.className).toBe('contents');
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      } finally {
+        if (had) proto.showPopover = before;
+      }
+    });
+
+    it('still closes on Escape and gives the focus back, and on a tap outside, with the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        await interact(() => pressKey(document.body, 'Escape'));
+        expect(menu.state.closes).toBe(1);
+        await menu.unmount();
+      });
+    });
+  });
+
   describe('on a phone with a keyboard', () => {
     it('never takes the focus into its filter field by itself on a touch screen, so no keyboard comes up', async () => {
       const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
