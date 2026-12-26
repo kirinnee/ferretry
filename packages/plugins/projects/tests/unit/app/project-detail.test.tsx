@@ -343,7 +343,7 @@ describe('ProjectDetailPage', () => {
     const starts = [...mounted.container.querySelectorAll('button')].filter(button =>
       (button.textContent ?? '').includes('Start a ferret'),
     );
-    expect(starts.map(button => button.textContent?.trim())).toEqual(['Start a ferret here']);
+    expect(starts.map(button => button.getAttribute('aria-label'))).toEqual(['Start a ferret here']);
     expect(mounted.container.querySelector('#project-launch-runtime-name')).toBeNull();
     expect(mounted.container.textContent).not.toContain('Top-level interactive');
     // J1: the everyday sentence under the button is gone; a note is drawn only when there is something to warn about.
@@ -403,7 +403,9 @@ describe('ProjectDetailPage header (follow-ups)', () => {
     const pending = await mount(detail(client([], { [FOLDER]: () => new Promise(() => undefined) })));
     await shown(pending);
     expect(startOf(pending).disabled).toBe(true);
-    expect(noteOf(pending)).toContain('Checking that the folder is there');
+    // No line while it checks (it came and went at every opening); the words are the button's title.
+    expect(noteOf(pending)).toBe('');
+    expect(startOf(pending).title).toContain('Checking that the folder is there');
     expect(pending.container.querySelector('[data-folder-missing]')).toBeNull();
     await pending.unmount();
 

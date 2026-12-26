@@ -45,6 +45,7 @@ describe('the title bar inside a Settings page (phone)', () => {
     const back = q('[data-slot="phone-title"] [data-slot="phone-title-back"] .fy-settings-back');
     expect(back?.textContent).toBe('‹ Logins');
     expect(back?.getAttribute('href')).toBe('/d/d1/settings');
+    expect(back?.getAttribute('aria-label'), 'a screen reader hears where it leads').toBe('Back to Settings');
     expect(view.container.querySelectorAll('.fy-settings-back').length, 'one way back, not two').toBe(1);
     expect(q('.fy-settings-head .fy-settings-back'), 'none in the page head').toBeNull();
   });

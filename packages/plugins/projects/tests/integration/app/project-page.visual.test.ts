@@ -114,6 +114,23 @@ describe('the project page', () => {
             headHeight: Math.round(scene.querySelector('[data-project-head]')?.getBoundingClientRect().height ?? -1),
             tabsTop: Math.round(scene.querySelector('[role="tablist"]')?.getBoundingClientRect().top ?? -1),
             dotsHidden: scene.querySelector<HTMLElement>('[data-project-more-panel]')?.hidden ?? false,
+            dotsDrawn: (scene.querySelector<HTMLElement>('[data-project-more-panel]')?.getClientRects().length ?? 0) > 0,
+            nameBox: (() => {
+              const name = scene.querySelector<HTMLElement>('[data-project-head] [data-project-switch-open] > span');
+              if (name === null) return null;
+              const read = () => ({ width: Math.round(name.getBoundingClientRect().width), cut: name.scrollWidth > name.clientWidth + 1 });
+              const own = { text: name.textContent ?? '', ...read() };
+              const kept = name.textContent;
+              name.textContent = 'Harbour timetable';
+              const long = { text: name.textContent, ...read() };
+              name.textContent = kept;
+              return { own, long };
+            })(),
+            startText: (() => {
+              const start = scene.querySelector<HTMLElement>('[data-project-start]');
+              const seen = [...(start?.querySelectorAll('span') ?? [])].filter(span => span.getClientRects().length > 0).map(span => span.textContent);
+              return { seen, width: Math.round(start?.getBoundingClientRect().width ?? 0) };
+            })(),
             smallTargets,
           };
         });
@@ -125,6 +142,26 @@ describe('the project page', () => {
         // J1: the head is ONE line (the first thing under it, the tabs, starts within 90 px of the top) and the extras wait behind the dots.
         expect(m.headHeight, `${name}: the head is one line`).toBeLessThanOrEqual(72);
         expect(m.dotsHidden, `${name}: the extras are behind the three dots`).toBe(true);
+        expect(m.dotsDrawn, `${name}: the closed panel is not drawn at all`).toBe(false);
+        process.stdout.write(`J1 ${name}: name ${JSON.stringify(m.nameBox)} start ${JSON.stringify(m.startText)}\n`);
+        expect(m.startText.seen, `${name}: on a phone the button says "Start"`).toEqual(['Start']);
+        if (name === 'board') {
+          await tab.click('[data-project-more]');
+          const open = await tab.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>('[data-project-more-panel]');
+            const box = panel?.getBoundingClientRect();
+            return {
+              drawn: (panel?.getClientRects().length ?? 0) > 0,
+              left: Math.round(box?.left ?? -1),
+              right: Math.round(box?.right ?? -1),
+              width: window.innerWidth,
+            };
+          });
+          process.stdout.write(`J1 open panel: ${JSON.stringify(open)}\n`);
+          expect(open.drawn, 'open: the panel is drawn').toBe(true);
+          expect(open.left >= 0 && open.right <= open.width, 'open: inside the window at 390').toBe(true);
+          await tab.click('[data-project-more]');
+        }
         expect(m.facts).toContain('@fake-octo');
         expect(m.facts).toContain('zinc');
         expect(m.facts).toContain('active');
