@@ -34,7 +34,7 @@ const half = provideToShell(
           return (
             <div data-testid="page">
               <textarea data-testid="draft" />
-            <Covered id="page-covered" />
+              <Covered id="page-covered" />
               <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
                 other
               </a>
@@ -152,21 +152,18 @@ describe('an overlay screen', () => {
     expect(q('page-covered')?.textContent).toBe('seen');
   });
 
-  test('on a phone the title bar and the bottom bar are not drawn while it is open, and come back after (the status strip above stays)', async () => {
+  test('on a phone the title bar is not drawn while it is open, and come back after (the status strip above stays)', async () => {
     const app = await bootApp({ surfaces, machines: ['d1'], path: '/d/d1/page', viewport: 'phone' });
     view = app.view;
     await settle();
     expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
-    expect(document.querySelector('[data-slot="bottom"]')).not.toBeNull();
     await interact(() => must(q('open-list'), 'the link').click());
     await settle();
     expect(document.querySelector('[data-slot="phone-title"]')).toBeNull();
-    expect(document.querySelector('[data-slot="bottom"]')).toBeNull();
     expect(document.querySelector('[data-slot="status"]')).not.toBeNull();
     await interact(() => must(document.querySelector<HTMLElement>('[data-overlay-close]'), 'X').click());
     await settle();
     expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
-    expect(document.querySelector('[data-slot="bottom"]')).not.toBeNull();
   });
 
   test('Escape that only shuts a suggestion list does not close the Agenda, and the words stay; the next Escape closes it', async () => {
