@@ -301,7 +301,7 @@ describe('the access.passkey client step', () => {
     const snapshot = () =>
       JSON.stringify([localStorage, sessionStorage].map(store => Object.entries(store).toSorted()));
     const before = snapshot();
-    const { harness, screen } = await draw(OPEN);
+    const { screen } = await draw(OPEN);
     try {
       await interact(() => action(screen, 'add').click());
       await interact(async () => await Promise.resolve());
