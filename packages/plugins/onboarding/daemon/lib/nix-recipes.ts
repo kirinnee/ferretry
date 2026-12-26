@@ -54,6 +54,10 @@ export function fromOf(id: ToolId, system: ToolManager): ToolFrom {
 
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/u;
 
+/** The one sentence when Ferretry's home has a name our fixed text cannot hold: the Nix way is not offered. */
+export const ODD_HOME =
+  'The folder Ferretry lives in has a name Nix cannot use here, so the system’s own packages are used.';
+
 /** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
 export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
 

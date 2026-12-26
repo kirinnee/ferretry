@@ -251,3 +251,30 @@ describe('the press by way of Nix', () => {
     expect(w.calls).not.toContain('download');
   });
 });
+
+describe('a home whose name our text cannot hold', () => {
+  const odd = '/home/sam@work/.ferretry';
+  test('the read does not fail: Nix does not fit, one fixed sentence, the way is the system one', async () => {
+    const probe = {
+      platform: 'linux',
+      which: async () => undefined,
+      cloudflared: async () => 'absent',
+      isDirectory: async () => false,
+      home: () => '/home/sam',
+      commandLineTools: async () => 'installed',
+    } as const;
+    const view = await readTools({
+      probe,
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({
+        look: { ...LOOK, there: false, way: 'nix' },
+        download: { path: `${odd}/nix/download/x`, installer: INTEL },
+        home: odd,
+      }),
+    });
+    expect(view.nix).toMatchObject({ fits: false, way: 'system', prelude: [], end: [] });
+    expect(view.nix?.reason).toContain('has a name Nix cannot use');
+    expect(view.tools.length).toBeGreaterThan(0);
+  });
+});

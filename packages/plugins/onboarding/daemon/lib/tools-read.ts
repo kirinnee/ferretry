@@ -13,6 +13,7 @@ import {
   fromOf,
   isPlainPath,
   NIX_CHROMIUM_MB,
+  ODD_HOME,
   NIX_PACKAGES,
   nixCarries,
   nixLinesOf,
@@ -52,10 +53,13 @@ export interface ToolsEnvironment {
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
   who?(): Promise<{ readonly computer: string; readonly user?: string }>;
   /** What this computer says about Nix (Linux and Mac); absent where Nix has no part. Asked again at every read ("Check again"). */
-  nix?(
-    chromeMissing: boolean,
-  ): Promise<
-    | { readonly look: NixLook; readonly download?: { readonly path: string; readonly installer: NixInstaller } }
+  nix?(chromeMissing: boolean): Promise<
+    | {
+        readonly look: NixLook;
+        readonly download?: { readonly path: string; readonly installer: NixInstaller };
+        /** Ferretry's own home folder, to see whether our fixed text can hold its name. */
+        readonly home?: string;
+      }
     | undefined
   >;
   /** Linux only: whether this machine has any font a browser could draw text with. */
@@ -113,12 +117,14 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
   const chromeMissing = states.some(entry => entry.id === 'chrome' && entry.state === 'missing');
   const seen = anyMissing ? await env.nix?.(chromeMissing).catch(() => undefined) : undefined;
+  const oddHome = seen?.home !== undefined && !isPlainPath(seen.home);
   // The root lines of the way nix (for "What runs"): only where Nix has still to be installed, by apt or dnf; empty while Nix is there.
   const rootText =
     seen !== undefined &&
     !seen.look.there &&
     seen.look.fits &&
     seen.download !== undefined &&
+    !oddHome &&
     isPlainPath(seen.download.path) &&
     (manager === 'apt' || manager === 'dnf')
       ? rootTextOf(manager, seen.download.path, seen.download.installer)
@@ -126,7 +132,13 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   const nix =
     seen === undefined
       ? undefined
-      : { ...seen.look, prelude: [...(rootText?.prelude ?? [])], end: [...(rootText?.end ?? [])] };
+      : {
+          ...seen.look,
+          // A home whose name our fixed text cannot hold: Nix does not fit, with one sentence, and nothing reaches the text.
+          ...(oddHome ? { fits: false, reason: ODD_HOME, way: 'system' as const } : {}),
+          prelude: [...(rootText?.prelude ?? [])],
+          end: [...(rootText?.end ?? [])],
+        };
   // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
   const nixWay = nix?.way === 'nix';
   const tools: ToolRow[] = states.map(({ id, state }) => {

@@ -183,6 +183,22 @@ export function nixGear(deps: NixGearDeps) {
       const where = await target();
       if (where === undefined) return undefined;
       const { installer } = where;
+      // A file that is already there with the known size (a press before that never reached root) is not downloaded again.
+      try {
+        const have = await deps.spawn.run(
+          'sh',
+          ['-c', '[ "$(wc -c < "$1" 2>/dev/null || echo 0)" -eq "$2" ]', 'have', where.path, String(installer.bytes)],
+          {
+            timeout: seconds(10),
+            sealed: true,
+            env: LOCALE,
+            discardOutput: true,
+          },
+        );
+        if (have.exitCode === 0) return where;
+      } catch {
+        // asked for again below
+      }
       try {
         const response = await deps.fetch.request(installer.url);
         if (!response.ok) return undefined;

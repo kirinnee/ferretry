@@ -21,6 +21,7 @@ import type { NixInstaller } from './nix-pin.ts';
 import {
   isPlainPath,
   NIX_LEFT_OUT_WORDS,
+  ODD_HOME,
   type NixLeftOutWord,
   nixIdsOf,
   personScriptFor,
@@ -100,7 +101,6 @@ const SUDO_REFUSED = 'The system did not let the install start. Nothing was chan
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
 const BUSY = 'Another install is running on this computer. Nothing was changed.';
 const NO_WAY = 'The page did not say which way to install, so the system’s own packages are used.';
-const ODD_HOME = 'The folder Ferretry lives in has a name Nix cannot use here, so the system’s own packages are used.';
 const MAC_NIX = 'Ferretry does not install Nix on a Mac yet, so Homebrew is used.';
 const DOWNLOAD = 'This computer could not reach releases.nixos.org.';
 /** One fixed sentence per reason word: no text of the machine is ever in one. */
@@ -393,7 +393,8 @@ export class ToolsInstaller {
         // A run that never reached sudo's yes says nothing of Nix: it did not run.
         if (!outcome.began && outcome.nix === undefined) delete job.nix;
         if (nixReady) await gear?.note('done').catch(() => undefined);
-        if (downloaded !== undefined) await gear?.cleanup().catch(() => undefined);
+        // The file is kept when the run never began (a wrong password): the next try does not download it again.
+        if (downloaded !== undefined && outcome.began) await gear?.cleanup().catch(() => undefined);
       }
     }
     if (busy) {

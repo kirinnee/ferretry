@@ -14,7 +14,8 @@ import { nixGear } from './adapters/nix-gear.ts';
 import { lookAtNix } from './lib/nix-look.ts';
 import { privilegeCache } from './lib/privilege-cache.ts';
 import { ToolsInstaller } from './lib/tools-install.ts';
-import { readTools } from './lib/tools-read.ts';
+import { readTools, type ToolsEnvironment } from './lib/tools-read.ts';
+import { addDuration, type Instant, minutes } from '@ferretry/std';
 import { ONBOARDING_AUDIT } from '../contract/index.ts';
 
 /**
@@ -53,16 +54,27 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now(),
       busy: () => installer.current()?.state === 'running',
     });
+    let lastNix:
+      | { readonly value: Awaited<ReturnType<NonNullable<ToolsEnvironment['nix']>>>; readonly until: Instant }
+      | undefined;
     const readNow = async () =>
       await readTools({
         probe,
         privilege: privilege.get,
         who: system.who,
         fonts: system.fonts,
-        nix: async chromeMissing => ({
-          look: lookAtNix(await gear.probe(chromeMissing)),
-          download: await gear.target(),
-        }),
+        // While a job runs the page reads once a second: Nix is not asked again then, the last answer (at most a minute old) stands.
+        nix: async chromeMissing => {
+          const running = installer.current()?.state === 'running';
+          if (running && lastNix !== undefined && kernel.clock.now() < lastNix.until) return lastNix.value;
+          const value = {
+            look: lookAtNix(await gear.probe(chromeMissing)),
+            download: await gear.target(),
+            home: await gear.fyHome(),
+          };
+          lastNix = { value, until: addDuration(kernel.clock.now(), minutes(1)) };
+          return value;
+        },
       });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
