@@ -22,6 +22,7 @@ const OWNED: HealthLogin = { id: 'claude-4', harness: 'claude' };
 const dead = (proof = 'p1'): TerminalLook => ({ kind: 'ended', reason: 'refresh_expired', proof });
 const alive: TerminalLook = { kind: 'alive' };
 const unsure: TerminalLook = { kind: 'unknown' };
+const unseen: TerminalLook = { kind: 'unseen' };
 
 function world(
   options: { readonly terminal?: readonly HealthLogin[] | 'throws'; readonly owned?: readonly HealthLogin[] } = {},
@@ -201,6 +202,30 @@ describe('the terminal sign-in is never renewed, refreshed, read as an owned log
     const w = world();
     const answer = await w.health.renewNow('mine', 'someone');
     should(answer.outcome).equal('refused');
+  });
+});
+
+describe('a machine where the file cannot say (macOS: the real sign-in is in the keychain)', () => {
+  it('never marks: an old dead file seen at look after look, a minute apart, marks nothing, stores nothing, tells nobody', async () => {
+    const w = world();
+    w.see(unseen);
+    for (let round = 0; round < 4; round += 1) {
+      await w.pass();
+      await w.wait(TERMINAL_LOOKS_APART_MS);
+    }
+    should(w.marks).eql([]);
+    should(w.saved).eql([]);
+    should(w.changed).eql([]);
+    should(w.health.peek('mine')).equal(undefined);
+  });
+
+  it('a mark that stands from before (a home carried over) is cleared there: it could never be proved here', async () => {
+    const w = world();
+    w.preset.mine = { signIn: 2, alive: false, ended: { signIn: 2, reason: 'refresh_expired', since: 1 } };
+    w.see(unseen);
+    await w.pass();
+    should(w.health.peek('mine')?.ended).equal(undefined);
+    should(w.marks.at(-1)).equal('restored:mine:3');
   });
 });
 
