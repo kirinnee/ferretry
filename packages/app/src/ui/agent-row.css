@@ -71,15 +71,15 @@
 }
 .fy-agent-row__first {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
 }
+/* The CLI name is what one types: it is never cut. Where the model has no room beside it, the model goes under it. */
 .fy-agent-row__cli {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-strong);

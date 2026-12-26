@@ -30,6 +30,13 @@ interface RuntimeTile {
   readonly old: boolean;
 }
 
+/** The account as the tile says it: the login's name without the agent's name in front of it ("Google Antigravity · this computer's sign-in" says the agent again). */
+const accountWords = (option: AccountPickerOption): string | undefined => {
+  const prefix = `${option.toolName} · `;
+  const rest = option.loginName.startsWith(prefix) ? option.loginName.slice(prefix.length) : option.loginName;
+  return rest === option.toolName ? undefined : rest;
+};
+
 /**
  * A tile is the shared row (CLI name and model, agent and account) and, at its right end, what is left as one number. The login's state shows
  * only when it is not simply fine; a reading too old to trust says so in place of its figures.
@@ -54,7 +61,7 @@ function TileRow({
           nested={false}
           cliName={option.wrapper}
           agent={option.toolName}
-          account={option.loginName}
+          account={accountWords(option)}
           model={option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models)}
           problem={health === null || health.tone === 'ok' ? undefined : health.label.toLowerCase()}
         />
