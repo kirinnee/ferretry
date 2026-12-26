@@ -166,6 +166,27 @@ describe('the Needs-you panel', () => {
     expect(root.innerHTML).toBe('');
   });
 
+  it('says that more waits when a machine holds more than was read, and leads into its Agenda', async () => {
+    const more = (root: ParentNode) => root.querySelector<HTMLElement>('[data-sbar-needs-more]');
+    const whole = await draw([{ table: tableOf(askWorld({ '': page(WAITING) }), A) }]);
+    expect(more(whole)).toBeNull();
+    await mounted?.unmount();
+    const root = await draw([
+      { table: tableOf(askWorld({ '': page(WAITING, 'p2') }), A), machine: 'Desktop' },
+      { table: tableOf(askWorld({ '': page([]) }), B), machine: 'Laptop' },
+    ]);
+    expect(root.querySelector('.fy-sbar__count')?.textContent).toBe('2+');
+    expect(more(root)?.textContent).toBe('More in the AgendaDesktop');
+    await interact(() => more(root)?.click());
+    expect(here()).toBe(`/d/${A}/agenda`);
+    await mounted?.unmount();
+    // Nobody among the newest, but more behind them: the way in stands, and no number is made up.
+    const behind = await draw([{ table: tableOf(askWorld({ '': page([WAITING[4] as never], 'p2') }), A) }]);
+    expect(ferrets(behind)).toEqual([]);
+    expect(behind.querySelector('.fy-sbar__count')).toBeNull();
+    expect(more(behind)?.textContent).toBe('More in the Agenda');
+  });
+
   it('draws nothing when nobody waits', async () => {
     const root = await draw([{ table: tableOf(askWorld({ '': page([WAITING[3] as never]) }), A) }]);
     expect(root.innerHTML).toBe('');

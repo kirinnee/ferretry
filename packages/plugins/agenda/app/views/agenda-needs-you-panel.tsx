@@ -7,7 +7,7 @@
 
 import { useEveryDaemon, useNavForm, useOptionalRouter, useOverlayRoute } from '@ferretry/app';
 import { useCallback, useMemo } from 'react';
-import { NeedsYouGroup, type NeedsYouRow, NeedsYouRail } from '../features/agenda/needs-you-nav.tsx';
+import { NeedsYouGroup, type NeedsYouMore, type NeedsYouRow, NeedsYouRail } from '../features/agenda/needs-you-nav.tsx';
 import { useNeedsYou } from '../hooks/use-needs-you.ts';
 import { type AgendaFleet, fleetIn } from '../lib/agenda-fleet.ts';
 import { ferretLabel } from '../lib/ferret-names.ts';
@@ -48,6 +48,21 @@ function NeedsYou({ fleet }: { readonly fleet: AgendaFleet }) {
         .sort((a, b) => b.latestAt.localeCompare(a.latestAt)),
     [needs, open],
   );
+  const more = useMemo(
+    () =>
+      needs.flatMap(({ runtime, list }, i): readonly NeedsYouMore[] =>
+        list.held || typeof list.next !== 'string'
+          ? []
+          : [
+              {
+                daemonId: runtime.connection.daemonId,
+                to: `${daemonHomeHref(runtime.connection.daemonId)}/agenda`,
+                ...(needs.length > 1 ? { machine: open[i]?.machine ?? runtime.name } : {}),
+              },
+            ],
+      ),
+    [needs, open],
+  );
   // An item opens OVER the page, and the router answers with the page under it here.
   const over = useOverlayRoute();
   const route = over ?? router?.route;
@@ -62,8 +77,8 @@ function NeedsYou({ fleet }: { readonly fleet: AgendaFleet }) {
   );
   const onNavigate = useCallback((to: string) => router?.navigate(to), [router]);
   return form === 'rail' ? (
-    <NeedsYouRail isActive={isActive} onNavigate={onNavigate} rows={rows} />
+    <NeedsYouRail isActive={isActive} more={more} onNavigate={onNavigate} rows={rows} />
   ) : (
-    <NeedsYouGroup isActive={isActive} onNavigate={onNavigate} rows={rows} />
+    <NeedsYouGroup isActive={isActive} more={more} onNavigate={onNavigate} rows={rows} />
   );
 }

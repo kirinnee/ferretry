@@ -54,6 +54,17 @@ export function RequestsPlace({
           </li>
         ))}
       </ul>
+      {typeof open.list.next === 'string' && !open.list.held ? (
+        <button
+          className="fy-asks__more"
+          data-asks-more=""
+          disabled={open.list.reading}
+          onClick={open.more}
+          type="button"
+        >
+          Show more
+        </button>
+      ) : null}
     </section>
   );
 }
