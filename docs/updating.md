@@ -148,7 +148,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
 ```
 
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
@@ -229,7 +229,7 @@ Without a copy there is no safe way back. Keep your folder as it is and install 
 **Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) update v5
 ```
 
 It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
@@ -239,7 +239,7 @@ Ferretry is away while the copy is made: some seconds with a small folder, 1 to 
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/48625ddcf08c8fe1b5e786b1122fb51a9f048baf/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
@@ -266,7 +266,7 @@ Linux only. On a Mac the script refuses.
 **Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
 
 ```bash
-bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/36bcc08cf45615ae3b056cfa767c91f8d7e16004/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
 ```
 
 It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
