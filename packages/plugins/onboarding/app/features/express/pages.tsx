@@ -12,7 +12,8 @@ import {
   type ExpressTool,
   type Have,
   KEYS,
-  PLANS,
+  KEYS_RUN_LINE,
+  TILES,
   STAGES,
   type Task,
   toolName,
@@ -174,12 +175,15 @@ export function StartPage({
 export function HavePage({
   onBack,
   onPick,
+  onAgent,
   onElse,
 }: {
   readonly onBack: () => void;
   /** None of these: the Advanced way can take any of them. */
   readonly onElse: () => void;
   readonly onPick: (have: Have) => void;
+  /** An account of a coding agent Express does not sign in to: the Advanced way, with this agent picked. */
+  readonly onAgent: (agent: string) => void;
 }): ReactNode {
   return (
     <Page
@@ -192,9 +196,20 @@ export function HavePage({
       next={NO_NEXT}
     >
       <div className="fy-ex-stack fy-ex-choices">
-        {PLANS.map(have => (
-          <Go key={have.id} id={have.id} title={have.name} line={have.plan?.line ?? ''} onPress={() => onPick(have)} />
-        ))}
+        <div className="fy-ex-picks">
+          {TILES.map(tile => (
+            <button
+              key={tile.id}
+              type="button"
+              className="fy-cc__card fy-ex-pick"
+              data-express-go={tile.id}
+              onClick={() => ('have' in tile ? onPick(tile.have) : onAgent(tile.agent))}
+            >
+              <span className="fy-ex-go__title">{tile.name}</span>
+              <span className="fy-cc__line">{tile.line}</span>
+            </button>
+          ))}
+        </div>
         <section className="fy-ex-keys" aria-labelledby="fy-ex-keys">
           <h2 id="fy-ex-keys" className="fy-ex-heading">
             Or a key from
@@ -212,6 +227,9 @@ export function HavePage({
               </button>
             ))}
           </div>
+          <p className="fy-ex-small" data-express-runs="">
+            {KEYS_RUN_LINE}
+          </p>
           <Go
             id="else"
             title="Something else"

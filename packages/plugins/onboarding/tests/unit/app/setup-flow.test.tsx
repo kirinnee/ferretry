@@ -1874,6 +1874,68 @@ describe('Next saves the choice (contract rule 8, r11 O1)', () => {
   });
 });
 
+describe('the Google and Kiro tiles of "What do you have?"', () => {
+  const machine = (): Machine =>
+    ({
+      id: A,
+      name: 'Studio',
+      harnesses: [
+        { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+        { key: 'antigravity', label: 'Antigravity', install: { found: true, version: '1.0.0' } },
+        { key: 'kiro', label: 'Kiro', install: { found: true, version: '1.0.0' } },
+      ],
+      steps: [['onboarding', 'agents', 2]].map(([plugin, id, order]) => ({
+        plugin: String(plugin),
+        id: String(id),
+        title: String(id),
+        order: Number(order),
+        side: 'daemon' as const,
+        group: String(plugin),
+        stepHost: true,
+        state: 'pending' as const,
+      })),
+    }) as unknown as Machine;
+  const box = (name: string): HTMLInputElement | null | undefined =>
+    view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`);
+  const onHave = async () => {
+    sessionStorage.setItem(`fy:onboarding:express:${A}`, JSON.stringify({ at: 'have' }));
+    view = await mount(setup({ machines: [machine()] }).tree);
+    await later(40);
+  };
+  const back = () => press('[data-step-back]');
+
+  it.each([
+    ['google', 'antigravity', 'claude-code'],
+    ['kiro', 'kiro', 'antigravity'],
+  ])(
+    'the %s tile opens the agents page with %s ticked, and Back is "What do you have?" with the place kept',
+    async (tile, agent, other) => {
+      await onHave();
+      await press(`[data-express-go="${tile}"]`);
+      await later(20);
+      expect(pageKey()).toBe('onboarding.agents');
+      expect(box(agent)?.checked).toBe(true);
+      expect(box(other)?.checked).toBe(false);
+      await back();
+      await later(20);
+      expect(view?.container.textContent).toContain('What do you have?');
+      expect(JSON.parse(sessionStorage.getItem(`fy:onboarding:express:${A}`) ?? '{}')).toEqual({ at: 'have' });
+    },
+  );
+
+  it('a second tile adds its agent: what the first one ticked stays', async () => {
+    await onHave();
+    await press('[data-express-go="google"]');
+    await later(20);
+    await back();
+    await later(20);
+    await press('[data-express-go="kiro"]');
+    await later(20);
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('kiro')?.checked).toBe(true);
+  });
+});
+
 describe('"Which AI tools should your ferrets use?" decides which harness segments the run walks', () => {
   /** The machine's steps; `states` names the ones the machine already recorded an answer for (by `<plugin>.<id>`). */
   const machine = (states: Readonly<Record<string, 'done' | 'found'>> = {}): Machine => ({

@@ -112,6 +112,16 @@ const barText = (): string => find('[role=progressbar]')?.getAttribute('aria-val
 const STEPPER = ['Computer', 'Install', 'Pair'];
 
 describe('the bar of Express after the /start stepper', () => {
+  it('the Google and Kiro tiles lead to the Advanced way with that agent, and press nothing of Express', async () => {
+    const asked: (string | undefined)[] = [];
+    sessionStorage.setItem(PLACE, JSON.stringify({ at: 'have' }));
+    await draw(expressMachine('ok'), ((agent?: string) => void asked.push(agent)) as () => void);
+    await press('[data-express-go="google"]');
+    await press('[data-express-go="kiro"]');
+    expect(asked).toEqual(['antigravity', 'kiro']);
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toEqual({ at: 'have' });
+  });
+
   it('counts the steps walked in front of its own three: 4 of 6 on its first page, 5 of 6 on the key page', async () => {
     await draw(expressMachine('ok'), undefined, undefined, undefined, STEPPER);
     await press('[data-express-go="express"]');
