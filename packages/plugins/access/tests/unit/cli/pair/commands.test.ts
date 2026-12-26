@@ -59,6 +59,7 @@ function run(argv: string[], binaryName = 'fy') {
     browser,
     redirectSweeper: new RecordingRedirectSweeper(),
     binaryName,
+    interactive: false,
   };
   const errors: string[] = [];
   const verb = pairVerb(() => new PairController(deps), { err: text => errors.push(text) }, new ExitStatus());
@@ -281,6 +282,7 @@ describe('pair --worker', () => {
       browser: new RecordingBrowserOpener(),
       redirectSweeper: new RecordingRedirectSweeper(),
       binaryName: 'fy',
+      interactive: false,
     });
 
     // Act + Assert

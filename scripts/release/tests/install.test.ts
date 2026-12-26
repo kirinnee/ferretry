@@ -53,6 +53,42 @@ describe('install.sh puts a working service behind the programs', () => {
     expect(result.calls[1]?.startsWith('pair |')).toBe(true);
   });
 
+  // fy pair gets the keyboard at a terminal so it can ask how to connect; the stub reads what it was given as stdin. The first answer line goes to the PATH question ("Add it to ~/.rc now?"), the second is the pair's.
+  // `read` is a shell builtin: the stub's PATH holds no `cat`.
+  const PAIR_STDIN = 'IFS= read -r line; echo "$* stdin=$line" >>"$LOG"; exit 0';
+  const pairCall = (calls: readonly string[]): string | undefined => calls.find(call => call.startsWith('pair'));
+
+  test('at a terminal fy pair is handed the keyboard (the terminal file), so it can ask, and the end says one line', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      answers: 'n\n2\n',
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1' },
+      fy: PAIR_STDIN,
+    });
+    expect(pairCall(result.calls)).toBe('pair stdin=2');
+    expect(result.out).toContain('✅ Next: go on in the browser.');
+    expect(result.out).not.toContain('Open the link above');
+    expect(result.out).not.toContain('pairing a browser');
+  });
+
+  test('FY_INSTALL_YES=1 nobody answers: fy pair --link, with no keyboard', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      answers: 'n\n2\n',
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1', FY_INSTALL_YES: '1' },
+      fy: PAIR_STDIN,
+    });
+    expect(pairCall(result.calls)).toBe('pair --link stdin=');
+  });
+
+  test('a terminal with no terminal file to open: fy pair as before, no keyboard', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' }, fy: PAIR_STDIN });
+    expect(pairCall(result.calls)).toBe('pair stdin=');
+  });
+
   test('FY_INSTALL_SERVICE=0 installs the programs only', async () => {
     const result = await run({ env: { FY_INSTALL_SERVICE: '0' } });
     expect(result.code).toBe(0);

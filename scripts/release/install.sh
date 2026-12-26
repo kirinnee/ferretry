@@ -1256,11 +1256,19 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing a browser ..."
   if [ -t 1 ]; then
     pair_ok=0
-    "${cli}" pair </dev/null || pair_ok=1
+    if [ "${ASSUME_YES}" = "1" ]; then
+      # Nobody answers: the link, without a question.
+      "${cli}" pair --link </dev/null || pair_ok=1
+    elif open_terminal; then
+      # The keyboard goes to fy pair, so it can ask how to connect (as confirm() reads its own answers). No terminal to open = the full screen, as before.
+      "${cli}" pair <&3 || pair_ok=1
+    else
+      "${cli}" pair </dev/null || pair_ok=1
+    fi
   else
+    echo "📱 pairing a browser ..."
     pair_ok=0
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
@@ -1283,7 +1291,11 @@ main() {
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  if [ -t 1 ]; then
+    echo "✅ Next: go on in the browser."
+  else
+    echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  fi
 }
 
 main "$@"

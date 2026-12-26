@@ -468,14 +468,16 @@ Ubuntu 20.04 (3.0a) and Debian 11 (3.1c) are too old. To move to a newer tmux, i
    fy pair
    ```
 
-   Scan the QR code with your phone's camera. The code lasts two minutes and works once. The phone
+   At a terminal it asks one question: **1** a link, for a browser on this computer, or **2** a QR code, for a phone's
+   camera (Enter takes the link), and prints only that, with one line saying it works once and for how long. Answer ahead of
+   time with `fy pair --link` or `fy pair --qr`. The link and the code in it last two minutes and work once. The phone
    does not need to reach this machine directly: when it cannot, it pairs through Ferretry's hosted
    relay, which never sees the code or anything you send. There is no password to set first: the phone
    registers a passkey, and the dangerous acts it can do later ask for that passkey. If the machine is not set up yet, the app
    asks step 2's questions as soon as the phone is paired.
 
-   `fy pair` waits up to two minutes for the scan. From a script or an agent, `--no-wait` prints the
-   QR code and the link and exits instead:
+   `fy pair` waits up to two minutes for the scan. From a script or an agent (no terminal: no question is asked, and the
+   full screen below is printed as it always was), `--no-wait` prints the QR code and the link and exits instead:
 
    ```bash
    fy pair --no-wait
