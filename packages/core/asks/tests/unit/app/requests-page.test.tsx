@@ -65,7 +65,9 @@ describe('the machine’s own Requests, with the Agenda off', () => {
   it('stand each once and are all in the number of the group, with Later on each and never a one-tap Got it', async () => {
     const { root } = await draw(ALL, [], [], [{ id: 'ferret-1', name: 'ms-98' }]);
     expect(waiting(root)).toEqual(ALL.map(row => row.id).sort() as string[]);
-    expect(root.querySelector('h2')?.textContent).toBe(`Requests ${String(ALL.length)}`);
+    // The count stands in the one line on top (no second title over the group).
+    expect(root.querySelector('[data-requests-line]')?.textContent).toBe(`Requests ${String(ALL.length)}`);
+    expect(root.querySelector('h2')).toBeNull();
     for (const row of ALL) expect(buttons(rowOf(root, row.id)), row.title).toContain('Later');
     const away = ALL.filter(row => buttons(rowOf(root, row.id)).includes('Put away')).map(row => row.id);
     expect(away).toEqual([KINDS.endedLogin.id, KINDS.github.id]);
@@ -118,7 +120,7 @@ describe('the machine’s own Requests, with the Agenda off', () => {
     expect(rowOf(root, 'A50').querySelector('[data-request-failed]')?.textContent).toContain(
       'the machine did not answer',
     );
-    expect(root.querySelector('h2')?.textContent).toBe('Requests 1');
+    expect(root.querySelector('[data-requests-line]')?.textContent).toBe('Requests 1');
     const fold = must(root.querySelector('[data-requests-ended]'), 'the fold');
     expect(fold.querySelector('summary')?.textContent).toBe('Done (2)');
     expect(fold.textContent).toMatch(

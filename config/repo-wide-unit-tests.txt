@@ -15,6 +15,7 @@ packages/core/ferrets/tests/unit/transcript-bytes-consumers.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-app-session.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-approve-connector.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-approve-sign-in-grant.test.ts
+packages/core/gate/tests/unit/daemon/api/admission-config-set-act.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-connector.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-edges.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-guest.test.ts

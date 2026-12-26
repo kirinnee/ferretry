@@ -102,6 +102,19 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
   });
 
+  it('draws the Requests group under Needs you only (its number counts them), never above Updates, Later or Done', async () => {
+    const { root } = await draw({ open: OPEN });
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    for (const filter of ['updates', 'later', 'done']) {
+      await click(root, `[data-inbox-filter="${filter}"]`);
+      expect(root.querySelector('[data-place-group="requests"]'), `no Requests group under ${filter}`).toBeNull();
+      expect(root.querySelector('.fy-places__heading'), `no Agenda line under ${filter}`).toBeNull();
+    }
+    await click(root, '[data-inbox-filter="needs"]');
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 3');
+  });
+
   it('has every option in ONE line: the filters with their counts, the search icon and "…"', async () => {
     const { root } = await draw({ open: OPEN });
     const line = root.querySelector('.fy-inbox-head');
@@ -223,12 +236,15 @@ describe('who answered, under Done', () => {
     expect(parts(1).at(-1)).toMatch(/^answered by mira$/iu);
     expect(parts(1).at(-2)).toMatch(/^(now|\d+[smhd])$/u);
     expect(parts(1)).not.toContain('Answered');
+    // Under Done nothing stands before the row: no badge, and what became of the row is the LAST word of its quiet line.
+    expect(root.querySelectorAll('[data-row-state]')).toHaveLength(0);
     expect(line(2)?.querySelector('[data-answered-by]')).toBeNull();
-    expect(parts(2)[0]).toBe('Answered');
+    expect(parts(2).at(-1)).toBe('answered');
     expect(line(3)?.querySelector('[data-answered-by]')?.textContent).toBe('answered for you');
     expect(line(3)?.textContent, 'never an id').not.toContain('0zzzzz');
     expect(line(4)?.querySelector('[data-answered-by]')?.textContent).toBe('answered by Warden');
     expect(line(5)?.querySelector('[data-answered-by]')).toBeNull();
+    expect(parts(5).at(-1)).toBe('not needed');
   });
 });
 
@@ -311,6 +327,8 @@ describe('Requests', () => {
     lists.open = [{ ...ended, waiting: 'snoozed', snoozedUntil: '2026-12-20T17:00:00.000Z' }];
     await interact(() => world.changed());
     await spin();
+    // A Request that is put off stands in the fold under Later.
+    await click(root, '[data-inbox-filter="later"]');
     await choose(/^Bring back now/u);
     await choose(/^Put away/u);
     expect(sent).toEqual([
@@ -354,12 +372,14 @@ describe('Requests', () => {
     });
     expect(root.querySelector('[data-place-group="requests"]')).toBeNull();
     expect(root.querySelector('.fy-places__heading')).toBeNull();
+    // The ones put off belong to Later, not to Needs you.
+    expect(root.querySelector('[data-requests-later]')).toBeNull();
+    await click(root, '[data-inbox-filter="later"]');
     const fold = root.querySelector<HTMLDetailsElement>('[data-requests-later]');
     expect(fold?.open).toBe(false);
     expect(fold?.querySelector('summary')?.textContent).toBe('Requests for later (1)');
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
     expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
-    await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual([]);
   });
 });

@@ -7372,7 +7372,39 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/config/confirm-set",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/config/discard",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/config/discard-set",
       "minimum": "operator",
       "caller": "person",
       "capability": {
@@ -13617,6 +13649,21 @@
       "guard": "secrets",
       "demand": {
         "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "tool",
+      "key": "secret_request",
+      "minimum": "authenticated",
+      "caller": "any",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "guard": "secrets",
+      "demand": {
+        "capability": "terminal",
         "axis": "use"
       }
     },

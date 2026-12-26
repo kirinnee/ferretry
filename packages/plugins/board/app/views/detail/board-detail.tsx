@@ -152,9 +152,14 @@ export function BoardDetail(props: BoardDetailProps) {
         }}
       >
         <div className="fy-board-detail__bar">
-          <button aria-label="Back to the Board" className="fy-board-detail__close" onClick={onClose} type="button">
+          <button
+            aria-label={phone ? 'Back' : 'Close the task'}
+            className="fy-board-detail__close"
+            onClick={onClose}
+            type="button"
+          >
             {phone ? <ArrowLeft aria-hidden="true" size={14} /> : <X aria-hidden="true" size={14} />}
-            {phone ? 'Board' : null}
+            {phone ? 'Back' : null}
           </button>
         </div>
         {ref.ok ? (
