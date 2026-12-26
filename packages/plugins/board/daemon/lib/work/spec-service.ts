@@ -991,21 +991,24 @@ export class SpecService {
     const always = saidYes ? undefined : deed;
     const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
     const word = asks ? 'ask' : fields?.autonomy;
+    const idea = ideaOf(task, markdown, fields);
     const input = approvalInputOf(
       {
         kind: work.kind,
         subject: 'spec',
-        idea: ideaOf(task, markdown, fields),
+        idea,
         autonomy: word ?? 'ask',
         riskTags: work.triage?.risk.tags ?? [],
         // A bound is crossed when its discovery ended at it, or a replacement moved it: both are recorded with the work.
         crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
         // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
         mitigation: work.origin?.kind === 'mitigation',
-        // Tiny and clear needs no yes, also when a loop wants its three-line plan (the owner, 24 Dec: "if it thinks its tiny, it IS tiny").
+        // What the owner wished for needs no second yes when it is tiny and clear, also when a loop wants its three-line plan (the owner, 24 Dec: "if it
+        // thinks its tiny, it IS tiny"). A ferret's own idea goes by its topic's word, whatever its size.
         // What is never tiny (sign-in, money, deleting, going live) keeps its yes, whoever sized it, and so does a part of it until the whole has that yes.
         tinyWithLoop:
           work.kind === 'make' &&
+          idea === 'owner' &&
           tinyAndClear(work.triage) &&
           neverTiny(task) === undefined &&
           (await this.wholeMayGo(task)),

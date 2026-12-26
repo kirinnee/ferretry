@@ -153,6 +153,26 @@ describe('what keeps the plan and the yes as they were', () => {
     }
   });
 
+  it('should ask about a ferret’s own tiny idea unless its topic says "own", and never about the owner’s own wish', async () => {
+    const own = { A7: { autonomy: 'own' } as never };
+    const ask = { A7: { autonomy: 'ask' } as never };
+    const write = async (askedBy: 'person' | 'agent', options: Parameters<typeof workWorld>[1], title?: string) => {
+      const task = atSpec(tiny(), {
+        askedBy,
+        ...(title === undefined ? {} : { title }),
+      });
+      const { approval } = await workWorld([task], options).spec.write(F1, { markdown: THREE_LINES }, LEAD);
+      return [approval.state, ...approval.reasons.map(reason => reason.code)];
+    };
+    for (const options of [{ topics: own }, { topics: ask }, {}, { topicsOff: true }] as const)
+      should(await write('person', options)).eql(['approved', 'tiny-with-loop']);
+    for (const options of [{ topics: ask }, {}, { topicsOff: true }] as const)
+      should(await write('agent', options)).eql(['waiting-owner', 'topic-asks']);
+    should(await write('agent', { topics: own })).eql(['approved', 'agent-idea']);
+    for (const askedBy of ['person', 'agent'] as const)
+      should((await write(askedBy, { topics: own }, 'Delete the old accounts'))[0]).equal('waiting-owner');
+  });
+
   it('should ask the owner about what is never tiny, also when the triage calls it tiny', async () => {
     const { answer, world } = await asked(tiny(), undefined, { title: 'Delete the old accounts' });
     should(answer.approval.state).equal('waiting-owner');
