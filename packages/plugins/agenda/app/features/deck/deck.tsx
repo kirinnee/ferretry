@@ -34,7 +34,7 @@ import { deckActions, stamp as stampOf } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
-import { NOT_SURE, sentLine } from '../../lib/answer-words.ts';
+import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
@@ -209,10 +209,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
       setOpened(known => [...known.filter(each => each !== id), id]);
       pass(id, false);
       setBar(held => (held?.kind === 'later' && held.id === id ? null : held));
-      const title = plainTitle(refusal.title ?? '').trim();
-      setNotice(
-        `${title === '' ? 'One answer' : `“${title}”`} was not taken. ${refusal.message} It comes again at the end.`,
-      );
+      setNotice(`${refusedLine(plainTitle(refusal.title ?? ''), refusal.message)} It comes again at the end.`);
     }
   }, [refusals, opened, passed, pass, daemon]);
 

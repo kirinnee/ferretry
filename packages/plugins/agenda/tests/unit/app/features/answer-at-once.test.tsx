@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type Mounted } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
+import { peekKept, putKept } from '../../../../app/hooks/use-kept.ts';
 import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
@@ -78,12 +79,13 @@ const slowWorld = (asks: readonly ReturnType<typeof full>[]): Slow => {
   };
 };
 
+let router: ReturnType<typeof useRouter>;
 /** The two screens behind the shell's own address, as the app draws them. */
 const open = async ({ table }: Slow, path: string): Promise<HTMLElement> => {
   const AskScreen = createAgendaAskScreen(table.runtime);
   const ListScreen = createAgendaScreen(table.runtime);
   const Pages = () => {
-    useRouter();
+    router = useRouter();
     const [, ferret, ask] = /\/agenda\/([^/]+)\/([^/]+)$/u.exec(window.location.pathname) ?? [];
     return ask === undefined ? (
       window.location.pathname.endsWith('/agenda') ? (
@@ -102,6 +104,7 @@ const open = async ({ table }: Slow, path: string): Promise<HTMLElement> => {
 const item = (n: number) => `/d/${DAEMON}/agenda/ferret-1/A${n}`;
 const shown = (root: ParentNode) => root.querySelector('[data-ask-page]')?.getAttribute('data-ask');
 const REFUSED = { status: 409, code: 'closed', message: 'No.' };
+const CHOSEN = { route: 'act', body: { action: 'dismiss', id: 'A1' } } as const;
 const CHANGED = { status: 409, code: 'ask_changed', message: 'It changed.' };
 
 describe('a press while the machine has not answered', () => {
@@ -153,6 +156,25 @@ describe('a press while the machine has not answered', () => {
     expect(answeredNotice.snapshot()).toBe('Answered “Ask 1”: Red');
   });
 
+  it('leaves by a real step back after the last one, so Back never opens the answered item', async () => {
+    const slow = slowWorld([choice(1)]);
+    const root = await open(slow, `/d/${DAEMON}/agenda`);
+    await interact(() => router.navigate(item(1)));
+    await spin();
+    expect(shown(root)).toBe('A1');
+    const steps: string[] = [];
+    const { back, pushState } = window.history;
+    window.history.back = () => void steps.push('back');
+    window.history.pushState = () => void steps.push('push');
+    try {
+      await click(root, '[data-answer="choice-0"]');
+    } finally {
+      window.history.back = back;
+      window.history.pushState = pushState;
+    }
+    expect(steps).toEqual(['back']);
+  });
+
   it('Later goes on too, and the line says when it is back', async () => {
     const slow = slowWorld([choice(1), choice(2)]);
     const root = await open(slow, item(1));
@@ -185,6 +207,45 @@ describe('a press while the machine has not answered', () => {
   });
 });
 
+describe('the item opened again while its answer is on its way', () => {
+  const KEY = `${DAEMON}/A1/words`;
+  const again = async (slow: Slow): Promise<HTMLElement> => {
+    const { store, answers } = slow.table.runtime;
+    putKept(store, KEY, 'the roof first');
+    await answers.post(DAEMON as never, row(1, { type: 'choice' }), CHOSEN, { [KEY]: 'the roof first' });
+    return await open(slow, item(1));
+  };
+
+  it('lets the words go when they arrived: they are not in the box as if unsent', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await again(slow);
+    await slow.say(0);
+    expect(root.querySelector('[data-ask-away]')).toBeNull();
+    expect(root.querySelector('textarea')?.value ?? '').toBe('');
+    expect(peekKept(slow.table.runtime.store, KEY)).toBe('');
+  });
+
+  it('refused, then closed without an answer: it stands in the list again, and the words are kept', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await again(slow);
+    await slow.say(0, REFUSED);
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('No.');
+    expect(root.querySelector('textarea')?.value).toBe('the roof first');
+    await click(root, '[data-ask-close]');
+    expect([...root.querySelectorAll('[data-ask]')].map(each => each.getAttribute('data-ask'))).toContain('A1');
+    expect(peekKept(slow.table.runtime.store, KEY)).toBe('the roof first');
+  });
+
+  it('nobody knows whether it arrived: it says so, with the words in the box', async () => {
+    const slow = slowWorld([choice(1), choice(2)]);
+    const root = await again(slow);
+    await slow.say(0, { status: 409, code: 'outcome_unknown', message: 'unknown' });
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not sure this arrived.');
+    expect(root.querySelector('textarea')?.value).toBe('the roof first');
+    expect(slow.sent).toHaveLength(1);
+  });
+});
+
 describe('an answer the machine does not take', () => {
   it('two in two seconds, the first refused: only the first comes back, first in the list, with the reason; seen once opened', async () => {
     const slow = slowWorld([choice(1), choice(2), choice(3)]);
@@ -202,11 +263,11 @@ describe('an answer the machine does not take', () => {
     await click(root, '[data-ask-close]');
     const rows = [...root.querySelectorAll('[data-ask]')].map(each => each.getAttribute('data-ask'));
     expect(rows).toEqual(['A1', 'A3']);
-    expect(root.textContent).toContain('This changed after you answered. Look at it again.');
+    expect(root.textContent).toContain('Your answer did not count: this changed in the meantime. Look at it again.');
     await click(root, '[data-ask="A1"] button');
     expect(shown(root)).toBe('A1');
     expect(root.querySelector('[data-ask-refused]')?.textContent).toContain(
-      'This changed after you answered. Look at it again.',
+      'Your answer did not count: this changed in the meantime. Look at it again.',
     );
     expect(slow.table.runtime.answers.outbox.refusals()).toEqual([]);
     // It can be answered again, and that is a new press with a new id.

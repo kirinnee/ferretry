@@ -20,3 +20,16 @@ export const answeredLine = (title: string, sent: Sent | undefined): string =>
 
 /** A Later or an answer nobody knows arrived: never the words of a refusal. */
 export const NOT_SURE = 'Not sure this arrived. Look at the item before you try again.';
+
+/** How the sentence of an answer begins that did not count (`CHANGED_SINCE`). */
+const DID_NOT_COUNT = 'Your answer did not count';
+
+/** An answer that did not count, told away from its item: with the title, and never "not taken" where nobody knows. */
+export const refusedLine = (title: string | undefined, message: string): string => {
+  const named = title === undefined || title.trim() === '' ? 'one item' : `“${title.trim()}”`;
+  return message === NOT_SURE
+    ? `Not sure your answer to ${named} arrived. Look at it before you try again.`
+    : message.startsWith(DID_NOT_COUNT)
+      ? `Your answer to ${named} did not count${message.slice(DID_NOT_COUNT.length)}`
+      : `Your answer to ${named} was not taken. ${message}`;
+};

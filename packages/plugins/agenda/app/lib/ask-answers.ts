@@ -49,7 +49,7 @@ export interface PostedAnswer {
 type Answered = Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>;
 
 /** The words for an answer to an item that was rewritten after the owner read it. */
-export const CHANGED_SINCE = 'This changed after you answered. Look at it again.';
+export const CHANGED_SINCE = 'Your answer did not count: this changed in the meantime. Look at it again.';
 
 /** Whether an answer takes its item out of the lists: every one but the Undo of a Later. */
 const hides = (request: AgendaOutboxRequest): boolean =>
@@ -101,6 +101,11 @@ export class AgendaAnswers {
   /** Whether an answer to this item is on its way from this device: another one would answer it twice. */
   onItsWay(daemon: DaemonId, item: string): boolean {
     return this.outbox.snapshot().some(each => each.daemonId === daemon && each.itemId === item && hides(each.request));
+  }
+
+  /** The words that are on their way with an answer to this item, as they are kept under `key`. */
+  wordsOnTheirWay(daemon: DaemonId, item: string, key: string): string | undefined {
+    return this.outbox.snapshot().findLast(each => each.daemonId === daemon && each.itemId === item)?.drafts?.[key];
   }
 
   /** The owner has seen why (the item is open in front of him, or answered again): the line and its row leave this device. */
@@ -191,8 +196,10 @@ export class AgendaAnswers {
       leaves: true,
     });
     const outcome = sent.settled.then((answer): AnswerOutcome => {
+      // Nobody knows whether it landed: the outbox has put the item and the words back already, with a sentence that says so.
+      if (answer === MAY_HAVE_APPLIED) return 'maybe';
       this.#taken(daemon, ask.id, drafts);
-      return answer === MAY_HAVE_APPLIED || answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
+      return answer === SETTLED_ELSEWHERE ? 'maybe' : 'sent';
     });
     // The screen may be gone: a refusal is the outbox's to keep, never an error nobody catches.
     outcome.catch(() => undefined);

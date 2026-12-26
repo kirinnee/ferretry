@@ -958,6 +958,33 @@ describe('an agenda answered on its row', () => {
     await spin();
   });
 
+  it('says after a few seconds that answers still wait to be sent, and stops when they went', async () => {
+    let open!: () => void;
+    const held = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const clock = installManualClock();
+    try {
+      const { root } = await draw({ open: AGENDAS, topics: [TOPIC] }, 'inbox', world => {
+        serve(world);
+        world.daemon.routes = { ...world.daemon.routes, 'POST /v1/agendas/:id/answer': () => held.then(() => ({})) };
+      });
+      const says = () => root.querySelector('[data-waiting-answers]')?.textContent;
+      await click(root, '[data-ask="A1"] [data-row-answer]');
+      await interact(() => clock.advance(3_900));
+      expect(says()).toBeUndefined();
+      await interact(() => clock.advance(200));
+      expect(says()).toBe('1 answer waits to be sent.');
+      await click(root, '[data-ask="A2"] [data-row-answer]');
+      expect(says()).toBe('2 answers wait to be sent.');
+      open();
+      await spin();
+      expect(says()).toBeUndefined();
+    } finally {
+      clock.restore();
+    }
+  });
+
   it('stands first, with the reason, when it was refused; an item in no list any more says it on a line until OK', async () => {
     const { root, table } = await draw({ open: AGENDAS, topics: [TOPIC] }, 'inbox', world => {
       serve(world);
@@ -1000,7 +1027,7 @@ describe('an agenda answered on its row', () => {
     // Sent under the etag of the round he saw, so the machine refuses it.
     expect(calledOn(world, 'POST /v1/agendas/:id/answer')[0]?.body).toMatchObject({ etag: 'A1.v1' });
     expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toBe(
-      'This changed after you answered. Look at it again.',
+      'Your answer did not count: this changed in the meantime. Look at it again.',
     );
     // The row is back, and its button is drawn again from the round it is at now: "Use default" for merge-now, not "Got it".
     expect(titles(root, 'inbox')).toContain('Approve the spec');
@@ -1025,7 +1052,7 @@ describe('an agenda answered on its row', () => {
       { etag: 'A2.v1', reply: { type: 'choice', choice: 'first' } },
     ]);
     expect(root.querySelector('[data-ask="A2"] [data-row-refused]')?.textContent).toBe(
-      'This changed after you answered. Look at it again.',
+      'Your answer did not count: this changed in the meantime. Look at it again.',
     );
   });
 

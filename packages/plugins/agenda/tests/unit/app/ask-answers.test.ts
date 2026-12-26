@@ -7,6 +7,7 @@ import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
 import { forgetKept, peekKept, putKept } from '../../../app/hooks/use-kept.ts';
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
+import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
 import { AskStore } from '../../../app/lib/ask-store.ts';
 import { daemonId } from '../../../app/lib/machine.ts';
@@ -159,7 +160,7 @@ describe('an answer whose screen goes on at once', () => {
   });
 
   test.each([
-    ['ask_changed', 'This changed after you answered. Look at it again.'],
+    ['ask_changed', 'Your answer did not count: this changed in the meantime. Look at it again.'],
     ['closed', 'This question is already closed.'],
     ['forbidden', 'No.'],
   ])('comes back with its words when the machine says %s, and says why', async (code, message) => {
@@ -197,7 +198,38 @@ describe('an answer whose screen goes on at once', () => {
   test('says maybe when the machine cannot say what became of it', async () => {
     const t = await setup([agenda]);
     t.world.daemon.answer = { status: 409, code: 'outcome_unknown' };
-    expect(await (await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply)).outcome).toBe('maybe');
+    putKept(t.store, KEY, drafts[KEY] ?? '');
+    expect(await (await t.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts)).outcome).toBe('maybe');
+    // Nobody knows, so nothing of his is let go, and the item says so in its list.
+    expect(peekKept(t.store, KEY)).toBe('not yet, the roof first');
+    expect(t.answers.refusalOf(D, 'A1')?.message).toBe(NOT_SURE);
+    expect(t.ids()).toEqual(['A1']);
+    forgetKept(t.store, KEY);
+  });
+
+  test('says maybe over a closed browser too, with the words', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const before = await setup([agenda], backend);
+    before.world.daemon.answer = { status: 503 };
+    await before.answers.reply(D, agenda, { etag: 'A1.v1' }, reply, drafts);
+    expect(before.answers.wordsOnTheirWay(D, 'A1', KEY)).toBe('not yet, the roof first');
+    await flush();
+    before.answers.outbox.stop();
+
+    const after = await setup([agenda], backend);
+    after.world.daemon.answer = { status: 409, code: 'outcome_unknown' };
+    await after.answers.start();
+    await flush();
+    expect(after.answers.wordsOnTheirWay(D, 'A1', KEY)).toBeUndefined();
+    expect(peekKept(after.store, KEY)).toBe('not yet, the roof first');
+    expect(after.answers.refusalOf(D, 'A1')?.message).toBe(NOT_SURE);
+    // Closed again before he looked: the row holds the words where this device kept no other copy.
+    forgetKept(after.store, KEY);
+    const third = await setup([agenda], backend);
+    await third.answers.start();
+    expect(peekKept(third.store, KEY)).toBe('not yet, the roof first');
+    expect(third.posts()).toEqual([]);
+    forgetKept(third.store, KEY);
   });
 
   test('never takes the words of a secret prompt, and hides nothing for them', async () => {
@@ -243,7 +275,9 @@ describe('an answer whose screen goes on at once', () => {
     await after.answers.start();
     await flush();
     expect(peekKept(after.store, KEY)).toBe('not yet, the roof first');
-    expect(after.answers.refusalOf(D, 'A1')?.message).toBe('This changed after you answered. Look at it again.');
+    expect(after.answers.refusalOf(D, 'A1')?.message).toBe(
+      'Your answer did not count: this changed in the meantime. Look at it again.',
+    );
     await after.store.refresh(D, after.world.client());
     expect(after.ids()).toEqual(['A1']);
     after.answers.seen(D, 'A1');

@@ -21,7 +21,7 @@ import { useRouter } from '../shell.ts';
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
   return function AgendaAskScreen({ params }: ScreenProps) {
-    const { navigate } = useRouter();
+    const { navigate, back: stepBack } = useRouter();
     const links = useAgendaLinks();
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
     const ask = AskIdSchema.safeParse(params.ask);
@@ -29,14 +29,15 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     const search = typeof window === 'undefined' ? '' : window.location.search;
     const chat = chatOpenedFrom(search, ferret);
     const back = useCallback(
-      // Back to where it was opened: its ferret's chat, else the place of the Agenda it came from (Inbox, Requests, Topics).
+      // Back to where it was opened: its ferret's chat, else the place of the Agenda it came from (Inbox, Requests, Topics). A real step
+      // back when that is the page before this one, so the browser's Back never opens the answered item again.
       () =>
-        navigate(
+        stepBack(
           chat !== undefined
             ? links.chat(daemon, chat)
             : placeHref(links.agenda(daemon), placeFromSearch(window.location.search)),
         ),
-      [navigate, links, chat],
+      [stepBack, links, chat],
     );
     const next = useNextItem(runtime, ask.success ? ask.data : '', placeFromSearch(search));
     // Asked for at the press, before the answered item leaves the list; the address is replaced, so Back is the way out and not the last item.

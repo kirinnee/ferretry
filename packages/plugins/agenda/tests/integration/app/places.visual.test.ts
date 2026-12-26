@@ -20,7 +20,7 @@ describe('the agenda inbox (phone)', () => {
       await page.click('[data-ask="A7"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
       expect(await page.textContent('[data-ask="A7"] [data-row-refused]')).toBe(
-        'This changed after you answered. Look at it again.',
+        'Your answer did not count: this changed in the meantime. Look at it again.',
       );
       await settled(page);
       expect(

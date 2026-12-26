@@ -2,6 +2,7 @@
  * THE AGENDA ANSWER OUTBOX: one request id minted per answer, kept before it is sent, resent under the SAME id, and over
  * only when the daemon has answered (or refused, or said it may have applied it). Time is hand-driven (tests/support/app/outbox-harness).
  */
+import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { describe, expect, it } from 'bun:test';
 import {
   AgendaOutbox,
@@ -144,7 +145,21 @@ describe('the daemon said it may have applied the answer', () => {
     expect(await h.backend.all()).toEqual([]);
   });
 
-  it('tells the fleet when nobody was waiting (it was queued before a reload)', async () => {
+  it('stays with the owner’s words, as not sure, when its screen had gone on; it is not sent again', async () => {
+    const h = outboxHarness();
+    h.script.push(async () => {
+      throw refusal(409, 'outcome_unknown');
+    });
+    const sub = await h.outbox.submit(answer({ leaves: true, drafts: { words: 'the roof first' } }));
+    expect(await sub.settled).toBe(MAY_HAVE_APPLIED);
+    await h.outbox.drainAll();
+    expect(h.tries).toHaveLength(1);
+    expect(h.acknowledged).toEqual([]);
+    expect(h.outbox.refusals().map(each => each.message)).toEqual([NOT_SURE]);
+    expect(await h.backend.all()).toMatchObject([{ refused: NOT_SURE, drafts: { words: 'the roof first' } }]);
+  });
+
+  it('says it is not sure when nobody was waiting (it was queued before a reload)', async () => {
     const backend = new MemoryAgendaOutboxBackend();
     await backend.put(stored('old-1'));
     const h = outboxHarness({ backend });
@@ -153,8 +168,8 @@ describe('the daemon said it may have applied the answer', () => {
     });
     await h.outbox.start();
     await flush();
-    expect(h.acknowledged.map(each => [each.entry.id, each.answer])).toEqual([['old-1', undefined]]);
-    expect(h.outbox.refusals()).toEqual([]);
+    expect(h.acknowledged).toEqual([]);
+    expect(h.outbox.refusals().map(each => [each.id, each.message])).toEqual([['old-1', NOT_SURE]]);
   });
 });
 
@@ -282,6 +297,38 @@ describe('an answer whose screen went on at once', () => {
     expect(h.tries.map(each => each.id)).toEqual(['req-1', 'req-2']);
     expect(h.outbox.refusals().map(each => each.itemId)).toEqual(['A1']);
     expect((await h.backend.all()).map(each => each.id)).toEqual(['req-1']);
+  });
+
+  it('is not sent for ever when its refusal cannot be written, and what is behind it still goes', async () => {
+    const backend = new MemoryAgendaOutboxBackend();
+    const h = outboxHarness({ backend });
+    h.script.push(async () => {
+      backend.put = async () => {
+        throw new Error('full');
+      };
+      throw refusal(409, 'closed', 'Closed.');
+    });
+    const [first, second] = [await h.outbox.submit(round('A1')), await h.outbox.submit(round('A2'))];
+    await expect(first.settled).rejects.toMatchObject({ code: 'closed' });
+    expect(await second.settled).toEqual({ ok: true });
+    await h.outbox.drainAll();
+    expect(h.tries.map(each => each.id)).toEqual(['req-1', 'req-2']);
+    expect(h.outbox.refusals().map(each => each.itemId)).toEqual(['A1']);
+  });
+
+  it('is put back before anybody hears of it: a page that marks it seen at once hides nothing', async () => {
+    const back: string[] = [];
+    const h = outboxHarness({ onRefused: entry => void back.push(entry.id) });
+    h.outbox.subscribe(() => {
+      for (const each of h.outbox.refusals()) h.outbox.dismissRefusal(each.id);
+    });
+    h.script.push(async () => {
+      throw refusal(409, 'closed', 'Closed.');
+    });
+    const sub = await h.outbox.submit(round('A1'));
+    await expect(sub.settled).rejects.toMatchObject({ code: 'closed' });
+    expect(back).toEqual(['req-1']);
+    expect(await h.backend.all()).toEqual([]);
   });
 
   it('is seen, or its machine unpaired, while the refusal is being written: the row does not come back', async () => {

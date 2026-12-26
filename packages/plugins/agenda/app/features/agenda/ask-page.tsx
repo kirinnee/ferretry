@@ -333,16 +333,21 @@ export function AskPage({
     [daemon, ferret, id],
   );
   const words = (): string => text.trim() || (composer()?.draft().trim() ?? '');
+  /** The words that went with an answer on its way while this page was opened again: once it arrived they are no draft any more. */
+  const wentAlong = useRef<string | undefined>(undefined);
+  if (away) wentAlong.current = answersHere.wordsOnTheirWay(daemon, id, wordsKey);
   // The ferret runs again: what was typed in the box of our own goes into its composer, so only one box ever holds the answer.
   const sending = phase.kind === 'sending';
   useEffect(() => {
     // Words of an answer that is on its way are not typed anew: they come back into the box only when it is refused.
     if (!canType || sending || away || text === '') return;
+    // They arrived this moment: the effect below lets them go.
+    if (wentAlong.current === text && refusal === undefined) return;
     const box = composer();
     if (box === null) return;
     box.replaceDraft([box.draft().trim(), text.trim()].filter(part => part !== '').join('\n\n'));
     setText(() => '');
-  }, [canType, composer, sending, away, setText, text]);
+  }, [canType, composer, sending, away, setText, text, refusal]);
   /**
    * WHAT IS IN THE BOX IS A QUESTION from the moment a part of the ask is asked about (or quoted) until the box is empty or the owner says
    * it is the answer: Send then sends a message. Kept with the words over the X, and no late receipt changes it.
@@ -496,7 +501,8 @@ export function AskPage({
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
         posted.outcome
           .then(outcome => {
-            if (!here.current) return;
+            // "Maybe" is told by the effect below, with the words still here.
+            if (!here.current || outcome === 'maybe') return;
             landed(outcome);
             setText(typed => (typed.trim() === said ? '' : typed));
           })
@@ -505,6 +511,7 @@ export function AskPage({
       }
       const outcome = await posted.outcome;
       landed(outcome);
+      if (outcome === 'maybe') runtime.answers.seen(daemon, id);
       if (outcome === 'sent') {
         emptyBox(said);
         setText(typed => (typed.trim() === said ? '' : typed));
@@ -537,7 +544,12 @@ export function AskPage({
   // It arrived while this page was open on it: what the item says now is read at once.
   const wasAway = useRef(away);
   useEffect(() => {
-    if (wasAway.current && !away) readAgain();
+    if (wasAway.current && !away) {
+      const went = wentAlong.current;
+      if (refusal === undefined && went !== undefined) setText(typed => (typed === went ? '' : typed));
+      readAgain();
+    }
+    if (!away) wentAlong.current = undefined;
     wasAway.current = away;
   });
   const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {

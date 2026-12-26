@@ -24,6 +24,7 @@
  * where it goes. No credential, no token and nothing from the answer ever reaches a log from here.
  */
 
+import { NOT_SURE } from '../../lib/answer-words.ts';
 import { RECORD_FORMAT } from '../../shell.ts';
 
 /**
@@ -378,7 +379,8 @@ export class AgendaOutbox {
 
   /** A row from the store becomes an entry of this page, already stored. */
   #adopt(entry: AgendaOutboxEntry): void {
-    if (this.#gone.has(entry.id)) return;
+    // Refused here, and the store still holds the row without that mark (it could not be written): it is never sent again.
+    if (this.#gone.has(entry.id) || this.#refused.has(entry.id)) return;
     if (entry.refused !== undefined) {
       this.#refusedElsewhere(entry);
       return;
@@ -391,15 +393,14 @@ export class AgendaOutbox {
 
   /** A row that says it was refused: by a page before this one, or by another tab while this one waited for it. */
   #refusedElsewhere(entry: AgendaOutboxEntry): void {
-    if (this.#refused.has(entry.id)) return;
-    const mine = this.#entries.has(entry.id);
     this.#entries.delete(entry.id);
     this.#commits.delete(entry.id);
     this.#refused.set(entry.id, entry);
     const waiter = this.#waiters.get(entry.id);
     this.#waiters.delete(entry.id);
     waiter?.reject(new Error(entry.refused));
-    if (mine) this.#onRefused?.(entry);
+    // Read back after a reload too: the row may hold the only copy of the words that went with it.
+    this.#onRefused?.(entry);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -591,13 +592,13 @@ export class AgendaOutbox {
           return;
         }
         if (isOutcomeUnknown(failure)) {
-          // May have applied: over, with no new id and no refusal. The board is the daemon's own reconcile read.
-          await this.#finish(next);
+          // May have applied: over, and never sent again. Nobody knows, so the words stay and the owner is told, as for a refusal.
           const waiter = this.#waiters.get(next.id);
           this.#waiters.delete(next.id);
           waiter?.queued();
-          if (waiter === undefined) this.#onAcknowledged?.(next, undefined);
-          else waiter.resolve(MAY_HAVE_APPLIED);
+          if (waiter === undefined || waiter.leaves) await this.#keepRefused(next, NOT_SURE);
+          else await this.#finish(next);
+          waiter?.resolve(MAY_HAVE_APPLIED);
           continue;
         }
         await this.#refuse(next, failure);
@@ -673,21 +674,25 @@ export class AgendaOutbox {
 
   async #refuse(entry: AgendaOutboxEntry, failure: unknown): Promise<void> {
     const waiter = this.#waiters.get(entry.id);
-    if (waiter === undefined || waiter.leaves) {
-      // Nobody is there to read it: the row is WRITTEN as refused before anything else is sent, so it outlives this page.
-      const refused: AgendaOutboxEntry = { ...entry, format: LATER_ROW_FORMAT, refused: reasonOf(failure) };
-      this.#entries.delete(entry.id);
-      this.#commits.delete(entry.id);
-      this.#refused.set(entry.id, refused);
-      this.#publish();
-      await this.#backend.put(refused).catch(() => undefined);
-      // Seen or wiped while it was being written: the row must not come back.
-      if (!this.#refused.has(entry.id)) await this.#backend.delete(entry.id).catch(() => undefined);
-      else this.#onRefused?.(refused);
-    } else await this.#finish(entry);
+    if (waiter === undefined || waiter.leaves) await this.#keepRefused(entry, reasonOf(failure));
+    else await this.#finish(entry);
     this.#waiters.delete(entry.id);
     // The daemon's own refusal, as it came: the caller reads its status, code and words.
     waiter?.reject(failure);
+  }
+
+  /** Nobody is there to read it: the row is WRITTEN with its reason before anything else is sent, so it outlives this page. */
+  async #keepRefused(entry: AgendaOutboxEntry, reason: string): Promise<void> {
+    const refused: AgendaOutboxEntry = { ...entry, format: LATER_ROW_FORMAT, refused: reason };
+    this.#entries.delete(entry.id);
+    this.#commits.delete(entry.id);
+    this.#refused.set(entry.id, refused);
+    // Before anybody hears of it: a page open on the item marks it seen at once, and the item must be back in its lists by then.
+    this.#onRefused?.(refused);
+    this.#publish();
+    await this.#backend.put(refused).catch(() => undefined);
+    // Seen or wiped while it was being written: the row must not come back.
+    if (!this.#refused.has(entry.id)) await this.#backend.delete(entry.id).catch(() => undefined);
   }
 
   /** The entry is over (answered or refused): out of memory and out of storage. */

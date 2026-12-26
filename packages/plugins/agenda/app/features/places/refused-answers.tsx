@@ -4,6 +4,7 @@
  */
 
 import type { AgendaOutboxRefusal } from '../outbox/agenda-outbox.ts';
+import { refusedLine } from '../../lib/answer-words.ts';
 import { Button } from '../../shell.ts';
 
 export function RefusedAnswers({
@@ -15,7 +16,7 @@ export function RefusedAnswers({
 }) {
   return refusals.map(each => (
     <p className="fy-asks__status" data-refused-answer={each.itemId} key={each.id} role="alert">
-      Your answer{each.title === undefined ? '' : ` to “${each.title}”`} was not taken. {each.message}{' '}
+      {refusedLine(each.title, each.message)}{' '}
       <Button onClick={() => onSeen(each.id)} size="sm" type="button" variant="quiet">
         OK
       </Button>
