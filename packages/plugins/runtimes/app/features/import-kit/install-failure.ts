@@ -41,10 +41,22 @@ const BARE_NETWORK_ERRORS: readonly RegExp[] = [
   new RegExp(`^${CODE}$`, 'u'),
 ];
 
-/** The sentence for a reason that is a bare system network error, or undefined for every other reason (which stays word for word). */
+/**
+ * The daemon puts its own "<tool> could not be installed: " in front of an installer's raw error (runtimes/daemon/lib/generic-runtime.ts),
+ * so the reason the card gets is that wrapper plus the raw text. One leading wrapper is taken off before the forms are compared.
+ */
+const WRAPPED = /^[^\n:]{1,60}? could not be installed: /u;
+const withoutWrapper = (label: string, reason: string): string => {
+  const own = `${label} could not be installed: `;
+  if (reason.toLowerCase().startsWith(own.toLowerCase())) return reason.slice(own.length);
+  return reason.replace(WRAPPED, '');
+};
+
+/** The sentence for a reason that is a bare system network error (wrapped by the daemon or not), or undefined for every other reason (which stays word for word). */
 function networkSentence(label: string, reason: string): string | undefined {
+  const bare = withoutWrapper(label, reason);
   for (const form of BARE_NETWORK_ERRORS) {
-    const match = form.exec(reason);
+    const match = form.exec(bare);
     const code = match?.[1];
     if (code === undefined || !NETWORK_CODES.has(code)) continue;
     const address = match?.[2];
