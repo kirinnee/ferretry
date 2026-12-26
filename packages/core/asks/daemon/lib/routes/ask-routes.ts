@@ -810,10 +810,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       }
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
-    } else if (request.action === 'unsnooze') {
-      await asks.snooze(ref, { until: null }, meta);
     } else {
-      throw new NoEffectError(400, 'that is not a verb of this build', 'invalid_request');
+      // Only `unsnooze` arrives here: the nine removed verbs the schema still names were refused above, before parsing
+      // (a whole body of each, on a put-off item, is pinned by a row in ask-routes.test.ts).
+      await asks.snooze(ref, { until: null }, meta);
     }
     return jsonResponse(await snapshotFor(call, ferret));
   });
