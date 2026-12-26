@@ -106,13 +106,17 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         // The row under the box (model, thinking, speed, rings, the agenda number) is ONE line, and the number is in it.
         const status = await page.evaluate(() => {
           const row = document.querySelector('.fy-composer-actions');
-          const kids = [
+          const elements = [
             ...(row?.querySelectorAll('button, .fy-context-ring, .fy-composer-quota, [data-agenda-line]') ?? []),
-          ]
-            .map(k => k.getBoundingClientRect())
-            .filter(r => r.width > 0);
+          ].filter(k => k.getBoundingClientRect().width > 0);
+          const kids = elements.map(k => k.getBoundingClientRect());
           const own = row?.getBoundingClientRect();
           return {
+            // What the row holds, left to right: printed, so a row that overflows says which readout did it.
+            list: elements.map(k => {
+              const r = k.getBoundingClientRect();
+              return `${(k.getAttribute('class') ?? k.tagName).slice(0, 34)}|${(k.textContent ?? '').trim().slice(0, 14)}|x${Math.round(r.x)} w${Math.round(r.width)}`;
+            }),
             height: own?.height ?? 0,
             right: own?.right ?? 0,
             tops: [...new Set(kids.map(r => Math.round(r.top + r.height / 2)))],
@@ -120,6 +124,8 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
             number: document.querySelector('[data-agenda-line]')?.textContent ?? null,
           };
         });
+        process.stdout.write(`ROWKIDS ${cell.name}: ${status.list.join(' ; ')}\n`);
+        await run.shot(page, `under-${cell.name}-0-row`);
         expect(status.tops.length, 'the row under the box is one line').toBeLessThanOrEqual(2);
         expect(status.height, "the row under the box is 32 px (the dock's fourth place)").toBeLessThanOrEqual(34);
         expect(status.maxRight, 'nothing is cut at the right').toBeLessThanOrEqual(status.right + 0.5);
@@ -127,7 +133,6 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         process.stdout.write(
           `STATUSROW ${cell.name}: height ${Math.round(status.height)} px, number ${status.number}\n`,
         );
-        await run.shot(page, `under-${cell.name}-1-empty`);
         await field.click();
         await page.keyboard.type('Hi, one line', { delay: 3 });
         const one = await read(page);
@@ -399,6 +404,10 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
           return { over, middles, rings: rings.length, chips: chips.length };
         });
         expect(read.chips, 'the runtime chips are in the row').toBeGreaterThan(0);
+        expect(
+          read.rings,
+          'at least one ring is in the page (a row without one would stay green for nothing)',
+        ).toBeGreaterThan(0);
         for (const m of read.middles) expect(m.own, `the middle of the ${m.chip} chip is the chip`).toBe(true);
         for (const o of read.over)
           expect(o.inRing, `6 px above the box's lower edge over ${o.ring} is the box's`).toBe(false);
