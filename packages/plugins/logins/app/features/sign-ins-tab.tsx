@@ -262,6 +262,8 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   // An Ollama login lists what Ollama has installed: read once when its page opens, then on Check again.
   const ollama = login.environment?.preset?.id === OLLAMA_PRESET_ID;
   const local = useLocalModels({ client, enabled: ollama });
+  // Where Runtimes fills the works-with slot, the account's page says who uses it and who it can be used with as rows; else the old lines stand.
+  const usesDrawn = useSlotHasUsablePanels(daemon ?? '', WORKS_WITH_SLOT);
 
   const check = async (): Promise<void> => {
     setNotice(null);
@@ -300,7 +302,7 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <div className="mt-2">
           <LoginBadges login={login} />
         </div>
-        {daemon === undefined ? null : (
+        {daemon === undefined || usesDrawn ? null : (
           <PanelSlot daemon={daemon} slot={WORKS_WITH_SLOT} props={{ harnesses: login.harnesses }} />
         )}
       </div>
@@ -401,30 +403,40 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
         <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>
 
-      <div className="fy-lg-group">
-        <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
-        {/* A count, not the runtimes' stored names: those mean nothing to a person. The names stay one hover away. */}
-        <p
-          className="mb-0 mt-1 text-cell text-muted"
-          data-login-used-by=""
-          {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
-        >
-          {login.usedBy.length === 0 ? (
-            'No runtime uses this login yet.'
-          ) : (
-            <UsedByLine login={login} title={name} daemon={daemon} />
-          )}
-        </p>
-        {login.usedBy.length === 0 && login.cliMissing === true ? (
-          <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
-            Install{' '}
-            {loginHarnesses(login)
-              .map(harness => harnessName(harness))
-              .join(' or ')}{' '}
-            on {machineName} to use this login.
+      {daemon !== undefined && usesDrawn ? (
+        <div className="fy-lg-group" data-login-uses-slot="">
+          <PanelSlot
+            daemon={daemon}
+            slot={WORKS_WITH_SLOT}
+            props={{ harnesses: login.harnesses, loginId: login.id, name }}
+          />
+        </div>
+      ) : (
+        <div className="fy-lg-group">
+          <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
+          {/* A count, not the runtimes' stored names: those mean nothing to a person. The names stay one hover away. */}
+          <p
+            className="mb-0 mt-1 text-cell text-muted"
+            data-login-used-by=""
+            {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
+          >
+            {login.usedBy.length === 0 ? (
+              'No runtime uses this login yet.'
+            ) : (
+              <UsedByLine login={login} title={name} daemon={daemon} />
+            )}
           </p>
-        ) : null}
-      </div>
+          {login.usedBy.length === 0 && login.cliMissing === true ? (
+            <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">
+              Install{' '}
+              {loginHarnesses(login)
+                .map(harness => harnessName(harness))
+                .join(' or ')}{' '}
+              on {machineName} to use this login.
+            </p>
+          ) : null}
+        </div>
+      )}
 
       <div className="fy-lg-group">
         {needsSignIn ? null : <SignOutZone login={login} machineName={machineName} changes={changes} reload={reload} />}

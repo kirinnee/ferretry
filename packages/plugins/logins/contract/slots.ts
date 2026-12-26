@@ -83,12 +83,21 @@ export const WORKS_WITH_SLOT = 'logins.works-with' as const;
 export interface WorksWithSlotProps {
   /** The keys of the harnesses that can use the login (`claude-code`, `codex`, `opencode`). */
   readonly harnesses: readonly string[];
+  /** The login's id, when the page wants the account's own two sections ("Used by", "Use it with") rather than the one line. */
+  readonly loginId?: string;
+  /** What the page calls the account. */
+  readonly name?: string;
 }
 
 export function isWorksWithSlotProps(props: unknown): props is WorksWithSlotProps {
   if (typeof props !== 'object' || props === null) return false;
-  const { harnesses } = props as Record<string, unknown>;
-  return Array.isArray(harnesses) && harnesses.every(each => typeof each === 'string');
+  const { harnesses, loginId, name } = props as Record<string, unknown>;
+  return (
+    Array.isArray(harnesses) &&
+    harnesses.every(each => typeof each === 'string') &&
+    (loginId === undefined || typeof loginId === 'string') &&
+    (name === undefined || typeof name === 'string')
+  );
 }
 
 /**

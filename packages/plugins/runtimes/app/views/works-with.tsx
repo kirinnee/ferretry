@@ -7,8 +7,10 @@ import { isWorksWithSlotProps } from '@ferretry/plugin-logins/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useState } from 'react';
 import { harnessName } from '../../contract/harness-words.ts';
-import type { MachineView } from '../../contract/index.ts';
+import type { MachineView, RuntimeView } from '../../contract/index.ts';
+import { readRuntimeCatalog } from '../features/fleet/components/account-catalog.ts';
 import type { LiveRuntimesClient } from '../lib/client.ts';
+import { AccountUses } from './account-uses.tsx';
 
 type HarnessOnMachine = Pick<MachineView['tools'][number], 'harness' | 'label' | 'installed'>;
 
@@ -29,26 +31,41 @@ export const worksWithWords = (harnesses: readonly string[], tools: readonly Har
 
 export function createWorksWithPanel(client: LiveRuntimesClient): AppComponent<PanelProps> {
   return function WorksWithPanel(props: PanelProps): ReactNode {
-    const [tools, setTools] = useState<readonly HarnessOnMachine[] | null>(null);
+    const [seen, setSeen] = useState<{
+      readonly machine: MachineView | null;
+      readonly runtimes: readonly RuntimeView[];
+    } | null>(null);
     useEffect(() => {
       let live = true;
-      client
-        .call<MachineView>('GET /v1/runtimes/machine', { quiet: true })
-        .then(machine => machine.tools)
-        // The machine cannot be read now: the names alone are still true.
-        .catch(() => [])
-        .then(found => {
-          if (live) setTools(found);
-        });
+      Promise.all([
+        client.call<MachineView>('GET /v1/runtimes/machine', { quiet: true }).catch(() => null),
+        readRuntimeCatalog(client, { quiet: true })
+          .then(catalog => catalog.runtimes)
+          // The catalog cannot be read now: nothing is said of who uses it, which is not the same as nobody.
+          .catch(() => [] as readonly RuntimeView[]),
+      ]).then(([machine, runtimes]) => {
+        if (live) setSeen({ machine, runtimes });
+      });
       return () => {
         live = false;
       };
     }, []);
-    if (tools === null || !isWorksWithSlotProps(props)) return null;
+    if (seen === null || !isWorksWithSlotProps(props)) return null;
+    // A page that names its account gets the two sections; one that does not keeps the one line.
+    if (props.loginId === undefined)
+      return (
+        <p className="m-0 text-ui text-muted" data-login-works-with="">
+          Works with: {worksWithWords(props.harnesses, seen.machine?.tools ?? [])}
+        </p>
+      );
     return (
-      <p className="m-0 text-ui text-muted" data-login-works-with="">
-        Works with: {worksWithWords(props.harnesses, tools)}
-      </p>
+      <AccountUses
+        machine={seen.machine}
+        runtimes={seen.runtimes}
+        loginId={props.loginId}
+        name={props.name ?? props.loginId}
+        harnesses={props.harnesses}
+      />
     );
   };
 }
