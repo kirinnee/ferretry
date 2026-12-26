@@ -2,4 +2,5 @@
    generated `packages/app/src/generated/plugin-styles.css`. */
 @import './features/topic-page.css';
 @import './features/topics-page.css';
+@import './features/ferret-topics.css';
 @import './features/topic-data.css';

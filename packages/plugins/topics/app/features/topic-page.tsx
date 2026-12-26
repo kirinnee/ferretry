@@ -18,7 +18,7 @@
  * `page:<id>` (a page may be called `log`; the two never share a spelling), the phone's list as `pages`.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { diffBlocks } from '@ferretry/core-asks/contract/v2';
 import { TOPIC_HEALTH_SLOT, type TopicReadView, topicVersions } from '../../contract/index.ts';
 import { useOpenAgendas } from '../hooks/use-open-agendas.ts';
@@ -34,13 +34,39 @@ export interface TopicPageProps {
   readonly runtime: TopicRuntime;
   /** The topic's ask id. */
   readonly topic: string;
-  readonly onBack: () => void;
+  /** Leaves the page. None: it stands beside a chat, a part of that page and not a page of its own. */
+  readonly onBack?: (() => void) | undefined;
   /** The tab to open on (the address's `?tab=`). */
   readonly tab?: string | null;
   /** Told when the owner picks a tab, so the address can carry it: the value `?tab=` holds (`log`, `page:status`, `pages`). */
   readonly onTab?: (tab: string) => void;
   /** A fixed clock for "updated N ago". */
-  readonly now?: number;
+  readonly now?: number | undefined;
+}
+
+/** The page's own box and its way out: a page of its own is the document's main part; beside a chat it is a part of the chat's page. */
+function TopicFrame({
+  id,
+  state,
+  onBack,
+  children,
+}: {
+  readonly id: string;
+  readonly state?: string;
+  readonly onBack: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const Box = onBack === undefined ? 'div' : 'main';
+  return (
+    <Box className="fy-topic" data-state={state} data-topic={id}>
+      {onBack === undefined ? null : (
+        <Button onClick={onBack} type="button" variant="quiet">
+          Back
+        </Button>
+      )}
+      {children}
+    </Box>
+  );
 }
 
 export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTab, now }: TopicPageProps) {
@@ -58,10 +84,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
   );
   if (state.kind !== 'ready')
     return (
-      <main className="fy-topic" data-topic={id}>
-        <Button onClick={onBack} type="button" variant="quiet">
-          Back
-        </Button>
+      <TopicFrame id={id} onBack={onBack}>
         <p role={state.kind === 'reading' ? 'status' : 'alert'}>
           {state.kind === 'reading'
             ? 'Reading…'
@@ -69,7 +92,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
               ? `There is no topic ${id}.`
               : `Topic ${id} could not be read.`}
         </p>
-      </main>
+      </TopicFrame>
     );
   return (
     <ReadyTopic
@@ -104,7 +127,7 @@ function ReadyTopic({
   readonly chosen: string | null;
   readonly pick: (tab: string) => void;
   readonly reload: () => void;
-  readonly onBack: () => void;
+  readonly onBack: (() => void) | undefined;
   readonly now: number | undefined;
 }) {
   const { client, daemon } = runtime;
@@ -143,10 +166,7 @@ function ReadyTopic({
   const Body = builtIn === null ? undefined : TOPIC_TAB_PLACES[builtIn].Body;
   const panelId = key.kind === 'built-in' ? `fy-topic-panel-${key.id}` : `fy-topic-panel-${tabAddress(key)}`;
   return (
-    <main className="fy-topic" data-topic={id} data-state={topic.state}>
-      <Button onClick={onBack} type="button" variant="quiet">
-        Back
-      </Button>
+    <TopicFrame id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
         <h1 className="fy-topic__title">{topic.topic.title}</h1>
         <div className="fy-topic__meta">
@@ -220,7 +240,7 @@ function ReadyTopic({
       {/* The one shared control (also on the ask page), after everything above it so its arrival moves nothing. Keyed on the topic's
           etag: it moves on EVERY rewrite (a status tab alone too), so the control looks again and a diff already open closes. */}
       <ChangesSince compare={diffBlocks} id={id} reads={versions} subject={`topic:${id}`} version={topic.etag} />
-    </main>
+    </TopicFrame>
   );
 }
 

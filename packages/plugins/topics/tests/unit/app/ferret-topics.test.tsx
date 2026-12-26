@@ -1,0 +1,224 @@
+/** THE TOPIC TAB BESIDE A CHAT: whose topics it shows, when it opens one at once, the way to the others, and that it rests while hidden. */
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted, noteClientDaemon } from '@ferretry/app/testing';
+import { WorkspaceInstancesProvider } from '@ferretry/app/testing/shell';
+import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
+import type { ComponentProps, FunctionComponent } from 'react';
+import { FerretTopics } from '../../../app/features/ferret-topics.tsx';
+import { quietClient } from '../../../app/lib/quiet-client.ts';
+import { readTopicsOf } from '../../../app/lib/topic-list.ts';
+import { createFerretTopicPanel } from '../../../app/views/ferret-topic-panel.tsx';
+import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
+import { TopicShell } from '../../support/app/topic-shell.tsx';
+import { DAEMON, topicRead, topicWorld } from '../../support/app/topic-world.ts';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const NOW = Date.parse('2026-01-02T12:00:00.000Z');
+const row = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `A${n}`,
+  title: `Topic ${n}`,
+  at: '2026-01-02T09:00:00.000Z',
+  from: 'zoe',
+  ...over,
+});
+
+/** A machine with these topics; every other read is the scripted topic world's. */
+const machine = (open: readonly unknown[], archived: readonly unknown[] = []) => {
+  const topics = topicWorld();
+  const world = { open, archived, asked: [] as string[], refuse: false, refuseEarlier: false, pages: 1 };
+  const client = {
+    call: async (route: string, init?: { query?: Record<string, string>; params?: Record<string, string> }) => {
+      const earlier = init?.query?.state === 'archived';
+      world.asked.push(earlier ? `${route} archived` : route);
+      if (route === 'GET /v1/topics/:id') return topicRead({ id: init?.params?.id as never });
+      if (route !== 'GET /v1/topics') return topics.client.call(route as never, init as never);
+      if (earlier ? world.refuseEarlier : world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
+      const at = Number(init?.query?.cursor ?? 0);
+      return {
+        rows: at > 0 ? [] : earlier ? world.archived : world.open,
+        next: at + 1 < world.pages ? String(at + 1) : null,
+      };
+    },
+    subscribe: topics.client.subscribe,
+  };
+  noteClientDaemon(client as never, DAEMON);
+  return { world, client: client as unknown as PluginClient, changed: topics.changed };
+};
+
+const draw = async (client: PluginClient): Promise<HTMLElement> => {
+  mounted = await mountShell(
+    <TopicShell>
+      <FerretTopics ferret="zoe" now={NOW} runtime={{ client: client as never, daemon: DAEMON }} />
+    </TopicShell>,
+  );
+  return mounted.container as HTMLElement;
+};
+const rowsOf = (root: ParentNode): (string | null)[] =>
+  [...root.querySelectorAll('[data-topic-row]')].map(each => each.getAttribute('data-topic-row'));
+
+describe('whose topics', () => {
+  it('are the ones the ferret leads or raised, never another ferret’s', async () => {
+    const { client } = machine([
+      row(1),
+      row(2, { from: 'kai', raiser: 'zoe' }),
+      row(3, { from: 'kai', raiser: 'kai' }),
+      row(4, { from: undefined }),
+    ]);
+    expect((await readTopicsOf(client as never, 'zoe')).rows.map(each => String(each.id))).toEqual(['A1', 'A2']);
+  });
+});
+
+describe('the tab', () => {
+  it('opens the one topic at once, as a part of the chat’s page: no Back, no second main part', async () => {
+    const { client } = machine([row(1), row(3, { from: 'kai' })]);
+    const root = await draw(client);
+    expect(root.querySelector('[data-topic="A1"]')?.tagName).toBe('DIV');
+    expect(root.querySelector('main')).toBeNull();
+    expect([...root.querySelectorAll('button')].map(each => each.textContent)).not.toContain('Back');
+    expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(root.querySelector('[data-page-tab="status"]')?.textContent).toBe('Status');
+  });
+
+  it('lists more than one first, opens the one pressed, and goes back to the list', async () => {
+    const { client } = machine([row(1), row(2)]);
+    const root = await draw(client);
+    expect(rowsOf(root)).toEqual(['A1', 'A2']);
+    expect(root.querySelector('[data-topic]')).toBeNull();
+    await click(root, '[data-topic-row="A2"]');
+    expect(root.querySelector('[data-topic="A2"]')).not.toBeNull();
+    await click(root, '[data-ferret-topics-list]');
+    expect(rowsOf(root)).toEqual(['A1', 'A2']);
+  });
+
+  it('has the archived ones under the list, read only when the list is on show', async () => {
+    const { client, world } = machine([row(1)], [row(8, { title: 'Old work' }), row(9, { from: 'kai' })]);
+    const root = await draw(client);
+    expect(world.asked).not.toContain('GET /v1/topics archived');
+    await click(root, '[data-ferret-topics-list]');
+    expect(rowsOf(must(root.querySelector('[data-earlier-topics]')))).toEqual(['A8']);
+    await click(root, '[data-topic-row="A8"]');
+    expect(root.querySelector('[data-topic="A8"]')).not.toBeNull();
+  });
+
+  it('says plainly that the ferret has none, and that earlier ones could not be read', async () => {
+    const { client, world } = machine([row(3, { from: 'kai' })]);
+    world.refuseEarlier = true;
+    const root = await draw(client);
+    expect(root.querySelector('[data-ferret-topics-none]')?.textContent).toContain('No topic is open.');
+    expect(root.textContent).toContain('The earlier topics could not be read.');
+    expect(root.querySelector('[data-earlier-topics]')).toBeNull();
+  });
+
+  it('says when it could not be read, and reads again on a press', async () => {
+    const { client, world } = machine([row(1)]);
+    world.refuse = true;
+    const root = await draw(client);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('could not be read');
+    world.refuse = false;
+    await click(root, '[role="alert"] button');
+    expect(root.querySelector('[data-topic="A1"]')).not.toBeNull();
+  });
+
+  it('says when the machine has more topics than were looked through', async () => {
+    const { client, world } = machine([row(1), row(2)]);
+    world.pages = 12;
+    const root = await draw(client);
+    expect(root.textContent).toContain('one may be missing here');
+  });
+});
+
+const must = <T,>(value: T | null): T => {
+  if (value === null) throw new Error('not on the page');
+  return value;
+};
+
+/** The tabs of one ferret's workspace, as far as the panel reads them: which one is on show, and who hears that it changed. */
+const tabs = (active: string) => {
+  const heard = new Set<() => void>();
+  const store = {
+    active: () => active,
+    subscribe: (listener: () => void) => {
+      heard.add(listener);
+      return () => void heard.delete(listener);
+    },
+  };
+  const show = (key: string): void => {
+    active = key;
+    for (const listener of [...heard]) listener();
+  };
+  return { store, show, heard };
+};
+
+describe('while another tab is on show', () => {
+  it('what moved is not read, and is read once when the tab is shown again', async () => {
+    const { client, world, changed } = machine([row(1)]);
+    const { store, show } = tabs('topics.topic');
+    const Panel = createFerretTopicPanel(client) as FunctionComponent<PanelProps>;
+    mounted = await mountShell(
+      <TopicShell>
+        <WorkspaceInstancesProvider
+          store={store as unknown as ComponentProps<typeof WorkspaceInstancesProvider>['store']}
+        >
+          <Panel subject="zoe" />
+        </WorkspaceInstancesProvider>
+      </TopicShell>,
+    );
+    const lists = (): number => world.asked.filter(route => route === 'GET /v1/topics').length;
+    expect(lists()).toBe(1);
+    show('chat');
+    changed();
+    changed();
+    await spin();
+    expect(lists()).toBe(1);
+    show('topics.topic');
+    await spin();
+    expect(lists()).toBe(2);
+    changed();
+    await spin();
+    expect(lists()).toBe(3);
+    expect(mounted.container.querySelector('[data-topic="A1"]')).not.toBeNull();
+  });
+
+  it('draws nothing without a ferret, and reads at once where there are no tabs', async () => {
+    const { client, world } = machine([row(1)]);
+    const Panel = createFerretTopicPanel(client) as FunctionComponent<PanelProps>;
+    mounted = await mountShell(
+      <TopicShell>
+        <Panel />
+      </TopicShell>,
+    );
+    expect(world.asked).toEqual([]);
+    await mounted.unmount();
+    mounted = await mountShell(
+      <TopicShell>
+        <Panel subject="zoe" />
+      </TopicShell>,
+    );
+    expect(mounted.container.querySelector('[data-topic="A1"]')).not.toBeNull();
+  });
+
+  it('leaves both listeners when the view goes, and a client with no events stays one', () => {
+    const { store, heard } = tabs('chat');
+    const events = new Set<() => void>();
+    const client = {
+      call: async () => ({}),
+      subscribe: (_event: unknown, listener: () => void) => {
+        events.add(listener);
+        return () => void events.delete(listener);
+      },
+    };
+    const shown = { now: () => store.active() === 'topics.topic', subscribe: store.subscribe };
+    const off = quietClient(client as never, shown).subscribe?.({ name: 'x' } as never, () => undefined);
+    expect([events.size, heard.size]).toEqual([1, 1]);
+    (off as () => void)();
+    expect([events.size, heard.size]).toEqual([0, 0]);
+    expect(quietClient({ call: async () => ({}) }, shown).subscribe).toBeUndefined();
+  });
+});

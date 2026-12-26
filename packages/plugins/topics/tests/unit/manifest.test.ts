@@ -33,6 +33,9 @@ describe('the Topics manifest', () => {
     ]);
     expect(manifest.ui.screens[0]?.nav).toMatchObject({ label: 'Topics', insteadOf: 'agenda.agenda' });
   });
+  test('has one tab beside a ferret’s chat', () => {
+    expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
+  });
   test('needs Asks and has no verb or capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
     expect('cli' in manifest.actions).toBe(false);

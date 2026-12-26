@@ -44,6 +44,7 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   terminals: { label: 'Terminals', rank: 3 },
   browser: { label: 'Browser', rank: 4 },
   files: { label: 'Files', rank: 5 },
+  topic: { label: 'Topic', rank: 6 },
   'ferret-agenda': { label: 'Agenda', rank: 6 },
   queue: { label: 'Queue', rank: 6 },
   'cards-of-ferret': { label: 'Tasks', rank: 6 },
@@ -75,6 +76,15 @@ const PANELESS_LABELS: Readonly<Record<string, string>> = { console: 'Agent proc
 /** The side panels a ferret can use: all of them, or without the ones that need a pane when it has none. */
 export const panelsOf = (panels: readonly PanelRef[], paneless: boolean): readonly PanelRef[] =>
   paneless ? panels.filter(panel => !PANE_ONLY_PANELS.includes(panel.id)) : panels;
+
+/**
+ * THE PANEL WHOSE TAB IS THERE FROM THE START, right after Chat: a ferret's topic, which the owner looks for beside the chat. The tab is the
+ * shell's own word: nothing is read for it until it is pressed (a panel that is not on show asks the machine nothing), so it is there
+ * whether or not the ferret has a topic, and it is left out where the machine does not run the plugin.
+ */
+export const STANDING_PANEL = { plugin: 'topics', id: 'topic' } as const;
+export const isStandingPanel = (panel: Pick<PanelRef, 'plugin' | 'id'>): boolean =>
+  panel.plugin === STANDING_PANEL.plugin && panel.id === STANDING_PANEL.id;
 
 /** The chip row: Chat first, then the panels the layout placed, v4's own first and the rest in the layout's order. */
 export function phoneTabs(placed: readonly PanelRef[], paneless = false): readonly PhoneTab[] {
@@ -246,7 +256,7 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
   { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
-  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'pack'] },
+  { label: 'Work', panels: ['topic', 'ferret-agenda', 'cards-of-ferret', 'queue', 'pack'] },
   {
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],

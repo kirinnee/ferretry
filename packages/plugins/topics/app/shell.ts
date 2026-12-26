@@ -5,9 +5,11 @@ export {
   changeReads,
   daemonHomeHref,
   PanelSlot,
+  useLiveRead,
   usePluginOff,
   useRouter,
   useScreenHref,
   useSlotHasUsablePanels,
+  useWorkspaceInstances,
   WorkProse,
 } from '@ferretry/app';

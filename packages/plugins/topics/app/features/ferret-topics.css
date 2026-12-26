@@ -1,0 +1,18 @@
+/* THE TOPIC TAB BESIDE A CHAT. Tokens only. The way to the ferret's other topics is one quiet line above the topic. */
+.fy-ferret-topics {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.fy-ferret-topics__bar {
+  display: flex;
+  color: var(--muted);
+}
+.fy-ferret-topics__bar + .fy-topic {
+  padding-top: 0;
+}
+.fy-ferret-topics__line {
+  gap: var(--gap-sm);
+  margin: 0;
+  padding: var(--gap-md);
+}
