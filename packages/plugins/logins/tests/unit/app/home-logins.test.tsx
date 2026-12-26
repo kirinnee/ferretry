@@ -374,7 +374,7 @@ describe('What is left (home.left)', () => {
     );
     await settle();
     expect(view.container.querySelectorAll('.fy-hm__logins > li')).toHaveLength(2);
-    expect(text().match(/% left/gu)).toHaveLength(1);
+    expect(view.container.querySelector('.fy-hm__logins')?.textContent?.match(/% left/gu)).toHaveLength(1);
     expect(text()).toContain('85% left');
     expect(text()).toContain('$12.40 left');
     expect(view.container.querySelector('a.fy-hm__link')?.getAttribute('href')).toEndWith('/settings/logins/logins');
