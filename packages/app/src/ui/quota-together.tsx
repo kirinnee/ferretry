@@ -5,13 +5,14 @@
  *
  *   - One line per KIND of login: its name and what it stands on at the left, its number big at the right ("Claude … 53% left").
  *     Kinds are never mixed.
- *   - Under it the refreshes, one line each in three columns: when | which logins | what it gives back ("+35%"). The first row is the
- *     next refresh and stands out; "Gives back" is said once, above the column. A reader that cannot see the columns hears each row whole.
+ *   - Under it the refreshes, one line each in three columns: when | which logins | the room it gives back ("Room back: +35%"). The first row is the
+ *     next refresh and stands out; Each row says "Room back" itself, with its day beside it. A reader that cannot see the columns hears each row whole.
  *   - A login that does not count is named with its reason, never drawn as 0.
  *   - The tone follows the number as the bars do (25% and under warns, 10% and under is loud), and the number is always said.
  */
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { usageTone, wholeLeft } from './login-usage.tsx';
+import { RouteLink } from './route-link.tsx';
 import './quota-together.css';
 
 export interface TogetherRefreshView {
@@ -21,15 +22,17 @@ export interface TogetherRefreshView {
   /** Labels of the logins, for the middle column. */
   readonly names: readonly string[];
   readonly points: number;
-  /** The whole row for a screen reader: "Sunday 2:18 AM · Claude · ember · gives back 35%". */
+  /** The whole row for a screen reader: "Sunday 2:18 AM · Claude · ember · room back 35%". */
   readonly words: string;
 }
 
 export interface TogetherLeftOutView {
   readonly id: string;
   readonly name: string;
-  /** "signed out", "switched off", "week not measured", "refilled Sunday 10:00 AM, not read since". */
+  /** "signed out", "switched off", "not known yet", "refilled Sunday 10:00 AM, not read since". */
   readonly words: string;
+  /** Why it is left out ("signed-out", "switched-off", …): a signed-out login is said a little stronger. */
+  readonly reason?: string;
 }
 
 export interface TogetherKindView {
@@ -43,10 +46,27 @@ export interface TogetherKindView {
   readonly leftOut: readonly TogetherLeftOutView[];
   /** Why no login of the kind counts: only not known yet (one calm line), or something else too. Absent where the kind has a number. */
   readonly nothing?: 'not-known' | 'other';
+  /** The logins a press of "Check now" reads (see `TogetherCheck`); none: no button. */
+  readonly checkIds?: readonly string[];
+  /** Who is missing from the count, in words: "1 signed out". */
+  readonly missing?: string;
   /** The first refresh that gives points back. */
   readonly next?: TogetherRefreshView;
   /** Every coming refresh in order of time. */
   readonly refreshes: readonly TogetherRefreshView[];
+}
+
+/**
+ * The button "Check now" under a kind that has no number. The caller owns what a press does (it reads the logins, one after another, and
+ * the list once more) and says when one is running; this part only draws the button and what came of the last press. Nothing here
+ * presses by itself.
+ */
+export interface TogetherCheck {
+  /** The kind being checked now: its button is off and says "Checking…". Another kind's button stands (nothing runs twice at once). */
+  readonly running?: string;
+  /** What came of a press, by kind id: why there is no number, with a link where there is one to follow. */
+  readonly said?: Readonly<Record<string, ReactNode>>;
+  readonly onCheck: (kindId: string) => void;
 }
 
 export interface QuotaTogetherProps {
@@ -57,14 +77,22 @@ export interface QuotaTogetherProps {
   readonly onlyNext?: boolean;
   /** A computer's name, said above its block where more than one computer is drawn. */
   readonly computer?: string;
+  /** Offer "Check now" under a kind with nothing to show; absent: the kind sends a person to Logins in words. */
+  readonly check?: TogetherCheck;
 }
 
-/** "4 of 6 logins counted" where something is left out, else how many. */
-export const standsOn = (counted: number, of: number): string =>
-  counted < of ? `${String(counted)} of ${String(of)} logins counted` : of === 1 ? '1 login' : `${String(of)} logins`;
+/** "4 of 6 logins counted, 1 signed out" where something is left out (who, when it is said), else how many. */
+export const standsOn = (counted: number, of: number, missing = ''): string =>
+  counted < of
+    ? `${String(counted)} of ${String(of)} logins counted${missing === '' ? '' : `, ${missing}`}`
+    : of === 1
+      ? '1 login'
+      : `${String(of)} logins`;
 
-/** The one line under a kind none of whose logins is measured yet. */
+/** The line under a kind none of whose logins is measured yet, where a check could bring a number but no button is offered. */
 const NOT_KNOWN_LINE = 'Not known yet. Check now in Logins reads it.';
+/** Where the button stands under it, or where no login of the kind can be checked (a key): nothing is promised. */
+const NOT_KNOWN_ALONE = 'Not known yet.';
 
 /** The refreshes to draw, the next one first. */
 const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
@@ -74,13 +102,16 @@ const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRef
   return [next, ...kind.refreshes.filter(r => r.at !== next.at || r.words !== next.words)];
 };
 
+/** Two logins in one row stand together because they refill at the same minute: said once, in the row's hover and to a reader. */
+const whoTitle = (names: readonly string[]): string =>
+  names.length > 1 ? `${names.join(' and ')} refill at the same minute` : names.join('');
+
 function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshView[]; readonly label: string }) {
   if (rows.length === 0) return null;
   return (
     <>
       <div aria-hidden="true" className="fy-together__colhead">
         <span>Next weekly refresh</span>
-        <span>Gives back</span>
       </div>
       <ol aria-label={`${label}: coming refreshes`} className="fy-together__rows">
         {rows.map((row, at) => (
@@ -93,10 +124,10 @@ function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshVie
             <span aria-hidden="true" className="fy-together__when">
               {row.whenShort}
             </span>
-            <span aria-hidden="true" className="fy-together__who" title={row.names.join(' + ')}>
-              {row.names.join(' + ')}
+            <span aria-hidden="true" className="fy-together__who" title={whoTitle(row.names)}>
+              {row.names.join(' and ')}
             </span>
-            <span aria-hidden="true" className="fy-together__pts">{`+${String(row.points)}%`}</span>
+            <span aria-hidden="true" className="fy-together__pts">{`Room back: +${String(row.points)}%`}</span>
           </li>
         ))}
       </ol>
@@ -104,7 +135,18 @@ function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshVie
   );
 }
 
-function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly onlyNext: boolean }) {
+function Kind({
+  kind,
+  onlyNext,
+  check,
+}: {
+  readonly kind: TogetherKindView;
+  readonly onlyNext: boolean;
+  readonly check?: TogetherCheck;
+}) {
+  const checkable = check !== undefined && (kind.checkIds?.length ?? 0) > 0;
+  const running = check?.running === kind.id;
+  const said = check?.said?.[kind.id];
   const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
   return (
     <section
@@ -122,25 +164,50 @@ function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly on
           <span className="fy-together__label" title={kind.label}>
             {kind.label}
           </span>
-          {kind.counted === 0 ? null : <span className="fy-together__stands">{standsOn(kind.counted, kind.of)}</span>}
+          {kind.counted === 0 ? null : (
+            <span className="fy-together__stands">{standsOn(kind.counted, kind.of, kind.missing ?? '')}</span>
+          )}
         </div>
         {percent === undefined || kind.percent === undefined ? null : (
           <div className="fy-together__big" data-tone={usageTone(kind.percent)}>
             <span className="fy-together__num">{percent}%</span>
-            <span className="fy-together__left">left</span>
+            <span className="fy-together__left">left this week</span>
           </div>
         )}
       </div>
       {percent === undefined ? (
         <p className="fy-together__none">
-          {kind.nothing === 'not-known' ? NOT_KNOWN_LINE : 'No login of this kind counts right now.'}
+          {kind.nothing === 'not-known'
+            ? checkable || (kind.checkIds?.length ?? 0) === 0
+              ? NOT_KNOWN_ALONE
+              : NOT_KNOWN_LINE
+            : 'No login of this kind counts right now.'}
         </p>
+      ) : null}
+      {percent === undefined && checkable ? (
+        <div className="fy-together__checkrow">
+          <button
+            aria-busy={running ? 'true' : undefined}
+            className="fy-together__check"
+            data-check-kind={kind.id}
+            disabled={check?.running !== undefined}
+            onClick={() => check?.onCheck(kind.id)}
+            type="button"
+          >
+            {running ? 'Checking…' : 'Check now'}
+          </button>
+          {said === undefined || running ? null : (
+            <p className="fy-together__said" data-check-said={kind.id} role="status">
+              {said}
+            </p>
+          )}
+        </div>
       ) : null}
       <Refreshes label={kind.label} rows={rowsOf(kind, onlyNext)} />
       {kind.leftOut.length === 0 || (kind.nothing === 'not-known' && kind.of < 2) ? null : (
         <ul aria-label={`${kind.label}: not counted`} className="fy-together__out">
           {kind.leftOut.map(out => (
-            <li key={out.id}>
+            <li data-reason={out.reason} key={out.id}>
               <span className="fy-together__out-name" title={out.name}>
                 {out.name}
               </span>
@@ -153,13 +220,50 @@ function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly on
   );
 }
 
+/**
+ * What came of a press of "Check now" with no number: the sentence, with the link to Logins INSIDE it where the sentence names it
+ * ("…sign in again in Logins."), else at its end. No address (a view with no route): the sentence alone.
+ */
+export function TogetherSaid({
+  words,
+  link,
+  to,
+  linkClassName,
+}: {
+  readonly words: string;
+  readonly link: string;
+  readonly to?: string;
+  readonly linkClassName?: string;
+}) {
+  if (to === undefined) return <>{words}</>;
+  const at = words.indexOf(link);
+  if (at === -1)
+    return (
+      <>
+        {words}{' '}
+        <RouteLink {...(linkClassName === undefined ? {} : { className: linkClassName })} to={to}>
+          {link}
+        </RouteLink>
+      </>
+    );
+  return (
+    <>
+      {words.slice(0, at)}
+      <RouteLink {...(linkClassName === undefined ? {} : { className: linkClassName })} to={to}>
+        {link}
+      </RouteLink>
+      {words.slice(at + link.length)}
+    </>
+  );
+}
+
 /** The small heading between the kinds' block and the login rows under it. */
 export function TogetherRowsHeading() {
   return <h3 className="fy-together__rows-head">Each login</h3>;
 }
 
 /** The kinds' numbers and refreshes, one block each, and the line under them. Draws nothing when there is no kind. */
-export function QuotaTogether({ kinds, note, onlyNext = false, computer }: QuotaTogetherProps) {
+export function QuotaTogether({ kinds, note, onlyNext = false, computer, check }: QuotaTogetherProps) {
   const [all, setAll] = useState(false);
   if (kinds.length === 0) return null;
   const collapsed = onlyNext && !all;
@@ -174,7 +278,7 @@ export function QuotaTogether({ kinds, note, onlyNext = false, computer }: Quota
       )}
       <div className="fy-together__kinds">
         {kinds.map(kind => (
-          <Kind key={kind.id} kind={kind} onlyNext={collapsed} />
+          <Kind key={kind.id} kind={kind} onlyNext={collapsed} {...(check === undefined ? {} : { check })} />
         ))}
       </div>
       {collapsed && total > shown ? (

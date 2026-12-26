@@ -100,7 +100,7 @@
   gap: 0 10px;
 }
 .fy-together__colhead {
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 10px;
   color: var(--muted);
   font-size: max(12px, var(--text-xs));
@@ -122,10 +122,9 @@
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-medium);
 }
+/* The names of the logins stand whole, on a second line where they must: "Room back: +64%" takes room, and a name cut to "em…" says nothing. */
 .fy-together__who {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .fy-together__pts {
   font-weight: var(--weight-strong);
@@ -186,4 +185,41 @@
   font-size: max(12px, var(--text-xs));
   font-weight: var(--weight-strong);
   text-transform: uppercase;
+}
+/* "Check now" under a kind with no number: a 44 px button, and what came of the press under it, in the text colour (it is news). */
+.fy-together__checkrow {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.fy-together__check {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+  font-size: max(13px, var(--text-sm));
+  font-weight: var(--weight-medium);
+}
+.fy-together__check:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.fy-together__said {
+  margin: 0;
+  /* Not the grey of the lines around it: it is news, so it reads in the text colour and a weight heavier. */
+  color: var(--fg);
+  font-size: max(13px, var(--text-sm));
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+/* A signed-out login stays named under its kind, and its reason is read in the text colour, not muted. */
+.fy-together__out > li[data-reason='signed-out'] .fy-together__out-why {
+  color: var(--fg);
 }
