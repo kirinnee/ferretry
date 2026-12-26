@@ -200,7 +200,7 @@ describe('the card of many secrets', () => {
     expect(q(two.mounted.container, '[data-input-failure]').textContent).toBe(
       'DEMO_BRAVO and DEMO_CHARLIE were not saved: type them again, ticking Replace where it shows.',
     );
-    expect(q(two.mounted.container, '[data-input-finish]').textContent).toBe('Finish without the other 3');
+    expect(q(two.mounted.container, '[data-input-finish]').textContent).toBe('Send without any');
 
     const clean = await card(setRequest({ results: [{ id: 'a', status: 'saved' }] }));
     expect(clean.mounted.container.querySelector('[data-input-failure]')).toBeNull();
