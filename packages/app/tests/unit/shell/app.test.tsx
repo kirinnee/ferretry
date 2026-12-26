@@ -381,6 +381,7 @@ describe('the app shell', () => {
       expect(view.container.textContent).toContain('This computer runs an older version than this app.');
       expect(view.container.querySelector('[data-testid="updates-page"]')).toBeNull();
       const press = button(view.container);
+      expect(view.container.innerHTML).toContain('Update now');
       expect(press).toBeDefined();
       await interact(() => press?.click());
       await settle();
@@ -484,6 +485,7 @@ describe('the app shell', () => {
         '/d/d1/settings/multi/first',
         '/d/d1/settings/multi/second',
         '/d/d1/settings/multi/third',
+        '/d/d1/settings/updates',
       ]);
       await view.unmount();
     }
