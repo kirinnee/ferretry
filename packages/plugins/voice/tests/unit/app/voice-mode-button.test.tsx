@@ -87,7 +87,14 @@ describe('the Voice mode button', () => {
     );
     await interact(() => mounted?.container.querySelector<HTMLButtonElement>('[data-voice-mode-start]')?.click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
-    expect(calls).toEqual([FERRET_READ, 'GET /v1/voice/engine', 'POST /v1/voice/warm']);
+    // The notice of the fast voice reads the machine's two engines once, as the call opens (`fast-voice.tsx`).
+    expect(calls).toEqual([
+      FERRET_READ,
+      'GET /v1/voice/engine',
+      'GET /v1/voice/engine',
+      'GET /v1/voice/reply-voice',
+      'POST /v1/voice/warm',
+    ]);
     expect(store.get('ferret-1')).toMatchObject({ active: true });
     expect(sockets).toBe(0);
     // It is the call's: once the call ends, nothing of it waits on (for an unlock) or is sent again.
