@@ -12,6 +12,8 @@ const TESTS: readonly string[] = [
   'tests/integration/daemon/device-grants-in-turn.test.ts',
   // The owner's press in Settings › Plugins (`POST /v1/plugins/switch`): its own handler, over the same real Gate.
   'tests/integration/daemon/plugin-switch-passkey.test.ts',
+  // One passkey touch for a LIST of held changes (`POST /v1/config/confirm-set`): the real step-up bound to the list, over the same real Gate.
+  'tests/integration/daemon/confirm-set-passkey.test.ts',
 ];
 const FILES: readonly (readonly [string, string])[] = [
   // Access's real passkey ceremonies: the unlock on opening and a proof stamped for an act, as the app makes them.

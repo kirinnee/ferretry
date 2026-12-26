@@ -124,6 +124,15 @@ async function setup(beforeRestore?: (host: TestHost) => void, wrap?: (asks: Ask
   return { host, api, id, request, target, deliver, built, send, guard, asks, store, gate };
 }
 
+/** What an older build made beside an input card: a small agenda (and its topic) that says the same again. */
+const oldTwin = async (store: StubAsksV2Store, id: string) =>
+  await withOneOff(store.view('vault')).oneOff?.({
+    key: `vault.input:${id}`,
+    title: 'The same again',
+    premise: 'p',
+    after: 'a',
+  });
+
 describe('the composed Vault input half', () => {
   test('restore reports a damaged page-script record while ordinary input remains available', async () => {
     const { host, api, id } = await setup(host => host.state('vault').plant(ScriptRecordFile, 'damaged'));
@@ -213,6 +222,7 @@ describe('the composed Vault input half', () => {
   test('a restart closes the card and the small agenda of a request that ran out of time while the daemon was down, and finishes a close a crash stopped', async () => {
     const { host, store, id, request, api } = await setup(undefined, withOneOff);
     const view = store.view('vault');
+    await oldTwin(store, id);
     const card = AskIdSchema.parse(request.agendaItemId);
     const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
     expect(await open(`vault.input:${id}`)).toBeDefined();
@@ -249,6 +259,7 @@ describe('the composed Vault input half', () => {
     );
     const view = store.view('vault');
     const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
+    await oldTwin(store, id);
     // The producer's durable state ends first. A crash interrupts its actual agenda close after its card close committed.
     expect((await host.request('POST', `/v1/ferrets/${FERRET}/input-requests/${id}/cancel`)).status).toBe(200);
     expect(await open(`vault.input:${id}`)).toBeUndefined();
@@ -263,6 +274,7 @@ describe('the composed Vault input half', () => {
   test('R10 the owner dismisses the input card: its one-off agenda closes with the request, with no restart', async () => {
     const { host, store, api, id, request } = await setup(undefined, withOneOff);
     const view = store.view('vault');
+    await oldTwin(store, id);
     const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
     const ask = AskIdSchema.parse(request.agendaItemId);
     expect(await open(`oneoff:vault.input:${id}`)).toBeDefined();
@@ -279,6 +291,7 @@ describe('the composed Vault input half', () => {
     test(`every other end closes the one-off agenda as well: a request ${end}`, async () => {
       const { host, store, api, id, deliver } = await setup(undefined, withOneOff);
       const view = store.view('vault');
+      await oldTwin(store, id);
       const open = async (key: string) => (await view.find({ key, state: ['open'], limit: 1 })).rows[0];
       expect(await open(`oneoff:vault.input:${id}`)).toBeDefined();
       if (end === 'delivered') expect((await deliver()).status).toBe(200);
@@ -312,6 +325,7 @@ describe('the composed Vault input half', () => {
       }),
     );
     const view = store.view('vault');
+    await oldTwin(store, id);
     const ask = AskIdSchema.parse(request.agendaItemId);
     await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-down', by: 'host' });
     host.emit(AsksChangedV2, { ask });
@@ -344,6 +358,7 @@ describe('the composed Vault input half', () => {
       }),
     );
     const view = store.view('vault');
+    await oldTwin(store, id);
     const ask = AskIdSchema.parse(request.agendaItemId);
     await store.view('agenda').answer(ask, { effect: 'dismiss' }, { requestId: 'owner-dismiss-sweep', by: 'host' });
     host.emit(AsksChangedV2, { ask });
@@ -354,16 +369,29 @@ describe('the composed Vault input half', () => {
     await host.runJob('inputs-sweep');
     expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(0);
   });
-  test("a restart inside the request's time leaves its card and its agenda open", async () => {
+  test("a restart inside the request's time leaves its card open, untouched, and closes what an older build made beside it; the next one writes nothing", async () => {
     const { host, store, id } = await setup(undefined, withOneOff);
     const view = store.view('vault');
+    await oldTwin(store, id);
+    const card = async () => {
+      const [row] = (await view.find({ key: `vault.input:${id}`, state: ['open'], limit: 1 })).rows;
+      return row === undefined ? undefined : await view.show(row.id);
+    };
+    const before = await card();
+    expect(before).toBeDefined();
     const restarted = await host.restart();
     hosts.push(restarted);
     await restarted.runJob('inputs-restore');
     await restarted.settle();
     expect(await restarted.provided(VaultPort).inputState(id)).toBe('pending');
-    expect((await view.find({ key: `vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
-    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toHaveLength(1);
+    expect(await card()).toEqual(before);
+    expect((await view.find({ key: `oneoff:vault.input:${id}`, state: ['open'], limit: 1 })).rows).toEqual([]);
+    const all = await view.find({ limit: 50 });
+    const again = await restarted.restart();
+    hosts.push(again);
+    await again.runJob('inputs-restore');
+    await again.settle();
+    expect((await view.find({ limit: 50 })).rows).toEqual(all.rows);
   });
   test('a request restored just before it expires and expiring before the restart reconciles ends as expired, and the job finishes (the liveness read closes nothing)', async () => {
     let atListing: (() => Promise<void>) | undefined;

@@ -82,7 +82,13 @@ export interface Run<T> {
   readonly settled: Promise<void>;
 }
 /** Nothing here waits for ever on a machine that went silent, and nothing it does late goes unseen. */
-export function runFor<T>(client: Client, ms: number, work: (client: Client) => Promise<T>): Run<T> {
+export function runFor<T>(
+  client: Client,
+  ms: number,
+  work: (client: Client) => Promise<T>,
+  /** The time counts only while nothing else the page started still works on the same line (programs that download beside it). */
+  stillWorking?: () => boolean,
+): Run<T> {
   let open = true;
   const stop = (): void => {
     open = false;
@@ -98,10 +104,17 @@ export function runFor<T>(client: Client, ms: number, work: (client: Client) => 
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      stop();
-      reject(new Error(NO_ANSWER));
-    }, ms);
+    const arm = (): void => {
+      timer = setTimeout(() => {
+        if (open && stillWorking?.() === true) {
+          arm();
+          return;
+        }
+        stop();
+        reject(new Error(NO_ANSWER));
+      }, ms);
+    };
+    arm();
   });
   void settled.then(() => clearTimeout(timer));
   return { answer: Promise.race([working, late]), stop, settled };

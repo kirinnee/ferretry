@@ -1,6 +1,6 @@
 /**
  * WHAT AGENDA SAYS ON A COMPUTER'S FIRST PAGE (`home.needs`), as pure decisions over the rows the Needs you panel and the nav
- * badge already keep (`ME_QUERY`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
+ * badge already keep (items and Requests, `waiting-lists.ts`): one line per FERRET that waits (its oldest ask is the why), then the machine's own waiting
  * notices. Each group is cut at {@link HOME_NEEDS_CAP} lines and one line says how many more and opens the Agenda.
  *
  * Warden draws its OWN lines (every notice and task it raises, about the machine or about a ferret, held actions, flags), so those are
@@ -270,7 +270,8 @@ export const homeNeedsAnswer = (
   fresh = true,
 ): HomeNeedsAnswer => {
   if (list.failed) return { failed: 'questions', drawn };
-  if (list.held || list.next === undefined) return undefined;
+  // One of the two lists may have answered already: its lines stand, and nothing is final before the other is in.
+  if (list.held || list.next === undefined) return drawn > 0 ? { reading: true, drawn } : undefined;
   if (walk === 'running') return drawn > 0 ? { reading: true, drawn } : undefined;
   if (drawn > 0 || list.next === null) return fresh ? drawn : { reading: true, drawn };
   return walk === 'done' ? { failed: 'questions', drawn } : undefined;
