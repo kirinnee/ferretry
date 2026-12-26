@@ -1,5 +1,5 @@
 /**
- * NEAR ITEMS (pure): is a new ask the same thing as one that is already open?
+ * NEAR ITEMS (pure): is a new ask the same thing as one that is already open, or one the owner just answered?
  *
  * The caller (`add`, `topic new`) reads the open items it may compare with (the caller's own, and any ferret's on the same card or
  * topic) and asks {@link nearItem}. Nothing here reads a store, a clock or a network.
@@ -24,6 +24,8 @@ export interface NearCandidate extends NearText {
   readonly card: string | undefined;
   /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy agenda doc`. */
   readonly page?: boolean;
+  /** The owner answered it (it sleeps, with or without a result on it): only the same question is near, whatever topic both stand on. */
+  readonly answered?: boolean;
 }
 
 /** The new item. */
@@ -98,6 +100,7 @@ export function nearScore(left: NearText, right: NearText): number {
  * 1. same card: near from {@link NEAR_SCORE_SAME_CARD}, or when one title's words are all in the other's;
  * 2. otherwise near from {@link NEAR_SCORE}, except that two titles differing in exactly one meaningful word on each side are
  *    different questions (unless they are on the same card, rule 1).
+ * An item the owner answered is compared by rule 2 alone: a topic goes on with questions that share its words, and a real one is not refused.
  */
 export function nearItem(created: NearNew, open: readonly NearCandidate[]): NearVerdict | undefined {
   const mine = wordsOf(created.title);
@@ -105,7 +108,7 @@ export function nearItem(created: NearNew, open: readonly NearCandidate[]): Near
   for (const item of open) {
     const theirs = wordsOf(item.title);
     const score = nearScore(created, item);
-    const sameCard = created.card !== undefined && created.card === item.card;
+    const sameCard = item.answered !== true && created.card !== undefined && created.card === item.card;
     const subset =
       sameCard &&
       mine.length > 0 &&
@@ -133,7 +136,8 @@ export function nearSentence(
   door: 'item' | 'old' = 'old',
 ): string {
   const id = ref.replace(/^\^/u, '');
-  const what = `${ref} «${verdict.item.title}», which is open`;
+  const answered = verdict.item.answered === true;
+  const what = `${ref} «${verdict.item.title}», which ${answered ? 'the owner already answered' : 'is open'}`;
   const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'agenda doc show' : 'agenda show';
   const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'agenda doc put' : 'agenda put';
   const again =
@@ -148,7 +152,10 @@ export function nearSentence(
     door === 'item' && noun === 'topic' && verdict.own
       ? ` (or put the item on that topic: \`topic: ${id}\` instead of \`newTopic:\`)`
       : '';
+  const rewrite = `${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f`;
+  if (verdict.own && answered)
+    return `This looks like ${what}. What came of it goes on it: ${binary} agenda done ${id} --result "<what came out>". Something NEW you need goes on it too, never beside it (${rewrite}). If it is a different question: ${again} with --new --reason "<why>".`;
   if (verdict.own)
-    return `This looks like ${what}: rewrite it instead (${binary} ${read} ${id} --yaml > f; edit f; ${binary} ${write} ${id} --file f). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
+    return `This looks like ${what}: rewrite it instead (${rewrite}). If it is a different ${noun === 'topic' ? 'topic' : 'question'}: ${again} with --new --reason "<why>"${ontoIt}.`;
   return `This looks like ${what}, and it is ${verdict.item.from ?? 'another ferret'}'s: you cannot rewrite it. Tell them (${binary} send ${verdict.item.from ?? '<ferret>'} "…"). If yours is different: ${again} with --new --reason "<why>".`;
 }
