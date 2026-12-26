@@ -74,8 +74,12 @@ export function AgendaDrawer({
     const outside = (event: PointerEvent): void => {
       const at = layer.current;
       if (at === null || (event.target instanceof Node && at.contains(event.target))) return;
-      // A row's menu is drawn at the end of the page, not in here: a press in it is no press outside.
-      if (event.target instanceof Element && event.target.closest('[role="menu"]') !== null) return;
+      // A row's menu is drawn at the end of the page, not in here: a press in it, or beside it to close it, is the menu's alone.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-context-menu], [data-context-menu-dismiss]') !== null
+      )
+        return;
       // At or under the chip's row is the message box and what stands around it: that stays usable.
       if (event.clientY < at.getBoundingClientRect().bottom) close.current();
     };
