@@ -836,6 +836,17 @@ export interface ActiveUsageRead {
   readonly local: LocalCredentialFacts;
 }
 
+/** What the terminal's own Claude sign-in says about itself (see {@link CredentialStatusService.hostClaudeHealth}). */
+export type HostClaudeHealth =
+  | { readonly kind: 'alive' }
+  | {
+      readonly kind: 'ended';
+      readonly reason: LoginEndedReason;
+      /** What the file proved, as words that hold no part of a token: two looks agree only when this is the same. */
+      readonly proof: string;
+    }
+  | { readonly kind: 'unknown' };
+
 /** What reading a host login's file yields: facts with no token in them, or the reason there are none. */
 export type HostCredentialFacts =
   | { readonly outcome: 'found'; readonly facts: LocalCredentialFacts }
@@ -935,6 +946,36 @@ export class CredentialStatusService {
     if (resolution === undefined) return { view: await this.#view(subject, false) };
     const local = await this.#local(resolution, true);
     return { view: await this.#view(subject, false, local), local };
+  }
+
+  /**
+   * What the terminal's own Claude sign-in says about itself, for the login health job's MARK only: one read of its own
+   * file, nothing written, renewed, refreshed or leased. `ended` only when the file is PROVABLY dead (the same rule that
+   * puts "Needs sign-in" on its row, {@link decideHostClaudeStatus}); `alive` when it was read and is not; `unknown` when
+   * it is absent, unreadable, half written, holds no OAuth sign-in, cannot be read at all or no reader is wired: that condemns and restores nothing.
+   */
+  async hostClaudeHealth(): Promise<HostClaudeHealth> {
+    if (this.ports.hostFacts === undefined) return { kind: 'unknown' };
+    let read: HostCredentialFacts;
+    try {
+      read = await this.ports.hostFacts('claude');
+    } catch {
+      return { kind: 'unknown' };
+    }
+    if (read.outcome !== 'found') return { kind: 'unknown' };
+    const decided = decideHostClaudeStatus(read.facts, this.ports.now());
+    if (decided.word !== 'needs_sign_in') {
+      // Alive means a file that READS as a signed-in login (an access token in it, not provably dead). A file that cannot be parsed, is half
+      // written or holds no OAuth sign-in at all says nothing: it neither condemns nor clears.
+      const shape = read.facts.shape;
+      return shape.kind === 'tokens' && shape.hasAccess ? { kind: 'alive' } : { kind: 'unknown' };
+    }
+    // A file that says it ended names why; one whose access token ran out with nothing to renew it is a refresh that cannot happen.
+    return {
+      kind: 'ended',
+      reason: decided.ended ?? 'refresh_expired',
+      proof: JSON.stringify([decided.reason, decided.ended ?? null, decided.since ?? null]),
+    };
   }
 
   /** The status and usage from what is already known. No network, no refresh. */
