@@ -45,6 +45,8 @@ export interface AgendaBoardContext {
   focusOf(ferret: string): Promise<TaskRef | null>;
   /** The ferrets of a task: the one that holds it and the one that works on it. What is asked about the task shows in their chats. */
   ferretsOf?(task: string): Promise<readonly string[]>;
+  /** The tasks a ferret holds or works on (none that is archived). What the owner is asked about them is what the ferret is told. */
+  tasksOf?(ferret: string): Promise<readonly string[]>;
 }
 
 export interface AgendaContextSources {

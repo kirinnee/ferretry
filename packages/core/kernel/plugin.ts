@@ -257,6 +257,30 @@ export default definePlugin({
         audit: { record: FLEET_CONFIGURED },
         guard: { none: 'the answer names the path and whether the held edit was dropped; never a value' },
       }),
+      route('POST /v1/config/confirm-set', {
+        naturallyIdempotent:
+          'it confirms each held edit of the list by path and etag; a repeat finds nothing held at those etags and changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: {
+          none: 'the answer names each path and what became of it; never a sentence of what changed or a value',
+        },
+      }),
+      route('POST /v1/config/discard-set', {
+        naturallyIdempotent:
+          'it drops each held edit of the list by path and etag; a repeat finds nothing held at those etags and changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_USE,
+        noStore: true,
+        audit: { record: FLEET_CONFIGURED },
+        guard: {
+          none: 'the answer names each path and what became of it; never a sentence of what changed or a value',
+        },
+      }),
       // The agent's config door (today's `POST /v1/agent/config`): authenticated by the session credential alone, over a
       // privileged local carrier, and refused unless the owner turned "Ferretry settings" on. It is an agent's ONLY write
       // door: `PUT /v1/config/file` is a person's. Each call is admitted by the declaration of the tool it names.

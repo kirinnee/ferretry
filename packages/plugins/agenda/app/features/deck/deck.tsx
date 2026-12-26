@@ -1,5 +1,5 @@
 /**
- * SORT QUICKLY: one open ask at a time, over the place it was opened from (Inbox or Requests). A card IS the ask page of that item
+ * SORT QUICKLY: one open ask at a time, over the place it was opened from (the Inbox). A card IS the ask page of that item
  * (`AskPage`, same parts, same buttons, same real message box). A swipe NEVER answers: left is Skip (nothing sent, the item stays
  * open, the next card), right is Later (the page's own snooze, with Change and Undo). An answer is only ever pressed on the page.
  *
@@ -30,7 +30,7 @@ import { Button, useOwnOverlayHead } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
-import { deckActions, stamp as stampOf } from './deck-actions.ts';
+import { deckActions } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
@@ -72,7 +72,7 @@ export interface DeckProps {
   readonly rows: readonly AskRow[];
   /** The rows the deck sorts, as the place listed them when the owner pressed the button. */
   readonly start: readonly AskRow[];
-  readonly place: 'Inbox' | 'Requests';
+  readonly place: 'Inbox';
   /** Back to the list. */
   readonly onClose: (notice?: string) => void;
   /** Runs `fn` after `ms` and returns how to cancel it: a test passes its own, so no real wait is armed. */
@@ -507,11 +507,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={(direction, at) =>
-            actions[direction] === 'later' && !canLater
-              ? 'Only Skip here'
-              : stampOf(actions[direction], actions.laterAt(at))
-          }
+          says={direction => sideOf(actions[direction])}
         >
           <DeckHeadContext.Provider value={head}>
             <div className="fy-deck__still" data-deck-focus="" ref={focusNext} tabIndex={-1}>

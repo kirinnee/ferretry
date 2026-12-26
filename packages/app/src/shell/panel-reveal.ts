@@ -8,7 +8,8 @@
  *   ferret and decides. No workspace takes the announcement, so no plugin writes its own focus grab.
  *
  * What a workspace does with an announcement:
- * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page.
+ * - The ferret whose page is on screen: its panel is shown, and handed a `show-page` intent for the page (`show-topic` for a topic). Every panel
+ *   of the column hears the one request, so each kind of thing has an action of its own: a page's id is never taken for a topic, nor the other way.
  * - Any other ferret, or no workspace at all: nothing moves; that ferret is marked (`usePanelRevealMark`, the dot on its row).
  * - A PHONE with a sign-in card modal open: nothing moves either, the ferret is marked. A card the owner is typing a code into
  *   must never be replaced by a page. The modal says it is open with the attribute {@link CARD_MODAL_ATTRIBUTE}="open" on the
@@ -19,7 +20,7 @@
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { PanelRef } from '../layout/engine.ts';
-import { panelKey } from './ferret-workspace-model.ts';
+import { panelKey, STANDING_PANEL } from './ferret-workspace-model.ts';
 
 /** A tiny observable, shaped for `useSyncExternalStore`. */
 class Signal<T> {
@@ -88,6 +89,8 @@ export interface PanelRevealEvent {
   readonly panel: string;
   /** What it is about, when it is about one thing (the page id). */
   readonly page?: string;
+  /** What the panel is asked to do with it; `show-page` when not said. */
+  readonly action?: 'show-page' | 'show-topic';
 }
 
 /** The workspaces on screen. A sink answers whether it took the announcement. */
@@ -98,10 +101,31 @@ const sinks = new Set<(event: PanelRevealEvent) => boolean>();
  * the ferret); with none, the ferret is marked, so the dot is there on pages that have no chat.
  */
 export function announcePanelReveal(event: PanelRevealEvent): void {
+  if (!offered(event)) markUnseen(event.daemon, event.ferret, event.panel);
+}
+
+const offered = (event: PanelRevealEvent): boolean => {
   let taken = false;
   for (const sink of [...sinks]) if (sink(event)) taken = true;
-  if (!taken) markUnseen(event.daemon, event.ferret, event.panel);
-}
+  return taken;
+};
+
+/**
+ * The person pressed a topic's name in this ferret's chat: its Topic tab shows that topic, and the chat stays. `false` where no such tab can
+ * be shown now (no page of that ferret on screen, or Topics is switched off): the caller then goes to the topic's own address.
+ */
+export const showTopicHere = (at: {
+  readonly daemon: string;
+  readonly ferret: string;
+  readonly topic: string;
+}): boolean =>
+  offered({
+    daemon: at.daemon,
+    ferret: at.ferret,
+    panel: panelKey(STANDING_PANEL),
+    page: at.topic,
+    action: 'show-topic',
+  });
 
 export interface PanelRevealOptions {
   readonly daemon: string;
@@ -130,7 +154,10 @@ export function usePanelReveal({ daemon, subject, panels, phone, enabled, shown,
         return true;
       }
       clearUnseen(daemon, event.ferret, event.panel);
-      onShow(panel, { action: 'show-page', ...(event.page === undefined ? {} : { target: event.page }) });
+      onShow(panel, {
+        action: event.action ?? 'show-page',
+        ...(event.page === undefined ? {} : { target: event.page }),
+      });
       return true;
     };
     sinks.add(sink);

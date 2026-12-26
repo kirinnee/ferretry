@@ -106,7 +106,13 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
-export { useCloseOverlay, useOverlayOwnChat, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
+export {
+  useCloseOverlay,
+  useOverlayOwnChat,
+  useOverlayRoute,
+  useOwnOverlayHead,
+  usePageCovered,
+} from './shell/overlay-layers.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,
@@ -116,11 +122,13 @@ export {
 export {
   type AskRef,
   openRequest,
+  publishRequestCards,
   type RequestCard,
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
   useRegisterRequestKind,
+  useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';
 
@@ -231,7 +239,7 @@ export {
 /** @public A panel acts on its host's one-shot request (`PanelIntent`), once per request id and only for the action it owns (§5.2). */
 export { usePanelIntent } from './shell/panel-intent.ts';
 /** @public A plugin's app-wide listener says a panel wants to be shown; the ferret's page shows it, or its row gets the dot (`panel-reveal.ts`, §5.2). */
-export { announcePanelReveal, type PanelRevealEvent, usePanelRevealMark } from './shell/panel-reveal.ts';
+export { announcePanelReveal, type PanelRevealEvent, showTopicHere, usePanelRevealMark } from './shell/panel-reveal.ts';
 export { forSubject } from './shell/for-subject.ts';
 /** @public A plugin's command bar entries (its app half's `shell.commands`), built per daemon by the bar (§5.1). */
 export {

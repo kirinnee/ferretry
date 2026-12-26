@@ -11,30 +11,9 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.fy-item__tabs {
-  display: flex;
-  gap: var(--gap-xs);
-  overflow-x: auto;
-  border-bottom: var(--stroke) solid var(--border-soft);
-  scrollbar-width: none;
-}
-.fy-item__tabs::-webkit-scrollbar {
-  display: none;
-}
-.fy-item__tab {
-  flex: none;
-  min-height: 2.75rem;
-  padding: 0 var(--gap-md);
-  background: none;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.fy-item__tab[aria-selected='true'] {
-  color: var(--fg);
-  font-weight: var(--weight-strong);
-  border-bottom-color: var(--accent);
+/* As high as the row of tabs with its line (`kt-page-tabs`), while the topic that may bring one is read. */
+.fy-item__tabsRoom {
+  height: calc(2.75rem + var(--stroke));
 }
 .fy-item__panel {
   display: flex;
@@ -46,6 +25,13 @@
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'],
 .fy-item__panel > .fy-slot[data-slot='agenda.item-topic-page'] > .fy-panel {
   display: contents;
+}
+/* A table on a page is at least as wide as a line of its words: a small one in a wide column reads as something cut off. */
+.fy-item__panel .md-table-scroll {
+  min-width: min(100%, var(--ask-measure, 64ch));
+}
+.fy-item__panel .md table {
+  font-size: 14px;
 }
 .fy-item__card {
   display: flex;

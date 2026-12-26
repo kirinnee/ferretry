@@ -93,6 +93,58 @@ test('a code Request expires into the Inbox with its default applied once, and t
   expect(await warden.requestPush?.(id as never)).toEqual({ push: false, reason: 'ended' });
 });
 
+test('a sign-in, its twins, a held setting and the sign-in ahead are Requests in the list, and an item of the Board is none', async () => {
+  const accounts = host.provided(AsksPortV2, part('accounts'));
+  const key = 'accounts.phone-approval:pa_9';
+  const own = await accounts.raise(
+    { kind: 'notice', title: 'Approve on your phone', why: 'Tap Yes.', raisedBy: 'daemon' },
+    { requestId: 'phone-9', raiseKey: key as never },
+  );
+  const twin = await accounts.oneOff?.({
+    key,
+    title: 'Approve on your phone',
+    premise: 'Tap Yes.',
+    context: '',
+    after: 'It closes by itself.',
+  });
+  const expiresAt = new Date(host.clock.nowMs() + 30 * 60_000).toISOString();
+  const request = { ...CODE.request, expiresAt };
+  const ahead = await host
+    .provided(AsksPortV2, part('logins'))
+    .raiseRequest?.({ ...CODE, request: { ...request, problemKey: 'ahead' } }, { requestId: 'ahead-1' });
+  const held = await host
+    .provided(AsksPortV2, part('kernel'))
+    .raiseRequest?.(
+      { ...CODE, request: { ...request, problemKey: 'held' }, raiseKey: 'config-held:warden.yaml:aa' as never },
+      { requestId: 'held-1' },
+    );
+  const item = await host
+    .provided(AsksPortV2, part('board'))
+    .raise(
+      { kind: 'yesno', title: 'Approve the plan?', why: 'It is ready.', raisedBy: 'daemon' },
+      { requestId: 'plan-1' },
+    );
+
+  const { rows } = await accounts.find({ requests: 'only', limit: 200 });
+  const marks = new Map(rows.map(row => [String(row.id), row]));
+  expect(marks.get(String(own))).toMatchObject({ request: 'own' });
+  expect(marks.get(String(twin?.agenda))).toMatchObject({
+    request: 'twin',
+    requestKey: marks.get(String(own))?.requestKey,
+  });
+  expect(marks.get(String(twin?.topic))).toMatchObject({
+    request: 'twin',
+    requestKey: marks.get(String(own))?.requestKey,
+  });
+  expect(marks.get(String(ahead?.id))).toMatchObject({ request: 'own' });
+  expect(marks.get(String(held?.id))).toMatchObject({ request: 'own' });
+  expect(marks.has(String(item))).toBe(false);
+  // No topic made for one of them is left among the items either.
+  const items = await accounts.find({ requests: 'none', limit: 200 });
+  expect(items.rows.filter(row => row.raiser === 'logins' || row.raiser === 'kernel')).toEqual([]);
+  expect(items.rows.map(row => row.id)).toContain(item as never);
+});
+
 test('a Request ends by itself when its cause ends, and a stranger plugin cannot raise one', async () => {
   const warden = host.provided(AsksPortV2, part('warden'));
   const expiresAt = new Date(host.clock.nowMs() + 30 * 60_000).toISOString();

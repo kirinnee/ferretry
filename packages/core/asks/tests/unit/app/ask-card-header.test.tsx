@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { WithAppHooks, type Mounted, mount, must, noteClientDaemon, interact } from '@ferretry/app/testing';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
-import { headlineOf, sinceLabel } from '../../../app/features/asks/asks-model.ts';
+import { headlineOf, sinceLabel, untilLabel } from '../../../app/features/asks/asks-model.ts';
 import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
 let mounted: Mounted | undefined;
@@ -47,18 +47,25 @@ describe('the header time', () => {
   const now = at(2026, 12, 11, 9, 5);
 
   it('shows only the clock for today', () => {
-    expect(sinceLabel(at(2026, 12, 11, 0, 7).toISOString(), now)).toBe('12:07 am');
-    expect(sinceLabel(at(2026, 12, 11, 19, 39).toISOString(), now)).toBe('7:39 pm');
+    expect(sinceLabel(at(2026, 12, 11, 0, 7).toISOString(), now)).toBe('12:07 AM');
+    expect(sinceLabel(at(2026, 12, 11, 19, 39).toISOString(), now)).toBe('7:39 PM');
   });
 
   it('says Yesterday for the day before, even a few hours ago', () => {
-    expect(sinceLabel(at(2026, 12, 10, 19, 39).toISOString(), now)).toBe('Yesterday, 7:39 pm');
-    expect(sinceLabel(at(2026, 12, 10, 12, 0).toISOString(), now)).toBe('Yesterday, 12:00 pm');
+    expect(sinceLabel(at(2026, 12, 10, 19, 39).toISOString(), now)).toBe('Yesterday, 7:39 PM');
+    expect(sinceLabel(at(2026, 12, 10, 12, 0).toISOString(), now)).toBe('Yesterday, 12:00 PM');
   });
 
   it('shows day, month and clock for older days this year', () => {
-    expect(sinceLabel(at(2026, 12, 9, 19, 39).toISOString(), now)).toBe('9 Dec, 7:39 pm');
-    expect(sinceLabel(at(2026, 1, 2, 8, 0).toISOString(), now)).toBe('2 Jan, 8:00 am');
+    expect(sinceLabel(at(2026, 12, 9, 19, 39).toISOString(), now)).toBe('9 Dec, 7:39 PM');
+    expect(sinceLabel(at(2026, 1, 2, 8, 0).toISOString(), now)).toBe('2 Jan, 8:00 AM');
+  });
+
+  it('says when a parked Request comes back in the same words: today, tomorrow, or the date', () => {
+    expect(untilLabel(at(2026, 12, 11, 15, 0).toISOString(), now)).toBe('Today, 3:00 PM');
+    expect(untilLabel(at(2026, 12, 12, 9, 0).toISOString(), now)).toBe('Tomorrow, 9:00 AM');
+    expect(untilLabel(at(2026, 12, 28, 0, 5).toISOString(), now)).toBe('28 Dec, 12:05 AM');
+    expect(untilLabel('not a time', now)).toBe('');
   });
 
   it('shows day, month and year for another year', () => {

@@ -484,10 +484,15 @@ const panelStand = (id: string) =>
         );
       };
 
-const stub = (id: string, screens: { id: string; path: string; label: string; order: number; icon: string }[]) =>
+const stub = (id: string, screens: { id: string; path: string; label?: string; order?: number; icon?: string }[]) =>
   manifestOf(id, {
     ui: {
-      screens: screens.map(s => ({ id: s.id, path: s.path, nav: { label: s.label, icon: s.icon, order: s.order } })),
+      // A screen with no label is no menu entry (the Board and Asks' address-only pages).
+      screens: screens.map(s =>
+        s.label === undefined
+          ? { id: s.id, path: s.path }
+          : { id: s.id, path: s.path, nav: { label: s.label, icon: s.icon ?? 'inbox', order: s.order ?? 50 } },
+      ),
       // One settings tab each, so `?work=off` has Agenda's and Board's to leave out of the Settings list.
       settings: [{ id: id, label: `${id[0]?.toUpperCase()}${id.slice(1)}`, order: 20, group: 'behaviour' }],
     },
@@ -503,17 +508,15 @@ const ferretsManifest = manifestOf('ferrets', {
     ],
   },
 });
-const agendaManifest = stub('agenda', [
-  { id: 'agenda', path: 'agenda', label: 'Agenda', icon: 'clipboard-list', order: 1 },
-]);
-const boardManifest = stub('board', [
-  { id: 'board', path: 'board/:project?', label: 'Board', icon: 'columns', order: 2 },
-]);
+const agendaManifest = stub('agenda', [{ id: 'agenda', path: 'agenda', label: 'Inbox', icon: 'inbox', order: 11 }]);
+// The Board has no menu entry: it lives in each project and beside the ferret.
+const boardManifest = stub('board', [{ id: 'board', path: 'board/:project?' }]);
 const projectsManifest = stub('projects', [
   { id: 'projects', path: 'projects', label: 'Projects', icon: 'folder', order: 35 },
 ]);
 // The default nav lists Asks (`layouts/default.yaml`): without its screen a device layout laid over the default is refused.
-const asksManifest = stub('asks', [{ id: 'asks', path: 'asks', label: 'Waiting on you', icon: 'inbox', order: 11 }]);
+// Asks' address-only page: the Inbox entry is the Agenda's own page (or Asks' `inbox` page while the Agenda is off).
+const asksManifest = stub('asks', [{ id: 'asks', path: 'asks' }]);
 const usageManifest = manifestOf('usage', {
   ui: {
     screens: [{ id: 'insights', path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 3 } }],
@@ -679,10 +682,7 @@ const surfaces: readonly SurfaceEntry[] = [
   ),
   entryOf(
     asksManifest,
-    provideToShell(
-      implementApp(asksManifest, { build: () => ({ screens: { asks: page('Waiting on you') } }) } as never),
-      {},
-    ),
+    provideToShell(implementApp(asksManifest, { build: () => ({ screens: { asks: page('Inbox') } }) } as never), {}),
   ),
   entryOf(
     usageManifest,

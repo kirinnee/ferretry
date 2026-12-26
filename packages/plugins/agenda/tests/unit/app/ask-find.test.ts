@@ -14,11 +14,19 @@ import {
 import { askWorld, full, page, row, tabsPage } from '../../support/app/ask-world.ts';
 
 describe('the queries', () => {
-  it('asks for one page of 25 open items and never for a topic, in a fixed order', () => {
+  it('asks for one page of 25 open items, never for a topic or a request, in a fixed order', () => {
     const type = 'task,yesno,permission,choice,review,notice,reply,form,input,agenda'.split(',');
-    expect(AGENDA_QUERY).toEqual({ state: ['open'], type, sort: '-urgency', limit: 25 });
+    expect(AGENDA_QUERY).toEqual({ state: ['open'], type, requests: 'none', sort: '-urgency', limit: 25 });
     expect(ME_QUERY.in).toBe('me');
-    expect(ferretQuery('f1')).toEqual({ state: ['open'], type, in: 'ferret:f1', sort: '-urgency', limit: 25 });
+    expect(ME_QUERY.requests).toBe('none');
+    expect(ferretQuery('f1')).toEqual({
+      state: ['open'],
+      type,
+      in: 'ferret:f1',
+      requests: 'none',
+      sort: '-urgency',
+      limit: 25,
+    });
   });
 
   it('names a query the same way whatever order its keys were written in, and never by its cursor', () => {
@@ -38,6 +46,7 @@ describe('reading a page', () => {
     expect(first.unchanged).toBe(false);
     expect(world.daemon.asked[0]?.query).toEqual({
       limit: '25',
+      requests: 'none',
       sort: '-urgency',
       state: 'open',
       type: 'task,yesno,permission,choice,review,notice,reply,form,input,agenda',
@@ -53,6 +62,7 @@ describe('reading a page', () => {
     expect(world.daemon.asked[0]?.query).toEqual({
       cursor: 'c2',
       limit: '25',
+      requests: 'none',
       sort: '-urgency',
       state: 'open',
       type: 'task',

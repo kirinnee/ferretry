@@ -290,6 +290,8 @@ export function configStatusView(sources: AgentConfigSources): {
     /** The Request the owner was asked in, and one sentence on who made the edit (a ferret by callsign), when the daemon knows them. */
     readonly ask?: string;
     readonly madeByLine?: string;
+    /** The maker whose held files are asked about together with this one: one item, one touch. */
+    readonly set?: string;
   }[];
   readonly checkedAt: string;
 } {

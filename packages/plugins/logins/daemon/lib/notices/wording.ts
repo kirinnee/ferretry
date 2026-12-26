@@ -37,15 +37,6 @@ export function endedSubject(row: Pick<LoginNoticeRow, 'id' | 'label'>): string 
   return `${name(row, 27)} needs signing in again`;
 }
 
-/**
- * The agenda item's own title: "Sign in claude-4 again" says the one thing to do (the notice says what happened). The name takes at most
- * 27 characters, so the whole title is at most 41. The sweep finds the item by its key, never by this title, so an item made under the old
- * title ("claude-4 needs signing in again") is still found and closed.
- */
-export function endedAgendaTitle(row: Pick<LoginNoticeRow, 'id' | 'label'>): string {
-  return `Sign in ${name(row, 27)} again`;
-}
-
 /** The first line: what to do, and how many ferrets wait for it. */
 export function endedWhy(row: Pick<LoginNoticeRow, 'waiting' | 'terminal'>): string {
   const head = row.terminal === true ? TERMINAL_SIGN_IN : 'Sign it in again in Settings › Logins.';

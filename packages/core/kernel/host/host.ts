@@ -52,7 +52,9 @@ import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
+import type { heldMakersStore } from './config/held-makers.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
+import { SET_MAX_WAIT_MS, SET_QUIET_MS } from './config/held-sets.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
 import { CORE_IDS, SPLIT_OUT_PLUGINS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
@@ -239,6 +241,8 @@ export interface HostConfig {
   secretReferences?(plugin: string): ReadonlySet<string>;
   /** The same names, from the plugin's credential-record defs alone (what a provider counts as its own). Absent: none. */
   credentialRecordReferences?(plugin: string): ReadonlySet<string>;
+  /** Who made each held file, kept across a restart (`state/kernel/held-makers.json`). Absent: kept nowhere, each file is asked about alone after a restart. */
+  heldMakers?(): ReturnType<typeof heldMakersStore>;
 }
 
 /**
@@ -377,6 +381,8 @@ export interface HostOptions {
   readonly claudeScratch?: string;
   /** `FYD_TEST_TIMINGS` as `fyd` parsed it (R247); absent is the shipped numbers exactly. */
   readonly timings?: DaemonTimings;
+  /** How long a ferret's held files wait to be asked about as ONE item: quiet time and the longest wait. Absent: 20 s and 2 min. `'off'`: every held edit is its own item, as before lists existed. */
+  readonly heldSets?: { readonly quietMs: number; readonly maxWaitMs: number } | 'off';
   readonly relayDirectory?: KernelPorts['relayDirectory']; // absent: FY_RELAY_DIRECTORY_ORIGIN, read once at boot
   /** `FYD_BACKGROUND_DELAY_SECONDS` as `fyd` parsed it: when the `worker` job lane opens after start. */
   readonly backgroundDelayMs?: number;
@@ -892,6 +898,17 @@ async function bootLocked(
     asks: () => boundValue(HeldRequestAsksPort),
     callsignOf: ferret => boundValue(AgentControlPort)?.callsignOf?.(ferret as FerretId),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // What one ferret made is ONE item and ONE touch; who made which file survives a restart.
+    ...(options.heldSets === 'off'
+      ? {}
+      : {
+          sets: {
+            quietMs: options.heldSets?.quietMs ?? SET_QUIET_MS,
+            maxWaitMs: options.heldSets?.maxWaitMs ?? SET_MAX_WAIT_MS,
+            now: () => clock.nowMs(),
+          },
+        }),
+    ...(config.heldMakers === undefined ? {} : { makers: config.heldMakers() }),
     log,
   });
   // A renamed machine: every open app re-reads the inventory, which carries the name.

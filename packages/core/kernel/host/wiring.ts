@@ -22,6 +22,7 @@ import { neutralLaunchFactsFor } from './adapters/neutral-launch-facts.ts';
 import { NodeGzip } from './adapters/node-gzip.ts';
 import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
+import { heldMakersFile, heldMakersStore } from './config/held-makers.ts';
 import type { ConfigJudge, HostAdapters, HostConfig, PluginStateHandle } from './host.ts';
 import { type LogSink, scopedLog } from './log.ts';
 import { nodeExecutableProbe } from './adapters/executable.ts';
@@ -188,6 +189,7 @@ export function configService(
       port: plugin => service.port(plugin),
       secretReferences: plugin => service.secretReferences(plugin),
       credentialRecordReferences: plugin => service.credentialRecordReferences(plugin),
+      heldMakers: () => heldMakersStore(createStatePort({ home, pluginId: 'kernel', files: [heldMakersFile], fs })),
       writer: () => service.writer(),
       status: () => service.status(),
       reload: () => service.reload(),

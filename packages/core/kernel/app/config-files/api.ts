@@ -32,6 +32,8 @@ const ConfigPendingSchema = z.looseObject({
   /** The Request the daemon raised for it, and one sentence on who made the edit (the ferret by callsign), when it knows them. */
   ask: NonEmpty.optional(),
   madeByLine: NonEmpty.optional(),
+  /** The maker whose held files are asked about together with this one (one item, one passkey touch); absent: it stands alone. */
+  set: NonEmpty.optional(),
 });
 export type ConfigPending = z.infer<typeof ConfigPendingSchema>;
 
@@ -153,6 +155,61 @@ export async function discardHeld(
     return reasonOf(cause);
   }
 }
+
+/** What happened to one file of a list (`POST /v1/config/confirm-set`, `discard-set`): the daemon's own word per file. */
+const SET_OUTCOMES = ['confirmed', 'discarded', 'changed', 'gone', 'alone', 'cannot', 'refused'] as const;
+type SetOutcome = (typeof SET_OUTCOMES)[number];
+const ConfigSetResultSchema = z.looseObject({
+  results: z.array(z.looseObject({ path: NonEmpty, outcome: z.enum(SET_OUTCOMES) })),
+});
+export interface SetFileResult {
+  readonly path: string;
+  readonly outcome: SetOutcome;
+}
+/** The answer of a list: what became of each file; or the passkey the list needs (bound to the list); or why nothing was sent. */
+export type SetAnswer =
+  | { readonly kind: 'answered'; readonly results: readonly SetFileResult[] }
+  | { readonly kind: 'step-up'; readonly subject: string }
+  | { readonly kind: 'failed'; readonly sentence: string };
+
+const StepUpBodySchema = z.looseObject({
+  code: z.literal('grant_step_up_required'),
+  demand: z.looseObject({ subject: NonEmpty.optional() }),
+});
+
+/** The subject a step-up demand names, when the refusal is one. */
+const stepUpSubject = (error: unknown): string | undefined => {
+  const parsed = StepUpBodySchema.safeParse((error as { readonly body?: unknown } | null)?.body);
+  return parsed.success ? parsed.data.demand.subject : undefined;
+};
+
+async function sendSet(
+  client: KernelClient,
+  route: 'POST /v1/config/confirm-set' | 'POST /v1/config/discard-set',
+  items: readonly Pick<ConfigPending, 'path' | 'etag'>[],
+): Promise<SetAnswer> {
+  try {
+    const answer = ConfigSetResultSchema.parse(
+      await client.call(route, { body: { items: items.map(item => ({ path: item.path, etag: item.etag })) } }),
+    );
+    return { kind: 'answered', results: answer.results };
+  } catch (cause) {
+    const subject = stepUpSubject(cause);
+    return subject === undefined ? { kind: 'failed', sentence: reasonOf(cause) } : { kind: 'step-up', subject };
+  }
+}
+
+/**
+ * Puts a LIST of held edits into effect with ONE passkey: each file is named with the etag it was drawn with. A first answer of
+ * `step-up` names the subject the passkey must be proved for (the daemon makes it from this very list); prove it and send the
+ * same list again.
+ */
+export const confirmSetHeld = (client: KernelClient, items: readonly Pick<ConfigPending, 'path' | 'etag'>[]) =>
+  sendSet(client, 'POST /v1/config/confirm-set', items);
+
+/** Drops a list of held edits (it only tightens: no passkey). */
+export const discardSetHeld = (client: KernelClient, items: readonly Pick<ConfigPending, 'path' | 'etag'>[]) =>
+  sendSet(client, 'POST /v1/config/discard-set', items);
 
 /** The located issues a `422 config_invalid` refusal carries; `undefined` for any other error. */
 export const configInvalidBody = (error: unknown): ConfigInvalidBody | undefined => {
