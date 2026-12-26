@@ -34,6 +34,8 @@ const SHAPES: readonly [string, AskFindQuery][] = [
   ['by time, oldest first', { sort: 'at' }],
   ['by urgency', { sort: '-urgency' }],
   ['type filter', { type: ['yesno', 'permission'] }],
+  ['the Requests', { requests: 'only' }],
+  ['all but the Requests', { requests: 'none' }],
   ['ferret', { in: 'ferret:s1' }],
   ['task', { in: 'task:F12' }],
   ['loop', { in: 'loop:L3' }],

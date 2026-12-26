@@ -2081,6 +2081,7 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   }),
   // The machine's own Requests (a held setting, a login that ended): none on this fake machine, so the Inbox without an Agenda reads them as none, not as a failure.
   'GET /v1/requests/rows': () => ({ open: [], ended: [], later: [] }),
+<<<<<<< f7e920d1619f2ee2cff5b34af741f3f9ea19247e
   // The reads of Home's "Needs you" for the machine's own Requests (a code to type, a sign-in to approve, an SSH key to allow, a held setting):
   // each KIND of card is read on its own, and a kind this fake machine did not answer made Home say "Could not check your requests". None are waiting.
   'GET /v1/input-requests': () => ({ requests: [] }),
@@ -2089,6 +2090,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/password-changes': () => ({ cards: [], running: [] }),
   'GET /v1/ssh-grants': () => ({ cards: [] }),
   'GET /v1/config/status': () => ({ directory: '/home/invented/.ferretry/config', files: [], issues: [], pending: [] }),
+=======
+>>>>>>> dbbf3251f733e55552e0f3d3723b800ec5ac4829
   'GET /v1/usage/system': () => SYSTEM_VIEW,
   'GET /v1/board': boardAnswer,
   'GET /v1/board/find': (request: TransportRequest) =>

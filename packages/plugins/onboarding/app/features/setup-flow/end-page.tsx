@@ -7,7 +7,14 @@
  * projectless are the Home card's (`../stepper/project-action.ts`), so the words never differ between the two places.
  * Either one missing (its plugin is paused) leaves the other; both missing leaves just the way to the machine's Home.
  */
-import { daemonHomeHref, daemonSettingsHref, StepPageFrame, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import {
+  daemonHomeHref,
+  daemonSettingsHref,
+  StepPageFrame,
+  useInstallOffer,
+  useOptionalRouter,
+  useScreenHref,
+} from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { PAST_CONVERSATIONS_LINE } from '@ferretry/plugin-runtimes/contract';
 
@@ -34,6 +41,42 @@ function GithubOffer({ daemon }: { readonly daemon: string }): ReactNode {
       <RouterLink href={daemonSettingsHref(daemon, 'git-accounts', 'accounts')} data-flow-end-offer-link="github">
         Connect GitHub ›
       </RouterLink>
+    </section>
+  );
+}
+
+/**
+ * "Install Ferretry": one small section, no page of its own, only on a phone that can do it (the browser held an offer: Install and
+ * Skip) or an iPhone or iPad (where to tap: Got it), and never when it is installed or was put away before. Any answer puts it away
+ * for good on this device, and the Home page's line with it (the shell's `useInstallOffer` is one answer for both places).
+ */
+function InstallOffer(): ReactNode {
+  const offer = useInstallOffer();
+  if (offer.kind === null) return null;
+  return (
+    <section className="fy-end__start" data-flow-end-offer="install" aria-label="Install the app">
+      <h2 className="fy-end__heading">Install Ferretry</h2>
+      <p className="fy-end__note">
+        {offer.kind === 'ios-hint'
+          ? 'Tap Share, then Add to Home Screen.'
+          : 'Open it from your home screen, full screen.'}
+      </p>
+      <div className="fy-end__actions">
+        {offer.kind === 'prompt' ? (
+          <>
+            <Button onClick={() => void offer.install()} data-install-accept="">
+              Install
+            </Button>
+            <Button onClick={offer.dismiss} data-install-dismiss="">
+              Skip
+            </Button>
+          </>
+        ) : (
+          <Button onClick={offer.dismiss} data-install-dismiss="">
+            Got it
+          </Button>
+        )}
+      </div>
     </section>
   );
 }
@@ -199,6 +242,7 @@ export function EndPage({
             )}
           </section>
         )}
+        <InstallOffer />
       </div>
     </StepPageFrame>
   );

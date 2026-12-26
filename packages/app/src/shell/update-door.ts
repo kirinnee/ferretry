@@ -7,6 +7,7 @@
  * No React here: the page and Settings › Updates draw one store, and it can be proved without a browser.
  */
 import { z } from 'zod';
+import { UPDATE_DAEMON_COMMAND } from '../client/sentences.ts';
 
 const DoorSchema = z.looseObject({
   door: z.literal(1),
@@ -24,7 +25,7 @@ export interface UpdateDoorView {
   readonly phase: 'looking' | 'closed' | 'open' | 'asking' | 'updating' | 'done' | 'failed';
   /** While updating: the machine does not answer, because the programs are being replaced. */
   readonly down: boolean;
-  /** Updating for longer than it ever took. */
+  /** Updating for longer than it ever took, or asking for longer than a passkey needs to appear. */
   readonly slow: boolean;
   /** Why a press started nothing. */
   readonly note: string | undefined;
@@ -32,7 +33,8 @@ export interface UpdateDoorView {
 
 export interface UpdateDoorPorts {
   read(): Promise<unknown>;
-  press(): Promise<unknown>;
+  /** Sends the press. Once `given up` is aborted nothing may be sent any more, also when a passkey comes after all. */
+  press(givenUp: AbortSignal): Promise<unknown>;
   later(work: () => void, milliseconds: number): () => void;
   now(): number;
 }
@@ -42,6 +44,9 @@ const UPDATING_EVERY_MS = 3_000;
 const WAITING_EVERY_MS = 30_000;
 /** A Nix machine was away for 40 seconds and an installer's for 20; both are ready within two minutes on a slow line. */
 const SLOW_AFTER_MS = 5 * 60_000;
+/** A passkey's window is there at once. A browser that has none for this machine may never be asked, and must not wait for ever. */
+const ASKING_LONG_MS = 10_000;
+const ASKING_ENDS_MS = 2 * 60_000;
 
 const LOOKING: UpdateDoorView = { door: undefined, phase: 'looking', down: false, slow: false, note: undefined };
 
@@ -51,6 +56,8 @@ export class UpdateDoorStore {
   #since = 0;
   #open = true;
   #cancel: (() => void) | undefined;
+  /** The press that waits for a passkey. Aborted, it is over for good: nothing is sent, whatever is confirmed later. */
+  #givenUp: AbortController | undefined;
   readonly #listeners = new Set<() => void>();
 
   constructor(private readonly ports: UpdateDoorPorts) {}
@@ -69,6 +76,7 @@ export class UpdateDoorStore {
     return () => {
       this.#open = false;
       this.#cancel?.();
+      this.#givenUp?.abort();
     };
   }
 
@@ -76,14 +84,29 @@ export class UpdateDoorStore {
     if (this.#view.phase !== 'open' && this.#view.phase !== 'failed') return;
     this.#cancel?.();
     this.#before = this.#view.door?.last?.ended;
-    this.#set({ phase: 'asking', note: undefined });
+    this.#set({ phase: 'asking', slow: false, note: undefined });
+    const givenUp = new AbortController();
+    this.#givenUp = givenUp;
     try {
-      const door = DoorSchema.parse(await this.ports.press());
+      const door = DoorSchema.parse(await Promise.race([this.ports.press(givenUp.signal), this.#patience(givenUp)]));
       this.#updating(door);
     } catch (cause) {
-      this.#set({ phase: 'open', note: pressRefused(cause) });
+      this.#set({ phase: 'open', slow: false, note: pressRefused(cause) });
       this.#again(WAITING_EVERY_MS);
     }
+  }
+
+  /** Never answers, and ends the wait when nobody confirmed for too long. The press is given up by it. */
+  #patience(givenUp: AbortController): Promise<never> {
+    return new Promise((_, reject) => {
+      this.#cancel = this.ports.later(() => {
+        this.#set({ slow: true });
+        this.#cancel = this.ports.later(() => {
+          givenUp.abort();
+          reject(Object.assign(new Error('nobody confirmed'), { code: 'unlock_required' }));
+        }, ASKING_ENDS_MS - ASKING_LONG_MS);
+      }, ASKING_LONG_MS);
+    });
   }
 
   #updating(door: Door): void {
@@ -140,7 +163,7 @@ export class UpdateDoorStore {
 function pressRefused(cause: unknown): string {
   const code = (cause as { code?: unknown }).code;
   if (code === 'grant_step_up_required' || code === 'unlock_required')
-    return 'You did not confirm that it is you, so nothing was changed.';
+    return `You did not confirm that it is you, so nothing was changed. On the computer itself, ${UPDATE_DAEMON_COMMAND} does the same.`;
   const said = cause instanceof Error ? cause.message.replace(/[.\s]+$/u, '') : '';
   return said === '' ? 'The update did not start.' : `The update did not start: ${said}.`;
 }
