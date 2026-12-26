@@ -91,7 +91,7 @@ export function remedyFor(app: BuildFacts & { readonly build: number }, daemon: 
 export function wholeDaemonSentence(remedy: Remedy): string {
   switch (remedy) {
     case 'update-daemon':
-      return `This daemon needs an update: run \`${UPDATE_DAEMON_COMMAND}\` on that machine.`;
+      return `This daemon needs an update: run ${UPDATE_DAEMON_COMMAND} on that computer.`;
     case 'same-build':
       return 'This app and the daemon are the same build but disagree on a contract. That is a bug, and neither a reload nor an update fixes it.';
     case 'reload-app':
@@ -120,7 +120,7 @@ export function blockedLine(
     case 'missing':
       // On a daemon OLDER than this app a plugin it does not list is most likely one it predates: the update is the remedy.
       return remedy === 'update-daemon'
-        ? `${title} is not on this daemon, which is older than this app: run \`${UPDATE_DAEMON_COMMAND}\` on that machine.`
+        ? `${title} is not on this daemon, which is older than this app: run ${UPDATE_DAEMON_COMMAND} on that computer.`
         : `${title} is not available to this device on this daemon.`;
     case 'off':
       return `${title} is off on this daemon.`;
@@ -131,12 +131,12 @@ export function blockedLine(
     case 'different': {
       const base =
         remedy === 'update-daemon'
-          ? `Update this daemon to use ${title}: \`${UPDATE_DAEMON_COMMAND}\`.`
+          ? `Update this daemon to use ${title}: run ${UPDATE_DAEMON_COMMAND} on that computer.`
           : `Reload the app to use ${title}.`;
       if (standing.via === undefined) return base;
       const via = titleOf(standing.via);
       return remedy === 'update-daemon'
-        ? `${title} needs ${via}, which needs an update: \`${UPDATE_DAEMON_COMMAND}\`.`
+        ? `${title} needs ${via}, which needs an update: run ${UPDATE_DAEMON_COMMAND} on that computer.`
         : `${title} needs ${via}, which needs a reload of the app.`;
     }
   }
