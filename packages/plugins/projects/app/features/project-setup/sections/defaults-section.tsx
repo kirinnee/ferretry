@@ -8,10 +8,15 @@
  * failed one says why beside its own line without blocking the others.
  */
 import { Button, SelectBox, Spinner, useHeldLoading } from '@ferretry/app/ui';
-import { daemonSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref, useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { Check, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { RuntimeCatalog, WordsLogin } from '@ferretry/plugin-runtimes/contract';
+import {
+  type RuntimeCatalog,
+  RuntimesChanged,
+  RuntimesDefaultChanged,
+  type WordsLogin,
+} from '@ferretry/plugin-runtimes/contract';
 import type { ProjectInfo } from '../../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../../lib/client.ts';
 import { adoptWorktree } from '../../worktrees/worktrees-api.ts';
@@ -98,6 +103,8 @@ export function DefaultsSection({
   const adopted = useRef(0);
   // A newer read, or leaving the page, makes an older read's answer stale.
   const ticket = useRef(0);
+  /** The runtimes LIST: the first read and every event read share one rule (a read counts when it LANDS WELL, with a higher number than the last drawn). */
+  const lists = useReadTickets();
 
   // The page's callbacks are read when an answer arrives, so a new function from the page never starts a new read.
   const latest = useRef({ onChange, onLoaded, onChosenName });
@@ -106,11 +113,14 @@ export function DefaultsSection({
   const readAll = useCallback(() => {
     const mine = ++ticket.current;
     const live = (): boolean => ticket.current === mine;
+    const mineList = lists.start({ restart: true });
+    // Asked once per answer: drawing it makes it the last one drawn.
+    const liveList = (): boolean => live() && lists.land(mineList);
     setRuntimes({ phase: 'reading' });
     setStrays({ phase: 'reading' });
     readRuntimes(client).then(
-      read => live() && setRuntimes({ phase: 'ready', ...read }),
-      (cause: unknown) => live() && setRuntimes({ phase: 'failed', message: reasonOf(cause) }),
+      read => liveList() && setRuntimes({ phase: 'ready', ...read }),
+      (cause: unknown) => liveList() && setRuntimes({ phase: 'failed', message: reasonOf(cause) }),
     );
     readSavedRuntime(client, project.id).then(
       saved => {
@@ -129,13 +139,27 @@ export function DefaultsSection({
       found => live() && setStrays({ phase: 'ready', strays: found }),
       (cause: unknown) => live() && setStrays({ phase: 'failed', message: reasonOf(cause) }),
     );
-  }, [client, project]);
+  }, [client, project, lists]);
   useEffect(() => {
     readAll();
     return () => {
       ticket.current += 1;
     };
   }, [readAll]);
+
+  // A runtime that appeared (a login added, a tool that came later) or a new machine default is offered at once: only the LIST is read
+  // again, in the background; what was chosen, and what is typed, stay. A read that fails changes nothing (the first read, still on its
+  // way, is not thrown away for it). An answer is drawn whatever the list shows now ('reading' or 'failed' too: it IS the list).
+  useReread(
+    client,
+    [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0), whenEvent(RuntimesDefaultChanged)],
+    async call => {
+      const mine = lists.start();
+      const read = await readRuntimes(client, call.signal);
+      // Not the answer of a computer the page has left, and not an older list over a newer one.
+      if (!call.signal.aborted && lists.land(mine)) setRuntimes({ phase: 'ready', ...read });
+    },
+  );
 
   // The harness whose permission line is drawn: the one the effective runtime drives.
   const harness =

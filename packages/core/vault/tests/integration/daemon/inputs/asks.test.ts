@@ -237,77 +237,69 @@ describe('InputAsksAdapter', () => {
   });
 });
 
-describe('InputAsksAdapter: the request’s own small topic and agenda (D19)', () => {
-  /** Asks with a one-off path: it records what it was asked, and finds the agenda it made by the key it was given. */
-  const oneOffAsks = (options: { readonly fails?: boolean; readonly agenda?: string } = {}) => {
-    const { asks } = vaultAsks();
-    const made: unknown[] = [];
-    const closed: string[] = [];
-    const view = {
-      raise: asks.raise.bind(asks),
-      show: async (id: Parameters<AsksApiV2['show']>[0]) =>
-        id === options.agenda ? ({ id, raiseKey: 'oneoff:vault.input:request1' } as never) : await asks.show(id),
-      oneOff: async (input: unknown) => {
-        made.push(input);
-        if (options.fails === true) throw new Error('topics are down');
-        return { topic: 'A90' as never, agenda: 'A91' as never };
-      },
-      find: async (query: Parameters<AsksApiV2['find']>[0]) =>
-        (query.key ?? query.keyPrefix)?.startsWith('oneoff:') === true
-          ? ({ rows: options.agenda === undefined ? [] : [{ id: options.agenda }], next: null } as never)
-          : await asks.find(query),
-      close: async (ref: string, input: never, meta: never) => {
-        closed.push(ref);
-        await asks.close(ref as never, input, meta);
-      },
-    } as unknown as AsksApiV2;
-    return { asks, view, made, closed };
-  };
+/** What an older build made beside an input card: a small agenda (and its topic) that says the same again. */
+const oldTwin = async (asks: AsksApiV2, request: string) =>
+  await asks.oneOff?.({ key: `vault.input:${request}`, title: 'The same again', premise: 'p', after: 'a' });
 
-  it('makes the request its own topic and agenda, once per raise key, and keeps the input itself as the card', async () => {
-    const { view, made } = oneOffAsks();
-    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
+describe('InputAsksAdapter: a request is said once', () => {
+  it('makes the card and nothing beside it', async () => {
+    const asks = withOneOff(new StubAsksV2Store().view('vault'));
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
     expect(await adapter.raise('f1', card('request1', { blocking: false }))).toEqual({ ok: true, id: 'A1' });
-    expect(made).toMatchObject([
-      { key: 'vault.input:request1', title: 'Input', premise: 'Type the value', urgency: 1 },
-    ]);
-    expect((made[0] as { context: string }).context).toContain('Value:');
-    expect((made[0] as { after: string }).after).toContain('type the value in the input');
+    expect((await asks.find({ limit: 50 })).rows.map(row => String(row.id))).toEqual(['A1']);
   });
 
-  it('a topic that cannot be made never fails the card the owner types into', async () => {
-    const { view, made } = oneOffAsks({ fails: true });
-    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
-    expect(await adapter.raise('f1', card('request1'))).toEqual({ ok: true, id: 'A1' });
-    expect(made).toHaveLength(1);
-  });
-
-  it('closing the card closes the request’s agenda, so its topic is pruned like any other', async () => {
-    const { view, closed } = oneOffAsks({ agenda: 'A91' });
-    const adapter = new InputAsksAdapter(view, { promptOf: async () => undefined });
+  it('closing the card closes what an older build made beside it too', async () => {
+    const asks = withOneOff(new StubAsksV2Store().view('vault'));
+    const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
     await adapter.raise('f1', card('request1'));
+    await oldTwin(asks, 'request1');
     await adapter.close('f1', 'A1' as AgendaId, 'Ended');
-    expect(closed).toEqual(['A1', 'A91']);
+    expect((await asks.find({ state: ['open'], limit: 50 })).rows).toEqual([]);
   });
 
-  it('closing a card whose agenda is already gone, or on an Asks without topics, closes only the card', async () => {
-    const gone = oneOffAsks();
-    const adapter = new InputAsksAdapter(gone.view, { promptOf: async () => undefined });
-    await adapter.raise('f1', card('request1'));
-    await adapter.close('f1', 'A1' as AgendaId, 'Ended');
-    expect(gone.closed).toEqual(['A1']);
+  it('closing a card on an Asks without topics, or one this adapter never raised, closes only that card', async () => {
     const plain = vaultAsks();
     const without = new InputAsksAdapter(plain.asks, { promptOf: async () => undefined });
     await without.raise('f1', card('request2'));
     await without.close('f1', 'A1' as AgendaId, 'Ended');
     expect((await plain.asks.show('A1' as never))?.state).toBe('dismissed');
-    const unknown = oneOffAsks({ agenda: 'A91' });
-    await new InputAsksAdapter(unknown.view, { promptOf: async () => undefined }).close(
-      'f1',
-      'A5' as AgendaId,
-      'Ended',
-    );
-    expect(unknown.closed).toEqual(['A5']);
+    const closed: string[] = [];
+    const unknown = {
+      raise: plain.asks.raise.bind(plain.asks),
+      find: plain.asks.find.bind(plain.asks),
+      show: plain.asks.show.bind(plain.asks),
+      close: async (ref: string) => void closed.push(ref),
+    } as unknown as AsksApiV2;
+    await new InputAsksAdapter(unknown, { promptOf: async () => undefined }).close('f1', 'A5' as AgendaId, 'Ended');
+    expect(closed).toEqual(['A5']);
+  });
+});
+
+describe('InputAsksAdapter: when Asks holds no card, or cannot take a word', () => {
+  it('a waiting request whose card is gone gets a new one at the start, and the new card is the one remembered', async () => {
+    const { asks } = vaultAsks();
+    const remembered: string[] = [];
+    const adapter = new InputAsksAdapter(asks, {
+      promptOf: async () => undefined,
+      currentCard: async () => ({ sessionId: 'f1', card: card('request1'), id: 'A9' as AgendaId, pending: true }),
+      rememberCard: async state => void remembered.push(state.id),
+    });
+    expect(await adapter.reconcile('request1')).toBe('A1' as AgendaId);
+    expect(remembered).toEqual(['A1']);
+  });
+
+  it('a hand-over whose notice is refused is swallowed: it resolves, after one try', async () => {
+    let attempts = 0;
+    const down = {
+      notify: async () => {
+        attempts += 1;
+        throw new Error('asks is down');
+      },
+    } as unknown as AsksApiV2;
+    const adapter = new InputAsksAdapter(down, { promptOf: async () => undefined });
+    await expect(adapter.handOver('f1', 'key-1', 'Ferretry stopped asking for codes.')).resolves.toBeUndefined();
+    expect(attempts).toBe(1);
   });
 });
 
@@ -318,10 +310,12 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
     const store = new StubAsksV2Store();
     const asks = withOneOff(store.view('vault'));
     const first = new InputAsksAdapter(asks, { promptOf: async () => undefined });
-    // A1/A2: a request that expired while the daemon was down; A3/A4: one still pending; A5/A6: a card whose ask was closed
-    await first.raise('f1', card('gone'));
-    await first.raise('f1', card('waiting'));
-    await first.raise('f1', card('half'));
+    // As an older build left it, each card with its small agenda. A1/A2: a request that expired while the daemon was down; A3/A4: one
+    // still pending; A5/A6: a card whose ask was closed
+    for (const request of ['gone', 'waiting', 'half']) {
+      await first.raise('f1', card(request));
+      await oldTwin(asks, request);
+    }
     await asks.close('A5' as never, { reason: 'dismissed' }, { requestId: 'half-ask' });
     return { store, asks };
   };
@@ -347,13 +341,14 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
     const asks = withOneOff(store.view('vault'));
     const adapter = new InputAsksAdapter(asks, { promptOf: async () => undefined });
     await adapter.raise('f1', card('fresh'));
-    await adapter.sweep(async () => false);
-    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
+    await oldTwin(asks, 'fresh');
     const broken = new InputAsksAdapter({ ...asks, find: () => Promise.reject(new Error('down')) } as never, {
       promptOf: async () => undefined,
     });
     await broken.sweep(async () => false);
     expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
+    await adapter.sweep(async () => false);
+    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'dismissed']);
   });
 });
 
@@ -364,6 +359,7 @@ describe('InputAsksAdapter.sweep: a card raised while the restart sweep lists is
       const asks = withOneOff(store.view('vault'));
       const first = new InputAsksAdapter(asks, { promptOf: async () => undefined });
       await first.raise('f1', card('gone'));
+      await oldTwin(asks, 'gone');
       let release = (): void => undefined;
       const hold = new Promise<void>(resolve => {
         release = resolve;
@@ -397,7 +393,7 @@ describe('InputAsksAdapter.sweep: a card raised while the restart sweep lists is
         await open('oneoff:vault.input:live'),
         await open('vault.input:gone'),
         await open('oneoff:vault.input:gone'),
-      ]).toEqual([1, 1, 0, 0]);
+      ]).toEqual([1, 0, 0, 0]);
       // the request ends: the card closes with it, and the key is no longer held
       await restarted.close('f2', (live as { id: AgendaId }).id, 'Ended');
       expect([await open('vault.input:live'), await open('oneoff:vault.input:live')]).toEqual([0, 0]);

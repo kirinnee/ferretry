@@ -111,6 +111,40 @@ describe('the pinned-archive install any plugin can use', () => {
     ]);
     expect(text(w.files.get(DESTINATION))).toBe('new program');
   });
+  test('tells how far the download is after every chunk (received, then the total the pin names), and a throwing listener never stops the install', async () => {
+    const parts = [body.slice(0, 7), body.slice(7, 15), body.slice(15)];
+    const stream = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const part of parts) controller.enqueue(part);
+            controller.close();
+          },
+        }),
+      );
+    const told: [number, number][] = [];
+    const w = await world(stream);
+    expect(
+      await installPinnedArchive(w.kernel, {
+        ...options(w),
+        onBytes: (received, total) => void told.push([received, total]),
+      }),
+    ).toEqual({ installed: true });
+    expect(told).toEqual([
+      [7, body.byteLength],
+      [15, body.byteLength],
+      [body.byteLength, body.byteLength],
+    ]);
+    const w2 = await world(stream);
+    expect(
+      await installPinnedArchive(w2.kernel, {
+        ...options(w2),
+        onBytes: () => {
+          throw new Error('a surface that cannot show the number');
+        },
+      }),
+    ).toEqual({ installed: true });
+  });
   test('a wrong hash, an overrun, a redirect or a 503 each leave the existing file and never reach tar', async () => {
     const served: (() => Response)[] = [
       () => new Response(new TextEncoder().encode('synthetic archive bytez') as unknown as BodyInit),

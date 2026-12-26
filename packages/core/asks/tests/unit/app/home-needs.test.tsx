@@ -206,14 +206,22 @@ describe('the panel (Agenda off)', () => {
     expect(view.titles()).toEqual(['Card 1']);
   });
 
-  it('draws nothing, reads nothing and says 0 while Agenda is on', async () => {
+  it('draws the Requests while Agenda is on (Agenda leaves them out of its own lines), reads each kind once, and says no question', async () => {
     const kind = listing([card('1')]);
     const view = await draw(kind, {
       'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
     });
+    expect(view.titles()).toEqual(['Card 1']);
+    expect(view.total()).toBe('1|read|');
+    expect(kind.reads()).toBe(1);
+  });
+
+  it('says 0 and draws nothing while Agenda is on and no Request waits', async () => {
+    const view = await draw(listing([]), {
+      'ferrets.needs-you': { subscribe: () => () => undefined, watch: () => () => undefined, needing: () => new Map() },
+    });
     expect(view.titles()).toEqual([]);
     expect(view.total()).toBe('0|read|');
-    expect(kind.reads()).toBe(0);
   });
 });
 
