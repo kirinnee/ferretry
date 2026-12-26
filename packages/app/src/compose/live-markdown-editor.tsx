@@ -270,6 +270,8 @@ export interface LiveMarkdownEditorProps {
   readonly value: string;
   readonly markers: LiveMarkers;
   readonly placeholder?: string;
+  /** Its name for a screen reader. */
+  readonly label?: string;
   readonly disabled?: boolean;
   readonly maxHeight?: number;
   /** Receives the textarea-shaped handle once mounted, and `null` on unmount. */
@@ -296,6 +298,7 @@ export function LiveMarkdownEditor({
   value,
   markers,
   placeholder,
+  label = 'Message',
   disabled = false,
   maxHeight,
   fieldRef,
@@ -698,7 +701,7 @@ export function LiveMarkdownEditor({
     <div
       {...aria}
       aria-disabled={disabled || undefined}
-      aria-label="Message"
+      aria-label={label}
       aria-multiline="true"
       className="fy-live-editor"
       contentEditable={!disabled}

@@ -106,6 +106,7 @@ export const useOverlayOwnChat = (): string | null | undefined => useContext(Own
 const PageCovered = createContext(false);
 /** For a harness that draws a covered page without the frame. */
 export const PageCoveredProvider = PageCovered.Provider;
+export const OverlayOwnChatProvider = OwnChat.Provider;
 /**
  * For what a page shows elsewhere once it is out of sight: under an overlay it stays mounted, but nobody can see or press it. A voice
  * call's controls move to the call bar then, as they do on every other page.

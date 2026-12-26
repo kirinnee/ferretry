@@ -707,9 +707,11 @@ export function SessionChatPage({
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
                   {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
-                  // Under an item the box says whom the reply goes to (version 4: "Reply to Nova…").
+                  // Under an item the box says what its words are: the answer of this item, or (the item taken off) a message to the ferret.
                   {...(askId !== undefined && !undecided && !shutUnderAsk
-                    ? { placeholder: `Reply to ${agentName}…` }
+                    ? aboutAsk
+                      ? { placeholder: 'Answer this item', answering: ask?.topic ?? 'this item' }
+                      : { placeholder: `Reply to ${agentName}…` }
                     : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}

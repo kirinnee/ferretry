@@ -37,6 +37,7 @@ import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
+import { ItemSign, scrolledDown, useSayWaiting, WaitsInChat } from './item-sign.tsx';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -174,6 +175,8 @@ export interface ComposerProps {
    * on that ferret's chat box on every device, never under a card.
    */
   readonly draftSlot?: string;
+  /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
+  readonly answering?: string;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
   /**
@@ -437,6 +440,7 @@ export function Composer({
   placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
+  answering,
   account,
   onSent,
   onSending,
@@ -504,15 +508,9 @@ export function Composer({
   const [viewing, setViewing] = useState<string | null>(null);
   const locating = useRef(0);
   /**
-   * The draft is TAGGED with the session it belongs to, and read back through
-   * that tag.
-   *
-   * State cannot be reset from an effect without the render in between: the
-   * effect that reloads a draft on a scope change runs AFTER the commit, so a
-   * plain `useState` paints one frame of the previous session's words in the
-   * new session's textarea. Deriving the value from the tag makes that frame
-   * unrepresentable — a mismatched tag reads this scope's own stored draft —
-   * and the effect below then settles the state for every render after it.
+   * The draft is TAGGED with the session it belongs to, and read back through that tag: the effect that reloads a draft on a scope change
+   * runs AFTER the commit, so a plain `useState` paints one frame of the previous session's words in the new session's textarea. A
+   * mismatched tag reads this scope's own stored draft, and the effect below then settles the state for every render after it.
    */
   const scopeKey = daemonFerretKey(scope);
   /** The session showing now — what a send finishing after a switch is checked against. */
@@ -719,12 +717,11 @@ export function Composer({
   const holdsMore = useRef(false);
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
+  useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || holdsMore.current));
 
   const appNote = useAppDraftNote(draft, setDraft);
 
-  // Publish this composer as the quote target for its own (daemon, session).
-  // Transcript quoting addresses a scope, never "whatever textarea is visible" —
-  // two panes can belong to different daemons.
+  // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
     () =>
       isDetached
@@ -734,17 +731,11 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             replaceDraft: appNote.around(next => {
-              // A quote or an "Add to chat" delivery is a reader who is about to
-              // TYPE. Landing them in normal mode would answer their next letter
-              // with a command, so every programmatic draft delivery returns to
-              // insert — the same rule dictation follows below.
+              // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
+              // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
-              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit.
-              // Placed now it would land in the OLD draft: the live editor (Markdown and
-              // Rich text) clamps it to the old text and keeps it there through the
-              // repaint, so the reader's next word went in FRONT of the delivered
-              // reference and welded onto it. A draft that does not change has no render
-              // to wait for, so its caret goes now.
+              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit: placed now, the live editor clamps it to the OLD text,
+              // and the reader's next word went in FRONT of the delivered reference. A draft that does not change has no render to wait for.
               const changed = next !== draftRef.current;
               if (changed) {
                 pendingSelection.current = { value: next, start: next.length, end: next.length };
@@ -781,8 +772,7 @@ export function Composer({
     setError(null);
     setOccupied(null);
     setUnconfirmed(null);
-    // A mode is a property of an editing session, not of the browser tab: the
-    // reader who arrives at another session has not asked for normal mode there.
+    // A mode belongs to an editing session: the reader who arrives at another one has not asked for normal mode there.
     setVim(initialVimState);
   }, [draftStore, scope, setDraft]);
 
@@ -1433,7 +1423,7 @@ export function Composer({
       }}
     >
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
-        Message
+        {answering === undefined ? 'Message' : `Answer to ${answering}`}
       </label>
       {appNote.element}
       {typingHint === null ? null : (
@@ -1562,7 +1552,13 @@ export function Composer({
           tabIndex={-1}
           type="file"
         />
-        <div className="fy-composer-input-layer" data-vim={vimMode ? vim.mode : undefined}>
+        <div
+          className="fy-composer-input-layer"
+          data-sign={answering === undefined ? undefined : draft === '' ? 'empty' : 'words'}
+          data-vim={vimMode ? vim.mode : undefined}
+          onScrollCapture={event => event.currentTarget.toggleAttribute('data-scrolled', scrolledDown(event.target))}
+        >
+          {answering === undefined ? null : <ItemSign words={draft !== ''} />}
           {formatting ? (
             <LiveMarkdownEditor
               {...autocomplete.textareaAria}
@@ -1571,6 +1567,7 @@ export function Composer({
               elementRef={elementRef}
               fieldRef={setField}
               id={`${fieldId}-input`}
+              {...(answering === undefined ? {} : { label: `Answer to ${answering}` })}
               markers={rich ? 'hidden' : 'faint'}
               maxHeight={maxTextareaPx}
               onKeyDown={onFieldKeyDown}
@@ -1595,9 +1592,7 @@ export function Composer({
               {...autocomplete.textareaAria}
             />
           )}
-          {/* Anchored to the input layer, opening UPWARD: the composer sits at the
-              bottom of the session, so a downward list would land off-screen and
-              under the on-screen keyboard. */}
+          {/* Opens UPWARD: under the composer it would land off-screen and under the on-screen keyboard. */}
           <ComposerAutocompletePopover
             agentTasks={
               hosted
@@ -1661,13 +1656,13 @@ export function Composer({
           </span>
           <span className="fy-composer-spacer" />
           {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
-          <span className="fy-composer-agenda" data-dock-place="agenda" />
+          <span className="fy-composer-agenda" data-dock-place="agenda">
+            {draftSlot === undefined ? null : <WaitsInChat daemonId={daemonId} ferretId={ferretId} />}
+          </span>
           {vimMode ? (
             <>
-              {/* One transition, one polite announcement. The word itself is the
-                state — a colour alone would say nothing to half the readers who
-                need this most, and Escape is not reachable on a phone at all,
-                which is why the indicator is also the toggle. */}
+              {/* One polite announcement per change. The word is the state (a colour alone says nothing to many readers), and it is also
+                the toggle: a phone has no Escape. */}
               <span aria-atomic="true" aria-live="polite" className="sr-only">
                 {`${VIM_MODE_LABEL[vim.mode]} mode`}
               </span>
