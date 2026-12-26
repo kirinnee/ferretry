@@ -207,7 +207,7 @@ function BoardMessageRow({
     <article className="fy-message fy-message-user" data-board-press="" data-transcript-kind="user" {...rhythm}>
       <span className="sr-only">You pressed:</span>
       <EntryBody entry={entry} prose={body} speaker="user" />
-      <MessageFooter clock={clockOfInstant(entry.at, { now: Date.now() })} side="other" />
+      <MessageFooter clock={clockOfInstant(entry.at, { now: Date.now() })} side="own" />
     </article>
   );
   return (

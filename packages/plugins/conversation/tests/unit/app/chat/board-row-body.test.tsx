@@ -114,6 +114,10 @@ describe('a message the Board wrote', () => {
     const article = framed.root.findAll(node => node.props['data-board-press'] !== undefined)[0];
     expect(article?.props.className).toContain('fy-message-user');
     expect(framed.root.findAll(node => node.props['data-body'] !== undefined)).not.toHaveLength(0);
+    // the time stands on the owner's side, like the neighbours' (with no send record it draws only the clock)
+    expect(framed.root.findAll(node => node.props['data-message-footer'] !== undefined)[0]?.props['data-side']).toBe(
+      'own',
+    );
     await runAsync(async () => framed.unmount());
     await runAsync(async () => view.unmount());
   });
