@@ -14,7 +14,7 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import { FirstFerretStep } from '../../../app/views/first-ferret-step.tsx';
 import { attemptKey } from '../../../app/views/first-ferret-model.ts';
-import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, emit, PROJECT, refusal, scripted } from './support/client.ts';
 import { stepRecorder } from './support/step-recorder.ts';
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
@@ -105,6 +105,47 @@ const chosenRow = (mounted: Mounted): string | undefined =>
 const forget = (): void => globalThis.localStorage?.clear();
 beforeEach(forget);
 afterEach(forget);
+
+describe('the First ferret step follows a tool that becomes ready while it is open', () => {
+  it('offers the second tool once the machine says its runtimes moved, keeping the prompt and the quiet reads (red before: read once)', async () => {
+    const calls: Call[] = [];
+    let ready = catalog(CLAUDE);
+    const recorder = stepRecorder('client');
+    const client = scripted(
+      {
+        [SCAN]: scan(['/work/atlas']),
+        [RUNTIMES]: () => ready,
+        [LIST]: [],
+        [FOLDERS]: home,
+      },
+      calls,
+    );
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+    expect(mounted.container.querySelector('[data-first-ferret-runtime]')).toBeNull();
+    // Something is typed: it must stay.
+    const box = prompt(mounted);
+    await interact(async () => {
+      box.value = 'my own first job';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    ready = catalog(CLAUDE, CODEX);
+    const before = calls.filter(call => call.route === RUNTIMES).length;
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-first-ferret-runtime]') !== null,
+      'the tool dropdown, now that two tools are ready',
+      interact,
+    );
+    const again = calls.filter(call => call.route === RUNTIMES);
+    expect(again.length).toBeGreaterThan(before);
+    // The background read is quiet, and the scan (the folders) is not read again.
+    expect(again.at(-1)?.quiet).toBe(true);
+    expect(calls.filter(call => call.route === SCAN)).toHaveLength(1);
+    expect(prompt(mounted).value).toBe('my own first job');
+    await mounted.unmount();
+  });
+});
 
 describe('the First ferret step names runtimes as Settings does', () => {
   it('asks for the names the owner gave: a runtime renamed "Work" is "Work", the other on its login "Claude"', async () => {
