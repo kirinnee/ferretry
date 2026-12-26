@@ -440,3 +440,13 @@
   object-fit: cover;
   object-position: top;
 }
+.u-win.crop img {
+  object-position: 0 calc(0px - var(--skip, 0px));
+}
+.u-win.pad {
+  padding: 16px;
+  background: var(--appbg);
+}
+.u-win.pad img {
+  border-radius: 8px;
+}
