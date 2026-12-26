@@ -6,11 +6,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { agendaAnswerMessage, deliveryText } from '@ferretry/core-asks/contract/v2';
+import { agendaAnswerMessage, deliveryText, readAgendaReply } from '@ferretry/core-asks/contract/v2';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { ferretQuery } from '../../../app/lib/ask-find.ts';
+import { AgendaReplyCards } from '../../../app/components/agenda-message.tsx';
 import { createAgendaMessagePanel } from '../../../app/views/agenda-message-panel.tsx';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 import { AGENDA_SCREENS, click, goTo, listRequests, mountShell, tableOf } from '../../support/app/agenda-mount.tsx';
@@ -112,6 +113,24 @@ describe('the reply card', () => {
     expect(textOf(root, '.fy-agenda-msg-raw')).toBe(text);
     await click(root, { text: 'Hide sent text' });
     expect(root.querySelector('.fy-agenda-msg-raw')).toBeNull();
+  });
+
+  it('copies exactly what the ferret was sent', async () => {
+    const wrote: string[] = [];
+    const text = '^A6 Go with the blue one.';
+    const reply = readAgendaReply(text);
+    if (reply === undefined) throw new Error('the reader did not read its own plain form');
+    mounted = await mountShell(
+      <AgendaReplyCards
+        reply={reply}
+        text={text}
+        titleOf={() => undefined}
+        write={async value => void wrote.push(value)}
+      />,
+      AGENDA_SCREENS as never,
+    );
+    await click(mounted.container, '[data-onboarding-copy="Copy the sent text"]');
+    expect(wrote).toEqual([text]);
   });
 });
 

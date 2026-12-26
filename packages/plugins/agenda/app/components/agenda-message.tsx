@@ -18,7 +18,7 @@
 import { type AgendaReply, type AgendaReplyKind, type AgendaReplyPart } from '@ferretry/core-asks/contract/v2';
 import { Check } from 'lucide-react';
 import { useId, useState } from 'react';
-import { Markdown, useReferenceSurface } from '../shell.ts';
+import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
 
 /** The title of an item the text did not name, when the app holds it; `undefined` when it does not. */
 export type ReplyTitleLookup = (id: string) => string | undefined;
@@ -97,10 +97,13 @@ export function AgendaReplyCards({
   reply,
   text,
   titleOf,
+  write = browserClipboardWriter(),
 }: {
   readonly reply: AgendaReply;
   readonly text: string;
   readonly titleOf: ReplyTitleLookup;
+  /** The clipboard the copy control writes through; the browser's by default. */
+  readonly write?: ClipboardWriter;
 }) {
   const [raw, setRaw] = useState(false);
   const rawId = useId();
@@ -120,6 +123,7 @@ export function AgendaReplyCards({
         >
           {raw ? 'Hide sent text' : 'Show sent text'}
         </button>
+        <CopyButton label="Copy the sent text" text={text} write={write} />
       </div>
       {raw ? (
         <pre className="fy-agenda-msg-raw" id={rawId}>

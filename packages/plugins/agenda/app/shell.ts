@@ -11,7 +11,18 @@
  * `lib/ferret-view.ts`), re-exported here under today's names so the files that read them change no import.
  */
 
-export { Button, cn, ContextMenu, RouteLink, SelectBox, Textarea, useDialogFocus } from '@ferretry/app/ui';
+export {
+  browserClipboardWriter,
+  Button,
+  type ClipboardWriter,
+  cn,
+  ContextMenu,
+  CopyButton,
+  RouteLink,
+  SelectBox,
+  Textarea,
+  useDialogFocus,
+} from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
   type ChangeReads,
