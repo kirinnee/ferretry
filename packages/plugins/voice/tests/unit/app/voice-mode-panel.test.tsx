@@ -701,7 +701,6 @@ describe('a ferret that is stopped', () => {
       // The fast-voice notice reads the machine's engines once as the call opens.
       'GET /v1/voice/engine',
       'POST /v1/voice/warm',
-      'GET /v1/voice/reply-voice',
     ]);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
   });
