@@ -18,7 +18,7 @@ describe('the answer queue of a scripted world', () => {
     const armed = spyOn(globalThis, 'setTimeout');
     try {
       const posted = await world.runtime.answers.post(
-        world.runtime.daemon as never,
+        (world.runtime as unknown as { readonly daemon: string }).daemon as never,
         { id: 'A2', type: 'choice', title: 'Agenda 2', about: { kind: 'machine' } } as never,
         { route: 'round', body: { etag: 'e1', reply: { type: 'later' } } },
       );
