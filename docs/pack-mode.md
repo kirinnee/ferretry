@@ -246,7 +246,7 @@ The owner's own routing text has its **own room**, apart from all of the above: 
 
 ## The routing prompt
 
-ONE setting says which model runs which kind of sub-task: `prompt` in `config/models-guide.yaml`, plain text of
+ONE setting says which model runs which kind of sub-task: `routing` › `prompt` in `config/packs.yaml`, plain text of
 at most **4,000 characters** (one constant, `MAX_ROUTING_PROMPT_CHARS`, which the ban reader reads to as well; it was 1,200 until 2026-12-25). Both deciders read the same text, in either mode:
 
 - **The asking ferret** reads it whole in the Pack section of its system prompt, and again in `fy recommend`.
@@ -278,7 +278,7 @@ prompt: |
   clean-up, or wrote one (`mode: generate`); `fy recommend` and the settings page say so. Saving the prompt by hand drops it — the text is the
   owner's own words again.
 - **Tolerant read, strict write.** A prompt longer than 4,000 characters does not check, and the last good
-  version stays in effect. The same holds for a 4,000-character text read by an OLDER build (limit 1,200): there it does not check and the last good version stays in effect until that build is updated. A routing prompt never loosens anything (it widens nothing a ferret may do or
+  version stays in effect. An OLDER build (limit 1,200) that reads a text over 1,200 characters does not check the WHOLE `packs.yaml`, and its last good copy is the same long text: nothing of the file is in effect there, so every Pack setting falls back to its default (Pack mode on, 20 / 4 / depth 2) until the text is shortened to 1,200 characters or the build is updated, and the app cannot save a Pack setting there meanwhile. The file itself stays whole. Shorten a long routing prompt before going back a version. A routing prompt never loosens anything (it widens nothing a ferret may do or
   spend), so an edit is never held.
 
 ### Migration
@@ -289,7 +289,7 @@ first daemon start with this version renders an old guide into one prompt, **onc
 
 1. Both files are copied whole, as they were, into `state/pack-routing-migration-<when>.json` — first, so
    nothing is lost even if a write after it fails.
-2. `models-guide.yaml` gets `prompt`: the old use cases, each with its first three candidates and their
+2. `packs.yaml` gets `routing` › `prompt`: the old use cases, each with its first three candidates and their
    efforts, best first (a guide that named none ran on the catalogs' guide, so the default prompt stands in),
    then the old routing prompt, then the routing preferences. When that is longer than 4,000 characters the
    use cases are kept whole and the prose is cut at a sentence, and the daemon's log says so. The old keys

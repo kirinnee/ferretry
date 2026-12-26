@@ -33,6 +33,37 @@ describe('which model --auto starts on', () => {
     });
   });
 
+  test('a first name that cannot run is said to be passed over, with its own reason, and a ready first name says nothing of it', () => {
+    const refused = option('a', {
+      named: 1,
+      ready: false,
+      refusal: { code: 'not_logged_in', message: 'a-rt needs signing in.' },
+    });
+    const answer = choose([refused, option('b', { named: 2 }), option('c', { named: 3 })]);
+    expect(answer).toMatchObject({
+      ok: true,
+      model: 'b',
+      why: 'Chosen: B on b-rt: the first ready model the routing prompt names. Passed over: A (a-rt needs signing in).',
+      alternatives: [
+        {
+          model: 'c',
+          why: 'Chosen: C on c-rt: the next ready model the routing prompt names. Passed over: A (a-rt needs signing in).',
+        },
+      ],
+    });
+    // A refusal with no message still says the model was passed over, and a forbidden or unnamed one never is.
+    const bare = choose([
+      option('a', { named: 1, ready: false }),
+      option('x', { named: 2, ready: false, forbidden: true }),
+      option('y', { ready: false }),
+      option('b', { named: 3 }),
+    ]);
+    expect(bare).toMatchObject({
+      ok: true,
+      why: 'Chosen: B on b-rt: the first ready model the routing prompt names. Passed over: A (not ready).',
+    });
+  });
+
   test('the others the prompt names follow in its order, each model once, and never an unnamed or forbidden one', () => {
     const answer = choose([
       option('c', { named: 3 }),
