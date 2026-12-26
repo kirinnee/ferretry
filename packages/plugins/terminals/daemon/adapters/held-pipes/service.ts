@@ -181,7 +181,7 @@ export class HeldPipes implements HeldPipesApi {
       if (format !== String(HELD_PIPE_FORMAT))
         return ok(await this.#otherFormat(ferret, generation, pid, start, format));
       const erased = await files.erased(name);
-      if (at !== 'start' && at.offset < erased) return ok({ kind: 'erased', generation, erased });
+      if (at !== 'start' && at.offset < erased) return ok<HeldReattached>({ kind: 'erased', generation, erased });
       const child = await this.#child(ferret, generation, pid, start, pane, at === 'start' ? erased : at.offset);
       return child === undefined ? err('unreadable') : ok(child);
     });

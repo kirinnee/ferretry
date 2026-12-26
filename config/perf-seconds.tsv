@@ -129,6 +129,7 @@ packages/plugins/runtimes/tests/perf/daemon/resolved-view.test.ts	8.6
 packages/plugins/runtimes/tests/perf/lib/account-layering-expansion.test.ts	0.1
 packages/plugins/runtimes/tests/perf/lib/account-scope-memo.test.ts	0.1
 packages/plugins/terminals/tests/perf/daemon/held-pipes-idle.test.ts	6.1
+packages/plugins/terminals/tests/perf/daemon/held-pipes-resting.test.ts	10.5
 packages/plugins/terminals/tests/perf/daemon/masking/masked-callers.test.ts	1.6
 packages/plugins/terminals/tests/perf/daemon/masking/tail-capture.test.ts	0.1
 packages/plugins/terminals/tests/perf/daemon/terminal/redacted-capture.test.ts	2.6
