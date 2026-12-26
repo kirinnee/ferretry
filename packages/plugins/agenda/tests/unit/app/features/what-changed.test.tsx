@@ -264,6 +264,40 @@ describe('one object at a time', () => {
     expect(root.querySelector('[data-change="premise"]')?.textContent).not.toContain('Premise v1');
   });
 
+  it('a rewrite while it is open on a page closes it, and the keyboard stays in the field he types in', async () => {
+    let etag = 'A1.v2';
+    const w = askWorld({ '': page([]) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 2 });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () => ({ etag, previous: STAMP, topic: topic(`Premise of ${etag}`) }),
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: etag, topic: topic('Premise before') }),
+    };
+    const table = tableOf(w);
+    mounted = await mountShell(
+      <>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        <textarea data-typing="" />
+      </>,
+    );
+    const root = mounted.container;
+    await openChanges(root);
+    expect(root.querySelector('[data-change="premise"]')).not.toBeNull();
+    expect(asked(w, 'GET /v1/topics/:id/previous')).toBe(1);
+    const typing = root.querySelector('[data-typing]') as HTMLTextAreaElement;
+    typing.focus();
+
+    etag = 'A1.v3';
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 3 });
+    w.changed();
+    await spin();
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
+    expect(document.activeElement).toBe(typing);
+    // Nothing was compared again by itself; the next press compares the new version.
+    expect(asked(w, 'GET /v1/topics/:id/previous')).toBe(1);
+    await openChanges(root);
+    expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('A1.v3');
+  });
+
   /** One page held open on a topic written once, rewritten while it stays mounted; `rows` is what the open list holds meanwhile. */
   const keptOpen = async (rows: ReturnType<typeof row>[], why: readonly [string, string] = ['Premise', 'Premise']) => {
     let rewritten = false;

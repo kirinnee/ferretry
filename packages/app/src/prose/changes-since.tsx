@@ -172,18 +172,30 @@ export function ChangesSince({
   const wanted = door?.wanted === true;
   const place = useRef<HTMLElement | null>(null);
   useEffect(() => onKnown?.(has), [has, onKnown]);
-  // Asked for: read and brought into view. A rewrite closes it, and the page is told, so the next press opens the new comparison.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once per press and per version
+  /** What the open comparison was asked for: a press opens it, a rewrite only closes it. */
+  const askedFor = useRef<string | undefined>(undefined);
+  // Asked for: read and brought into view. A rewrite closes it and leaves the keyboard where it is; the page is told, so the next press
+  // opens the new comparison.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once per press
   useEffect(() => {
-    if (!wanted || !has) return;
+    if (door === undefined) return;
+    if (!wanted) {
+      askedFor.current = undefined;
+      setOpened({ kind: 'closed' });
+      return;
+    }
+    if (!has || (askedFor.current !== undefined && askedFor.current !== identity)) {
+      onClose?.();
+      return;
+    }
+    if (askedFor.current === identity) return;
+    askedFor.current = identity;
     open();
     place.current?.focus({ preventScroll: true });
     place.current?.scrollIntoView?.({ block: 'start' });
-    return () => {
-      setOpened({ kind: 'closed' });
-      onClose?.();
-    };
   }, [wanted, has, identity]);
+  // Another item: the page's own word for "open" goes with this one.
+  useEffect(() => () => onClose?.(), [onClose]);
   if (!has || (door !== undefined && !wanted)) return null;
   return (
     <section
