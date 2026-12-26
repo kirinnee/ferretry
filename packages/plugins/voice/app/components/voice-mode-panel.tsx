@@ -55,7 +55,7 @@ import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
@@ -165,6 +165,11 @@ export function VoiceModeSlot({
   // opened". A call with another ferret ends here, before this chat seats itself, and what the device was still saying goes quiet.
   // Once per opening: a re-seat (a new client) or a re-render never asks again.
   const reader = useReadAloudController();
+  // One object for as long as the client is the same: the notice reads the machine once per call, not once per render.
+  const callClient = useMemo(
+    () => (client.call === undefined ? undefined : { call: client.call, socket: client.socket }),
+    [client.call, client.socket],
+  );
   const board = call?.board;
   useLayoutEffect(() => {
     if (board?.opened(ferretId) === true) reader.stop('person');
@@ -212,9 +217,9 @@ export function VoiceModeSlot({
           </button>
         </p>
       )}
-      {state.active && client.call !== undefined ? (
+      {state.active && callClient !== undefined ? (
         // The first Talk with the slow voice: ONE notice with ONE press for both parts (nothing is downloaded without it).
-        <FastVoiceNotice client={{ call: client.call, socket: client.socket }} />
+        <FastVoiceNotice client={callClient} />
       ) : null}
       {hosted && call !== undefined ? (
         // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
