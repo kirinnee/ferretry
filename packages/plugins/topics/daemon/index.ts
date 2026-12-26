@@ -24,7 +24,8 @@ export default implementDaemon(manifest, {
     const handlers = needs.asks.topicRoutes;
     // Topics mode (per ferret): its own small file; a helper follows its lead; a switch that cannot be read counts as on.
     const store = new StateModeStore(kernel.state, manifest.data.state[0] as unknown as ModesStateFile);
-    const topicsOn = modeOnFor(store, needs.ferrets);
+    // A switch that cannot be read throws here: the readers of a right (merge, plan, "own") take that as off, the ones that make a topic take it as on.
+    const topicsOn = modeOnFor(store, needs.ferrets, 'throw');
     const modes = modeSwitchServiceFor(
       { key: 'topics', name: 'Topics mode', lines: TOPICS_SWITCH },
       store,

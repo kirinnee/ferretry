@@ -23,11 +23,12 @@ export interface ModeStore {
 }
 
 /**
- * Whether a part is on for a ferret. A helper follows its lead, up to the ferret with no parent; a switch that cannot be read counts as on,
- * because a thing too many loses nothing. The walk is bounded, so a loop in the records ends it.
+ * Whether a part is on for a ferret. A helper follows its lead, up to the ferret with no parent. A switch that cannot be read counts as ON by
+ * default, because a thing too many loses nothing; `unreadable: 'throw'` lets the failure through, for a part whose off shuts a RIGHT (Topics: its
+ * readers of a right take a throw as off, and the ones that make a thing take it as on). The walk is bounded, so a loop in the records ends it.
  */
 export const modeOnFor =
-  (store: Pick<ModeStore, 'recorded'>, ferrets: Pick<FerretsApi, 'get'>) =>
+  (store: Pick<ModeStore, 'recorded'>, ferrets: Pick<FerretsApi, 'get'>, unreadable: 'on' | 'throw' = 'on') =>
   async (ferret: string): Promise<boolean> => {
     try {
       let top = ferret;
@@ -37,7 +38,8 @@ export const modeOnFor =
         top = parent;
       }
       return (await store.recorded(top)) ?? true;
-    } catch {
+    } catch (error) {
+      if (unreadable === 'throw') throw error;
       return true;
     }
   };

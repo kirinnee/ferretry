@@ -74,6 +74,18 @@ describe('the three sentences', () => {
   });
 });
 
+describe('a damaged modes file with the real store', () => {
+  test('reads as on by default and throws when asked to: a right then reads it as off', async () => {
+    const { modeOnFor } = await import('../../../contract/mode-switch-wiring.ts');
+    const { StateModeStore } = await import('../../../contract/mode-switch.ts');
+    const damaged = { read: async () => ({ ok: false, error: { sentence: 'modes.json is damaged' } }) } as never;
+    const store = new StateModeStore(damaged, {} as never);
+    const ferrets = { get: async () => ({ id: 'f1' }) as never };
+    expect(await modeOnFor(store, ferrets)('f1')).toBe(true);
+    await expect(modeOnFor(store, ferrets, 'throw')('f1')).rejects.toThrow('damaged');
+  });
+});
+
 describe('modeOnFor', () => {
   const ferrets = (parents: Record<string, string | undefined>) => ({
     get: async (id: string) => (id in parents ? ({ id, parent: parents[id] } as never) : undefined),
