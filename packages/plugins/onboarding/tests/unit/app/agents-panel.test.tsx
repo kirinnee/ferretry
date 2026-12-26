@@ -146,9 +146,11 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('claude-code').click());
+    // CHANGED ROW: Next starts the install and the page stays (a SaidOnPage) on its installing page.
     await interact(async () => {
-      await held.save?.();
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
     expect(installs()).toHaveLength(1);
     expect(installs()[0]?.options).toEqual({
       body: {
@@ -167,12 +169,12 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('claude-code').click());
-    let failure = '';
+    // CHANGED ROW: the failure is said on the failed row (its whole sentence behind "Why"), not thrown from Next.
     await interact(async () => {
-      await held.save?.().catch((error: unknown) => {
-        failure = error instanceof Error ? error.message : '';
-      });
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
+    const failure = view?.container.querySelector('[data-install-item="claude-code"]')?.textContent ?? '';
     expect(failure).toContain('Claude Code could not be installed: It needs admin rights.');
     expect(failure).toContain('sudo install claude');
   });
@@ -183,12 +185,12 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('opencode').click());
-    let failure = '';
+    // CHANGED ROW: said on the failed row, not thrown from Next.
     await interact(async () => {
-      await held.save?.().catch((error: unknown) => {
-        failure = error instanceof Error ? error.message : '';
-      });
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
+    const failure = view?.container.querySelector('[data-install-item="opencode"]')?.textContent ?? '';
     expect(failure).toContain('OpenCode could not be installed: The download could not be saved.');
     expect(failure).not.toContain('run:');
     expect(failure).not.toMatch(/npm/i);
