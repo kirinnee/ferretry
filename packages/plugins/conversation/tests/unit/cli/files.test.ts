@@ -29,6 +29,26 @@ describe('shellFiles', () => {
     await expect(files.readAttachment('x/empty.png')).rejects.toThrow('attachment x/empty.png is empty');
   });
 
+  it('names the attachment path when its bytes cannot be read (exit 2), never the runtime stack', async () => {
+    const files = shellFiles({
+      readBytes: async path => {
+        if (path === 'gone.png') throw new Error('EACCES: permission denied');
+        return new Uint8Array([104, 105]);
+      },
+    });
+    const refused = await files.readAttachment('gone.png').catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(CommandError);
+    expect((refused as CommandError).message).toBe('cannot read attachment gone.png: EACCES: permission denied');
+    expect((refused as CommandError).exitCode).toBe(2);
+    // a reader that throws something that is no Error is named by its text
+    const odd = shellFiles({
+      readBytes: async () => {
+        throw 'disk gone';
+      },
+    });
+    await expect(odd.readAttachment('b.png')).rejects.toThrow('cannot read attachment b.png: disk gone');
+  });
+
   it('a host with no reader says so instead of failing in the dark', async () => {
     const files = shellFiles({});
     await expect(files.readText('a.md')).rejects.toBeInstanceOf(CommandError);

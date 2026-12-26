@@ -30,7 +30,7 @@ const ICON_PROPS = { size: 18, strokeWidth: 1.75, focusable: false } as const;
 
 /** One glyph per kind, and the one-line wording a tile shows (the full sentence stays on its hover and for assistive tech). */
 const TILE: Readonly<Record<NotificationCategory, { readonly icon: ReactNode; readonly line: string }>> = {
-  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A ferret is waiting on you' },
+  'needs-you': { icon: <BellRing {...ICON_PROPS} />, line: 'A plan or a question waits. Requests still ring.' },
   finished: { icon: <CircleCheck {...ICON_PROPS} />, line: 'A ferret completed' },
   failed: { icon: <CircleAlert {...ICON_PROPS} />, line: 'A ferret failed or stalled' },
   'new-device': { icon: <Smartphone {...ICON_PROPS} />, line: 'Another browser was paired' },

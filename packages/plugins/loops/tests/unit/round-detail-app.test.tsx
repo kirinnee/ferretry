@@ -42,7 +42,6 @@ describe('the loops-owned rounds panel', () => {
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'deadline' },
         ledger: held,
-        queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
         round: { ...ROUND, missed: true },
         decision: STALLED_TRIP,
         watch: WATCH,
@@ -57,7 +56,6 @@ describe('the loops-owned rounds panel', () => {
     ]);
     for (const text of [
       'Needs',
-      'To verify',
       'Small notes, not fixed',
       'Recorded judge outcome',
       'stop',

@@ -739,9 +739,10 @@ the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page 
 rather than _until midnight_. An investigation it holds back is queued, never dropped; a flag Jev is not
 asked about is passed on as it would be with the cap hit. Jev is priced at
 `guard.usdPerMillionInputTokens` (default **$0.042** per million input tokens, output free, per docs.typesafe.ai/models.md as of 2026-10-29; a setting because the price can change). An investigation is
-priced from its own transcript once analytics has read it; until then it counts at the average priced
-investigation, for the cap only. The status's savings line — (Jev's leaves + the acts it did alone) × that
-average, minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
+priced from its own transcript once analytics has read it; until then it counts at the DEAREST investigation ever
+priced and at least $1.00, for the cap only (the day's and the hour's share alike; a look that already runs is never stopped
+by it, and the real price replaces the estimate the moment it lands). The status's savings line — (Jev's leaves + the acts it did alone) × that
+average (the honest one, never the estimate), minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
 Jev acting: an act costs the one Jev answer it came from.
 
 **Daily history, and who acted.** The state keeps a rollup per UTC day (`daily`, the last 14 days; the status's
@@ -953,6 +954,8 @@ autoMigrate:
   a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
+- **One question for a login that ended.** When the source or a target is not marked "Allow automatic moves", the first ferret of an ended login asks you ONE question ("Move X to Y?"); the other ferrets of the same end wait behind it, and each one's lead is told once. A **Yes** moves every one of them onto the login you said Yes to, each once, without asking again; a **No** leaves them all where they are until the login is signed in and ends anew. The question closes by itself when the login is signed in again before you answered, and a Yes in that very minute moves nothing and says the login works again. A restart in between keeps all of it (the memory is in the ledger).
+- **A No is kept for the login.** Your No to a question about a login (an ended one, or one at its limit) holds for every ferret of that login for that end or that limit — also when the ferret it was asked about has since stopped, and also between two logins marked allowed. A new sign-in, or a later limit, is asked anew. **The terminal's own sign-in is never offered in a question** (a move to it is always refused, because its account is not read): if it is the only login left, the ferret is "no login could take it" with one line to its lead.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and
   investigations off (a rule, listed as an `auto` resume under Recent triggers; once per reset; only while
   `mayActAlone.resume` is on, and never under something of yours). The same one notice says when, in Pacific time.
@@ -1095,6 +1098,17 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+## The `build:` block of the loop settings
+
+`loops.yaml` (the machine) and `loop-projects/<id>.yaml` (one project) may carry a `build:` block beside their other keys: the numbers of the loop
+([loops-rebuild.md](loops-rebuild.md) names each key and its default). A key a project names replaces the machine's, key by key (the three `minutes` one by one); a key nobody names is the
+default. A file without the block reads exactly as before, and a key that is not in the block is refused.
+
+**What is held for the owner:** a number going DOWN applies at once (`rounds`, `thinkAfter`, `sentBack`, `minutes.builder`, `minutes.reviewer`, `minutes.other`).
+Everything else waits for a confirm: any of them going up, `makers`, `areas` and the command list `quickFix` (a command runs as the lead, so a
+list is judged as one value and its commands are never quoted in the sentence). The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block REPLACES the machine's values, and the project's own file cannot see the machine's, so a default is no yardstick for it: in a project file every key of `build:` that is new or changed waits, except a number that goes down from the number the same file had. That holds for a FIRST project file too, so a first file with fewer rounds waits as well: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
+edit: `fy config confirm <file>`, or Settings › Files with a passkey. There is no settings page: a ferret or a person edits the file.
+
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
@@ -1121,6 +1135,7 @@ The one place the keys are listed, one key a row, so that work which makes a set
 | `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.maxRuns`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.concurrent`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `run.minutes`                                                                 | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `haltAfter`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `selfHalt`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
