@@ -44,8 +44,8 @@ async function payNotices(
   for (const member of row.noticesOwed ?? []) {
     // Recheck after every await: a late proof cancels any not-yet-sent failure notice.
     const before = await current();
-    if (before === undefined) return;
-    if (!before.noticesOwed?.some(owed => owed.from === member.from && owed.sendId === member.sendId)) continue;
+    if (before?.noticesOwed?.some(owed => owed.from === member.from && owed.sendId === member.sendId) !== true)
+      continue;
     await send(member, before);
     const after = await current();
     if (after === undefined) return;

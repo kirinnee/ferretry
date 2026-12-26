@@ -931,19 +931,22 @@ describe('BG-052 / BG-053 what a look cannot prove, it does not claim', () => {
   });
 
   test('a peer send told as lost that arrived after all: its sender hears that once, and nothing is typed again', async () => {
-    const { host, ferrets, api, stored, advance } = await conversation();
+    const { host, ferrets, api, row, stored, advance } = await conversation();
     ferrets.transcript = [otherEntry];
     await api().send(F1, { kind: 'ferret', ferret: F2 }, { message: 'FIXTURE peer late', sendId: 's-peer-late' });
     await advance(200_000, 5_000);
-    const row = await stored('s-peer-late');
-    expect(row).toMatchObject({ fate: 'timed_out', attempt: 2 });
+    const lost = await stored('s-peer-late');
+    expect(lost).toMatchObject({ fate: 'timed_out', attempt: 2 });
     const typedBefore = ferrets.typed.filter(text => text.includes('FIXTURE peer late')).length;
 
     ferrets.transcript = [
       otherEntry,
-      { id: 'late', role: 'user', at: row?.attemptAt as Instant, text: row?.matchText ?? row?.message ?? '' },
+      { id: 'late', role: 'user', at: lost?.attemptAt as Instant, text: lost?.matchText ?? lost?.message ?? '' },
     ];
-    await advance(200_000, 5_000);
+    // A settled send has no timer of its own: the next look at this ferret (a read of its sends, a send to it, a boot) finds it.
+    await row('s-peer-late');
+    await row('s-peer-late');
+    await advance(3_000);
 
     expect(await stored('s-peer-late')).toMatchObject({ fate: 'delivered' });
     const told = ferrets.typed.filter(text => text.includes('did arrive'));
