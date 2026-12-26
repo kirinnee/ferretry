@@ -11,6 +11,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import { deviceControls } from '@ferretry/app';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
@@ -250,9 +251,11 @@ const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     params.get('item') === '1' ? (
-      <div className="fy-main" style={{ height: '100vh' }}>
-        <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
-      </div>
+      <RouterProvider>
+        <div className="fy-main" style={{ height: '100vh' }}>
+          <AskPage ask={ITEM.id} onBack={() => undefined} runtime={runtime} />
+        </div>
+      </RouterProvider>
     ) : (
       <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
     ),

@@ -203,7 +203,9 @@ describe('an item on the ask page', () => {
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
     const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(12)}The last word.`;
-    const { root } = await open(saying(choicePage(), { premise: more }), { title: 'Pick the gate colour' });
+    const { root } = await open(saying(choicePage({ need: 'Moss or plum?' }), { premise: more }), {
+      title: 'Pick the gate colour',
+    });
     const about = root.querySelector('[data-ask-part="about"]') as HTMLElement;
     expect(about.textContent).toContain('The last word.');
     expect(about.querySelector('[data-brief]')).not.toBeNull();

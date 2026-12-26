@@ -1317,7 +1317,8 @@ export function AskPage({
             ) : null}
             {readyRound === undefined ? null : (
               <ItemRoundAsk
-                need={once.need ?? null}
+                // A to-do and a long form are answered in their own parts; every other ask stands in one box with its answers.
+                need={itemAnswers ? (once.need ?? null) : null}
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
@@ -1347,7 +1348,7 @@ export function AskPage({
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {once.need === undefined || open || itemPage !== undefined ? null : (
+                {once.need === undefined || open || itemAnswers ? null : (
                   <AskSection
                     docKey={`agenda:${id}:need`}
                     label="What I needed from you"
@@ -1363,13 +1364,8 @@ export function AskPage({
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-                // Where the ask's words are left out (the title says them), the heading stands over the answers.
                 titled={
-                  itemPage === undefined ||
-                  (!itemAnswers &&
-                    partShown(itemPage, 'need') &&
-                    itemPage.need !== undefined &&
-                    once.need === undefined)
+                  itemPage === undefined || (!itemAnswers && partShown(itemPage, 'need') && itemPage.need !== undefined)
                 }
                 closing={
                   sure
@@ -1397,13 +1393,15 @@ export function AskPage({
                       }
                 }
                 note={note}
-                onAsk={onAsk === undefined ? undefined : () => onAsk('What I need from you', need ?? subject.title)}
+                onAsk={
+                  onAsk === undefined ? undefined : () => onAsk('What I need from you', once.need ?? subject.title)
+                }
                 owned={card}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
                 why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
               >
-                {once.need === undefined || itemPage !== undefined ? null : (
+                {once.need === undefined || itemAnswers ? null : (
                   <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
                 )}
                 {after === undefined || itemAnswers ? null : (
