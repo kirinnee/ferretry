@@ -223,7 +223,8 @@ let
           esac
         done
       '';
-      compileFlags = " \"\${hosted_app_defines[@]}\"" + extraCompileFlags;
+      # The app's defines come last: scripts/validate/hosted-app-origin.sh reads them at the end of every compile line.
+      compileFlags = extraCompileFlags + " \"\${hosted_app_defines[@]}\"";
     in
     pkgs.stdenvNoCC.mkDerivation {
       inherit src postInstall;
