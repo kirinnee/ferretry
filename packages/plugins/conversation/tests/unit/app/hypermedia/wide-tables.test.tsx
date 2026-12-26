@@ -9,6 +9,9 @@ import { readFileSync } from 'node:fs';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
+/** A stylesheet of the plugin, without its comments. */
+const sheet = (path: string): string =>
+  readFileSync(new URL(`../../../../app/${path}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '');
 const TABLE = '| What | Where |\n| --- | --- |\n| Lamps | Over the street |';
 let mounted: Awaited<ReturnType<typeof mount>> | undefined;
 afterEach(async () => {
@@ -49,6 +52,27 @@ describe('a table in a message', () => {
     expect(slide(box, 965, 965, 0)).toBeUndefined();
   });
 
+  it('that fits has no edge at all: nothing is marked, and only a marked box is faded', async () => {
+    const [box] = await draw(TABLE);
+    if (box === undefined) throw new Error('no table');
+    expect(slide(box, 360, 360, 0)).toBeUndefined();
+    // A pixel of rounding is no slide.
+    expect(slide(box, 360, 361, 0)).toBeUndefined();
+    expect(
+      sheet('hypermedia/dh-theme.css')
+        .match(/[^{}]+\{[^{}]*mask-image/gu)
+        ?.map(rule => rule.trim().split(' {')[0]),
+    ).toEqual(['.fy-hm .dh-doc .table-wrap[data-fy-more]']);
+  });
+
+  it('keeps its words whole; a long word or link anywhere else in a message still breaks, or the chat would slide sideways', () => {
+    const rules = sheet('hypermedia/dh-theme.css').match(/[^{}]+\{[^{}]*overflow-wrap:[^;]*;/gu) ?? [];
+    expect(rules.map(rule => rule.trim().replace(/\s+/gu, ' '))).toEqual([
+      '.fy-hm .dh-doc .table-wrap { overflow-wrap: break-word;',
+    ]);
+    expect(sheet('chat/chat.css')).toMatch(/\n\.fy-message \{[^}]*overflow-wrap: anywhere;/u);
+  });
+
   it('is marked by its own slide, not by its neighbour’s', async () => {
     const [first, second] = await draw(`${TABLE}\n\nAnd:\n\n${TABLE}`);
     if (first === undefined || second === undefined) throw new Error('two tables');
@@ -58,13 +82,11 @@ describe('a table in a message', () => {
   });
 
   it('is faded by the theme at that edge', () => {
-    const theme = readFileSync(new URL('../../../../app/hypermedia/dh-theme.css', import.meta.url), 'utf8');
+    const theme = sheet('hypermedia/dh-theme.css');
     for (const edge of ['start', 'end'])
       expect(theme).toContain(
         `.table-wrap:is([data-fy-more='${edge}'], [data-fy-more='both']) {\n  --fyhm-more-${edge}: 28px;`,
       );
-    // A chat message breaks words anywhere; a table must not, or it never slides.
-    expect(theme).toContain('.fy-hm .dh-doc .table-wrap {\n  overflow-wrap: break-word;\n}');
     expect(theme).toMatch(/\.table-wrap\[data-fy-more\] \{\n {2}mask-image: linear-gradient\(/u);
   });
 });
