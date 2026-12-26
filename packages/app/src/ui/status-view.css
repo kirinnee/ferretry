@@ -1,0 +1,216 @@
+/* WHAT IS LEFT (status-view.tsx). The number is the first thing seen, its refresh the second. Tokens only, no new colours; no text
+   under 12 px; the one button is 44 px high (the caller's). Rows stack on a phone and put the 5 h and the week side by side where
+   the container is wide enough (it measures itself, never the window). */
+.fy-status__total,
+.fy-status__block,
+.fy-status__glance {
+  container: fy-status / inline-size;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.fy-status__total {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--panel, var(--surface));
+}
+.fy-status__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.fy-status__big {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.fy-status__num {
+  font-size: max(48px, calc(var(--text-display) * 2.2));
+  font-weight: var(--weight-strong);
+  line-height: 1;
+}
+.fy-status__num--small {
+  font-size: max(34px, calc(var(--text-display) * 1.6));
+}
+.fy-status__big[data-tone='warn'] .fy-status__num {
+  color: var(--warn);
+}
+.fy-status__big[data-tone='err'] .fy-status__num {
+  color: var(--err);
+}
+.fy-status__left {
+  color: var(--muted);
+  font-size: max(15px, var(--text-md));
+  font-weight: var(--weight-medium);
+}
+.fy-status__none {
+  color: var(--muted);
+  font-size: max(18px, var(--text-md));
+  font-weight: var(--weight-strong);
+}
+.fy-status__refill {
+  display: grid;
+  gap: 2px;
+  font-size: max(14px, var(--text-md));
+}
+.fy-status__refill span {
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-status__track {
+  height: 12px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.fy-status__fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.fy-status__track[data-tone='warn'] .fy-status__fill {
+  background: var(--warn);
+}
+.fy-status__track[data-tone='err'] .fy-status__fill {
+  background: var(--err);
+}
+.fy-status__line,
+.fy-status__said,
+.fy-status__glance-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+  line-height: 1.45;
+}
+.fy-status__glance-line b {
+  color: var(--fg);
+}
+.fy-status__block {
+  display: grid;
+  gap: 8px;
+}
+.fy-status__h {
+  margin: 0;
+  font-size: max(15px, var(--text-md));
+  font-weight: var(--weight-strong);
+}
+.fy-status__plans,
+.fy-status__logins {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--panel, var(--surface));
+}
+.fy-status__plans {
+  gap: 10px;
+  padding: 14px 16px;
+}
+.fy-status__plan {
+  display: grid;
+  grid-template-columns: minmax(92px, 150px) minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 12px;
+  font-size: max(14px, var(--text-md));
+}
+.fy-status__plan-name {
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+.fy-status__plan-num {
+  text-align: end;
+}
+.fy-status__plan-none {
+  grid-column: 2 / 4;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-status__plans .fy-status__track {
+  height: 10px;
+}
+.fy-status__login {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.fy-status__login + .fy-status__login {
+  border-top: 1px solid var(--border-soft);
+}
+.fy-status__who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.fy-status__name {
+  overflow-wrap: anywhere;
+  font-size: max(15px, var(--text-md));
+}
+.fy-status__tag {
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+.fy-status__tag[data-quiet] {
+  border: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+.fy-status__quiet {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
+.fy-status__windows {
+  display: grid;
+  gap: 6px 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container fy-status (min-width: 560px) {
+  .fy-status__windows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fy-status__windows > .fy-status__quiet {
+    grid-column: 1 / -1;
+  }
+}
+.fy-status__win {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 42px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-status__win b {
+  color: var(--fg);
+  text-align: end;
+}
+.fy-status__win .fy-status__track {
+  height: 8px;
+}
+.fy-status__why {
+  margin: 0;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-status__link {
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+.fy-status__glance {
+  display: grid;
+  gap: 8px;
+}

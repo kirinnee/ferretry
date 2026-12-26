@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { chipNames } from '../../../contract/login-names.ts';
+import { chipNames, planOfHarness, screenNames } from '../../../contract/login-names.ts';
 import type { LoginView } from '../../../contract/wire.ts';
 
 /** Only what a name is made of: the rest of a login is never read. */
@@ -60,5 +60,54 @@ describe('chipNames: how a login is named to the owner', () => {
 
   it('is empty for no logins', () => {
     expect(chipNames([])).toEqual([]);
+  });
+});
+
+describe('screenNames: the name a person reads on a screen', () => {
+  it('is the email where the login has one, else the plain name', () => {
+    expect(screenNames([login({ email: 'kim@example.com' }), login({ harness: 'codex' })])).toEqual([
+      { name: 'kim@example.com' },
+      { name: 'ChatGPT' },
+    ]);
+  });
+
+  it('keeps the word the person gave small beside the email, and loses nothing', () => {
+    expect(screenNames([login({ email: 'kim@example.com', label: 'laptop' })])).toEqual([
+      { name: 'kim@example.com', own: 'laptop' },
+    ]);
+  });
+
+  it('names a key by its own name, else its provider, never an email', () => {
+    expect(
+      screenNames([
+        login({ store: 'environment', preset: 'DeepSeek' }),
+        login({ store: 'environment', preset: 'GLM', label: 'studio key' }),
+      ]),
+    ).toEqual([{ name: 'DeepSeek' }, { name: 'studio key' }]);
+  });
+
+  it('tells two logins of one program with one email apart by a quiet second tag: their label, else their number', () => {
+    expect(
+      screenNames([
+        login({ email: 'kim@example.com', label: 'Studio Co' }),
+        login({ email: 'kim@example.com' }),
+        login({ email: 'kim@example.com' }),
+      ]),
+    ).toEqual([
+      { name: 'kim@example.com', also: 'Studio Co' },
+      { name: 'kim@example.com', also: '2' },
+      { name: 'kim@example.com', also: '3' },
+    ]);
+  });
+
+  it('does not call one email on two different programs a twin', () => {
+    expect(
+      screenNames([login({ email: 'kim@example.com' }), login({ harness: 'codex', email: 'kim@example.com' })]),
+    ).toEqual([{ name: 'kim@example.com' }, { name: 'kim@example.com' }]);
+  });
+
+  it('names a program that has no words of its own by its allowance', () => {
+    expect(chipNames([login({ harness: 'antigravity' }), login({ harness: 'kiro' })])).toEqual(['Antigravity', 'Kiro']);
+    expect(planOfHarness('dsh')).toBe('dsh');
   });
 });
