@@ -1,6 +1,6 @@
 import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useId, useSyncExternalStore } from 'react';
+import { memo, useCallback, useId, useRef, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
@@ -12,6 +12,7 @@ import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useFileLinks } from './use-file-links.ts';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
+import { useWideTables } from './use-wide-tables.ts';
 import { fileUrlPolicy, hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
@@ -107,6 +108,17 @@ const HypermediaDocument = memo(function HypermediaDocument({
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
   const { rich, box, line } = usePluginProse(read, plugins, arriving);
+  const message = useRef<HTMLDivElement | null>(null);
+  useWideTables(message, rich?.doc);
+  // One box, two that need it: the plugins' "seen on screen", and the tables.
+  const { ref: seenRef } = box;
+  const messageRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      message.current = element;
+      seenRef(element);
+    },
+    [seenRef],
+  );
   // The reading of a link inside a file comes only for a file's text, a moment after the file is drawn.
   const fileLinks = useFileLinks(fileKey !== undefined);
   return (
@@ -115,6 +127,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
         {...box}
+        ref={messageRef}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >

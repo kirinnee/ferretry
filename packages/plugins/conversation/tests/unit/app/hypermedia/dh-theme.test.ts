@@ -49,22 +49,6 @@ describe('the hypermedia folder draws no colour of its own', () => {
     });
 });
 
-describe('a table wider than its room', () => {
-  it('fades the edge with more beyond it, by the box’s own sideways scroll, and only where a browser has such a clock', () => {
-    const block = theme.slice(theme.indexOf('@supports (animation-timeline: scroll(self inline))'));
-    const rule = block.slice(0, block.indexOf('\n}'));
-    expect(rule).toContain('.fy-hm .dh-doc .table-wrap {');
-    expect(rule).toContain('animation-timeline: scroll(self inline);');
-    // The shorthand resets the clock, so the clock is named after it.
-    expect(rule.indexOf('animation: fyhm-table-more')).toBeLessThan(
-      rule.indexOf('animation-timeline: scroll(self inline);'),
-    );
-    // At rest nothing fades: a table that fits never starts the clock.
-    for (const edge of ['start', 'end'])
-      expect(theme).toMatch(new RegExp(`@property --fyhm-more-${edge} \\{[^}]*initial-value: 0px;`, 'u'));
-  });
-});
-
 describe('dh-theme.css names every colour Durian defines', () => {
   /** The custom properties of the package's `:root` rules whose value is a colour literal (light defaults; dark restates the same names). */
   const colourTokens = (file: string): string[] => {
