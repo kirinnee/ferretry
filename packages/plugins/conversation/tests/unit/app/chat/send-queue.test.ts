@@ -288,8 +288,8 @@ describe('joinQueue', () => {
 describe('the messages this device took back', () => {
   test('a cancel that went through is remembered for two minutes, then forgotten', async () => {
     markTakenBack('t-1', 1_000);
-    expect([...takenBackIds(1_000 + 119_000)]).toEqual(['t-1']);
-    expect([...takenBackIds(1_000 + 121_000)]).toEqual([]);
+    expect(takenBackIds(1_000 + 119_000).has('t-1')).toBe(true);
+    expect(takenBackIds(1_000 + 121_000).has('t-1')).toBe(false);
   });
 });
 

@@ -699,6 +699,30 @@ describe('a spoken message that waits in Ferretry’s own queue for a busy ferre
     expect(line(delivered)).toHaveLength(1);
   });
 
+  test('is the same one line with the id the voice repair gives (a dash), by the speech markers and not by the colon', () => {
+    const dashed = { sendId: 'stream-1-3' } as const;
+    const lineId = 'send:stream-1-3';
+    const line = (entries: readonly TranscriptEntry[]) => entries.filter(entry => entry.id === lineId);
+    const queueOf = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}) => queued({ id: 'stream-1-3', ...overrides });
+    expect(line(shown([], [queueOf()]))).toHaveLength(1);
+    expect(line(shown([spoken(dashed)], [queueOf({ state: 'typing' })]))).toHaveLength(1);
+    expect(line(shown([tombstone(dashed)], [queueOf(busy)]))).toHaveLength(1);
+    expect(line(shown([tombstone({ ...dashed, acceptedAt: iso(60_000) })], [queueOf(busy)]))).toHaveLength(1);
+    const done = { ...spoken(dashed), fate: 'delivered', fateAt: iso(9_000), evidence: { key: 'echo', observedAt: iso(9_000) } } as const;
+    expect(line(shown([done], [queueOf({ state: 'delivered' })]))).toHaveLength(1);
+  });
+
+  test('stands once when the queue says delivered one read before the send list does, and the ferret’s own line is already there', () => {
+    // The tombstone is still what the ledger holds; the queue and the transcript (the owner’s echo) already know it arrived.
+    const echo = row('echo', 'user', '(voice) check the logs', T0 + 3_000);
+    const work = row('work', 'tool');
+    const drawn = hideWaiting(
+      drawConversation([old, work, echo, row('answer', 'assistant', 'on it', T0 + 4_000)], joinQueue([tombstone()], [queued({ state: 'delivered', stateAt: iso(3_000) })]), null, emptyDrawMemory(), T0 + 5_000).entries,
+    );
+    expect(drawn.filter(entry => entry.send?.sendId === 'stream-1:3' || entry.id === ledgerId)).toHaveLength(1);
+    expect(ids(drawn)).toEqual(['old', 'work', ledgerId, 'answer']);
+  });
+
   test('two spoken ones waiting keep their order', () => {
     const second = { sendId: 'stream-1:4', acceptedAt: iso(800), message: '(voice) and the metrics' } as const;
     const entries = shown(
