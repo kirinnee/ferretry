@@ -409,6 +409,20 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing is waiting on you.');
   });
 
+  it('never says "Nothing is waiting on you" above a request this app could not read', async () => {
+    const w = await board();
+    const { call } = w.client;
+    w.client.call = async (route, init) => {
+      // One Request row of a shape this app does not know: counted, never dropped without a word.
+      if (route === 'GET /v1/requests/rows') return { open: [{ nonsense: true }], ended: [] } as never;
+      return await call(route, init);
+    };
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(root.textContent).toContain('1 request could not be read by this app.');
+    expect(root.querySelector('[data-asks-empty]'), 'the sentence would stand above its own contradiction').toBeNull();
+    expect(root.textContent).not.toContain('Nothing is waiting on you.');
+  });
+
   it('draws no "Requests 0" group and no empty sentence when a read failed and nothing else stands', async () => {
     const w = await board();
     const { call } = w.client;

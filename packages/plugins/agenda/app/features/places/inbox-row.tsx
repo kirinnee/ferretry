@@ -9,6 +9,7 @@
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { repeats } from '../../lib/ask-view.ts';
+import { closedWord } from '../../lib/row-state.ts';
 import { menuGesture, RowStateBadge } from '../agenda/ask-row.tsx';
 import type { RowMenuDoor } from '../agenda/row-menu.tsx';
 
@@ -47,8 +48,10 @@ export function InboxRow({
   const acts = answer !== undefined && !held;
   // The topic's name is left out when the item's own title says it: the row would say it twice.
   const topicWord = topic !== undefined && !repeats(topic.title, [row.title]) ? topic : undefined;
-  // Who answered says that it was answered: the word "Answered" is not said beside it.
-  const state = answeredBy === undefined && (row.state !== 'open' || row.snoozedUntil !== undefined);
+  // UNDER DONE nothing stands before the row and every row begins at one place: what became of it is said at the END of the quiet line, in words
+  // ("Nova · 20m · answered", "… · not needed", "… · answered by Mira"). The badge is only for a row that is put away (a date).
+  const over = row.state === 'open' ? undefined : (answeredBy ?? closedWord(row.state));
+  const state = row.state === 'open' && row.snoozedUntil !== undefined;
   return (
     <li
       className="fy-ask-row fy-inbox-row"
@@ -64,9 +67,13 @@ export function InboxRow({
           {state ? <RowStateBadge from={from} row={row} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
-          {answeredBy === undefined ? null : (
-            <span className="fy-ask-row__by" data-answered-by="">
-              {answeredBy}
+          {over === undefined ? null : (
+            <span
+              className="fy-ask-row__by"
+              data-answered-by={answeredBy === undefined ? undefined : ''}
+              data-row-over=""
+            >
+              {over}
             </span>
           )}
           {topicWord === undefined ? null : (
