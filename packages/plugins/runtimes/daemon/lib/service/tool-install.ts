@@ -277,6 +277,8 @@ export type ToolInstallOutcome =
 export type ToolInstallProgress =
   | { readonly harness: HarnessKind; readonly stage: 'waiting'; readonly command: string; readonly pinned: boolean }
   | { readonly harness: HarnessKind; readonly stage: 'running'; readonly command: string }
+  /** How far a pinned download is (bytes received, bytes in all): told after every chunk, kept by the progress at most twice a second. */
+  | { readonly harness: HarnessKind; readonly stage: 'bytes'; readonly received: number; readonly total: number }
   | { readonly harness: HarnessKind; readonly stage: 'finished'; readonly outcome: ToolInstallOutcome };
 
 /** Whether a manager's last lines say it needed admin rights it was not given. Matched, never shown. */
@@ -587,7 +589,7 @@ export class ToolInstallService {
     onProgress({ harness, stage: 'running', command });
     let done: Awaited<ReturnType<PinnedInstaller['run']>>;
     try {
-      done = await installer.run();
+      done = await installer.run((received, total) => onProgress({ harness, stage: 'bytes', received, total }));
     } catch (error) {
       done = { installed: false, reason: error instanceof Error ? error.message : String(error) };
     }

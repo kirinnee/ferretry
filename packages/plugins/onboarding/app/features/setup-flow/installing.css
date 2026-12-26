@@ -1,0 +1,25 @@
+/* THE INSTALLING PAGE (installing-view.tsx): its wrapper, the line about somebody else's install and "What runs". The rows are the kit's (install-rows.css). */
+.fy-iv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fy-iv__other {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.fy-iv__runs {
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.fy-iv__runs summary {
+  cursor: pointer;
+  min-block-size: 24px;
+}
+.fy-iv__runs ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
