@@ -82,7 +82,11 @@ package_line() {
 # is a stub that pops up an install window, so xcode-select is asked and the stub is only looked for.
 git_is_usable() {
   git_path="$(command -v git 2>/dev/null || true)"
-  [ -n "${git_path}" ] || return 1
+  if [ -z "${git_path}" ]; then
+    # Where a Nix or per-user install puts it (the same two places as every other tool here).
+    [ -x "${HOME}/.nix-profile/bin/git" ] || [ -x "${HOME}/.local/bin/git" ]
+    return
+  fi
   if [ "${os}" = "darwin" ] && [ "${git_path}" = "${MAC_GIT_SHIM}" ] && ! xcode-select -p >/dev/null 2>&1; then
     return 1
   fi

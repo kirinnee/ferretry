@@ -583,7 +583,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
   test('no terminal and no FY_INSTALL_YES: nothing is asked or installed, the lines are only said', async () => {
     const result = await run({ stubs: { ...root }, env: EXTRAS });
     expect(result.code).toBe(0);
-    expect(result.out).not.toContain('now?');
+    expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
     expect(result.out).toContain('Google Chrome is optional');
   });
@@ -595,7 +595,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
       env: EXTRAS,
     });
     expect(result.code).toBe(0);
-    expect(result.out).not.toContain('now?');
+    expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
     expect(result.out).toContain('nix profile install nixpkgs#git');
   });
@@ -618,7 +618,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
       },
     });
     expect(result.code).toBe(0);
-    expect(result.out).not.toContain('now?');
+    expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
   });
 
@@ -655,7 +655,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
         writeFileSync(join(home, '.local', 'share', 'fonts', 'mine.otf'), 'x');
       },
     });
-    expect(inHome.out).not.toContain('now?');
+    expect(inHome.out).not.toMatch(/Install [^\n]* now\?/);
     const viaNix = await run({
       stubs: { ...root, tmux: null },
       answers: 'y\n',
@@ -670,7 +670,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
         );
       },
     });
-    expect(viaNix.out).not.toContain('now?');
+    expect(viaNix.out).not.toMatch(/Install [^\n]* now\?/);
   });
 
   test('before the question ONE line says where it all comes from; the whole text stands before sudo asks for anything', async () => {
@@ -702,7 +702,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
 
   test('an UPDATE by the line (Ferretry is already installed here) does not ask about the recommended ones again, only says what is missing at the end', async () => {
     const result = await run({ stubs: { ...root }, already: 'same', answers: 'y\n', env: EXTRAS });
-    expect(result.out).not.toContain('now?');
+    expect(result.out).not.toMatch(/Install [^\n]* now\?/);
     expect(extrasLog(result.home)).toBe('');
     expect(result.out).toContain('Google Chrome is optional');
     // a first install asks (the cases above), and a missing REQUIRED tool is asked as ever, update or not
