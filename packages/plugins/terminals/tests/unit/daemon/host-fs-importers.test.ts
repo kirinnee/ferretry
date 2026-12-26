@@ -58,6 +58,8 @@ describe('the Terminals host-fs seam', () => {
         // Canonicalizes current pane cwds and proves remembered pane processes exited before trusting an absent socket.
         'daemon/adapters/terminal/tmux-terminal-runtime.ts',
         'daemon/adapters/tmux/harness-launch-guard.ts',
+        // Looks at one file's change time (the tmux program), nothing of its content: it keeps `tmux -V` from being asked twice.
+        'daemon/adapters/tmux/tmux-file-time.ts',
         // Reads only `/proc/<pid>/stat` of this daemon and its parents (the pids a descendant signal never reaches), and sends the one signal.
         'daemon/adapters/tmux/pane-process-host.ts',
         'daemon/index.ts',

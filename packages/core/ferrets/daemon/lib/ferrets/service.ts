@@ -71,6 +71,7 @@ import {
   originIsAgent,
   RUNTIME_START_DEADLINE_MS,
   START_EXPLAINED_MAX,
+  type RunnerKey,
   runnerDeliveryFailure,
 } from '../../../contract/index.ts';
 import type {
@@ -259,6 +260,11 @@ export interface FerretsPorts {
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
+  /**
+   * The runner a NEW ferret will be stamped with, by its key, before any record names it ({@link runner} answers only for a
+   * recorded ferret). Unbound only in a unit fixture: a start then asks no runner whether it can run.
+   */
+  runnerFor?(key: RunnerKey): Runner | undefined;
   decide(input: StartDecideInput): Promise<HookDecision>;
   /**
    * Which harness and login a runtime starts with (Runtimes' `runtime.start`). Unbound only in a unit fixture; the daemon
@@ -707,6 +713,9 @@ const FIRST_TURN_NEVER_RAN = '; its first turn was never run, so start a new ses
 const FIRST_TURN_MAYBE_RAN = '; its first turn may not have run, so start a new session rather than reviving this one';
 /** The fixed sentence when the harness has no explanation of its own: the pane's own words are never quoted. */
 const STARTUP_EXITED = "the ferret's pane exited while its harness was still starting";
+
+/** How long a runner may take to say whether it can start a ferret now ({@link Runner.unavailable}); later is "not blocked". */
+const RUNNER_UNAVAILABLE_DEADLINE_MS = 2_000;
 
 /** What `start.failed` says when a detached launch threw: fixed words, never the port's own error text. */
 const DETACHED_LAUNCH_FAILED = 'the launch failed after the start was answered';
@@ -1377,6 +1386,11 @@ export class FerretsService
       return failed('harness_not_installed', `no harness ${harnessKey} is installed on this machine`);
     const unfit = relocatedRefusal(request, this.ports.harness(harnessKey), harnessKey, origin);
     if (unfit !== undefined) return unfit;
+    // The runner this ferret will be stamped with, chosen once here and used for the record below. A runner that says it cannot
+    // start a ferret now (no tmux on this computer) refuses BEFORE the decide and the first write: no record, no name kept.
+    const chosenRunner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
+    const cannotRun = await this.runnerCannot(this.ports.runnerFor?.(chosenRunner.runner));
+    if (cannotRun !== undefined) return failed('runner_unavailable', cannotRun);
     // Bind before admission; the launch verifies this identity again before the harness starts.
     const bound = await this.bindLaunchFolder(folder.value, origin, birthOf(origin));
     if (!bound.ok) return bound;
@@ -1448,7 +1462,7 @@ export class FerretsService
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
           }
-          const runner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
+          const runner = chosenRunner;
           const at = this.ports.now();
           const record: FerretRecord = {
             format: 1,
@@ -1595,13 +1609,21 @@ export class FerretsService
       failure = { code: 'failed', reason: DETACHED_LAUNCH_FAILED };
     }
     if (failure === undefined) return;
+    // A runner that said it cannot run now gave a fixed sentence of its own: it is the explanation, so the person reads it.
+    const said =
+      failure.code === 'runner_unavailable' && failure.reason.length <= START_EXPLAINED_MAX
+        ? failure.reason
+        : undefined;
     let settled: boolean;
     try {
       settled = await this.serial.run(id, async () => {
         const current = this.registry.get(id);
         if (current === undefined || current.state !== 'starting') return current?.state === 'stopped';
         if (current.handle !== undefined) return false;
-        await this.settle(current, 'stopped', 'stopped', { kind: 'start_failed' });
+        await this.settle(current, 'stopped', 'stopped', {
+          kind: 'start_failed',
+          ...(said === undefined ? {} : { explained: said }),
+        });
         return true;
       });
     } catch {
@@ -1841,6 +1863,8 @@ export class FerretsService
         `Agent ${record.harness} is no longer available, so this ferret cannot restart.`,
       );
     if (this.ports.runner(ferret) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
+    const cannotStart = await this.runnerCannot(this.ports.runner(ferret));
+    if (cannotStart !== undefined) return failed('runner_unavailable', cannotStart);
     return await this.loginUsable(record);
   }
 
@@ -2065,6 +2089,10 @@ export class FerretsService
             prepared = staged.value;
           }
         }
+        // The runner may say it cannot start a ferret now (no tmux). Asked HERE, before the cause or the record is written: a refused
+        // revive leaves the ferret as it was, however many times a Warden revival asks.
+        const cannotRevive = await this.runnerCannot(this.ports.runner(ferret));
+        if (cannotRevive !== undefined) return failed('runner_unavailable', cannotRevive);
         await options.committed?.();
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
@@ -3452,6 +3480,26 @@ export class FerretsService
         `the ${record.harness} harness named a home that holds the homes of other ferrets, so it was not started`,
       );
     return ok(home);
+  }
+
+  /**
+   * Whether the runner says it cannot start a ferret now: its sentence, or `undefined` for "go on". A runner with no such method,
+   * one that rejects and one that takes longer than {@link RUNNER_UNAVAILABLE_DEADLINE_MS} are all "go on": this check must never
+   * stop a computer that works. Never cached here, so a program installed a minute later is seen by the next start.
+   */
+  private async runnerCannot(runner: Runner | undefined): Promise<string | undefined> {
+    const ask = runner?.unavailable;
+    if (runner === undefined || ask === undefined) return undefined;
+    try {
+      const said = await this.withinDeadline(
+        (async () => await ask.call(runner))().catch(() => undefined),
+        undefined,
+        RUNNER_UNAVAILABLE_DEADLINE_MS,
+      );
+      return typeof said === 'string' && said !== '' ? said : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Waits `ms` on the kernel clock; resolves at once where no clock is bound (a unit fixture). */
