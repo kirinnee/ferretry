@@ -19,12 +19,12 @@ const world = () => {
   const drafts = { chat: 'Half a sentence', item: '' };
   const chat: FakeRecognitionProvider = fakeRecognitionProvider({ endsOnStop: true });
   const item: FakeRecognitionProvider = fakeRecognitionProvider({ endsOnStop: true });
-  let press: ((event: Event) => void) | undefined;
+  const heard = new Map<string, (event: Event) => void>();
   /** The shortcut as the item's box hears it. */
   const keys: ShortcutHost = {
     keys: {
       addEventListener: (type, listener) => {
-        if (type === 'keydown') press = listener;
+        heard.set(type, listener);
       },
       removeEventListener: () => undefined,
     },
@@ -78,9 +78,12 @@ const world = () => {
     page,
     leave: () => box.remove(),
     shortcut: () => {
-      const event = new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true });
-      Object.defineProperty(event, 'target', { value: box });
-      press?.(event);
+      // One tap: down and up at once.
+      for (const type of ['keydown', 'keyup']) {
+        const event = new KeyboardEvent(type, { key: 'Alt', code: 'AltLeft', altKey: type === 'keydown' });
+        Object.defineProperty(event, 'target', { value: box });
+        heard.get(type)?.(event);
+      }
     },
   };
 };
@@ -138,6 +141,17 @@ describe('a dictation of the chat while an item is open over it', () => {
       leave();
       await view.unmount();
     }
+  });
+
+  it('after a tap of the shortcut stopped it, the very next tap begins the item’s own', async () => {
+    const { item, leave, page, shortcut, view } = await begun();
+    await view.render(page(true));
+    await interact(shortcut);
+    expect(item.created).toBe(0);
+    await interact(shortcut);
+    expect(item.created).toBe(1);
+    leave();
+    await view.unmount();
   });
 
   it('is one take: the same after the item is closed again', async () => {

@@ -330,10 +330,13 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     () => (listening ? holdTake({ owner, stop: () => stopTake.current() }) : undefined),
     [listening, owner],
   );
-  const openAndRecord = useCallback(() => {
-    if (effectiveDisabled || stopOtherTake(owner)) return;
+  /** False when the press only ended the take of another box, so nothing was begun here. */
+  const openAndRecord = useCallback((): boolean => {
+    if (effectiveDisabled) return true;
+    if (stopOtherTake(owner)) return false;
     setOpen(true);
     if (dictationTriggerStartsFresh({ phase, hasError, wasCapturing })) beginRecording();
+    return true;
   }, [beginRecording, effectiveDisabled, hasError, owner, phase, wasCapturing]);
 
   const dismissPanel = useCallback(() => {
