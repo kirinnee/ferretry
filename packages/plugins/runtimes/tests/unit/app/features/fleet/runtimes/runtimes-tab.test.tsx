@@ -462,6 +462,8 @@ describe('a runtime’s own page', () => {
     expect(note.textContent).toContain('Not on this computer yet');
     expect(note.querySelector('a')).toBeNull();
     expect(note.querySelector('[data-install-panel="claude-code"]')).not.toBeNull();
+    // "with the button to install it": the one button of the card.
+    expect(note.querySelector('[data-install-run="claude-code"]')?.textContent).toBe('Install Claude Code');
     await view.unmount();
   });
 

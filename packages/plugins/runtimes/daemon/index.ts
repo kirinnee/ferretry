@@ -779,6 +779,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             publishMissing,
             publishMissingSoon,
             ctx.kernel.log,
+            () => ctx.kernel.paths.home(),
           ),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },

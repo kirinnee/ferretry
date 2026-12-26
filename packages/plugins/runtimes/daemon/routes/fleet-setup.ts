@@ -73,8 +73,8 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
 }
 
 /** The sentence with the person's home folder written as `~`: a log line names no home. */
-const withoutHome = (sentence: string): string =>
-  sentence.replace(/(?:\/home\/|\/Users\/)[^/\s]+|\/root(?=\/|\s|$)/gu, '~');
+const withoutHome = (sentence: string, home: string): string =>
+  home.length > 1 ? sentence.split(home).join('~') : sentence;
 
 /**
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are
@@ -89,6 +89,8 @@ export function fleetSetupRoutes(
   publishMissingSoon: () => void = () => {},
   /** The daemon's log: an install that failed says so there (the audit log only says that somebody asked). */
   log?: Pick<Log, 'warn'>,
+  /** The owner's home folder (the kernel's `paths.home()`): written as `~` in what the log says. */
+  home: () => string = () => '',
 ) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
@@ -108,7 +110,7 @@ export function fleetSetupRoutes(
             log?.warn('runtimes: a tool did not install', {
               tool: outcome.harness,
               cause: outcome.cause,
-              reason: withoutHome(outcome.reason),
+              reason: withoutHome(outcome.reason, home()),
             });
         return result;
       });

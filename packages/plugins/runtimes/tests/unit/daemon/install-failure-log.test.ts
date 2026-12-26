@@ -1,7 +1,9 @@
 /** An install that fails is written to the daemon's log, once per tool: its key, how it ended and the daemon's sentence, no home folder. */
 import { describe, expect, it } from 'bun:test';
-import { homedir } from 'node:os';
 import { fleetSetupRoutes } from '../../../daemon/routes/fleet-setup.ts';
+
+/** What the kernel's `paths.home()` says: a made-up folder, so the test names no real one. */
+const HOME = '/home/someone';
 
 const run = async (outcomes: readonly unknown[]) => {
   const warnings: { message: string; fields: unknown }[] = [];
@@ -11,6 +13,7 @@ const run = async (outcomes: readonly unknown[]) => {
     undefined,
     undefined,
     { warn: (message: string, fields?: unknown) => void warnings.push({ message, fields }) } as never,
+    () => HOME,
   );
   const call = {
     request: { text: async () => JSON.stringify({ harnesses: ['codex', 'dsh'] }) },
@@ -28,7 +31,7 @@ describe('POST /v1/runtimes/machine/tools/install writes a failure to the daemon
         harness: 'dsh',
         outcome: 'failed',
         cause: 'timed-out',
-        reason: `The download stopped half way in ${homedir()}/.cache/x.`,
+        reason: `The download stopped half way in ${HOME}/.cache/x.`,
         manualCommand: 'get-dsh',
         output: [],
       },

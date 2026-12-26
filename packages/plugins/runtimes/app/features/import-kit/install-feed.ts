@@ -184,8 +184,8 @@ function makeFeed(client: RuntimesClient, drop: () => void) {
           member.isBusy = busy;
           plan();
         },
-        // A read already out may have been sent before the press answered: the answer wanted is one sent after it.
         sent: () => sentCount,
+        // A read already out may have been sent before the press answered: the answer wanted is one sent after it.
         poke: async () => {
           if (inFlight !== undefined) await inFlight;
           await run();

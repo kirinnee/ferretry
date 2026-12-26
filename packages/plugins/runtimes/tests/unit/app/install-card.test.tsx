@@ -441,6 +441,51 @@ describe('an answer that was asked before the card’s own request ended', () =>
   });
 });
 
+describe('between the end of a good install and the scan that says the tool is here', () => {
+  it('never says "Not on this computer yet" again while that scan is out, and draws nothing once it has answered', async () => {
+    let installed = false;
+    let release: ((answer: unknown) => void) | undefined;
+    const { view } = await card({
+      // The scan after the install is held open: the answer of the machine is slow.
+      [SCAN]: () => (installed ? new Promise<unknown>(resolve => (release = () => resolve(here))) : missing(RUNNABLE)),
+      [PROGRESS]: IDLE,
+      [INSTALL]: () => {
+        installed = true;
+        return INSTALLED;
+      },
+    });
+    await press(view, '[data-install-run]');
+    await settle(300);
+    expect(release).toBeDefined();
+    expect(text(view)).not.toContain('Not on this computer yet');
+    expect(view.container.querySelector('[data-install-run]')).toBeNull();
+    expect(text(view)).toContain('Looking at this computer');
+    release?.(here);
+    await settle(100);
+    expect(text(view)).toBe('');
+  });
+
+  it('after a failure the reason comes at once, with no waiting line', async () => {
+    const failed = {
+      outcomes: [
+        {
+          harness: 'antigravity',
+          outcome: 'failed',
+          cause: 'failed',
+          reason: 'The download did not match.',
+          manualCommand: 'x',
+          output: [],
+        },
+      ],
+    };
+    const { view } = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE, [INSTALL]: failed });
+    await press(view, '[data-install-run]');
+    await settle(100);
+    expect(text(view)).toContain('The download did not match.');
+    expect(text(view)).not.toContain('Looking at this computer');
+  });
+});
+
 describe('one primary button to a page', () => {
   it('a card among others is drawn quiet; one that stands alone is primary', async () => {
     const alone = await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE });
