@@ -32,6 +32,8 @@ const empty = params.get('empty') === '1';
 const noRequests = params.get('norequests') === '1';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
+/** `?answered=1`: under Done, items that he, a lead, the Warden and a ferret with no name answered, in a topic with a long name. */
+const answered = params.get('answered') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
 const reads = new Map<string, number>();
 
@@ -73,9 +75,22 @@ const OPEN_ALL = [
 const OPEN = noRequests ? OPEN_ALL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_ALL;
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
-  row(41, { type: 'topic', title: 'Release 5.0', from: 'lead', at: ago(600) }),
+  row(41, {
+    type: 'topic',
+    title: answered ? 'The garden shed and everything that has to be ready before the first frost' : 'Release 5.0',
+    from: 'lead',
+    at: ago(600),
+  }),
 ];
-const CLOSED = [row(30, { state: 'answered', title: 'Spec approved', at: ago(90) })];
+const CLOSED = answered
+  ? [
+      row(30, { state: 'answered', title: 'Paint the shed door green', at: ago(7), answeredBy: 'ferret-2' }),
+      row(31, { state: 'answered', title: 'Keep the old lantern', at: ago(20), answeredBy: 'device:phone' }),
+      row(32, { state: 'answered', title: 'Allow the watering script', at: ago(45), answeredBy: 'warden-00002a' }),
+      row(33, { state: 'answered', title: 'Which seeds go under the window?', at: ago(90), answeredBy: 'gone-1' }),
+      row(34, { state: 'dismissed', title: 'A second bench', at: ago(200) }),
+    ]
+  : [row(30, { state: 'answered', title: 'Spec approved', at: ago(90) })];
 const ARCHIVED = [row(42, { type: 'topic', state: 'archived', title: 'Old login sweep', at: ago(300) })];
 
 const pageOf = (rows: readonly unknown[]) => ({
@@ -88,7 +103,13 @@ const pageOf = (rows: readonly unknown[]) => ({
 });
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
-  if (route === 'GET /v1/ferrets') return [];
+  if (route === 'GET /v1/ferrets')
+    return answered
+      ? [
+          { id: 'ferret-1', name: 'nova' },
+          { id: 'ferret-2', name: 'mira' },
+        ]
+      : [];
   if (route === 'GET /v1/topics/:id')
     return {
       id,
@@ -100,7 +121,9 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
               { id: 'A6', state: 'open', waiting: 'owner', action: 'got-it' },
               { id: 'A7', state: 'open', waiting: 'owner', action: 'got-it' },
             ]
-          : [],
+          : answered
+            ? CLOSED.map(each => ({ id: each.id, state: each.state }))
+            : [],
     };
   if (route === 'GET /v1/agendas/:id') {
     const seen = (reads.get(id ?? '') ?? 0) + 1;

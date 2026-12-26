@@ -15,6 +15,8 @@ export interface InboxRowProps {
   readonly row: AskRow;
   /** The ferret it is from, in words. */
   readonly from: string | undefined;
+  /** Under Done, who answered when it was not the owner, in words ("answered by Mira"). */
+  readonly answeredBy?: string | undefined;
   /** The topic this row is on, when it is known. */
   readonly topic: AskRow | undefined;
   /** The answer to offer on the row's face, or `undefined` (it needs words or its own page). */
@@ -31,6 +33,7 @@ export interface InboxRowProps {
 export function InboxRow({
   row,
   from,
+  answeredBy,
   topic,
   answer,
   refused,
@@ -41,7 +44,8 @@ export function InboxRow({
   menu,
 }: InboxRowProps) {
   const acts = answer !== undefined && !held;
-  const state = row.state !== 'open' || row.snoozedUntil !== undefined;
+  // Who answered says that it was answered: the word "Answered" is not said beside it.
+  const state = answeredBy === undefined && (row.state !== 'open' || row.snoozedUntil !== undefined);
   return (
     <li
       className="fy-ask-row fy-inbox-row"
@@ -53,10 +57,15 @@ export function InboxRow({
         <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
           <span className="fy-ask-row__title">{row.title}</span>
         </button>
-        <span className="fy-ask-row__meta fy-inbox-row__meta">
+        <span className="fy-ask-row__meta fy-inbox-row__meta" data-one-line={answeredBy === undefined ? undefined : ''}>
           {state ? <RowStateBadge from={from} row={row} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
+          {answeredBy === undefined ? null : (
+            <span className="fy-ask-row__by" data-answered-by="">
+              {answeredBy}
+            </span>
+          )}
           {topic === undefined ? null : (
             <button
               className="fy-topic-text"

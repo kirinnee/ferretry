@@ -93,6 +93,27 @@
 .fy-inbox-row__meta > .fy-ask-row__state + *::before {
   content: none;
 }
+/* Under Done, a line that says who answered stays one line: the topic gives way first, then the time; who answered stays whole. */
+.fy-inbox-row__meta[data-one-line] {
+  flex-wrap: nowrap;
+}
+.fy-inbox-row__meta[data-one-line] > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+.fy-inbox-row__meta[data-one-line] > .fy-topic-text {
+  flex-shrink: 10000;
+}
+.fy-inbox-row__meta[data-one-line] > .fy-ask-row__age {
+  flex-shrink: 100;
+}
+.fy-inbox-row__meta[data-one-line] > .fy-ask-row__by {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .fy-topic-text {
   /* A word in the quiet line, not a tall touch button: the whole row is the big target. */
   min-height: 0;

@@ -27,6 +27,7 @@ import {
   inPlaceAnswer,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
+import { answeredWord } from '../agenda/answered-by.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
@@ -197,6 +198,7 @@ export function InboxPlace({
         {rows.map(row => (
           <InboxRow
             answer={filter === 'done' ? undefined : offered(row)}
+            answeredBy={answeredWord(row, open.names)}
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}

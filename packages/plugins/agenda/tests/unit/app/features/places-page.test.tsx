@@ -155,6 +155,48 @@ describe('the counts on the filters when the open read was cut', () => {
   });
 });
 
+describe('who answered, under Done', () => {
+  it('names the ferret or the Warden that answered for him, after the time, says so with no name too, and says nothing when it was him', async () => {
+    const over = (n: number, answeredBy: string | undefined, more: Partial<AskRow> = {}) =>
+      row(n, {
+        state: 'answered',
+        title: `Item ${String(n)}`,
+        ...(answeredBy === undefined ? {} : { answeredBy }),
+        ...more,
+      });
+    const world = placesWorld({
+      closed: [
+        over(1, 'ferret-2'),
+        over(2, 'device:phone'),
+        over(3, 'my0zzzzz-0000dead'),
+        over(4, 'warden-00002a'),
+        over(5, undefined, { state: 'dismissed' }),
+      ],
+    });
+    const table = tableOf(world, DAEMON);
+    table.ferrets = [
+      { id: 'ferret-1', name: 'nova' },
+      { id: 'ferret-2', name: 'mira' },
+    ];
+    const nothing = () => undefined;
+    mounted = await mountShell(<PlacesPage onOpen={nothing} onOpenCard={nothing} runtime={table.runtime} />);
+    const root = mounted.container;
+    await click(root, '[data-inbox-filter="done"]');
+    await spin();
+    const line = (n: number) => root.querySelector(`[data-ask="A${String(n)}"] .fy-inbox-row__meta`);
+    const parts = (n: number) => [...(line(n)?.children ?? [])].map(each => each.textContent ?? '');
+    expect(parts(1).at(-1)).toMatch(/^answered by mira$/iu);
+    expect(parts(1).at(-2)).toMatch(/^(now|\d+[smhd])$/u);
+    expect(parts(1)).not.toContain('Answered');
+    expect(line(2)?.querySelector('[data-answered-by]')).toBeNull();
+    expect(parts(2)[0]).toBe('Answered');
+    expect(line(3)?.querySelector('[data-answered-by]')?.textContent).toBe('answered for you');
+    expect(line(3)?.textContent, 'never an id').not.toContain('0zzzzz');
+    expect(line(4)?.querySelector('[data-answered-by]')?.textContent).toBe('answered by Warden');
+    expect(line(5)?.querySelector('[data-answered-by]')).toBeNull();
+  });
+});
+
 describe('Requests', () => {
   it('lists the open Requests with their clock, and the ones with a card open the one shared modal', async () => {
     const { root, opened, world } = await draw({
