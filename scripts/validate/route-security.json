@@ -13370,6 +13370,21 @@
     },
     {
       "table": "tool",
+      "key": "secret_request",
+      "minimum": "authenticated",
+      "caller": "any",
+      "capability": {
+        "capability": "terminal",
+        "axis": "use"
+      },
+      "guard": "secrets",
+      "demand": {
+        "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "tool",
       "key": "secure_copy",
       "minimum": "authenticated",
       "caller": "any",
