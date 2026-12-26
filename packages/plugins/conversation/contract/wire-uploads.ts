@@ -43,6 +43,8 @@ export const UploadBeginRequestSchema = z.strictObject({
   mime: z.string().trim().min(1).max(255).default('application/octet-stream'),
   size: z.number().int().positive(),
   first: Sha256,
+  /** The file's `lastModified` (ms): only name + size + first piece + this finds an earlier upload; anything else is a new one. */
+  modified: z.number().int().nonnegative(),
 });
 export type UploadBeginRequest = z.infer<typeof UploadBeginRequestSchema>;
 
@@ -73,6 +75,8 @@ export const UploadProgressSchema = z.strictObject({
   pieceBytes: z.literal(UPLOAD_PIECE_BYTES),
   waitMs: z.number().int().nonnegative(),
   pausedUntil: InstantSchema.optional(),
+  /** One plain sentence about the state when there is one to say: why it waits, or what it will try again. */
+  note: z.string().optional(),
 });
 export type UploadProgress = z.infer<typeof UploadProgressSchema>;
 
@@ -110,12 +114,21 @@ export const UploadRecordSchema = z.strictObject({
   mime: z.string().min(1),
   size: z.number().int().positive(),
   first: Sha256,
+  /** The file's `lastModified`: it stands in the record, so a file changed further in is never taken for this one. */
+  modified: z.number().int().nonnegative(),
   createdAt: InstantSchema,
   /** The daemon's clock (epoch ms) at the last piece, or at begin: the idle sweep reads it. */
   touchedMs: z.number().int().nonnegative(),
   /** `checking` goes on after a restart of the daemon (the check starts again); `failed` carries its sentence. */
   phase: z.enum(['receiving', 'checking', 'failed', 'done']),
   failure: z.string().optional(),
+  /** The check met a fault that is not the file's (a disk full for a moment): the bytes are kept, this says why, and it tries again. */
+  trouble: z.string().optional(),
+  /** Written BEFORE the move onto the name: after a stop between the move and the note, the file at its place is the answer. */
+  landed: z
+    .string()
+    .regex(/^att_[0-9a-f]{64}$/u)
+    .optional(),
   /** Set once the file is stored: the id it was stored under. A repeated finish (a lost answer) answers it again. */
   done: z
     .string()
@@ -146,4 +159,21 @@ export const ATTACHMENT_UPLOAD_STATE = defineState({
   format: 1,
   schema: UploadRecordSchema,
   onDamaged: { narrower: 'an upload record that does not parse is a upload that never began: the person sends again' },
+});
+
+/** The relay's day as files used it: `mark` is always AHEAD of the encoded bytes counted that UTC day (`day` is its start, epoch ms). */
+export const RelayDaySchema = z.strictObject({
+  format: z.literal(1),
+  day: z.number().int().nonnegative(),
+  mark: z.number().int().nonnegative(),
+});
+export const RELAY_DAY_STATE = defineState({
+  name: 'relay-day',
+  path: 'relay-day.json',
+  store: 'json',
+  format: 1,
+  schema: RelayDaySchema,
+  onDamaged: {
+    narrower: 'a mark that does not parse counts the day as nearly full, so files wait and the chats are safe',
+  },
 });

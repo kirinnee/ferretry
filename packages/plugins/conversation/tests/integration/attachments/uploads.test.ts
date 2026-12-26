@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, open, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { ApiError } from '@ferretry/kernel/contract';
 import { fileDoor } from '@ferretry/core-ferrets/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
@@ -17,6 +18,8 @@ import { type UploadNeeds, Uploads } from '../../../daemon/attachments/large/upl
  */
 
 const MIB = 1024 * 1024;
+/** What `File.lastModified` says for every file of these tests unless one says otherwise. */
+const MODIFIED = 1_760_000_000_000;
 const parents: string[] = [];
 afterEach(async () => {
   for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
@@ -81,6 +84,18 @@ function memoryStore() {
   };
 }
 
+/** A door that fails the next `finish` once with a fault that is the disk's, not the file's. */
+const faulty = (door: ReturnType<typeof fileDoor>, fault: { finish: number }): ReturnType<typeof fileDoor> => ({
+  ...door,
+  finish: async (...args) => {
+    if (fault.finish > 0) {
+      fault.finish -= 1;
+      throw new Error('EIO');
+    }
+    return await door.finish(...args);
+  },
+});
+
 interface World {
   readonly parent: string;
   readonly folder: string;
@@ -88,6 +103,10 @@ interface World {
   readonly store: ReturnType<typeof memoryStore>;
   readonly clock: { now: number };
   readonly free: { bytes: number | undefined };
+  readonly fault: { finish: number };
+  readonly exists: { ferret: boolean };
+  readonly later: (() => void)[];
+  readonly pace: RelayPace;
   readonly uploads: () => Uploads;
 }
 
@@ -100,10 +119,17 @@ async function world(smallBytes?: number): Promise<World> {
   const clock = { now: Date.UTC(2026, 11, 26, 12, 0, 0) };
   const free: { bytes: number | undefined } = { bytes: 1e12 };
   let counter = 0;
+  const fault = { finish: 0 };
+  const exists = { ferret: true };
+  const later: (() => void)[] = [];
   const pace = new RelayPace(() => clock.now);
   const needs: UploadNeeds = {
     state: state as never,
-    doorOf: async () => fileDoor(root, async () => free.bytes),
+    doorOf: async () =>
+      faulty(
+        fileDoor(root, async () => free.bytes),
+        fault,
+      ),
     store: store as never,
     nowMs: () => clock.now,
     randomHex: () => {
@@ -111,9 +137,23 @@ async function world(smallBytes?: number): Promise<World> {
       return counter.toString(16).padStart(32, '0');
     },
     pace,
+    ferretExists: async () => exists.ferret,
+    later: (_ms, run) => void later.push(run),
   };
   // The door itself keeps no memory of an upload that matters: a "restart" is a new `Uploads` over the same disk and state.
-  return { parent, folder, state, store, clock, free, uploads: () => new Uploads(needs, smallBytes) };
+  return {
+    parent,
+    folder,
+    state,
+    store,
+    clock,
+    free,
+    fault,
+    exists,
+    later,
+    pace,
+    uploads: () => new Uploads(needs, smallBytes),
+  };
 }
 
 /** Sends `bytes` in pieces of 1 MiB from `from`; answers the last progress. */
@@ -148,7 +188,13 @@ async function finishAll(uploads: Uploads, uploadId: string): Promise<Attachment
 }
 
 const begin = async (uploads: Uploads, bytes: Uint8Array, filename = 'clip.mov', mime = 'video/quicktime') =>
-  await uploads.begin('F1', { filename, mime, size: bytes.length, first: sha(bytes.subarray(0, MIB)) });
+  await uploads.begin('F1', {
+    filename,
+    mime,
+    size: bytes.length,
+    first: sha(bytes.subarray(0, MIB)),
+    modified: MODIFIED,
+  });
 
 const code = async (run: () => Promise<unknown>): Promise<string | undefined> => {
   try {
@@ -238,6 +284,7 @@ describe('the upload door', () => {
         mime: 'application/octet-stream',
         size: 12_000_000_000,
         first: sha(new Uint8Array(1)),
+        modified: MODIFIED,
       })
       .then(
         () => undefined,
@@ -267,7 +314,7 @@ describe('the upload door', () => {
     expect(await code(async () => await uploads.how('F1', started.uploadId))).toBe('upload_not_found');
   });
 
-  test('two devices over the relay share one pace: the second piece at once is told to slow down', async () => {
+  test('two devices over the relay share one pace: a piece that is here is taken, and the answer carries the longer wait', async () => {
     const w = await world(MIB);
     const uploads = w.uploads();
     const a = pattern(3 * MIB, 1);
@@ -278,19 +325,182 @@ describe('the upload door', () => {
       offset,
       base64: b64(bytes.subarray(offset, offset + MIB)),
     });
-    const go = await uploads.piece('F1', one.uploadId, piece(a, 0), 'relay');
-    expect(go.waitMs).toBeGreaterThanOrEqual(0);
-    await uploads.piece('F1', two.uploadId, piece(b, 0), 'relay');
-    const third = await uploads.piece('F1', one.uploadId, piece(a, MIB), 'relay').then(
-      () => undefined,
-      (error: { status: number; code: string; extra?: { retryAfterMs: number } }) => error,
-    );
-    expect(third).toMatchObject({ status: 429, code: 'pace' });
-    expect(third?.extra?.retryAfterMs).toBeGreaterThan(0);
-    // After the time it asked for, the piece goes through; over a connection that is not the relay nothing waits.
-    w.clock.now += (third?.extra?.retryAfterMs ?? 0) + 1;
-    await uploads.piece('F1', one.uploadId, piece(a, MIB), 'relay');
+    const first = await uploads.piece('F1', one.uploadId, piece(a, 0), 'relay');
+    const second = await uploads.piece('F1', two.uploadId, piece(b, 0), 'relay');
+    const third = await uploads.piece('F1', one.uploadId, piece(a, MIB), 'relay');
+    expect(third.next).toBe(2 * MIB);
+    expect(third.waitMs).toBeGreaterThan(second.waitMs);
+    expect(second.waitMs).toBeGreaterThan(first.waitMs);
+    // After the time it asked for, the next goes; over a connection that is not the relay nothing waits and nothing is counted.
+    const counted = await w.pace.sentToday();
+    w.clock.now += third.waitMs + 1;
     expect((await uploads.piece('F1', two.uploadId, piece(b, MIB), 'free')).waitMs).toBe(0);
+    expect(await w.pace.sentToday()).toBe(counted);
+  });
+
+  test('every piece that arrives over the relay is counted, also one at the wrong place and one that is already here', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const started = await begin(uploads, bytes);
+    const piece = (offset: number) => ({ offset, base64: b64(bytes.subarray(offset, offset + MIB)) });
+    await uploads.piece('F1', started.uploadId, piece(2 * MIB), 'relay');
+    const per = Math.ceil(Math.floor((piece(0).base64.length * 3) / 4) * (4 / 3));
+    expect(await w.pace.sentToday()).toBe(per);
+    await uploads.piece('F1', started.uploadId, piece(0), 'relay');
+    await uploads.piece('F1', started.uploadId, piece(0), 'relay');
+    expect(await w.pace.sentToday()).toBe(per * 3);
+  });
+
+  test('the same file with another last-modified time is a new upload, not the old half; the same time goes on', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const old = pattern(3 * MIB);
+    // The same size and the same first MiB, changed further in (a disk image, a database, a sound file).
+    const changed = new Uint8Array(old);
+    changed[2 * MIB + 17] = (changed[2 * MIB + 17] ?? 0) ^ 255;
+    const started = await begin(uploads, old);
+    await send(uploads, started.uploadId, old, 0, 2 * MIB);
+    const again = await begin(uploads, old);
+    expect(again.uploadId).toBe(started.uploadId);
+    expect(again.next).toBe(2 * MIB);
+    const other = await uploads.begin('F1', {
+      filename: 'clip.mov',
+      mime: 'video/quicktime',
+      size: changed.length,
+      first: sha(changed.subarray(0, MIB)),
+      modified: MODIFIED + 5000,
+    });
+    expect(other.uploadId).not.toBe(started.uploadId);
+    expect(other.next).toBe(0);
+    await send(uploads, other.uploadId, changed);
+    expect((await finishAll(uploads, other.uploadId)).sha256).toBe(sha(changed));
+  });
+
+  test('a finished file sent again with another last-modified time is a new upload that ends in the same place', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const one = await begin(uploads, bytes);
+    await send(uploads, one.uploadId, bytes);
+    const view = await finishAll(uploads, one.uploadId);
+    const again = await uploads.begin('F1', {
+      filename: 'clip.mov',
+      mime: 'video/quicktime',
+      size: bytes.length,
+      first: sha(bytes.subarray(0, MIB)),
+      modified: MODIFIED + 1,
+    });
+    expect(again.uploadId).not.toBe(one.uploadId);
+    await send(uploads, again.uploadId, bytes);
+    expect((await finishAll(uploads, again.uploadId)).id).toBe(view.id);
+  });
+
+  test('the same piece twice at once is written once, and finish is good', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const started = await begin(uploads, bytes);
+    const piece = (offset: number) => ({ offset, base64: b64(bytes.subarray(offset, offset + MIB)) });
+    await Promise.all([
+      uploads.piece('F1', started.uploadId, piece(0), 'free'),
+      uploads.piece('F1', started.uploadId, piece(0), 'free'),
+    ]);
+    await Promise.all([
+      uploads.piece('F1', started.uploadId, piece(MIB), 'free'),
+      uploads.piece('F1', started.uploadId, piece(MIB), 'free'),
+      uploads.how('F1', started.uploadId),
+    ]);
+    await send(uploads, started.uploadId, bytes, 2 * MIB);
+    expect((await finishAll(uploads, started.uploadId)).sha256).toBe(sha(bytes));
+  });
+
+  test('a fault of the disk in the check keeps the bytes, says why in one sentence, and the check tries again by itself', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(3 * MIB);
+    const started = await begin(uploads, bytes);
+    await send(uploads, started.uploadId, bytes);
+    w.fault.finish = 1;
+    expect((await uploads.finish('F1', started.uploadId)).state).toBe('checking');
+    await uploads.settled(started.uploadId);
+    const waiting = await uploads.how('F1', started.uploadId);
+    expect(waiting.state).toBe('checking');
+    expect(waiting.note).toContain('tries again by itself');
+    expect(await readdir(`${w.folder}/uploads`)).toEqual([started.uploadId]);
+    // By itself after a while: the timer the daemon set runs the check again.
+    expect(w.later).toHaveLength(1);
+    w.later[0]?.();
+    await uploads.settled(started.uploadId);
+    expect((await uploads.how('F1', started.uploadId)).state).toBe('done');
+  });
+
+  test('a stop between the move and the note: the file at its place with the right size is written down and done', async () => {
+    const w = await world(MIB);
+    const bytes = pattern(3 * MIB);
+    const first = w.uploads();
+    const started = await begin(first, bytes);
+    await send(first, started.uploadId, bytes);
+    const view = await finishAll(first, started.uploadId);
+    // The daemon died after the move: no note, the temp is gone, the record says checking and which file it was moving.
+    const note = `attachment-large/F1~${view.id}`;
+    w.state.files.delete(note);
+    const key = `attachment-upload/F1~${started.uploadId}`;
+    const { done: _done, ...rest } = w.state.files.get(key) as Record<string, unknown>;
+    w.state.files.set(key, { ...rest, phase: 'checking', landed: view.id });
+    const second = w.uploads();
+    await second.resume();
+    await second.settled(started.uploadId);
+    const answer = await second.how('F1', started.uploadId);
+    expect(answer.state).toBe('done');
+    expect(w.state.files.has(note)).toBe(true);
+    expect((await second.list('F1')).map(file => file.id)).toEqual([view.id]);
+  });
+
+  test('after a restart a running upload counts only what it still has to write, not its full size', async () => {
+    const w = await world(MIB);
+    const bytes = pattern(3 * MIB);
+    const other = pattern(MIB / 2, 9);
+    const first = w.uploads();
+    const running = await begin(first, bytes);
+    await send(first, running.uploadId, bytes, 0, 2 * MIB);
+    // The disk now has room for 2 MiB beyond what is kept free: the running upload still needs 1 MiB of it.
+    w.free.bytes = 5_000_000_000 + 2 * MIB;
+    // A new door has no memory of how far the first is: it asks the folder once instead of counting 3 MiB.
+    const second = w.uploads();
+    expect((await begin(second, other, 'small.bin')).next).toBe(0);
+  });
+
+  test('the notes and the unfinished uploads of a ferret that is gone are removed with it', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const done = await begin(uploads, bytes, 'one.bin');
+    await send(uploads, done.uploadId, bytes);
+    await finishAll(uploads, done.uploadId);
+    const half = pattern(2 * MIB, 3);
+    const open = await begin(uploads, half, 'two.bin');
+    await send(uploads, open.uploadId, half, 0, MIB);
+    expect(await uploads.sweep()).toBe(0);
+    w.exists.ferret = false;
+    expect(await uploads.sweep()).toBe(3);
+    expect([...w.state.files.keys()].filter(key => !key.startsWith('relay-day'))).toEqual([]);
+  });
+
+  test('the store refusing a file of up to 32 MiB fails the upload with its own sentence and keeps no bytes', async () => {
+    const w = await world();
+    const uploads = w.uploads();
+    const bytes = pattern(MIB);
+    const started = await begin(uploads, bytes, 'ok.bin');
+    await send(uploads, started.uploadId, bytes);
+    w.store.upload = async () => {
+      throw new ApiError(422, 'That file type is not allowed.', 'attachment_refused');
+    };
+    await uploads.finish('F1', started.uploadId);
+    await uploads.settled(started.uploadId);
+    const answer = await uploads.how('F1', started.uploadId);
+    expect(answer.state).toBe('failed');
+    expect(answer.failure).toBe('That file type is not allowed.');
   });
 
   test('an unfinished upload with no piece for 24 hours is swept, temp and record', async () => {
@@ -315,13 +525,17 @@ describe('the upload door', () => {
       mime: 'application/x-nobody-knows',
       size: bytes.length,
       first: sha(bytes.subarray(0, MIB)),
+      modified: MODIFIED,
     });
     await send(uploads, started.uploadId, bytes);
     const view = await finishAll(uploads, started.uploadId);
-    expect(view.filename).not.toMatch(/[/\\<>\s]/u);
+    expect(view.filename).not.toMatch(/[/\\]/u);
     expect(view.mime).toBe('application/x-nobody-knows');
+    // The person's own name is shown and kept; the plain name is only for the path.
     const found = await readdir(`${w.folder}/attachments/large/${view.id}`);
-    expect(found).toEqual([view.filename]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).not.toMatch(/[\s<>]/u);
+    expect(view.filename).toContain('ünï');
     expect((await lstat(`${w.parent}/etc`).catch(() => undefined)) === undefined).toBe(true);
   });
 

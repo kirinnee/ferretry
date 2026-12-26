@@ -1,7 +1,7 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AttachmentSource } from '../../contract/host.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
-import type { DeliveredAttachment } from './attachments-delivery.ts';
+import { type DeliveredAttachment, deliveredFilename } from './attachments-delivery.ts';
 
 /**
  * FILES ABOVE 32 MiB ARE NOT COPIED. A stored file that says it is large already lies once, in the ferret's own
@@ -23,7 +23,7 @@ export async function splitLarge(
       continue;
     }
     const turns = await ferrets.turns?.(ferret as FerretId);
-    const path = await turns?.attachmentFile?.(id, found.filename);
+    const path = await turns?.attachmentFile?.(id, deliveredFilename(found.filename));
     if (path === undefined)
       throw new SessionSendError(
         'invalid',

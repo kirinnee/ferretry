@@ -124,8 +124,11 @@ export const readRoute =
     const length = range.kind === 'part' ? range.end - range.start + 1 : head.size;
     if (range.kind === 'whole' && head.size > 4 * 1024 * 1024)
       throw new ApiError(413, 'This file is read in ranges of at most 4 MiB.', 'range_required');
+    // The pace is asked BEFORE the read (nothing has crossed yet, so this is the one place a file is refused for it).
+    const wait = await uploads
+      .paceRead(carrierOf(call.request.arrival), Math.min(length, 4 * 1024 * 1024))
+      .catch(reraise);
     const piece = await uploads.read(ferret, id, start, length).catch(reraise);
-    const wait = uploads.pace(carrierOf(call.request.arrival), piece.bytes.length);
     const answer = mediaRangeAnswer(range, piece.size, piece.bytes, 'application/octet-stream', 'the file');
     const headers = new Map(answer.headers);
     headers.set('content-disposition', 'attachment');

@@ -15,69 +15,145 @@ import {
  * piece may come. A connection that is not the relay has no pace and no count; if the daemon cannot tell which one it is, it
  * is the relay (the caller decides that, never this class).
  *
+ * EVERY PIECE THAT ARRIVES IS COUNTED, FIRST THING, whatever is then done with it: it has already crossed the relay. A piece
+ * that is here is never refused for the pace: it is taken, the bucket goes below zero and the answer carries the longer wait.
+ * A read of a file (nothing has crossed yet) is asked first ({@link gate}) and may be refused.
+ *
  * The day is the relay's: UTC. Before the day's count of what FILES sent is within {@link RELAY_DAY_RESERVE_BYTES} of the
- * ceiling, files pause (so at least that much stays for the chats) and go on at the change of the day.
- * The counts live in memory: a restart starts them again (declared gap, docs/files.md).
+ * ceiling, files pause (so at least that much stays for the chats) and go on at the change of the day. The day's count is
+ * kept on the disk sparingly, as a mark that is always AHEAD of the count: before the count goes past the mark, the mark
+ * is written as the count plus {@link MARK_STEP_BYTES}; after a restart the count begins at the mark. A mark that cannot be
+ * read counts as nearly full for that day, and the answer says so.
  */
 
 /** What the relay carries for a byte of file: base64 makes a third more, and a request carries a little of its own. */
 export const WIRE_FACTOR = 4 / 3;
+/** How far ahead of the count the written mark stands. */
+export const MARK_STEP_BYTES = 256 * 1024 * 1024;
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 /** The bucket holds two pieces, so two devices that start together each get one at once and then wait. */
 const BURST_BYTES = 2 * UPLOAD_PIECE_BYTES;
 /** Files take at most this share of the relay's minute ceiling; the rest is the chats'. */
 const MINUTE_SHARE = 0.7;
+const DAY_LIMIT_BYTES = RELAY_DAY_CEILING_BYTES - RELAY_DAY_RESERVE_BYTES;
 
-export type PaceAdmission =
-  /** Go ahead; the next piece of the same size may come after `waitMs`. */
+/** Where the day's mark is kept: `unreadable` is a mark that exists and cannot be read; `undefined` is no mark yet. */
+export interface DayMarkStore {
+  read(): Promise<{ readonly day: number; readonly mark: number } | undefined | 'unreadable'>;
+  write(value: { readonly day: number; readonly mark: number }): Promise<void>;
+}
+
+export interface PaceVerdict {
+  /** The next piece may come after this many milliseconds. */
+  readonly waitMs: number;
+  /** Set when files pause for the day: nothing moves until `resumeAtMs` (epoch ms, the next UTC midnight). */
+  readonly paused?: { readonly resumeAtMs: number; readonly unknown: boolean };
+}
+
+export type PaceGate =
   | { readonly kind: 'go'; readonly waitMs: number }
-  /** Too early: the bucket is empty; try again after `retryAfterMs`. */
   | { readonly kind: 'slow'; readonly retryAfterMs: number }
-  /** The day's count is near its ceiling: nothing moves until `resumeAtMs` (epoch ms, the next UTC midnight). */
-  | { readonly kind: 'paused'; readonly resumeAtMs: number };
+  | { readonly kind: 'paused'; readonly resumeAtMs: number; readonly unknown: boolean };
 
 export class RelayPace {
   private tokens = BURST_BYTES;
   private refilledAt: number;
   private dayStart: number;
   private dayBytes = 0;
+  private mark = 0;
+  /** The mark could not be read or written: the day counts as nearly full. */
+  private unknown = false;
   private readonly recent: { readonly at: number; readonly wire: number }[] = [];
+  private readonly ready: Promise<void>;
 
   constructor(
     private readonly nowMs: () => number,
+    private readonly store?: DayMarkStore,
     private readonly bytesPerSecond: number = RELAY_FILE_BYTES_PER_SECOND,
   ) {
     this.refilledAt = nowMs();
     this.dayStart = startOfDay(nowMs());
+    this.ready = this.load();
   }
 
-  /** Asks to move `bytes` of file over the relay now (up or down). Counts them only when the answer is `go`. */
-  admit(bytes: number): PaceAdmission {
+  /** After a restart the count begins at the mark: the mark is always ahead of what was counted. */
+  private async load(): Promise<void> {
+    if (this.store === undefined) return;
+    let found: Awaited<ReturnType<DayMarkStore['read']>>;
+    try {
+      found = await this.store.read();
+    } catch {
+      found = 'unreadable';
+    }
+    if (found === 'unreadable') {
+      this.unknown = true;
+      this.dayBytes = DAY_LIMIT_BYTES;
+    } else if (found !== undefined && found.day === this.dayStart) {
+      this.dayBytes = found.mark;
+      this.mark = found.mark;
+    }
+  }
+
+  /** Counts `bytes` of file that have arrived over the relay (up or down) and says when the next may come. Never refuses. */
+  async take(bytes: number): Promise<PaceVerdict> {
+    await this.ready;
     const now = this.nowMs();
     this.tick(now);
     const wire = Math.ceil(bytes * WIRE_FACTOR);
-    if (this.dayBytes + wire > RELAY_DAY_CEILING_BYTES - RELAY_DAY_RESERVE_BYTES)
-      return { kind: 'paused', resumeAtMs: this.dayStart + DAY_MS };
-    const minute = this.recent.reduce((sum, entry) => sum + entry.wire, 0);
-    if (minute + wire > RELAY_MINUTE_CEILING_BYTES * MINUTE_SHARE) {
-      const oldest = this.recent[0];
-      return { kind: 'slow', retryAfterMs: Math.max(1, (oldest?.at ?? now) + MINUTE_MS - now) };
+    if (this.dayBytes + wire > this.mark && this.store !== undefined) {
+      const ahead = this.dayBytes + wire + MARK_STEP_BYTES;
+      try {
+        await this.store.write({ day: this.dayStart, mark: ahead });
+        this.mark = ahead;
+      } catch {
+        // A mark that cannot be written is a day that cannot be counted across a restart: nearly full, said so.
+        this.unknown = true;
+        this.dayBytes = Math.max(this.dayBytes, DAY_LIMIT_BYTES);
+      }
     }
+    this.tokens -= bytes;
+    this.dayBytes += wire;
+    this.recent.push({ at: now, wire });
+    return this.verdict(now);
+  }
+
+  /** Whether a read of `bytes` may go now; when it may, it is counted. A read that is refused has sent nothing. */
+  async gate(bytes: number): Promise<PaceGate> {
+    await this.ready;
+    const now = this.nowMs();
+    this.tick(now);
+    const wire = Math.ceil(bytes * WIRE_FACTOR);
+    if (this.unknown || this.dayBytes + wire > DAY_LIMIT_BYTES)
+      return { kind: 'paused', resumeAtMs: this.dayStart + DAY_MS, unknown: this.unknown };
     if (this.tokens < bytes)
       return {
         kind: 'slow',
         retryAfterMs: Math.max(1, Math.ceil(((bytes - this.tokens) / this.bytesPerSecond) * 1000)),
       };
-    this.tokens -= bytes;
-    this.dayBytes += wire;
-    this.recent.push({ at: now, wire });
-    const missing = Math.max(0, UPLOAD_PIECE_BYTES - this.tokens);
-    return { kind: 'go', waitMs: Math.ceil((missing / this.bytesPerSecond) * 1000) };
+    const minute = this.recent.reduce((sum, entry) => sum + entry.wire, 0);
+    if (minute + wire > RELAY_MINUTE_CEILING_BYTES * MINUTE_SHARE)
+      return { kind: 'slow', retryAfterMs: Math.max(1, (this.recent[0]?.at ?? now) + MINUTE_MS - now) };
+    const verdict = await this.take(bytes);
+    return { kind: 'go', waitMs: verdict.waitMs };
+  }
+
+  private verdict(now: number): PaceVerdict {
+    if (this.unknown || this.dayBytes > DAY_LIMIT_BYTES)
+      return {
+        waitMs: this.dayStart + DAY_MS - now,
+        paused: { resumeAtMs: this.dayStart + DAY_MS, unknown: this.unknown },
+      };
+    let waitMs = Math.max(0, Math.ceil(((UPLOAD_PIECE_BYTES - this.tokens) / this.bytesPerSecond) * 1000));
+    const minute = this.recent.reduce((sum, entry) => sum + entry.wire, 0);
+    if (minute > RELAY_MINUTE_CEILING_BYTES * MINUTE_SHARE)
+      waitMs = Math.max(waitMs, (this.recent[0]?.at ?? now) + MINUTE_MS - now);
+    return { waitMs };
   }
 
   /** What files sent over the relay today (UTC), encoded, for a test and for the docs' numbers. */
-  sentToday(): number {
+  async sentToday(): Promise<number> {
+    await this.ready;
     this.tick(this.nowMs());
     return this.dayBytes;
   }
@@ -87,6 +163,8 @@ export class RelayPace {
     if (day !== this.dayStart) {
       this.dayStart = day;
       this.dayBytes = 0;
+      this.mark = 0;
+      this.unknown = false;
     }
     if (now > this.refilledAt) {
       this.tokens = Math.min(BURST_BYTES, this.tokens + ((now - this.refilledAt) / 1000) * this.bytesPerSecond);

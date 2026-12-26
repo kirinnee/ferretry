@@ -1,56 +1,117 @@
 import { describe, expect, test } from 'bun:test';
 import { RELAY_DAY_CEILING_BYTES, RELAY_DAY_RESERVE_BYTES, UPLOAD_PIECE_BYTES } from '../../../contract/index.ts';
-import { RelayPace, startOfDay } from '../../../daemon/attachments/large/pace.ts';
+import { type DayMarkStore, MARK_STEP_BYTES, RelayPace, startOfDay } from '../../../daemon/attachments/large/pace.ts';
 import { carrierOf } from '../../../daemon/attachments/large/routes.ts';
 import { roomRefusal, sizeWords } from '../../../daemon/attachments/large/room.ts';
 
 const NOON = Date.UTC(2026, 11, 26, 12, 0, 0);
+const GB = 1_000_000_000;
+
+/** A mark kept in memory, standing for the state file; `unreadable` and `failing` stand for a damaged and a full disk. */
+const marks = (start?: { day: number; mark: number }) => {
+  const box = { value: start, unreadable: false, failing: false, writes: 0 };
+  const store: DayMarkStore = {
+    read: async () => (box.unreadable ? 'unreadable' : box.value),
+    write: async value => {
+      if (box.failing) throw new Error('disk full');
+      box.writes += 1;
+      box.value = value;
+    },
+  };
+  return { box, store };
+};
 
 describe('the pace of files over the relay', () => {
-  test('two pieces go at once, then the bucket is empty and says when to come back', () => {
+  test('two pieces go at once, then the bucket is empty and says when to come back', async () => {
     const clock = { now: NOON };
     const pace = new RelayPace(() => clock.now);
-    expect(pace.admit(UPLOAD_PIECE_BYTES).kind).toBe('go');
-    const second = pace.admit(UPLOAD_PIECE_BYTES);
-    expect(second.kind).toBe('go');
-    expect(second).toMatchObject({ waitMs: expect.any(Number) });
-    const third = pace.admit(UPLOAD_PIECE_BYTES);
+    expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
+    expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
+    const third = await pace.gate(UPLOAD_PIECE_BYTES);
     expect(third.kind).toBe('slow');
     if (third.kind === 'slow') expect(third.retryAfterMs).toBeGreaterThan(200);
     clock.now += 300;
-    expect(pace.admit(UPLOAD_PIECE_BYTES).kind).toBe('go');
+    expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
   });
 
-  test('over a long time the pace is at most 4 MB of file a second, whatever is asked', () => {
+  test('a piece that is here is always taken: the bucket goes below zero and the wait grows', async () => {
+    const pace = new RelayPace(() => NOON);
+    const waits: number[] = [];
+    for (let piece = 0; piece < 6; piece += 1) waits.push((await pace.take(UPLOAD_PIECE_BYTES)).waitMs);
+    expect(waits.every((wait, at) => at === 0 || wait > (waits[at - 1] as number))).toBe(true);
+    expect(waits[5]).toBeGreaterThan(1000);
+    expect(await pace.sentToday()).toBe(Math.ceil(UPLOAD_PIECE_BYTES * (4 / 3)) * 6);
+  });
+
+  test('over a long time the pace is at most 4 MB of file a second, whatever is asked', async () => {
     const clock = { now: NOON };
     const pace = new RelayPace(() => clock.now);
     let moved = 0;
     for (let tick = 0; tick < 60_000; tick += 10) {
       clock.now = NOON + tick;
-      while (pace.admit(UPLOAD_PIECE_BYTES).kind === 'go') moved += UPLOAD_PIECE_BYTES;
+      while ((await pace.gate(UPLOAD_PIECE_BYTES)).kind === 'go') moved += UPLOAD_PIECE_BYTES;
     }
     expect(moved / 60).toBeLessThanOrEqual(4_000_000 + (2 * UPLOAD_PIECE_BYTES) / 60 + 1);
     expect(moved / 60).toBeGreaterThan(3_500_000);
   });
 
-  test('the day pauses files before the ceiling and goes on at the next UTC midnight', () => {
+  test('the day pauses files before the ceiling and goes on at the next UTC midnight; a piece that is here is still taken', async () => {
     const clock = { now: NOON };
-    const pace = new RelayPace(() => clock.now, 1e12);
+    const pace = new RelayPace(() => clock.now, undefined, 1e12);
     const allowed = RELAY_DAY_CEILING_BYTES - RELAY_DAY_RESERVE_BYTES;
-    let sent = 0;
-    let verdict = pace.admit(UPLOAD_PIECE_BYTES);
-    while (verdict.kind !== 'paused' && sent < allowed * 2) {
+    let verdict = await pace.gate(UPLOAD_PIECE_BYTES);
+    for (let step = 0; verdict.kind !== 'paused' && step < 100_000; step += 1) {
       clock.now += 1000;
-      sent += UPLOAD_PIECE_BYTES * (4 / 3);
-      verdict = pace.admit(UPLOAD_PIECE_BYTES);
+      verdict = await pace.gate(100 * UPLOAD_PIECE_BYTES);
     }
     expect(verdict.kind).toBe('paused');
-    expect(pace.sentToday()).toBeLessThanOrEqual(allowed);
+    expect(await pace.sentToday()).toBeLessThanOrEqual(allowed);
     expect(allowed).toBeLessThanOrEqual(RELAY_DAY_CEILING_BYTES - 5 * 1024 ** 3);
     if (verdict.kind === 'paused') expect(verdict.resumeAtMs).toBe(startOfDay(clock.now) + 86_400_000);
+    const taken = await pace.take(UPLOAD_PIECE_BYTES);
+    expect(taken.paused?.resumeAtMs).toBe(startOfDay(clock.now) + 86_400_000);
     clock.now = startOfDay(clock.now) + 86_400_000 + 1;
-    expect(pace.admit(UPLOAD_PIECE_BYTES).kind).toBe('go');
-    expect(pace.sentToday()).toBeLessThan(2 * UPLOAD_PIECE_BYTES);
+    expect((await pace.gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
+    expect(await pace.sentToday()).toBeLessThan(2 * UPLOAD_PIECE_BYTES);
+  });
+
+  test('a restart does not forget the day: 10 GB, a restart, 10 GB closes files, not the chats', async () => {
+    const clock = { now: NOON };
+    const { box, store } = marks();
+    const before = new RelayPace(() => clock.now, store, 1e12);
+    await before.take(10 * GB);
+    const counted = await before.sentToday();
+    const after = new RelayPace(() => clock.now, store, 1e12);
+    expect(await after.sentToday()).toBeGreaterThanOrEqual(counted);
+    expect((await after.gate(10 * GB)).kind).toBe('paused');
+    expect(box.writes).toBe(1);
+  });
+
+  test('the mark is written seldom and stands ahead of the count', async () => {
+    const clock = { now: NOON };
+    const { box, store } = marks();
+    const pace = new RelayPace(() => clock.now, store, 1e12);
+    for (let piece = 0; piece < 100; piece += 1) await pace.take(UPLOAD_PIECE_BYTES);
+    expect(box.writes).toBe(1);
+    expect(box.value?.mark).toBeGreaterThanOrEqual((await pace.sentToday()) + MARK_STEP_BYTES / 2);
+    // Another day's mark is not this day's count.
+    const yesterday = marks({ day: startOfDay(NOON) - 86_400_000, mark: 14 * GB });
+    expect(await new RelayPace(() => clock.now, yesterday.store).sentToday()).toBe(0);
+  });
+
+  test('a mark that cannot be read, or written, counts the day as nearly full and says so', async () => {
+    const unreadable = marks();
+    unreadable.box.unreadable = true;
+    const blind = new RelayPace(() => NOON, unreadable.store, 1e12);
+    const refused = await blind.gate(UPLOAD_PIECE_BYTES);
+    expect(refused).toMatchObject({ kind: 'paused', unknown: true });
+    const failing = marks();
+    failing.box.failing = true;
+    const pace = new RelayPace(() => NOON, failing.store, 1e12);
+    const taken = await pace.take(UPLOAD_PIECE_BYTES);
+    expect(taken.paused?.unknown).toBe(true);
+    // The next day starts clean.
+    expect((await new RelayPace(() => NOON + 86_400_000, failing.store).gate(UPLOAD_PIECE_BYTES)).kind).toBe('go');
   });
 });
 
