@@ -143,9 +143,10 @@ check('follows the switch on -> off -> on with no reload: the page changes, the 
 for (const [width, mode] of [
   [1280, 'light'],
   [1440, 'dark'],
+  [390, 'dark'],
 ] as const)
   check(
-    `opened over a page there is ONE head line and ONE X, the first row within 72 px and a row within 64 px, at ${width} paint ${mode}`,
+    `opened over a page there is ONE head line and ONE X, the first row within 72 px, a row within 64 px with a mouse and no tab cut, at ${width} paint ${mode}`,
     () =>
       offScene.open({ width, scheme: mode }, async (page, run) => {
         await run.goto(`/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}`);
@@ -205,7 +206,19 @@ for (const [width, mode] of [
         expect(seen.headHeight, 'the line is one line').toBeLessThanOrEqual(50);
         expect(seen.firstRow ?? 999, 'the first row is within 72 px of the top').toBeLessThanOrEqual(72);
         expect(seen.rows.length, 'rows with a one-line title were measured').toBeGreaterThan(0);
-        expect(Math.max(...seen.rows), 'a row with a one-line title is at most 64 px high').toBeLessThanOrEqual(64);
+        if (width >= 1280)
+          expect(Math.max(...seen.rows), 'a row with a one-line title is at most 64 px high').toBeLessThanOrEqual(64);
+        // With the X at 390 nothing is cut: the four tabs and the three tools all fit (a number of two digits stands on the first tab).
+        const fit = await page.evaluate(() => {
+          const line = document.querySelector('.fy-inbox-head__filters');
+          return {
+            scroll: line?.scrollWidth ?? -1,
+            client: line?.clientWidth ?? -2,
+            tabs: document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]').length,
+          };
+        });
+        expect(fit.scroll, `no tab is cut: ${JSON.stringify(fit)}`).toBe(fit.client);
+        expect(fit.tabs).toBe(4);
         await run.shot(page, `wide-over-page-${width}-${mode}`);
         expect(run.errors).toEqual([]);
       }),
