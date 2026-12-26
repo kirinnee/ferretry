@@ -146,12 +146,13 @@ for (const variant of VARIANTS)
 
       // running: each row says its own state
       await open('running');
-      const running = await text(tab);
-      expect(running, 'running: the title says so').toContain('Installing your tools');
-      expect(running, 'running: a row is installed').toContain('Installed');
+      // (the state labels are drawn in capitals: compare without case)
+      const running = (await text(tab)).toLowerCase();
+      expect(running, 'running: the title says so').toContain('installing your tools');
+      expect(running, 'running: a row is installed').toContain('installed');
       expect(await tab.locator('input[type="checkbox"]').count(), 'running: a list, no tick boxes').toBe(0);
-      expect(running, 'running: a row is installing').toContain('Installing…');
-      expect(running, 'running: a row waits').toContain('Waiting');
+      expect(running, 'running: a row is installing').toContain('installing…');
+      expect(running, 'running: a row waits').toContain('waiting');
       await shot('running');
 
       // done: after the press every tool is here and the button says Continue
@@ -162,7 +163,7 @@ for (const variant of VARIANTS)
       const done = await text(tab);
       expect(done, 'done: says done').toContain('Your tools are ready');
       expect(done, 'done: the line says so').toContain('Everything Ferretry needs is on this computer.');
-      expect(done, 'done: installed rows, no "Here"').toContain('Installed');
+      expect(done.toLowerCase(), 'done: installed rows, no "Here"').toContain('installed');
       expect(await tab.locator('input[type="checkbox"]').count(), 'done: a list, no tick boxes').toBe(0);
       await shot('done');
 

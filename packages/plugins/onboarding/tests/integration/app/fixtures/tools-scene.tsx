@@ -161,7 +161,9 @@ const missingFor = (): readonly ToolId[] =>
 const read = async (): Promise<ToolsView> => {
   if (scene === 'settings-here') return viewOf([], true);
   return viewOf(
-    (scene === 'settings' ? [...FOUR, 'gh'] : missingFor()).filter(id => !hereAfterPress().includes(id)),
+    (scene === 'settings' ? ([...FOUR, 'gh'] as readonly ToolId[]) : missingFor()).filter(
+      id => !hereAfterPress().includes(id),
+    ),
     scene !== 'by-hand' && scene !== 'no-tmux',
     current,
   );

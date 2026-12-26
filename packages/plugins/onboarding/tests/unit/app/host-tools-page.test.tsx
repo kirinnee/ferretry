@@ -334,6 +334,38 @@ describe('ToolsList in the first run', () => {
     expect(lastAct(harness.calls)?.label).toBe('Check again');
   });
 
+  it('done says "everything" only when the fresh reading has every needed and recommended tool: else "Installed" and what is still missing', async () => {
+    const harness = stepHarness();
+    // a second browser pressed first with a shorter list: the job has only tmux and git, Chrome is still missing
+    const left = viewOf(
+      [present('tmux', 'required'), present('git'), tool({ id: 'chrome', label: 'Google Chrome' })],
+      job('finished', [
+        { id: 'tmux', state: 'here' },
+        { id: 'git', state: 'here' },
+      ]),
+    );
+    view = await mount(
+      <ToolsList
+        step={harness.host}
+        read={async () => left}
+        install={async () =>
+          job('finished', [
+            { id: 'tmux', state: 'here' },
+            { id: 'git', state: 'here' },
+          ])
+        }
+      />,
+    );
+    await interact(() => lastAct(harness.calls)?.onClick());
+    await wait(20);
+    expect(lastAct(harness.calls)?.label).toBe('Continue');
+    const said = harness.calls.findLast(call => call.kind === 'say');
+    expect(said?.kind === 'say' ? said.words : undefined).toMatchObject({
+      title: 'Installed',
+      line: 'Google Chrome is not installed. You can get it later in Settings, Computer tools.',
+    });
+  });
+
   it('without tmux it says that no ferret can start yet', async () => {
     const harness = stepHarness();
     view = await mount(
@@ -354,7 +386,7 @@ describe('ToolsList in the first run', () => {
     );
     expect(text()).toContain('Without tmux no ferret can start yet.');
     expect(text()).toContain('sudo apt-get install -y tmux');
-    expect(lastAct(harness.calls)).toBeNull();
+    expect(lastAct(harness.calls)?.label).toBe('Check again');
   });
 
   it('a machine that does not answer says it could not check, claims nothing, and Check again reads again', async () => {

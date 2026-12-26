@@ -32,6 +32,10 @@ export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly T
 
 export const mainLabel = (count: number): string => `Install ${count} ${count === 1 ? 'tool' : 'tools'}`;
 
+/** The needed and recommended tools the machine still lacks. */
+export const missingNeeded = (view: ToolsView): readonly ToolRow[] =>
+  view.tools.filter(row => row.state === 'missing' && row.need !== 'extra');
+
 /** Where the page stands: nothing pressed yet, an install under way, every tool installed, or some that did not work. */
 export type Phase = 'idle' | 'running' | 'done' | 'failed';
 
@@ -39,9 +43,16 @@ export type Phase = 'idle' | 'running' | 'done' | 'failed';
  * @param job the daemon's job, once one was pressed
  * @param working a press was sent and its answer has not come yet
  * @param looked the person pressed "Check again" and the machine was read afresh
+ * @param settled the machine was read again after the job ended: "done" is said only from that reading
  */
-export function phaseOf(view: ToolsView, job: InstallJob | undefined, working: boolean, looked: boolean): Phase {
-  if (working || job?.state === 'running') return 'running';
+export function phaseOf(
+  view: ToolsView,
+  job: InstallJob | undefined,
+  working: boolean,
+  looked: boolean,
+  settled = true,
+): Phase {
+  if (working || job?.state === 'running' || (job !== undefined && !settled)) return 'running';
   if (job !== undefined) return outcomeOf(job) === 'all-here' ? 'done' : 'failed';
   return looked && !showsInFirstRun(view) ? 'done' : 'idle';
 }
@@ -49,7 +60,7 @@ export function phaseOf(view: ToolsView, job: InstallJob | undefined, working: b
 /** The heading: how many tools the page offers to get, or how the install stands. */
 export function titleOf(view: ToolsView, phase: Phase = 'idle'): string {
   if (phase === 'running') return 'Installing your tools';
-  if (phase === 'done') return 'Your tools are ready';
+  if (phase === 'done') return missingNeeded(view).length === 0 ? 'Your tools are ready' : 'Installed';
   if (phase === 'failed') return 'Some tools did not install';
   const missing = view.tools.filter(row => row.state === 'missing' && row.need !== 'extra').length;
   return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
@@ -64,7 +75,14 @@ export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
 /** The one line under the heading: only what is true for this machine. Nothing for a failed install (the rows say why). */
 export function lineOf(view: ToolsView, phase: Phase = 'idle'): string | undefined {
   if (phase === 'running') return 'This can take a few minutes. You can leave this page; it goes on.';
-  if (phase === 'done') return 'Everything Ferretry needs is on this computer.';
+  if (phase === 'done') {
+    // "Everything Ferretry needs" only when the fresh reading has every needed and recommended tool (a person may untick one, or a
+    // second browser may have pressed first with a shorter list).
+    const left = missingNeeded(view).map(row => row.label);
+    if (left.length === 0) return 'Everything Ferretry needs is on this computer.';
+    const names = left.length === 1 ? left.join('') : `${left.slice(0, -1).join(', ')} and ${left.at(-1)}`;
+    return `${names} ${left.length === 1 ? 'is' : 'are'} not installed. You can get ${left.length === 1 ? 'it' : 'them'} later in Settings, Computer tools.`;
+  }
   if (phase === 'failed') return undefined;
   const tickable = view.tools.some(row => isTickable(row) && row.need !== 'extra');
   const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));

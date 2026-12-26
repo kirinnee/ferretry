@@ -38,8 +38,8 @@ describe('managerFor', () => {
 });
 
 describe('toolsFor', () => {
-  test('Xvfb and x11vnc are Linux only; the rest apply everywhere', () => {
-    expect(toolsFor('linux')).toEqual([...TOOL_IDS]);
+  test('Xvfb and x11vnc are Linux only; cloudflared is a Mac tool (on Linux it is a link to a website); the rest apply everywhere', () => {
+    expect(toolsFor('linux')).toEqual(TOOL_IDS.filter(id => id !== 'cloudflared'));
     expect(toolsFor('darwin')).toEqual(TOOL_IDS.filter(id => id !== 'x11'));
   });
 });

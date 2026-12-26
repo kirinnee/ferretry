@@ -112,6 +112,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   const [checking, setChecking] = useState(false);
   /** "Check again" was pressed and the machine read afresh. */
   const [looked, setLooked] = useState(false);
+  /** The job whose end was followed by a fresh reading of the machine: "done" is said only after one. */
+  const [settledJob, setSettledJob] = useState<string | undefined>();
   const [said, setSaid] = useState<string | undefined>();
   const [reader, setReader] = useState(() => read);
   /** Set at the first press or look: after it the page never skips itself, whatever the machine then has. */
@@ -165,6 +167,8 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           if (!live) return;
           setResult({ kind: 'view', view: next });
           if (next.job !== undefined) setJob(next.job);
+          // the reading and the job come from the one answer: a job that ended in it is settled by that reading
+          if (next.job?.state === 'finished') setSettledJob(next.job.id);
         },
         () => undefined,
       );
@@ -185,6 +189,15 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
         started => {
           setJob(started);
           setPressing(false);
+          // A job that ended at once (nothing to run, or all there already): read the machine again before saying anything is done.
+          if (started.state === 'finished')
+            read().then(
+              next => {
+                setResult({ kind: 'view', view: next });
+                setSettledJob(started.id);
+              },
+              () => setSettledJob(started.id),
+            );
         },
         cause => {
           setSaid(
@@ -196,7 +209,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
         },
       );
     },
-    [install, pressing],
+    [install, pressing, read],
   );
 
   /** Reads the machine again without taking the page away: what the person ran by hand shows, and a complete machine says so. */
@@ -229,7 +242,10 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
   const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
   const finished = job?.state === 'finished' ? job : undefined;
-  const phase: Phase = view === undefined ? 'idle' : phaseOf(view, job, pressing, looked);
+  const phase: Phase =
+    view === undefined
+      ? 'idle'
+      : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
 
   // The words in the frame's heading (first run only).
