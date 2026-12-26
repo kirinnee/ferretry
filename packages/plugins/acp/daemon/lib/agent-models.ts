@@ -64,7 +64,7 @@ export function confirmedOf(result: unknown, names: readonly (keyof AcpConfig)[]
  * The model list after the agent answered a model change: its own report where it gave one. A change it took but did not report
  * leaves NO current model (nothing is known any more, so the record counts), never the one it ran before.
  */
-export function withCurrent(models: AgentModels, reported: string | undefined): AgentModels {
+export function withCurrent(models: AcpModels, reported: string | undefined): AcpModels {
   if (reported !== undefined) return { ...models, current: reported };
   const { current: _dropped, ...rest } = models;
   return rest;
