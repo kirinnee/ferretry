@@ -50,6 +50,17 @@ export interface QuotaTogetherProps {
   readonly computer?: string;
 }
 
+/** A refresh's words with "gives back 17%" kept together, so the line breaks between the names, never inside the points. */
+function RefreshWords({ words }: { readonly words: string }) {
+  const split = /^(.*) · (gives back \d+%)$/u.exec(words);
+  if (split === null) return <>{words}</>;
+  return (
+    <>
+      {split[1]} · <span className="fy-together__points">{split[2]}</span>
+    </>
+  );
+}
+
 /** "4 of 6 logins" where something is left out, else nothing (one login says "1 login"). */
 export const standsOn = (counted: number, of: number): string =>
   counted < of ? `${String(counted)} of ${String(of)} logins` : of === 1 ? '1 login' : `${String(of)} logins`;
@@ -82,13 +93,15 @@ function Kind({ kind, comingLimit }: { readonly kind: TogetherKindView; readonly
       )}
       {kind.next === undefined ? null : (
         <p className="fy-together__next">
-          <span className="fy-together__next-tag">Next</span> {kind.next.words}
+          <span className="fy-together__next-tag">Next</span> <RefreshWords words={kind.next.words} />
         </p>
       )}
       {rest.length === 0 ? null : (
         <ol aria-label={`${kind.label}: coming refreshes`} className="fy-together__coming">
           {shown.map(refresh => (
-            <li key={`${String(refresh.at)}-${refresh.words}`}>{refresh.words}</li>
+            <li key={`${String(refresh.at)}-${refresh.words}`}>
+              <RefreshWords words={refresh.words} />
+            </li>
           ))}
         </ol>
       )}
