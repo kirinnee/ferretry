@@ -57,8 +57,9 @@ describe('a held agent: every step one commit', () => {
     await until(async () => (await w.runner.look(handle))?.atPrompt === true);
     expect(kinds(journals)).toEqual(['user', 'turn', 'assistant', 'usage', 'turn']);
     expect(runOf(journals).prompt).toBeUndefined();
-    expect([typeof first.place, typeof runOf(journals).place]).toEqual(['number', 'number']);
-    expect(runOf(journals).place > first.place).toBe(true);
+    const moved = runOf(journals).place;
+    expect([typeof first.place, typeof moved, JSON.stringify(moved)]).toEqual(['number', 'number', '']);
+    expect(moved > first.place).toBe(true);
     // No streaming word wrote anything on its own: only whole steps went in.
     expect(
       journals.steps.every(
