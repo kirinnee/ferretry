@@ -29,7 +29,7 @@ let page: Page;
  * is never printed.
  */
 const ferretBearer = async (): Promise<string> => {
-  const where = join(world.daemon.home, 'state', 'sessions', TALK_FERRET);
+  const where = join(world.daemon.home, 'state', 'ferrets', 'sessions', TALK_FERRET);
   const text = await readFile(join(where, 'environment.json'), 'utf8').catch(async () => {
     throw new Error(
       `no credential file in the session folder; it holds: ${(await readdir(where).catch(() => ['(missing)'])).join(', ')}`,
