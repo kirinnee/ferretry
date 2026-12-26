@@ -91,12 +91,12 @@ describe('agenda off for one ferret', () => {
     expect((await add(OFF, human, { subject: 'Written by the owner' })).status).toBe(200);
   });
 
-  const own = async (ferret: string) =>
-    jsonBody(
-      (await call({ method: 'GET', path: `/v1/agendas?ferret=${ferret}`, headers: agentIn(ferret) as never })) as never,
-    ) as {
-      agendaMode?: string;
-    };
+  const own = async (ferret: string) => {
+    const query = [['ferret', ferret]] as const;
+    const answer = await call({ method: 'GET', path: '/v1/agendas', query, headers: agentIn(ferret) } as never);
+    expect(answer.status).toBe(200);
+    return jsonBody(answer) as { agendaMode?: string };
+  };
   test('its own list says how the switch stands now, for the page it reads after a compaction', async () => {
     expect((await own(OFF)).agendaMode).toBe('off');
     expect((await own(ON)).agendaMode).toBe('on');
