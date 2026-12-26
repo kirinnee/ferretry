@@ -66,14 +66,17 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const groups = groupAsks(rows);
   // Whatever the ferret's mode: one open item is a number (the item stays until it is answered).
   const drawn = !list.held && groups.length > 0 && place !== null;
-  // Tells the app shell whether this chat draws the number, so its side toggle counts the asks only when it does not. Said once the
-  // list was read; before that the shell takes it as drawn, so no count flashes.
+  // Tells the app shell whether this chat HAS the place for the number, so its side toggle counts the asks only when it has none. It is
+  // the place that is said, not whether a number is drawn in it: a wait whose own card stands in this chat (a permission prompt) leaves no
+  // number, and the toggle must not then count it either, since the card shows it. Said once the list was read; before that the shell takes
+  // it as drawn, so no count flashes.
   const read = list.next !== undefined;
+  const hasPlace = place !== null;
   useEffect(() => {
     if (!read) return undefined;
-    chatLineMode.report(daemon, ferret, drawn);
+    chatLineMode.report(daemon, ferret, hasPlace);
     return () => chatLineMode.forget(daemon, ferret);
-  }, [daemon, ferret, read, drawn]);
+  }, [daemon, ferret, read, hasPlace]);
   // The number went (the last item is done): its list goes with it, and does not spring open when another item comes.
   useEffect(() => {
     if (!drawn) setOpen(false);

@@ -354,6 +354,36 @@ describe('the agenda number in the row under the message box (T3)', () => {
     expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
   });
 
+  it('says the chat HAS its place even when a shown permission card leaves no number, so the side toggle does not count that wait a second time', async () => {
+    const table = tableOf(askWorld({ '': page([PERMISSION]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    const clear = reportHarnessPromptCard('ferret-1', 'permission', DIALOG_ID);
+    try {
+      const root = await draw(
+        <Foot>
+          <Panel {...props('ferret-1')} />
+        </Foot>,
+      );
+      expect(line(root)).toBeNull();
+      expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
+    } finally {
+      await interact(() => clear());
+    }
+  });
+
+  it('says it has no place in an opened item’s box, so the side toggle counts there', async () => {
+    const table = tableOf(askWorld({ '': page([MIXED[0] as never]) }), DAEMON);
+    table.modes['ferret-1'] = true;
+    const Panel = createAgendaLinePanel(table.runtime);
+    await draw(
+      <Foot reply>
+        <Panel {...props('ferret-1')} />
+      </Foot>,
+    );
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
+  });
+
   it('is not drawn at 0: no open item, no number, and the side toggle may count', async () => {
     const table = tableOf(askWorld({ '': page([]) }), DAEMON);
     table.modes['ferret-1'] = true;
