@@ -144,7 +144,7 @@ describe('the lines Agenda draws', () => {
     const notice = (n: number) => row(n, { from: undefined, type: 'notice' });
     expect(last([1, 2, 3, 4, 5].map(ferret))).toBe('1+ more ferrets ask you');
     expect(last([1, 2, 3, 4, 5].map(notice))).toBe('1+ more notices wait for you');
-    expect(last([ferret(1)])).toBe('More waits in the Agenda');
+    expect(last([ferret(1)])).toBe('More waits in the Inbox');
     // Nothing drawn: the panel looks further by itself before anyone says anything.
     expect(last([])).toBeUndefined();
   });

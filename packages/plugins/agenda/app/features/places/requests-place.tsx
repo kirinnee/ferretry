@@ -8,6 +8,7 @@
 
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
+import { countLabel } from '../../lib/places.ts';
 import { requestsFeed } from './requests-feed.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
@@ -33,7 +34,8 @@ export function RequestsPlace({
   return (
     <section aria-label="Requests" className="fy-requests-group" data-place-group="requests">
       <h2 className="fy-requests-group__title">
-        Requests <span className="fy-requests-group__count">{rows.length}</span>
+        Requests{' '}
+        <span className="fy-requests-group__count">{countLabel(rows.length, typeof open.list.next === 'string')}</span>
       </h2>
       <ul className="fy-asks__rows">
         {rows.map(row => (

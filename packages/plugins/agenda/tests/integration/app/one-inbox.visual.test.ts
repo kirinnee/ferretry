@@ -9,6 +9,17 @@ import { settled, visualScene } from '@ferretry/app/testing/browser';
 const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.meta.dir, shots: 'INBOX' });
 
 describe('the one inbox', () => {
+  for (const mode of ['light', 'dark'] as const)
+    it(`a full list (two requests, the heading, eight items) at 390 paint ${mode}`, () =>
+      scene.open({ width: 390, scheme: mode }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&full=1&place=inbox`);
+        await page.waitForSelector('[data-place-group="requests"]');
+        expect(await page.$$eval('.fy-inbox-row', nodes => nodes.length)).toBe(8);
+        await settled(page);
+        await run.shot(page, `inbox-full-paint-390-${mode}`);
+        expect(run.errors).toEqual([]);
+      }));
+
   for (const width of [390, 1280]) {
     for (const [look, mode, query] of [
       ['studio', 'light', 'theme=studio-light'],
@@ -52,7 +63,8 @@ describe('the one inbox', () => {
           });
           expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
           const target = await page.evaluate(
-            ({ x, y }) => document.elementFromPoint(x, y)?.closest('.fy-ask-row__open, .fy-inbox-row') !== null,
+            ({ x, y }) =>
+              document.elementFromPoint(x, y)?.closest('button')?.classList.contains('fy-ask-row__open') === true,
             { x: box?.x ?? 0, y: box?.y ?? 0 },
           );
           expect(target, 'the middle of a row is its open button').toBe(true);

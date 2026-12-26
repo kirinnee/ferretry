@@ -232,16 +232,16 @@ export const homeNeedLines = (
     ...machineLines(rows, options),
   ];
   // With no line drawn the panel looks further by itself (`agenda-home-needs-panel.tsx`), so this says nothing then.
-  return options.cut !== true || lines.length === 0 || lines.some(line => line.act === 'Open Agenda')
+  return options.cut !== true || lines.length === 0 || lines.some(line => line.act === 'Open Inbox')
     ? lines
     : [
         ...lines,
         {
           key: 'more',
           tone: 'quiet',
-          title: 'More waits in the Agenda',
+          title: 'More waits in the Inbox',
           why: 'Only the newest items are listed here.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];

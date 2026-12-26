@@ -28,6 +28,8 @@ if (style !== null) {
 }
 const empty = params.get('empty') === '1';
 const noRequests = params.get('norequests') === '1';
+/** `?full=1`: a full list for the pictures: two Requests, eight agenda items. */
+const full = params.get('full') === '1';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
@@ -68,7 +70,13 @@ const OPEN_ALL = [
   }),
 ];
 // `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
-const OPEN = noRequests ? OPEN_ALL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_ALL;
+const MORE = [
+  row(8, { type: 'agenda', title: 'Rename the Inbox filter to Needs you?' }),
+  row(9, { type: 'review', title: 'Read the three-line summary of last night’s run' }),
+  row(10, { type: 'agenda', title: 'Use the shorter list at 390 as the default?' }),
+];
+const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
+const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, { type: 'topic', title: 'Release 5.0', from: 'lead', at: ago(600) }),

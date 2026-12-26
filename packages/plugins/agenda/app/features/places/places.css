@@ -86,7 +86,7 @@
   z-index: 1;
 }
 .fy-inbox-row .fy-ask-row__open {
-  padding: var(--gap-xs) var(--gap-md) 0;
+  padding: var(--gap-sm) var(--gap-md) 0;
   gap: 0;
   min-height: 0;
 }
@@ -101,7 +101,7 @@
   overflow: hidden;
 }
 .fy-inbox-row__meta {
-  padding: 0 var(--gap-md) var(--gap-xs);
+  padding: 0 var(--gap-md) var(--gap-sm);
   gap: var(--gap-xs);
 }
 .fy-inbox-row__meta > * + *::before {
@@ -134,6 +134,13 @@
   line-height: inherit;
   padding-block: var(--gap-xs);
   margin-block: calc(var(--gap-xs) * -1);
+}
+/* With a finger the topic's name is only words and the ROW takes the press (it lands in the middle of the row at 390 and a thumb means the
+   item); with a mouse or the keyboard it still opens the topic. On a phone the topic is reached from the item's page or the Topic tab. */
+@media (pointer: coarse) {
+  .fy-inbox-row .fy-topic-text {
+    pointer-events: none;
+  }
 }
 /* The answer button's slot: only there when the row has a plain "Got it"; the "…" menu stands beside it. */
 .fy-inbox-row__slot {
