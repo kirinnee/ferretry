@@ -697,7 +697,7 @@ export class DaemonClient {
    * it (the machine is `locked`), never held for a prompt. It lets nothing through: it only reads.
    */
   async readGrants(_options: { readonly noPause: true }): Promise<GrantsRead> {
-    await this.#admit(GATE_PACKAGE, GATE_PACKAGE);
+    await this.#admit(GATE_PACKAGE, GATE_PACKAGE, `GET ${GRANTS_PATH}`);
     const generation = this.#generation;
     let answer: TransportAnswer | undefined;
     try {

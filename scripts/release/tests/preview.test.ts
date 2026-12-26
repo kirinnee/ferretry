@@ -557,7 +557,19 @@ describe('preview.sh check', () => {
       [(out: string) => writeFileSync(join(out, 'more'), 'x'), "exactly the release's files"],
       [(out: string) => writeFileSync(join(out, archive), 'cut'), 'does not match its checksum'],
       [(out: string) => writeFileSync(join(out, 'preview.txt'), `commit=${sha}\n`), 'does not match its checksum'],
-      [(out: string) => writeFileSync(join(out, 'install.sh'), 'exit 0'), 'install.sh is not the one of this code'],
+      [(out: string) => writeFileSync(join(out, 'install.sh'), 'exit 0'), 'does not match its checksum'],
+      [
+        (out: string) => {
+          writeFileSync(join(out, 'install.sh'), 'exit 0');
+          const sum = new Bun.CryptoHasher('sha256').update('exit 0').digest('hex');
+          const lines = readFileSync(join(out, 'checksums.txt'), 'utf8').split('\n');
+          writeFileSync(
+            join(out, 'checksums.txt'),
+            lines.map(line => (line.endsWith('  install.sh') ? `${sum}  install.sh` : line)).join('\n'),
+          );
+        },
+        'install.sh is not the one of this code',
+      ],
       [
         (out: string) => {
           const lines = readFileSync(join(out, 'checksums.txt'), 'utf8').split('\n');

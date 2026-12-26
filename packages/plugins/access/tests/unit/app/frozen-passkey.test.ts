@@ -16,7 +16,7 @@ import {
 const ORIGIN = 'https://ferretry-v5.pages.dev';
 const OPTIONS =
   '{"challenge":"Y2hhbGxlbmdl","rpId":"ferretry-v5.pages.dev","allowCredentials":[{"type":"public-key","id":"aWQ"}],"timeout":60000}';
-const GRANTED = '{"expiresAt":"2026-12-26T16:00:00.000Z"}';
+const ENDS = '2026-12-26T16:00:00.000Z';
 const ASSERTION = { credentialId: 'aWQ', clientDataJSON: 'Y2Q', authenticatorData: 'YWQ', signature: 'c2ln' };
 
 /** An older daemon: it answers its own literal bytes, and notes what it was sent. */
@@ -45,10 +45,11 @@ describe('the passkey asked of a machine of another build', () => {
   });
 
   test('its proof: four fields, and the answer is when it ends', async () => {
-    const it = olderDaemon(GRANTED);
-    await submitUnlock(it.client, ASSERTION);
-    await submitStepUp(it.client, ASSERTION);
+    const unlock = olderDaemon(`{"unlockedUntil":"${ENDS}"}`);
+    const stepUp = olderDaemon(`{"expiresAt":"${ENDS}"}`);
+    await submitUnlock(unlock.client, ASSERTION);
+    await submitStepUp(stepUp.client, ASSERTION);
     const body = '{"credentialId":"aWQ","clientDataJSON":"Y2Q","authenticatorData":"YWQ","signature":"c2ln"}';
-    expect(it.sent).toEqual([`POST /v1/unlock ${body}`, `POST /v1/step-up ${body}`]);
+    expect([...unlock.sent, ...stepUp.sent]).toEqual([`POST /v1/unlock ${body}`, `POST /v1/step-up ${body}`]);
   });
 });

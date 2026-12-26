@@ -46,6 +46,7 @@ export class PreviewUpdates {
   #way: PreviewWay | undefined;
   #finding: Promise<void> | undefined;
   #soughtAt = Number.NEGATIVE_INFINITY;
+  #starting: Promise<void> | undefined;
   #newest: PreviewBuild | undefined;
   #lookedAt = Number.NEGATIVE_INFINITY;
   #looking: Promise<void> | undefined;
@@ -94,17 +95,23 @@ export class PreviewUpdates {
     };
   }
 
-  /** Starts the update. A press while one runs starts nothing: the answer says that it runs. */
+  /** Starts the update. A press while one runs, or at the same moment as another one, starts nothing: the answer says that it runs. */
   async start(): Promise<UpdateDoor> {
     const way = await this.#found(LOOK_AGAIN_MS);
     if (way === undefined || way.kind === 'line')
       throw new DaemonUpdateRefusal(DAEMON_UPDATE_CODES.notSelfUpdatable, 'this computer is updated by hand');
-    if ((await this.#options.launcher.run())?.alive !== true) {
-      await this.#options.documents.removeReport();
-      const started = await this.#options.launcher.launch();
-      if (started.kind === 'failed') throw new Error(`the update could not start: ${started.reason}`);
-    }
+    this.#starting ??= this.#launch().finally(() => {
+      this.#starting = undefined;
+    });
+    await this.#starting;
     return await this.door();
+  }
+
+  async #launch(): Promise<void> {
+    if ((await this.#options.launcher.run())?.alive === true) return;
+    await this.#options.documents.removeReport();
+    const started = await this.#options.launcher.launch();
+    if (started.kind === 'failed') throw new Error(`the update could not start: ${started.reason}`);
   }
 
   #behind(): boolean | null {

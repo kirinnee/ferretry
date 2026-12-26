@@ -214,9 +214,10 @@ describe('the door of a computer on the preview', () => {
     }
   });
 
-  test('a second press while it runs starts nothing', async () => {
+  test('a second press, at the same moment or while it runs, starts nothing', async () => {
     const { it, world } = updates();
-    await it.start();
+    const both = await Promise.all([it.start(), it.start()]);
+    expect(both.map(door => door.running)).toEqual([true, true]);
     expect((await it.start()).running).toBe(true);
     expect(world.launched).toBe(1);
   });
@@ -254,7 +255,7 @@ describe('the door of a computer on the preview', () => {
 
   test('a way that was not found at start (a slow nix profile list) is looked for again', async () => {
     let facts: InstallFacts = { ...NIX, nixProfileElement: undefined, nixProfileUrl: undefined };
-    const { it, world } = updates({ install: { facts: async () => facts } });
+    const { it, world } = updates({ previewBuild: false, install: { facts: async () => facts } });
     expect((await it.door()).can).toBe('line');
     facts = NIX;
     world.now += 61_000;
@@ -274,8 +275,8 @@ describe('who may use the door', () => {
 
   test('a ferret and a device without a fresh passkey start nothing; the owner does, whatever the body says', async () => {
     const press = routes['POST /v1/update-door'];
-    expect((await press(call(ferretStanding()))).status).toBe(403);
-    expect((await press(call(deviceStanding()))).status).toBe(403);
+    expect(press(call(ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
+    expect((await press(call(deviceStanding('phone')))).status).toBe(403);
     expect(world.launched).toBe(0);
     expect((await press(call(ownerStanding()))).status).toBe(202);
     expect(world.launched).toBe(1);
