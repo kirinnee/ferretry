@@ -80,7 +80,9 @@ import {
   type SurfaceReferenceResolver,
   type ProjectReferenceResolver,
   type TaskReferenceResolver,
+  type TopicReferenceResolver,
 } from '../references/grammar.ts';
+import { TopicMark } from '../references/topic-mark.tsx';
 import { useScreenHref } from '../router/screen-href.ts';
 import { trustedHighlight } from '../security/trusted-types.ts';
 import { type ReferenceAnswers, useReferenceAnswers } from '../references/reference-demand.ts';
@@ -185,6 +187,8 @@ export interface MarkdownProps {
   readonly taskReferenceResolver?: TaskReferenceResolver;
   /** Proves `!attention` against this session's ledger. */
   readonly agendaReferenceResolver?: AgendaReferenceResolver;
+  /** Proves `#T12` against this machine's topics. */
+  readonly topicReferenceResolver?: TopicReferenceResolver;
   /** Proves `%terminal:…` against the surfaces THIS session owns. It is also what
    *  makes a tombstone possible: only this resolver can say "closed" rather than
    *  "unknown". */
@@ -203,6 +207,9 @@ export interface MarkdownProps {
   readonly taskHref?: (id: string) => string | undefined;
   /** Where a proved `^ask` points as an ordinary address (the item's own page), so a new tab or a middle click opens the item and not the chat again. */
   readonly agendaHref?: (id: string) => string | undefined;
+  /** Where a proved `#topic` points as an ordinary address: its ferret's chat with the topic open beside it. */
+  readonly topicHref?: (id: string) => string | undefined;
+  readonly onTopicOpen?: (id: string, opener?: HTMLElement | null) => void;
   /** Where a proved `+project` points as an ordinary address (its page on the machine it was proved on), so a new tab or a middle click opens it. */
   readonly projectHref?: (handle: string) => string | undefined;
   /** Opens a proved project; the handle is the project's CURRENT one (the live index is asked for its address when the link is drawn and again when it is followed). */
@@ -297,6 +304,7 @@ function MarkdownLink({ node, href, onClick, children, ...rest }: ElementProps<'
       onClick={referenceClick(target, onClick)}
       {...rest}
     >
+      {target.kind === 'topic' ? <TopicMark inText /> : null}
       {children}
     </a>
   );
@@ -430,6 +438,7 @@ export const Markdown = memo(function Markdown({
   agentReferenceResolver,
   taskReferenceResolver,
   agendaReferenceResolver,
+  topicReferenceResolver,
   surfaceReferenceResolver,
   skillReferenceResolver,
   projectReferenceResolver,
@@ -437,6 +446,8 @@ export const Markdown = memo(function Markdown({
   onTaskOpen,
   taskHref,
   agendaHref,
+  topicHref,
+  onTopicOpen,
   projectHref,
   onProjectOpen,
   onCodeReferenceOpen,
@@ -487,6 +498,7 @@ export const Markdown = memo(function Markdown({
     file: path => resolvedPaths.get(path) ?? null,
     task: taskReferenceResolver,
     attention: agendaReferenceResolver,
+    topic: topicReferenceResolver,
     surface: surfaceReferenceResolver,
     skill: skillReferenceResolver,
     project: projectReferenceResolver,
@@ -522,6 +534,9 @@ export const Markdown = memo(function Markdown({
       case 'attention':
         onAgendaOpen?.(target.id, opener);
         break;
+      case 'topic':
+        onTopicOpen?.(target.id, opener);
+        break;
       case 'loop':
         // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
         break;
@@ -550,6 +565,8 @@ export const Markdown = memo(function Markdown({
         return onTaskOpen !== undefined;
       case 'attention':
         return onAgendaOpen !== undefined;
+      case 'topic':
+        return onTopicOpen !== undefined;
       case 'loop':
         return false;
       case 'project':
@@ -568,9 +585,11 @@ export const Markdown = memo(function Markdown({
         ? (taskHref?.(target.id) ?? referenceHref(target))
         : target.kind === 'attention'
           ? (agendaHref?.(target.id) ?? referenceHref(target))
-          : target.kind === 'project'
-            ? (projectHref?.(target.handle) ?? referenceHref(target))
-            : referenceHref(target);
+          : target.kind === 'topic'
+            ? (topicHref?.(target.id) ?? referenceHref(target))
+            : target.kind === 'project'
+              ? (projectHref?.(target.handle) ?? referenceHref(target))
+              : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

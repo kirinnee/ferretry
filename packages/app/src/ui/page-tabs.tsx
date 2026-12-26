@@ -16,6 +16,8 @@ import { fitTabs } from './lib/fit-tabs.ts';
 export interface PageTabSpec {
   readonly key: string;
   readonly title: string;
+  /** Before the name: what kind of page it is, where a row holds two kinds (a topic's page inside an item). */
+  readonly mark?: ReactNode;
   /** After the name: a count to see without opening the page. */
   readonly badge?: ReactNode;
 }
@@ -118,6 +120,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
             type="button"
             {...{ [marker]: tab.key }}
           >
+            {tab.mark}
             <span className="kt-page-tab__name">{tab.title}</span>
             {tab.badge}
           </button>
@@ -153,6 +156,7 @@ export function PageTabs({ base, label, tabs, current, onPick, marker }: PageTab
       <div aria-hidden="true" className="kt-page-tabs__ruler" inert ref={ruler}>
         {tabs.map(tab => (
           <span className="kt-page-tab" data-width={tab.key} key={tab.key}>
+            {tab.mark}
             <span className="kt-page-tab__name">{tab.title}</span>
             {tab.badge}
           </span>

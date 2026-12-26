@@ -57,7 +57,7 @@ export const updatedAgo = (times: readonly string[], now: number): string => {
 /** "Started 3 h ago": a row of the list knows only when its topic was started, a rewrite does not move that time. Empty when it does not parse. */
 export const startedAgo = (at: string, now: number): string => {
   const started = Date.parse(at);
-  return Number.isNaN(started) ? '' : `Started ${ago(Math.max(0, now - started))}`;
+  return Number.isNaN(started) ? '' : `started ${ago(Math.max(0, now - started))}`;
 };
 
 /** The most OPEN agendas one topic read lists (Asks cuts there and does not say so): a list this long may be cut. */

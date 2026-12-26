@@ -1,5 +1,6 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { requireTopicId } from '@ferretry/core-asks/contract/v2';
 import { TopicsController } from './lib/topics.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -34,7 +35,7 @@ export default implementCli(manifest, {
         }
       };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
-    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    const id = (invocation: VerbInvocation): string => requireTopicId(invocation.args[0]);
     return {
       verbs: {
         'topic new': run((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),

@@ -37,7 +37,7 @@ and a question a ferret asks through its own tool; it has no agenda item and say
 wait behind what was read its numbers say `n+` and it ends in Show more.
 
 **Where the old places went.** _Requests_ and _Inbox_ are the two groups above. _Topics_ is no place of this page: a topic is reached from a row's topic word (a mouse or the
-keyboard; with a finger it is plain words and the row takes the press), "Open topic: <name>" in a row's menu, the search (it filters by topic), an item's own page and the Topic tab
+keyboard; with a finger it is plain words and the row takes the press), "Open topic: <name>" in a row's menu, the search (it filters by topic), an item's own page and the Topics tab
 beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row names who answered when it was not the owner: "answered by Mira", "answered for you" while no name is known);
 the security log is Settings › machine › Security log, task history is the Board's, archived topics are read through the search (closed) and the Topics plugin; the Warden and rule-answer records of the old Log are not shown here.
 
@@ -206,7 +206,7 @@ Declared gaps: the push itself and the two notification groups are the Surfaces 
 
 ## Topic autonomy and pinned suggestions
 
-The owner sets a topic's autonomy with `fy topic autonomy A12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+The owner sets a topic's autonomy with `fy topic autonomy T12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
 ## One channel per topic
 
@@ -1059,17 +1059,18 @@ A ferret writes an agenda item as one file and the daemon keeps it twice: the **
 document) that remembers what the plain version cannot: the type, the parts left out, the step ids, the tabs that are references, and his
 ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one pure function that projects an item to the plain version.
 
-- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: A12` or `newTopic: "<title>"`, `title`, the four parts
+- **The file.** `type:` (`todo`, `choice`, `form`, `long-form`, `got-it`), `topic: T12` or `newTopic: "<title>"`, `title`, the four parts
   `about`, `where`, `need`, `tabs` (each 1 to 3 sentences of at most 320 characters, or the word `not-needed`; a longer one goes in a tab), the
   parts its type owns (`options`, `steps` of 1 to 12, `fields`, `sections`) and `after`. The first sentence of `need` is always in view: keep it
   under 45 characters. Every part is said every time. `not-needed` exists only in the file: the plain version never holds an empty part.
 - **Tabs** are one of three: your own `{id, title, body}`, a page of the topic `{id, from-topic}`, or the spec or the work list of a task
   `{id, from-work: spec|cards, task: F12}`. The last two are references: the words stay on the topic or the board and go stale nowhere; the
-  plain version carries one line (`See the topic ^A12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
+  plain version carries one line (`See the topic #T12, page <title>`, `See the spec of &F12`). The slot `agenda.item-work` is reserved for
   drawing a `from-work` tab (props `{item, task, kind, stamp}`); nobody fills it yet.
 - **The topic's pages stand beside every item by themselves.** An item on a topic shows each page of that topic as a tab after its own, named by
   the ferret or not; one the ferret names with `from-topic` stands where it was put, and never twice. An item on no topic, a topic with no pages,
-  one that cannot be read, and Topics switched off add nothing: no empty tab and no line.
+  one that cannot be read, and Topics switched off add nothing: no empty tab and no line. A topic's tab carries the topic's mark, and its page ends in
+  "Open topic" ([topics.md](topics.md)).
 - **Routes.** `POST /v1/agendas {item, newItem?}` and `PUT /v1/agendas/:id {item, etag, stillTrue?}` beside today's body: both together are
   refused, and an item that carries request fields stays on today's body. `newTopic` makes the topic and the item in one request; a repeat
   after a crash finds its own topic, and a NEW request (the CLI makes one each run) is refused with the half-made topic named (`topic: A..`).

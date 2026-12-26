@@ -6,6 +6,7 @@
  * and `yes` stay words, which matters when the document is mostly prose. Pure: text in, value or text out.
  */
 import { readConfigText } from '@ferretry/std/yaml';
+import { lostWordsIn } from '@ferretry/std/yaml-lost-words';
 import { stringify } from 'yaml';
 import type { z } from 'zod';
 
@@ -28,6 +29,8 @@ export function readPatchText(
     const said = read.errors.map(error => `  ${placed(error.position)}${error.message}`).join('\n');
     return { ok: false, problem: `${source} cannot be read:\n${said}` };
   }
+  const lost = lostWordsIn(text);
+  if (lost !== undefined) return { ok: false, problem: `${source}, ${lost}` };
   const value = read.read.value;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return { ok: false, problem: `${source} must be a mapping of field: value (YAML) or an object (JSON)` };
