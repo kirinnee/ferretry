@@ -942,3 +942,9 @@
 .scene.pairs.wins .pairsw {
   margin-bottom: 16px;
 }
+.scene.wins[data-on] {
+  padding-top: 20px;
+}
+.scene.pairs.wins .pairsw {
+  margin-bottom: 8px;
+}
