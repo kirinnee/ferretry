@@ -70,6 +70,20 @@ describe('HostInstallFacts', () => {
     should(ran).deepEqual(['nix --extra-experimental-features nix-command flakes profile list --json']);
   });
 
+  it('carries where the element came from, and none when the list does not say', async () => {
+    const url = 'github:kirinnee/ferretry/rebuild/preview';
+    const store = () => Promise.resolve(`${STORE}/bin/fyd`);
+    const withUrl = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE], originalUrl: url } } });
+    should(await facts({ answers: { nix: ok(withUrl) }, realPath: store }).subject.facts(daemon('/x'))).match({
+      nixProfileElement: 'v5',
+      nixProfileUrl: url,
+    });
+    const without = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE] } } });
+    const bare = await facts({ answers: { nix: ok(without) }, realPath: store }).subject.facts(daemon('/x'));
+    should(bare.nixProfileElement).equal('v5');
+    should(bare.nixProfileUrl).be.undefined();
+  });
+
   it('treats a failed or unreadable profile list as no element', async () => {
     const store = () => Promise.resolve(`${STORE}/bin/fyd`);
     should((await facts({ realPath: store }).subject.facts(daemon('/x'))).nixProfileElement).be.undefined();
