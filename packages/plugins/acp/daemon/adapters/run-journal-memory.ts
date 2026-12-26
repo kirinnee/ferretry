@@ -52,6 +52,7 @@ export class MemoryRunJournals implements RunJournals {
     const chat = this.chat;
     const hold = (): Promise<void> | undefined => this.holdWrites?.promise;
     const steps = this.steps;
+    const secrets = this.secrets;
     const forget = async (): Promise<void> => await this.forget(ferret);
     return {
       get run(): AcpRun {
@@ -67,6 +68,10 @@ export class MemoryRunJournals implements RunJournals {
         chat.set(ferret, [...(chat.get(ferret) ?? []), ...records]);
         runs.set(ferret, next);
         steps.push({ ferret, records: [...records], run: next });
+      },
+      async addSecrets(values): Promise<boolean> {
+        secrets.set(ferret, [...new Set([...(secrets.get(ferret) ?? []), ...values])]);
+        return true;
       },
       async settled(): Promise<number> {
         await hold();
