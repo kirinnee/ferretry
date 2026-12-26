@@ -77,8 +77,8 @@ describe('readTools', () => {
     expect(tmux !== undefined && 'command' in tmux ? tmux.command : '').toBe('one tmux $apt install -y tmux');
   });
 
-  test('where sudo would ask for a password the row gets the line for the own terminal, nothing Ferretry runs', async () => {
-    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'asks' });
+  test('where sudo cannot be asked (unknown) the row gets the line for the own terminal, nothing Ferretry runs', async () => {
+    const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'unknown' });
     expect(row(view, 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
     expect(view.tools.every(entry => entry.get !== undefined && 'byHand' in entry.get)).toBe(true);
   });

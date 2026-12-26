@@ -353,6 +353,51 @@ describe('onboarding daemon half', () => {
       expect(started[0]?.options).toMatchObject({ sealed: true, stdin: '' });
     });
 
+    test('a press with a password where sudo asks: ONE sudo -k -S -p child gets the password as its whole stdin, and the answer never holds it', async () => {
+      const started: Array<{ program: string; args: readonly string[]; stdin: string | undefined }> = [];
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: { platform: 'linux', io: async () => '', stat: async () => '' },
+        executables: ['/usr/bin/apt-get'],
+        searchPath: '/usr/bin',
+        spawn: async (program: string) =>
+          program === 'id'
+            ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
+            : { exitCode: 1, signal: null, stdout: '', stderr: '' },
+        start: (program, args, options) => {
+          const stdin = options?.stdin;
+          started.push({
+            program,
+            args,
+            stdin:
+              stdin === undefined ? undefined : typeof stdin === 'string' ? stdin : new TextDecoder().decode(stdin),
+          });
+          const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
+          return {
+            pid: 1,
+            stdout: empty(),
+            stderr: empty(),
+            write: () => undefined,
+            kill: () => undefined,
+            exited: Promise.resolve(1),
+            pipes: [],
+            closePipes: () => undefined,
+          };
+        },
+      });
+      const response = await host.request('POST', '/v1/onboarding/tools/install', {
+        body: { tools: ['tmux'], password: 'MARKER-pw' },
+      });
+      expect(response.status).toBe(200);
+      expect(JSON.stringify(response.json())).not.toContain('MARKER-pw');
+      expect(started).toHaveLength(1);
+      expect(started[0]?.program).toBe('sudo');
+      expect(started[0]?.args.slice(0, 5)).toEqual(['-k', '-S', '-p', '', '--']);
+      expect(JSON.stringify(started[0]?.args)).not.toContain('MARKER-pw');
+      expect(started[0]?.stdin).toBe('MARKER-pw\n');
+    });
+
     test('POST /v1/onboarding/tools/install names ids only: an unknown id or extra field is refused as 400 and nothing runs', async () => {
       const { host, ran } = await aptBox(0);
       for (const body of [{ tools: ['rm -rf /'] }, { tools: [] }, { tools: ['tmux'], command: 'x' }, {}])

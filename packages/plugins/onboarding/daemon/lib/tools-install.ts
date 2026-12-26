@@ -60,8 +60,8 @@ const NO_RECIPE = 'Ferretry does not install this one on this computer.';
 const STOPPED_BEFORE = 'The install stopped before it got to this one.';
 const WRONG_PASSWORD = 'That password was not accepted. Nothing was changed.';
 /** Three wrong passwords, then a pause: the one number each of these is. */
-export const WRONG_PASSWORD_LIMIT = 3;
-export const PASSWORD_PAUSE = minutes(15);
+const WRONG_PASSWORD_LIMIT = 3;
+const PASSWORD_PAUSE = minutes(15);
 const PAUSED = (until: Instant, now: Instant): string =>
   `Too many wrong passwords. Try again in ${Math.max(1, Math.ceil((epochMs(until) - epochMs(now)) / 60_000))} minutes.`;
 /** What sudo says (LC_ALL=C) when the password it was given is wrong; any other refusal is not counted. */
