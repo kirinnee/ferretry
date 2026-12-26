@@ -79,6 +79,10 @@ const half = implementApp(manifest, {
         'topic-log': lazyComponent<PanelProps>(
           async () => (await surfacesOf()).panels['topic-log'] as AppComponent<PanelProps>,
         ),
+        // Conversation's `conversation.row-body` slot: the owner's reply on an item drawn as its card instead of its words.
+        'agenda-message': lazyComponent<PanelProps>(
+          async () => (await surfacesOf()).panels['agenda-message'] as AppComponent<PanelProps>,
+        ),
         // Drawn from `shell.navPanels` below (no machine), never from a machine's half.
         'needs-you': () => null,
       },

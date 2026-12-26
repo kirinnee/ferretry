@@ -152,6 +152,7 @@ export function HandoffView({
   reading,
   source,
   draft,
+  peer = false,
 }: {
   /** Absent for a send not handed over yet: there is no pointer, only the message on its way. */
   readonly pointer?: HandoffPointer | undefined;
@@ -161,11 +162,13 @@ export function HandoffView({
   readonly source: HandoffSource | null;
   /** The message as its send knows it, drawn until the document has been read. */
   readonly draft?: HandoffDraft | undefined;
+  /** Another ferret's message: its words are Markdown, never offered to the panels that draw the OWNER's words as a card. */
+  readonly peer?: boolean;
 }) {
   return (
     <div className="fy-handoff" data-handoff={pointer?.name} data-handoff-state={reading.state}>
       {reading.state === 'read' && source !== null ? (
-        <HandoffBody handoff={reading.handoff} source={source} />
+        <HandoffBody handoff={reading.handoff} peer={peer} source={source} />
       ) : reading.state === 'reading' && draft !== undefined ? (
         <HandoffDraftBody draft={draft} />
       ) : reading.state === 'reading' ? (
@@ -183,9 +186,12 @@ export function HandoffView({
 export function HandoffBody({
   handoff,
   source,
+  peer = false,
 }: {
   readonly handoff: Pick<HandoffDocument, 'message' | 'attachments'>;
   readonly source: HandoffSource;
+  /** Another ferret's message: plain Markdown, never offered to the owner's-words slot (see {@link HandoffView}). */
+  readonly peer?: boolean;
 }) {
   const stored = useMemo(
     () =>
@@ -209,7 +215,7 @@ export function HandoffBody({
   const named = handoff.attachments.filter(attachment => attachment.attachmentId === undefined);
   return (
     <>
-      {handoff.message.trim() === '' ? null : <HandoffText text={handoff.message} />}
+      {handoff.message.trim() === '' ? null : <HandoffText peer={peer} text={handoff.message} />}
       {stored.length === 0 ? null : (
         <TapToLoad what="attachment">
           <TranscriptAttachmentGallery className="fy-handoff-files" daemon={source.daemon} images={stored} />
@@ -293,7 +299,17 @@ function HandoffDraftBody({ draft }: { readonly draft: HandoffDraft }) {
  * cards a burst of answers reads as) — a batch is several paragraphs, so it travels as a file. A hand-over belongs to
  * no row of its own, so it names none (`handoff`).
  */
-function HandoffText({ text, onItsWay = false }: { readonly text: string; readonly onItsWay?: boolean }) {
+function HandoffText({
+  text,
+  onItsWay = false,
+  peer = false,
+}: {
+  readonly text: string;
+  readonly onItsWay?: boolean;
+  readonly peer?: boolean;
+}) {
+  // The slot draws what the OWNER said (a pick, a reply on an item) as a card: another ferret's words are never offered to it.
+  if (peer) return <Markdown className="fy-handoff-text" text={text} />;
   return (
     <RowBodySlot
       fallback={<Markdown className="fy-handoff-text" text={text} />}
