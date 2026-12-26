@@ -263,3 +263,43 @@ describe('readOwnMessageFiles', () => {
     ).toBeNull();
   });
 });
+
+describe('the first moment of a send that carries a picture', () => {
+  it('draws the picture from the ids the outbox has, in the same bubble the machine’s record lands in', async () => {
+    const uploaded = [{ id: 'att_1', filename: 'onboarding.png', mime: 'image/png' }];
+    const way = record('The Continue button is hidden', ['att_1'], {
+      outbox: { reason: 'waiting for connection', phase: 'waiting', position: 1, of: 1, uploaded },
+    } as Partial<LedgerSendRecord>);
+    const view = await mount(row(travelling(way)));
+    const bubble = must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the bubble');
+    const picture = must(bubble.querySelector(PICTURES), 'the picture, before the machine’s record');
+    expect(bubble.textContent).toContain('The Continue button is hidden');
+    await view.render(row(travelling({ ...way, message: ONE, outbox: undefined } as LedgerSendRecord)));
+    expect(view.container.querySelector('[data-send-id="send-1"]')).toBe(bubble);
+    expect(bubble.querySelector(PICTURES)).toBe(picture);
+    await view.unmount();
+  });
+});
+
+describe('the slim note of a send that was never confirmed', () => {
+  it('holds the words and says there is a file: never the list or a path, in its text or its label', async () => {
+    const send = record(ONE, ['att_1'], { fate: 'unaccounted' });
+    const slim: TranscriptEntry = {
+      id: 'send:send-1',
+      kind: 'ledger',
+      text: send.message,
+      ledger: send,
+      settled: 'slim',
+    } as TranscriptEntry;
+    const view = await mount(row(slim));
+    const note = must(view.container.querySelector<HTMLElement>('[data-settled-note]'), 'the slim note');
+    const label = must(note.querySelector('.fy-settled-open'), 'its button').getAttribute('aria-label') ?? '';
+    for (const shown of [note.textContent ?? '', label]) {
+      expect(shown).toContain('The Continue button is hidden');
+      expect(shown).not.toContain('Attached files');
+      expect(shown).not.toContain('/sessions/');
+    }
+    expect(note.textContent).toContain('1 file');
+    await view.unmount();
+  });
+});
