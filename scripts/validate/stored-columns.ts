@@ -29,19 +29,36 @@ export function canonical(value: unknown): string {
 export const jsonSchemaOf = (schema: z.ZodType): unknown =>
   z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any', cycles: 'ref', reused: 'inline' });
 
-/** The text of a column's schema file: sorted keys, two spaces, one newline. */
+/**
+ * The text of a column's schema file: sorted keys, two spaces, and an array of plain values on one line when it fits in 80
+ * columns, which is exactly how the repo's formatter (treefmt) writes JSON, so a commit with its hooks never rewrites the file.
+ */
 export function schemaFileText(json: unknown): string {
-  const sorted = (value: unknown): unknown =>
-    Array.isArray(value)
-      ? value.map(sorted)
-      : value !== null && typeof value === 'object'
-        ? Object.fromEntries(
-            Object.keys(value)
-              .sort()
-              .map(key => [key, sorted((value as Record<string, unknown>)[key])]),
-          )
-        : value;
-  return `${JSON.stringify(sorted(json), null, 2)}\n`;
+  const WIDTH = 80;
+  const scalar = (value: unknown): boolean => value === null || typeof value !== 'object';
+  const render = (value: unknown, indent: string, prefix: string, comma: string): string => {
+    if (Array.isArray(value)) {
+      if (value.length === 0) return `${prefix}[]${comma}`;
+      if (value.every(scalar)) {
+        const inline = `${prefix}[${value.map(item => JSON.stringify(item)).join(', ')}]${comma}`;
+        if (indent.length + inline.length <= WIDTH) return inline;
+      }
+      const inner = `${indent}  `;
+      const lines = value.map((item, index) => `${inner}${render(item, inner, '', index === value.length - 1 ? '' : ',')}`);
+      return `${prefix}[\n${lines.join('\n')}\n${indent}]${comma}`;
+    }
+    if (value !== null && typeof value === 'object') {
+      const keys = Object.keys(value).sort();
+      if (keys.length === 0) return `${prefix}{}${comma}`;
+      const inner = `${indent}  `;
+      const lines = keys.map((key, index) =>
+        `${inner}${render((value as Record<string, unknown>)[key], inner, `${JSON.stringify(key)}: `, index === keys.length - 1 ? '' : ',')}`,
+      );
+      return `${prefix}{\n${lines.join('\n')}\n${indent}}${comma}`;
+    }
+    return `${prefix}${JSON.stringify(value)}${comma}`;
+  };
+  return `${render(json, '', '', '')}\n`;
 }
 
 /** The file a column's schema is kept in: `config/stored-columns/<id with every odd character as _>.json`. */
