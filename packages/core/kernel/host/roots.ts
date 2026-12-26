@@ -52,6 +52,7 @@ import {
   withinDeadline,
 } from './root-reads.ts';
 import { createPrivateDirectory } from './root-directory.ts';
+import { rootPieces } from './root-pieces.ts';
 import {
   absolute,
   type Fence,
@@ -1010,6 +1011,7 @@ async function writeChecked(
 }
 
 const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
+const pieceSteps = { openFolderMaking, ancestorsToPersist, syncChecked, refuseHeldName, folderWork, refuse, errnoOf };
 
 const identityOfEntry = (found: FileIdentity): RootIdentity => ({ device: found.device, inode: found.inode });
 
@@ -2510,6 +2512,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
+    pieces: rootPieces<Scope>({ writable, gate, realParent, leafWritable, pinning }, pieceSteps),
     readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');
       return await withinDeadline(
