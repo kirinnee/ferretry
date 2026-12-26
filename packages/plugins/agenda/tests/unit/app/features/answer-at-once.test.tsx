@@ -116,7 +116,9 @@ describe('a press while the machine has not answered', () => {
     expect(root.textContent).toContain('The second question');
     expect(root.querySelector('[data-answer="choice-0"]')).not.toBeNull();
     expect(root.textContent).not.toContain('Reading');
-    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered: Blue');
+    // It can be answered in that same frame: its notes were read ahead too.
+    expect(root.querySelector<HTMLButtonElement>('[data-answer="choice-0"]')?.disabled).toBe(false);
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Answered “Ask 1”: Blue');
     expect(slow.sent).toHaveLength(1);
     await slow.say(0);
     expect(shown(root)).toBe('A2');
@@ -139,7 +141,7 @@ describe('a press while the machine has not answered', () => {
     await click(root, '[data-answer="choice-1"]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
     expect(root.querySelector('[data-ask="A1"]')).toBeNull();
-    expect(answeredNotice.snapshot()).toBe('Answered: Red');
+    expect(answeredNotice.snapshot()).toBe('Answered “Ask 1”: Red');
   });
 
   it('Later goes on too, and the line says when it is back', async () => {

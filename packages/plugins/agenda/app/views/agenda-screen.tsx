@@ -61,7 +61,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
-        <AnsweredLine />
+        {asked === null ? <AnsweredLine /> : null}
         {asked === null ? (
           <PlacesPage
             banner={<AgendaBannerSlot daemon={daemon} />}

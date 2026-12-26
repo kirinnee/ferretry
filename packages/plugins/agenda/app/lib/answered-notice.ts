@@ -3,7 +3,7 @@
  * back to) says what was pressed. Kept in memory only, for a few seconds; it holds an answer's label, never its words.
  */
 
-import { type Sent, sentLine } from './answer-words.ts';
+import { answeredLine, type Sent } from './answer-words.ts';
 
 /** How long the line stays before it goes by itself. */
 const NOTICE_MS = 8_000;
@@ -27,7 +27,7 @@ const say = (words: string): void => {
 };
 
 /** Says what was pressed. */
-export const noteAnswered = (sent: Sent | undefined): void => say(sentLine(sent));
+export const noteAnswered = (title: string, sent: Sent | undefined): void => say(answeredLine(title, sent));
 
 /** Says that an item was put off, and until when: the page left it at once, so this line is where the owner reads the time. */
 export const noteLater = (title: string, at: string): void => say(`Later: ${title}. Back at ${at}.`);

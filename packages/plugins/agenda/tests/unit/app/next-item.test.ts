@@ -5,7 +5,7 @@ import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
 import { nextItem } from '../../../app/lib/next-item.ts';
 import { aheadOf, readAhead } from '../../../app/lib/read-ahead.ts';
 import { refusedFirst } from '../../../app/lib/refused-first.ts';
-import { full, row } from '../../support/app/ask-world.ts';
+import { full, row, tabsPage } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { id: string }[]) => rows.map(each => each.id as string);
 
@@ -62,10 +62,14 @@ describe('reading ahead', () => {
     }) as unknown as AgendaCall;
 
   it('holds the item and its round for the page that opens on it, and nothing for another item', async () => {
-    const c = client({ 'GET /v1/agenda/asks/:ask': full(9, { type: 'agenda' }) });
+    const c = client({
+      'GET /v1/agenda/asks/:ask': full(9, { type: 'agenda' }),
+      'GET /v1/agenda/asks/:ask/:child': tabsPage([]),
+    });
     expect(aheadOf(c, 'A9')).toEqual({});
     await readAhead(c, 'A9', false);
     expect(aheadOf(c, 'A9').ask?.id as string).toBe('A9');
+    expect(aheadOf(c, 'A9').tabs).toEqual([]);
     expect(aheadOf(c, 'A1')).toEqual({});
   });
 

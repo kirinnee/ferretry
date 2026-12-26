@@ -1,4 +1,4 @@
-/** What the owner pressed a moment ago, over the item or the list the press led to (`lib/answered-notice.ts`); it goes by itself. */
+/** What the owner pressed a moment ago, over the list the press led to (`lib/answered-notice.ts`); it goes by itself. An item page says it itself. */
 
 import { useSyncExternalStore } from 'react';
 import { answeredNotice } from '../lib/answered-notice.ts';

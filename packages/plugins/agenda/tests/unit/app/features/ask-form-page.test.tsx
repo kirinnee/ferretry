@@ -130,7 +130,7 @@ describe('answering a form in the app', () => {
     await pick(root, 'restart', 'Yes');
     await send(root);
     expect(left).toBe(1);
-    expect(answeredNotice.snapshot()).toBe('Answered.');
+    expect(answeredNotice.snapshot()).toMatch(/^Answered “.+”\.$/u);
   });
 
   it('tells a deck what was sent: a form, not a label', async () => {

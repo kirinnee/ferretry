@@ -12,5 +12,11 @@ export const choiceSent = (label: string | undefined): Sent | undefined =>
 /** The line a sent answer leaves behind, for the deck's bar and the place the page goes back to. */
 export const sentLine = (sent: Sent | undefined): string =>
   sent === undefined || sent.sent === 'form' ? `${ANSWERED}.` : `${ANSWERED}: ${sent.label}`;
+/** The same over the NEXT item or the list, where it must say which item it was: that page has a title of its own. */
+export const answeredLine = (title: string, sent: Sent | undefined): string =>
+  title === ''
+    ? sentLine(sent)
+    : `${ANSWERED} “${title}”${sent === undefined || sent.sent === 'form' ? '.' : `: ${sent.label}`}`;
+
 /** A Later or an answer nobody knows arrived: never the words of a refusal. */
 export const NOT_SURE = 'Not sure this arrived. Look at the item before you try again.';

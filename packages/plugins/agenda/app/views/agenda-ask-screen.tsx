@@ -6,7 +6,6 @@
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef } from 'react';
-import { AnsweredLine } from '../components/answered-line.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { useNextItem } from '../hooks/use-next-item.ts';
@@ -64,7 +63,6 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
-        <AnsweredLine />
         {/* One page per ask: what was pressed or typed on one never stands on the next. */}
         <AskPage
           ask={ask.data}

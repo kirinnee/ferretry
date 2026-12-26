@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { choiceSent, sentLine } from '../../../app/lib/answer-words.ts';
+import { answeredLine, choiceSent, sentLine } from '../../../app/lib/answer-words.ts';
 
 describe('sentLine', () => {
   it('says "Answered." for a form, never "Answered: Answers"', () => {
@@ -10,5 +10,10 @@ describe('sentLine', () => {
     expect(sentLine(choiceSent('form'))).toBe('Answered: form');
     expect(sentLine(choiceSent(''))).toBe('Answered.');
     expect(sentLine(undefined)).toBe('Answered.');
+  });
+  it('names the item where another one stands under it', () => {
+    expect(answeredLine('Colour of the door', choiceSent('Blue'))).toBe('Answered “Colour of the door”: Blue');
+    expect(answeredLine('Colour of the door', undefined)).toBe('Answered “Colour of the door”.');
+    expect(answeredLine('', choiceSent('Blue'))).toBe('Answered: Blue');
   });
 });
