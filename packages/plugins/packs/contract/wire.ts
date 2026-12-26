@@ -87,8 +87,8 @@ export const DEFAULT_PACK_CONFIG: PackConfig = {
  * The prompt rides WHOLE in the Pack section of every Pack ferret's system prompt, but the size test
  * (docs/pack-mode.md § Size) holds the FIXED text of that section apart from it: the fixed text keeps the room it had
  * (8,250 minus the 1,209 the old limit took = 7,041) and does not grow, and this limit is the owner's own room on top.
- * A text longer than this is refused with its number, never cut; an older build reads a longer one as not checking and keeps
- * the last good version.
+ * A text longer than this is refused with its number, never cut; an older build (limit 1,200) does not check a longer one,
+ * and with it the whole of `packs.yaml`: nothing of the file is in effect there until the text is shorter.
  */
 export const MAX_ROUTING_PROMPT_CHARS = 4_000;
 

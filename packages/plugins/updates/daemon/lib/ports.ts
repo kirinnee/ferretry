@@ -32,6 +32,14 @@ export interface UpdateDocuments {
   removeReport(): Promise<void>;
 }
 
+/** The latest starts by the press on the preview (`UPDATES_PRESSES`). */
+export interface UpdatePresses {
+  /** The starts that are kept; none yet is an empty list, and `undefined` is a file that cannot be read. */
+  read(): Promise<readonly number[] | undefined>;
+  /** On the disk when it answers. */
+  write(starts: readonly number[]): Promise<void>;
+}
+
 /** Whether installing unasked is on: `config/updates.yaml`, live. */
 export interface AutoInstallSetting {
   current(): boolean;

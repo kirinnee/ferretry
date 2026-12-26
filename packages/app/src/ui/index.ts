@@ -71,6 +71,7 @@ export * from './context-list.tsx';
 export * from './side-pane-search.tsx';
 export * from './hooks/use-settled-busy.ts';
 export * from './hooks/use-touch-affected.ts';
+export * from './hooks/use-together-check.ts';
 export * from './change-apply-panel.tsx';
 export * from './change-authority.ts';
 export * from './login-usage.tsx';
