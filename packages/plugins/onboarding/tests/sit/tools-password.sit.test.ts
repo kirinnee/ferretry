@@ -81,7 +81,7 @@ const realSpawn = (bin: string, home: string): Pick<SpawnPort, 'run' | 'start'> 
         env: env(options?.env),
         stdout: 'pipe',
         stderr: 'pipe',
-        stdin: stdin === undefined || stdin === '' ? 'ignore' : (stdin as Uint8Array | string),
+        stdin: stdin === undefined || stdin === '' ? 'ignore' : new Blob([stdin]),
       });
       return {
         pid: proc.pid,
