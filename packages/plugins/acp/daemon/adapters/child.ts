@@ -103,8 +103,16 @@ export class AgentChild implements AgentPeer {
     given?: number,
     settled?: (result: Result<unknown, RpcFailure>) => void,
   ): Promise<Result<unknown, RpcFailure>> {
-    if (this.#ended) return Promise.resolve(err({ kind: 'exited' }));
-    if (this.#pending.size >= MAX_PENDING_REQUESTS) return Promise.resolve(err({ kind: 'busy' }));
+    // A call that cannot even be made is settled the same way as one that fails later: the caller's `settled` hears of it.
+    const refused = this.#ended
+      ? err({ kind: 'exited' as const })
+      : this.#pending.size >= MAX_PENDING_REQUESTS
+        ? err({ kind: 'busy' as const })
+        : undefined;
+    if (refused !== undefined) {
+      settled?.(refused);
+      return Promise.resolve(refused);
+    }
     const id = given ?? this.#next++;
     return new Promise(resolve => {
       const cancel =
