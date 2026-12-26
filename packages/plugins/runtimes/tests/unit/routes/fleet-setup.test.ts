@@ -358,7 +358,10 @@ describe('the email in the scan and the export (dominik 2026-12-26: the owner an
         account: { state: 'signed-in', email: ADDRESS },
         mcpServers: [],
         skills: [],
-      } as never,
+        secretKeys: [],
+        missingCommands: [],
+        problems: [],
+      },
     ],
   };
   const WITH_EMAIL_BUNDLE: CloneBundle = {

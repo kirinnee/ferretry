@@ -376,7 +376,7 @@ describe('planClone with compactAt', () => {
 });
 
 describe('planClone alongside', () => {
-  it('should copy onto an empty machine under the same names, each login an empty slot that keeps its label', () => {
+  it('should copy onto an empty machine under the same names, each login an empty slot that keeps its label, and never makes a label of an email', () => {
     // Arrange
     const bundle = exported({
       model: sourceModel(),
@@ -394,12 +394,13 @@ describe('planClone alongside', () => {
     should(plan.renamed).deepEqual([]);
     should(Object.keys(plan.model.runtimes)).deepEqual(['claude-default', 'codex-agent', 'codex-extra']);
     should(plan.model.runtimes['codex-agent']).deepEqual({ credential: 'codex-work', profile: 'agent' });
+    // A stored label is read by ferrets as the login's short name, so an email is never written as one (dominik, trap 1).
     should(plan.model.credentials['claude-you']).deepEqual({
       harness: 'claude',
       store: 'ferretry',
-      label: 'person@example.test',
       clonedFrom: 'studio-mac',
     });
+    should(JSON.stringify(plan.model.credentials)).not.containEql('person@example.test');
     should(plan.model.credentials['codex-work']).deepEqual({
       harness: 'codex',
       store: 'ferretry',
