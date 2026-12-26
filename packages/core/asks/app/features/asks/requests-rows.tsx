@@ -5,7 +5,7 @@
  * ferret that waits is never hidden. Nothing here speaks of agendas.
  */
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
 import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
