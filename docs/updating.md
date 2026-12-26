@@ -245,6 +245,40 @@ Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
 
 Linux only. On a Mac the script refuses.
 
+### Back to one Ferretry when the installer ran on a Nix computer
+
+The installer line on a computer that has Ferretry by Nix puts a second Ferretry into `~/.local/bin`, and the service then runs that one.
+You see it so: `command -v fy` says `.local/bin/fy` while `~/.nix-profile/bin/fy` is there too, and the Nix line says "this is not a Nix install of Ferretry 5".
+
+Nothing is lost and there is no hurry: the second one works, and `fy update` updates it. To be back on Nix, in a normal terminal, in this order:
+
+1. Put the four programs aside:
+
+   ```bash
+   mkdir ~/ferretry-second && mv ~/.local/bin/fy ~/.local/bin/fyd ~/.local/bin/fyd-browser-worker ~/.local/bin/fyw ~/ferretry-second/
+   ```
+
+2. Open a **new** terminal and run the Nix update line [above](#going-back-to-an-older-build). Go on only when its last line begins with a green tick.
+   No green tick: put the programs back, and all is as before. Begin again at step 1 another time.
+
+   ```bash
+   mv ~/ferretry-second/* ~/.local/bin/ && rmdir ~/ferretry-second
+   ```
+
+3. Give the service to the Nix one:
+
+   ```bash
+   ~/.nix-profile/bin/fy daemon install
+   ```
+
+Ferrets go on running. When `fy daemon status` is good, `~/ferretry-second` may be deleted. A line for `~/.local/bin` in `~/.bashrc` may stay.
+
+- **Do not stop half way.** The second one goes on running without its files, but it does not come back after a restart of the computer, and browser pages do not open.
+- **The update comes before step 3** because the second one is usually newer, and an older build must not start on data a newer one has written.
+- **Never use `back` with the copy step 2 made.** It holds data of the newer second one but is kept with the older Nix build; going back would put the two together.
+
+Tried on Ubuntu with bash (Dec 26). Not tried: zsh, NixOS, Home Manager.
+
 ## Major versions
 
 **A new major is held back from everybody until one line is changed.** `scripts/release/everyone-major` holds one number, the
