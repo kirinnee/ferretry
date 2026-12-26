@@ -28,6 +28,7 @@ import { useRuntimeVersion, useShell } from './context.tsx';
 import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
+import { routeDaemon } from './nav-targets.ts';
 import { ScreenView } from './views.tsx';
 
 /** The screen routes that are drawn over a page. */
@@ -163,9 +164,13 @@ export function OverlayFrame({
                 </button>
               </div>
             )}
+            {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
+      box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
+            {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
+              <DeadComputerBar daemon={over.daemon} />
+            ) : null}
             <div className="fy-overlay__body">
               {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
-              {stop === undefined ? <DeadComputerBar daemon={over.daemon} /> : null}
               {stop === undefined ? (
                 <HeldRoute entryKey={overKey} route={over}>
                   <PageCovered.Provider value={false}>

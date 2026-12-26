@@ -51,7 +51,12 @@ afterEach(() => {
 type Answer = ConstructorParameters<typeof FakeTransport>[0];
 
 /** How one computer behaves: an answer for every request, or `none` (no way to open a session at all). */
-type Behaviour = { readonly answer: Answer } | 'none';
+type Behaviour =
+  | {
+      readonly answer: Answer /** False: it answered once but its live feed never comes up, so it is silent after what it drew. */;
+      readonly feed?: boolean;
+    }
+  | 'none';
 
 const ALIVE: Behaviour = {
   answer: request =>
@@ -104,7 +109,8 @@ async function render(options: {
     });
     const transport = computer.behaviour === 'none' ? undefined : new FakeTransport(computer.behaviour.answer);
     // A machine that is simply up has its live feed open: that is what "answering" means.
-    if (transport !== undefined) transport.autoOpenFeed = true;
+    if (transport !== undefined && computer.behaviour !== 'none')
+      transport.autoOpenFeed = computer.behaviour.feed !== false;
     transports.set(computer.id, transport);
   }
   const runtime = new ShellRuntime({
@@ -314,9 +320,14 @@ describe('an overlay of a computer that does not answer', () => {
       build: () => ({
         screens: {
           page: () => (
-            <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
-              other
-            </a>
+            <>
+              <a data-testid="open-other" href="/d/d2/agenda/f9/A7">
+                other
+              </a>
+              <a data-testid="open-same" href="/d/d1/agenda/f9/A7">
+                same
+              </a>
+            </>
           ),
           item: () => <p data-testid="item">item</p>,
         },
@@ -355,6 +366,47 @@ describe('an overlay of a computer that does not answer', () => {
     await settle();
     expect(window.location.pathname).toBe('/d/d1/page');
     expect(document.querySelector('[data-overlay-screen]')).toBeNull();
+    await view.unmount();
+  });
+
+  const open = async (id: string): Promise<void> => {
+    await interact(async () => document.querySelector<HTMLElement>(`[data-testid="open-${id}"]`)?.click());
+    await settle();
+  };
+
+  test('another computer that falls silent after its item was drawn: ONE bar, a row of the panel before the body, never in it', async () => {
+    const { view } = await render({
+      computers: [
+        { id: 'd2', name: 'Birch', behaviour: { answer: alive.answer as Answer, feed: false } },
+        { id: 'd1', name: 'Maple', behaviour: alive },
+      ],
+      path: '/d/d1/page',
+      extra,
+    });
+    await open('other');
+    const bars = document.querySelectorAll('[data-dead-bar]');
+    expect(bars.length).toBe(1);
+    const bar = bars[0] as HTMLElement;
+    expect(bar.textContent).toContain('Birch');
+    expect(bar.closest('.fy-overlay__body'), 'not in the item body, which is the item height').toBeNull();
+    expect(bar.closest('.fy-overlay__panel')).not.toBeNull();
+    expect(bar.nextElementSibling?.classList.contains('fy-overlay__body')).toBe(true);
+    expect(document.querySelector('[data-overlay-screen] [data-testid="item"]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  test('the SAME computer silent with its item open: ONE bar, in the status strip', async () => {
+    const { view } = await render({
+      computers: [{ id: 'd1', name: 'Maple', behaviour: { answer: alive.answer as Answer, feed: false } }],
+      path: '/d/d1/page',
+      extra,
+    });
+    await open('same');
+    expect(document.querySelector('[data-overlay-screen]')).not.toBeNull();
+    const bars = document.querySelectorAll('[data-dead-bar]');
+    expect(bars.length).toBe(1);
+    expect(bars[0]?.closest('[data-slot="status"]')).not.toBeNull();
+    expect(document.querySelector('.fy-overlay__body [data-dead-bar]')).toBeNull();
     await view.unmount();
   });
 });

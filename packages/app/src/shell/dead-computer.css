@@ -19,6 +19,7 @@
 }
 /* The bar is a row of the status strip, as the offline line is: it holds its own space and never covers the page. */
 .fy-dead__bar {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
