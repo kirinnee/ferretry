@@ -121,6 +121,9 @@ describe('an address that names a topic', () => {
   test('is the chat of the topic’s own ferret, or the topic’s own page when no ferret leads it', () => {
     expect(topicAddress({ daemon: 'd1', ferret: 'zoe', topic: 'A12' })).toBe('/d/d1/ferrets/zoe/chat?topic=A12');
     expect(topicAddress({ daemon: 'd1', ferret: undefined, topic: 'A12' })).toBe('/d/d1/topic/A12');
+    const page = { daemon: 'd1', topic: 'A12', page: 'plan' };
+    expect(topicAddress({ ...page, ferret: 'zoe' })).toBe('/d/d1/ferrets/zoe/chat?topic=A12&page=plan');
+    expect(topicAddress({ ...page, ferret: undefined })).toBe('/d/d1/topic/A12?tab=page:plan');
   });
 
   test('opens the topic beside the chat, once: a tab the reader goes to afterwards is not taken from them', async () => {
@@ -133,6 +136,19 @@ describe('an address that names a topic', () => {
     expect(root.querySelector('[data-phone-chip="terminals.console"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
+  test('names the page of the topic it wants, here as in a press', async () => {
+    const root = await open([], '/d/d1/page?topic=A12&page=plan');
+    const asked = (): string | null | undefined =>
+      root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked');
+    expect(asked()).toBe('show-topic A12/plan');
+    await interact(() => void showTopicHere({ daemon: 'd1', ferret: 'zoe', topic: 'A12', page: 'notes' }));
+    await settle();
+    expect(asked()).toBe('show-topic A12/notes');
+    await view?.unmount();
+    const odd = await open([], '/d/d1/page?topic=A12&page=../x');
+    expect(odd.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('show-topic A12');
+  });
+
   test('that is no topic’s number asks for nothing', async () => {
     const root = await open([], '/d/d1/page?topic=../x');
     expect(root.querySelector('[data-drawn="topic"]')).toBeNull();
@@ -141,6 +157,9 @@ describe('an address that names a topic', () => {
   test('where Topics is off goes to the topic’s own page, which says so', async () => {
     await open(['topics'], '/d/d1/page?topic=A12');
     expect(window.location.pathname).toBe('/d/d1/topic/A12');
+    await view?.unmount();
+    await open(['topics'], '/d/d1/page?topic=A12&page=plan');
+    expect(window.location.pathname + window.location.search).toBe('/d/d1/topic/A12?tab=page:plan');
   });
 });
 

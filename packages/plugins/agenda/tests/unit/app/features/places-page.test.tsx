@@ -679,7 +679,7 @@ describe('the Inbox', () => {
     expect(opened.asks).toEqual([]);
   });
 
-  it('says "Open topic: <name>" in the menu of a row that has a topic, and nowhere else', async () => {
+  it('says only "Open topic" in the menu of a row that has a topic (the row says its name), and nowhere else', async () => {
     const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
     const { root } = await draw({ open: OPEN, topics: [topic] }, world => {
       world.daemon.routes = {
@@ -687,7 +687,7 @@ describe('the Inbox', () => {
       };
     });
     await click(root, '[data-ask="A1"] [data-row-more]');
-    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toContain('Open topic: Phone file speed');
+    expect(document.querySelector('[data-menu-key="topic"]')?.textContent).toBe('Open topic');
     await click(document, '[data-menu-key="open"]');
     await click(root, '[data-ask="A6"] [data-row-more]');
     expect(document.querySelector('[data-menu-key="topic"]')).toBeNull();

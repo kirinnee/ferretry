@@ -135,7 +135,10 @@ describe('the tab', () => {
     await mounted?.unmount();
     const { client } = machine([row(1)], [row(8, { title: 'Old work' }), row(9, { from: 'kai' })]);
     const root = await draw(client);
-    expect(root.querySelector('[data-ferret-topics-list]')?.textContent).toBe('← Topics');
+    // Only the arrow, on the title's own line: the tab above says Topics already.
+    const back = must(root.querySelector('[data-ferret-topics-list]'));
+    expect([back.textContent, back.getAttribute('aria-label')]).toEqual(['←', 'Back to the topics']);
+    expect(back.parentElement?.querySelector('h1')?.textContent).toBe('Ship the topic page');
     await click(root, '[data-ferret-topics-list]');
     expect(rowsOf(must(root.querySelector('[data-earlier-topics]')))).toEqual(['A8']);
     await click(root, '[data-topic-row="A8"]');
@@ -162,6 +165,14 @@ describe('the tab', () => {
     expect(rowsOf(root)).toEqual(['A1', 'A2']);
     await interact(() => ask({ id: 2, action: 'show-topic', target: 'A7' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
+    // On the page that was asked for, and on Now again when none is.
+    const tab = (): string | null | undefined =>
+      root.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab');
+    expect(tab()).toBe('now');
+    await interact(() => ask({ id: 4, action: 'show-topic', target: 'A7/status' }));
+    expect(tab()).toBe('page:status');
+    await interact(() => ask({ id: 5, action: 'show-topic', target: 'A7' }));
+    expect(tab()).toBe('now');
     // Another act of the host's is not a topic.
     await interact(() => ask({ id: 3, action: 'new', target: 'A2' }));
     expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
