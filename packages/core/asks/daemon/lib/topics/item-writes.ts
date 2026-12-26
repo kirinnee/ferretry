@@ -83,6 +83,11 @@ import {
   requireSameTopic,
 } from './no-topic.ts';
 
+/** A `got-it` with no `need` asks nothing of the owner, so it is no item (owner, 25 Dec 2026: "a topic is not an agenda"): one sentence says where it goes. */
+const SAY_THE_NEED = 'if there is an answer or a result to read, say it in need ("Press Got it.")';
+const ASKS_NOTHING = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: ${SAY_THE_NEED}.`;
+const ASKS_NOTHING_BUT_A_TOPIC = `This got-it asks nothing of the owner (need: ${NOT_NEEDED}), so it is not an item: what only stays true is a topic (\`fy topic new --file f\`, or \`fy topic put <id> --file f\`); ${SAY_THE_NEED}.`;
+
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
  * after a stop between the two finds the topic and makes only the item), then an agenda on it whose plain version is the projection and
@@ -142,6 +147,8 @@ async function itemCreatedOf(
     const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
     return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
   }
+  if (who.raisedBy === 'agent' && !isOwner(by) && item.type === 'got-it' && item.need === NOT_NEEDED)
+    throw new AskRefusedError(off ? ASKS_NOTHING : ASKS_NOTHING_BUT_A_TOPIC, 'invalid');
   if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
   if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
