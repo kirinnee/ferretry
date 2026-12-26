@@ -192,7 +192,7 @@ export function UpdatesView({
         )}
         {preview && door !== undefined && door.view.phase !== 'closed' ? (
           <SettingRow name="Update" wide control={() => null}>
-            <div className="px-panel pb-3">
+            <div className="px-panel pb-3 text-ui">
               {door.view.door?.can === 'line' ? (
                 <p className="m-0 text-ui text-muted">
                   This computer is updated by hand: run fy update on it, it says how.
