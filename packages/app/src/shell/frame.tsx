@@ -144,8 +144,10 @@ export function Frame() {
   const { runtime, plan, scroll } = useShell();
   useRuntimeVersion(runtime);
   // With an overlay screen on the address, the page under it stays the frame's page (see overlay-layers.tsx).
-  const { under, over, overKey } = useLayers();
+  const { under, over, overKey, ownChat } = useLayers();
   const route = under.route;
+  // An overlay over the page hides the phone's own bars, except over the chat of its own ferret: the sheet then covers the messages only.
+  const coversPage = over !== undefined && ownChat === null;
   const entryKey = under.entryKey;
   const daemon = routeDaemon(route);
   // A ferret's own page: the chat, whose top chrome is one slim row (shell.css `[data-chat-chrome]`, chat-menu.tsx).
@@ -186,7 +188,7 @@ export function Frame() {
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
-            className={`fy-frame${plan.nav.side === 'bottom' && !bare && over === undefined ? ' fy-frame--nav-bottom' : ''}`}
+            className={`fy-frame${plan.nav.side === 'bottom' && !bare && !coversPage ? ' fy-frame--nav-bottom' : ''}`}
             data-chrome={bare ? 'none' : undefined}
             data-chat-chrome={chat ? '' : undefined}
             data-layout={plan.layoutId}
@@ -201,7 +203,7 @@ export function Frame() {
               />
             )}
             <div className="fy-body">
-              {bare || over !== undefined ? null : <PhoneTitleBar />}
+              {bare || coversPage ? null : <PhoneTitleBar />}
               {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
       says ("Couldn't reach it through the relay…"), a banner. They sit here, a row above the
       columns, never as a child of the frame's own row: a line placed beside the body is a COLUMN of the frame and takes its
@@ -250,9 +252,11 @@ export function Frame() {
                   region={mainEl}
                 />
                 {!bare ? <RightSide daemon={daemon} route={route} /> : null}
-                {over === undefined ? null : <OverlayFrame over={over} overKey={overKey} under={under} />}
+                {over === undefined ? null : (
+                  <OverlayFrame over={over} overKey={overKey} ownChat={ownChat} under={under} />
+                )}
               </div>
-              {plan.nav.side === 'bottom' && !bare && over === undefined ? (
+              {plan.nav.side === 'bottom' && !bare && !coversPage ? (
                 <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
               ) : null}
             </div>
