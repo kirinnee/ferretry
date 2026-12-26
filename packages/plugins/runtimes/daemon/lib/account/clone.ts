@@ -467,7 +467,8 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
     const id = here.id;
     if (id !== credential.id) renamed.push({ what: 'login', from: credential.id, to: id });
     credentialIds.set(credential.id, id);
-    const label = credential.label ?? credential.email;
+    // The label is the person's own word, never the email: a stored label is read by ferrets as the login's short name.
+    const label = credential.label;
     credentials[id] =
       credential.store === 'environment'
         ? ({ ...environmentCredential(credential), ...origin, ...keyed(`login/${credential.id}`) } as Credential)

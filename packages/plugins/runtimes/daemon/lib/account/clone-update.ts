@@ -1360,7 +1360,8 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
     }
     // An empty slot (or a copy of an environment login's own configuration): a new login, never an existing one.
     const id = freeName(credential, candidate => credentials[candidate] !== undefined);
-    const label = descriptor.label ?? descriptor.email;
+    // The label is the person's own word, never the email: a stored label is read by ferrets as the login's short name.
+    const label = descriptor.label;
     credentials[id] = (
       descriptor.store === 'environment'
         ? { ...(source.credentials[credential] as Credential), ...origin, ...keyed(`login/${credential}`) }

@@ -21,6 +21,8 @@ import type {
 import type { RuntimesAssembly } from '../../../daemon/index.ts';
 import { mcpOAuthSecretNames } from '../../../daemon/lib/foreign.ts';
 import { FleetSetupRefusal } from '../../../daemon/lib/service/setup-service.ts';
+import { FULL_DEVICE_GRANTS, LIMITED_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
+import { ferretStanding, governedDeviceStanding } from '@ferretry/core-gate/contract/testing';
 import { type Hosted, hostRuntimes } from './support.ts';
 
 const SCAN: SetupScan = {
@@ -342,5 +344,61 @@ describe('the fleet setup mount', () => {
 
     // Assert
     should(response.status).equal(500);
+  });
+});
+
+describe('the email in the scan and the export (dominik 2026-12-26: the owner and a device that may configure, nobody else)', () => {
+  const ADDRESS = 'ada@studio.example';
+  const WITH_EMAIL_SCAN: SetupScan = {
+    ...SCAN,
+    harnesses: [
+      {
+        harness: 'claude-code',
+        installed: true,
+        account: { state: 'signed-in', email: ADDRESS },
+        mcpServers: [],
+        skills: [],
+      } as never,
+    ],
+  };
+  const WITH_EMAIL_BUNDLE: CloneBundle = {
+    ...BUNDLE,
+    credentials: [{ id: 'claude-ada', harness: 'claude-code', label: 'work', email: ADDRESS }] as never,
+  };
+  const ask = async (standing?: Parameters<Hosted['as']>[0]) => {
+    const { assembly } = stub({ scan: async () => WITH_EMAIL_SCAN, exportBundle: async () => WITH_EMAIL_BUNDLE });
+    const hosted = await hostRuntimes(assembly);
+    if (standing !== undefined) hosted.as(standing);
+    const scan = await hosted.host.request('GET', '/v1/runtimes/setup/scan');
+    const bundle = await hosted.host.request('GET', '/v1/runtimes/export');
+    return { scan: JSON.stringify(json(scan as never)), bundle: JSON.stringify(json(bundle as never)) };
+  };
+
+  it('tells the owner at the computer, and nobody holds it back from them', async () => {
+    const { scan, bundle } = await ask();
+    should(scan).containEql(ADDRESS);
+    should(bundle).containEql(ADDRESS);
+  });
+
+  it('leaves it out for a ferret, and says nothing else different', async () => {
+    const { scan, bundle } = await ask(ferretStanding('ferret-one' as never));
+    should(scan).not.containEql(ADDRESS);
+    should(bundle).not.containEql(ADDRESS);
+    should(bundle).containEql('work');
+    should(scan).containEql('signed-in');
+  });
+
+  it('leaves it out for a device that may use the fleet but not configure it, and for a limited one', async () => {
+    for (const grants of [LIMITED_DEVICE_GRANTS, { ...FULL_DEVICE_GRANTS, fleet: { use: true, configure: false } }]) {
+      const { scan, bundle } = await ask(governedDeviceStanding('guest', { grants }));
+      should(scan).not.containEql(ADDRESS);
+      should(bundle).not.containEql(ADDRESS);
+    }
+  });
+
+  it('tells a device that holds fleet.configure', async () => {
+    const { scan, bundle } = await ask(governedDeviceStanding('phone', { grants: FULL_DEVICE_GRANTS }));
+    should(scan).containEql(ADDRESS);
+    should(bundle).containEql(ADDRESS);
   });
 });
