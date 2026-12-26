@@ -39,7 +39,9 @@ describe('D7 references at 390', () => {
         await page.waitForTimeout(3500);
         await settled(page, { within: 30_000 }).catch(() => undefined);
         const seen = new Set(await linkedKinds(page));
-        for (const kind of KINDS) expect(seen.has(kind), `${path}: ${kind} is a link`).toBe(true);
+        // :agent and @file need the ferret list and the file opener, which only the item has tonight (josey's point 3: a topic's page goes with seven).
+        const wanted = path.includes('/topic/') ? KINDS.filter(kind => kind !== 'agent' && kind !== 'file') : KINDS;
+        for (const kind of wanted) expect(seen.has(kind), `${path}: ${kind} is a link`).toBe(true);
       }
     }));
 
@@ -74,6 +76,39 @@ describe('D7 references at 390', () => {
       expect(
         after.tabs.some(name => name.startsWith('Files')),
         `Files is on show: ${after.tabs.join(',')}`,
+      ).toBe(true);
+    }));
+
+  it('a terminal pressed in the chat itself adds no history step and shows its tab', () =>
+    sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=watercolour-dark&style=paint');
+      await page.waitForTimeout(3500);
+      await settled(page, { within: 30_000 }).catch(() => undefined);
+      const before = await page.evaluate(() => history.length);
+      const at = await page.evaluate(() => {
+        const el = [...document.querySelectorAll('[data-fy-reference^="surface"]')].find(each =>
+          (each.textContent ?? '').includes('terminal'),
+        ) as HTMLElement | undefined;
+        if (el === undefined) return null;
+        el.scrollIntoView({ block: 'center' });
+        const box = el.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      expect(at, 'a terminal link is on screen in the chat').not.toBeNull();
+      await page.mouse.click(at?.x ?? 0, at?.y ?? 0);
+      await page.waitForTimeout(1500);
+      const after = await page.evaluate(() => ({
+        steps: history.length,
+        path: location.pathname,
+        tabs: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab =>
+          (tab.textContent ?? '').trim(),
+        ),
+      }));
+      expect(after.steps, 'the chat is not added to the history again').toBe(before);
+      expect(after.path.endsWith('/ferrets/zoe/chat'), after.path).toBe(true);
+      expect(
+        after.tabs.some(name => name.toLowerCase().includes('terminal') || name.includes('dev')),
+        after.tabs.join(','),
       ).toBe(true);
     }));
 });
