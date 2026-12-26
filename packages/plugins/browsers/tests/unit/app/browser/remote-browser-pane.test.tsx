@@ -1829,6 +1829,8 @@ describe('RemoteBrowserPane errors', () => {
       await runAsync(async () => undefined);
       expect(json(renderer)).toContain('There is no Chrome on this computer');
       expect(json(renderer)).not.toContain('Browser unavailable');
+      // the cover says it in plain words: the raw sentence is not drawn a second time in the red banner
+      expect(json(renderer)).not.toContain(SENTENCE);
       expect(buttons(renderer).length).toBeGreaterThan(0);
       // a Start that works (Chrome was installed meanwhile) removes both
       refusing = false;

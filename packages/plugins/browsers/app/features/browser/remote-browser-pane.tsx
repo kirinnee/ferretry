@@ -607,7 +607,7 @@ export function RemoteBrowserPane({
               {page.pageError}
             </div>
           )}
-          {error !== null && (
+          {error !== null && !noChrome && (
             <div
               role="alert"
               className="flex shrink-0 items-center gap-xs border-b border-err/30 bg-err-bg px-3 py-2 text-meta text-err"
