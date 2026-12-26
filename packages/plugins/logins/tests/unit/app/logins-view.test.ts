@@ -4,11 +4,11 @@ import {
   hasSharedEmails,
   loginExplanation,
   loginGroups,
-  loginName,
   loginUse,
   loginUsedBy,
   signedInSentence,
   signInCoverage,
+  signInTitle,
   slotBadge,
   usageBars,
   usageBarText,
@@ -17,27 +17,24 @@ import { login, loginList } from '../cli/fakes.ts';
 
 const NOW = Date.parse('2026-11-01T10:00:00.000Z');
 
-describe('how a login is worded', () => {
-  it('names a login by who it is: email, else plan, else where its sign-in comes from; never by its id', () => {
-    expect(loginName(login({ label: 'work' }))).toBe('you@example.com (work)');
-    expect(loginName(login({ id: 'claude-x', email: undefined, store: 'host' }))).toBe(
-      'Claude · signed in on this machine',
-    );
-    expect(loginName(login({ id: 'claude-x', email: undefined, store: 'ferretry' }))).toBe(
-      'Claude · Claude.ai sign-in',
-    );
-    expect(
-      loginName(login({ id: 'codex-x', email: undefined, harness: 'codex', harnesses: ['codex'], store: 'ferretry' })),
-    ).toBe('Codex · ChatGPT sign-in');
-    expect(loginName(login({ id: 'k', email: undefined, store: 'environment', label: 'qa' }))).toBe(
-      'Claude · API key (qa)',
-    );
-    const withPlan = login({ id: 'p', email: undefined, store: 'host' });
-    expect(loginName({ ...withPlan, status: { ...withPlan.status, planType: 'Pro' } })).toBe(
-      'Claude · signed in on this machine — Pro',
-    );
+describe('what a sign-in panel calls the login', () => {
+  const two = loginList(
+    login({ id: 'claude-a', email: 'a@example.test' }),
+    login({ id: 'claude-b', email: 'b@example.test' }),
+    login({ id: 'codex-a', harness: 'codex', harnesses: ['codex'], email: 'c@example.test' }),
+  );
+
+  it('says the second of two alike by its number with its email beside it, never as the first', () => {
+    expect(signInTitle(two, two.logins[1] as never)).toBe('Claude 2 (b@example.test)');
+    expect(signInTitle(two, two.logins[0] as never)).toBe('Claude (a@example.test)');
   });
 
+  it('says only the name when no other login reads alike', () => {
+    expect(signInTitle(two, two.logins[2] as never)).toBe('ChatGPT');
+  });
+});
+
+describe('how a login is worded', () => {
   it('says which runtime was made automatically: none, one made, one by hand, and a mix', () => {
     expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
     expect(loginUse(login({ usedBy: ['ds-auto'], usedByDerived: ['ds-auto'] }))).toBe(

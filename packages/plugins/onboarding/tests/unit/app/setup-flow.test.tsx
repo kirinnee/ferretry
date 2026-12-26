@@ -525,6 +525,23 @@ function setup(options: {
             return { text: 'permissionMode: auto\nbogus: 1\n', etag: 'e1', state: 'invalid' };
           return { text: text ?? '', etag: 'e1', absolutePath: `/fy/config/${path}` };
         }
+        if (route === 'GET /v1/onboarding/tools') {
+          if (options.hostTools === 'fails') throw new Error('The machine did not answer.');
+          return {
+            platform: 'linux',
+            manager: 'none',
+            prelude: [],
+            end: [],
+            tools: (options.hostTools ?? []).map(row => ({
+              id: row.id,
+              label: row.label,
+              use: row.line,
+              need: row.needed === 'required' ? 'required' : 'recommended',
+              state: row.state,
+              ...(row.state === 'missing' ? { get: { byHand: row.line } } : {}),
+            })),
+          };
+        }
         if (route === 'GET /v1/onboarding/host-tools') {
           if (options.hostTools === 'fails') throw new Error('The machine did not answer.');
           return { platform: 'linux', tools: options.hostTools ?? [] };
@@ -4193,15 +4210,11 @@ describe('optional tools on the closing page', () => {
     }
   };
 
-  it('says one line with the optional tools that are missing and where to see how to get them', async () => {
+  it('says one line with the optional tools that are missing and where to get them (Settings, Tools)', async () => {
     view = await mount(setup({ hostTools: [tool('git', 'present'), tool('cloudflared', 'missing')] }).tree);
     await toEnd();
     expect(line()).toBe(
-      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. To see how to get them, run fy onboard --check on this machine.',
-    );
-    // the command is set in code, like every other page sets a command
-    expect(view?.container.querySelector('[data-flow-end-optional-tools] code')?.textContent).toBe(
-      'fy onboard --check',
+      'Optional tools not on this machine: cloudflared (the tunnel). Each adds one feature. Get them in Settings, Computer tools.',
     );
   });
 

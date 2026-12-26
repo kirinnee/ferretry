@@ -210,13 +210,9 @@ describe('hintedAccountOption', () => {
     // The words the row shows are display only: a hint spelled like them finds nothing.
     expect(hintedAccountOption(options, 'Claude Atelier')).toBeNull();
     // The stored identities still find the row after its label changes.
-    const relabelled = accountPickerOptions(
-      [claudeAccount({ displayName: 'Claude · signed in on this machine — sam@example.com' })],
-      [],
-      null,
-    );
+    const relabelled = accountPickerOptions([claudeAccount({ displayName: 'Claude (sam@example.com)' })], [], null);
     expect(hintedAccountOption(relabelled, 'claude-atelier')?.id).toBe(CLAUDE_ID);
-    expect(hintedAccountOption(relabelled, 'Claude · signed in on this machine — sam@example.com')).toBeNull();
+    expect(hintedAccountOption(relabelled, 'Claude (sam@example.com)')).toBeNull();
   });
 
   it('ignores a hint naming a runtime that cannot launch, or none at all', () => {

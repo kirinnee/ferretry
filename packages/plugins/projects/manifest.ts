@@ -7,6 +7,7 @@ import {
   NEW_FERRET_PROJECT_SLOT,
 } from '@ferretry/core-ferrets/contract';
 import { appAction, definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
+import { LoginsPort } from './contract/logins-stand-in.ts';
 import {
   filesystemConfigure,
   filesystemUse,
@@ -484,7 +485,14 @@ export default definePlugin({
   // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
   // Conversation is optional, as for every other reference.catalog provider (Skills' lead ruling, 2026-11-07): with it off, Projects
   // boots and nothing asks it for a `+` menu.
-  uses: { ferrets: FerretsPort, runtimes: RuntimesPort, gate: GatePort, conversation: ConversationPort },
+  // Logins names each runtime in that step (the app half reads `GET /v1/logins`); off = each runtime is named from itself.
+  uses: {
+    ferrets: FerretsPort,
+    runtimes: RuntimesPort,
+    gate: GatePort,
+    conversation: ConversationPort,
+    logins: LoginsPort,
+  },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises. `ssh` is
   // only ever `ssh -G <nickname>` (prints the resolved ssh config, connects to nothing): it tells a GitHub nickname from a host.

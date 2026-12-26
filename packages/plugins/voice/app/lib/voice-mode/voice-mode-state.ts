@@ -39,6 +39,9 @@ export interface VoiceModeStatus {
 /** The notice when the call ends while the machine was late with the person's last words (they are not sent). */
 export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
+/** The notice when the call ends while the person's last words were final and being sent at that moment: they may or may not have gone. */
+export const MAYBE_END_NOTICE = 'Your last words may not have been sent.';
+
 /** Before the runner has said anything. */
 export const STARTING_STATUS: VoiceModeStatus = {
   state: 'loading',
@@ -131,8 +134,12 @@ export interface VoiceModeStore {
   /** The machine voice live lines go to, while the panel has one. */
   live(ferretId: string): LiveSink | undefined;
   /** The person cut the voice off (talked over it, typed, or muted it): everything the turn still had to say is dropped, on every listener. */
-  cutLive(ferretId: string): void;
-  /** Hears {@link cutLive} for this ferret. Returns how to stop. */
-  onCut(ferretId: string, listener: () => void): () => void;
+  cutLive(ferretId: string, kind?: 'retire'): boolean;
+  /**
+   * Hears {@link cutLive} for this ferret. Returns how to stop. `retire`: a turn the person SENT ended the answer (a plain stop: no cut note), not the
+   * person cutting in; the listener answers `false` when there was no OLD answer to end (the sent turn's own row is already on the page), and then
+   * `cutLive` answers `false` and nothing is hushed. With no listener, or none that says no, it answers `true`.
+   */
+  onCut(ferretId: string, listener: (kind?: 'retire') => boolean | undefined): () => void;
   subscribe(listener: () => void): () => void;
 }

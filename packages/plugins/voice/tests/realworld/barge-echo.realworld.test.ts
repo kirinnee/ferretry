@@ -216,6 +216,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
         effects.push('stop');
         stopped = true;
       },
+      retire: () => undefined,
       interruptWork: () => effects.push('interruptWork'),
     });
 
@@ -236,7 +237,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
             const made = effects.slice(before);
             const real = hasStopWord(whole.text) ? Number.POSITIVE_INFINITY : countRealWords(whole.text);
             if (made.includes('interruptWork')) escWords.push(whole.text);
-            const theirs = person !== undefined && person.heard.test(whole.text);
+            const theirs = person?.heard.test(whole.text) === true;
             const at = personFrom === undefined ? 0 : (sentUnits * UNIT_SAMPLES - personFrom) / RATE;
             if (made.includes('stop')) {
               if (!theirs) selfStops += 1;

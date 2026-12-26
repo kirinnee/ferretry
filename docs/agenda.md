@@ -211,6 +211,9 @@ they would want to hear about in the same place, against the same background, an
   on them come at about the same rate).
 - **Always one:** things that depend on each other — cause and effect, a dependency, one blocking the other.
   Splitting them would make the owner decide half a thing.
+- **Two answers become one item when the owner is better served by reading them together, in one look** ("what is A?", soon
+  after "and what about B?"; the owner, 2026-12-25: _"will the information be useful TOGETHER in one look"_). The same topic,
+  or a question that begins with "and", is no reason. A second question that comes while the first item is open rewrites that item whole.
 - **Always two:** one item that would ask two independent decisions with different backgrounds, or at different
   speeds.
 - **Search, check, then open.** A ferret opens a new agenda only when something needs the owner, or soon will, and
@@ -1167,7 +1170,10 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 (`daemon/lib/topics/new-need.ts`), decided by the stored type of the round and never by what the ferret calls its write:
 
 - The new round asks something (a `choice`, a `form`, a `later`, a to-do with an open step): the item is open and waits on the owner again, on the SAME item.
-- It asks nothing (a `got-it`: a result, an update): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
+- It is a `got-it` that waits for a PRESS: the item is open and waits on the owner again, once; after the press it sleeps. (The owner, the same evening: "anything that requires user action
+  (including ack), should be (1)".) That is an answer to their typed words, or one whose file says `ack: true` (`done --result --ack`: it could not be done). It counts everywhere a question counts, stands
+  after the questions, and makes no extra buzz (`worthABuzz` in `plugins/agenda/daemon/lib/buzz-policy.ts`).
+- It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
 - A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret or on its

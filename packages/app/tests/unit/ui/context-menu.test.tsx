@@ -98,7 +98,7 @@ const menuItems = (harness: Harness, overrides: Partial<ContextMenuItem>[] = [])
     { key: 'migrate', label: 'Migrate', danger: true, onSelect: () => harness.chosen.push('migrate') },
   ].map((item, index) => ({ ...item, ...overrides[index] }));
 
-const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean } = {}) => {
+const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean; filterLabel?: string } = {}) => {
   const state = { chosen: [] as string[], closes: 0 };
   const harness: Harness = state as unknown as Harness;
   const trigger = document.createElement('button');
@@ -116,6 +116,7 @@ const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean } 
       ariaLabel="Session actions"
       triggerRef={{ current: trigger }}
       touch={options.touch}
+      filterLabel={options.filterLabel}
     />,
   );
 
@@ -212,7 +213,7 @@ describe('ContextMenu', () => {
     await menu.unmount();
   });
 
-  it('closes on Escape, on an outside pointer, on a reader-driven scroll, on resize and on a route change', async () => {
+  it('closes on Escape, on an outside pointer, on a reader-driven scroll, on a change of width and on a route change', async () => {
     const menu = await openMenu();
 
     await interact(() => pressKey(document, 'Escape'));
@@ -227,12 +228,59 @@ describe('ContextMenu', () => {
     await interact(() => window.dispatchEvent(new Event('scroll')));
     expect(menu.state.closes).toBe(3);
 
+    // Another WIDTH (the device turned) closes it; a plain resize of the same size does not.
     await interact(() => window.dispatchEvent(new Event('resize')));
+    expect(menu.state.closes).toBe(3);
+    const width = window.innerWidth;
+    window.innerWidth = width + 100;
+    await interact(() => window.dispatchEvent(new Event('resize')));
+    window.innerWidth = width;
     expect(menu.state.closes).toBe(4);
 
     await interact(() => window.dispatchEvent(new Event('popstate')));
     expect(menu.state.closes).toBe(5);
     await menu.unmount();
+  });
+
+  describe('on a phone with a keyboard', () => {
+    it('never takes the focus into its filter field by itself on a touch screen, so no keyboard comes up', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      expect(document.activeElement?.tagName).not.toBe('INPUT');
+      await menu.unmount();
+    });
+
+    it('still focuses the field of a mouse menu, as before', async () => {
+      const menu = await openMenu({ touch: false, filterLabel: 'Filter' });
+      expect(document.activeElement?.tagName).toBe('INPUT');
+      await menu.unmount();
+    });
+
+    it('stays open when the window gets shorter (the keyboard) and is placed anew; only another width closes it', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      const height = window.innerHeight;
+      window.innerHeight = height - 300;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(menu.state.closes).toBe(0);
+      expect(menu.container.querySelector('[role="menu"]')).not.toBeNull();
+      window.innerHeight = height;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(menu.state.closes).toBe(0);
+      const width = window.innerWidth;
+      window.innerWidth = width + 100;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      window.innerWidth = width;
+      expect(menu.state.closes).toBe(1);
+      await menu.unmount();
+    });
+
+    it('keeps the focus in the field once the person has tapped it', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      const field = menu.container.querySelector('input') as HTMLInputElement;
+      await interact(async () => field.focus());
+      await interact(() => field.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+      expect(document.activeElement).toBe(field);
+      await menu.unmount();
+    });
   });
 
   it('uses the Escape it closes on, so the browser sends no close request of its own to the list under the menu', async () => {

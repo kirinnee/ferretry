@@ -43,6 +43,7 @@ import {
   useState,
 } from 'react';
 import { isTopEscapeLayer, pushEscapeLayer } from './hooks/use-dialog-focus.ts';
+import { coarsePointer } from './lib/coarse-pointer.ts';
 import { cn } from './lib/class-names.ts';
 import { decideScroll, isReaderDriven, type ScrollPoint } from './lib/context-menu-scroll.ts';
 
@@ -213,6 +214,15 @@ export function filterMenuItems(items: readonly ContextMenuItem[], query: string
   return kept;
 }
 
+/** The size of what is visible now: the visual viewport when there is one (a keyboard shortens it), else the window. */
+function readViewport(): { readonly width: number; readonly height: number } {
+  if (typeof window === 'undefined') return { width: 0, height: 0 };
+  return {
+    width: window.innerWidth,
+    height: Math.round(Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight)),
+  };
+}
+
 export function ContextMenu({
   open,
   anchor,
@@ -227,9 +237,18 @@ export function ContextMenu({
   const filterRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   /** While the reader is typing in the field, focus stays there; a hover or an arrow hands it to the rows. */
-  const typing = useRef(filterLabel !== undefined);
+  /**
+   * A touch screen never has a menu take the focus into its field by itself: that raises the keyboard, the window gets shorter, and
+   * the menu was shut by the resize (the + beside "Chat" opened its menu and the keyboard closed it again). The person taps the field.
+   */
+  const touchScreen = touch === true || coarsePointer();
+  const typing = useRef(filterLabel !== undefined && !touchScreen);
   const items = filterLabel === undefined ? allItems : filterMenuItems(allItems, query);
   const [size, setSize] = useState<MenuSize | null>(null);
+  /** What the menu is placed in. A keyboard makes it shorter; the menu is placed anew in what is left, it is not closed. */
+  const [viewport, setViewport] = useState(readViewport);
+  /** The window's width when the menu opened: only another width (a turn of the device) closes it. */
+  const openWidth = useRef(0);
   const [active, setActive] = useState(0);
   const layer = useRef<object>({});
   /**
@@ -264,6 +283,12 @@ export function ContextMenu({
       close();
     };
     const dismiss = () => close();
+    // A shorter window is a keyboard coming up: place the menu again. Another width is the device turned: close it.
+    const onResize = () => {
+      if (window.innerWidth !== openWidth.current) close();
+      else setViewport(readViewport());
+    };
+    const onViewport = () => setViewport(readViewport());
     const insideMenu = (target: EventTarget | null) => target instanceof Node && !!menuRef.current?.contains(target);
     const noteReaderInput = () => {
       lastReaderInputAt.current = Date.now();
@@ -301,7 +326,8 @@ export function ContextMenu({
     window.addEventListener('touchmove', noteReaderInput, { capture: true, passive: true });
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', dismiss);
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onViewport);
     window.addEventListener('popstate', dismiss);
     return () => {
       document.removeEventListener('keydown', onKey);
@@ -310,7 +336,8 @@ export function ContextMenu({
       window.removeEventListener('touchmove', noteReaderInput, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onViewport);
       window.removeEventListener('popstate', dismiss);
       release();
     };
@@ -336,9 +363,11 @@ export function ContextMenu({
     lastReaderInputAt.current = null;
     setShift(NO_SHIFT);
     setQuery('');
-    typing.current = filterLabel !== undefined;
+    typing.current = filterLabel !== undefined && !touchScreen;
+    openWidth.current = window.innerWidth;
+    setViewport(readViewport());
     setActive(firstEnabledIndex(itemsRef.current));
-  }, [opening, triggerRef, filterLabel]);
+  }, [opening, triggerRef, filterLabel, touchScreen]);
 
   // Measure after every render, so a menu whose rows changed is re-clamped
   // rather than left at a stale size. Cheap, and the write is idempotent: the
@@ -355,10 +384,7 @@ export function ContextMenu({
   // what guarantees it is right in the same commit that paints the menu.
   const position =
     open && size && typeof window !== 'undefined'
-      ? clampMenuPosition({ x: anchorX + shift.x, y: anchorY + shift.y }, size, {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        })
+      ? clampMenuPosition({ x: anchorX + shift.x, y: anchorY + shift.y }, size, viewport)
       : null;
   const positioned = position !== null;
 
@@ -523,6 +549,10 @@ export function ContextMenu({
               data-menu-filter=""
               placeholder={filterLabel}
               value={query}
+              // Tapping the field is the person's choice to type: from then on the focus stays in it, as with a keyboard.
+              onFocus={() => {
+                typing.current = true;
+              }}
               onChange={event => {
                 typing.current = true;
                 setQuery(event.target.value);
