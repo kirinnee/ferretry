@@ -16,7 +16,9 @@
  *   - `409 outcome_unknown` is the daemon saying the first attempt may have happened and it cannot say what it answered (it
  *     restarted mid-answer, or the answer was too big to keep). The entry is over WITHOUT a new id and WITHOUT a refusal: it
  *     settles as {@link MAY_HAVE_APPLIED} and the caller reads the route the daemon names (the board) and shows it.
- *   - AN ANSWER THE DAEMON REFUSED (`409 ask_changed`, any other 4xx) is over: it says the daemon's own words and stops.
+ *   - AN ANSWER THE DAEMON REFUSED (`409 ask_changed`, any other 4xx) is never sent again. When its caller is gone, or left at once
+ *     (`leaves`), its row STAYS on this device with the daemon's words and the owner's own (`refused`, `drafts`) until the owner has
+ *     seen it ({@link AgendaOutbox.dismissRefusal}): a page that closes on the press must not lose what the machine did not take.
  *
  * What is stored is what was sent: the request body (an answer's text, its option, attachment ids) beside the ids that say
  * where it goes. No credential, no token and nothing from the answer ever reaches a log from here.
@@ -24,16 +26,25 @@
 
 import { RECORD_FORMAT } from '../../shell.ts';
 
-/** What one answer asks of the daemon: a board action (`POST …/agenda`, or the machine agenda's own route). */
-interface AgendaOutboxRequest {
-  readonly route: 'act';
+/**
+ * What one answer asks of the daemon: a board action (`act`: `POST …/agenda`, or the machine agenda's own route), or the reply to
+ * the round of an agenda object (`round`: `POST /v1/agendas/:id/answer`, under the etag of the round that was on screen).
+ */
+export interface AgendaOutboxRequest {
+  readonly route: 'act' | 'round';
   /** The body of the act. Plain JSON, so it survives IndexedDB and a reload. */
   readonly body: unknown;
 }
 
+/**
+ * The format of a row an app from before the rounds must leave alone: a reply to a round (it would send it to the wrong route), and a
+ * refused answer (it would send it again). That app reads any format but its own as absent.
+ */
+export const LATER_ROW_FORMAT = 2 as const;
+
 export interface AgendaOutboxEntry {
   /** The stored shape: an entry of another format is read as absent. */
-  readonly format: typeof RECORD_FORMAT;
+  readonly format: typeof RECORD_FORMAT | typeof LATER_ROW_FORMAT;
   /** The answer's request id: the daemon's idempotency key. Minted once, never again. */
   readonly id: string;
   readonly daemonId: string;
@@ -41,7 +52,13 @@ export interface AgendaOutboxEntry {
   readonly ferretId: string;
   /** The item the answer is about, for the card that says it is queued. */
   readonly itemId?: string;
+  /** The item's title, for a line about an answer whose item is in no list any more. */
+  readonly title?: string;
   readonly request: AgendaOutboxRequest;
+  /** The owner's own words and picks that went with it, by the key they are kept under on this device: put back when it is refused. */
+  readonly drafts?: Readonly<Record<string, string>>;
+  /** The daemon said no: in its words. The row is never sent again, and stays until the owner has seen it. */
+  readonly refused?: string;
   readonly createdAt: string;
   /** Orders entries made in the same millisecond, and survives a reload. */
   readonly seq: number;
@@ -148,6 +165,7 @@ export interface AgendaOutboxRefusal {
   readonly daemonId: string;
   readonly ferretId: string;
   readonly itemId?: string;
+  readonly title?: string;
   /** The daemon's own words. */
   readonly message: string;
 }
@@ -245,13 +263,19 @@ export interface AgendaOutboxOptions {
   readonly locks?: AgendaOutboxLocks | null;
   /** An answer that reached the daemon with nobody waiting on it (it was queued before a reload): its machine's boards moved. */
   readonly onAcknowledged?: (entry: AgendaOutboxEntry, answer: unknown) => void;
+  /** An answer whose caller is gone, or left at once, was refused: its item belongs back in the lists, with the words that went with it. */
+  readonly onRefused?: (entry: AgendaOutboxEntry) => void;
 }
 
 export interface AgendaOutboxSubmit {
   readonly daemonId: string;
   readonly ferretId: string;
   readonly itemId?: string;
+  readonly title?: string;
+  readonly drafts?: Readonly<Record<string, string>>;
   readonly request: AgendaOutboxRequest;
+  /** The screen that gave it goes on at once: a refusal is kept on this device for the owner, whoever else hears it. */
+  readonly leaves?: boolean;
 }
 
 /**
@@ -261,6 +285,8 @@ export interface AgendaOutboxSubmit {
  */
 export interface AgendaOutboxSubmission {
   readonly id: string;
+  /** Whether it is on this device now: `false` where nothing outlives the page, so a screen must not leave it behind. */
+  readonly kept: boolean;
   readonly settled: Promise<unknown>;
   readonly queued: Promise<void>;
 }
@@ -269,6 +295,7 @@ interface Waiter {
   readonly resolve: (answer: unknown) => void;
   readonly reject: (reason: unknown) => void;
   readonly queued: () => void;
+  readonly leaves: boolean;
 }
 
 export class AgendaOutbox {
@@ -283,6 +310,7 @@ export class AgendaOutbox {
   readonly #setTimer: (run: () => void, ms: number) => unknown;
   readonly #clearTimer: (handle: unknown) => void;
   readonly #onAcknowledged: ((entry: AgendaOutboxEntry, answer: unknown) => void) | undefined;
+  readonly #onRefused: ((entry: AgendaOutboxEntry) => void) | undefined;
   readonly #locks: AgendaOutboxLocks | null;
   readonly #entries = new Map<string, AgendaOutboxEntry>();
   /** Whether each entry is stored yet: nothing leaves before its row is durable (or known to be unstorable). */
@@ -305,6 +333,8 @@ export class AgendaOutbox {
   readonly #wake = new Map<string, boolean>();
   /** Ferrets whose lock another tab holds: their answers count as queued while they wait for it. */
   readonly #busy = new Set<string>();
+  /** The answers the daemon refused and the owner has not seen yet, by id: on this device, and never sent again. */
+  readonly #refused = new Map<string, AgendaOutboxEntry>();
   #refusals: readonly AgendaOutboxRefusal[] = [];
   #snapshot: readonly AgendaOutboxStanding[] = [];
   #seq = 0;
@@ -323,6 +353,7 @@ export class AgendaOutbox {
     this.#setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
     this.#clearTimer = options.clearTimer ?? (handle => clearTimeout(handle as ReturnType<typeof setTimeout>));
     this.#onAcknowledged = options.onAcknowledged;
+    this.#onRefused = options.onRefused;
     this.#locks = options.locks === undefined ? browserAgendaOutboxLocks() : options.locks;
   }
 
@@ -347,10 +378,28 @@ export class AgendaOutbox {
 
   /** A row from the store becomes an entry of this page, already stored. */
   #adopt(entry: AgendaOutboxEntry): void {
-    if (this.#entries.has(entry.id) || this.#gone.has(entry.id)) return;
+    if (this.#gone.has(entry.id)) return;
+    if (entry.refused !== undefined) {
+      this.#refusedElsewhere(entry);
+      return;
+    }
+    if (this.#entries.has(entry.id)) return;
     this.#entries.set(entry.id, entry);
     this.#commits.set(entry.id, 'saved');
     this.#seq = Math.max(this.#seq, entry.seq);
+  }
+
+  /** A row that says it was refused: by a page before this one, or by another tab while this one waited for it. */
+  #refusedElsewhere(entry: AgendaOutboxEntry): void {
+    if (this.#refused.has(entry.id)) return;
+    const mine = this.#entries.has(entry.id);
+    this.#entries.delete(entry.id);
+    this.#commits.delete(entry.id);
+    this.#refused.set(entry.id, entry);
+    const waiter = this.#waiters.get(entry.id);
+    this.#waiters.delete(entry.id);
+    waiter?.reject(new Error(entry.refused));
+    if (mine) this.#onRefused?.(entry);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -361,12 +410,15 @@ export class AgendaOutbox {
   /** Every answer still on its way, oldest first. The same array until something changes. */
   snapshot = (): readonly AgendaOutboxStanding[] => this.#snapshot;
 
-  /** The answers the daemon refused after they were queued, until the person dismisses them. */
+  /** The answers the daemon refused after they were queued, until the person dismisses them. They outlive a reload. */
   refusals = (): readonly AgendaOutboxRefusal[] => this.#refusals;
 
+  /** The owner has seen it (or answers the item again): the row leaves this device. */
   dismissRefusal(id: string): void {
-    this.#refusals = this.#refusals.filter(refusal => refusal.id !== id);
-    this.#notify();
+    if (!this.#refused.delete(id)) return;
+    this.#gone.add(id);
+    this.#publish();
+    void this.#backend.delete(id).catch(() => undefined);
   }
 
   /**
@@ -377,11 +429,13 @@ export class AgendaOutbox {
     await this.load();
     this.#seq += 1;
     const entry: AgendaOutboxEntry = {
-      format: RECORD_FORMAT,
+      format: input.request.route === 'round' ? LATER_ROW_FORMAT : RECORD_FORMAT,
       id: this.#mintId(),
       daemonId: input.daemonId,
       ferretId: input.ferretId,
       ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+      ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.drafts === undefined ? {} : { drafts: input.drafts }),
       request: input.request,
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
@@ -391,7 +445,7 @@ export class AgendaOutbox {
       queued = resolve;
     });
     const settled = new Promise<unknown>((resolve, reject) => {
-      this.#waiters.set(entry.id, { resolve, reject, queued });
+      this.#waiters.set(entry.id, { resolve, reject, queued, leaves: input.leaves === true });
     });
     // A refusal nobody awaits (the caller went away) must not surface as an unhandled rejection.
     settled.catch(() => undefined);
@@ -419,7 +473,7 @@ export class AgendaOutbox {
       await this.#backend.delete(entry.id).catch(() => undefined);
     }
     void this.drain(entry.daemonId, entry.ferretId);
-    return { id: entry.id, settled, queued: queuedPromise };
+    return { id: entry.id, kept: commit === 'saved', settled, queued: queuedPromise };
   }
 
   /** The signal may be back: forget the backoff and send every waiting ferret's answers now. */
@@ -449,7 +503,7 @@ export class AgendaOutbox {
     };
     for (const entry of this.#entries.values()) note(entry);
     const stored = await this.#backend.all().catch((): readonly AgendaOutboxEntry[] => []);
-    for (const row of stored) if (!this.#gone.has(row.id)) note(row);
+    for (const row of stored) if (row.refused === undefined && !this.#gone.has(row.id)) note(row);
     return [...ferrets.values()].map(({ daemonId, ferretId }) => ({ daemonId, ferretId }));
   }
 
@@ -618,26 +672,22 @@ export class AgendaOutbox {
   }
 
   async #refuse(entry: AgendaOutboxEntry, failure: unknown): Promise<void> {
-    const message = reasonOf(failure);
-    await this.#finish(entry);
     const waiter = this.#waiters.get(entry.id);
+    if (waiter === undefined || waiter.leaves) {
+      // Nobody is there to read it: the row is WRITTEN as refused before anything else is sent, so it outlives this page.
+      const refused: AgendaOutboxEntry = { ...entry, format: LATER_ROW_FORMAT, refused: reasonOf(failure) };
+      this.#entries.delete(entry.id);
+      this.#commits.delete(entry.id);
+      this.#refused.set(entry.id, refused);
+      this.#publish();
+      await this.#backend.put(refused).catch(() => undefined);
+      // Seen or wiped while it was being written: the row must not come back.
+      if (!this.#refused.has(entry.id)) await this.#backend.delete(entry.id).catch(() => undefined);
+      else this.#onRefused?.(refused);
+    } else await this.#finish(entry);
     this.#waiters.delete(entry.id);
-    if (waiter === undefined) {
-      this.#refusals = [
-        ...this.#refusals,
-        {
-          id: entry.id,
-          daemonId: entry.daemonId,
-          ferretId: entry.ferretId,
-          ...(entry.itemId === undefined ? {} : { itemId: entry.itemId }),
-          message,
-        },
-      ];
-      this.#notify();
-      return;
-    }
     // The daemon's own refusal, as it came: the caller reads its status, code and words.
-    waiter.reject(failure);
+    waiter?.reject(failure);
   }
 
   /** The entry is over (answered or refused): out of memory and out of storage. */
@@ -696,7 +746,7 @@ export class AgendaOutbox {
     for (const key of [...this.#timers.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#cancelTimer(key);
     for (const key of [...this.#wake.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#wake.delete(key);
     for (const key of [...this.#failures.keys()]) if (key.startsWith(`${daemonId}\u0000`)) this.#failures.delete(key);
-    this.#refusals = this.#refusals.filter(refusal => refusal.daemonId !== daemonId);
+    for (const [id, entry] of [...this.#refused]) if (entry.daemonId === daemonId) this.#refused.delete(id);
     this.#publish();
     // The store is shared by every tab: a row another tab wrote for this machine goes too.
     const stored = await this.#backend.all().catch((): readonly AgendaOutboxEntry[] => []);
@@ -719,6 +769,14 @@ export class AgendaOutbox {
       ...entry,
       phase: sending.has(entry.id) ? ('sending' as const) : ('queued' as const),
       kept: this.#commits.get(entry.id) !== 'memory-only',
+    }));
+    this.#refusals = [...this.#refused.values()].sort(order).map(entry => ({
+      id: entry.id,
+      daemonId: entry.daemonId,
+      ferretId: entry.ferretId,
+      ...(entry.itemId === undefined ? {} : { itemId: entry.itemId }),
+      ...(entry.title === undefined ? {} : { title: entry.title }),
+      message: entry.refused ?? '',
     }));
     this.#notify();
   }
