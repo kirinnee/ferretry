@@ -70,6 +70,8 @@ export interface ToolsListProps {
   /** How often the machine is read while a job runs. */
   readonly pollMs?: number;
   readonly write?: ClipboardWriter;
+  /** Called when "Check again" reads the machine afresh: a list beside this one (the AI tools) reads itself again too. */
+  readonly onRecheck?: () => void;
 }
 
 type RowState = JobTool['state'] | 'missing';
@@ -120,7 +122,7 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
 /** While the machine says a pause stands (or a read failed), the page asks again this often until it says the pause is over. */
 const PAUSE_RETRY_MS = 5000;
 
-export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsListProps): ReactNode {
+export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);
   const [job, setJob] = useState<InstallJob | undefined>();
@@ -255,6 +257,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     pressed.current = true;
     setChecking(true);
     setSaid(undefined);
+    onRecheck?.();
     read().then(
       next => {
         setResult({ kind: 'view', view: next });
@@ -268,13 +271,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
         setChecking(false);
       },
     );
-  }, [checking, read]);
+  }, [checking, read, onRecheck]);
 
   const again = useCallback(() => {
     setJob(undefined);
     setResult(undefined);
     setReader(() => () => read());
-  }, [read]);
+    onRecheck?.();
+  }, [read, onRecheck]);
 
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
   const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
