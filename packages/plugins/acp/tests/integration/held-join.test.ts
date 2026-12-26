@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { FerretId } from '@ferretry/kernel/contract';
+import type { AcpRun } from '../../contract/index.ts';
+import { MemoryRunJournals } from '../../daemon/adapters/run-journal-memory.ts';
+import { FakeHeldPipes } from '../support/held-pipes.ts';
+import { FERRET, until, type World, world } from '../support/world.ts';
+
+/**
+ * AGENTS ON HELD PIPES, joined again by a second runner: the fake agent is a real child whose output is kept like a holder's
+ * `out.jsonl`; a "restart" is a runner that lets go (`shutdown`) and a new one that reads the same pipes and journals.
+ */
+const worlds: World[] = [];
+const pipesOf = new Map<World, FakeHeldPipes>();
+afterEach(async () => {
+  for (const made of worlds.splice(0)) {
+    for (const ferret of [FERRET, TWO])
+      await pipesOf
+        .get(made)
+        ?.reattach(ferret, 'start')
+        .then(found => (found.ok && found.value?.kind === 'held' ? found.value.stop() : undefined));
+    await made.done();
+  }
+});
+
+const TWO = ferretId('f-acp-two');
+const text = (message: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: message } });
+
+async function open(journals: MemoryRunJournals = new MemoryRunJournals()) {
+  const pipes = new FakeHeldPipes();
+  const w = await world(undefined, [], undefined, false, undefined, { pipes: () => pipes, journals });
+  worlds.push(w);
+  pipesOf.set(w, pipes);
+  return { w, pipes, journals };
+}
+
+async function started(w: World, script = {}, ferret = FERRET): Promise<RunnerHandle> {
+  const result = await w.runner.start(await w.spec(script, {}, undefined, ferret));
+  if (!result.ok) throw new Error(`start refused: ${result.error}\n${w.logLines()}`);
+  return result.value.handle;
+}
+
+const kinds = (journals: MemoryRunJournals, ferret: FerretId = FERRET) =>
+  (journals.chat.get(ferret) ?? []).map(record => record.kind);
+const runOf = (journals: MemoryRunJournals, ferret: FerretId = FERRET): AcpRun => journals.runs.get(ferret) as AcpRun;
+
+describe('a held agent: every step one commit', () => {
+  test('the handshake makes the run file; a turn is committed, the place moves and the open prompt goes', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, {
+      prompts: [[{ update: text('hel') }, { update: text('lo') }, { wait: 50 }, { end: 'end_turn' }]],
+    });
+    const first = runOf(journals);
+    expect(first).toMatchObject({ life: 1, generation: 'g1', harness: 'fake-acp', handle, place: expect.any(Number) });
+    expect(await w.runner.deliver(handle, { text: 'say hello' })).toBe('turn-started');
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    expect(kinds(journals)).toEqual(['user', 'turn', 'assistant', 'usage', 'turn']);
+    expect(runOf(journals).prompt).toBeUndefined();
+    expect(runOf(journals).place).toBeGreaterThan(first.place);
+    // No streaming word wrote anything on its own: only whole steps went in.
+    expect(
+      journals.steps.every(
+        step => step.records.length > 0 || step.run.place !== first.place || step.run.prompt !== undefined,
+      ),
+    ).toBe(true);
+  });
+
+  test('held pipes that answer unsupported leave the agent a child of the daemon, with no run file', async () => {
+    const { w, pipes, journals } = await open();
+    pipes.refuse = 'unsupported';
+    const handle = await started(w);
+    expect(journals.runs.size).toBe(0);
+    expect(await w.runner.alive(handle)).toBe(true);
+    expect(w.started().length).toBe(1);
+    expect(pipes.launched).toBe(0);
+  });
+
+  test('a run file that cannot be written runs the agent the old way', async () => {
+    const { w, pipes, journals } = await open();
+    journals.unavailable = true;
+    const handle = await started(w);
+    expect(journals.runs.size).toBe(0);
+    expect(await w.runner.alive(handle)).toBe(true);
+    expect(pipes.launched).toBe(1);
+    expect(w.started().length).toBe(1);
+  });
+});
+
+describe('a restart in the middle of an answer', () => {
+  const script = {
+    prompts: [[{ update: text('part one ') }, { wait: 500 }, { update: text('part two') }, { end: 'end_turn' }]],
+  };
+
+  test('clean: the new daemon joins, reads on from the place, and nothing is written twice or lost', async () => {
+    const { w, pipes, journals } = await open();
+    const handle = await started(w, script);
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(() => kinds(journals).includes('user'));
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true, value: { handle } });
+    expect(runOf(journals).life).toBe(2);
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect(kinds(journals)).toEqual(['user', 'turn', 'assistant', 'usage', 'turn']);
+    expect((journals.chat.get(FERRET) ?? []).find(record => record.kind === 'assistant')).toMatchObject({
+      text: 'part one part two',
+    });
+    expect(pipes.launched).toBe(1);
+  });
+
+  test('a message in the first moment after boot starts no second agent', async () => {
+    const { w, pipes, journals } = await open();
+    const handle = await started(w, {
+      prompts: [
+        [{ update: text('a') }, { end: 'end_turn' }],
+        [{ update: text('b') }, { end: 'end_turn' }],
+      ],
+    });
+    await w.runner.deliver(handle, { text: 'one' });
+    await until(async () => (await w.runner.look(handle))?.atPrompt === true);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    expect(await next.send(FERRET, 'two')).toBe('handed');
+    await until(() => (journals.chat.get(FERRET) ?? []).filter(record => record.kind === 'user').length === 2);
+    expect(pipes.launched).toBe(1);
+    expect(w.started().length).toBe(0);
+  });
+
+  test('a prompt queued before the restart is still queued after it, and goes out once', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, {
+      prompts: [[{ wait: 300 }, { end: 'end_turn' }], [{ update: text('second') }], []],
+    });
+    await w.runner.deliver(handle, { text: 'one' });
+    expect(await w.runner.queue?.(handle, 'two')).toBe('held');
+    expect(runOf(journals).queue).toEqual(['two']);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    await until(() => (journals.chat.get(FERRET) ?? []).filter(record => record.kind === 'user').length === 2);
+    expect(runOf(journals).queue).toEqual([]);
+    const users = (journals.chat.get(FERRET) ?? [])
+      .filter(record => record.kind === 'user')
+      .map(record => (record.kind === 'user' ? record.text : ''));
+    expect(users).toEqual(['one', 'two']);
+  });
+
+  test('the agent ended while the daemon was away: the rest is read, then the end is said', async () => {
+    const { w, pipes, journals } = await open();
+    const handle = await started(w, { prompts: [[{ update: text('last words') }, { hang: true }]] });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.status !== undefined || kinds(journals).includes('user'));
+    await w.runner.shutdown();
+    pipes.endBehindBack(FERRET);
+    const next = w.restarted();
+    next.boot();
+    await until(async () => (await next.exited(FERRET, handle)) !== undefined);
+    expect(kinds(journals)).toContain('assistant');
+    expect(JSON.stringify(journals.chat.get(FERRET))).toContain('agent-exited');
+    expect(JSON.stringify(journals.chat.get(FERRET))).not.toContain('daemon restarted');
+    expect(journals.runs.has(FERRET)).toBe(false);
+  });
+});
+
+describe('every door waits for its own ferret', () => {
+  class Slow extends MemoryRunJournals {
+    override async open(ferret: FerretId) {
+      if (ferret === FERRET) await new Promise(resolve => setTimeout(resolve, 400));
+      return await super.open(ferret);
+    }
+  }
+
+  test('stop of a ferret that is not joined yet ends exactly that agent', async () => {
+    const { w, pipes } = await open(new Slow());
+    const handle = await started(w);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    await next.stop(handle, 'now', FERRET);
+    expect(await pipes.alive(FERRET)).toBe(false);
+  });
+
+  test('one slow join holds no other ferret', async () => {
+    const { w } = await open(new Slow());
+    const one = await started(w);
+    const two = await started(w, {}, TWO);
+    await w.runner.shutdown();
+    const next = w.restarted();
+    next.boot();
+    const began = Date.now();
+    expect(await next.alive(two, TWO)).toBe(true);
+    expect(Date.now() - began).toBeLessThan(300);
+    expect(await next.alive(one, FERRET)).toBe(true);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(350);
+  });
+});
+
+describe('what cannot be joined', () => {
+  test('a run file that cannot be read ends exactly that agent and says so in the chat', async () => {
+    const { w, pipes, journals } = await open();
+    const handle = await started(w);
+    await w.runner.shutdown();
+    journals.outcome.set(FERRET, 'unreadable');
+    const next = w.restarted();
+    next.boot();
+    expect(await next.gone(FERRET)).toBe(true);
+    expect(await pipes.alive(FERRET)).toBe(false);
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toEqual({ ok: false, error: 'gone' });
+  });
+});
