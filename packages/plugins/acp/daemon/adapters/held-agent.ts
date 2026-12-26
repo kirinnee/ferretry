@@ -287,7 +287,7 @@ export class HeldAgentChild implements AgentPeer {
         if (this.#stopped) return;
         const start = record.offset - record.bytes.byteLength;
         const text = decoder.decode(record.bytes);
-        let wait: void | Promise<void>;
+        let wait: void | Promise<void> = undefined;
         if (text.trim() !== '') {
           const frame = decodeFrame(text);
           if (!frame.ok) this.#fault(frame.error);

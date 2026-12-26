@@ -196,3 +196,6 @@ export class LazyJournals implements RunJournals {
     await this.make()?.forget(ferret);
   }
 }
+
+/** The disk the holder's output takes is given back in batches of about this much, and at rest (only up to what is settled). */
+export const ERASE_EVERY_BYTES = 1024 * 1024;

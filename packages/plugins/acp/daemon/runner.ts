@@ -52,6 +52,7 @@ import { type HeldLine, HeldAgentChild, RunSteps } from './adapters/held-agent.t
 import { HeldJoins } from './held-join.ts';
 import {
   BIG_PROMPT_BYTES,
+  ERASE_EVERY_BYTES,
   endExact,
   queueHasRoom,
   runFits,
@@ -240,6 +241,8 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #modes = new Map<string, (ferret: string) => 'ask' | 'allow-once'>();
 
   readonly #held: HeldJoins;
+  /** How far each held agent's output has been given back to the disk. */
+  readonly #erased = new WeakMap<Live, number>();
 
   constructor(private readonly deps: AcpDeps) {
     this.#held = new HeldJoins(deps, {
@@ -699,9 +702,28 @@ export class AcpRunner implements Runner, AcpApi {
     const place = live.mergeFrom?.at ?? line.end;
     if (steps.run !== undefined && steps.run.place !== place) steps.change(run => ({ ...run, place }));
     await steps.commit();
+    this.#erase(live);
   }
 
   /** A run that cannot be saved must never hang its agent: it is ended, exactly this one, and the conversation is resumed. */
+  /** Gives the disk back for what the chat file holds already: about every 1 MB, and at rest, only up to the settled place. */
+  #erase(live: Live): void {
+    const place = live.steps?.run?.place;
+    const journal = live.steps?.journal;
+    const keeper = live.keeper;
+    if (place === undefined || journal === undefined || keeper === undefined) return;
+    const from = this.#erased.get(live) ?? 0;
+    if (place - from < (live.view.phase === 'busy' ? ERASE_EVERY_BYTES : 1)) return;
+    this.#erased.set(live, place);
+    void journal
+      .settled()
+      .then(async settled => await keeper.erase(Math.min(settled, place)))
+      .then(result => {
+        if (!result.ok) this.#erased.set(live, from);
+      })
+      .catch(() => this.#erased.set(live, from));
+  }
+
   #commitFailed(ferret: FerretId, _error?: unknown): void {
     this.deps.log.warn("a held ACP agent's step could not be saved, so it was ended", { ferret });
     for (const live of this.#owned) if (live.ferret === ferret) live.keeper?.kill('SIGKILL');
