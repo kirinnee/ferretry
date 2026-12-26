@@ -361,3 +361,73 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     should(asked).eql([]);
   });
 });
+
+describe('hostClaudeHealth: the terminal sign-in as the health job looks at it (read only, for the mark)', () => {
+  const svc = (hostFacts: CredentialStatusPorts['hostFacts']) =>
+    new CredentialStatusService({
+      local: async () => {
+        throw new Error('a host login has no owned store');
+      },
+      passiveUsage: async () => undefined,
+      activeUsage: async () => {
+        throw new Error('no network');
+      },
+      refresh: {
+        refresh: async () => {
+          throw new Error('a terminal login is never refreshed');
+        },
+      },
+      heads: new InMemoryCredentialStatusStore(),
+      ...(hostFacts === undefined ? {} : { hostFacts }),
+      now: () => NOW,
+      usageIntervalMs: 60_000,
+    });
+
+  it('a file that PROVES it ended is ended, with the reason in it and a proof with no token in it', async () => {
+    const look = await svc(async () => read(DEAD_ENDED)).hostClaudeHealth();
+    should(look).match({ kind: 'ended', reason: 'time_limit' });
+    should(JSON.stringify(look)).not.match(/fake-/u);
+  });
+
+  it('a token past its end with nothing to renew it is ended as a refresh that cannot happen', async () => {
+    should(await svc(async () => read(EXPIRED_NO_REFRESH)).hostClaudeHealth()).match({
+      kind: 'ended',
+      reason: 'refresh_expired',
+    });
+  });
+
+  it('the same proof reads the same twice; a changed file reads differently', async () => {
+    const first = await svc(async () => read(EXPIRED_NO_REFRESH)).hostClaudeHealth();
+    const again = await svc(async () => read(EXPIRED_NO_REFRESH)).hostClaudeHealth();
+    const other = await svc(async () => read(oauth({ refreshToken: '', expiresAt: NOW - 2_000 }))).hostClaudeHealth();
+    should(first).eql(again);
+    should(first).not.eql(other);
+  });
+
+  it('a rejected but refreshable file and a live file are alive, never ended', async () => {
+    for (const material of [EXPIRED_REFRESHABLE, LIVE])
+      should(await svc(async () => read(material)).hostClaudeHealth()).eql({ kind: 'alive' });
+  });
+
+  it('a file with no OAuth sign-in in it, or an empty login, says nothing: unknown, so it neither marks nor clears', async () => {
+    for (const material of [found({ somethingElse: true }), found({ claudeAiOauth: {} })])
+      should(await svc(async () => read(material)).hostClaudeHealth()).eql({ kind: 'unknown' });
+  });
+
+  it('absent (the macOS keychain), unreadable, a throwing reader, an unparseable file and no reader at all are unknown, not alive', async () => {
+    for (const reader of [
+      async () => ({ outcome: 'absent' }) as const,
+      async () => ({ outcome: 'unreadable', reason: 'no' }) as const,
+      async () => {
+        throw new Error('refused');
+      },
+    ])
+      should(await svc(reader).hostClaudeHealth()).eql({ kind: 'unknown' });
+    should(await svc(undefined).hostClaudeHealth()).eql({ kind: 'unknown' });
+    // a half-written file (cut JSON) is not provably dead and not good: it says nothing
+    should(await svc(async () => read({ outcome: 'found', blob: '{"claudeAiOauth":{"accessTo' })).hostClaudeHealth()).eql({
+      kind: 'unknown',
+    });
+    should(await svc(async () => read({ outcome: 'found', blob: 'not json' })).hostClaudeHealth()).eql({ kind: 'unknown' });
+  });
+});

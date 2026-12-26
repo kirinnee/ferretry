@@ -476,6 +476,48 @@ describe('login_ended moves', () => {
     should(r.proposed).have.length(1);
   });
 
+  it("should treat an ended login kept in the terminal's own folder like any other SOURCE: ONE question for five ferrets when it is not marked", async () => {
+    const names = ids(5);
+    const r = rig(world({ dead: { store: 'host' } }), onDead(names));
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).deepEqual([]);
+    should(r.proposed).have.length(1);
+    should(r.notices).deepEqual([]);
+  });
+
+  it("should move the ferrets off an ended login of the terminal's folder when it and the targets are marked, with no question", async () => {
+    const names = ids(3);
+    const base = trioOf(world({ dead: { store: 'host', allowAutoMove: true } }));
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  usage: { ...measured(20).usage, at: new Date(each.id === 'claude-2-login' ? NOW : NOW - 5 * 60_000).toISOString() },
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => undefined,
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(3);
+    should(r.moves.every(move => move.agent !== 'claude-4-wrapper')).be.true();
+  });
+
+  it("should do nothing for a login of the terminal's folder that is alive again: the mark is gone, no question stands", async () => {
+    const names = ids(3);
+    const r = rig(world({ dead: { store: 'host', ended: undefined } }), onDead(names));
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).deepEqual([]);
+    should(r.proposed).deepEqual([]);
+  });
+
   it('should tell the lead ONE line per ferret when no login has room, however the words of the numbers change from look to look', async () => {
     const names = ids(2);
     const base = trioOf(world());
