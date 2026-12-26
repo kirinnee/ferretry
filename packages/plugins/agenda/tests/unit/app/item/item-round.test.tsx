@@ -216,6 +216,13 @@ describe('an item on the ask page', () => {
     expect(about.querySelector('[data-brief]')).not.toBeNull();
   });
 
+  it('never folds the question away: with no need in words of its own the about part is shown whole', async () => {
+    const asks = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
+    const { root } = await open(saying(undefined, { premise: asks }));
+    expect(root.querySelector('[data-ask-part="about"]')?.textContent).toContain('Where do we go when it rains?');
+    expect(root.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
+  });
+
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
     const { root } = await open(saying(choicePage(), {}));
     const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);

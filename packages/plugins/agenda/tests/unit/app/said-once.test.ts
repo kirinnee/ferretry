@@ -44,6 +44,7 @@ describe('saidOnce (the parts of an open ask)', () => {
       where: undefined,
       background: 'The disk is full.',
       inTitle: true,
+      needStands: true,
     });
   });
 
@@ -52,6 +53,20 @@ describe('saidOnce (the parts of an open ask)', () => {
     const once = saidOnce(TITLE, { about: long, need: 'Pick a day.' });
     expect(once.about).toBe(long);
     expect(once.inTitle).toBe(false);
+  });
+
+  it('says whether what is needed stands in words of its own; where it does not, the about words may hold the question', () => {
+    const about = `The party is in May. ${'Forty neighbours come. '.repeat(20)}Where do we go when it rains?`;
+    expect(saidOnce(TITLE, { about, need: 'Pick a hall.' }).needStands).toBe(true);
+    expect(saidOnce('Pick a hall', { about, need: 'pick a hall.' }).needStands).toBe(true);
+    expect(saidOnce(TITLE, { about }).needStands).toBe(false);
+    expect(saidOnce(TITLE, { about, need: ' ' }).needStands).toBe(false);
+    // The need is only the beginning of the about words: those are drawn, and then whole.
+    expect(saidOnce(TITLE, { about, need: 'The party is in May.' })).toMatchObject({
+      about,
+      need: undefined,
+      needStands: false,
+    });
   });
 
   it('never leaves out two parts for each other: the ask stays where the about part has the same words', () => {

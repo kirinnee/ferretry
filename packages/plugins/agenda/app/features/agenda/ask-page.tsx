@@ -1300,7 +1300,7 @@ export function AskPage({
             {once.about === undefined ? null : (
               <div data-ask-why="">
                 <AskSection
-                  brief
+                  brief={once.needStands}
                   unnamed
                   docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
                   label="What this is about"
@@ -1403,7 +1403,9 @@ export function AskPage({
                 why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
               >
                 {once.need === undefined || itemAnswers ? null : (
-                  <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+                  <div className="fy-ask-need__words">
+                    <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
+                  </div>
                 )}
                 {after === undefined || itemAnswers ? null : (
                   <p className="fy-ask-page__line" data-agenda-after="">

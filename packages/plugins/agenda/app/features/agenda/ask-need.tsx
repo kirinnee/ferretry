@@ -101,6 +101,7 @@ export function AskNeed({
       className="fy-ask-need"
       data-ask-answer=""
       data-asks-nothing={asksNothing ? '' : undefined}
+      data-owned={owned === undefined ? undefined : ''}
     >
       {titled && !asksNothing ? <h2 className="sr-only">What I need from you</h2> : null}
       {children}

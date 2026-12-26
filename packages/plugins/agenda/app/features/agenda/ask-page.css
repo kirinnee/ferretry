@@ -6,8 +6,9 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
-  --ask-measure: 64ch;
+  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures and another plugin's card use it. Running text and the answers end at ONE
+     right edge, where a line is still read easily: the inner width of the Compact conversation (720 less its two insets), about 90 letters. */
+  --ask-measure: 43rem;
 }
 .fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
 .fy-ask-page__line {
@@ -59,7 +60,7 @@
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
-/* One line, cut at its end; a press shows it whole. */
+/* One line, or two for a longer title, cut at the end of the second; a press shows it whole. */
 .fy-ask-head__title {
   display: block;
   width: 100%;
@@ -72,15 +73,17 @@
   font: inherit;
   letter-spacing: inherit;
   line-height: inherit;
-  overflow: hidden;
   text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.fy-ask-head__title[data-whole] {
-  padding-block: var(--gap-sm);
+.fy-ask-head__words {
+  display: -webkit-box;
+  overflow: hidden;
   overflow-wrap: break-word;
-  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.fy-ask-head__title[data-whole] .fy-ask-head__words {
+  -webkit-line-clamp: none;
 }
 .fy-ask-head__count {
   flex: none;
@@ -182,7 +185,10 @@
 }
 /* What a to-do or a long form asks has no box around it: its words stand out from those over them. */
 .fy-ask-part[data-ask-part='need'] .fy-ask-part__text {
-  font-weight: var(--weight-medium);
+  font-size: var(--text-md);
+}
+.fy-ask-part[data-ask-part='need'] .fy-ask-part__text p:first-child {
+  font-weight: var(--weight-strong);
 }
 
 /* The first lines of a long part, and "More": what stands under it is in the first screen. A key's focus in the hidden lines shows them. */
@@ -222,6 +228,21 @@
   border-radius: var(--radius-panel);
   background: var(--accent-soft);
 }
+/* It ends where the words end. Another plugin's card in it (a table of changes) keeps all the room there is. */
+.fy-ask-need:not([data-owned]) {
+  box-sizing: border-box;
+  max-width: var(--ask-measure);
+}
+/* What is asked is the only sign of what this is for: a step larger and stronger than the answers under it. */
+.fy-ask-need__words {
+  font-size: var(--text-md);
+}
+.fy-ask-need__words :is(p, h1, h2, h3, h4):first-child {
+  font-weight: var(--weight-strong);
+}
+.fy-ask-need [data-agenda-after] {
+  color: var(--fg-soft, var(--fg));
+}
 /* A to-do and a long form answer in their own parts: the section is then left with nothing in it, and an empty tinted bar must not stand under them. */
 .fy-ask-need:empty {
   display: none;
@@ -251,17 +272,6 @@
   padding-block: var(--gap-xs);
   overflow-wrap: anywhere;
   white-space: normal;
-}
-/* Wide, a short answer is a button, not a bar across the page, and its ground ends with it. */
-@media (min-width: 40rem) {
-  .fy-ask-page__answers:not([data-listed]) .kt-btn.fy-ask-choice {
-    flex: 0 1 auto;
-    width: 20rem;
-  }
-  .fy-ask-need:has(> .fy-ask-page__answers:not([data-listed])) {
-    width: fit-content;
-    max-width: 100%;
-  }
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;
@@ -454,7 +464,9 @@
     gap: 0;
   }
   /* What is asked is a band from edge to edge, so its answers stand where the text stands, not in a card in a card. */
-  .fy-ask-need {
+  .fy-ask-need,
+  .fy-ask-need:not([data-owned]) {
+    max-width: none;
     margin-inline: calc(-1 * var(--ask-inset));
     border-radius: 0;
   }
@@ -473,6 +485,10 @@
   }
   .fy-ask-head {
     padding-inline-start: max(var(--ask-inset), var(--chat-menu-w, 0px));
+  }
+  /* Over a page nothing hangs there: the sheet covers the menu button of the page under it. */
+  .fy-overlay__body .fy-ask-head {
+    padding-inline-start: var(--ask-inset);
   }
 }
 @media (pointer: coarse) {

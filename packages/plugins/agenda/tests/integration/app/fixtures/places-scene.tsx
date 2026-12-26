@@ -150,7 +150,12 @@ const ITEM = {
 
 const answerFor = (route: string, query: Record<string, string> | undefined, id: string | undefined): unknown => {
   if (route === 'GET /v1/agenda/asks/:ask')
-    return { ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }), why: ITEM_TITLE, version: 1 };
+    return {
+      ...row(60, { type: 'agenda', title: ITEM_TITLE, from: undefined }),
+      why: ITEM_TITLE,
+      howToResolve: 'Where shall it stand this year?',
+      version: 1,
+    };
   if (route === 'GET /v1/agenda/asks/:ask/:child') return pageOf([]);
   if (route === 'GET /v1/agendas/:id' && id === ITEM.id) return ITEM;
   if (route === 'GET /v1/ferrets')

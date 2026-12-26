@@ -38,7 +38,7 @@ export function AskHead({
           title={title}
           type="button"
         >
-          {title}
+          <span className="fy-ask-head__words">{title}</span>
         </button>
       </h1>
       {deck === undefined ? null : (

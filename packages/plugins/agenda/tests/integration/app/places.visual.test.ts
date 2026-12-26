@@ -268,6 +268,13 @@ for (const [width, wide, column] of [
           more: document.querySelector('[data-brief="cut"]') !== null,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
           narrowWords: (words?.width ?? 9_999) < 760,
+          // the question stands whole over the answers, and words and answers end at one right edge (a phone's band runs to the window's edges)
+          asked: document.querySelector('.fy-ask-need__words')?.textContent,
+          oneRightEdge:
+            window.innerWidth < 768 ||
+            Math.abs(
+              (words?.right ?? 0) - (document.querySelector('.fy-ask-need')?.getBoundingClientRect().right ?? 9_999),
+            ) <= 1,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, and the first real words right under it
           head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
@@ -283,6 +290,8 @@ for (const [width, wide, column] of [
         more: true,
         repeated: false,
         narrowWords: true,
+        asked: 'Where shall it stand this year?',
+        oneRightEdge: true,
         page: column,
         head: true,
         firstWords: true,

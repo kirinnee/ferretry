@@ -64,19 +64,30 @@ export interface PageWords {
   readonly background?: string | undefined;
 }
 
+export interface DrawnWords extends PageWords {
+  /** Words were left out because the title says them: the title is then shown whole. */
+  readonly inTitle: boolean;
+  /**
+   * What is needed of him stands in words of its own (in the box over the answers, or in the title), so a long about part may be folded to its first
+   * lines. Where it does not, the about words may hold the question, and they are never folded: what is needed is always there to read.
+   */
+  readonly needStands: boolean;
+}
+
 /** The parts of an open ask that are DRAWN, each only when its words are not said above it, in the page's order; what it is about also gives way to an ask that opens with it. */
-export const saidOnce = (title: string, words: PageWords): PageWords & { readonly inTitle: boolean } => {
+export const saidOnce = (title: string, words: PageWords): DrawnWords => {
   const once = (text: string | undefined, said: readonly (string | undefined)[]): string | undefined =>
     text === undefined || repeats(text, said) ? undefined : text;
   const about = once(words.about, [title, words.need]);
   const need = once(words.need, [title, about]);
   const where = once(words.where, [title, about, need]);
   const background = once(words.background, [title, about, need, where]);
-  // Words left out because the title says them: the title is then shown whole, not cut at the end of its line.
   const inTitle = [words.about, words.need].some(
     each => each !== undefined && bare(each) !== '' && repeats(each, [title]),
   );
-  return { about, need, where, background, inTitle };
+  const needStands =
+    need !== undefined || (words.need !== undefined && bare(words.need) !== '' && repeats(words.need, [title]));
+  return { about, need, where, background, inTitle, needStands };
 };
 
 /** What it is about, or `undefined` when the words only repeat the title above them or open the ask below them (`fy agenda add`'s default). */
