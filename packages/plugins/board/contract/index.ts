@@ -14,6 +14,7 @@ export * from './port.ts';
 export * from './project-history.ts';
 export * from './refs.ts';
 export * from './rounds-stops.ts';
+export * from './spec-presses.ts';
 export * from './steps.ts';
 export * from './track-ask.ts';
 export * from './wire.ts';

@@ -1109,6 +1109,9 @@ export default definePlugin({
       panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
       // The spec and the cards of an item's `from-work` tab (`app/views/item-work.tsx`); the slot is written as the Agenda names it.
       panel('agenda.item-work', { id: 'item-work', order: 10 }),
+      // The Board's own message about a plan's decision (approved, changes wanted, parked), drawn as a card on the owner's side in a chat. Between
+      // Voice's markers (20) and Agenda's reply card (30): a text it does not read in full is handed on as its `fallback`.
+      panel('conversation.row-body', { id: 'board-press', order: 25 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

@@ -1,0 +1,47 @@
+/* The Board's decision-about-a-plan card (`press-card.tsx`), in a chat: the owner's side, one compact block. */
+.fy-board-press {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 6px);
+  min-width: 0;
+}
+.fy-board-press-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 6px);
+}
+.fy-board-press-kind {
+  font-weight: 600;
+}
+.fy-board-press-about {
+  margin: 0;
+  color: var(--fg-muted, inherit);
+}
+.fy-board-press-words {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.fy-board-press-raw-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2, 6px);
+}
+.fy-board-press-raw-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--fg-muted, inherit);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.875em;
+}
+.fy-board-press-raw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125em;
+}

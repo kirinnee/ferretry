@@ -17,7 +17,18 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type BoardProjectId, formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
+import {
+  type BoardProjectId,
+  formatTaskRef,
+  SPEC_CHANGES_END,
+  SPEC_CHANGES_NO_WORDS,
+  specApprovedOpening,
+  specChangesOpening,
+  specParkedOpening,
+  specPlanWords,
+  type Task,
+  type TaskId,
+} from '../contract/index.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -94,8 +105,7 @@ const fitsLine = (told: SpecTold): string => {
 
 /** What the task's lead is told, in one or two plain sentences. */
 const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
-  const ref = formatTaskRef({ id: told.task.id });
-  const plan = `the spec of ${ref} (version ${String(told.version)})`;
+  const plan = specPlanWords(told.task.id, told.version);
   if (told.verb === 'approve') {
     const also = fitsLine(told);
     // The yes passes a task that waits on another one, and it then stays at its spec: "go on" would be untrue until it is free.
@@ -105,13 +115,13 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
     if (boardStarts)
       return `${
         blocked
-          ? `The owner approved ${plan}: it still waits for ${waiting}, and the board starts it when it is free.`
-          : `The owner approved ${plan}: the board starts it.`
+          ? `${specApprovedOpening(plan)}: it still waits for ${waiting}, and the board starts it when it is free.`
+          : `${specApprovedOpening(plan)}: the board starts it.`
       }${also}`;
     // "Go on with it" was read as "build it yourself": the ferret that starts the rounds is told that step.
     if (rounds && startsItsRounds(told.task)) {
       // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
-      const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
+      const approved = specApprovedOpening(plan, noLoop);
       // A plan that says "merged green" is built by the merge of its pull request: no round reads such a plan.
       const step = asksMergedGreen(told.task.work.spec?.markdown)
         ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
@@ -127,15 +137,16 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
       : '';
     return `${
       blocked
-        ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
-        : `The owner approved ${plan}: go on with it.`
+        ? `${specApprovedOpening(plan)}: it still waits for ${waiting}; go on when it is free.`
+        : `${specApprovedOpening(plan)}: go on with it.`
     }${finish}${also}`;
   }
-  if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
+  if (told.verb === 'park')
+    return `${specParkedOpening(told.task.id)}: do not go on with it until the owner asks for it.`;
   const words = (told.words ?? '').trim();
   return words === ''
-    ? `The owner wants changes to ${plan} but wrote no words: ask the owner what to change, then write a new version.`
-    : `The owner wants changes to ${plan}: ${/[.!?…]$/u.test(words) ? words : `${words}.`} Write a new version.`;
+    ? `${specChangesOpening(plan)}${SPEC_CHANGES_NO_WORDS}: ask the owner what to change, then write a new version.`
+    : `${specChangesOpening(plan)}: ${/[.!?…]$/u.test(words) ? words : `${words}.`}${SPEC_CHANGES_END}`;
 };
 
 export function specWiring(wiring: SpecWiringPorts) {

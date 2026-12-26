@@ -70,7 +70,14 @@ export default provideToShell(
       const screen = (id: 'board' | 'task' | 'card') =>
         lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
       const panel = (
-        id: 'cards-of-ferret' | 'card-progress' | 'topic-tasks' | 'topic-health' | 'decision-action' | 'item-work',
+        id:
+          | 'cards-of-ferret'
+          | 'card-progress'
+          | 'topic-tasks'
+          | 'topic-health'
+          | 'decision-action'
+          | 'item-work'
+          | 'board-press',
       ) => lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       const renderer = (key: 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
@@ -83,6 +90,7 @@ export default provideToShell(
           'topic-health': panel('topic-health'),
           'decision-action': panel('decision-action'),
           'item-work': panel('item-work'),
+          'board-press': panel('board-press'),
         },
         settings: {
           board: lazyComponent<SettingsProps>(

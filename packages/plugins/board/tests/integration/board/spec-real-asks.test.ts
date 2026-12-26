@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { readSpecPress } from '../../../contract/index.ts';
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
@@ -806,12 +807,25 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect((await toldAbout(id(73))).map(line => line.text)).toEqual([
       'The owner wants changes to the spec of &F73 (version 1): make it smaller. Write a new version.',
     ]);
+    // the reader of a chat's card reads what the real writer wrote
+    expect(readSpecPress((await toldAbout(id(73)))[0]?.text ?? '')).toEqual({
+      kind: 'changes',
+      task: 'F73',
+      version: 1,
+      words: 'make it smaller.',
+    });
     const noWords = await raised(id(74), 'lead-74');
     await noWords.reply(noWords.agenda, 'change');
     await noWords.drain();
     expect((await toldAbout(id(74))).map(line => line.text)).toEqual([
       'The owner wants changes to the spec of &F74 (version 1) but wrote no words: ask the owner what to change, then write a new version.',
     ]);
+    expect(readSpecPress((await toldAbout(id(74)))[0]?.text ?? '')).toEqual({
+      kind: 'changes',
+      task: 'F74',
+      version: 1,
+      words: '',
+    });
   });
 
   test('Not now: the lead is told it is parked and not to go on', async () => {
@@ -821,6 +835,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect((await toldAbout(id(63))).map(line => line.text)).toEqual([
       'The owner parked &F63 for now: do not go on with it until the owner asks for it.',
     ]);
+    expect(readSpecPress((await toldAbout(id(63)))[0]?.text ?? '')).toEqual({ kind: 'parked', task: 'F63' });
   });
 
   test('a replay, a second drain and the same click twice are still ONE line', async () => {
@@ -1079,7 +1094,9 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       expect(lines).toHaveLength(1);
       return lines[0]?.text ?? '';
     };
-    expect(await lineOf(id(370), decided(id(370), 'no'))).toBe(
+    const noLoopLine = await lineOf(id(370), decided(id(370), 'no'));
+    expect(readSpecPress(noLoopLine)).toEqual({ kind: 'approved', task: 'F370', version: 1, noLoop: true });
+    expect(noLoopLine).toBe(
       `The owner approved the spec of &F370 (version 1), with no loop: now build it yourself, run its checks, then finish it with \`fy task stage F370 built --reason "<what you checked>"\` and report.`,
     );
     const waits = await lineOf(id(371), decided(id(371), 'no'), [id(372)]);

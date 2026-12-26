@@ -28,6 +28,7 @@ import { boardPath, taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
 import { ChatTasks } from './chat-tasks.tsx';
+import { PressMessagePanel } from './press-message-panel.tsx';
 import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
 import { itemWork } from './item-work.tsx';
@@ -274,6 +275,7 @@ export interface BoardSurfaces {
     readonly 'topic-health': AppComponent<PanelProps>;
     readonly 'decision-action': AppComponent<PanelProps>;
     readonly 'item-work': AppComponent<PanelProps>;
+    readonly 'board-press': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
@@ -292,6 +294,7 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
       'topic-tasks': topicTasks(runtime),
       'topic-health': topicHealthLine(runtime),
       'decision-action': specGate(runtime),
+      'board-press': PressMessagePanel as AppComponent<PanelProps>,
       'item-work': itemWork(runtime, () => {
         const callsigns = useCallsigns(useFerrets(runtime));
         return useMemo(() => ferretNamer(callsigns), [callsigns]);

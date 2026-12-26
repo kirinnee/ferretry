@@ -67,7 +67,6 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
           <ReferenceChip id={item.id} key={item.id} />
         ))}
       </header>
-      {part.task === undefined ? null : <p className="fy-agenda-msg-title">The result of &{part.task}</p>}
       {part.items.map(item => {
         const title = item.title ?? titleOf(item.id);
         return title === undefined || title === '' ? null : (
