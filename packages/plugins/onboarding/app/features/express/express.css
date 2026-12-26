@@ -1,7 +1,7 @@
 /* Express (features/express): spacing only. The cards, lists, the main button and the page's own ground are the shared parts, painted by the
    theme; nothing here puts a colour or a shadow of its own under text or on something that takes the focus. */
 .fy-ex-stack {
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
@@ -20,7 +20,7 @@
 }
 .fy-ex-go__text {
   align-items: flex-start;
-  display: flex;
+  display: block;
   flex: 1 1 auto;
   flex-direction: column;
   gap: 4px;
@@ -29,7 +29,7 @@
 }
 .fy-ex-go__title {
   align-items: center;
-  display: flex;
+  display: block;
   flex-wrap: wrap;
   font-size: 1.1875rem;
   font-weight: 650;
@@ -45,7 +45,7 @@
   outline-offset: 2px;
 }
 .fy-ex-keys {
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 10px;
   margin-block-start: 4px;
@@ -130,7 +130,7 @@
 }
 /* What the provider said keeps one line's room, so nothing under it moves when the answer comes. */
 .fy-ex-under {
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 8px;
   min-height: 1.5em;
@@ -138,7 +138,7 @@
 .fy-ex-said {
   align-items: flex-start;
   color: var(--fg);
-  display: flex;
+  display: block;
   font-size: var(--font-size-base);
   font-weight: 600;
   gap: 8px;
@@ -155,13 +155,13 @@
   color: var(--err);
 }
 .fy-ex-tool {
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 4px;
 }
 .fy-ex-tools {
   border: 0;
-  display: flex;
+  display: block;
   flex-wrap: wrap;
   gap: 0 20px;
   margin: 0;
@@ -181,7 +181,7 @@
 }
 
 .fy-ex-tasks {
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 18px;
   list-style: none;
@@ -190,7 +190,7 @@
 }
 .fy-ex-tasks li {
   align-items: center;
-  display: flex;
+  display: block;
   font-size: 1.0625rem;
   gap: 12px;
 }
@@ -252,7 +252,7 @@
 /* Two things to do, in order: a number, then the words. */
 .fy-ex-steps {
   counter-reset: fy-ex;
-  display: flex;
+  display: block;
   flex-direction: column;
   gap: 14px;
   list-style: none;
@@ -262,7 +262,7 @@
 .fy-ex-steps li {
   align-items: flex-start;
   counter-increment: fy-ex;
-  display: flex;
+  display: block;
   gap: 12px;
   line-height: 1.5;
 }
@@ -293,4 +293,12 @@
 }
 .fy-ex-choices {
   padding-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ...unless the frame has a foot line to keep on screen ("tmux and git are installing. You can go on."). */
+.fy-spf__page:has(.fy-ex-choices):has(.fy-spf__note) .fy-spf__footer {
+  display: block;
+}
+.fy-ex-go__extra {
+  color: var(--fg-soft);
 }

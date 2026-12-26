@@ -54,8 +54,21 @@ import {
   type PlanState,
   ReadyPage,
   StartPage,
+  ToolsNote,
   WalkedBefore,
 } from './pages.tsx';
+import {
+  didNotInstall,
+  footNote,
+  installingRow,
+  installLine,
+  planOf,
+  stillInstalling,
+  tmuxOf,
+  workingIds,
+} from './express-tools.ts';
+import { AskPage, LinePage } from './tools-pages.tsx';
+import { type ExpressTools, useExpressTools } from './use-express-tools.ts';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
 import { readStandingAfterWrites } from '../permissions/permissions-panel.tsx';
 import './express.css';
@@ -85,6 +98,28 @@ const keptPlace = (daemon: string): Place => {
     return START;
   }
 };
+/** What the person did about the programs, kept for this tab: a reload in the middle must know whether a press went out. */
+type Chosen = 'pressed' | 'declined';
+const toolsKey = (daemon: string): string => `${placeKey(daemon)}:tools`;
+const chosenOf = (daemon: string): Chosen | undefined => {
+  try {
+    const kept = tab()?.getItem(toolsKey(daemon));
+    return kept === 'pressed' || kept === 'declined' ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const choose = (daemon: string, chosen: Chosen | undefined): void => {
+  try {
+    if (chosen === undefined) tab()?.removeItem(toolsKey(daemon));
+    else tab()?.setItem(toolsKey(daemon), chosen);
+  } catch {
+    // A tab that keeps nothing asks again after a reload.
+  }
+};
+/** After the press the page waits this long for sudo to say yes (a tool installs) or no (refused), then goes on: a later no is shown on the last page. */
+const ASK_WAIT_MS = 10_000;
+
 const keep = (daemon: string, place: Place): void => {
   try {
     tab()?.setItem(placeKey(daemon), JSON.stringify(place));
@@ -155,40 +190,161 @@ function Pages({
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.
   const prefixes = useMemo(() => readPrefixes(client).catch((): readonly KeyPrefixes[] => []), [client]);
 
-  const have = place.at === 'start' || place.at === 'have' ? undefined : haveOf(place.have);
-  if (place.at === 'start')
-    return <StartPage machine={machine} onExpress={() => go({ at: 'have' })} onAdvanced={onAdvanced} onSkip={onSkip} />;
-  if (place.at === 'have' || have === undefined)
-    return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
-  if (place.at === 'plan')
-    return <Plan key={have.id} client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
-  if (place.at === 'key')
+  // The programs: read once at the start (the read carries a running job, so a reload finds it again), read again while one runs.
+  const tools = useExpressTools(client);
+  const [refused, setRefused] = useState<string | undefined>();
+  const express = (): void => {
+    setRefused(undefined);
+    const plan = planOf(tools.view);
+    // Nothing missing, or the machine did not answer: Express goes on as it always did.
+    if (plan === undefined) return go({ at: 'have' });
+    if (plan.asks) return go({ at: 'ask' });
+    // No password asked: the press on Express IS the consent, and the programs install at once.
+    choose(daemon, 'pressed');
+    void tools.press(plan.ids).then(pressed => {
+      if (pressed.ok) return go({ at: 'have' });
+      choose(daemon, undefined);
+      setRefused(pressed.words);
+    });
+  };
+
+  const have = place.at === 'start' || place.at === 'have' || place.at === 'ask' ? undefined : haveOf(place.have);
+  // The foot line "tmux and git are installing. You can go on." stands on the pages between the first question and the working page.
+  const note = place.at === 'have' || place.at === 'plan' || place.at === 'key' ? footNote(tools.view) : undefined;
+  const page = (): ReactNode => {
+    if (place.at === 'start')
+      return (
+        <StartPage
+          machine={machine}
+          toolsLine={installLine(planOf(tools.view))}
+          refused={refused}
+          onExpress={express}
+          onAdvanced={onAdvanced}
+          onSkip={onSkip}
+        />
+      );
+    if (place.at === 'ask')
+      return (
+        <Ask
+          daemon={daemon}
+          tools={tools}
+          restarted={place.restarted === true}
+          go={go}
+          back={back}
+          onRefused={words => {
+            setRefused(words);
+            go(START);
+          }}
+        />
+      );
+    if (place.at === 'have' || have === undefined)
+      return <HavePage onBack={() => go(START)} onPick={picked => go(placeFor(picked))} onElse={onAdvanced} />;
+    if (place.at === 'plan')
+      return <Plan key={have.id} client={client} daemon={daemon} place={place} go={go} back={back} tidy={tidy} />;
+    if (place.at === 'key')
+      return (
+        <Key
+          client={client}
+          daemon={daemon}
+          place={place}
+          machine={machine}
+          prefixes={prefixes}
+          go={go}
+          back={back}
+          tidy={tidy}
+        />
+      );
     return (
-      <Key
+      <Ready
+        key={place.login}
         client={client}
         daemon={daemon}
         place={place}
-        machine={machine}
-        prefixes={prefixes}
         go={go}
         back={back}
         tidy={tidy}
+        tools={tools}
+        onDone={(href, ferret) => {
+          // It is over: opened again in this tab, the setup asks its first question again.
+          keep(daemon, START);
+          choose(daemon, undefined);
+          onDone(href, ferret);
+        }}
       />
     );
+  };
+  return <ToolsNote.Provider value={note}>{page()}</ToolsNote.Provider>;
+}
+
+/** E2: the computer's password, only where sudo asks. The press goes out; the page waits for sudo's answer before it goes on. */
+function Ask({
+  daemon,
+  tools,
+  restarted,
+  go,
+  back,
+  onRefused,
+}: {
+  readonly daemon: string;
+  readonly tools: ExpressTools;
+  readonly restarted: boolean;
+  readonly go: (place: Place) => void;
+  readonly back: () => void;
+  readonly onRefused: (words: string) => void;
+}): ReactNode {
+  const view = tools.view;
+  const plan = planOf(view);
+  const [asking, setAsking] = useState(false);
+  const { refresh, take } = tools;
+  const job = view?.job;
+  // sudo said yes (a tool is installing or here) or no (the job came back refused): that is what the page waits for.
+  const said =
+    job === undefined
+      ? 'nothing'
+      : job.state === 'finished' && job.refused !== undefined
+        ? 'no'
+        : job.tools.some(tool => tool.state === 'installing' || tool.state === 'here') || job.state === 'finished'
+          ? 'yes'
+          : 'nothing';
+  useEffect(() => {
+    if (!asking) return;
+    if (said === 'no') return setAsking(false);
+    if (said === 'yes') return go({ at: 'have' });
+    const poll = setInterval(() => void refresh(), 1_000);
+    const limit = setTimeout(() => go({ at: 'have' }), ASK_WAIT_MS);
+    return () => {
+      clearInterval(poll);
+      clearTimeout(limit);
+    };
+  }, [asking, said, refresh, go]);
+  // Nothing (more) to install and no answer awaited: the question has no point, the flow goes on.
+  useEffect(() => {
+    if (view !== undefined && plan === undefined && !asking) go({ at: 'have' });
+  }, [view, plan, asking, go]);
+  if (view === undefined || plan === undefined) return null;
   return (
-    <Ready
-      key={place.login}
-      client={client}
-      daemon={daemon}
-      place={place}
-      go={go}
-      back={back}
-      tidy={tidy}
-      onDone={(href, ferret) => {
-        // It is over: opened again in this tab, the setup asks its first question again.
-        keep(daemon, START);
-        onDone(href, ferret);
+    <AskPage
+      view={view}
+      plan={plan}
+      words={{ restarted, said: undefined }}
+      asking={asking}
+      read={tools.read}
+      onRead={take}
+      onInstall={password => {
+        choose(daemon, 'pressed');
+        setAsking(true);
+        void tools.press(plan.ids, password).then(pressed => {
+          if (pressed.ok) return;
+          choose(daemon, undefined);
+          setAsking(false);
+          onRefused(pressed.words);
+        });
       }}
+      onWithout={() => {
+        choose(daemon, 'declined');
+        go({ at: 'have' });
+      }}
+      onBack={back}
     />
   );
 }
@@ -477,9 +633,16 @@ function Ready({
   go,
   back,
   tidy,
+  tools,
   onDone,
-}: At<'ready'> & { readonly onDone: ExpressFlowProps['onDone'] }): ReactNode {
+}: At<'ready'> & { readonly tools: ExpressTools; readonly onDone: ExpressFlowProps['onDone'] }): ReactNode {
   const have = haveOf(place.have);
+  // The latest reading of the programs, for the work that runs outside a render.
+  const toolsNow = useRef(tools);
+  toolsNow.current = tools;
+  /** tmux is missing and nothing will bring it: the page says so (E6) BEFORE the first ferret is asked. */
+  const [needsLine, setNeedsLine] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [step, setStep] = useState<'tool' | 'answer' | 'done'>('tool');
   const [problem, setProblem] = useState<string | undefined>();
   const [answer, setAnswer] = useState<FirstAnswer | undefined>();
@@ -509,15 +672,42 @@ function Ready({
       // The ferret of the last try ends first: two never run beside each other.
       if (await runFor(client, KEY_MS, () => tidy()).answer) throw new Error(STILL_RUNS);
       if (!live) return;
-      await runFor(client, TOOL_MS, line => getTool(line, place.tool)).answer;
+      // Programs that download beside it share the line: the time of this step counts only while none of them works.
+      const behind = (): boolean => workingIds(toolsNow.current.view).length > 0;
+      await runFor(client, TOOL_MS, line => getTool(line, place.tool), behind).answer;
+      if (!live) return;
+      // The first ferret needs tmux, and only tmux: the rest (git, Chrome, fonts) goes on behind. Nothing to wait for when tmux is here.
+      setNeedsLine(false);
+      for (;;) {
+        if (!live) return;
+        // Nothing to read when tmux is here already: Express with nothing missing makes no call of its own.
+        if (['here', 'unknown'].includes(tmuxOf(toolsNow.current.view))) break;
+        const read = await toolsNow.current.refresh();
+        const state = tmuxOf(read);
+        if (state === 'here' || state === 'unknown') break;
+        if (state === 'installing') {
+          await new Promise<void>(resolve => setTimeout(resolve, 1_000));
+          continue;
+        }
+        const job = read?.job;
+        if (job?.state === 'finished' && job.refused === 'wrong-password') return go({ at: 'ask' });
+        if (job === undefined && chosenOf(daemon) === 'pressed' && read?.password !== undefined)
+          return go({ at: 'ask', restarted: true });
+        if (live) setNeedsLine(true);
+        return;
+      }
       if (!live) return;
       setStep('answer');
       let made: Made = {};
-      const hello = runFor(client, HELLO_MS, line =>
-        sayHello(line, have, place.tool, place.login, requestIdOf(daemon, place.login), more => {
-          made = { ...made, ...more };
-          trying.current = { made, run: hello };
-        }),
+      const hello = runFor(
+        client,
+        HELLO_MS,
+        line =>
+          sayHello(line, have, place.tool, place.login, requestIdOf(daemon, place.login), more => {
+            made = { ...made, ...more };
+            trying.current = { made, run: hello };
+          }),
+        behind,
       );
       const said = await hello.answer;
       if (!live) return;
@@ -531,7 +721,7 @@ function Ready({
     return () => {
       live = false;
     };
-  }, [client, daemon, have, place.login, place.tool, tidy, attempt]);
+  }, [client, daemon, go, have, place.login, place.tool, tidy, attempt]);
   const done = useRef(onDone);
   done.current = onDone;
   const ferret = answer?.ferret;
@@ -572,19 +762,36 @@ function Ready({
     ];
   }, [daemon, ferret, place.tool, runtime, standing.words]);
   if (have === undefined) return null;
+  const leave = (): void => {
+    // Nothing of a try that did not work stays, so another one with the same company makes no second login.
+    giveUp(place.secret === undefined ? {} : { login: place.login, secret: place.secret });
+    back();
+  };
+  if (needsLine && tools.view !== undefined)
+    return (
+      <LinePage
+        view={tools.view}
+        checking={checking}
+        onBack={leave}
+        onCheck={() => {
+          setChecking(true);
+          void tools.refresh().then(read => {
+            setChecking(false);
+            if (tmuxOf(read) === 'here') setAttempt(count => count + 1);
+          });
+        }}
+      />
+    );
   return (
     <ReadyPage
       have={have}
-      tasks={tasksOf(have, place.tool, step, problem !== undefined)}
+      tasks={tasksOf(have, place.tool, step, problem !== undefined, installingRow(tools.view))}
+      notes={ferret === undefined ? [] : [stillInstalling(tools.view), didNotInstall(tools.view)].filter(note => note !== undefined)}
       problem={problem}
       answer={answer?.words}
       ferret={answer?.name === undefined ? undefined : displayCallsign(answer.name)}
       offers={offers}
-      onBack={() => {
-        // Nothing of a try that did not work stays, so another one with the same company makes no second login.
-        giveUp(place.secret === undefined ? {} : { login: place.login, secret: place.secret });
-        back();
-      }}
+      onBack={leave}
       onRetry={() => {
         // A ferret that failed is ended and a new one is asked for; after a lost connection the same one is found again.
         setProblem(undefined);

@@ -11,7 +11,7 @@ import { AiToolsSection } from './ai-tools.tsx';
 import { ToolsList } from './tools-list.tsx';
 
 /** The two calls the list makes: read the machine and the job, and press. */
-function useToolsApi(client: PluginClient) {
+export function useToolsApi(client: PluginClient) {
   const api = useMemo(() => endpointsClient(OnboardingEndpoints, client), [client]);
   const read = useCallback(async () => await api.tools({ quiet: true }), [api]);
   const install = useCallback(
