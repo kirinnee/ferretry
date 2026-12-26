@@ -148,6 +148,51 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect(await w.open(oneOffKey(key))).toBeUndefined();
   });
 
+  it('gives the agenda item its own words: "Sign in <login> again", the one thing to do, and how many ferrets wait; the notice keeps its title', async () => {
+    const w = world();
+    w.set([{ ...dead(), label: 'Work Claude', waiting: 2 }]);
+    await w.notices.reconcile();
+    const key = endedEntry('claude-4', 3);
+    expect(w.made[0]?.title).toBe('Sign in Work Claude again');
+    expect(w.made[0]?.premise).toBe('Sign it in again in Settings › Logins. 2 ferrets are waiting for it.');
+    const notice = await w.asks.show((await w.open(key))?.id as never);
+    expect(notice?.title).toBe('Work Claude needs signing in again');
+    // a login with no label is named by its id, and with none waiting the premise names only the one thing to do
+    const bare = world();
+    bare.set([dead()]);
+    await bare.notices.reconcile();
+    expect(bare.made[0]?.title).toBe('Sign in claude-4 again');
+    expect(bare.made[0]?.premise).toBe('Sign it in again in Settings › Logins.');
+  });
+
+  it('a login kept in the person\'s terminal: the agenda item keeps the title "Sign in <login> again" and its premise says to sign in THERE', async () => {
+    const w = world();
+    w.set([{ ...dead(), terminal: true, waiting: 2 }]);
+    await w.notices.reconcile();
+    expect(w.made[0]?.title).toBe('Sign in claude-4 again');
+    expect(w.made[0]?.premise).toBe(
+      'Sign in again in your terminal: run claude there and sign in. 2 ferrets are waiting for it.',
+    );
+    expect(w.made[0]?.premise).not.toContain('Settings');
+  });
+
+  it('still finds and closes an item that carries the OLD title when the login works again', async () => {
+    const w = world();
+    w.set([dead()]);
+    const key = endedEntry('claude-4', 3);
+    // an item made before the new words: the old title, the same key
+    await w.asks.oneOff?.({
+      key,
+      title: 'claude-4 needs signing in again',
+      premise: 'Sign it in again in Settings › Logins.',
+      after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
+    });
+    expect(await w.open(oneOffKey(key))).toBeDefined();
+    w.set([alive()]);
+    await w.notices.reconcile();
+    expect(await w.open(oneOffKey(key))).toBeUndefined();
+  });
+
   it('closes the request of an older sign-in, keeps the current one, and never touches a key it did not make', async () => {
     const w = world();
     w.set([dead(2)]);

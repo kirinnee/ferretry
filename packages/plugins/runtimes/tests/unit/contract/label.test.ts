@@ -6,7 +6,7 @@ import {
   RUNTIME_LABEL_MAX,
   RuntimeFileSchema,
   RuntimeLabelSchema,
-  runtimeDisplayName,
+  runtimeWords,
   RuntimesFileSchema,
   isMachineMadeRuntimeName,
 } from '../../../contract/index.ts';
@@ -68,9 +68,12 @@ describe('the label in the words a person reads', () => {
   };
 
   it('wins over every other word, and the login’s label is a different thing', () => {
-    expect(runtimeDisplayName({ ...base, label: 'GLM work' })).toBe('GLM work');
-    expect(runtimeDisplayName({ ...base, label: 'GLM work', namedByOwner: true })).toBe('GLM work');
-    expect(runtimeDisplayName(base)).toBe('Claude · signed in on this machine (the login’s own label)');
+    const named = (runtime: typeof base & { label?: string; namedByOwner?: true }) =>
+      runtimeWords([runtime], undefined).get(runtime.name)?.name;
+    expect(named({ ...base, label: 'GLM work' })).toBe('GLM work');
+    expect(named({ ...base, label: 'GLM work', namedByOwner: true })).toBe('GLM work');
+    // The login's own label is the second half of ITS name, never a way of signing in.
+    expect(named(base)).toBe('Claude · the login’s own label');
   });
 
   it('is never read as a machine-made name', () => {

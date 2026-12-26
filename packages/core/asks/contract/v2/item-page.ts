@@ -165,6 +165,11 @@ const ItemShape = {
   fields: z.array(ItemFieldSchema).min(1).max(12).optional(),
   sections: z.array(ItemSectionSchema).min(1).max(MAX_ITEM_SECTIONS).optional(),
   after: prose(MAX_WHY),
+  /**
+   * Only for a `got-it` written on an item the owner answered: whether it waits for their press. Never stored: it decides whose turn it is now
+   * (`daemon/lib/topics/new-need.ts`). Left out: an answer to their typed words waits for it, the result of what they pressed does not.
+   */
+  ack: z.boolean({ error: 'ack is true (they must see it: press Got it) or false (nothing to press yet)' }).optional(),
   links: ItemLinksSchema,
   urgency: z.number().int().min(0).max(3).optional(),
 } as const;
@@ -214,6 +219,8 @@ export function itemProblems(item: ItemBase): readonly (readonly [path: string, 
     for (const key of ['recommended', 'why'] as const)
       if (item[key] !== undefined) problems.push([key, `${key} belongs to a choice item`]);
   }
+  if (item.ack !== undefined && item.type !== 'got-it')
+    problems.push(['ack', `ack belongs to a got-it: a ${item.type} always waits for the owner`]);
   const steps = item.steps ?? [];
   if (new Set(steps.map(step => step.id)).size !== steps.length) problems.push(['steps', 'step ids must be unique']);
   if (new Set(steps.map(step => step.text)).size !== steps.length)
