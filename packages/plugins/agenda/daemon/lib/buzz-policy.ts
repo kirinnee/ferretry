@@ -24,6 +24,10 @@ const BLOCKING_URGENCY = 2;
 /** The ledger key of a stop's buzz, named by the instant the idle period began: one per stop. */
 export const stopBuzzKey = (ferret: string, stoppedAt: string): string => `stop:${ferret}:${stoppedAt}`;
 
+/** The asks a stop's one buzz speaks of: those the owner is the next to move on, without what only came back for a Got it (it makes no extra buzz). */
+export const worthABuzz = (asks: readonly AskRow[]): readonly AskRow[] =>
+  waitingOnOwner(asks).filter(ask => ask.gotIt !== 'again');
+
 /** The asks the owner is the next to move on: open, waiting on the owner, not a notice and not a task's ask (that made its own buzz). */
 export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
   asks

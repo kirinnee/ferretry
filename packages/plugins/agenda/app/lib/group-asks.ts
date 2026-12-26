@@ -3,7 +3,8 @@
  * and what is only to be read.
  * A pure function of the rows one Find page holds; the page's order (urgent first, then newest) is each group's order.
  *
- * - **Needs you**: an open ask on the owner's turn that asks for something (every kind but a notice).
+ * - **Needs you**: an open ask on the owner's turn, so everything that waits for a press of theirs, a Got it too (every kind but a notice):
+ *   the questions first, the Got its after them.
  * - **New answers**: an agenda item the owner answered and its ferret has written on since (open, not on the owner's turn). It asks for
  *   nothing, so it never counts as "needs you".
  * - **Waiting on a ferret**: an ask of the older kinds resting on its ferret's turn ("Need more info").
@@ -45,6 +46,12 @@ export const groupOf = (row: Pick<AskRow, 'type' | 'waiting'>): GroupId | undefi
   return hasNewAnswer(row) ? 'answers' : 'waiting';
 };
 
+/** The questions first, the Got its after them; each in the order they came. */
+export const questionsFirst = (rows: readonly AskRow[]): readonly AskRow[] => [
+  ...rows.filter(row => row.gotIt === undefined),
+  ...rows.filter(row => row.gotIt !== undefined),
+];
+
 /** The groups of a page, in screen order, with the empty ones left out. */
 export const groupAsks = (rows: readonly AskRow[]): readonly AskGroup[] => {
   const by: Record<GroupId, AskRow[]> = { 'needs-you': [], answers: [], waiting: [], later: [], info: [] };
@@ -52,7 +59,11 @@ export const groupAsks = (rows: readonly AskRow[]): readonly AskGroup[] => {
     const group = row.state === 'open' ? groupOf(row) : undefined;
     if (group !== undefined) by[group].push(row);
   }
-  return GROUP_IDS.filter(id => by[id].length > 0).map(id => ({ id, title: GROUP_TITLES[id], rows: by[id] }));
+  return GROUP_IDS.filter(id => by[id].length > 0).map(id => ({
+    id,
+    title: GROUP_TITLES[id],
+    rows: id === 'needs-you' ? questionsFirst(by[id]) : by[id],
+  }));
 };
 
 /** How many rows wait on the owner: the number a badge shows. A notice, a topic and a ferret's turn never count. */
