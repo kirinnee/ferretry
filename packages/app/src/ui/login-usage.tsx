@@ -61,16 +61,21 @@ export interface LoginUsageProps {
   readonly money?: string;
   /** Said when nothing was measured: "no usage data". */
   readonly note?: string;
+  /** The name whole, on a second line where it must (Insights), instead of cut with an ellipsis. */
+  readonly wholeName?: boolean;
 }
 
 /** The login's name line, and its bars or its money. A block with no box of its own: the list or card around it owns the edges. */
-export function LoginUsage({ name, detail, state, fiveHour, week, tightest, money, note }: LoginUsageProps) {
+export function LoginUsage({ name, detail, state, fiveHour, week, tightest, money, note, wholeName }: LoginUsageProps) {
   // One thing per row: a login that is held says why, and what is left on it waits for its own page.
   const one = tightest === true && state === undefined ? tighterWindow(fiveHour, week) : undefined;
   return (
     <div className="fy-login-usage">
       <div className="fy-login-usage__head">
-        <span className="fy-login-usage__name" title={name}>
+        <span
+          className={wholeName === true ? 'fy-login-usage__name fy-login-usage__name--whole' : 'fy-login-usage__name'}
+          title={name}
+        >
           {name}
         </span>
         {one?.resets === undefined ? null : <span className="fy-login-usage__aside">{one.resets}</span>}
