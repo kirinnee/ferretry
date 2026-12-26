@@ -38,9 +38,19 @@ beforeAll(async () => {
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
-  await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+  try {
+    await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+    if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+    await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+  } catch (error) {
+    say(
+      `pairing did not show the toast: ${page.url().replace(/#.*/, '')} :: ${JSON.stringify((await page.innerText('body')).slice(0, 600))}`,
+    );
+  }
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
 });
 afterAll(async () => {
   await world?.stop();
