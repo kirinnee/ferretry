@@ -93,13 +93,13 @@ interface ToolRow {
   readonly state: RowState;
 }
 
-/** A finished or running row is a LIST, not a disabled choice: the name as dark as its description, a state label, no tick box. */
 /** The button of a failed row (the page's first-run frame has no "Try again" at the bottom: the bottom button only goes on). */
 interface RowAgain {
   readonly onClick: () => void;
   readonly disabled: boolean;
 }
 
+/** A finished or running row is a LIST, not a disabled choice: the name as dark as its description, a state label, no tick box. */
 function ToolRows({ rows, again }: { readonly rows: readonly ToolRow[]; readonly again?: RowAgain }): ReactNode {
   const failed = rows.filter(row => row.state === 'failed');
   return (
@@ -480,7 +480,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         title: 'Your computer’s password',
         line: passwordLine(
           view.password.computer,
-          view.password.user,
           sendable.map(id => view.tools.find(row => row.id === id)?.label ?? id),
         ),
         pose: 'sit',
@@ -678,7 +677,6 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           <p className="m-0 text-cell text-muted">
             {passwordLine(
               view.password.computer,
-              view.password.user,
               sendable.map(id => label(id)),
             )}
           </p>

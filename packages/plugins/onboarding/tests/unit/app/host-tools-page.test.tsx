@@ -528,7 +528,8 @@ describe('ToolsList in the first run', () => {
       await toAsk(harness);
       const said = harness.calls.findLast(call => call.kind === 'say');
       expect(said?.kind === 'say' ? said.words?.title : '').toBe('Your computer’s password');
-      expect(said?.kind === 'say' ? said.words?.line : '').toContain('To install on sam-laptop, as sam: ');
+      expect(said?.kind === 'say' ? said.words?.line : '').toContain('To install on sam-laptop: ');
+      expect(view.container.querySelector('label[for="tools-password-field"]')?.textContent).toBe('Password of sam');
       expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(1);
       expect(field()?.getAttribute('autocomplete')).toBe('off');
       expect(text()).toContain('Goes to sudo once. Not kept.');
@@ -659,6 +660,7 @@ describe('ToolsList in the first run', () => {
       await wait(20);
       expect(text()).toContain('To install on sam-laptop: ');
       expect(text()).not.toContain(', as ');
+      expect(text()).not.toContain('Password of');
       expect(text()).not.toMatch(/unknown|this user/);
     });
 

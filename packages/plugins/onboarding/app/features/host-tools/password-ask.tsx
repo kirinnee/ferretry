@@ -9,9 +9,9 @@ import { Lock } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect } from 'react';
 import { PASSWORD_LABEL, PASSWORD_WORDS, SUDO_LINE, sentenceNames } from './tools-model.ts';
 
-/** The sentence under the heading: where, as whom, and what gets installed. */
-export function passwordLine(computer: string, user: string | undefined, names: readonly string[]): string {
-  return `To install on ${computer}${user === undefined ? '' : `, as ${user}`}: ${sentenceNames(names)}.`;
+/** The sentence under the heading: where, and what gets installed. (Not "as anna": the commands run as root; whose password it is stands in the field's label.) */
+export function passwordLine(computer: string, names: readonly string[]): string {
+  return `To install on ${computer}: ${sentenceNames(names)}.`;
 }
 
 export function PasswordAsk({
