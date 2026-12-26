@@ -15,7 +15,7 @@ import { localArrival } from '@ferretry/kernel/host';
 import { LoginListSchema, LoginViewSchema } from '../../../contract/index.ts';
 import { mayReadEmail, withoutEmail } from '../../../contract/email-door.ts';
 import { type LoginsSubsystem, loginRoutes } from '../../../daemon/lib/routes/logins.ts';
-import { login, loginList } from '../cli/fakes.ts';
+import { AT, login, loginList } from '../cli/fakes.ts';
 
 const ADDRESS = 'ada@studio.example';
 const withEmail = () =>
@@ -34,7 +34,7 @@ const withEmail = () =>
 const subsystem = (): LoginsSubsystem => ({
   list: async () => loginList(withEmail()),
   check: async () => withEmail(),
-  test: async () => ({}) as never,
+  test: async id => ({ loginId: id, ok: true, code: 'ok', message: 'Works.', spent: 'nothing', at: AT }) as never,
   presets: async () => ({ presets: [] }),
 });
 const routes = loginRoutes(subsystem()) as Readonly<Record<string, RouteHandler>>;

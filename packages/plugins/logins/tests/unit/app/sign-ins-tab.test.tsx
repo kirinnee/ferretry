@@ -185,21 +185,18 @@ describe('the Sign-ins tab', () => {
 });
 
 describe('finding a login and signing it in from its card', () => {
-  it('names each card as Runtimes does, with the email and the file name under it', async () => {
+  it('names each card by its email, with the file name under it', async () => {
     const client = scripted({
       [LIST]: loginList(login(), login({ id: 'claude-login', email: 'second@example.com' })),
     });
     const view = await mount(<SignInsTab client={client} />);
     await until(() => view.container.querySelector('[data-login-card-wrap="claude-login"]') !== null, 'the card');
     const card = must(view.container.querySelector('[data-login-card-wrap="claude-login"]'), 'the card');
-    expect(card.querySelector('[data-login-name]')?.textContent).toBe('Claude 2');
-    expect(card.querySelector('[data-login-email]')?.textContent).toBe('second@example.com');
+    expect(card.querySelector('[data-login-name]')?.textContent).toBe('second@example.com');
+    expect(card.querySelector('[data-login-email]')).toBeNull();
     expect(card.querySelector('[data-login-file]')?.textContent).toBe('claude-login');
     await click(card.querySelector('[data-login-row]'), 'the card');
-    expect(view.container.querySelector('[data-login-page] h3')?.textContent).toBe('Claude 2');
-    expect(view.container.querySelector('[data-login-page] [data-login-email]')?.textContent).toBe(
-      'second@example.com',
-    );
+    expect(view.container.querySelector('[data-login-page] h3')?.textContent).toBe('second@example.com');
     await view.unmount();
   });
 
@@ -270,7 +267,9 @@ describe('finding a login and signing it in from its card', () => {
     );
     await click(view.container.querySelector('[data-login-card-sign-in="one"]'), 'Sign in');
     await until(() => view.container.querySelector('[data-login-signed-in]') !== null, 'the sentence');
-    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(/^Claude: Signed in\./u);
+    expect(view.container.querySelector('[data-login-signed-in]')?.textContent).toMatch(
+      /^you@example\.com[^:]*: Signed in\./u,
+    );
     await until(
       () => view.container.querySelector('[data-logins-group="claude-code"] [data-login-card-wrap="one"]') !== null,
       'the card in its own group',

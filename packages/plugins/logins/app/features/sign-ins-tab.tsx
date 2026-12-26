@@ -11,7 +11,7 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
@@ -57,27 +57,6 @@ import { LoginSignIn } from './login-sign-in.tsx';
 import { OldKeyFerrets } from './old-key-ferrets.tsx';
 import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
-
-/** A name that may wrap AFTER an "@" or a "." (and nowhere inside a word) when the card is narrow. */
-function breakAtAt(email: string) {
-  // Each part is keyed by where it starts in the name, which is unique and does not depend on the array.
-  let start = 0;
-  const parts = email.split(/(?<=[@.])/u).map(part => {
-    const at = start;
-    start += part.length;
-    return { at, part };
-  });
-  return (
-    <>
-      {parts.map(({ at, part }) => (
-        <Fragment key={at}>
-          {at === 0 ? null : <wbr />}
-          {part}
-        </Fragment>
-      ))}
-    </>
-  );
-}
 
 /** The columns every meter on a login shares, so the bars start and end in the same place. */
 const METER_LABEL = 'w-12 shrink-0 whitespace-nowrap text-muted';
@@ -217,15 +196,10 @@ function LoginBadges({ login, card = false }: { readonly login: LoginView; reado
   );
 }
 
-/** Which account a login is, and what `fy` and its file call it, under its name. */
+/** What `fy` and its file call a login, under its name (the name is the email where the daemon sent one: `loginScreenTitles`). */
 function LoginIds({ login }: { readonly login: LoginView }) {
   return (
     <span className="flex min-w-0 flex-col gap-0.5 text-meta text-muted">
-      {login.email === undefined ? null : (
-        <span className="break-words" data-login-email="">
-          {breakAtAt(login.email)}
-        </span>
-      )}
       <span
         className="break-all font-mono"
         data-login-file=""
