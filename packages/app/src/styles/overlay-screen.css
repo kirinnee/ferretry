@@ -61,13 +61,9 @@
   padding: 16px;
 }
 @media (max-width: 767.98px) {
-  /* Over the whole height, the title bar and the bottom bar included: one sheet, nothing of the page reachable behind it. */
+  /* The sheet fills the columns, as the panel does wide, and the phone's title bar and bottom bar are not drawn while it is open (the frame),
+     so it is the whole page, and the status strip above it (a call's bar, the offline line) stays in sight and can be pressed. */
   .fy-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: var(--app-h, 100dvh);
     z-index: 60;
   }
   .fy-overlay__panel {
