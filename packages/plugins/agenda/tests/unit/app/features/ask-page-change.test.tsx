@@ -386,7 +386,7 @@ describe('Change on the Board’s plan and spec question', () => {
       table.world.daemon.agendas.A9 = round({
         state: 'dismissed',
         etag: 'etag-2',
-        request: { place, expired } as never,
+        request: { place, yes: [], expired } as never,
       });
       await click(root, '[data-answer="approve"]');
       await spin();

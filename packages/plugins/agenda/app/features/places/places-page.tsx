@@ -8,6 +8,7 @@ import type { AskRow } from '../../../contract/index.ts';
 import { useAskList } from '../../hooks/use-ask-list.ts';
 import { useTopicFacts, useTopicSeen } from '../../hooks/use-places.ts';
 import { useTopicsOff } from '../../hooks/use-topics-off.ts';
+import { usePageWidth } from '../../hooks/use-page-width.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import { inboxCounts, inboxRows, type InboxFilter, OPEN_QUERY, TOPICS_QUERY } from '../../lib/places.ts';
@@ -35,6 +36,7 @@ const NO_ROWS: readonly AskRow[] = [];
 
 export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
+  const width = usePageWidth();
   const topicsOff = useTopicsOff(daemon);
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
   // The Topics and the Log are not places of the Inbox (topics belong to their ferret, the Log's words stand in Done): old links lead to the Inbox.
@@ -108,11 +110,12 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
       className={deck === null ? 'fy-asks fy-places' : 'fy-asks fy-places fy-page-fill'}
       data-asks-page=""
       data-current-place="inbox"
+      {...width}
     >
       {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
         <InboxHead
-          counts={inboxCounts(open.list.rows, requests.rows)}
+          counts={inboxCounts(open.list.rows, requests.rows, requests.parked)}
           cut={cut}
           filter={filter}
           menu={
@@ -147,9 +150,17 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
         />
       ) : null}
       {deck === null ? (
-        <RequestsPlace feed={requests} names={open.names} onRequest={openRequestRow} runtime={runtime} />
+        <RequestsPlace
+          feed={requests}
+          filter={filter}
+          names={open.names}
+          onRequest={openRequestRow}
+          runtime={runtime}
+        />
       ) : null}
-      {deck === null && requests.rows.length > 0 ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null && filter === 'needs' && requests.rows.length > 0 ? (
+        <h2 className="fy-places__heading">Agenda</h2>
+      ) : null}
       {deck === null
         ? searchable(
             <InboxPlace

@@ -24,6 +24,7 @@ export * from './sources.ts';
 export * from './state.ts';
 export * from './requests.ts';
 export * from './request-rows.ts';
+export * from './told-rows.ts';
 export * from './changes.ts';
 export * from './topics.ts';
 export * from './topic-read.ts';

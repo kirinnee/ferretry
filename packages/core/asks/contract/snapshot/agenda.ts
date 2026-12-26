@@ -1596,6 +1596,8 @@ const AgendaSnapshotObjectSchema = z.object({
   updatedAt: InstantSchema,
   /** Writing advice for the item just raised or edited; present only on that response. */
   warnings: z.array(z.string().trim().min(1).max(MAX_AGENDA_WARNING_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
+  /** Only in the answer to an `add`: the id of what was added, so a command can name it. */
+  added: AgendaIdSchema.optional(),
   /** What the daemon did to the request that the caller should know, not advice on its writing (a task link left off). */
   notes: z.array(z.string().trim().min(1).max(MAX_AGENDA_DETAIL_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
   /**
@@ -1689,6 +1691,8 @@ const AddAgendaRequestSchema = z.strictObject({
   notice: z.literal(true).optional(),
   /** The ferret asked for the phone to buzz for this notice; only a notice can ask. */
   ping: z.literal(true).optional(),
+  /** `fy notify --no-ack`: this notice only tells, so the owner has nothing to press and it does not count. Only a notice can say it. */
+  ack: z.literal(false).optional(),
   /**
    * 4.x only (5.0 answers 410). The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
    * records the held edit's digest and words and writes the task's ask and answers; refused when the file has

@@ -2,9 +2,9 @@
  * THE AGENDA DOOR'S COUNT (`shell.navBadges.agenda`, S4): this machine's share of the number on the Agenda nav entry. The shell
  * builds one per paired, unlocked daemon over its background client and draws the SUM.
  *
- * It is the number of asks on the owner's turn (`in: 'me'`, notices and resting asks excluded: `needsYouCount`), read as ONE
+ * It is the number of asks on the owner's turn (`in: 'me'`; resting asks and notices that only tell excluded: `needsYouCount`), read as ONE
  * Find page, and the machine's own count when its page gives one. A page with more behind it and no exact count from the machine
- * is a FLOOR (`partial()`: the pill says '25+', never a wrong exact number); when it holds nobody on the owner's turn yet it reads a few
+ * is a FLOOR (`partial()`: the pill says '25+', never a wrong exact number); when rows that do not count took places on it, it reads a few
  * more pages (bounded) before it says so. A page this device only HOLDS is never counted, and until a
  * live read has ended the last complete number stands (the nav entry is unmounted and mounted again as the owner moves, and a
  * fresh read must not show 12 → 0 → 12). The Requests that wait are in the number too (they stand first in the Inbox), from a read of their own, each once. The badge reads only once the shell subscribes; the last unsubscribe stops it.
@@ -30,7 +30,7 @@ export interface InboxBadge {
 /** The shortest gap between two reads of the list: a burst of asks is one read. */
 const BADGE_REFRESH_MIN_MS = 750;
 
-/** How many more pages are read to find the first ask on the owner's turn, when the first page holds none. */
+/** How many more pages are read when the first page holds rows that do not count (notices that only tell, or older than the count). */
 export const BADGE_WALK_PAGES = 3;
 
 export const inboxBadgeOf = (
@@ -71,8 +71,9 @@ export const inboxBadgeOf = (
           reads.read(connection.daemonId, client, ME_QUERY),
           reads.read(connection.daemonId, client, ME_REQUESTS_QUERY),
         ]);
-        // Nobody on the owner's turn in the first page, and more pages wait: look a little further before saying so.
-        if (needsYouCount(reads.list(connection.daemonId, ME_QUERY).rows) === 0)
+        // Rows that do not count stand in the first page, and more pages wait: look a little further before saying a number.
+        const { rows } = reads.list(connection.daemonId, ME_QUERY);
+        if (needsYouCount(rows) < rows.length || rows.length === 0)
           await reads.walk(connection.daemonId, client, ME_QUERY, BADGE_WALK_PAGES);
       },
       environment,

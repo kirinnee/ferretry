@@ -26,7 +26,13 @@ import {
 import manifest from '../manifest.ts';
 import { StateBuzzLedger } from './adapters/state-buzz-ledger.ts';
 import { StateForgetter } from './adapters/state-forget.ts';
-import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
+import {
+  StateModeStore,
+  StateNoticesStore,
+  StateNudgeStore,
+  StateRestNudgeStore,
+  StateSeenStore,
+} from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
 import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
@@ -34,6 +40,7 @@ import { stopBuzzKey, stopBuzzWords, worthABuzz } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
+import { Notices } from './lib/notices.ts';
 import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
 import {
@@ -96,7 +103,8 @@ export default implementDaemon(manifest, {
     });
 
     const rollup = new AgendaRollup(asks);
-    const reads = new AskReads(asks);
+    const notices = new Notices({ store: new StateNoticesStore(state), asks, now: () => clock.now(), warn });
+    const reads = new AskReads(asks, async rows => await notices.place(rows));
     const clearer = new AgendaAgentClearer(
       {
         // v4's rule (`config.mode === 'auto'`, the set the app's Agents filter lists): a ferret that is not interactive.
@@ -259,6 +267,10 @@ export default implementDaemon(manifest, {
       id: 'rest-nudge',
       schedule: { every: milliseconds(REST_NUDGE_SWEEP_MS) },
       run: async () => {
+        // Since when a notice counts is written by the first minute this rule runs, not by the first look: what comes in between counts.
+        await notices
+          .begin()
+          .catch(error => warn(`agenda could not write since when a notice counts: ${String(error)}`));
         await restNudger.sweep();
       },
     });
@@ -302,6 +314,7 @@ export default implementDaemon(manifest, {
       routes: agendaRoutes({
         rollup,
         reads,
+        notices,
         clearer,
         modes,
         machine,

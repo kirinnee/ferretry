@@ -253,7 +253,10 @@
   max-width: none;
 }
 /* The Requests, the FIRST GROUP of the Inbox's one list: a tinted ground, a sign on each row, a button on the row itself. */
+/* The tinted ground wraps its rows from the OUTSIDE of the list's margin: the rows are exactly as wide as the items' below, so the answer and the "…" of a Request
+   stand in one line with those of an item (the group's own padding and border are taken back from the list's margin). */
 .fy-requests-group {
+  margin-inline: calc(-1 * (var(--gap-sm) + 1px));
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
@@ -306,7 +309,8 @@
 }
 .kt-btn.fy-request-row__act {
   min-height: 2rem;
-  margin-inline-end: var(--gap-sm);
+  /* The row's own gap is taken back: the button ends where an item's answer ends, in line with it. */
+  margin-inline-end: calc(-1 * var(--gap-xs));
 }
 /* What stands under a Request's row (the time to pick, what the machine said) takes the whole width. */
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
@@ -321,13 +325,42 @@
   font-size: var(--text-sm);
   color: var(--muted);
 }
-/* "Agenda": the heading of the agenda items, shown above the search and the filters only when Requests stand above it. */
+/* "Agenda": the heading of the agenda items under Requests. It stays in the page for a screen reader, out of sight: the tinted Requests group already keeps
+   the two apart, and a second title cost a row of height at a big screen (the owner, 2026-12-26: "how much space the additional Agenda takes up"). */
 .fy-places__heading {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Many notices as one row: as high as the rows beside it, the arrow where they have their "…"; the opened list stands below it. */
+.fy-notice-pile {
+  display: grid;
+  gap: var(--gap-xs);
+  justify-items: start;
+  margin-top: var(--gap-xs);
+}
+.fy-notice-pile > :is(.fy-notice-pile__row, .fy-asks__rows) {
+  justify-self: stretch;
+}
+.fy-notice-pile__row {
+  min-height: 52px;
+}
+.fy-notice-pile__row .fy-ask-row__open {
+  padding-block: var(--gap-sm);
+}
+/* A tap meant for the arrow must not land on the press for all. */
+.fy-notice-pile__row > .fy-inbox-row__slot {
+  margin-inline-end: var(--gap-sm);
+}
+.fy-ask-row.fy-notice-pile__row > .fy-notice-pile__chevron {
+  grid-column: 3;
+  grid-row: 1;
+  width: 44px;
+  pointer-events: none;
 }
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {
@@ -401,7 +434,8 @@
 .fy-inbox-head__filters .kt-tab {
   flex: none;
   min-height: 2.25rem;
-  padding-inline: 0.375rem;
+  /* Little side space, the letters unchanged: all four tabs fit at 390 beside the three tools with a number of two digits. */
+  padding-inline: 0.25rem;
   scroll-margin-inline: 28px;
 }
 /* The chosen filter is seen at one glance. */
@@ -420,9 +454,20 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 2.5rem;
+  /* 36 px wide, 44 px high: three tools leave the four tabs their room at 390, and a finger still has its height. */
+  width: 2.25rem;
   height: 2.75rem;
   padding: 0;
+}
+.fy-inbox-head .fy-more-menu > summary {
+  min-width: 2.25rem;
+}
+/* With a finger the design system floors every button at 44 px both ways; the head's tools keep the 44 px HEIGHT and take 36 px of width (`:root` outranks
+   the floor), so the four tabs have their room at 390 beside the X. */
+@media (pointer: coarse) {
+  :root .fy-inbox-head__tool {
+    min-width: 2.25rem;
+  }
 }
 .fy-inbox-head__tool:not(.kt-btn) {
   border: 0;

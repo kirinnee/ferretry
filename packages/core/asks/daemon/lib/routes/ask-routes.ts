@@ -46,6 +46,8 @@ import {
   MAX_CONTEXT,
   MAX_WHY,
   NOTICE_BUZZ_URGENCY,
+  RaiseKeySchema,
+  toldKey,
   WARDEN_RAISER,
   AskDocumentSchema,
   type AnswerInput,
@@ -817,6 +819,19 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const unplaced = unplacedRefusal(request);
     if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');
     const kind = kindOf(request);
+    if (request.ack === false && request.notice !== true)
+      throw new NoEffectError(
+        400,
+        'only a notice can say that it needs no Got it (fy notify --no-ack)',
+        'invalid_request',
+      );
+    // What makes the phone ring must not leave by a look.
+    if (request.ack === false && request.ping === true)
+      throw new NoEffectError(
+        400,
+        'a notice that buzzes the phone waits for a Got it: leave out --buzz or --no-ack',
+        'invalid_request',
+      );
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
     const task = request.task?.id ?? focused?.id;
     const words = wordsOf(kind, request);
@@ -871,14 +886,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       ctx.near !== false && caller !== undefined && NEAR_COMPARED.has(kind)
         ? { card: task, ...(request.newItem === undefined ? {} : { reason: request.newItem.reason }) }
         : undefined;
-    const ref = await service.raise('asks', input, meta, near);
+    // A notice that only tells is known by its raise key alone (`told-rows.ts`): nothing new is stored for it.
+    const told = request.ack === false ? { raiseKey: RaiseKeySchema.parse(toldKey(ferret, meta.requestId)) } : {};
+    const ref = await service.raise('asks', input, { ...meta, ...told }, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
     const warnings =
       created === undefined || caller === undefined
         ? []
         : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
-    return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
+    return jsonResponse({ ...snapshot, added: ref, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 
   /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */

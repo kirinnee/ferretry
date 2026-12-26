@@ -9,9 +9,9 @@ const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.met
  * list; who answered under Done). They live INSIDE the phone case below, as steps, so the browser tests stay as many as the cap allows; with `FY_INBOX_SHOTS_DIR` set the
  * scene is also photographed (390 and 1280, light and dark).
  */
-const checks: Array<() => Promise<unknown>> = [];
-const check = (_name: string, run: () => Promise<unknown>): void => {
-  checks.push(run);
+const checks: Array<{ readonly name: string; readonly run: () => Promise<unknown> }> = [];
+const check = (name: string, run: () => Promise<unknown>): void => {
+  checks.push({ name, run });
 };
 
 for (const mode of ['light', 'dark'] as const)
@@ -52,10 +52,19 @@ for (const width of [390, 1280]) {
           }),
         ).toEqual({ line: true, slides: true, list: true });
         expect(await page.textContent('.fy-places__heading')).toBe('Agenda');
+        // ...but it is OUT OF SIGHT (a screen reader reads it): the tinted group keeps Requests and agenda apart, and a second title cost a row of height.
+        expect(
+          await page.evaluate(() => {
+            const rect = document.querySelector('.fy-places__heading')?.getBoundingClientRect();
+            return rect === undefined ? null : Math.max(rect.width, rect.height);
+          }),
+          'the line "Agenda" over the items is not drawn',
+        ).toBeLessThanOrEqual(1);
         // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
         expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
         expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
-        // ONE row is about 70 px (five stand on the first screen), and a press in its MIDDLE opens it
+        // ONE row is about 70 px on a phone and at most 64 px with a mouse (1280 and wider: the answer and the dots stand at its right end in the same
+        // line; only the paddings are smaller, never the letters), and a press in its MIDDLE opens it
         const box = await page.evaluate(() => {
           const rect = document.querySelector('[data-ask="A1"]')?.getBoundingClientRect();
           const h = (selector: string): string => {
@@ -67,7 +76,8 @@ for (const width of [390, 1280]) {
             ? null
             : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, parts };
         });
-        expect(box?.height ?? 999, `a row is at most 84 px high: ${box?.parts}`).toBeLessThanOrEqual(84);
+        const most = width >= 1280 ? 64 : 84;
+        expect(box?.height ?? 999, `a row is at most ${most} px high: ${box?.parts}`).toBeLessThanOrEqual(most);
         const target = await page.evaluate(
           ({ x, y }) =>
             document.elementFromPoint(x, y)?.closest('button')?.classList.contains('fy-ask-row__open') === true,
@@ -98,10 +108,10 @@ for (const width of [390, 1280]) {
           'Open',
           'Enter',
         ]);
-        // the group stands above the heading, and the heading above the agenda's first row
+        // the group stands above the agenda's first row (the line "Agenda" between them is out of sight and holds no place)
         const order = await page.evaluate(() => {
           const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
-          return [top('[data-place-group="requests"]'), top('.fy-places__heading'), top('[data-ask="A1"]')];
+          return [top('[data-place-group="requests"]'), top('[data-ask="A1"]')];
         });
         expect([...order].sort((a, b) => a - b)).toEqual(order);
         if (width === 1280)
@@ -112,8 +122,40 @@ for (const width of [390, 1280]) {
             'the list takes the whole place at 1280',
           ).toBe(true);
         expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
+        // The "…" and the answer of a Request stand in one line with those of an item (to the pixel), and the group takes nothing from the list's width.
+        const edges = await page.evaluate(() => {
+          const right = (selector: string): number =>
+            Math.round(document.querySelector(selector)?.getBoundingClientRect().right ?? -1);
+          return {
+            dots: [
+              right('[data-place-group="requests"] .fy-ask-row__more'),
+              right('[data-ask="A6"] .fy-ask-row__more'),
+            ],
+            answer: [right('[data-request-open]'), right('[data-ask="A6"] [data-row-answer]')],
+            rows: [right('[data-place-group="requests"] .fy-request-row'), right('[data-ask="A6"]')],
+          };
+        });
+        expect(
+          Math.abs(edges.dots[0]! - edges.dots[1]!),
+          `the dots are in one line: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(edges.answer[0]! - edges.answer[1]!),
+          `the answers are in one line: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(edges.rows[0]! - edges.rows[1]!),
+          `the rows are as wide as the items: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
         await settled(page);
         await run.shot(page, `inbox-${look}-${width}-${mode}`);
+        // The Requests belong to Needs you: under Updates, Later and Done there is none (the number on Needs you counts them).
+        for (const filter of ['updates', 'later', 'done']) {
+          await page.click(`[data-inbox-filter="${filter}"]`);
+          await page.waitForSelector(`[data-inbox-filter="${filter}"][aria-pressed="true"]`);
+          expect(await page.$('[data-place-group="requests"]'), `no Requests group under ${filter}`).toBeNull();
+        }
+        await page.click('[data-inbox-filter="needs"]');
         expect(run.errors).toEqual([]);
       }),
     );
@@ -142,6 +184,8 @@ check(
           };
           return {
             by: by?.textContent ?? null,
+            over: node.querySelector<HTMLElement>('[data-row-over]')?.textContent?.toLowerCase() ?? null,
+            badge: node.closest('li')?.querySelector('[data-row-state]') != null,
             whole: !cut(by) && !cut(age),
             oneLine: node.getBoundingClientRect().height < 40,
             inside: node.scrollWidth <= node.clientWidth + 1,
@@ -155,11 +199,107 @@ check(
         'answered for you',
         null,
       ]);
+      expect(
+        lines.map(line => line.over),
+        'what became of each row is the last word of its quiet line',
+      ).toEqual(['answered by mira', 'answered', 'answered by warden', 'answered for you', 'not needed']);
+      expect(
+        lines.filter(line => line.badge),
+        'no sign stands before a row under Done',
+      ).toEqual([]);
       expect(lines.filter(line => !line.whole || !line.oneLine || !line.inside)).toEqual([]);
       await run.shot(page, 'done-who-answered-paint-390-light');
       expect(run.errors).toEqual([]);
     }),
 );
+/** The free space between the press for all and the drawn arrow beside it, in CSS pixels. */
+const toArrow = `document.querySelector('.fy-notice-pile__chevron path').getBoundingClientRect().left -
+  document.querySelector('[data-notice-pile-got-it]').getBoundingClientRect().right`;
+/** How high the row of many notices is, in CSS pixels. */
+const pileRow = `document.querySelector('.fy-notice-pile__row').getBoundingClientRect().height`;
+/** The free space between the bottom of one thing and the top of the next, in CSS pixels. */
+const spaceBelow = `(() => {
+  const box = query => document.querySelector(query).getBoundingClientRect();
+  return box('[data-notice-pile-got-it]').top - box('[data-notice-pile] li:last-child').bottom;
+})()`;
+const noticesSent = `(window.noticesSent ?? []).map(each => [each.act, each.asks.map(ask => ask.id)])`;
+for (const [width, mode] of [
+  [390, 'light'],
+  [1280, 'dark'],
+] as const)
+  check(
+    `a notice waits after the question, one that only tells is seen by being looked at, the older ones go by one press, at ${width}`,
+    () =>
+      scene.open({ width, scheme: mode }, async (page, run) => {
+        const ids = async () =>
+          await page.$$eval('[data-ask]', nodes => nodes.map(node => node.getAttribute('data-ask')));
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&place=inbox&notices=1`);
+        await page.waitForSelector('[data-ask="A51"] [data-row-answer]');
+        expect(await ids(), 'the question first, then the Got its').toEqual(['A50', 'A51', 'A52']);
+        expect(await page.textContent('[data-inbox-filter="needs"]')).toBe('Needs you 3');
+        await settled(page);
+        await run.shot(page, `notices-needs-you-${width}`);
+        await page.click('[data-inbox-filter="updates"]');
+        await page.waitForSelector('[data-notice-pile="older"]');
+        expect(await ids(), 'the older ones are one closed row').toEqual(['A70', 'A71']);
+        expect(await page.textContent('[data-notice-pile="older"]')).toBe('3 older noticesGot it, all 3');
+        expect(await page.evaluate(pileRow), 'one row, as high as a row').toBeLessThanOrEqual(64);
+        expect(await page.$('[data-ask="A70"] [data-row-answer]'), 'nothing to press on it').toBeNull();
+        await settled(page);
+        expect(await page.evaluate(toArrow), 'a tap meant to open does not clear them').toBeGreaterThanOrEqual(16);
+        await run.shot(page, `notices-updates-${width}`);
+        await page.click('[data-inbox-filter="done"]');
+        await page.waitForSelector('[data-ask="A70"] [data-row-over]');
+        expect(await page.evaluate(noticesSent), 'both were on the screen, and then left').toEqual([
+          ['seen', ['A70', 'A71']],
+        ]);
+        expect(await page.textContent('[data-ask="A70"] [data-row-over]')).toBe('seen');
+        await settled(page);
+        await run.shot(page, `notices-done-${width}`);
+        await page.click('[data-inbox-filter="updates"]');
+        await page.click('[data-notice-pile-open]');
+        expect(await ids()).toEqual(['A80', 'A81', 'A82']);
+        await page.click('[data-notice-pile-got-it]');
+        await page.waitForSelector('[data-notice-pile]', { state: 'detached' });
+        expect(await ids()).toEqual([]);
+        expect(run.errors).toEqual([]);
+      }),
+  );
+for (const [width, mode] of [
+  [390, 'light'],
+  [390, 'dark'],
+  [1280, 'dark'],
+] as const)
+  check(
+    `six notices of the Warden about ferrets are one row, and a told row below the edge of the screen is not seen, at ${width} ${mode}`,
+    () =>
+      scene.open({ width, scheme: mode }, async (page, run) => {
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&place=inbox&notices=1&many=1&flags=1`);
+        await page.waitForSelector('[data-notice-pile="flags"]');
+        expect(await page.textContent('[data-inbox-filter="needs"]')).toBe('Needs you 4');
+        expect(await page.textContent('[data-notice-pile="flags"]')).toBe('Warden: 6 ferrets to look at');
+        expect(await page.evaluate(pileRow), 'one row, as high as a row').toBeLessThanOrEqual(64);
+        await settled(page);
+        await run.shot(page, `notices-warden-closed-${width}-${mode}`);
+        await page.click('[data-notice-pile-open]');
+        await page.waitForSelector('[data-ask="A60"]');
+        await settled(page);
+        await run.shot(page, `notices-warden-open-${width}-${mode}`);
+        expect(await page.evaluate(spaceBelow), 'the press for all stands under the last row').toBeGreaterThanOrEqual(
+          4,
+        );
+        await page.click('[data-inbox-filter="updates"]');
+        await page.waitForSelector('[data-ask="A113"]');
+        await settled(page);
+        await page.click('[data-inbox-filter="needs"]');
+        await page.waitForFunction('(window.noticesSent ?? []).length > 0');
+        const sent = (await page.evaluate(noticesSent)) as [string, string[]][];
+        expect(sent.map(([act]) => act)).toEqual(['seen']);
+        expect(sent[0]?.[1]).toContain('A70');
+        if (width === 390) expect(sent[0]?.[1], 'the last one stood below the screen').not.toContain('A113');
+        expect(run.errors).toEqual([]);
+      }),
+  );
 check('without any Request there is no second heading', () =>
   scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=studio-light&place=inbox&norequests=1');
@@ -178,6 +318,96 @@ check('an old address of the Topics or the Log is the Inbox', () =>
     expect(run.errors).toEqual([]);
   }),
 );
+
+for (const [width, wide, column] of [
+  [390, '', 'all'],
+  [1280, '', 'all'],
+  [1440, '&wide=readable', 720],
+  [1920, '&wide=balanced', 1200],
+  [1920, '', 'all'],
+  [1440, '', 'all'],
+] as const)
+  check(`an open item is one column, the answers in the first screen, at ${width} ${wide}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=watercolour-light&style=paint&item=1${wide}`);
+      await page.waitForSelector('.fy-ask-choice');
+      await settled(page);
+      const seen = await page.evaluate(() => {
+        const box = (selector: string) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect === undefined
+            ? undefined
+            : { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width };
+        };
+        const order = ['about', 'background', 'links'].map(part => box(`[data-ask-part="${part}"]`));
+        const [about, background, links] = order;
+        const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
+        const main = document.querySelector('.fy-main') as HTMLElement;
+        const frame = getComputedStyle(main);
+        const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
+        const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
+        return {
+          // from the top: about, the answers, then what is looked up; all begin at one edge
+          under: [about, answers, background, links].every(
+            (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
+          ),
+          edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
+          first: (answers?.bottom ?? 9_999) < window.innerHeight,
+          more: document.querySelector('[data-brief="cut"]') !== null,
+          repeated: document.querySelector('[data-ask-part="where"]') !== null,
+          // the words fill the page's own width, at most 1200 px
+          fullWords: Math.abs((words?.width ?? 0) - Math.min(1200, about?.width ?? 0)) <= 1,
+          // the question stands whole over the answers, and words and answers end at one right edge
+          // nothing behind them: they stand on the page itself, on the left edge of the words
+          noGround:
+            getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement).backgroundColor ===
+            'rgba(0, 0, 0, 0)',
+          oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
+          asked: document.querySelector('.fy-ask-need__words')?.textContent,
+          oneRightEdge:
+            Math.abs(
+              (words?.right ?? 0) - (document.querySelector('.fy-ask-need')?.getBoundingClientRect().right ?? 9_999),
+            ) <= 1,
+          page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
+          // a calm head, and the first real words right under it
+          head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
+          firstWords: (words?.top ?? 99) - (page?.top ?? 0) <= 72,
+          middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(seen).toEqual({
+        under: true,
+        edges: 1,
+        first: true,
+        more: true,
+        repeated: false,
+        fullWords: true,
+        asked: 'Where shall it stand this year?',
+        noGround: true,
+        oneLeftEdge: true,
+        oneRightEdge: true,
+        page: column,
+        head: true,
+        firstWords: true,
+        middle: true,
+        sideways: false,
+      });
+      await page.click('[data-ask-more-words]');
+      expect(await page.$('[data-brief]')).toBeNull();
+      await run.shot(page, `item-${width}-${wide === '' ? 'full' : wide.slice(6)}`);
+      if (wide !== '') {
+        await run.goto(`/?theme=watercolour-light&style=paint&place=inbox${wide}`);
+        await page.waitForSelector('[data-place-group="requests"]');
+        expect(
+          await page.evaluate(() =>
+            Math.round(document.querySelector('.fy-places')?.getBoundingClientRect().width ?? 0),
+          ),
+        ).toBe(column);
+      }
+      expect(run.errors).toEqual([]);
+    }),
+  );
 
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', async () => {
@@ -202,22 +432,28 @@ describe('the agenda inbox (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         'nothing scrolls sideways',
       ).toBe(true);
-      // And the number on a place's tab is whole: nothing of it is cut away.
+      // And the count on a filter is whole: nothing of it is cut away (the line slides sideways, it never cuts a word).
       const cut = await page.evaluate(() =>
-        [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
+        [...document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]')].flatMap(tab => {
           const box = tab.getBoundingClientRect();
-          const nav = (tab.parentElement as HTMLElement).getBoundingClientRect();
-          return [...tab.querySelectorAll('span')].flatMap(part => {
-            const inner = part.getBoundingClientRect();
-            const inside =
-              inner.top >= Math.max(box.top, nav.top) && inner.bottom <= Math.min(box.bottom, nav.bottom) + 0.5;
-            return inside ? [] : [`${tab.getAttribute('data-place')}: ${part.textContent}`];
-          });
+          const line = (tab.parentElement as HTMLElement).getBoundingClientRect();
+          const inside = box.top >= line.top - 0.5 && box.bottom <= line.bottom + 0.5;
+          const whole = tab.scrollWidth <= tab.clientWidth + 1;
+          return inside && whole ? [] : [`${tab.getAttribute('data-inbox-filter')}: ${tab.textContent}`];
         }),
       );
       expect(cut).toEqual([]);
       expect(run.errors).toEqual([]);
     });
-    await Promise.all(checks.map(run => run()));
+    // Every step runs to its end, and a failure names its step (the look and the width are in the name), never just the first one that fell.
+    const settledSteps = await Promise.allSettled(checks.map(step => step.run()));
+    expect(
+      settledSteps.flatMap((each, at) =>
+        each.status === 'fulfilled'
+          ? []
+          : [`${checks[at]?.name}: ${each.reason instanceof Error ? each.reason.message : String(each.reason)}`],
+      ),
+      'every step of the one Inbox passed',
+    ).toEqual([]);
   });
 });

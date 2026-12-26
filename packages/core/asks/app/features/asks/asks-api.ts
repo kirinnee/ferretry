@@ -114,5 +114,19 @@ export async function answerAsk(
   return result.kind === 'may-have-applied' ? 'may-have-applied' : 'applied';
 }
 
-/** The sentence a failure reads as. */
-export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** What a read says when the machine's answer does not fit what this app reads (an older or newer machine): never the checker's own words. */
+export const UNFIT_ANSWER = 'Update this computer or try again.';
+
+/** What a failed ANSWER says when the machine's reply does not fit: the answer may have been taken, so it never says "try again". */
+const UNFIT_REPLY = 'The answer may have gone through. Look again before you send it twice.';
+
+/** A read that failed in the app's own checker (an answer of another shape), whatever the checker calls itself. */
+const unfit = (error: unknown): boolean =>
+  error instanceof Error && (error.name === 'ZodError' || Array.isArray((error as { issues?: unknown }).issues));
+
+/** The sentence a failure reads as: a machine's sentence as it came, and for an answer that does not fit one plain sentence, never raw code. */
+export const reasonOf = (error: unknown): string =>
+  unfit(error) ? UNFIT_ANSWER : error instanceof Error ? error.message : String(error);
+
+/** The sentence a failed ANSWER reads as: as {@link reasonOf}, except that a reply that does not fit says the answer may have gone through. */
+export const answerReasonOf = (error: unknown): string => (unfit(error) ? UNFIT_REPLY : reasonOf(error));

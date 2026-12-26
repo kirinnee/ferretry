@@ -7,11 +7,12 @@
  * Two lists feed it: the ferrets' asks and questions, and the machine's own Requests (`use-request-rows.ts`), which also know what is on no ferret's
  * board. Each thing stands once. One with a card on top (a password, an approval on the phone) opens that card with its button.
  */
-import { openRequest } from '@ferretry/app';
+import { openRequest, useCloseOverlay } from '@ferretry/app';
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
+import { UNFIT_ANSWER } from './asks-api.ts';
 import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
 import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
@@ -122,6 +123,83 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
   );
 }
 
+/**
+ * THE ONE LINE ON TOP, as in the Agenda's Inbox (same ground, same height, same margins; this page cannot use the Agenda's stylesheet, so it says them
+ * itself): "Requests 2" at the left (nothing to choose between, so no chips) and the sheet's X at the right. The sheet draws no bar of its own above it.
+ */
+const LINE = {
+  position: 'sticky',
+  top: 0,
+  zIndex: 4,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  minHeight: '3.0625rem',
+  padding: '2px var(--gap-xs) 2px var(--gap-sm)',
+  borderBottom: 'var(--divider-width) solid var(--divider-color)',
+  background: 'var(--surface)',
+} as const;
+const COUNT = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '2.25rem',
+  padding: '0 0.375rem',
+  borderRadius: 'var(--radius-control)',
+  background: 'var(--accent-soft)',
+  color: 'var(--accent)',
+  fontSize: 'var(--text-sm)',
+  fontWeight: 600,
+} as const;
+function RequestsLine({ count }: { readonly count: number }) {
+  const close = useCloseOverlay();
+  return (
+    <header data-requests-line="" style={LINE}>
+      {count === 0 ? <span /> : <span style={COUNT}>Requests {count}</span>}
+      {close === undefined ? null : (
+        <button
+          aria-label="Close"
+          className="inline-flex items-center justify-center border-0 bg-transparent text-fg"
+          data-overlay-close=""
+          onClick={close}
+          style={{
+            width: '2.25rem',
+            minWidth: '2.25rem',
+            height: '2.75rem',
+            borderRadius: 'var(--radius-control)',
+            cursor: 'pointer',
+          }}
+          type="button"
+        >
+          <svg
+            aria-hidden="true"
+            fill="none"
+            height="20"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeWidth="2"
+            viewBox="0 0 24 24"
+            width="20"
+          >
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      )}
+    </header>
+  );
+}
+
+/** The page: the line on top, then the rows on the Inbox's margins. */
+function Page({ count, children }: { readonly count: number; readonly children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col" data-asks-list="" data-questions="" style={{ gap: 'var(--gap-sm)' }}>
+      <RequestsLine count={count} />
+      <div className="flex min-w-0 flex-col gap-2" style={{ padding: '0 var(--gap-md) var(--gap-md)' }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export interface RequestRowsProps {
   readonly asks: AsksView;
   readonly questions: QuestionsView;
@@ -160,7 +238,12 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
   const asksFirst = a.status === 'confirm' || a.status === 'loading';
   const questionsRefused = useRefusedStill(asksFirst, questions);
   const requestsRefused = useRefusedStill(asksFirst, requests);
-  if (a.status === 'confirm') return <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => asks.refresh(true)} />;
+  if (a.status === 'confirm')
+    return (
+      <Page count={0}>
+        <ConfirmToSee line={CONFIRM_LINE} onConfirm={() => asks.refresh(true)} />
+      </Page>
+    );
   // Refused even after the asks were read: one button stands above the rows, and the rows still show.
   const confirmRest =
     questionsRefused || requestsRefused ? (
@@ -172,15 +255,29 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         }}
       />
     ) : null;
-  if (a.status === 'loading') return <Loading kind="page" compact label="Reading what waits on you" />;
+  if (a.status === 'loading')
+    return (
+      <Page count={0}>
+        <Loading kind="page" compact label="Reading what waits on you" />
+      </Page>
+    );
+  // A machine's own sentence follows a colon; an answer that did not fit says one plain sentence ("Could not read your requests. Update this computer or try again.").
+  const said = (what: string, message: string): string =>
+    message === UNFIT_ANSWER ? `Could not read ${what}. ${UNFIT_ANSWER}` : `Could not read ${what}: ${message}`;
   const failures = [
-    a.status === 'failed' ? `Could not read your asks: ${a.message}` : '',
-    q.status === 'failed' ? `Could not read the questions for you: ${q.message}` : '',
-    r.status === 'failed' ? `Could not read your requests: ${r.message}` : '',
+    a.status === 'failed' ? said('your asks', a.message) : '',
+    q.status === 'failed' ? said('the questions for you', q.message) : '',
+    r.status === 'failed' ? said('your requests', r.message) : '',
   ].filter(line => line !== '');
-  // "Nothing is waiting on you" is said only when ALL THREE lists were read and nothing was left unread, never while one is still coming.
+  // "Nothing is waiting on you" is said only when ALL THREE lists were read and nothing was left unread (not a request either), never while one is still coming.
   const allRead =
-    a.status === 'ready' && q.status === 'ready' && r.status === 'ready' && a.unread.length === 0 && !q.more;
+    a.status === 'ready' &&
+    q.status === 'ready' &&
+    r.status === 'ready' &&
+    a.unread.length === 0 &&
+    !q.more &&
+    // A request this app could not read is said under the rows: the page never says nothing waits above it.
+    r.unreadable === 0;
   const now = new Date();
   const onCard = (id: string): (() => void) | undefined =>
     daemon !== undefined && cards.has(id) ? () => openRequest({ daemon, ask: id }) : undefined;
@@ -224,7 +321,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
     }),
   ].sort((left, right) => Date.parse(right.at) - Date.parse(left.at));
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-asks-list="" data-questions="">
+    <Page count={entries.length}>
       {confirmRest}
       {failures.map(line => (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-err" key={line} role="alert">
@@ -242,9 +339,6 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         ) : null
       ) : (
         <section aria-label="Requests" className="flex min-w-0 flex-col gap-2 rounded-panel p-2" style={GROUND}>
-          <h2 className="m-0 text-sm font-semibold uppercase tracking-wide">
-            Requests <span className="font-medium">{entries.length}</span>
-          </h2>
           <ul className="m-0 flex min-w-0 list-none flex-col gap-2 p-0">
             {entries.map(entry => (
               <Row entry={entry} key={entry.key} now={now} />
@@ -261,6 +355,6 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
       {(q.status === 'ready' && q.more) || (r.status === 'ready' && r.moreOpen) ? (
         <p className="m-0 text-cell leading-base text-muted">Older ones wait too. They show when these are answered.</p>
       ) : null}
-    </div>
+    </Page>
   );
 }

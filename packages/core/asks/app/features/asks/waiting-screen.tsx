@@ -5,7 +5,7 @@
  *
  * This address also stays while the Agenda is on (a notification, an old link): there it goes on to the Inbox at once (and links there, should the way be shut).
  */
-import { daemonHomeHref, useAppHook, useOptionalRouter, useRequestCardAsks } from '@ferretry/app';
+import { daemonHomeHref, useAppHook, useOptionalRouter, useOwnOverlayHead, useRequestCardAsks } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import { useEffect } from 'react';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
@@ -56,8 +56,11 @@ function Everything({ client, daemon }: WaitingScreenProps) {
   const requests = useRequestRows(client);
   const cards = useRequestCardAsks(daemon ?? '');
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
+  // The page brings its own line and X (see RequestRows): the sheet draws no title bar over it, so there is ONE head and ONE X.
+  useOwnOverlayHead();
   return (
-    <main className={PAGE} data-waiting-on-you="">
+    // Edge to edge in the sheet, like the Inbox with an Agenda: the line and the rows keep the margins themselves.
+    <main className="flex w-full min-w-0 flex-col" data-edge-to-edge="" data-waiting-on-you="">
       <h1 className="sr-only">Inbox</h1>
       <RequestRows
         asks={view}
