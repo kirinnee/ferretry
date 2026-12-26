@@ -386,8 +386,9 @@ function unionProblem(
   if (was === undefined || now === undefined)
     return `${path}: a union changed together with other keywords: not proven wider`;
   for (const [index, member] of was.entries()) {
-    if (!now.some(candidate => widerProblem(member, candidate, options, `${path}.${key}[${index}]`) === undefined))
-      return `${path}: member ${index} of the union is gone or narrower (no member of the new union accepts all of what it accepted)`;
+    const problems = now.map(candidate => widerProblem(member, candidate, options, `${path}.${key}[${index}]`));
+    if (problems.every(problem => problem !== undefined))
+      return `${path}: member ${index} of the union is gone or narrower (no member of the new union accepts all of what it accepted; against each: ${[...new Set(problems)].slice(0, 6).join(' | ')})`;
   }
   return undefined;
 }

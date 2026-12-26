@@ -170,9 +170,13 @@ describe('red first, on the REAL agenda document (what today lets through: the C
     const old = await before();
     const next = clone(old);
     const rounds = (
-      holder(next, 'rounds') as { properties: { rounds: { items: { properties: { action: { anyOf: unknown[] } } } } } }
+      holder(next, 'rounds') as {
+        properties: { rounds: { items: { properties: { action: { anyOf?: unknown[]; oneOf?: unknown[] } } } } };
+      }
     ).properties.rounds;
-    rounds.items.properties.action.anyOf = rounds.items.properties.action.anyOf.slice(1);
+    const action = rounds.items.properties.action;
+    if (action.oneOf !== undefined) action.oneOf = action.oneOf.slice(1);
+    else action.anyOf = (action.anyOf as unknown[]).slice(1);
     expect(widerProblem(old, next, cast)).toContain('union');
   });
   test('RED: a new property of the page with a default (a cast fills none)', async () => {
@@ -465,7 +469,7 @@ describe('what the real writers write passes the schema the check puts together,
       id: 'fnd-1',
       issue: 'iss-1',
       reviewer: 'rev',
-      lens: 'bugs',
+      lens: 'spec-fit',
       severity: 'high',
       text: 'it breaks',
       evidence: [],
@@ -497,7 +501,7 @@ describe('the guard: a column that holds JSON names its schema (or says why not)
     const stores = new Map(loaded.stores.filter(store => store.kind === 'sqlite').map(store => [store.id, store]));
     for (const spec of COLUMNS) {
       const store = stores.get(spec.store);
-      expect(store).toBeDefined();
+      expect([spec.store, store === undefined ? 'missing' : 'there']).toEqual([spec.store, 'there']);
       const db = memory();
       try {
         kernel.installSchema(db, store?.list ?? [], store?.id);
@@ -560,11 +564,14 @@ describe('the guard: a column that holds JSON names its schema (or says why not)
     const loaded = await load(root);
     const hashed = new Set(loaded.stores.filter(store => store.kind === 'column').map(store => store.id));
     const gaps = new Map(loaded.uncovered.map(gap => [gap.id, gap.why]));
+    const wrong: string[] = [];
     for (const spec of COLUMNS) {
       const key = columnId(spec);
-      if (spec.build === undefined) expect(gaps.get(key)).toBe(spec.gap);
-      else expect(hashed.has(key)).toBe(true);
+      if (spec.build === undefined) {
+        if (gaps.get(key) !== spec.gap) wrong.push(`${key}: gap says "${gaps.get(key)}"`);
+      } else if (!hashed.has(key)) wrong.push(`${key}: not hashed (${gaps.get(key) ?? 'no gap either'})`);
     }
+    expect(wrong).toEqual([]);
     expect(loaded.columnFiles.size).toBe(COLUMNS.filter(spec => spec.build !== undefined).length);
   });
 });

@@ -209,10 +209,6 @@ export interface Declared {
   readonly pkg: string;
 }
 
-/**
- * Line schemas for jsonl files whose def carries none (adding `schema` to such a def would change the reader, so the schema
- * the lines are really parsed with is named here instead). Key: the store id. The hash is the same one a def's schema gets.
- */
 export interface NamedSchema {
   readonly file: string;
   readonly name: string;
@@ -220,6 +216,10 @@ export interface NamedSchema {
   readonly wrap?: string;
 }
 
+/**
+ * Line schemas for jsonl files whose def carries none (adding `schema` to such a def would change the reader, so the schema
+ * the lines are really parsed with is named here instead). Key: the store id. The hash is the same one a def's schema gets.
+ */
 export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   'conversation:*/queue.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'QueueEventSchema' },
   'conversation:*/sends.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'SendLineSchema' },
