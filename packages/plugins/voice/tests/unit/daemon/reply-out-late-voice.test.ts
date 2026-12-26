@@ -20,6 +20,9 @@ const rig = (options: {
   installed?: boolean;
   looks?: ('not_installed' | 'installing' | 'failed' | 'ready')[];
   warm: Warm;
+  /** The codec, and how many samples a piece has: a suite of the first piece's two parts supplies its own. */
+  encode?: (samples: Int16Array) => Promise<Uint8Array[]>;
+  pieceSamples?: number;
 }) => {
   const clock = fixedClock();
   const logs: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
@@ -36,7 +39,7 @@ const rig = (options: {
     },
     speak: async text => {
       spoken.push(text);
-      return { samples: new Float32Array(text.length * 160).fill(0.5), speakMs: 1 };
+      return { samples: new Float32Array(options.pieceSamples ?? text.length * 160).fill(0.5), speakMs: 1 };
     },
   };
   const out = new ReplyOut({
@@ -47,7 +50,9 @@ const rig = (options: {
     ended: () => false,
     noteSoon: () => undefined,
     pauseMs: () => 1_000,
-    encode: async samples => Array.from({ length: Math.ceil(samples.length / 640) }, () => Uint8Array.of(1)),
+    encode:
+      options.encode ??
+      (async samples => Array.from({ length: Math.ceil(samples.length / 640) }, () => Uint8Array.of(1))),
     backlogBytes: () => 0,
     backlogLimitBytes: () => 1_000_000,
     areaBytes: () => 10_000,
@@ -230,5 +235,34 @@ describe('a reply voice that is late or that failed once', () => {
     expect(r.out.state).toBe('ready');
     expect(r.spoken).toEqual(['And again.']);
     expect(r.counts.warm).toBe(2);
+  });
+
+  test('(i) the first piece goes to the codec in two parts; when the second part fails, the sound of the first is sent and the line then fails', async () => {
+    const parts: number[] = [];
+    const r = rig({
+      warm: async () => undefined,
+      pieceSamples: 48_000,
+      encode: async samples => {
+        parts.push(samples.length);
+        if (parts.length === 2) throw new Error('the codec broke');
+        return Array.from({ length: Math.ceil(samples.length / 640) }, () => Uint8Array.of(1));
+      },
+    });
+    r.out.begin();
+    await settle();
+    await r.line(0, 'Hello there.');
+    expect(parts).toEqual([16_000, 32_000]);
+    let sent = 0;
+    let failed: string | undefined;
+    for (let sound = r.out.nextSound(); sound !== undefined; sound = r.out.nextSound()) {
+      sent += sound.audio.samples;
+      failed ??= sound.audio.failed;
+    }
+    expect(sent).toBe(16_000);
+    expect(failed).toBe('reply_voice_failed');
+    expect(r.logs.find(entry => entry.message === 'voice.stream.speak_failed')?.fields).toMatchObject({
+      line: 0,
+      piece: 1,
+    });
   });
 });

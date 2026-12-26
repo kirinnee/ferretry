@@ -62,6 +62,17 @@ describe('a spoken line as pieces', () => {
     expect(splitForSpeech('I will fix the login redirect now.')).toEqual(['I will fix the login redirect now.']);
   });
 
+  test('of two places to end the first piece a comma wins over a phrase break, and of two equal ones the nearer to five words', () => {
+    expect(splitForSpeech('We checked the login on Monday morning, and it works again.')).toEqual([
+      'We checked the login on Monday morning,',
+      'and it works again.',
+    ]);
+    expect(splitForSpeech('The tests passed again today after lunch with no error.')).toEqual([
+      'The tests passed again today',
+      'after lunch with no error.',
+    ]);
+  });
+
   test('the first piece never ends on a word a phrase cannot end on, and never leaves fewer than three words behind', () => {
     for (const text of [
       'I think that the answer to the question of the day is in the file we read of the old tests',
