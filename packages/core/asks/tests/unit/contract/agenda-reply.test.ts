@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  agendaAnswerMessage,
-  agendaReMessage,
-  COMMIT_ORDER,
-  COMMIT_PRESS,
-  deliveryText,
-  readAgendaReply,
-} from '../../../contract/v2/index.ts';
+import { agendaAnswerMessage, agendaReMessage } from '../../../contract/index.ts';
+import { COMMIT_ORDER, COMMIT_PRESS, deliveryText, readOwnerReply } from '../../../contract/v2/index.ts';
 
 /**
  * The owner's reply on an item, read back from the chat: ONE reader for the four shapes a reply stands in. Every shape is made here
@@ -15,39 +9,39 @@ import {
 
 const TITLE = 'Which colour for the teapot lid?';
 
-describe('readAgendaReply: the composer\'s plain form ("^A6 words")', () => {
+describe('readOwnerReply: the composer\'s plain form ("^A6 words")', () => {
   test('one reference at the front, then the words', () => {
-    const read = readAgendaReply('^A6 Go with the blue one, please.');
+    const read = readOwnerReply('^A6 Go with the blue one, please.');
     expect(read?.parts).toEqual([{ kind: 're', items: [{ id: 'A6' }], words: 'Go with the blue one, please.' }]);
   });
 
   test("several references at the front are all the card's items", () => {
-    const read = readAgendaReply('^A6, ^A7: both fine by me');
+    const read = readOwnerReply('^A6, ^A7: both fine by me');
     expect(read?.parts[0]?.items).toEqual([{ id: 'A6' }, { id: 'A7' }]);
     expect(read?.parts[0]?.words).toBe('both fine by me');
   });
 
   test('a reference in the middle of a sentence is no card', () => {
-    expect(readAgendaReply('I think ^A6 was fine')).toBeUndefined();
-    expect(readAgendaReply('Hello there')).toBeUndefined();
+    expect(readOwnerReply('I think ^A6 was fine')).toBeUndefined();
+    expect(readOwnerReply('Hello there')).toBeUndefined();
   });
 
   test('an id that is only the start of a longer word is no reference', () => {
-    expect(readAgendaReply('^A6x is a typo')).toBeUndefined();
+    expect(readOwnerReply('^A6x is a typo')).toBeUndefined();
   });
 });
 
-describe("readAgendaReply: the ask's own delivery", () => {
+describe("readOwnerReply: the ask's own delivery", () => {
   test('a chosen option, with the words typed after it', () => {
     const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' }, 'owner');
-    expect(readAgendaReply(text)?.parts).toEqual([
+    expect(readOwnerReply(text)?.parts).toEqual([
       { kind: 'answer', items: [{ id: 'A2', title: TITLE }], choice: 'Blue', words: 'Matches the spout.' },
     ]);
   });
 
   test('a chosen option alone', () => {
     const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
-    expect(readAgendaReply(text)?.parts[0]).toEqual({
+    expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'answer',
       items: [{ id: 'A2', title: TITLE }],
       choice: 'Blue',
@@ -58,7 +52,7 @@ describe("readAgendaReply: the ask's own delivery", () => {
   test('the press "Commit it" says the press, not the standing order the ferret is told', () => {
     const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: COMMIT_PRESS }, 'owner');
     expect(text).toContain(COMMIT_ORDER);
-    expect(readAgendaReply(text)?.parts[0]).toEqual({
+    expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'answer',
       items: [{ id: 'A2', title: TITLE }],
       choice: 'Commit it',
@@ -69,27 +63,27 @@ describe("readAgendaReply: the ask's own delivery", () => {
   test('a title that holds a bracket and a colon is still read whole', () => {
     const title = 'Rename (the lid): yes or no?';
     const text = deliveryText('^A9', title, { effect: 'choose', choice: 'Yes' }, 'owner');
-    expect(readAgendaReply(text)?.parts[0]?.items).toEqual([{ id: 'A9', title }]);
+    expect(readOwnerReply(text)?.parts[0]?.items).toEqual([{ id: 'A9', title }]);
   });
 
   test('an approval and a rejection name the act', () => {
     const approved = deliveryText('^A2', TITLE, { effect: 'approve', text: 'Fine.' }, 'owner');
-    expect(readAgendaReply(approved)?.parts[0]).toMatchObject({ kind: 'answer', act: 'approve', words: 'Fine.' });
+    expect(readOwnerReply(approved)?.parts[0]).toMatchObject({ kind: 'answer', act: 'approve', words: 'Fine.' });
     const rejected = deliveryText('^A2', TITLE, { effect: 'reject' }, 'owner');
-    expect(readAgendaReply(rejected)?.parts[0]).toMatchObject({ kind: 'answer', act: 'reject', words: '' });
+    expect(readOwnerReply(rejected)?.parts[0]).toMatchObject({ kind: 'answer', act: 'reject', words: '' });
   });
 
   test('a done press and a needs-more-information press are their own kinds', () => {
-    expect(readAgendaReply(deliveryText('^A2', TITLE, { effect: 'done' }, 'owner'))?.parts[0]?.kind).toBe('done');
+    expect(readOwnerReply(deliveryText('^A2', TITLE, { effect: 'done' }, 'owner'))?.parts[0]?.kind).toBe('done');
     const info = deliveryText('^A2', TITLE, { effect: 'needs-info', text: 'Which teapot?' }, 'owner');
-    expect(readAgendaReply(info)?.parts[0]).toMatchObject({ kind: 'needs-info', words: 'Which teapot?' });
+    expect(readOwnerReply(info)?.parts[0]).toMatchObject({ kind: 'needs-info', words: 'Which teapot?' });
   });
 
   test('typed words on an item are an answer with the act clarify, the words whole under it', () => {
     // The exact text the typed-reply path writes (invented words): the first line, then the words, which may run over several lines.
     const text =
       'The owner answered ^A6 (Colour for the garden door): clarify\nGreen, but only the outside.\nNot the frame.';
-    expect(readAgendaReply(text)?.parts).toEqual([
+    expect(readOwnerReply(text)?.parts).toEqual([
       {
         kind: 'answer',
         items: [{ id: 'A6', title: 'Colour for the garden door' }],
@@ -102,14 +96,14 @@ describe("readAgendaReply: the ask's own delivery", () => {
   test('on a to-do the ticked and the open steps follow the words, and stay with them', () => {
     const text =
       'The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.\ndone: «Buy the paint»\nstill open: «Wash the door»';
-    expect(readAgendaReply(text)?.parts[0]?.words).toBe(
+    expect(readOwnerReply(text)?.parts[0]?.words).toBe(
       'Start tomorrow.\ndone: «Buy the paint»\nstill open: «Wash the door»',
     );
   });
 
   test('a dismissal', () => {
     const text = deliveryText('^A2', TITLE, { effect: 'dismiss', text: 'Not needed any more.' }, 'owner');
-    expect(readAgendaReply(text)?.parts[0]).toEqual({
+    expect(readOwnerReply(text)?.parts[0]).toEqual({
       kind: 'dismissed',
       items: [{ id: 'A2', title: TITLE }],
       words: 'Not needed any more.',
@@ -123,38 +117,38 @@ describe("readAgendaReply: the ask's own delivery", () => {
       { effect: 'clarify', values: { size: 'Large', note: 'By Friday' } },
       'owner',
     );
-    expect(readAgendaReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'size: Large\nnote: By Friday' });
+    expect(readOwnerReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'size: Large\nnote: By Friday' });
   });
 
   test('a burst of several replies is one card each, in order', () => {
     const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
     const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes', text: 'Monday.' }, 'owner');
-    const read = readAgendaReply(`${first}\n\n${second}`);
+    const read = readOwnerReply(`${first}\n\n${second}`);
     expect(read?.parts.map(part => part.items[0]?.id)).toEqual(['A2', 'A3']);
     expect(read?.parts[1]).toMatchObject({ choice: 'Yes', words: 'Monday.' });
   });
 
   test("a lead's act is never the owner's reply", () => {
     const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'lead-1');
-    expect(readAgendaReply(text)).toBeUndefined();
+    expect(readOwnerReply(text)).toBeUndefined();
   });
 
   test('a burst with one form it does not know is no card at all', () => {
     const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
-    expect(readAgendaReply(`${first}\n\nand then some other words`)).toBeUndefined();
+    expect(readOwnerReply(`${first}\n\nand then some other words`)).toBeUndefined();
   });
 });
 
-describe("readAgendaReply: the board's forms", () => {
+describe("readOwnerReply: the board's forms", () => {
   test('an answer with its note, and a reply naming two items', () => {
-    const answer = readAgendaReply(agendaAnswerMessage({ id: 'A5', quote: TITLE }, 'Blue', 'Matches the spout.'));
+    const answer = readOwnerReply(agendaAnswerMessage({ id: 'A5', quote: TITLE }, 'Blue', 'Matches the spout.'));
     expect(answer?.parts[0]).toEqual({
       kind: 'answer',
       items: [{ id: 'A5', title: TITLE }],
       words: 'Blue',
       note: 'Matches the spout.',
     });
-    const re = readAgendaReply(
+    const re = readOwnerReply(
       agendaReMessage(
         [
           { id: 'A5', quote: TITLE },
@@ -168,8 +162,8 @@ describe("readAgendaReply: the board's forms", () => {
   });
 });
 
-describe('readAgendaReply: anything else is the words it is', () => {
+describe('readOwnerReply: anything else is the words it is', () => {
   test.each(['', 'Thanks!', 'The owner answered it already', '[unknown ^A1 «x»] y'])('%j', text => {
-    expect(readAgendaReply(text)).toBeUndefined();
+    expect(readOwnerReply(text)).toBeUndefined();
   });
 });

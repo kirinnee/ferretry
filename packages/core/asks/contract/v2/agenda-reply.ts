@@ -21,18 +21,18 @@ import { ASK_REFERENCE_SIGIL_CLASS } from '../snapshot/ask-reference.ts';
 import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 
 /** What a reply says happened, as the card's header names it. */
-export type AgendaReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
+export type OwnerReplyKind = 'answer' | 'done' | 'dismissed' | 'needs-info' | 'discuss' | 're';
 
 /** One item a reply is about: its id (`A6`) and the title the text itself carried, when it carried one. */
-export interface AgendaReplyItem {
+export interface OwnerReplyItem {
   readonly id: string;
   readonly title?: string;
 }
 
 /** One reply, read. */
-export interface AgendaReplyPart {
-  readonly kind: AgendaReplyKind;
-  readonly items: readonly AgendaReplyItem[];
+export interface OwnerReplyPart {
+  readonly kind: OwnerReplyKind;
+  readonly items: readonly OwnerReplyItem[];
   /** The option the owner PICKED, drawn as a selected choice; absent when they typed or pressed nothing of a list. */
   readonly choice?: string;
   /** What the owner typed. Empty when they said nothing of their own. */
@@ -44,8 +44,8 @@ export interface AgendaReplyPart {
 }
 
 /** A text made of replies only: one, or a burst. */
-export interface AgendaReply {
-  readonly parts: readonly AgendaReplyPart[];
+export interface OwnerReply {
+  readonly parts: readonly OwnerReplyPart[];
 }
 
 const ID = '(A[1-9][0-9]*)';
@@ -70,7 +70,7 @@ const EACH_ID = new RegExp(String.raw`${ASK_REFERENCE_SIGIL_CLASS}${ID}`, 'gu');
 /** The press "Commit it" is stored as its id and told as a fixed order: the card says the press, not the order. */
 const COMMIT_LABEL = 'Commit it';
 
-const readDelivered = (form: string): AgendaReplyPart | undefined => {
+const readDelivered = (form: string): OwnerReplyPart | undefined => {
   const dismissed = DISMISSED.exec(form);
   if (dismissed !== null)
     return {
@@ -95,7 +95,7 @@ const readDelivered = (form: string): AgendaReplyPart | undefined => {
   return { kind: 'answer', items: [item], words, act: effect };
 };
 
-const fromBoardForm = (text: string): AgendaReply | undefined => {
+const fromBoardForm = (text: string): OwnerReply | undefined => {
   const message = parseAgendaMessage(text);
   if (message === undefined) return undefined;
   return {
@@ -108,8 +108,8 @@ const fromBoardForm = (text: string): AgendaReply | undefined => {
   };
 };
 
-const fromDelivered = (text: string): AgendaReply | undefined => {
-  const parts: AgendaReplyPart[] = [];
+const fromDelivered = (text: string): OwnerReply | undefined => {
+  const parts: OwnerReplyPart[] = [];
   for (const form of text.trim().split(NEXT)) {
     const part = readDelivered(form);
     if (part === undefined) return undefined;
@@ -118,7 +118,7 @@ const fromDelivered = (text: string): AgendaReply | undefined => {
   return { parts };
 };
 
-const fromLeadingReference = (text: string): AgendaReply | undefined => {
+const fromLeadingReference = (text: string): OwnerReply | undefined => {
   const match = LEADING.exec(text);
   if (match === null) return undefined;
   const items = [...(match[1] as string).matchAll(EACH_ID)].map(each => ({ id: each[1] as string }));
@@ -126,6 +126,6 @@ const fromLeadingReference = (text: string): AgendaReply | undefined => {
 };
 
 /** A text read as the owner's reply on agenda items, or `undefined` when it is anything else. */
-export function readAgendaReply(text: string): AgendaReply | undefined {
+export function readOwnerReply(text: string): OwnerReply | undefined {
   return fromBoardForm(text) ?? fromDelivered(text) ?? fromLeadingReference(text);
 }

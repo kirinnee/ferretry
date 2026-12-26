@@ -6,12 +6,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { agendaAnswerMessage, deliveryText, readAgendaReply } from '@ferretry/core-asks/contract/v2';
+import { agendaAnswerMessage } from '@ferretry/core-asks/contract';
+import { deliveryText, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
 import { ferretQuery } from '../../../app/lib/ask-find.ts';
-import { AgendaReplyCards } from '../../../app/components/agenda-message.tsx';
+import { OwnerReplyCards } from '../../../app/components/agenda-message.tsx';
 import { createAgendaMessagePanel } from '../../../app/views/agenda-message-panel.tsx';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 import { AGENDA_SCREENS, click, goTo, listRequests, mountShell, tableOf } from '../../support/app/agenda-mount.tsx';
@@ -30,7 +30,8 @@ afterEach(async () => {
 /** The panel as the chat mounts it: the ferret as subject, the row's text, the plain words as fallback. */
 const draw = async (text: string, held: readonly ReturnType<typeof row>[] = []) => {
   const table = tableOf(askWorld({ '': page([...held]) }), DAEMON);
-  if (held.length > 0) await table.runtime.store.read(DAEMON, table.runtime.client, ferretQuery('ferret-1'));
+  if (held.length > 0)
+    await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ferretQuery('ferret-1'));
   const asked = listRequests(table);
   const Panel = createAgendaMessagePanel(table.runtime);
   const props = {
@@ -118,10 +119,10 @@ describe('the reply card', () => {
   it('copies exactly what the ferret was sent', async () => {
     const wrote: string[] = [];
     const text = '^A6 Go with the blue one.';
-    const reply = readAgendaReply(text);
+    const reply = readOwnerReply(text);
     if (reply === undefined) throw new Error('the reader did not read its own plain form');
     mounted = await mountShell(
-      <AgendaReplyCards
+      <OwnerReplyCards
         reply={reply}
         text={text}
         titleOf={() => undefined}

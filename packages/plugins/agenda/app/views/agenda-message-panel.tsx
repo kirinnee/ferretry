@@ -9,11 +9,11 @@
  * a read loop beside the one that is there).
  */
 
-import { readAgendaReply } from '@ferretry/core-asks/contract/v2';
+import { readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ConversationRowBodyProps } from '@ferretry/plugin-conversation/contract';
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
-import { AgendaReplyCards } from '../components/agenda-message.tsx';
+import { OwnerReplyCards } from '../components/agenda-message.tsx';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 
@@ -43,16 +43,16 @@ function Cards({
   readonly runtime: AgendaRuntime;
   readonly ferret: string;
   readonly text: string;
-  readonly reply: NonNullable<ReturnType<typeof readAgendaReply>>;
+  readonly reply: NonNullable<ReturnType<typeof readOwnerReply>>;
 }) {
   const held = useHeldTitles(runtime, ferret);
-  return <AgendaReplyCards reply={reply} text={text} titleOf={id => held.get(id)} />;
+  return <OwnerReplyCards reply={reply} text={text} titleOf={id => held.get(id)} />;
 }
 
 export function createAgendaMessagePanel(runtime: AgendaRuntime) {
   return function AgendaMessagePanel({ subject, entry, fallback }: RowBodyPanelProps) {
     const text = entry?.text;
-    const reply = useMemo(() => (text === undefined ? undefined : readAgendaReply(text)), [text]);
+    const reply = useMemo(() => (text === undefined ? undefined : readOwnerReply(text)), [text]);
     if (fallback === undefined) return null;
     if (subject === undefined || text === undefined || reply === undefined) return <>{fallback}</>;
     return <Cards ferret={subject} reply={reply} runtime={runtime} text={text} />;

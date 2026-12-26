@@ -2,7 +2,7 @@
  * THE OWNER'S REPLY ON AN AGENDA ITEM, DRAWN AS WHAT IT IS.
  *
  * What the owner says about an item (a pick, typed words, a "done", a reply that names `^A6`) reaches the ferret as an ordinary chat message,
- * and a bubble of that raw text buries the answer under a reference and a quoted ask. So a message the one reader (`readAgendaReply`)
+ * and a bubble of that raw text buries the answer under a reference and a quoted ask. So a message the one reader (`readOwnerReply`)
  * recognises is drawn as a compact card per reply instead of the words:
  *
  *   * a header row: what happened (`Answered`, `Reply`, `Done`, …) and the item's reference chip, which is the reference grammar's own
@@ -15,7 +15,7 @@
  * from sent to landed.
  */
 
-import { type AgendaReply, type AgendaReplyKind, type AgendaReplyPart } from '@ferretry/core-asks/contract/v2';
+import { type OwnerReply, type OwnerReplyKind, type OwnerReplyPart } from '@ferretry/core-asks/contract/v2';
 import { Check } from 'lucide-react';
 import { useId, useState } from 'react';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, useReferenceSurface } from '../shell.ts';
@@ -24,7 +24,7 @@ import { browserClipboardWriter, type ClipboardWriter, CopyButton, Markdown, use
 export type ReplyTitleLookup = (id: string) => string | undefined;
 
 /** What each kind says happened, as the card's header names it. */
-const KIND_LABEL: Readonly<Record<AgendaReplyKind, string>> = {
+const KIND_LABEL: Readonly<Record<OwnerReplyKind, string>> = {
   answer: 'Answered',
   done: 'Done',
   dismissed: 'Dismissed',
@@ -44,7 +44,7 @@ const ACT_LABEL: Readonly<Record<string, string>> = {
 };
 
 /** The header's words for one reply. */
-export const replyLabel = (part: Pick<AgendaReplyPart, 'kind' | 'act'>): string =>
+export const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act'>): string =>
   (part.act === undefined ? undefined : ACT_LABEL[part.act]) ?? KIND_LABEL[part.kind];
 
 /** The `^A6` chip: the reference grammar's own token, so it is proved and opened like every other reference. */
@@ -57,7 +57,7 @@ function ReferenceChip({ id }: { readonly id: string }) {
   );
 }
 
-function ReplyPart({ part, titleOf }: { readonly part: AgendaReplyPart; readonly titleOf: ReplyTitleLookup }) {
+function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly titleOf: ReplyTitleLookup }) {
   return (
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
       <header className="fy-agenda-msg-head">
@@ -93,13 +93,13 @@ function ReplyPart({ part, titleOf }: { readonly part: AgendaReplyPart; readonly
 }
 
 /** The owner's message as reply cards: one per reply, with what the ferret was sent one tap away. */
-export function AgendaReplyCards({
+export function OwnerReplyCards({
   reply,
   text,
   titleOf,
   write = browserClipboardWriter(),
 }: {
-  readonly reply: AgendaReply;
+  readonly reply: OwnerReply;
   readonly text: string;
   readonly titleOf: ReplyTitleLookup;
   /** The clipboard the copy control writes through; the browser's by default. */

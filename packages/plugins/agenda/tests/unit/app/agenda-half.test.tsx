@@ -52,6 +52,7 @@ describe('the half’s surfaces', () => {
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
       'ferret-agenda',
       'ferret-agenda-line',
+      'agenda-message',
       'ferret-agenda-mode',
       'home-needs',
       'needs-you',
