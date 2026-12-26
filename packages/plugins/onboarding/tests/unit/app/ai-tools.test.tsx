@@ -5,11 +5,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must, RouterProvider, WithSlotPanels } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { stepHarness } from '../../../contract/testing/index.ts';
 import type { HarnessView } from '../../../contract/index.ts';
 import { aiRowsOf } from '../../../app/features/host-tools/ai-tools-model.ts';
-import { AiToolsSection, NOT_HERE_WORDS } from '../../../app/features/host-tools/ai-tools.tsx';
+import { AI_TOOLS_UNREADABLE, AiToolsSection, NOT_HERE_WORDS } from '../../../app/features/host-tools/ai-tools.tsx';
 import { createHostToolsPanel, createToolsTab } from '../../../app/features/host-tools/host-tools-panel.tsx';
 
 ensureDom();
@@ -142,6 +142,9 @@ describe('the section', () => {
     expect(rowOf(view, 'claude-code')?.querySelector('[data-fake-install-card]')).toBeNull();
     expect(rowOf(view, 'codex')?.getAttribute('data-state')).toBe('missing');
     expect(rowOf(view, 'codex')?.textContent).toContain('Not installed');
+    // said once: with a card placed neither the registry's reason nor "Not on this computer" repeats what the badge and the card say
+    expect(rowOf(view, 'codex')?.textContent).not.toContain('It is not on this computer.');
+    expect(rowOf(view, 'codex')?.textContent).not.toContain(NOT_HERE_WORDS);
     expect(rowOf(view, 'codex')?.querySelector('[data-fake-install-card="codex"]')?.getAttribute('data-quiet')).toBe(
       'true',
     );
@@ -149,11 +152,76 @@ describe('the section', () => {
     expect(rowOf(view, 'opencode')?.querySelector('[data-fake-install-card="opencode"]')).not.toBeNull();
   });
 
-  it('with no card placed a missing tool says so in words and has no button', async () => {
-    view = await section(async () => [here('claude-code', 'Claude Code'), gone('codex', 'Codex')], undefined);
+  it('with no card placed a missing tool says why in the registry’s words, or "Not on this computer" when it has none, and has no button', async () => {
+    view = await section(
+      async () => [
+        here('claude-code', 'Claude Code'),
+        gone('codex', 'Codex'),
+        gone('antigravity', 'Antigravity', 'Not found at /home/x/bin/agy'),
+      ],
+      undefined,
+    );
     expect(rowOf(view, 'claude-code')?.textContent).toContain('Installed');
-    expect(rowOf(view, 'codex')?.textContent).toContain(NOT_HERE_WORDS);
+    expect(rowOf(view, 'codex')?.textContent).toContain('It is not on this computer.');
+    expect(rowOf(view, 'codex')?.textContent).not.toContain(NOT_HERE_WORDS);
+    expect(rowOf(view, 'antigravity')?.textContent).toContain(NOT_HERE_WORDS);
     expect(view.container.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('five missing tools open the page with ONE read of the registry (and at most one more)', async () => {
+    let reads = 0;
+    view = await section(async () => {
+      reads += 1;
+      return ['claude-code', 'codex', 'opencode', 'antigravity', 'copilot'].map(key => gone(key, key));
+    }, [card(false)]);
+    await settle();
+    expect(reads).toBeLessThanOrEqual(2);
+    expect(view.container.querySelectorAll('[data-fake-install-card]')).toHaveLength(5);
+  });
+
+  it('a tool removed later: after Check again what the card said is forgotten, so the row is missing again', async () => {
+    const found = { value: true as boolean };
+    const Cardish = {
+      plugin: 'runtimes',
+      id: 'missing-tool',
+      view: (props: { harness?: string; onChecked?: (here: boolean | undefined) => void }) => {
+        const { onChecked } = props;
+        useEffect(() => onChecked?.(found.value), [onChecked]);
+        return <p data-fake-install-card={props.harness} />;
+      },
+    };
+    function Page() {
+      const [looks, setLooks] = useState(0);
+      return (
+        <>
+          <button type="button" data-again onClick={() => setLooks(count => count + 1)} />
+          <AiToolsSection daemon="box" read={async () => [gone('codex', 'Codex')]} looks={looks} recheckMs={5} />
+        </>
+      );
+    }
+    window.history.pushState({}, '', '/d/box/settings/onboarding/tools');
+    view = await mount(
+      <WithSlotPanels slots={{ 'logins.missing-tool': [Cardish] }}>
+        <RouterProvider>
+          <Page />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await settle();
+    expect(rowOf(view, 'codex')?.getAttribute('data-state')).toBe('here');
+    found.value = false;
+    await interact(async () => must(view?.container.querySelector<HTMLElement>('[data-again]'), 'the button').click());
+    await settle();
+    expect(rowOf(view, 'codex')?.getAttribute('data-state')).toBe('missing');
+  });
+
+  it('a registry that cannot be read says so under the heading; while it is being read nothing is drawn', async () => {
+    view = await section(() => new Promise<never>(() => undefined), [card(undefined)]);
+    expect(view.container.querySelector('[data-onboarding-ai-tools]')).toBeNull();
+    await view.unmount();
+    view = await section(async () => Promise.reject(new Error('no answer')), [card(undefined)]);
+    expect(view.container.querySelector('h2')?.textContent).toBe('AI tools');
+    expect(view.container.textContent).toContain(AI_TOOLS_UNREADABLE);
   });
 
   it('no list at all is no section: no heading either', async () => {
@@ -191,7 +259,7 @@ describe('the section', () => {
     expect(reads).toBeGreaterThanOrEqual(before);
   });
 
-  it('a read that fails later keeps the list it has; one that never answered draws nothing', async () => {
+  it('a read that fails later keeps the list it has; one that never answered says so', async () => {
     let calls = 0;
     view = await section(
       async () => {
@@ -205,7 +273,7 @@ describe('the section', () => {
     expect(rowOf(view, 'claude-code')).not.toBeNull();
     await view.unmount();
     view = await section(async () => Promise.reject(new Error('no answer')), [card(undefined)]);
-    expect(view.container.querySelector('[data-onboarding-ai-tools]')).toBeNull();
+    expect(view.container.querySelector('[data-ai-tools-unreadable]')).not.toBeNull();
   });
 });
 

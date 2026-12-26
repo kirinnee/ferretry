@@ -22,6 +22,8 @@ const WORDS: Readonly<Record<AiState, string>> = {
 const TONE: Readonly<Record<AiState, BadgeTone>> = { here: 'ok', missing: 'pend', unchecked: 'pend' };
 /** What a missing tool says when no install card is placed. */
 export const NOT_HERE_WORDS = 'Not on this computer';
+/** What the section says when the registry could not be read and no list was ever seen. */
+export const AI_TOOLS_UNREADABLE = 'The AI tools could not be read. Press Check again.';
 /** While a tool waits for the registry's first word, the section asks again this often. */
 const RECHECK_MS = 3000;
 
@@ -64,6 +66,12 @@ export function AiToolsSection({
     };
   }, [looks, again]);
 
+  // "Check again" above: what the cards said is forgotten (a card looks again by itself), so a tool removed since shows as missing again.
+  useEffect(() => {
+    void looks;
+    setCard({});
+  }, [looks]);
+
   const rows = result.kind === 'ready' ? aiRowsOf(result.value, card) : [];
   const waiting = anyUnchecked(rows);
   useEffect(() => {
@@ -72,16 +80,19 @@ export function AiToolsSection({
     return () => clearInterval(timer);
   }, [waiting, recheckMs]);
 
-  const said = useCallback(
-    (key: string, here: boolean | undefined, installed: boolean) => {
-      const changed = (card[key] !== here) as boolean;
-      if (changed) setCard(before => ({ ...before, [key]: here }));
-      // The card installed it, or its look came out otherwise than before: the registry is read again, so the next answer is the new one.
-      if (installed || changed) setAgain(count => count + 1);
-    },
-    [card],
-  );
+  const said = useCallback((key: string, here: boolean | undefined, installed: boolean) => {
+    setCard(before => (before[key] === here ? before : { ...before, [key]: here }));
+    // Only a tool that is HERE (the card found it, or installed it) makes the registry be read again: a card that says "missing" says nothing new.
+    if (installed || here === true) setAgain(count => count + 1);
+  }, []);
 
+  if (result.kind === 'failed')
+    return (
+      <section className="flex min-w-0 flex-col gap-2" data-onboarding-ai-tools="" data-ai-tools-unreadable="">
+        <h2 className="m-0 text-row font-semibold text-fg">{AI_TOOLS_HEADING}</h2>
+        <p className="m-0 text-cell text-muted">{AI_TOOLS_UNREADABLE}</p>
+      </section>
+    );
   if (rows.length === 0) return null;
   return (
     <section className="flex min-w-0 flex-col gap-2" data-onboarding-ai-tools="" aria-label={AI_TOOLS_HEADING}>
@@ -116,8 +127,9 @@ function AiToolRow({
   readonly onSaid: (here: boolean | undefined, installed: boolean) => void;
 }): ReactNode {
   const card = row.state !== 'here' && daemon !== undefined && cardPlaced;
+  // Said once: with a card placed the card has its own words; without one, the registry's reason, or "Not on this computer".
   const line =
-    row.state === 'here' ? row.version : row.state === 'missing' && !card ? (row.reason ?? NOT_HERE_WORDS) : row.reason;
+    row.state === 'here' ? row.version : row.state === 'missing' && !card ? (row.reason ?? NOT_HERE_WORDS) : undefined;
   return (
     <li className="flex min-w-0 flex-col gap-2 px-3 py-2.5" data-ai-tool={row.key} data-state={row.state}>
       <div className="flex min-w-0 items-start justify-between gap-3">
