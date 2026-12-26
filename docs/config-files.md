@@ -1006,7 +1006,7 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   reset has passed (looked at first, even while the status still reads rate_limited), or for a near one a young number below the threshold, or for a
   full one five minutes of work without the limit coming back; anything unknown keeps waiting, and a near Yes is carried out at a quiet prompt (not
   when the login is full). A Yes for a login that **ended** has **no 60 minutes**: it is for every ferret of that login (kept two days), so the row says
-  it moves when the background jobs end, however long that takes; it ends only when the login signs in again ("it works again"), a later No, a
+  it moves when the background jobs end, however long that takes; it ends only when the login signs in again ("it works again"), a later No (also one for the same end on ANOTHER ferret's question), a
   person's move, the ferret is gone or the two days are over, and when the login of the Yes cannot take it any more the Warden asks ONE new question
   and moves it to no other login by itself. A move that was being made when the daemon stopped is looked at, never repeated: on the new login it
   is done, on the old one the row tells you to move it yourself (`fy ferret move <id> -a <login>`). A damaged file keeps no Yes: move it by hand.

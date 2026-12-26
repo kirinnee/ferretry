@@ -2009,6 +2009,17 @@ export class WardenAutoMoveService {
           await finish(`Its move to ${wait.to} was cancelled: you said No after your Yes.`);
           continue;
         }
+        // A Yes for a login that ended can stand two days: a No for the SAME end given later, on the question of ANOTHER ferret, holds everybody
+        // on the ordinary road and ends this one too. A No given before the Yes does not (the Yes is the later answer).
+        const loginNo = memory.loginNo?.[loginYesKey(wait.from, wait.episode)];
+        if (
+          wait.trigger === 'login_ended' &&
+          loginNo !== undefined &&
+          (instantMs(loginNo.at) ?? -Infinity) >= wait.at
+        ) {
+          await finish(`Its move to ${wait.to} was cancelled: you said No for this login after your Yes.`);
+          continue;
+        }
         if (wait.trigger === 'rate_limited') {
           const here = atLimit.has(id) || subjects.some(each => each.id === id && each.agent === wait.from);
           // The reset is looked at first: a ferret that still reads "rate_limited" after it is resumed by the Warden, never moved for nothing.

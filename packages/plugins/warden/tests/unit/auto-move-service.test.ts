@@ -5579,6 +5579,35 @@ describe('WardenAutoMoveService: the owner’s Yes that waits for background job
       should(r.recorded.actions.some(action => action.detail?.includes('works again'))).be.true();
     });
 
+    it('should end at a No for the SAME end given later on the question of another ferret, and go on after an older No', async () => {
+      // Arrange: two stories; the No of the login is written (by the ordinary road) before / after the Yes
+      const run = async (noAt: number) => {
+        const { r, end } = await endedYes();
+        const wait = r.recorded.waits.waits.s1 as { from: string; episode: string };
+        r.recorded.ledger = {
+          ...(r.recorded.ledger as AutoMoveMemory),
+          loginNo: { [loginYesKey(wait.from, wait.episode)]: { at: new Date(noAt).toISOString() } },
+        };
+        end();
+        await r.sweep(NOW + 2 * MINUTE, ended, quiet);
+        await r.sweep(NOW + 3 * MINUTE, ended, quiet);
+        return r;
+      };
+
+      // Act
+      const later = await run(NOW + MINUTE);
+      const older = await run(NOW - MINUTE);
+
+      // Assert: a later No ends it, with one row and no move; an older No does not
+      should(later.recorded.moves).deepEqual([]);
+      should(later.recorded.waits.waits).deepEqual({});
+      should(
+        later.recorded.actions.filter(action => action.detail?.includes('you said No for this login')).length,
+      ).equal(1);
+      should(older.recorded.moves).have.length(1);
+      should(older.recorded.actions.some(action => action.detail?.includes('you said No for this login'))).be.false();
+    });
+
     it('should end after the 48 hours of the Yes of the login, with a new question under a key of its own', async () => {
       // Arrange
       const { r } = await endedYes();
