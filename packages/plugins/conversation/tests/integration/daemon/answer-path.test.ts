@@ -22,7 +22,7 @@ import {
   QUESTION_STATE,
 } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
-import { writeAskedQuestion } from '../../../daemon/questions/adapters/index.ts';
+import { rememberQuestionFiles, writeAskedQuestion } from '../../../daemon/questions/adapters/index.ts';
 import { KeyedSerialExecutor } from '../../../daemon/seams/keyed-serial-executor.ts';
 import { memoryStatePort } from '../../support/state.ts';
 import { wardenStandIn } from '../../support/warden-plugin.ts';
@@ -162,7 +162,7 @@ async function world(setup: (ferrets: FormFerrets) => void = () => undefined) {
   const ferrets = new FormFerrets();
   ferrets.add({ id: F1, state: 'idle' });
   setup(ferrets);
-  const state = memoryStatePort(CONVERSATION_STATE);
+  const state = rememberQuestionFiles(memoryStatePort(CONVERSATION_STATE)).state;
   const clock = fixedClock(START);
   const implementation = {
     ...daemon,
@@ -340,7 +340,7 @@ describe('the form seam refuses what it cannot do', () => {
     (ferrets as { harness?: unknown; reading?: unknown }).harness = undefined;
     (ferrets as { reading?: unknown }).reading = undefined;
     ferrets.add({ id: F1, state: 'idle' });
-    const state = memoryStatePort(CONVERSATION_STATE);
+    const state = rememberQuestionFiles(memoryStatePort(CONVERSATION_STATE)).state;
     const implementation = {
       ...daemon,
       build: (ctx: Parameters<NonNullable<typeof daemon.build>>[0]) => {

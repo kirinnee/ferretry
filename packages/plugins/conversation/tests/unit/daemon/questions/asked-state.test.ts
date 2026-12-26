@@ -13,6 +13,7 @@ import {
   readAskedQuestion,
   writeAskedQuestion,
 } from '../../../../daemon/questions/adapters/state-asked-question.ts';
+import { rememberQuestionFiles } from '../../../../daemon/questions/adapters/question-memory.ts';
 import { parseAskedQuestion } from '../../../../daemon/questions/lib/asked.ts';
 import { KeyedSerialExecutor } from '../../../../daemon/seams/keyed-serial-executor.ts';
 import { fixtureTexts } from '../../../support/fixtures.ts';
@@ -29,7 +30,7 @@ const lane = new KeyedSerialExecutor();
 
 /** The real daemon half on the test host, its state the test's own memory port. */
 async function conversation() {
-  const state = memoryStatePort(CONVERSATION_STATE);
+  const state = rememberQuestionFiles(memoryStatePort(CONVERSATION_STATE)).state as ReturnType<typeof memoryStatePort>;
   const ferrets = new FakeFerrets();
   ferrets.add({ id: F1, state: 'working' });
   const built: { half?: ReturnType<NonNullable<typeof daemon.build>> } = {};
