@@ -29,6 +29,7 @@ const THIS_ONE = 'this one';
  */
 function useGoesByHostName(daemon: string | undefined): boolean {
   const { runtime } = useShell();
+  const { route } = useRouter();
   useRuntimeVersion(runtime);
   const client = daemon === undefined ? undefined : runtime.client(daemon, 'kernel');
   const shown = daemon === undefined ? undefined : runtime.daemons.get(daemon)?.machine;
@@ -53,7 +54,10 @@ function useGoesByHostName(daemon: string | undefined): boolean {
   }, [client, daemon, shown]);
   // Offered only while the step is not already on screen.
   return (
-    daemon !== undefined && answer?.daemon === daemon && answer.shown === shown && !runtime.daemons.namePending(daemon)
+    daemon !== undefined &&
+    answer?.daemon === daemon &&
+    answer.shown === shown &&
+    !showsNameStep(runtime.daemons, daemon, route)
   );
 }
 
