@@ -163,6 +163,7 @@ export default implementDaemon(manifest, {
       asks: v2,
       clock: { now },
       publish: { changed: payload => v2.changed(payload) },
+      topicsOn,
     });
     /** The ferret's CALL NAME for a sentence on an item, never its session id: no name (Ferrets off, a throw, the id back, empty) = `undefined`, and the sentence says "The ferret". */
     const callName = async (ferret: string): Promise<string | undefined> => {

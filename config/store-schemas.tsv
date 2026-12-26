@@ -33,6 +33,7 @@ board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae297563
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
 board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
+board:modes.json	json	1	0	86d6fdccc6a0f51b748d1580d1886c3d00f9ed4916d5807cd231a65b3a18828e	initial
 board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial
@@ -182,6 +183,7 @@ terminals:terminals.json	json	1	0	969ca4afbb9c92922eac7c28e5d57b7a4e675dbc375f34
 tidy:housekeeping.json	json	1	0	f89f21ec9a7491c5789e1f434d456c093f03e3205f09030f8907e425ffef1603	initial
 tools:approvals.json	json	1	0	900fd87cbcb85c3d6226e29aa4d9a23036ffc84241438794a1551969c9d8c8c5	initial
 tools:builds.json	json	1	0	ee23d872a6e6710322a2cdd30d80fe8a0745b5edebe1b155cb3f0d1d3801bc98	initial
+topics:modes.json	json	1	0	86d6fdccc6a0f51b748d1580d1886c3d00f9ed4916d5807cd231a65b3a18828e	initial
 updates:update/latest.json	json	1	0	7218f86d50a9ba677ba81d21d4714271abe4f6d8c9c513f829c3a5c4a1a3de07	initial
 updates:update/presses.json	json	1	0	79356ab40863d111b116bf2c39a33bf237a23a1982404765015f2b3e41ced6e9	initial
 updates:update/report.json	json	1	0	95fe4b4e3b27abb6b6f64d0b69777368f9eb14899b735951fc9fa09874aebb92	initial

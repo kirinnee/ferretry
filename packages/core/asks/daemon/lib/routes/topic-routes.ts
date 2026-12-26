@@ -105,9 +105,15 @@ export function topicRoutes(
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
     if (!isOwner(by)) await refuseWhileOff(agendaOn, by);
-    if (!isOwner(by) && body.item.newTopic !== undefined) await refuseTopicWhileOff(topicsOn, by);
     headersHeld(by, { about: body.item.about });
-    return await service.createItem('asks', body, { requestId, by }, { near: checks });
+    // Topics off for this ferret: no topic is made, `newTopic` is left out and the item stands on none, as when the whole plugin is off.
+    const topicsOff = !isOwner(by) && topicsOn !== undefined && !(await topicsOn(by).catch(() => true));
+    return await service.createItem(
+      'asks',
+      body,
+      { requestId, by },
+      { near: checks, ...(topicsOff ? { topicsOff: true as const } : {}) },
+    );
   };
 
   return {

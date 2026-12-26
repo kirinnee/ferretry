@@ -9,7 +9,9 @@ describe('the Topics daemon half', () => {
   test('mounts the very handlers Asks gave it, one per route', () => {
     const given = Object.fromEntries(keys.map(key => [key, async () => ({ marker: key })])) as never;
     const built = (daemon as unknown as { build: (ctx: unknown) => { routes: Record<string, unknown> } }).build({
-      needs: { asks: { topicRoutes: given } },
+      needs: { asks: { topicRoutes: given }, ferrets: {} },
+      uses: { conversation: { current: () => undefined } },
+      kernel: { state: {}, clock: { now: () => '2026-12-26T20:00:00.000Z' }, log: { warn: () => undefined } },
     });
     for (const key of keys) expect(built.routes[key]).toBe((given as Record<string, unknown>)[key]);
   });
@@ -17,7 +19,9 @@ describe('the Topics daemon half', () => {
     const built = (
       daemon as unknown as { build: (ctx: unknown) => { routes: Record<string, (c: never) => Promise<unknown>> } }
     ).build({
-      needs: { asks: {} },
+      needs: { asks: {}, ferrets: {} },
+      uses: { conversation: { current: () => undefined } },
+      kernel: { state: {}, clock: { now: () => '2026-12-26T20:00:00.000Z' }, log: { warn: () => undefined } },
     });
     for (const key of keys) {
       const refused = await (built.routes[key] as (c: never) => Promise<unknown>)(call).catch(
