@@ -58,6 +58,7 @@ const card = async (
     onChecked?: (here: boolean | undefined) => void;
     quiet?: boolean;
     bare?: boolean;
+    onWorking?: (working: boolean) => void;
   } = {},
 ) => {
   const calls: Call[] = [];
@@ -71,6 +72,7 @@ const card = async (
       {...(props.onChecked === undefined ? {} : { onChecked: props.onChecked })}
       {...(props.quiet === true ? { quiet: true } : {})}
       {...(props.bare === true ? { bare: true } : {})}
+      {...(props.onWorking === undefined ? {} : { onWorking: props.onWorking })}
     />,
   );
   mounted.push(view);
@@ -593,6 +595,22 @@ describe('a bare card: a row of a list says "not installed" itself, so the card 
     expect(text(view)).toContain('The download stopped half way.');
     expect(must(view.container.querySelector('[data-install-run]'), 'Try again').textContent).toBe('Try again');
     expect(view.container.querySelector('[data-install-title]')).toBeNull();
+  });
+
+  it('tells the row whether an install runs: true while the steps run, false after a failure', async () => {
+    const told: boolean[] = [];
+    const running = {
+      running: true,
+      items: [{ harness: 'antigravity', how: 'Downloading Google Antigravity', stage: 'installing' }],
+    };
+    await card({ [SCAN]: missing(RUNNABLE), [PROGRESS]: running }, { bare: true, onWorking: on => told.push(on) });
+    expect(told.at(-1)).toBe(true);
+    const idle: boolean[] = [];
+    await card(
+      { [SCAN]: missing(RUNNABLE), [PROGRESS]: IDLE, [INSTALL]: failedAnswer },
+      { bare: true, onWorking: on => idle.push(on) },
+    );
+    expect(idle.at(-1)).toBe(false);
   });
 
   it('"another install is running" and the steps of a running install stay', async () => {

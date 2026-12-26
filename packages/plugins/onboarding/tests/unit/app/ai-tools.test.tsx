@@ -103,7 +103,13 @@ const card = (found: boolean | undefined, installed = false) => ({
       onChecked?.(found);
       if (installed) onInstalled?.();
     }, [onChecked, onInstalled]);
-    return <p data-fake-install-card={props.harness} data-quiet={String(props.quiet === true)} />;
+    return (
+      <p
+        data-fake-install-card={props.harness}
+        data-quiet={String(props.quiet === true)}
+        data-bare={String((props as { bare?: boolean }).bare === true)}
+      />
+    );
   },
 });
 
@@ -274,6 +280,30 @@ describe('the section', () => {
     await view.unmount();
     view = await section(async () => Promise.reject(new Error('no answer')), [card(undefined)]);
     expect(view.container.querySelector('[data-ai-tools-unreadable]')).not.toBeNull();
+  });
+});
+
+describe('while an install runs', () => {
+  it('the card is drawn bare, and its badge says Installing… while the card installs, Not installed again after a failure', async () => {
+    const drive: { working?: (on: boolean) => void } = {};
+    const Cardish = {
+      plugin: 'runtimes',
+      id: 'missing-tool',
+      view: (props: { harness?: string; onWorking?: (on: boolean) => void; bare?: boolean }) => {
+        drive.working = props.onWorking;
+        return <p data-fake-install-card={props.harness} data-bare={String(props.bare === true)} />;
+      },
+    };
+    view = await section(async () => [gone('codex', 'Codex')], [Cardish as never]);
+    const badge = () => rowOf(view as Mounted, 'codex')?.textContent ?? '';
+    expect(rowOf(view, 'codex')?.querySelector('[data-fake-install-card]')?.getAttribute('data-bare')).toBe('true');
+    expect(badge()).toContain('Not installed');
+    await interact(async () => drive.working?.(true));
+    expect(badge()).toContain('Installing…');
+    expect(badge()).not.toContain('Not installed');
+    expect(rowOf(view, 'codex')?.querySelector('[data-fake-install-card]')).not.toBeNull();
+    await interact(async () => drive.working?.(false));
+    expect(badge()).toContain('Not installed');
   });
 });
 

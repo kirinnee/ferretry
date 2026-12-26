@@ -11,14 +11,16 @@ import type { LiveRuntimesClient } from '../lib/client.ts';
 export function createMissingToolPanel(client: LiveRuntimesClient): AppComponent<PanelProps> {
   return function MissingToolPanel(props: PanelProps): ReactNode {
     if (!isMissingToolSlotProps(props)) return null;
-    const { harness, label, onInstalled, onChecked, quiet } = props;
+    const { harness, label, onInstalled, onChecked, onWorking, quiet, bare } = props;
     return (
       <InstallHarness
         client={client}
         harness={harness}
         label={label}
         {...(onChecked === undefined ? {} : { onChecked })}
+        {...(onWorking === undefined ? {} : { onWorking })}
         {...(quiet === true ? { quiet } : {})}
+        {...(bare === true ? { bare } : {})}
         onInstalled={here => {
           if (here) onInstalled();
         }}

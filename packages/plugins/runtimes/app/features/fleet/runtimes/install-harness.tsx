@@ -62,6 +62,14 @@ export interface InstallHarnessProps {
   readonly onChecked?: (here: boolean | undefined) => void;
   /** One primary button to a page: a card among several draws its button quiet; a card that stands alone stays primary. */
   readonly quiet?: boolean;
+  /**
+   * The plain look, for a ROW of a list that already says "not installed": no frame, no "Not on this computer yet" above a plan to run or to
+   * follow by hand, and the button and "Show what runs" side by side. Everything the card says otherwise stays, word for word; a look that
+   * did not come out keeps its title, as that is new to the row. Without it the card is exactly what it was.
+   */
+  readonly bare?: boolean;
+  /** Told whether this card has an install running (its own, or one it follows), each time that changes: a row's badge says "Installing…" while it does. */
+  readonly onWorking?: (working: boolean) => void;
   /** The classes of the install button. */
   readonly className?: string;
   /** Test seam: how often the card asks the daemon what runs. */
@@ -76,6 +84,8 @@ export function InstallHarness({
   onChecked,
   className,
   quiet = false,
+  bare = false,
+  onWorking,
   progressMs = PROGRESS_MS,
 }: InstallHarnessProps) {
   const [plan, setPlan] = useState<Plan>({ kind: 'reading' });
@@ -96,6 +106,8 @@ export function InstallHarness({
   onDone.current = onInstalled;
   const onLooked = useRef(onChecked);
   onLooked.current = onChecked;
+  const onBusy = useRef(onWorking);
+  onBusy.current = onWorking;
 
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -168,6 +180,9 @@ export function InstallHarness({
 
   const mineRunning = running(watch).has(harness);
   const working = mineRunning || watch.own.size > 0;
+  useEffect(() => {
+    onBusy.current?.(working);
+  }, [working]);
   // The feed asks only while this card has something to wait for: a tool to install. It asks quickly only while a press is in hand.
   const wantsProgress = plan.kind === 'runnable';
   useEffect(() => {
@@ -284,11 +299,50 @@ export function InstallHarness({
   const live = mine.filter(item => item.stage !== 'failed' && item.stage !== 'done');
   const size = plan.kind === 'runnable' ? sizeOfPlan(plan.command) : undefined;
 
+  const button = working ? null : (
+    <Button
+      type="button"
+      variant={quiet ? 'secondary' : 'primary'}
+      disabled={queued}
+      className={className ?? 'w-fit'}
+      data-install-run={harness}
+      busy={queued}
+      onClick={() => void install()}
+    >
+      {failed === undefined && refusal === undefined ? `Install ${label}` : 'Try again'}
+    </Button>
+  );
+  const what =
+    plan.kind === 'runnable' ? (
+      <details className="min-w-0" data-install-what="">
+        {/* In a row of a list the line is a place to tap: about 44 px high. */}
+        <summary
+          className={
+            bare
+              ? 'flex min-h-[44px] cursor-pointer items-center text-cell text-muted'
+              : 'cursor-pointer text-cell text-muted'
+          }
+        >
+          Show what runs
+        </summary>
+        <pre className="m-0 mt-1 whitespace-pre-wrap break-words font-mono text-cell text-fg" data-install-command="">
+          {plan.command}
+        </pre>
+      </details>
+    ) : null;
+  // The ONE outer element in every state: only its classes change, so a running install never loses its state to another element.
+  // A bare card names no frame and no title above a plan; a look that did not come out keeps its title.
+  const showTitle = plan.kind === 'unread' || !bare;
   return (
-    <div className="kt-panel flex min-w-0 flex-col gap-2 p-panel" data-install-panel={harness}>
-      <p className="m-0 text-row font-semibold text-fg" data-install-title="">
-        {plan.kind === 'unread' ? 'Could not look at this computer' : 'Not on this computer yet'}
-      </p>
+    <div
+      className={bare ? 'flex min-w-0 flex-col gap-2' : 'kt-panel flex min-w-0 flex-col gap-2 p-panel'}
+      data-install-panel={harness}
+    >
+      {showTitle ? (
+        <p className="m-0 text-row font-semibold text-fg" data-install-title="">
+          {plan.kind === 'unread' ? 'Could not look at this computer' : 'Not on this computer yet'}
+        </p>
+      ) : null}
       {plan.kind === 'unread' ? (
         <>
           <p className="m-0 text-cell text-warn" role="alert" data-install-note="">
@@ -346,28 +400,20 @@ export function InstallHarness({
                   Something else is using the installer. Trying again in a few seconds…
                 </p>
               ) : null}
-              <Button
-                type="button"
-                variant={quiet ? 'secondary' : 'primary'}
-                disabled={queued}
-                className={className ?? 'w-fit'}
-                data-install-run={harness}
-                busy={queued}
-                onClick={() => void install()}
-              >
-                {failed === undefined && refusal === undefined ? `Install ${label}` : 'Try again'}
-              </Button>
             </>
           )}
-          <details className="min-w-0" data-install-what="">
-            <summary className="cursor-pointer text-cell text-muted">Show what runs</summary>
-            <pre
-              className="m-0 mt-1 whitespace-pre-wrap break-words font-mono text-cell text-fg"
-              data-install-command=""
-            >
-              {plan.command}
-            </pre>
-          </details>
+          {/* A bare card puts the button and the command side by side (wrapping where there is no room); otherwise they stand one under the other. */}
+          {bare ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-install-actions="">
+              {button}
+              {what}
+            </div>
+          ) : (
+            <>
+              {button}
+              {what}
+            </>
+          )}
         </>
       ) : null}
     </div>

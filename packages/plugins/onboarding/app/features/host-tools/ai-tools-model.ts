@@ -13,7 +13,7 @@
  */
 import { type Harness, isBuiltin, isInstalled, isUnchecked, listedHarnesses } from '../agents/agents-model.ts';
 
-export type AiState = 'here' | 'missing' | 'unchecked';
+export type AiState = 'here' | 'missing' | 'unchecked' | 'installing';
 
 export interface AiRow {
   readonly key: string;
@@ -32,13 +32,19 @@ export type CardSays = Readonly<Record<string, boolean | undefined>>;
 const namesAPath = (words: string): boolean => /(^|[\s"'(=])~?\/[\w.-]|\b[A-Za-z]:\\/u.test(words);
 
 /** The rows of the section, in the one tool order, built-in agents left out. Empty: there is no section. */
-export function aiRowsOf(harnesses: readonly Harness[], card: CardSays): readonly AiRow[] {
+export function aiRowsOf(
+  harnesses: readonly Harness[],
+  card: CardSays,
+  working: Readonly<Record<string, boolean>> = {},
+): readonly AiRow[] {
   return listedHarnesses(harnesses.filter(harness => !isBuiltin(harness))).map((harness): AiRow => {
     const fact = harness.install;
     if (isInstalled(harness) && fact?.found === true)
       return { key: harness.key, label: harness.label, state: 'here', version: fact.version };
     if (card[harness.key] === true) return { key: harness.key, label: harness.label, state: 'here' };
     if (isUnchecked(harness)) return { key: harness.key, label: harness.label, state: 'unchecked' };
+    // The card's install is running: the row says so (after a failure the card says it is not, and the row is "missing" again).
+    if (working[harness.key] === true) return { key: harness.key, label: harness.label, state: 'installing' };
     const reason = fact?.found === false && !namesAPath(fact.reason) ? fact.reason : undefined;
     return { key: harness.key, label: harness.label, state: 'missing', ...(reason === undefined ? {} : { reason }) };
   });

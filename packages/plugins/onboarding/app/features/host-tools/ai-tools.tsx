@@ -18,8 +18,14 @@ const WORDS: Readonly<Record<AiState, string>> = {
   here: 'Installed',
   missing: 'Not installed',
   unchecked: 'Checking…',
+  installing: 'Installing…',
 };
-const TONE: Readonly<Record<AiState, BadgeTone>> = { here: 'ok', missing: 'pend', unchecked: 'pend' };
+const TONE: Readonly<Record<AiState, BadgeTone>> = {
+  here: 'ok',
+  missing: 'pend',
+  unchecked: 'pend',
+  installing: 'accent',
+};
 /** What a missing tool says when no install card is placed. */
 export const NOT_HERE_WORDS = 'Not on this computer';
 /** What the section says when the registry could not be read and no list was ever seen. */
@@ -47,6 +53,8 @@ export function AiToolsSection({
 }): ReactNode {
   const [result, setResult] = useState<Read>({ kind: 'reading' });
   const [card, setCard] = useState<CardSays>({});
+  /** Which cards have an install running (each card says so): the row's badge says "Installing…" while it does. */
+  const [working, setWorking] = useState<Readonly<Record<string, boolean>>>({});
   const [again, setAgain] = useState(0);
   const reader = useRef(read);
   reader.current = read;
@@ -72,7 +80,7 @@ export function AiToolsSection({
     setCard({});
   }, [looks]);
 
-  const rows = result.kind === 'ready' ? aiRowsOf(result.value, card) : [];
+  const rows = result.kind === 'ready' ? aiRowsOf(result.value, card, working) : [];
   const waiting = anyUnchecked(rows);
   useEffect(() => {
     if (!waiting) return;
@@ -108,6 +116,7 @@ export function AiToolsSection({
             daemon={daemon}
             cardPlaced={cardPlaced}
             onSaid={(here, installed) => said(row.key, here, installed)}
+            onWorking={on => setWorking(before => (before[row.key] === on ? before : { ...before, [row.key]: on }))}
           />
         ))}
       </ul>
@@ -120,11 +129,13 @@ function AiToolRow({
   daemon,
   cardPlaced,
   onSaid,
+  onWorking,
 }: {
   readonly row: AiRow;
   readonly daemon: string | undefined;
   readonly cardPlaced: boolean;
   readonly onSaid: (here: boolean | undefined, installed: boolean) => void;
+  readonly onWorking: (working: boolean) => void;
 }): ReactNode {
   const card = row.state !== 'here' && daemon !== undefined && cardPlaced;
   // Said once: with a card placed the card has its own words; without one, the registry's reason, or "Not on this computer".
@@ -150,6 +161,8 @@ function AiToolRow({
               harness: row.key,
               label: row.label,
               quiet: true,
+              bare: true,
+              onWorking,
               onInstalled: () => onSaid(true, true),
               onChecked: (here: boolean | undefined) => onSaid(here, false),
             }}
