@@ -232,13 +232,13 @@ export function antigravityHarness(
       // agy's own sign-in is the person's press (`signIn: 'machine'`).
       installer: {
         command: `download Antigravity ${ANTIGRAVITY_VERSION} from ${ANTIGRAVITY_RELEASE_HOST} (size and SHA-256 are checked first; the vendor's install script never runs)`,
-        run: async () => {
+        run: async onBytes => {
           // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
           // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
           const done = await install(kernel, ANTIGRAVITY_PROGRAM, {
             accept: async candidate => (await versionOf(candidate))?.version === ANTIGRAVITY_VERSION,
             refusal: `The pinned Antigravity ${ANTIGRAVITY_VERSION} does not run on this machine.`,
-          });
+          }, onBytes);
           return done.installed ? { installed: true } : done;
         },
       },
