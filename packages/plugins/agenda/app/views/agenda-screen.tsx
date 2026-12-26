@@ -68,10 +68,15 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
-        {asked === null ? <AnsweredLine /> : null}
         {toRequests ? null : asked === null ? (
           <PlacesPage
-            banner={<AgendaBannerSlot daemon={daemon} />}
+            // Inside the page, never beside it: Sort quickly fills the screen, and what stands above its item takes from the item's height.
+            banner={
+              <>
+                <AnsweredLine />
+                <AgendaBannerSlot daemon={daemon} />
+              </>
+            }
             onOpen={open}
             onOpenCard={openCard}
             onPlace={choose}

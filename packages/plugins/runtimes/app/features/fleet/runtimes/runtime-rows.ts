@@ -11,7 +11,7 @@ import { isSupportedHarnessKey } from '../../../../contract/harness-words.ts';
 import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { runtimeUnavailableReason } from '../../../lib/account-picker-catalog.ts';
 import { notChosen } from '../../../lib/chosen-runtimes.ts';
-import { type RuntimeWords, runtimeWords } from '../../../lib/runtime-words.ts';
+import { type RuntimeWords, runtimeWords } from '../../../../contract/index.ts';
 import { isDefaultRuntime } from './default-runtime-model.ts';
 import { harnessInstalled } from './runtimes-model.ts';
 

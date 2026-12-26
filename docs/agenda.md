@@ -86,8 +86,8 @@ Nothing is stored twice: every place reads what the daemon already holds.
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
   is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
   source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
-- **What changed.** A topic's or an agenda's page offers a "What changed" control ONLY when the daemon has a previous stored version
-  of it. It opens the current words against that version, block by block, through the app's one Work prose renderer ([topics.md](topics.md#what-changed)).
+- **What changed.** A topic's page has a "What changed" control, and an agenda item's page has it in **"…"** on top (the owner, 2026-12-25: never under the
+  answer), ONLY when the daemon has a previous stored version of it. On an item it opens right under the title and closes by its own button. It opens the current words against that version, block by block, through the app's one Work prose renderer ([topics.md](topics.md#what-changed)).
 - **Search.** One box above the Inbox, Topics and Log, calling `GET /v1/search` ([work-search.md](work-search.md)) with kind,
   open or closed, and a topic. One request per 200 ms pause in typing; a new keystroke abandons the one in flight; the daemon's
   `more` is a "Show more" you press. The box holds at most 200 characters (the daemon's bound). Nothing is searched on the device.
@@ -97,13 +97,16 @@ Nothing is stored twice: every place reads what the daemon already holds.
 ## An open ask
 
 An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
-ferret's real message box**, never over a text box of its own. One column, always in this order:
+ferret's real message box**, never over a text box of its own. **It takes the whole width** (the owner, 2026-12-25: "make the agenda full width"), as a page
+and over a page, and so do the lists: tables, pictures and answers use all of it, running text stops at a line that is read easily. Always in this order:
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
 2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
 3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
-   one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
+   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one line above the buttons**
+   ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **Nothing stands below the answer** but the ferret's folded tabs. That words are an answer too is said by the message box
+   itself ("Reply to ..."), by no line of the page (the owner, 2026-12-25). The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry), or, when there is none,
    the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
@@ -1655,9 +1658,10 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
 - **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
   compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
   is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
-  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  time, "3/12" in the item's head, whose X goes back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
-    second ask. Every option is the same size, one under the other, the pick only a small badge.
+    second ask, no frame and no head of its own: "3/12" (and Skip, where it is a button) stand in the item's one head line, beside the clock, "…" and X.
+    The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
   - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for **All sorted**, which offers it.

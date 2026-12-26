@@ -274,7 +274,7 @@ The start text also tells a ferret that the owner reads only the agenda (every a
 ## Declared gaps
 
 - The topic page (E16) and the Agenda places with the topic list (E21) are built; search is [work-search.md](work-search.md) (E22, E22b); there is no writing prompt (E19).
-- A login deleted from config keeps its open "needs signing in again" notice and its agenda (a login not read keeps its request), so that
+- A login deleted from config keeps its open "needs signing in again" request (a login not read keeps its request), so that
   topic is not pruned.
 - A walk of `GET /v1/agendas` goes on with the filter it began with: the CLI prints `--before <id>` alone for an unfiltered walk and
   `--state <state> --before <id>` for a filtered one. An old item's own ask is a row of the list only under the state it is in.

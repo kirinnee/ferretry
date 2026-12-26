@@ -3843,6 +3843,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/onboarding/tools",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/pack",
       "minimum": "operator",
       "caller": "any",
@@ -5579,6 +5595,23 @@
       "caller": "any",
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/update-door",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "unlockExempt": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
     },
     {
       "table": "route",
@@ -9429,6 +9462,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/onboarding/tools/install",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/pack/recommend",
       "minimum": "operator",
       "caller": "any",
@@ -11567,6 +11616,22 @@
       "unlockExempt": true,
       "noStore": true,
       "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/update-door",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "fleet",
+        "axis": "configure"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "configure"
+      }
     },
     {
       "table": "route",

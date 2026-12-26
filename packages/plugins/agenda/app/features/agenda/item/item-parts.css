@@ -176,8 +176,12 @@
   font-variant-numeric: tabular-nums;
 }
 .fy-item__main {
-  min-height: 3rem;
   width: 100%;
+}
+@media (min-width: 40rem) {
+  .fy-item__main {
+    max-width: 20rem;
+  }
 }
 .fy-item__refused {
   margin: 0;

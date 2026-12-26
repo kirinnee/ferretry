@@ -55,14 +55,16 @@ import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
+import type { LineOutcome, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useClassSwitch } from '../hooks/use-class-switch.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { FastVoiceNotice } from '../features/settings/fast-voice.tsx';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
+import { READ_LIMIT_MS } from '../lib/voice-mode/session-voice.ts';
 import { echoSession } from '../lib/stream/echo-reference.ts';
 import { type PausableReplyPlayer, replyHeard } from '../lib/stream/pausable-player.ts';
 import {
@@ -106,7 +108,7 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
-import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
+import { readReplyVoice, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -159,6 +161,20 @@ export function VoiceModeSlot({
   const state = useVoiceMode(store, ferretId);
   // With a call host on this machine the call is the host's, and goes on when this chat leaves the screen.
   const hosted = useCall(call?.board, board => board?.held(call?.daemon ?? '') ?? false);
+  // VOICE MODE BELONGS TO ONE FERRET (owner 2026-12-25): this slot is mounted ONLY by a ferret's own chat page (Conversation draws it in
+  // `conversation.composer`, never under an agenda item's reply box, a preview or a side pane), so its mounting IS "this ferret's chat was
+  // opened". A call with another ferret ends here, before this chat seats itself, and what the device was still saying goes quiet.
+  // Once per opening: a re-seat (a new client) or a re-render never asks again.
+  const reader = useReadAloudController();
+  // One object for as long as the client is the same: the notice reads the machine once per call, not once per render.
+  const callClient = useMemo(
+    () => (client.call === undefined ? undefined : { call: client.call, socket: client.socket }),
+    [client.call, client.socket],
+  );
+  const board = call?.board;
+  useLayoutEffect(() => {
+    if (board?.opened(ferretId) === true) reader.stop('person');
+  }, [board, ferretId, reader]);
   useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
@@ -183,7 +199,6 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -192,7 +207,6 @@ export function VoiceModeSlot({
           ) : null}
           {state.retry === true && client.call !== undefined ? (
             <RetryTalkButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -204,6 +218,10 @@ export function VoiceModeSlot({
           </button>
         </p>
       )}
+      {state.active && callClient !== undefined ? (
+        // The first Talk with the slow voice: ONE notice with ONE press for both parts (nothing is downloaded without it).
+        <FastVoiceNotice client={callClient} />
+      ) : null}
       {hosted && call !== undefined ? (
         // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
         state.active || state.notice !== null ? (
@@ -392,6 +410,44 @@ export function VoiceModeSession({
   const replyState = useRef<ReplyState | undefined>(undefined);
   // One voice for the whole session, kept across every stream it opens (see `use-session-voice.ts`).
   const { voice: sessionVoice, waiting, catchingUp, carry, goneSentence } = useSessionVoice(machine);
+  // ONE VOICE FOR THE WHOLE CALL, decided here, once, before the first sound: does the machine have a reply voice installed? A machine
+  // that has one is never replaced by the phone's voice (late: wait; broken: say so); one that has none, or a person who chose the
+  // phone's voice, is. A read that fails leaves it to the first word of the stream on its reply voice (`session-voice.ts`).
+  const askedClient = useRef(client);
+  askedClient.current = client;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `session` is the call; a new client object is not a new one.
+  useEffect(() => {
+    if (askedClient.current.call === undefined) {
+      sessionVoice.settle(undefined);
+      return undefined;
+    }
+    let live = true;
+    // The read has a time limit: past it the stream's first reply state decides (and a line that waited for the read goes on).
+    const limit = setTimeout(() => sessionVoice.settle(undefined), READ_LIMIT_MS);
+    readReplyVoice(apiClientOver(askedClient.current as VoicePluginClient)).then(
+      view => {
+        clearTimeout(limit);
+        if (!live) return;
+        // `installing` is a computer that may already HAVE a voice while it switches to another (the one-press button, also during a call), and
+        // while it switches its stream says `absent`: so it is the machine's voice (every line is tried again and speaks as soon as the switch
+        // is done), never the phone's. Only no voice at all (`not_installed`, or a failure that is not a failed load) is the phone's.
+        sessionVoice.settle(
+          view.state === 'ready' ||
+            view.state === 'installing' ||
+            (view.state === 'failed' && view.failure?.code === 'load_failed'),
+          view.state === 'installing',
+        );
+      },
+      () => {
+        clearTimeout(limit);
+        if (live) sessionVoice.settle(undefined);
+      },
+    );
+    return () => {
+      live = false;
+      clearTimeout(limit);
+    };
+  }, [session, sessionVoice]);
   // This device's own voice reads the replies when the person chose it (Settings › Voice mode › Reply voice source): the machine's
   // voice is then never asked, exactly as for a device that cannot play it, and nothing is said about a failure.
   const voiceSettings = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings;
@@ -472,8 +528,20 @@ export function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
+    // A line said before the call has decided whose voice reads it (the read of "is a reply voice installed" is still open) waits here for it, at
+    // most `READ_LIMIT_MS`, instead of being handed to a machine that may have none and failing.
+    const held = new Set<{ readonly cancel: () => void; readonly ended: (outcome: LineOutcome) => void }>();
+    const dropHeld = (outcome: LineOutcome): void => {
+      const now = [...held];
+      held.clear();
+      for (const each of now) {
+        each.cancel();
+        each.ended(outcome);
+      }
+    };
     const workStop = createWorkStop(setInterrupted, () => disposed);
     const cutSpeech = (): void => {
+      dropHeld('dropped');
       reader.stop('person');
       lines?.hush();
       // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
@@ -481,7 +549,24 @@ export function VoiceModeSession({
       store.cutLive(ferretId);
       workStop.cut();
     };
+    // A turn was SENT over the old answer: the answer ends, with nothing told to the ferret (its message has gone; a cut note now would be
+    // a second turn) and nothing that falls on the new turn (`store.cutLive` would silence the new answer whole).
+    const retireSpeech = (): boolean => {
+      // The page's live reader marks the answer as over (what stands before the next user row is never said), with no cut note to the ferret.
+      // With the sent turn's own row already on the page there is no old answer: nothing is hushed, and a pause the person's voice made is given back.
+      if (!store.cutLive(ferretId, 'retire')) {
+        player?.resume?.();
+        return false;
+      }
+      // Every line still waiting is hushed too, whether any sound was heard or not.
+      dropHeld('hushed');
+      reader.stop('automatic');
+      lines?.quiet();
+      deviceLive.quiet();
+      return true;
+    };
     const barge = createBargeWiring({
+      retire: retireSpeech,
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
       stop: turn => (turn === undefined ? cutSpeech() : opened.voiced(turn, cutSpeech)), // a voiced stop names its turn
@@ -529,12 +614,26 @@ export function VoiceModeSession({
     const voiceFor = () => (lines === undefined || wholeVoice() === 'device' ? deviceLive : lines);
     // A muted reply voice refuses the line at the door: nothing is queued, and the end-of-turn reading (silent too) says it was read.
     store.attachLive(ferretId, {
-      say: (line, ended) => !replyMutedNow.current && voiceFor().say(line, ended),
+      say: (line, ended) => {
+        if (replyMutedNow.current) return false;
+        if (wholeVoice() === 'device' || sessionVoice.decided()) return voiceFor().say(line, ended);
+        const entry = {
+          ended,
+          cancel: sessionVoice.whenDecided(() => {
+            held.delete(entry);
+            if (disposed) ended('unplayed');
+            else if (replyMutedNow.current || !voiceFor().say(line, ended)) ended('dropped');
+          }),
+        };
+        held.add(entry);
+        return true;
+      },
       outdate: ids => {
         lines?.outdate(ids);
         deviceLive.outdate(ids);
       },
       quiet: () => {
+        dropHeld('hushed');
         lines?.quiet();
         deviceLive.quiet();
       },
@@ -744,6 +843,7 @@ export function VoiceModeSession({
       micRef.current = null;
       setStream(null);
       store.attachLive(ferretId, null);
+      dropHeld('unplayed');
       carry.keep(lines);
       // The panel leaves with a line still waiting or playing: nothing is polled any more, and the reader is told it was not played.
       lines?.dispose();

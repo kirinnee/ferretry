@@ -195,6 +195,33 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect(await w.open(oneOffKey(key))).toBeUndefined();
   });
 
+  it('names the login, the one thing to do, and how many ferrets wait', async () => {
+    const w = world();
+    w.set([{ ...dead(), label: 'Work Claude', waiting: 2 }]);
+    await w.notices.reconcile();
+    const said = await w.asks.show((await w.open(endedEntry('claude-4', 3)))?.id as never);
+    expect(said?.title).toBe('Work Claude needs signing in again');
+    expect(said?.why).toBe('Sign it in again in Settings › Logins. 2 ferrets are waiting for it.');
+    // a login with no label is named by its id, and with none waiting it names only the one thing to do
+    const bare = world();
+    bare.set([dead()]);
+    await bare.notices.reconcile();
+    const plain = await bare.asks.show((await bare.open(endedEntry('claude-4', 3)))?.id as never);
+    expect(plain?.title).toBe('claude-4 needs signing in again');
+    expect(plain?.why).toBe('Sign it in again in Settings › Logins.');
+  });
+
+  it("a login kept in the person's terminal says to sign in THERE", async () => {
+    const w = world();
+    w.set([{ ...dead(), terminal: true, waiting: 2 }]);
+    await w.notices.reconcile();
+    const said = await w.asks.show((await w.open(endedEntry('claude-4', 3)))?.id as never);
+    expect(said?.why).toBe(
+      'Sign in again in your terminal: run claude there and sign in. 2 ferrets are waiting for it.',
+    );
+    expect(said?.why).not.toContain('Settings');
+  });
+
   it('closes the request of an older sign-in, keeps the current one, and never touches a key it did not make', async () => {
     const w = world();
     w.set([dead(2)]);

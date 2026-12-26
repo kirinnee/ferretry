@@ -17,6 +17,7 @@ import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './typ
 import {
   ENDED_HOW_TO_RESOLVE,
   endedContext,
+  endedHowTo,
   endedSubject,
   endedWhy,
   type LoginWords,
@@ -291,7 +292,7 @@ export class LoginNotices {
         latest,
         { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
-        ENDED_HOW_TO_RESOLVE,
+        endedHowTo(row),
       );
       await closeTwin(asks, key);
     });
