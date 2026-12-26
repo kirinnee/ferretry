@@ -7,7 +7,7 @@ import { z } from 'zod';
  */
 
 const PATH_WORDS =
-  'A config file: machine.yaml, warden.yaml, learning.yaml, voice.yaml, account-defaults.yaml, logins/<id>.yaml, profiles/<name>.yaml, runtimes/<name>.yaml or components/<kind>/<name>.yaml.';
+  'A config file, relative to the config directory: voice.yaml, packs.yaml, runtimes/<name>.yaml, … config_read with no path lists the ones that exist.';
 const TEXT_WORDS = 'The whole file, as YAML. Never a secret value: write ${secret:NAME} and ask the owner to store it.';
 const ETAG_WORDS = 'The etag config_read gave you, so a newer edit is never overwritten.';
 
