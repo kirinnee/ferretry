@@ -66,6 +66,11 @@ const OPEN_ALL = [
     title: 'Which login should the release use?',
     summary: 'The first has the most room left.',
   }),
+  row(8, { type: 'agenda', title: 'Pick the day for the street party', summary: 'Two days are free.' }),
+  row(9, { type: 'agenda', title: 'Who waters the plants in the first week of May?', summary: 'Three people offered.' }),
+  row(10, { type: 'agenda', title: 'Paint the fence green or leave it as it is', summary: 'The paint is there.' }),
+  row(11, { type: 'agenda', title: 'Phone file speed', summary: 'The same words as its topic.' }),
+  row(12, { type: 'agenda', title: 'Which band plays', summary: 'Two are free.', waiting: 'snoozed', snoozedUntil: new Date(NOW + 86_400_000).toISOString() }),
 ];
 // `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
 const OPEN = noRequests ? OPEN_ALL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_ALL;
