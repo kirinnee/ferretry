@@ -5,6 +5,7 @@ import { decodeLevelFrame, type StreamSnapshot } from '../../../contract/index.t
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { LockMark, setLockMark } from '../../../app/features/speaker-lock/lock-mark.tsx';
 import { LEVEL_COUNTS_NOW, LOCK_LEVELS, speakerStart } from '../../../app/features/speaker-lock/lock-level.ts';
+import { StrictnessRow } from '../../../app/features/speaker-lock/strictness-row.tsx';
 import { registerSpeakerLock } from '../../../app/features/speaker-lock/speaker-lock.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -261,5 +262,41 @@ describe('the small lock', () => {
     await interact(() => backdrop.dispatchEvent(new Event('pointerdown', { bubbles: true })));
     expect(menu()).toBeNull();
     expect(r.settingsStore.get().lockLevel).toBe('normal');
+  });
+});
+
+describe('the Settings row', () => {
+  test("is drawn only while Only my voice is on, says Normal at first, and a press on Strict changes the lock's word too", async () => {
+    const store = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+    setLockMark('ferret-1', { kind: 'locked', sentence: 'Locked to your voice' });
+    undo.push(() => setLockMark('ferret-1', null));
+    mounted = await mount(
+      <LiveVoiceSettingsProvider store={store}>
+        <StrictnessRow />
+        <LockMark ferretId="ferret-1" />
+      </LiveVoiceSettingsProvider>,
+    );
+    const radio = (level: string) => q(`input[type="radio"][value="${level}"]`) as HTMLInputElement | null;
+    // The switch is off (the default): no row.
+    expect(mounted.container.textContent).not.toContain('How strict');
+    expect(radio('normal')).toBeNull();
+
+    await interact(() => store.update({ lockToMyVoice: true }));
+    expect(mounted.container.textContent).toContain('How strict');
+    expect(mounted.container.textContent).toContain('The usual balance.');
+    expect(mounted.container.textContent).toContain(LEVEL_COUNTS_NOW);
+    expect(radio('normal')?.checked).toBe(true);
+    expect(must(q('.fy-speaker-mark__button'), 'the lock').textContent).toBe('Normal');
+
+    await interact(() => must(radio('strict'), 'the Strict choice').click());
+    expect(store.get().lockLevel).toBe('strict');
+    expect(radio('strict')?.checked).toBe(true);
+    expect(mounted.container.textContent).toContain('Keeps other voices out more often');
+    expect(must(q('.fy-speaker-mark__button'), 'the lock').textContent).toBe('Strict');
+
+    await interact(() => store.update({ lockToMyVoice: false }));
+    expect(mounted.container.textContent).not.toContain('How strict');
+    // The choice is kept while the switch is off (it is the person's, not the switch's).
+    expect(store.get().lockLevel).toBe('strict');
   });
 });
