@@ -354,6 +354,63 @@ describe('telling the owner and taking it back', () => {
     should(raised[0]).match(/\[masked\]/u);
   });
 
+  it('should mask a secret of two lines whole: the mask gets the raw words, not words with the line break turned into a space', async () => {
+    // Arrange: a made-up key file of three lines that begins before the cut; the mask knows it only as it was written
+    const secret = 'FAKE-KEY-LINE-ONE-0123456789\nFAKE-KEY-LINE-TWO-0123456789\nFAKE-KEY-LINE-THREE-0123';
+    const condition = `${'a'.repeat(100)} ${secret} in its env`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => text.split(secret).join('[masked]'),
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/FAKE-KEY/u);
+    should(raised[0]).match(/\[masked\]/u);
+  });
+
+  it('should leave words over the bound out whole: they are never cut before the mask, and the mask never sees a cut text', async () => {
+    // Arrange: far more words than the bound, a made-up secret begins early and runs past it
+    const condition = `the build, with FAKE-SECRET-${'0123456789'.repeat(600)} in its env`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const seenByMask: number[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => {
+          seenByMask.push(text.length);
+          return text;
+        },
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/FAKE-SECRET|the build/u);
+    should(seenByMask).eql([]);
+  });
+
   it('should leave the ferret own words out, and still tell, when the mask fails: nothing unmasked is ever told', async () => {
     // Arrange
     const sessions = [
