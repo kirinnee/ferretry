@@ -1,0 +1,153 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  agendaAnswerMessage,
+  agendaReMessage,
+  COMMIT_ORDER,
+  COMMIT_PRESS,
+  deliveryText,
+  readAgendaReply,
+} from '../../../contract/v2/index.ts';
+
+/**
+ * The owner's reply on an item, read back from the chat: ONE reader for the four shapes a reply stands in. Every shape is made here
+ * by the WRITER of it (never typed out by hand), with invented words only.
+ */
+
+const TITLE = 'Which colour for the teapot lid?';
+
+describe('readAgendaReply: the composer\'s plain form ("^A6 words")', () => {
+  test('one reference at the front, then the words', () => {
+    const read = readAgendaReply('^A6 Go with the blue one, please.');
+    expect(read?.parts).toEqual([{ kind: 're', items: [{ id: 'A6' }], words: 'Go with the blue one, please.' }]);
+  });
+
+  test("several references at the front are all the card's items", () => {
+    const read = readAgendaReply('^A6, ^A7: both fine by me');
+    expect(read?.parts[0]?.items).toEqual([{ id: 'A6' }, { id: 'A7' }]);
+    expect(read?.parts[0]?.words).toBe('both fine by me');
+  });
+
+  test('a reference in the middle of a sentence is no card', () => {
+    expect(readAgendaReply('I think ^A6 was fine')).toBeUndefined();
+    expect(readAgendaReply('Hello there')).toBeUndefined();
+  });
+
+  test('an id that is only the start of a longer word is no reference', () => {
+    expect(readAgendaReply('^A6x is a typo')).toBeUndefined();
+  });
+});
+
+describe("readAgendaReply: the ask's own delivery", () => {
+  test('a chosen option, with the words typed after it', () => {
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue', text: 'Matches the spout.' }, 'owner');
+    expect(readAgendaReply(text)?.parts).toEqual([
+      { kind: 'answer', items: [{ id: 'A2', title: TITLE }], choice: 'Blue', words: 'Matches the spout.' },
+    ]);
+  });
+
+  test('a chosen option alone', () => {
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
+    expect(readAgendaReply(text)?.parts[0]).toEqual({
+      kind: 'answer',
+      items: [{ id: 'A2', title: TITLE }],
+      choice: 'Blue',
+      words: '',
+    });
+  });
+
+  test('the press "Commit it" says the press, not the standing order the ferret is told', () => {
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: COMMIT_PRESS }, 'owner');
+    expect(text).toContain(COMMIT_ORDER);
+    expect(readAgendaReply(text)?.parts[0]).toEqual({
+      kind: 'answer',
+      items: [{ id: 'A2', title: TITLE }],
+      choice: 'Commit it',
+      words: '',
+    });
+  });
+
+  test('a title that holds a bracket and a colon is still read whole', () => {
+    const title = 'Rename (the lid): yes or no?';
+    const text = deliveryText('^A9', title, { effect: 'choose', choice: 'Yes' }, 'owner');
+    expect(readAgendaReply(text)?.parts[0]?.items).toEqual([{ id: 'A9', title }]);
+  });
+
+  test('an approval and a rejection name the act', () => {
+    const approved = deliveryText('^A2', TITLE, { effect: 'approve', text: 'Fine.' }, 'owner');
+    expect(readAgendaReply(approved)?.parts[0]).toMatchObject({ kind: 'answer', act: 'approve', words: 'Fine.' });
+    const rejected = deliveryText('^A2', TITLE, { effect: 'reject' }, 'owner');
+    expect(readAgendaReply(rejected)?.parts[0]).toMatchObject({ kind: 'answer', act: 'reject', words: '' });
+  });
+
+  test('a done press and a needs-more-information press are their own kinds', () => {
+    expect(readAgendaReply(deliveryText('^A2', TITLE, { effect: 'done' }, 'owner'))?.parts[0]?.kind).toBe('done');
+    const info = deliveryText('^A2', TITLE, { effect: 'needs-info', text: 'Which teapot?' }, 'owner');
+    expect(readAgendaReply(info)?.parts[0]).toMatchObject({ kind: 'needs-info', words: 'Which teapot?' });
+  });
+
+  test('a dismissal', () => {
+    const text = deliveryText('^A2', TITLE, { effect: 'dismiss', text: 'Not needed any more.' }, 'owner');
+    expect(readAgendaReply(text)?.parts[0]).toEqual({
+      kind: 'dismissed',
+      items: [{ id: 'A2', title: TITLE }],
+      words: 'Not needed any more.',
+    });
+  });
+
+  test('a form answer keeps every line of it as the words', () => {
+    const text = deliveryText(
+      '^A4',
+      'Pick a size',
+      { effect: 'clarify', values: { size: 'Large', note: 'By Friday' } },
+      'owner',
+    );
+    expect(readAgendaReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'size: Large\nnote: By Friday' });
+  });
+
+  test('a burst of several replies is one card each, in order', () => {
+    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
+    const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes', text: 'Monday.' }, 'owner');
+    const read = readAgendaReply(`${first}\n\n${second}`);
+    expect(read?.parts.map(part => part.items[0]?.id)).toEqual(['A2', 'A3']);
+    expect(read?.parts[1]).toMatchObject({ choice: 'Yes', words: 'Monday.' });
+  });
+
+  test("a lead's act is never the owner's reply", () => {
+    const text = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'lead-1');
+    expect(readAgendaReply(text)).toBeUndefined();
+  });
+
+  test('a burst with one form it does not know is no card at all', () => {
+    const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'owner');
+    expect(readAgendaReply(`${first}\n\nand then some other words`)).toBeUndefined();
+  });
+});
+
+describe("readAgendaReply: the board's forms", () => {
+  test('an answer with its note, and a reply naming two items', () => {
+    const answer = readAgendaReply(agendaAnswerMessage({ id: 'A5', quote: TITLE }, 'Blue', 'Matches the spout.'));
+    expect(answer?.parts[0]).toEqual({
+      kind: 'answer',
+      items: [{ id: 'A5', title: TITLE }],
+      words: 'Blue',
+      note: 'Matches the spout.',
+    });
+    const re = readAgendaReply(
+      agendaReMessage(
+        [
+          { id: 'A5', quote: TITLE },
+          { id: 'A7', quote: 'Ship it?' },
+        ],
+        'Both are fine.',
+      ),
+    );
+    expect(re?.parts[0]?.items.map(item => item.id)).toEqual(['A5', 'A7']);
+    expect(re?.parts[0]?.words).toBe('Both are fine.');
+  });
+});
+
+describe('readAgendaReply: anything else is the words it is', () => {
+  test.each(['', 'Thanks!', 'The owner answered it already', '[unknown ^A1 «x»] y'])('%j', text => {
+    expect(readAgendaReply(text)).toBeUndefined();
+  });
+});

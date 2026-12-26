@@ -23,6 +23,7 @@ export {
   databaseName,
   daemonFerretScope,
   daemonOfClient,
+  Markdown,
   NeedLine,
   openRequest,
   ListRefresh,
