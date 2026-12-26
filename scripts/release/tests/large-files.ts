@@ -6,6 +6,7 @@
  */
 import { expect } from 'bun:test';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -219,7 +220,7 @@ export const largeFileRows = (
       const ran = ok(it.back());
       const aside = newerOf(it.home)[0] ?? '';
       expect(ran.last).toStartWith('✅ You are back.');
-      expect(ran.last).toContain(`1 large file(s) still lie in ${aside}`);
+      expect(ran.last).toContain(`1 large file still lies in ${aside}`);
       expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
       expect(existsSync(join(large(it.home, 'F1'), 'idB'))).toBe(false);
       expect(readFileSync(join(large(aside, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
@@ -242,6 +243,38 @@ export const largeFileRows = (
       expect(readFileSync(join(large(it.home, 'F1'), 'idB/film.bin'), 'utf8')).toBe(TWO);
       expect(existsSync(join(large(first, 'F1'), 'idB'))).toBe(false);
       expect(again.last).not.toContain('still lie');
+    });
+
+    test('a move that fails where find fails too (a folder nobody may read) does not stop the way back either', () => {
+      const it = make();
+      seed(it.home);
+      ok(it.update());
+      mkdirSync(large(copyOf(it.home), 'F1'), { recursive: true });
+      it.failMove('idB');
+      const locked = join(large(it.home, 'F1'), 'idB');
+      chmodSync(locked, 0o000);
+      try {
+        const ran = ok(it.back());
+        const aside = newerOf(it.home)[0] ?? '';
+        expect(ran.last).toStartWith('✅ You are back.');
+        expect(ran.last).toContain(`1 large file still lies in ${aside}`);
+        expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      } finally {
+        for (const aside of newerOf(it.home))
+          if (existsSync(join(large(aside, 'F1'), 'idB'))) chmodSync(join(large(aside, 'F1'), 'idB'), 0o755);
+        if (existsSync(locked)) chmodSync(locked, 0o755);
+      }
+    });
+
+    test('a large file that lies in the copy (made by an older line) comes back, and so does the one beside it', () => {
+      const it = make();
+      seed(it.home);
+      ok(it.update());
+      put(join(large(copyOf(it.home), 'F1'), 'idOld/old.bin'), 'in the copy');
+      ok(it.back());
+      expect(readFileSync(join(large(it.home, 'F1'), 'idOld/old.bin'), 'utf8')).toBe('in the copy');
+      expect(readFileSync(join(large(it.home, 'F1'), 'idA/clip.bin'), 'utf8')).toBe(ONE);
+      expect(statSync(join(large(it.home, 'F1'), 'idOld/old.bin')).nlink).toBe(1);
     });
   });
 };

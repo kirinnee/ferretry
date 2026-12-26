@@ -174,7 +174,7 @@ update_programs() {
   stop_ferretry
   echo "📦 Copying your data"
   said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
-  copy_folder "${home}" "${copy}.part"
+  copy_folder "${home}" "${copy}.part" leave-out
   still_stopped
   mv -T "${copy}.part" "${copy}"
   keep_programs
@@ -300,7 +300,7 @@ go_back() {
   echo "📝 6. It deletes nothing."
   echo "📝 Press Enter to go back, or Ctrl-C to leave everything as it is."
   read -r _ || fail "nobody answered: run it in a terminal"
-  need_space "${copy}"
+  need_space "${copy}" whole
 
   # Whole second ones of both first, so the folder is missing only between two renames and the copy itself stays.
   said="Nothing was changed. An unused second copy is at ${second}: you may delete it"
@@ -472,12 +472,12 @@ apart_folders() {
 # The kB of folder $1 without them: all of it, less each of them by name (du's own --exclude would match across a slash).
 size_without() {
   local total="" kind path
-  total="$({ du -sk "$1" 2>/dev/null || true; } | awk '{ print $1 + 0 }')"
+  total="$({ du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')"
   total="${total:-0}"
   for kind in large uploads; do
     while IFS= read -r path; do
       [ -n "${path}" ] || continue
-      total=$((total - $({ du -sk "${path}" 2>/dev/null || true; } | awk '{ print $1 + 0 }')))
+      total=$((total - $({ du -sk "${path}" 2>/dev/null || true; } | awk 'END { print $1 + 0 }')))
     done < <(apart_folders "$1" "${kind}")
   done
   [ "${total}" -ge 0 ] || total=0
@@ -502,6 +502,14 @@ say_large() {
   fi
 }
 
+# How many files lie in folder $1, at least one: a folder nobody may read still holds something. A find that fails ends nothing.
+count_files() {
+  local n
+  n="$({ find "$1" -type f 2>/dev/null || true; } | awk 'END { print NR }')"
+  [ "${n}" -ge 1 ] || n=1
+  printf '%s\n' "${n}"
+}
+
 # After the older data stands in place, and before anything starts: the large files go over to it by rename, also from the folder of an
 # earlier way back that was cut off (every folder ${home}-newer-*, the newest first). Only for a ferret the older data knows, never through
 # a link, never over a name that is there (that one stays). A move that fails ends nothing: `large_note` then says where files still lie.
@@ -520,7 +528,7 @@ take_large_over() {
       if [ -L "${there}/attachments" ]; then continue; fi
       if [ ! -e "${there}/attachments" ]; then
         if ! mkdir -m 700 "${there}/attachments" 2>/dev/null; then
-          left=$((left + $(find "${session}/attachments/large" -type f 2>/dev/null | awk 'END { print NR }')))
+          left=$((left + $(count_files "${session}/attachments/large")))
           continue
         fi
       fi
@@ -529,7 +537,7 @@ take_large_over() {
       if [ ! -e "${there}/attachments/large" ]; then
         # Not there yet: the whole folder in one rename.
         mv -T "${session}/attachments/large" "${there}/attachments/large" 2>/dev/null ||
-          left=$((left + $(find "${session}/attachments/large" -type f 2>/dev/null | awk 'END { print NR }')))
+          left=$((left + $(count_files "${session}/attachments/large")))
         continue
       fi
       plain_dir "${there}/attachments/large" || continue
@@ -537,11 +545,15 @@ take_large_over() {
         plain_dir "${one}" || continue
         if [ -e "${there}/attachments/large/${one##*/}" ] || [ -L "${there}/attachments/large/${one##*/}" ]; then continue; fi
         mv -T "${one}" "${there}/attachments/large/${one##*/}" 2>/dev/null ||
-          left=$((left + $(find "${one}" -type f 2>/dev/null | awk 'END { print NR }')))
+          left=$((left + $(count_files "${one}")))
       done
     done
     if [ "${left}" -gt 0 ]; then
-      large_note="${large_note}. ${left} large file(s) still lie in ${from}"
+      if [ "${left}" = 1 ]; then
+        large_note="${large_note}. 1 large file still lies in ${from}"
+      else
+        large_note="${large_note}. ${left} large files still lie in ${from}"
+      fi
     fi
   done
   return 0
@@ -550,7 +562,7 @@ take_large_over() {
 # Room for one more copy of $1 and as much again left over (a full disk would stop Ferretry itself), and 3 GB for the new version on its way
 # and the programs from before.
 need_space() {
-  needed="$(size_without "$1" | awk '{ print $1 * 2 + 3145728 }')"
+  needed="$(if [ "${2:-}" = whole ]; then { du -sk "$1" 2>/dev/null || true; } | awk 'END { print $1 + 0 }'; else size_without "$1"; fi | awk '{ print $1 * 2 + 3145728 }')"
   free="$(df -Pk "$(dirname "${home}")" | awk 'NR == 2 { print $4 }')"
   [ "${free}" -gt "${needed}" ] || fail "not enough free disk space: $((needed / 1024)) MB needed, $((free / 1024)) MB free"
 }
@@ -558,9 +570,11 @@ need_space() {
 # Folder $1 to $2. tar and not cp: ferrets go on writing, and a file that changes or disappears under tar is its exit 1, while everything that
 # makes a bad copy (a full disk above all) is 2.
 copy_folder() {
+  local omit=()
+  [ "${3:-}" != leave-out ] || omit=(--anchored --no-wildcards-match-slash '--exclude=./state/ferrets/sessions/*/attachments/large' '--exclude=./state/ferrets/sessions/*/uploads')
   mkdir -m 700 "$2"
   set +e
-  tar -C "$1" --anchored --no-wildcards-match-slash '--exclude=./state/ferrets/sessions/*/attachments/large' '--exclude=./state/ferrets/sessions/*/uploads' --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
+  tar -C "$1" "${omit[@]}" --warning=no-file-changed --warning=no-file-removed --warning=no-file-ignored -cf - . | tar -C "$2" -xpf -
   parts=("${PIPESTATUS[@]}")
   set -e
   if [ "${parts[0]}" -gt 1 ] || [ "${parts[1]}" != 0 ]; then fail "the copy failed"; fi
