@@ -261,7 +261,8 @@ export class DirectRuntimeControlService {
     const sameModel = model === undefined || model === runningModel(view);
     const sameEffort = effort === undefined || effort === runningEffort(view);
     if (sameModel && sameEffort) return undefined;
-    return { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
+    // Only what differs: a model the ferret already runs is not told again (that would reset an agent's own level for it).
+    return { ...(sameModel ? {} : { model }), ...(sameEffort ? {} : { effort }) };
   }
 
   async #view(): Promise<FerretView> {

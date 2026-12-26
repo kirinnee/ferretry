@@ -156,7 +156,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   const inspect = async (id: SessionId, { config, state }: MoveSubject, requesterPid?: number) => {
     // A harness with no family is refused by name BEFORE anything is read or touched, as a preflight refusal: the route
     // answers it as a stated 409 and the replay slot stays free, never a 500 that a destroyed pane would have earned.
-    const harness = transcriptHarnessOf(id, config.harness);
+    const harness = transcriptHarnessOf(id, config.harness, parts.preflight.knows(config.harness));
     return await parts.preflight.inspect(
       {
         sessionId: id,
@@ -174,10 +174,7 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
       // with none reads as an empty tail, which classifies every open tool `unknown` and refuses
       // the move — the same fail-closed answer this call gave before, now reached only when
       // the evidence is genuinely absent rather than always.
-      await parts.transcripts.tail({
-        sessionId: id,
-        harness,
-      }),
+      harness === undefined ? [] : await parts.transcripts.tail({ sessionId: id, harness }),
       requesterPid === undefined ? {} : { requesterPid },
     );
   };
@@ -408,10 +405,13 @@ function blockersOf(described: {
  */
 type TranscriptHarness = Parameters<MoveTranscriptTail['tail']>[0]['harness'];
 
-function transcriptHarnessOf(id: SessionId, harness: string): TranscriptHarness {
+function transcriptHarnessOf(id: SessionId, harness: string, known: boolean): TranscriptHarness | undefined {
   try {
     return byRecordedHarness(harness, { claude: () => 'claude' as const, codex: () => 'codex' as const });
   } catch (error) {
+    // An agent a plugin answers for but that has no transcript family (an ACP agent) is judged by its state, its runner and its process
+    // tree: it has no transcript to join open tools against, which reads as none (never as Claude's). A key nobody answers for is still refused.
+    if (error instanceof UnsupportedHarnessFamilyError && known) return undefined;
     if (error instanceof UnsupportedHarnessFamilyError)
       throw new SessionMoveError(
         'harness_mismatch',

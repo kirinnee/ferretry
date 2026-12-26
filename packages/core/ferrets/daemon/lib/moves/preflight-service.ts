@@ -115,6 +115,11 @@ export class MovePreflight {
     private readonly factsOf: (harness: string) => HarnessFacts | undefined,
   ) {}
 
+  /** Whether a harness plugin answers for this key: an agent with no transcript family (an ACP agent) is still one the gate can look at. */
+  knows(harness: string): boolean {
+    return this.factsOf(harness) !== undefined;
+  }
+
   /** `chatTail` is the transcript window the session's open tool ids are joined against. */
   async inspect(
     view: MoveTargetView,
