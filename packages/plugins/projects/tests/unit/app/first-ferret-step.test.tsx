@@ -205,6 +205,100 @@ describe('the First ferret step: an event during the first read', () => {
   });
 });
 
+describe('the First ferret step that already says it FAILED hears the tools come back', () => {
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const promise = new Promise<void>(resolve => (open = resolve));
+    return { promise, open };
+  };
+  const failed = (mounted: Mounted) => mounted.container.querySelector('[data-first-ferret-failed]');
+  const dropdown = (mounted: Mounted) => mounted.container.querySelector('[data-first-ferret-runtime]');
+  const turns = () => interact(async () => new Promise(resolve => setTimeout(resolve, 10)));
+
+  it('(a) the first read failed, then the machine says its runtimes moved: tools and folders are drawn, no press (red before: the failure stayed)', async () => {
+    const calls: Call[] = [];
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted(
+      {
+        [SCAN]: scan(['/work/atlas']),
+        [RUNTIMES]: () => {
+          asked += 1;
+          return asked === 1 ? refusal(502, 'relay dropped') : catalog(CLAUDE, CODEX);
+        },
+        [LIST]: [],
+        [FOLDERS]: home,
+      },
+      calls,
+    );
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => failed(mounted) !== null, 'the page says it failed', interact);
+    expect(dropdown(mounted)).toBeNull();
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => dropdown(mounted) !== null, 'the tools, without a press of Try again', interact);
+    expect(failed(mounted)).toBeNull();
+    // Folders and tools were both read anew, as Try again does.
+    expect(calls.filter(call => call.route === SCAN).length).toBeGreaterThanOrEqual(2);
+    expect(mounted.container.textContent).toContain('atlas');
+    await mounted.unmount();
+  });
+
+  it('(b) the first read FAILS while the event read is on its way, which then lands well: the same (red before: the failure stayed)', async () => {
+    const first = gate();
+    const event = gate();
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted({
+      [SCAN]: scan(['/work/atlas']),
+      [RUNTIMES]: async () => {
+        asked += 1;
+        if (asked === 1) {
+          await first.promise;
+          return refusal(502, 'relay dropped');
+        }
+        if (asked === 2) await event.promise;
+        return catalog(CLAUDE, CODEX);
+      },
+      [LIST]: [],
+      [FOLDERS]: home,
+    });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => asked === 1, 'the first read is asked', interact);
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await settleUntil(() => asked === 2, 'the event read is asked', interact);
+    first.open();
+    await settleUntil(() => failed(mounted) !== null, 'the first read failed: the page says so', interact);
+    event.open();
+    await turns();
+    await settleUntil(() => dropdown(mounted) !== null, 'the tools, without a press of Try again', interact);
+    expect(failed(mounted)).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('an event read that FAILS changes nothing on a failed page: no read loop, the sentence stays', async () => {
+    let asked = 0;
+    const recorder = stepRecorder('client');
+    const client = scripted({
+      [SCAN]: scan(['/work/atlas']),
+      [RUNTIMES]: () => {
+        asked += 1;
+        return refusal(502, 'relay dropped');
+      },
+      [LIST]: [],
+      [FOLDERS]: home,
+    });
+    const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+    await settleUntil(() => failed(mounted) !== null, 'the page says it failed', interact);
+    await interact(async () => emit(client, { runtimes: ['codex-default'], profiles: [], modelSets: [] }));
+    await turns();
+    const readsAfterEvent = asked;
+    await turns();
+    expect(asked, 'no further reads without a press').toBe(readsAfterEvent);
+    expect(failed(mounted)).not.toBeNull();
+    await mounted.unmount();
+  });
+});
+
 describe('the First ferret step names runtimes as Settings does', () => {
   it('asks for the names the owner gave: a runtime renamed "Work" is "Work", the other on its login "Claude"', async () => {
     // The daemon as the real one answers: no names asked, no label in the answer.
@@ -240,7 +334,7 @@ describe('the First ferret step', () => {
 
   it('chooses the top scan folder, then a new empty project as the last row', async () => {
     const { mounted } = await open({});
-    expect(chosenRow(mounted)).toContain('atlas');
+    expect(chosenRow(mounted)).toContain('/work/atlas');
     const rows = [...mounted.container.querySelectorAll('input[type="radio"]')];
     expect(rows).toHaveLength(3);
     expect(rows.at(-1)?.closest('label')?.textContent).toContain('A new empty project');
