@@ -5,7 +5,8 @@
  * own words. Made-up content.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
@@ -40,6 +41,8 @@ const leave = async (): Promise<void> => {
   await mounted?.unmount();
   mounted = null;
 };
+// What another suite pressed a moment ago did not lead to these pages.
+beforeEach(() => answeredNotice.clear());
 afterEach(async () => {
   await leave();
   globalThis.localStorage.clear();
