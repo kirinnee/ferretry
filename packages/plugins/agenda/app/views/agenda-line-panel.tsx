@@ -76,9 +76,20 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           count={count}
           groups={groups}
           id={sheet}
-          onAll={cut ? () => openItem({ daemon }) : undefined}
+          onAll={
+            cut
+              ? () => {
+                  close();
+                  openItem({ daemon });
+                }
+              : undefined
+          }
           onClose={close}
-          onOpen={(row, board) => openItem({ daemon, ferret: board, ask: row.id, alone: true })}
+          // The chat stays under the overlay, and an open list would stay with it.
+          onOpen={(row, board) => {
+            close();
+            openItem({ daemon, ferret: board, ask: row.id, alone: true });
+          }}
           runtime={runtime}
         />
       ) : null}
