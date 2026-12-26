@@ -200,11 +200,23 @@ const isOwnSpoken = (message: QueuedMessage): boolean =>
  * a queue that cancelled or gave the message up keeps the tombstone. A typed message keeps today's rule.
  */
 const revived = (row: LedgerSendRecord, message: QueuedMessage, takenBack: ReadonlySet<string>): LedgerSendRecord => {
-  if (row.withdrawn !== true || !isOwnSpoken(message) || takenBack.has(row.sendId)) return row;
-  const live = message.state === 'queued' || message.state === 'typing' || isQueueArrived(message.state);
-  if (!live) return row;
-  const { withdrawn: _withdrawn, ...open } = row;
+  if (!isOwnSpoken(message)) return row;
+  const waiting = message.state === 'queued' || message.state === 'typing';
+  const said = waiting ? inSaidOrder(row, message) : row;
+  if (row.withdrawn !== true || takenBack.has(row.sendId)) return said;
+  if (!waiting && !isQueueArrived(message.state)) return row;
+  const { withdrawn: _withdrawn, ...open } = said;
   return { ...open, fate: 'accepted' };
+};
+
+/**
+ * A spoken line that is tried again is accepted again, so the ledger's time is that of its LAST try: lines that still
+ * wait would then change their order whenever the first one is tried again. While it waits, a line is placed by the
+ * time it was SAID, which the queue keeps (`enqueuedAt`).
+ */
+const inSaidOrder = (row: LedgerSendRecord, message: QueuedMessage): LedgerSendRecord => {
+  const said = Date.parse(message.enqueuedAt);
+  return Number.isFinite(said) && said < Date.parse(row.acceptedAt) ? { ...row, acceptedAt: message.enqueuedAt } : row;
 };
 
 /** Takes the pieces of a ledger row that contradict "the agent has it" off a row that arrived. */
