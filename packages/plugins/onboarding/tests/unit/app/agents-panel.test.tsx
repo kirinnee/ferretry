@@ -18,6 +18,7 @@ afterEach(async () => {
   await view?.unmount();
   view = undefined;
   held.save = null;
+  held.nexts = 0;
 });
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
@@ -110,11 +111,14 @@ const machine = (
   };
 };
 
-const held: { save: (() => Promise<void>) | null } = { save: null };
+const held: { save: (() => Promise<void>) | null; nexts: number } = { save: null, nexts: 0 };
 const step = {
   ready: () => undefined,
   segment: {},
   remember: () => undefined,
+  next: () => {
+    held.nexts += 1;
+  },
   commit: (save: (() => Promise<void>) | null) => {
     held.save = save;
   },
@@ -161,6 +165,7 @@ describe('the AI tools panel over the shared scan', () => {
     // The first read, and one more for the pages after the install.
     await settle();
     expect(scans()).toBe(2);
+    expect(held.nexts).toBe(1);
   });
 
   it("a failed install keeps the page and says the daemon's sentence, with the command to run by hand", async () => {
