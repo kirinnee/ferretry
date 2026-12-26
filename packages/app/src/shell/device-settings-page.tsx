@@ -49,6 +49,8 @@ export function DeviceSettingsPage() {
   return (
     <section className="fy-page">
       <h1>This device</h1>
+      {/* The computers come first on this page: with none answering, removing one or pairing another is what a person came for. */}
+      <ComputersList />
       {/* The way back: each paired daemon keeps its own settings (what it runs, who may reach it), apart from these. */}
       {daemons.length === 0 ? null : (
         <ul className="fy-settings-daemons" aria-label="Daemon settings">
@@ -63,7 +65,7 @@ export function DeviceSettingsPage() {
       )}
       {/* With no machine to hold the sections, the recovery page keeps both: how it looks, then the device itself. */}
       <AppearanceSettingsBody />
-      <DeviceSettingsBody />
+      <DeviceSettingsBody computers={false} />
     </section>
   );
 }
@@ -86,14 +88,14 @@ export function AppearanceSettingsBody() {
  * reaches the machine, installing the app, what it stores. Drawn by the bare device page and by the section of a
  * machine's Settings alike. How it LOOKS is the Appearance page.
  */
-export function DeviceSettingsBody() {
+export function DeviceSettingsBody({ computers = true }: { readonly computers?: boolean } = {}) {
   const { layout, plan, scroll } = useShell();
   const themeLeftOut = useThemeLeftOut();
   const colours = themeLeftOut.filter(token => (COLOUR_TOKENS as readonly string[]).includes(token)).length;
   return (
     <>
       {/* Every computer this device knows, with its state and a Remove: this device's own, so it needs no computer to answer. */}
-      <ComputersList />
+      {computers ? <ComputersList /> : null}
       {/* Panels plugins declare in device.settings (S4, M3): no machine needed, by order. */}
       <DevicePanels slot="device.settings" except={APPEARANCE_PANELS} />
       <HomeMachineSettings />
