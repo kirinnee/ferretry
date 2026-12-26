@@ -3,6 +3,7 @@
  * and its helpers (until G1b), and does not re-export this.
  */
 export * from './agenda-reply.ts';
+export * from './answer-right.ts';
 export * from './answers.ts';
 export * from './api.ts';
 export * from './authority.ts';

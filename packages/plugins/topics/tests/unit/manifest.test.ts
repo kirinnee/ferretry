@@ -33,9 +33,17 @@ describe('the Topics manifest', () => {
     ]);
     expect(manifest.ui.screens[0]?.nav).toMatchObject({ label: 'Topics', insteadOf: 'agenda.agenda' });
   });
-  test('needs Asks and has no verb or capability of its own yet', () => {
+  test('needs Asks and has no verb of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
     expect('cli' in manifest.actions).toBe(false);
-    expect(manifest.actions.routes.every(route => route.capability === undefined)).toBe(true);
+  });
+  test('the two doors that write a topic ask for the grant alone, and reading asks for nothing', () => {
+    expect(manifest.actions.routes.filter(route => route.capability !== undefined).map(route => route.key)).toEqual([
+      'POST /v1/topics',
+      'PUT /v1/topics/:id',
+    ]);
+    for (const route of manifest.actions.routes)
+      if (route.capability !== undefined)
+        expect(route.capability).toMatchObject({ capability: 'fleet', axis: 'configure', grantOnly: true });
   });
 });
