@@ -8,9 +8,8 @@
  *
  * The address is the item's own page, `/d/<daemon>/agenda/<ferret>/<ask>`. The page is by ask id: its ferret segment only names
  * the conversation drawn under it, so it is the ferret that raised the ask, else the chat the token was clicked in. A click is an
- * in-app navigation (a running call goes on, and Back returns to the chat). A TOPIC is read, not answered: its name in a chat shows it in that
- * chat's Topics tab, and only where there is no such tab does it open by address (`topicAddress`). A topic's own token is `#T12`, proved by
- * the Topics plugin; `^A12` in an old text names the same topic for ever, so it is answered here too.
+ * in-app navigation (a running call goes on, and Back returns to the chat). A TOPIC is no item: its token is `#T12`, proved by the Topics
+ * plugin, and `^A12` where `A12` is a topic stays text.
  */
 
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -21,8 +20,6 @@ import {
   createAskedProof,
   type ReferenceProof,
   type ReferenceProofScope,
-  showTopicHere,
-  topicAddress,
 } from '@ferretry/app';
 import type { AgendaCall } from './lib/agenda-call.ts';
 import { askTargetPath } from './lib/agenda-link.ts';
@@ -38,16 +35,12 @@ interface ProofClient extends AgendaCall {
   readonly feed?: AskedProofOptions<unknown>['feed'];
 }
 
-/** One daemon's proof of its asks. `showTopic` is how a topic is shown beside the chat (the shell's; a test hands its own). */
-export const attentionProof = (
-  client: ProofClient,
-  daemon: string,
-  showTopic: typeof showTopicHere = showTopicHere,
-): ReferenceProof => {
+/** One daemon's proof of its asks. */
+const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => {
   const { found, ...asked } = createAskedProof({
     read: async id => {
       const ask = await readAsk(client, id);
-      return { from: ferretOf(ask), topic: ask.type === 'topic' };
+      return ask.type === 'topic' ? undefined : { from: ferretOf(ask) };
     },
     changes: onChange => client.subscribe?.(AsksChangedV2, change => onChange(change?.ask)) ?? (() => undefined),
     feed: client.feed,
@@ -62,16 +55,9 @@ export const attentionProof = (
         ? undefined
         : { key, state: 'open' };
     },
-    here: (key, { ferret }, opener) => {
-      if (found(key)?.topic !== true || ferret === undefined) return false;
-      // Words in a page laid over the chat: the tab under it would open out of sight.
-      if (opener?.closest('[data-overlay-screen]')) return false;
-      return showTopic({ daemon, ferret, topic: key });
-    },
     href: (key, scope) => {
       const answer = found(key);
       if (answer === undefined) return undefined;
-      if (answer.topic) return topicAddress({ daemon, ferret: answer.from, topic: key });
       const ferret = answer.from ?? scope.ferret;
       return ferret === undefined ? undefined : askTargetPath(daemon as DaemonId, ferret, key);
     },

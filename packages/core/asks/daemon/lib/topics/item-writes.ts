@@ -420,7 +420,7 @@ export async function replaceItem(
   const { item } = parsed;
   // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
   const off = topicsOff(ctx);
-  const unnamed = 'a rewrite names the topic it is on (`topic: A12`); an item never moves to another';
+  const unnamed = 'a rewrite names the topic it is on (`topic: T12`); an item never moves to another';
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];

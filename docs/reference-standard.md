@@ -139,9 +139,10 @@ command** in Claude Code and Codex, and an agent that typed one there ran it. Th
 A topic is `#TN`. Kirin asked for a sign of its own (26 December 2026: "topic should use a different sigil"): an agenda item asks
 something, a topic never does, and one sign for both made every topic read as a question.
 
-- **The number is the ask's.** Topics are kept among the asks and share their counter, so `#T12` is the topic kept as `A12`. Nothing is
-  stored or sent differently, and `^A12` in an old text still opens the same topic, for ever. The helpers are `topicReference` and
-  `askIdOfTopicReference` beside `askReference`.
+- **The number is the ask's.** Topics are kept among the asks and share their counter, so `#T12` is the topic kept as `A12`: the
+  store and the wire hold `A12`. In a text and in a command only `#T12` (a command also takes `T12`) names it. `^A12` where `A12` is a topic is
+  plain text, and a command that gets `A12` for a topic says to write `T12`. The helpers are `topicReference`, `askIdOfTopicReference` and
+  `requireTopicId` beside `askReference`.
 - **Proved by a topic only.** `#T3` where `A3` is an item stays text.
 - **No picker.** `#` is not in `DIRECT_REFERENCE_SIGILS` yet: a ferret's topics are not in the composer's catalog. A typed `#T12` links.
 - **`#` is a mark with a history here**: `#F12` became `&F12`, and projects chose `+` because `#` needs quoting. It comes back because every

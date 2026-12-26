@@ -3,7 +3,7 @@
 Asks holds two objects. A **topic** is the long-running record. An **agenda** is one ask or one update. The Work model is
 [ferretry-work.pages.dev](https://ferretry-work.pages.dev/model/#objects).
 
-Both are rows of the asks store (kind `topic` and `agenda`), so its number is an ask's: it is written `#T12` (`T12` in a command), kept as `A12`, and an old `^A12` and the `AskRef` a task keeps as `work.topic` still hold.
+Both are rows of the asks store (kind `topic` and `agenda`), so its number is an ask's: it is written `#T12` (`T12` in a command), kept as `A12`, which is also the `AskRef` a task keeps as `work.topic`.
 Neither can be raised: `RaiseInputSchema` refuses the two kinds, and each has its own whole-document write.
 
 ## Only their own verbs move them
@@ -233,7 +233,7 @@ ferret leads or raised: one open topic at once, by the same `TopicPage` (with no
 more than one as a list first, the archived ones under it; a row is the topic's mark, its title and one quiet line (`#T12 · started 3 d ago`).
 "← Topics" always leads to that list, so it can be found with one topic too.
 The topic on show stays on show when the ferret starts another or ends this one.
-A topic NAMED in the chat (`#T12`, or `^A12` in an old text) and pressed there opens in this tab, whoever leads it, and opens the side panel with it (`showTopicHere`, a `show-topic` request: a
+A topic NAMED in the chat (`#T12`) and pressed there opens in this tab, whoever leads it, and opens the side panel with it (`showTopicHere`, a `show-topic` request: a
 browser page a ferret opens is a `show-page`, and each panel answers only its own); where the
 chat is not on screen (the Inbox and its search, an item laid over the chat) the press goes to the chat of the topic's OWN ferret with that topic open
 beside it (`topicAddress`: `…/ferrets/<id>/chat?topic=A12`, acted on once for each visit), and Back leads to where the reader was. The page of its own (`/topic/A12`)
