@@ -43,6 +43,11 @@ while :; do
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   printf '{"type":"user","uuid":"fu%s-%s","parentUuid":null,"sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"text","text":"%s"}]}}\n' \
     "${n}" "${sid}" "${sid}" "${at}" "${esc}" >>"${transcript}"
-  printf 'working\n> '
+  case "${line}" in *WALK-BUSY*) busy=1 ;; esac
+  if [ "${busy:-0}" = 1 ]; then
+    printf '\n✽ Pontificating… (42s · ↓ 3.1k tokens · esc to interrupt)\n\n> '
+  else
+    printf 'working\n> '
+  fi
 done
 exec sleep 600
