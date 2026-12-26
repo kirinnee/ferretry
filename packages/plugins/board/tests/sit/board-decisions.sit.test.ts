@@ -104,7 +104,7 @@ const run = async (args: readonly string[], extra: Record<string, string>) => {
 describe('fy board decisions (SIT)', () => {
   it('asks the daemon for the topic’s decisions and draws them ranked, the one nobody asked about last', async () => {
     const { url, seen } = daemon();
-    const actual = await run(['board', 'decisions', '--topic', 'a1'], { FY_URL: url, FY_TOKEN: 'owner-token' });
+    const actual = await run(['board', 'decisions', '--topic', 't1'], { FY_URL: url, FY_TOKEN: 'owner-token' });
     should(actual.code).equal(0);
     should(actual.out)
       .match(/1\. \^A5 Pick one/u)

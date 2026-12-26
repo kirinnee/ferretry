@@ -88,6 +88,12 @@ const show = async (client: RulesClient, shut = false): Promise<Element> => {
   return mounted.container;
 };
 
+/** One of a rule's two acts, by its word (a rule's first button is the "…" of a phone). */
+const actOf = (root: Element, id: string, label: string): HTMLButtonElement | undefined =>
+  [...root.querySelectorAll<HTMLButtonElement>(`[data-rule="${id}"] [data-rule-acts] button`)].find(
+    each => each.textContent?.trim() === label,
+  );
+
 const press = async (root: Element, label: string): Promise<void> => {
   const button = [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === label);
   await interact(() => must(button, `a button "${label}"`).click());
@@ -147,7 +153,7 @@ describe('Rules you gave', () => {
       },
     );
     const root = await show(client);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R2"] button'), 'Change').click());
+    await interact(() => must(actOf(root, 'R2', 'Change'), 'Change').click());
     await settle();
     expect(must(root.querySelector<HTMLButtonElement>('[data-rules-toggle]'), 'the line').disabled).toBe(true);
     await type(root, 'New words for rule R2', 'Something else.');
@@ -232,7 +238,7 @@ describe('Rules you gave', () => {
       () => ({ rule: changed, inForce: [RULE_2, changed] }),
     );
     const root = await show(client);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] button'), 'Change').click());
+    await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     await type(root, 'New words for rule R1', 'Ask before any deploy.');
     await press(root, 'Save');
@@ -247,7 +253,7 @@ describe('Rules you gave', () => {
   it('the box holds 240 characters, and Save waits for words that are new and not empty', async () => {
     const { client } = scripted(() => ({ inForce: [RULE_1] }));
     const root = await show(client);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] button'), 'Change').click());
+    await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     const box = must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
     expect(box.maxLength).toBe(240);
@@ -262,6 +268,38 @@ describe('Rules you gave', () => {
     expect(save()?.disabled).toBe(false);
   });
 
+  it('puts Change and Remove behind one "…" on a phone: the app’s menu names the rule in each entry, and an act closes it', async () => {
+    const { client } = scripted(() => ({ inForce: [RULE_1, RULE_2] }));
+    const root = await show(client);
+    const entries = () =>
+      [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent?.trim());
+    const more = must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] [data-rule-more]'), 'the "…"');
+    expect(more.getAttribute('aria-label')).toBe('Change or remove R1');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(entries()).toEqual([]);
+    await interact(() => more.click());
+    await settle();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    // The entries say WHOSE they are: the menu may hang over the next rule.
+    expect(entries()).toEqual(['Change R1', 'Remove R1']);
+    // Escape shuts it, and the rule is not touched.
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await settle();
+    expect(entries()).toEqual([]);
+    await interact(() => more.click());
+    await settle();
+    const change = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      each => each.textContent?.trim() === 'Change R1',
+    );
+    await interact(() => must(change, 'Change R1').click());
+    await settle();
+    expect(entries()).toEqual([]);
+    expect(root.querySelector('[data-rule="R1"] [data-rule-acts]')).toBeNull();
+    expect(root.querySelector('[data-rule="R1"] textarea')).not.toBeNull();
+  });
+
   it('Remove asks once: the first press sends nothing, Keep goes back, Yes sends one drop', async () => {
     const { client, calls } = scripted(
       () => ({ inForce: [RULE_1, RULE_2] }),
@@ -269,7 +307,7 @@ describe('Rules you gave', () => {
     );
     const root = await show(client);
     const removeOf = (id: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>(`[data-rule="${id}"] button`)].find(
+      [...root.querySelectorAll<HTMLButtonElement>(`[data-rule="${id}"] [data-rule-acts] button`)].find(
         each => each.textContent?.trim() === 'Remove',
       );
     await interact(() => must(removeOf('R1'), 'Remove').click());
@@ -296,7 +334,7 @@ describe('Rules you gave', () => {
       },
     );
     const root = await show(client);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] button'), 'Change').click());
+    await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     await type(root, 'New words for rule R1', 'Something else.');
     await press(root, 'Save');
@@ -339,8 +377,7 @@ describe('Rules you gave', () => {
       },
     );
     const root = await show(client);
-    const change = (id: string) =>
-      must(root.querySelector<HTMLButtonElement>(`[data-rule="${id}"] button`), `Change of ${id}`);
+    const change = (id: string) => must(actOf(root, id, 'Change'), `Change of ${id}`);
     await interact(() => change('R1').click());
     await settle();
     expect(document.activeElement?.tagName).toBe('TEXTAREA');
@@ -385,7 +422,7 @@ describe('Rules you gave', () => {
       },
     );
     const root = await show(client);
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] button'), 'Change').click());
+    await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
     await settle();
     await type(root, 'New words for rule R1', 'Something else.');
     await press(root, 'Save');

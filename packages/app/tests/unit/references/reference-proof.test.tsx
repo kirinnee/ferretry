@@ -65,7 +65,15 @@ const last = () => seen.at(-1);
 
 describe('the kinds, one owner each', () => {
   test('terminals and pages are two kinds: a hook name with two providers is nobody', () => {
-    expect([...REFERENCE_PROOF_KINDS]).toEqual(['project', 'task', 'attention', 'skill', 'terminal', 'browser']);
+    expect([...REFERENCE_PROOF_KINDS]).toEqual([
+      'project',
+      'task',
+      'attention',
+      'topic',
+      'skill',
+      'terminal',
+      'browser',
+    ]);
     expect(referenceProofHookName('terminal')).toBe('conversation.reference-proof.terminal');
     expect(referenceProofHookName('browser')).toBe('conversation.reference-proof.browser');
   });

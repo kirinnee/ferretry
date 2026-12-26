@@ -5,7 +5,7 @@
 import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { AskRow } from '../../../contract/v2/index.ts';
-import { reasonOf } from '../asks/asks-api.ts';
+import { answerReasonOf } from '../asks/asks-api.ts';
 import { sinceLabel, untilLabel } from '../asks/asks-model.ts';
 import { whoAsks } from './requests-who.ts';
 import type { RequestRowsView } from './use-request-rows.ts';
@@ -25,7 +25,7 @@ function useAct(): {
       () => setBusy(false),
       (error: unknown) => {
         setBusy(false);
-        setFailed(reasonOf(error));
+        setFailed(answerReasonOf(error));
       },
     );
   };

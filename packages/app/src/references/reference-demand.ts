@@ -39,6 +39,8 @@ export const proofTokenOf = (
       return { kind: 'task', key: reference.id };
     case 'attention':
       return { kind: 'attention', key: reference.id };
+    case 'topic':
+      return { kind: 'topic', key: reference.id };
     case 'skill':
       return { kind: 'skill', key: reference.name };
     case 'project':
