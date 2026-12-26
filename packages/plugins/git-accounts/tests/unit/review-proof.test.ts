@@ -25,6 +25,7 @@ const facts = (
   }),
   task: async id => tasks.find(each => each.id === id),
   autonomy: async () => undefined,
+  topicsOn: async () => true,
   judgePassed: async (id, head) => head === HEAD && passed.includes(id),
 });
 

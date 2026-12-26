@@ -29,7 +29,7 @@ const displayNameOf = (name: string, project: string): string => {
 
 export class AsksSpecTopics implements SpecTopics {
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic'>,
+    private readonly asks: Pick<AsksApiV2, 'topicFields' | 'standingTopic' | 'topicsOnFor'>,
     private readonly projectName: (project: BoardProjectId) => Promise<string> = async project => project,
   ) {}
 
@@ -56,12 +56,15 @@ export class AsksSpecTopics implements SpecTopics {
     }
   }
 
-  async fieldsOf(topic: AskRef): Promise<TopicFields | undefined> {
+  async fieldsOf(topic: AskRef, ferret?: string): Promise<TopicFields | undefined> {
     const id = AskIdSchema.safeParse(topic.id);
     if (!id.success) return undefined;
     try {
       const found = await this.asks.topicFields?.(id.data);
-      return found === undefined ? undefined : { autonomy: found.autonomy, pinned: found.pinned };
+      if (found === undefined) return undefined;
+      // The ferret that sends the plan has Topics off (or it cannot be read): the stored word reads as "ask", as with the plugin off.
+      const shut = ferret !== undefined && !((await this.asks.topicsOnFor?.(ferret).catch(() => false)) ?? true);
+      return { autonomy: shut && found.autonomy === 'own' ? 'ask' : found.autonomy, pinned: found.pinned };
     } catch {
       return undefined;
     }

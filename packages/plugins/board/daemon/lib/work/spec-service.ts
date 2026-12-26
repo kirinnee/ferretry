@@ -100,7 +100,8 @@ export interface SpecTopics {
   /** Whether topics are switched off on this machine: the owner is then asked with no topic, never not at all. */
   off(): boolean;
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
-  fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
+  /** `ferret`: who sends the plan; while its Topics are off a stored "own" reads as "ask". */
+  fieldsOf(topic: AskRef, ferret?: string): Promise<TopicFields | undefined>;
   /**
    * The project's ONE standing topic for approvals, made once and reused (never one per task); `undefined` when there are no topics.
    * A task that was not started from a topic of its own is put on it, so the owner's yes reaches his inbox.
@@ -976,8 +977,9 @@ export class SpecService {
   /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
   private async decide(task: Task, markdown: string): Promise<Decided> {
     const work = task.work as WorkBlock;
-    const topic = (await this.topTask(task)).work?.topic;
-    const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
+    const top = await this.topTask(task);
+    const topic = top.work?.topic;
+    const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic, top.owner);
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
     // And a task about one of the four always comes to the owner, whoever had the idea and whatever the topic says. Two do not ask: what stops the
