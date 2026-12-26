@@ -36,24 +36,24 @@ const reload = async (): Promise<void> => {
   view = await mount(<WayBackScene />);
 };
 const q = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector);
-const link = (id: string) => q(`a[href$="/${id}"]`);
+const link = () => q('a[href$="/F1"]');
 const until = async (ready: () => boolean, what: string): Promise<void> =>
   await settleUntil(
     ready,
     () => `${what}; at ${window.location.pathname}: ${document.body.textContent?.slice(0, 200)}`,
     interact,
   );
-const follow = async (id: string, within = ''): Promise<void> => {
-  await until(() => q(`${within} a[href$="/${id}"]`) !== null, `the link to ${id}`);
-  await interact(() => must(q(`${within} a[href$="/${id}"]`), 'the link').click());
-  await until(() => q('.fy-board-detail__id')?.textContent === `&${id}`, `the card ${id}`);
+const open = async (): Promise<void> => {
+  await until(() => link() !== null, 'the card’s link');
+  await interact(() => must(link(), 'the link').click());
+  await until(() => q('.fy-board-detail__id')?.textContent === '&F1', 'the card');
 };
 const button = () => must(q('.fy-board-detail__close'), 'the card’s way out');
 const press = async (): Promise<void> => await interact(() => button().click());
 const back = async (): Promise<void> => await interact(() => window.history.back());
 /** The card has gone and the reader stands on `path`, with the card's link there again. */
 const standsOn = async (path: string): Promise<void> => {
-  await until(() => q('.fy-board-detail') === null && link('F1') !== null, `back on ${path}`);
+  await until(() => q('.fy-board-detail') === null && link() !== null, `back on ${path}`);
   expect(window.location.pathname).toBe(path);
 };
 
@@ -68,15 +68,14 @@ for (const size of [390, 1280]) {
     ] as const)
       it(`opened from ${name}: its button and Back both go there, also after a reload`, async () => {
         await start(path);
-        await follow('F1');
+        await open();
         expect(window.location.pathname).not.toBe(path);
-        expect(button().textContent).toBe(size === 390 ? 'Back' : '');
         await press();
         await standsOn(path);
-        await follow('F1');
+        await open();
         await back();
         await standsOn(path);
-        await follow('F1');
+        await open();
         await reload();
         await until(() => q('.fy-board-detail__id') !== null, 'the card after a reload');
         await press();
@@ -87,10 +86,10 @@ for (const size of [390, 1280]) {
       await start(TALK);
       await view?.unmount();
       await start(CHAT);
-      await follow('F1');
+      await open();
       await press();
       await standsOn(CHAT);
-      await follow('F1');
+      await open();
       await back();
       await standsOn(CHAT);
     });
@@ -110,7 +109,7 @@ for (const size of [390, 1280]) {
       await start(TALK);
       await view?.unmount();
       await start(PROJECT_PAGE);
-      await follow('F1');
+      await open();
       await interact(() => {
         const out = button();
         out.click();
@@ -118,7 +117,7 @@ for (const size of [390, 1280]) {
       });
       await standsOn(PROJECT_PAGE);
       // The same page may be left the same way again.
-      await follow('F1');
+      await open();
       await press();
       await standsOn(PROJECT_PAGE);
     });
@@ -128,10 +127,25 @@ for (const size of [390, 1280]) {
 it('a card opened from a card goes back to that one, then to the page the first was opened from', async () => {
   setWidth(1280);
   await start(PROJECT_PAGE);
-  await follow('F1');
-  await follow('F2', '.fy-board-detail');
+  await open();
+  await until(() => q('[data-kind="children"] button') !== null, 'the child in the first card');
+  await interact(() => must(q('[data-kind="children"] button'), 'the child').click());
+  await until(() => q('.fy-board-detail__id')?.textContent === '&F2', 'the child card');
   await press();
   await until(() => q('.fy-board-detail__id')?.textContent === '&F1', 'the first card');
   await press();
   await standsOn(PROJECT_PAGE);
+});
+
+it('says Back on a phone, and on a wide window the X beside the Board says it closes the task', async () => {
+  for (const [size, words, name] of [
+    [390, 'Back', 'Back'],
+    [1280, '', 'Close the task'],
+  ] as const) {
+    setWidth(size);
+    await start(PROJECT_PAGE);
+    await open();
+    expect([button().textContent, button().getAttribute('aria-label')]).toEqual([words, name]);
+    await view?.unmount();
+  }
 });
