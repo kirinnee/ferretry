@@ -32,7 +32,6 @@ import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
 import { RefusedAnswers } from './refused-answers.tsx';
-import { SortButton } from './sort-button.tsx';
 
 const EMPTY: Readonly<Record<InboxFilter, string>> = {
   needs: 'All done. Nothing needs an answer.',
@@ -58,7 +57,7 @@ export function InboxPlace({
   onOpen,
   onOpenTopic,
   onStale,
-  onSort,
+  onSortable,
 }: {
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
@@ -73,8 +72,8 @@ export function InboxPlace({
   readonly onOpenTopic: (topic: AskRow) => void;
   /** An answer was refused because the round changed: the row's button no longer stands for anything. */
   readonly onStale: (id: string) => void;
-  /** Opens the card deck over these rows (Needs an answer and Updates only; Later and Done are not waiting). */
-  readonly onSort: (rows: readonly AskRow[]) => void;
+  /** Tells the page which rows "Sort quickly" (in the head's menu) would open the deck over: Needs an answer and Updates only; Later and Done are not waiting. */
+  readonly onSortable: (rows: readonly AskRow[] | undefined) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
@@ -86,6 +85,12 @@ export function InboxPlace({
   const kept = useMemo(() => allRefusals.filter(each => each.daemonId === daemon), [allRefusals, daemon]);
   const rows = filter === 'done' ? doneOf(closed.list.rows) : refusedFirst(inboxRows(open.list.rows, filter), kept);
   const counts = inboxCounts(open.list.rows);
+  const sortKey = rows.map(each => each.id).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are compared by their ids
+  useEffect(() => {
+    onSortable((filter === 'needs' || filter === 'updates') && rows.length > 0 ? rows : undefined);
+    return () => onSortable(undefined);
+  }, [filter, sortKey]);
   // Asked only when "All done" is about to be said: a list that is read to its end and holds nothing for you.
   const clear = filter === 'needs' && rows.length === 0 && open.list.complete && !open.list.held && !open.list.failed;
   const justAsked = useJustAsked(runtime, clear);
@@ -171,9 +176,7 @@ export function InboxPlace({
           </button>
         ))}
       </fieldset>
-      {filter === 'needs' || filter === 'updates' ? (
-        <SortButton onSort={() => onSort(rows)} rows={rows.length} />
-      ) : null}
+
       <RefusedAnswers
         onSeen={id => outbox.dismissRefusal(id)}
         // Only what no row can say: the item was closed or answered elsewhere meanwhile, so it stands in no list.

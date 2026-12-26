@@ -3,11 +3,11 @@
  * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
  *   ?place=requests|inbox|topics|log   which place (default inbox)
- *   ?requests=group                  Requests as the first group of the one list (default: two tabs, Agenda and Requests)
+ *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
- *   ?theme=studio-light|studio-dark
+ *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
 import '../../../../app/features/agenda/ask-list.css';
@@ -22,11 +22,18 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { PLACES, type Place } from '../../../../app/lib/places.ts';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+const theme = params.get('theme') ?? 'studio-light';
+document.documentElement.dataset.theme = theme;
+// `?style=paint` draws it as the PAINT theme (the family before the dash is its palette): what the owner sees.
+const style = params.get('style');
+if (style !== null) {
+  document.documentElement.dataset.style = style;
+  document.documentElement.dataset.palette = theme.slice(0, theme.lastIndexOf('-'));
+}
 const asked = params.get('place');
 const place: Place = PLACES.find(each => each === asked) ?? 'inbox';
 const empty = params.get('empty') === '1';
-const requestsLayout = params.get('requests') === 'group' ? 'group' : 'tabs';
+const noRequests = params.get('norequests') === '1';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
@@ -49,7 +56,7 @@ const row = (n: number, over: Record<string, unknown>) => ({
   ...over,
 });
 
-const OPEN = [
+const OPEN_ALL = [
   row(1, {
     type: 'permission',
     title: 'Approve the spec: fast file listing on phone',
@@ -66,6 +73,8 @@ const OPEN = [
     summary: 'The first has the most room left.',
   }),
 ];
+// `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
+const OPEN = noRequests ? OPEN_ALL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_ALL;
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, { type: 'topic', title: 'Release 5.0', from: 'lead', at: ago(600) }),
@@ -169,7 +178,6 @@ if (root !== null)
       onOpenCard={() => undefined}
       onPlace={() => undefined}
       place={place}
-      requestsLayout={requestsLayout}
       runtime={runtime}
     />,
   );

@@ -45,7 +45,10 @@ export default provideToShell(
         return surfaces;
       };
       return {
-        screens: { asks: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks) },
+        screens: {
+          asks: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks),
+          inbox: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks),
+        },
         panels: {
           'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']),
           'home-needs': lazyComponent<PanelProps>(async () => (await surfacesOf())['home-needs']),

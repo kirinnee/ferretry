@@ -5,6 +5,7 @@
  * Back button land where the owner was.
  */
 
+import { Search } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList } from '../../hooks/use-ask-list.ts';
@@ -13,58 +14,38 @@ import { useTopicsOff } from '../../hooks/use-topics-off.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { boardOf } from '../../lib/ask-answer.ts';
 import {
-  inboxCounts,
   inboxRows,
   type InboxFilter,
   OPEN_QUERY,
   opensRequestModal,
-  type Place,
   requestsOf,
   TOPICS_QUERY,
 } from '../../lib/places.ts';
-import { openRequest, usePluginOff } from '../../shell.ts';
+import { openRequest } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
 import { InboxPlace } from './inbox-place.tsx';
-import { LogPlace } from './log-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
-import { PlacesNav } from './places-nav.tsx';
 import { RequestsPlace } from './requests-place.tsx';
-import { TopicsPlace } from './topics-place.tsx';
 import { WaitingAnswers } from './waiting-answers.tsx';
 
 export interface PlacesPageProps {
   readonly runtime: AgendaRuntime;
-  readonly place: Place;
-  readonly onPlace: (place: Place) => void;
   /** The Access banner slot ("Notifications are off for this machine"). */
   readonly banner?: ReactNode;
   /** Opens an ask's (or a topic's) page. */
   readonly onOpen: (row: { readonly id: string }, ferret: string) => void;
   /** Opens a task's page, when Board is installed. */
   readonly onOpenCard: (id: string) => void;
-  /** How Requests stand apart from the agenda items: two tabs (Agenda, Requests), or the first group of the one list. */
-  readonly requestsLayout?: 'tabs' | 'group';
 }
 
 const NO_ROWS: readonly AskRow[] = [];
 
-export function PlacesPage({
-  runtime,
-  place: asked,
-  onPlace,
-  banner,
-  onOpen,
-  onOpenCard,
-  requestsLayout = 'tabs',
-}: PlacesPageProps) {
+export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
-  const tasksOff = usePluginOff(daemon, 'board');
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
   // The Topics and the Log are not places of the Inbox (topics belong to their ferret, the Log's words stand in Done): old links lead to the Inbox.
-  const gone = asked === 'topics' || asked === 'log' || (requestsLayout === 'group' && asked === 'requests');
-  const place = gone ? 'inbox' : asked;
   const open = useAskList(runtime, OPEN_QUERY);
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
@@ -83,6 +64,9 @@ export function PlacesPage({
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
+  /** The rows "Sort quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
+  const [sortable, setSortable] = useState<readonly AskRow[] | undefined>();
+  const [searchOpen, setSearchOpen] = useState(false);
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
   const [deck, setDeck] = useState<{
     readonly rows: readonly AskRow[];
@@ -98,9 +82,8 @@ export function PlacesPage({
   };
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
-  // The counts are the page's one read of the open asks: past its walk (more pages behind it) they are floors, and say so.
+  // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
   const cut = typeof open.list.next === 'string';
-  const counts = { requests: requestsOf(open.list.rows).length, inbox: inboxCounts(open.list.rows).needs };
 
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
   const openTopic = (row: AskRow): void => {
@@ -115,8 +98,8 @@ export function PlacesPage({
     <PlaceSearch
       client={runtime.client}
       onOpen={openHit}
-      tasksOff={tasksOff}
       topics={topicList.map(row => ({ id: row.id, title: row.title }))}
+      shown={searchOpen}
       topicsOff={topicsOff}
     >
       {body}
@@ -124,25 +107,31 @@ export function PlacesPage({
   );
 
   return (
-    <main className="fy-asks fy-places" data-asks-page="" data-current-place={place}>
+    <main className="fy-asks fy-places" data-asks-page="" data-current-place="inbox">
       {/* While sorting, the deck takes the whole place: no heading, no tabs; its X brings them back. */}
       {deck !== null ? null : (
         <header className="fy-asks__head">
           <h1 className="fy-asks__title">Inbox</h1>
-          <ClearAgentsControl port={runtime.clearPort} targets={[target]} />
+          <div className="fy-asks__head-actions">
+            <button
+              aria-label="Search the inbox"
+              aria-pressed={searchOpen}
+              className="kt-btn fy-asks__head-search"
+              data-search-toggle=""
+              onClick={() => setSearchOpen(open => !open)}
+              type="button"
+            >
+              <Search aria-hidden="true" size={20} />
+            </button>
+            <ClearAgentsControl
+              port={runtime.clearPort}
+              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? [], 'Inbox') }}
+              targets={[target]}
+            />
+          </div>
         </header>
       )}
       {banner}
-      {deck !== null || requestsLayout === 'group' ? null : (
-        <PlacesNav
-          counts={counts}
-          cut={cut}
-          onPlace={onPlace}
-          place={place}
-          places={['inbox', 'requests']}
-          topicsOff={topicsOff}
-        />
-      )}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
       {deckNote === null || deck !== null ? null : (
         <p className="fy-asks__status" data-deck-note="" role="status">
@@ -161,39 +150,22 @@ export function PlacesPage({
           start={deck.rows}
         />
       ) : null}
-      {deck !== null ? null : place === 'requests' ? (
-        <RequestsPlace onRequest={openRequestRow} onSort={rows => openDeck(rows, 'Requests')} open={open} />
-      ) : null}
-      {deck === null && place === 'inbox' && requestsLayout === 'group' && filter === 'needs' ? (
-        <RequestsPlace grouped onRequest={openRequestRow} onSort={rows => openDeck(rows, 'Requests')} open={open} />
-      ) : null}
-      {deck === null && place === 'inbox'
+      {deck === null ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
+      {deck === null && requestsOf(open.list.rows).length > 0 ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null
         ? searchable(
             <InboxPlace
               filter={filter}
+              onSortable={setSortable}
               onFilter={setFilter}
               cut={cut}
               onOpen={openAsk}
               onOpenTopic={openTopic}
-              onSort={rows => openDeck(rows, 'Inbox')}
               onStale={drop}
               open={open}
               runtime={runtime}
               topicRows={topicRows}
               topics={facts}
-            />,
-          )
-        : null}
-      {deck === null && place === 'topics'
-        ? searchable(<TopicsPlace facts={facts} onOpen={openAsk} seen={seen} topics={topics} />)
-        : null}
-      {deck === null && place === 'log'
-        ? searchable(
-            <LogPlace
-              onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)}
-              onOpenCard={onOpenCard}
-              runtime={runtime}
-              topicsOff={topicsOff}
             />,
           )
         : null}

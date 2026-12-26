@@ -1,11 +1,12 @@
 /**
- * ONE INBOX ROW: what it is, its topic as a chip (the chip opens the topic), how long ago, and the one answer it can give in
- * place, on its face, never behind a swipe. The tap on the row opens the ask's own page. The row holds no state: the place gives
- * the answer (once per tap) and says what the machine refused, because a row leaves the list the moment it is answered and a
- * refusal brings it back as a new row.
+ * ONE INBOX ROW, calm: the title (and its summary), under it ONE quiet line ("Ferret-1 · 7m · Phone file speed": who, how long ago, the topic as plain
+ * words that still open it), and the one answer it can give in place at the row's right, never behind a swipe. The state is not said on a row (the
+ * filter above says it already) except where it is news: a row put away with its date, a closed one. An urgent row keeps its "!" mark. The tap on the
+ * row opens the ask's own page. The row holds no state: the place gives the answer (once per tap) and says what the machine refused, because a row
+ * leaves the list the moment it is answered and a refusal brings it back as a new row.
  *
- * An agenda on the owner's turn RESERVES its button's slot (a fixed size) before the round read arrives, so the button, or the
- * chip beside it, never moves the rows below it on a phone.
+ * An agenda on the owner's turn RESERVES its button's slot (a fixed size) before the round read arrives, so the button never moves the rows below it
+ * on a phone.
  */
 
 import { summaryOf } from '../../lib/ask-view.ts';
@@ -47,6 +48,7 @@ export function InboxRow({
   menu,
 }: InboxRowProps) {
   const acts = answer !== undefined && !held;
+  const state = row.state !== 'open' || row.snoozedUntil !== undefined;
   return (
     <li
       className="fy-ask-row fy-inbox-row"
@@ -54,23 +56,18 @@ export function InboxRow({
       data-held={held ? '' : undefined}
       data-urgency={row.urgency}
     >
-      <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
-        <span className="fy-ask-row__title">{row.title}</span>
-        {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
-        <span className="fy-ask-row__meta">
-          <RowStateBadge from={from} row={row} />
+      <div className="fy-inbox-row__main">
+        <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
+          <span className="fy-ask-row__title">{row.title}</span>
+          {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
+        </button>
+        <span className="fy-ask-row__meta fy-inbox-row__meta">
+          {state ? <RowStateBadge from={from} row={row} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
-        </span>
-      </button>
-      {menu?.more}
-      {topic === undefined && !acts && !reserve ? null : (
-        <div className="fy-inbox-row__foot">
-          {topic === undefined ? (
-            <span />
-          ) : (
+          {topic === undefined ? null : (
             <button
-              className="kt-badge fy-topic-chip"
+              className="fy-topic-text"
               data-topic-chip={topic.id}
               onClick={() => onOpenTopic(topic)}
               type="button"
@@ -78,22 +75,23 @@ export function InboxRow({
               {topic.title}
             </button>
           )}
-          {acts || reserve ? (
-            <span className="fy-inbox-row__slot" data-row-slot="">
-              {acts ? (
-                <button
-                  className="kt-btn kt-btn--sm"
-                  data-row-answer={answer.key}
-                  onClick={() => onAnswer(row)}
-                  type="button"
-                >
-                  {answer.label}
-                </button>
-              ) : null}
-            </span>
+        </span>
+      </div>
+      {acts || reserve ? (
+        <span className="fy-inbox-row__slot" data-row-slot="">
+          {acts ? (
+            <button
+              className="kt-btn kt-btn--sm"
+              data-row-answer={answer.key}
+              onClick={() => onAnswer(row)}
+              type="button"
+            >
+              {answer.label}
+            </button>
           ) : null}
-        </div>
-      )}
+        </span>
+      ) : null}
+      {menu?.more}
       {refused === undefined ? null : (
         <p className="fy-asks__status" data-row-refused="" role="alert">
           {refused}

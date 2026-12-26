@@ -57,11 +57,8 @@ export default definePlugin({
 
   ui: {
     screens: [
-      // The topics of a machine. The Agenda has a Topics tab of its own, so this is a place in the nav only where the Agenda is off.
-      screen('topics', {
-        path: 'topics',
-        nav: { label: 'Topics', icon: 'layers', order: 10, insteadOf: 'agenda.agenda' },
-      }),
+      // The topics of a machine, by address only: topics belong to their ferret (its side panel), so no menu entry lists them all.
+      screen('topics', { path: 'topics' }),
       // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
       screen('topic', { path: 'topic/:topic' }),
     ],

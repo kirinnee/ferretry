@@ -1,13 +1,17 @@
-/** What Asks puts in the app: the "Waiting on you" screen, a ferret's own asks above its composer, and a task's on its page. */
+/** What Asks puts in the app: the Inbox page for a machine with no Agenda (the same entry, name and icon the Agenda's page wears), a ferret's own asks above its composer, and a task's on its page. */
 import { manifestFragment, panel, screen } from '@ferretry/kernel/manifest';
 
 export default manifestFragment({
   ui: {
     screens: [
-      screen('asks', {
-        path: 'asks',
-        title: 'Waiting on you',
-        nav: { label: 'Waiting on you', icon: 'inbox', order: 11 },
+      // The address notifications and old links name: always there; with the Agenda on it points at the Inbox that is the Agenda.
+      screen('asks', { path: 'asks', title: 'Inbox' }),
+      // THE ONE INBOX with no Agenda: the same entry in the same place with the same name as the Agenda's page, and the Agenda's own addresses lead
+      // here while it is off (a person standing on an agenda page, an old link, a notification). While the Agenda is on this is no place at all.
+      screen('inbox', {
+        path: 'agenda/:ferret?/:ask?',
+        title: 'Inbox',
+        nav: { label: 'Inbox', icon: 'inbox', order: 11, insteadOf: 'agenda.agenda' },
       }),
     ],
     panels: [

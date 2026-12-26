@@ -1,6 +1,7 @@
 /**
- * THE ONE INBOX, both ways Requests can stand apart from the agenda items: two tabs (Agenda, Requests), or the first group of one list.
- * The Topics and the Log are no places of this page. With `FY_INBOX_SHOTS_DIR` set the scene is also photographed (390 and 1280, light and dark).
+ * THE ONE INBOX with the Agenda on: Requests are the first group of one list, told apart by a tinted ground, a sign and a button on the row; the
+ * agenda items below carry their own heading (above the search and the filters) only when Requests stand above them; the page uses the whole place;
+ * the Topics and the Log are no places of it. With `FY_INBOX_SHOTS_DIR` set the scene is also photographed (390 and 1280, light and dark).
  */
 import { describe, expect, it } from 'bun:test';
 import { settled, visualScene } from '@ferretry/app/testing/browser';
@@ -9,35 +10,70 @@ const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.met
 
 describe('the one inbox', () => {
   for (const width of [390, 1280]) {
-    for (const mode of ['light', 'dark']) {
-      it(`two tabs, Agenda and Requests, at ${width} ${mode}`, () =>
-        scene.open({ width, scheme: mode as 'light' | 'dark' }, async (page, run) => {
-          await run.goto(`/?theme=studio-${mode}&place=inbox`);
-          await page.waitForSelector('[data-places-nav]');
-          const tabs = await page.$$eval('[data-places-nav] [data-place] > span:last-child', nodes =>
-            nodes.map(node => node.textContent),
-          );
-          expect(tabs).toEqual(['Agenda', 'Requests']);
-          await settled(page);
-          await run.shot(page, `tabs-agenda-${width}-${mode}`);
-          await page.click('[data-place="requests"]');
-          await page.waitForSelector('[data-place-body="requests"]');
-          await settled(page);
-          await run.shot(page, `tabs-requests-${width}-${mode}`);
-          expect(run.errors).toEqual([]);
-        }));
-      it(`requests as the first group of the list at ${width} ${mode}`, () =>
-        scene.open({ width, scheme: mode as 'light' | 'dark' }, async (page, run) => {
-          await run.goto(`/?theme=studio-${mode}&place=inbox&requests=group`);
+    for (const [look, mode, query] of [
+      ['studio', 'light', 'theme=studio-light'],
+      ['studio', 'dark', 'theme=studio-dark'],
+      ['paint', 'light', 'theme=watercolour-light&style=paint'],
+      ['paint', 'dark', 'theme=watercolour-dark&style=paint'],
+    ] as const) {
+      it(`requests first, the agenda under its own heading, at ${width} ${look} ${mode}`, () =>
+        scene.open({ width, scheme: mode }, async (page, run) => {
+          await run.goto(`/?${query}&place=inbox`);
           await page.waitForSelector('[data-place-group="requests"]');
           expect(await page.$('[data-places-nav]')).toBeNull();
           expect(await page.textContent('.fy-asks__title')).toBe('Inbox');
+          expect(await page.textContent('.fy-places__heading')).toBe('Agenda');
+          // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
+          expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
+          expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
+          expect(await page.$('[data-ask="A1"] [data-row-answer]')).not.toBeNull();
+          // the search is an icon at the head; it opens the box
+          expect(await page.$('[data-place-search]')).toBeNull();
+          await page.click('[data-search-toggle]');
+          await page.waitForSelector('[data-place-search] input');
+          expect(await page.getAttribute('[data-place-search] input', 'placeholder')).toBe('Search the inbox');
+          await page.click('[data-search-toggle]');
+          // "Sort quickly" and the clearing are one "…" menu
+          await page.click('[data-agenda-more]');
+          expect(await page.$('[data-sort-quickly]')).not.toBeNull();
+          expect(await page.$('[data-agenda-clear-agents-button]')).not.toBeNull();
+          await page.click('[data-agenda-more]');
+          // each Request has a sign and a button of its own
+          expect(await page.$$eval('[data-place-group="requests"] .fy-request-row__sign', nodes => nodes.length)).toBe(
+            2,
+          );
+          expect(await page.$$eval('[data-request-open]', nodes => nodes.map(node => node.textContent))).toEqual([
+            'Open',
+            'Enter',
+          ]);
+          // the group stands above the heading, and the heading above the search
+          const order = await page.evaluate(() => {
+            const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
+            return [top('[data-place-group="requests"]'), top('.fy-places__heading'), top('[data-place-search]')];
+          });
+          expect([...order].sort((a, b) => a - b)).toEqual(order);
+          if (width === 1280)
+            expect(
+              await page.evaluate(
+                () => (document.querySelector('.fy-places')?.getBoundingClientRect().width ?? 0) > 1000,
+              ),
+              'the list takes the whole place at 1280',
+            ).toBe(true);
+          expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
           await settled(page);
-          await run.shot(page, `group-${width}-${mode}`);
+          await run.shot(page, `inbox-${look}-${width}-${mode}`);
           expect(run.errors).toEqual([]);
         }));
     }
   }
+  it('without any Request there is no second heading', () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=studio-light&place=inbox&norequests=1');
+      await page.waitForSelector('[data-place-search]');
+      expect(await page.$('[data-place-group="requests"]')).toBeNull();
+      expect(await page.$('.fy-places__heading')).toBeNull();
+      expect(run.errors).toEqual([]);
+    }));
   it('an old address of the Topics or the Log is the Inbox', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
       for (const place of ['topics', 'log']) {
