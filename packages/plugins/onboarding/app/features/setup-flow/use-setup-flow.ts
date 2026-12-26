@@ -52,6 +52,7 @@ import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from '.
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
 import { useAway } from './use-away.ts';
+import { forgetWalkedSteps, walkedStepsOnce, withWalkedSteps } from './walked-steps.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -498,7 +499,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     );
   const memoryOf = (plugin: string) => memory.current.get(plugin) ?? {};
   const picked = pickedOf(memoryOf('onboarding'));
-  const progress =
+  const walked = walkedStepsOnce();
+  useEffect(() => forgetWalkedSteps, []);
+  const progress = withWalkedSteps(
     ready === undefined || page === undefined
       ? undefined
       : progressOf(
@@ -521,7 +524,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
               .map(candidate => candidate.key),
           ]),
           page.key,
-        );
+        ),
+    walked,
+  );
   return {
     loading: loading.kind,
     flow: ready?.flow,

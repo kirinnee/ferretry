@@ -17,80 +17,35 @@ const decode = (text: string): string =>
     .replaceAll('&#39;', "'")
     .replaceAll('&amp;', '&');
 
-/** Every command line the page shows, as a reader would copy it. */
-const pageCommands = [...page.matchAll(/<code[^>]* data-command>([^<]*)<\/code>/g)].map(match =>
-  decode(match[1] ?? ''),
-);
-
 const verbs = buildVerbTable(registry).entries.map(entry => entry.line);
 const isRegistered = (command: string): boolean =>
   !command.startsWith('fy ') || verbs.some(verb => command === `fy ${verb}` || command.startsWith(`fy ${verb} `));
 
-const METHODS = ['brew', 'nix', 'home-manager', 'installer'] as const;
+/** Every command line the stamped page shows, as a reader would copy it (a block is several lines). */
+const stampedCommands = (tag: string | undefined): string[] =>
+  [...stampGetStarted(page, '5.0.0', tag).matchAll(/<pre><code>([\s\S]*?)<\/code><\/pre>/gu)].flatMap(match =>
+    decode(match[1] ?? '').split('\n'),
+  );
 
 describe('the static /get-started document', () => {
-  it('is a static page like the landing, built as its own entry', () => {
+  it('is a static page like the landing, built as its own entry, that only forwards to /start', () => {
     expect(page).not.toContain('/src/main.tsx');
     expect(page).not.toContain('type="module"');
     expect(page).not.toContain('rel="manifest"');
+    expect(page).toContain('<script src="/start-forward.js"></script>');
   });
 
-  it('leads with install-then-setup, then pairing and the app', () => {
-    const order = ['Install it, then run setup.', 'Pair your phone.', 'Finish setup in the app.'];
-    const positions = order.map(text => page.indexOf(text));
-    for (const position of positions) expect(position).toBeGreaterThan(-1);
-    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    for (const topic of ['Claude Code', 'Codex', 'Keys', 'Voice', 'Warden']) expect(page).toContain(topic);
-    expect(page).toContain('encrypted relay');
-    expect(page).not.toContain('fy daemon install');
-  });
-
-  it('gives every install method a tab whose commands end with fy onboard (a release build; the preview has no Homebrew lines)', () => {
-    const release = stampGetStarted(page, '5.0.0', 'v5.0.0');
-    for (const [built, methods] of [
-      [release, METHODS],
-      [stampGetStarted(page, '5.0.0', 'v5-preview'), METHODS.filter(method => method !== 'brew')],
-    ] as const) {
-      for (const method of methods) {
-        const panel = built.match(
-          new RegExp(`<div[^>]*role="tabpanel"[^>]*data-method="${method}"[^>]*>([\\s\\S]*?)\\n {14}</div>`),
-        );
-        expect(panel?.[1]).toBeDefined();
-        const commands = [...(panel?.[1] ?? '').matchAll(/<code[^>]* data-command>([^<]*)<\/code>/g)].map(match =>
-          decode(match[1] ?? ''),
-        );
-        expect(commands.at(-1)).toMatch(/fy onboard$/);
-      }
+  it('shows only registered fy commands, and the start command of Homebrew and Nix is fy setup', () => {
+    for (const tag of [undefined, 'v5.0.0']) {
+      const commands = stampedCommands(tag);
+      expect(commands.filter(command => !isRegistered(command))).toEqual([]);
+      expect(commands).toContain('fy setup');
+      expect(commands.filter(command => command.includes('fy onboard'))).toEqual([]);
     }
   });
 
-  it('shows the troubleshooting commands and the build-time release version', () => {
-    for (const command of ['fy onboard --check', 'fy daemon status', 'fy doctor', 'fy onboard reset']) {
-      expect(pageCommands).toContain(command);
-    }
-    expect(pageCommands).toContain('xattr -d com.apple.quarantine "$(command -v fy)"');
+  it('names the build-time release version', () => {
     expect(page).toContain('v%FY_RELEASE_VERSION%');
-    expect(stampGetStarted(page, '5.0.0', 'v5.0.0')).toContain('This release <strong>v5.0.0</strong>');
-    expect(stampGetStarted(page, '5.0.0', 'v5-preview')).toContain('Test build of <strong>5.0</strong>');
-  });
-
-  it('shows only registered fy commands', () => {
-    expect(pageCommands.length).toBeGreaterThan(10);
-    expect(pageCommands.filter(command => !isRegistered(command))).toEqual([]);
-  });
-
-  it('keeps the existing app as the secondary step for a device that is already paired', () => {
-    expect(page).toContain('href="/app"');
-    expect(page).not.toContain('location.replace');
-  });
-});
-
-describe('the "let your agent do it" path (removed, C59 O7)', () => {
-  it('has no agent section, prompt, copy-prompt button or link to one', () => {
-    expect(page).not.toMatch(/let your agent do it|have your agent do it|copy the prompt/i);
-    expect(page).not.toContain('data-agent-prompt');
-    expect(page).not.toContain('id="agent"');
-    expect(page).not.toContain('href="#agent"');
-    expect(page).not.toMatch(/class="[^"]*\bprompt\b[^"]*"/);
+    expect(stampGetStarted(page, '5.0.0', 'v5.0.0')).toContain('Ferretry v5.0.0');
   });
 });

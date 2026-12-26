@@ -557,7 +557,8 @@ and transcripts, stored secrets and paired devices — after listing what will g
 fy daemon reset
 ```
 
-The landing page's `/get-started` guide (`packages/pwa/get-started/index.html`) shows commands from
-this document. Every command it shows must appear here, in a fenced block, exactly as written —
-`scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a
-command here first.
+The app's `/start` stepper (one question at a time: which computer, install, start, pair) shows the install lines of this
+document, and so does the static `/get-started/` page, which only forwards to it. Both read ONE owner,
+`packages/std/src/install-lines.ts`, so a line changes there and here together; the release form of the `wget` line (the same line with
+`VERSION=`) is in that file only, and has not been tried by hand. Every command the stepper shows must appear here, in a fenced block, exactly as
+written — `scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a command here first.

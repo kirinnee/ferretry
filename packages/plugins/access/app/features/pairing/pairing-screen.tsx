@@ -9,7 +9,7 @@
  * ONE CONNECT PAGE PER DEVICE KIND. A phone's primary is the camera (`Scan QR code`, opened by itself on arrival and
  * falling back quietly to the pasted link when the camera is refused); a computer's primary is `Continue`, disabled with
  * its reason until a link is pasted. Both sit in the O1 step frame (centred both ways, actions attached) with one primary.
- * The install command is ONE disclosure, closed by default: "Ferretry isn't on that computer yet".
+ * Where Ferretry is not installed yet there is ONE quiet button, "Ferretry isn't on that computer yet", which opens the `/start` stepper.
  *
  * WHAT ARRIVES HERE, IN ORDER OF HOW OFTEN IT HAPPENS. The design's pairing flow (`docs/design/split-proposal.md` §5)
  * puts the daemon's QR in the terminal and on a loopback page, and the QR encodes a link to `/pair#v1;…` — one form,
@@ -25,14 +25,12 @@
  * a sentence explaining that it is 0 is noise; the list earns its place once
  * there is something in it.
  */
-import { browserDeviceName, StepPageFrame } from '@ferretry/app';
-import { browserClipboardWriter, LivingBackground, SecretInput, useSecretField } from '@ferretry/app/ui';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { browserDeviceName, StepPageFrame, type StepProgressProps } from '@ferretry/app';
+import { Button, LivingBackground, SecretInput, useSecretField } from '@ferretry/app/ui';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { type DaemonPath, describeDaemonPath } from '@ferretry/plugin-connections/contract';
 import { type DaemonConnectionRecord, type DaemonId, RelayPairingRefusedError } from '../../shell-pairing.ts';
 import { detectDeviceKind, type DeviceKind } from '../../lib/device-kind.ts';
-import { detectInstallChannel } from '../../lib/install-facts.ts';
-import { builtInstallTag } from '../../lib/install-tag.ts';
 import { normalizedDeviceName } from '../../lib/device-name.ts';
 import { DeviceKeyUnsupportedError } from '../../lib/device-keys.ts';
 import { rememberPairedToast } from '../../lib/paired-toast.ts';
@@ -41,7 +39,6 @@ import { usePairingScreenMarker } from '../../lib/pairing-screen-marker.ts';
 import { type PairingArrival, pairingSeedFromUrl, type PairingSeed } from '../../lib/pairing.ts';
 import type { DaemonConnection } from '../../shell-grants.ts';
 import type { FirstPasskeyClientFactory, FirstPasskeyOfferProps } from './first-passkey-offer.tsx';
-import { InstallDisclosure } from './install-disclosure.tsx';
 import { PairedDaemonRow } from './paired-daemon-row.tsx';
 import { PairedNext } from './paired-next.tsx';
 import { DeviceNameLine, LineWithDetails } from './pair-confirm-pieces.tsx';
@@ -90,8 +87,14 @@ export interface PairingScreenProps {
   readonly sameMachine?: boolean;
   /** What this device is, for the one thing it changes: a phone's primary is the camera, a computer's is Continue. */
   readonly device?: DeviceKind;
-  /** The install tag the install lines are for (`vX.Y.Z`, else the preview); the build's own unless a suite plants one. */
-  readonly installTag?: string | undefined;
+  /** Opens the `/start` stepper: the one place that teaches an install. Absent, the button is not drawn. */
+  readonly onInstall?: () => void;
+  /**
+   * Set when this screen is the PAIR STEP of the `/start` stepper: its Connect page then takes the stepper's bar and Back, says what
+   * the terminal showed, and draws the stepper's own "Something wrong?" entries. The scanner, the paste field and the confirm page are this
+   * screen's own, not a copy.
+   */
+  readonly stepper?: PairingStepper;
   readonly onSelect: (daemonId: DaemonId) => void;
   readonly onRemove: (daemonId: DaemonId) => void;
   /**
@@ -123,6 +126,14 @@ export interface PairingScreenProps {
   readonly onContinue?: () => void;
   /** The way back out of this chrome-less page; absent on a cold first visit. */
   readonly onClose?: () => void;
+}
+
+/** What the `/start` stepper hands the Connect page for its last step. */
+export interface PairingStepper {
+  readonly progress: StepProgressProps;
+  readonly onBack: () => void;
+  /** The pair step's "Something wrong?" disclosure, drawn under the field. */
+  readonly trouble: ReactNode;
 }
 
 /**
@@ -205,7 +216,8 @@ export function PairingScreen({
   onContinue,
   sameMachine = pageIsLocal(),
   onClose,
-  installTag = builtInstallTag(),
+  onInstall,
+  stepper,
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
   // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
@@ -250,7 +262,7 @@ export function PairingScreen({
     onText: readText,
     onFailed: revealPaste,
     // A phone opens the camera by itself only on its first Connect page; one that already has a machine reaches this page by choice.
-    autoStart: phone && connections.length === 0,
+    autoStart: phone && (connections.length === 0 || stepper !== undefined),
   });
 
   const submitLink = (event?: FormEvent): void => {
@@ -304,9 +316,6 @@ export function PairingScreen({
     setStage(BROWSE);
     setLinkError(null);
   };
-
-  const write = useMemo(() => browserClipboardWriter(), []);
-  const channel = useMemo(() => detectInstallChannel(globalThis.navigator?.userAgent, installTag), [installTag]);
 
   if (stage.kind === 'paired') {
     return (
@@ -432,7 +441,7 @@ export function PairingScreen({
   }
 
   // ── Connect: one page. A phone's primary is the camera; a computer's is Continue, with the link pasted above it. ──
-  const first = connections.length === 0;
+  const first = connections.length === 0 || stepper !== undefined;
   const pasteShown = !scanner.scanning && (!phone || pasting || !scanner.canScan);
   const cameraWay = scanner.canScan ? 'camera' : 'picture';
   const startCamera = scanner.canScan ? scanner.start : scanner.pickImage;
@@ -469,21 +478,37 @@ export function PairingScreen({
         page="browse"
         // Continue only opens the confirm page, so it starts nothing a double press could harm: no settling time on the paste page.
         settle={false}
-        title={first ? 'Connect to your computer' : 'Your daemons'}
+        title={
+          stepper === undefined
+            ? first
+              ? 'Connect to your computer'
+              : 'Your daemons'
+            : phone
+              ? 'Scan the code from that terminal'
+              : 'Paste the link from that terminal'
+        }
         pose={first ? 'wave' : 'sit'}
         line={
-          first
+          stepper !== undefined
             ? phone
-              ? 'Ferretry runs on your computer. Run fy pair there, then scan the code it shows.'
-              : 'Ferretry runs on your computer. Run fy pair there, then paste the link it prints.'
-            : 'Choose where this tab works. Each daemon keeps separate data.'
+              ? 'Point the camera at the code the terminal shows.'
+              : 'Paste the link it printed.'
+            : first
+              ? phone
+                ? 'Ferretry runs on your computer. Run fy pair there, then scan the code it shows.'
+                : 'Ferretry runs on your computer. Run fy pair there, then paste the link it prints.'
+              : 'Choose where this tab works. Each daemon keeps separate data.'
         }
         next={next}
         {...(quiet === undefined ? {} : { quiet })}
-        {...(onClose === undefined ? {} : { back: { onClick: onClose } })}
+        {...(stepper !== undefined
+          ? { back: { onClick: stepper.onBack }, progress: stepper.progress }
+          : onClose === undefined
+            ? {}
+            : { back: { onClick: onClose } })}
       >
         <div className="flex min-w-0 flex-col gap-3">
-          {connections.length > 0 && (
+          {connections.length > 0 && stepper === undefined && (
             <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Paired daemons">
               {connections.map(connection => (
                 <PairedDaemonRow
@@ -525,7 +550,15 @@ export function PairingScreen({
               <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
             </form>
           ) : null}
-          {scanner.scanning ? null : <InstallDisclosure write={write} channel={channel} tag={installTag} />}
+          {scanner.scanning ? null : stepper !== undefined ? (
+            stepper.trouble
+          ) : onInstall === undefined ? null : (
+            <div>
+              <Button variant="quiet" onClick={onInstall} data-pair-install="">
+                Ferretry isn&apos;t on that computer yet
+              </Button>
+            </div>
+          )}
         </div>
       </StepPageFrame>
     </PairingMain>
