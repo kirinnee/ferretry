@@ -609,7 +609,24 @@ const boardAnswer = (request: TransportRequest): unknown => {
 
 // ─── the Agenda and the Board with ROWS: a page that is only an error line has nothing to scroll ──────────────────────
 // Thirty open questions and twenty-five cards in one lane, in the shapes the pages read today.
-const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
+const WIDE = new URLSearchParams(globalThis.location?.search ?? "").get("inbox");
+const wideRow = (n: number, over: Record<string, unknown>) => ({
+  id: `W${n}`, ref: `^W${n}`, type: "notice", state: "open", title: `Note ${n}`, urgency: 0, waiting: "owner",
+  about: { kind: "ferret", ref: "zoe" }, from: "zoe", raisedBy: "agent", at: ago(5 + n * 9), ...over,
+});
+const WIDE_ROWS = [
+  ...(WIDE === "req" ? [
+    wideRow(1, { type: "input", urgency: 3, title: "Enter the 6-digit code GitHub just sent" }),
+    wideRow(2, { type: "task", urgency: 3, title: "The release login is full and no other login has the same model" }),
+  ] : []),
+  wideRow(3, { title: "CI was red once; fixed by itself" }),
+  wideRow(4, { title: "The phone file listing shipped: read the note" }),
+  wideRow(5, { title: "The release login was switched, and the first one now has the most room left of all the logins on this machine" }),
+  wideRow(6, { title: "The Inbox filter was renamed to Needs you" }),
+  wideRow(7, { title: "Spec approved by the lead" }),
+  wideRow(8, { title: "Nightly run finished without errors" }),
+];
+const ASK_ROWS_OLD = Array.from({ length: 30 }, (_, index) => ({
   id: `A${index + 1}`,
   ref: `^A${index + 1}`,
   type: 'choice',
@@ -622,6 +639,7 @@ const ASK_ROWS = Array.from({ length: 30 }, (_, index) => ({
   raisedBy: 'agent',
   at: ago(60 + index),
 }));
+const ASK_ROWS = WIDE === null ? ASK_ROWS_OLD : WIDE_ROWS;
 /** The project the rows below belong to, and what the board counts say about them. */
 const ROW_PROJECT = '00000000-0000-4000-8000-000000000001';
 const ROW_COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
