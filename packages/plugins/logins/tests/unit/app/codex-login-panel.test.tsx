@@ -234,7 +234,7 @@ describe('CodexLoginPanel with a link', () => {
     const view = mount({ flow: callbackFlow, linked: true });
 
     expect(view.root.findByProps({ 'data-codex-login': 'awaiting-callback' })).toBeDefined();
-    expect(texts(view)).not.toContain(CODEX_LINK_URL);
+    expect(textOf(view.root)).not.toContain(CODEX_LINK_URL);
     expect(buttonNamed(view, 'Copy link')).toBeDefined();
     expect(texts(view)).toContain('won’t load');
     expect(texts(view)).toContain('http://localhost');

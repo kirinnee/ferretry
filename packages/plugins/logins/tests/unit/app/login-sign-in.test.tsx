@@ -759,7 +759,7 @@ describe('LoginSignIn in the setup (the button rule)', () => {
     expect(only(calls, LOGIN)).toHaveLength(1);
     expect(state(view.container)).toBe('awaiting-code');
     expect(view.container.querySelector('[data-change-submit]')).toBeNull();
-    expect(button(view.container, 'Open Claude').tagName).toBe('BUTTON');
+    expect(button(view.container, 'Open Claude').tagName).toBe('A');
     expect(button(view.container, 'Copy link').tagName).toBe('BUTTON');
     await view.unmount();
   });
