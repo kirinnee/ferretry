@@ -30,7 +30,7 @@ export interface InboxRowProps {
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
   readonly onAnswer: (row: AskRow) => void;
-  readonly menu: RowMenuDoor;
+  readonly menu: RowMenuDoor | undefined;
 }
 
 export function InboxRow({
@@ -63,7 +63,7 @@ export function InboxRow({
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
         </span>
       </button>
-      {menu.more}
+      {menu?.more}
       {topic === undefined && !acts && !reserve ? null : (
         <div className="fy-inbox-row__foot">
           {topic === undefined ? (
@@ -99,7 +99,7 @@ export function InboxRow({
           {refused}
         </p>
       )}
-      {menu.below}
+      {menu?.below}
     </li>
   );
 }
