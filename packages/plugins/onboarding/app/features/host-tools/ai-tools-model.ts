@@ -42,9 +42,10 @@ export function aiRowsOf(
     if (isInstalled(harness) && fact?.found === true)
       return { key: harness.key, label: harness.label, state: 'here', version: fact.version };
     if (card[harness.key] === true) return { key: harness.key, label: harness.label, state: 'here' };
-    if (isUnchecked(harness)) return { key: harness.key, label: harness.label, state: 'unchecked' };
-    // The card's install is running: the row says so (after a failure the card says it is not, and the row is "missing" again).
+    // The card's install is running (or it is looking again after a good one): the row says so, even while its own look is unfinished.
+    // After a failure the card says it is not, and the row is "missing" again.
     if (working[harness.key] === true) return { key: harness.key, label: harness.label, state: 'installing' };
+    if (isUnchecked(harness)) return { key: harness.key, label: harness.label, state: 'unchecked' };
     const reason = fact?.found === false && !namesAPath(fact.reason) ? fact.reason : undefined;
     return { key: harness.key, label: harness.label, state: 'missing', ...(reason === undefined ? {} : { reason }) };
   });

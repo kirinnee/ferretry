@@ -554,7 +554,12 @@ describe('a bare card: a row of a list says "not installed" itself, so the card 
     expect(actions.querySelector('[data-install-what]')).not.toBeNull();
     expect(view.container.querySelector('[data-install-command]')?.textContent).toBe(RUNNABLE.command);
     // "Show what runs" is a place to tap: about 44 px high at 390 in the plain look
-    expect(view.container.querySelector('[data-install-what] summary')?.className).toContain('min-h-[44px]');
+    const summary = view.container.querySelector('[data-install-what] summary')?.className ?? '';
+    expect(summary).toContain('min-h-[44px]');
+    // it stays a list-item, so the arrow stays: a flex summary loses its triangle
+    expect(summary).not.toMatch(/\b(flex|inline-flex|grid|block)\b/u);
+    // open, the command takes the whole line, so a long one does not get a narrow column beside the button
+    expect(view.container.querySelector('[data-install-what]')?.className).toContain('open:w-full');
   });
 
   it('a card that is not bare is exactly what it was: the frame, the title, the button, the command', async () => {
@@ -565,6 +570,7 @@ describe('a bare card: a row of a list says "not installed" itself, so the card 
     );
     expect(view.container.querySelector('[data-install-what] summary')?.className).not.toContain('min-h-[44px]');
     expect(view.container.querySelector('[data-install-actions]')).toBeNull();
+    expect(view.container.querySelector('[data-install-what]')?.className).not.toContain('open:w-full');
   });
 
   it('a plan to follow by hand: no frame and no title, the words stay in full', async () => {
@@ -611,6 +617,34 @@ describe('a bare card: a row of a list says "not installed" itself, so the card 
     expect(text(view)).toContain('The download stopped half way.');
     expect(must(view.container.querySelector('[data-install-run]'), 'Try again').textContent).toBe('Try again');
     expect(view.container.querySelector('[data-install-title]')).toBeNull();
+  });
+
+  it('over a good install the row is told "working" until the card has LOOKED: never off, then on, then done', async () => {
+    let installed = false;
+    const events: string[] = [];
+    const { view } = await card(
+      {
+        [SCAN]: () => (installed ? here : missing(RUNNABLE)),
+        [PROGRESS]: IDLE,
+        [INSTALL]: () => {
+          installed = true;
+          return INSTALLED;
+        },
+      },
+      {
+        bare: true,
+        onWorking: on => events.push(`working:${on}`),
+        onInstalled: value => events.push(`installed:${value}`),
+      },
+    );
+    await press(view, '[data-install-run]');
+    await settle();
+    // The badge's words follow these: Installing… from the first true until installed:true, never a gap of "Not installed" between.
+    const first = events.indexOf('working:true');
+    const told = events.indexOf('installed:true');
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(told).toBeGreaterThan(first);
+    expect(events.slice(first, told)).not.toContain('working:false');
   });
 
   it('tells the row whether an install runs: true while the steps run, false after a failure', async () => {

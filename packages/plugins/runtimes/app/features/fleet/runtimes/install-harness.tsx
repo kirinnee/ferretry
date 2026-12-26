@@ -180,9 +180,11 @@ export function InstallHarness({
 
   const mineRunning = running(watch).has(harness);
   const working = mineRunning || watch.own.size > 0;
+  // A row's badge says "Installing…" until the card has LOOKED at the machine again: working, or settling after a good install.
+  const busy = working || settling;
   useEffect(() => {
-    onBusy.current?.(working);
-  }, [working]);
+    onBusy.current?.(busy);
+  }, [busy]);
   // The feed asks only while this card has something to wait for: a tool to install. It asks quickly only while a press is in hand.
   const wantsProgress = plan.kind === 'runnable';
   useEffect(() => {
@@ -314,13 +316,11 @@ export function InstallHarness({
   );
   const what =
     plan.kind === 'runnable' ? (
-      <details className="min-w-0" data-install-what="">
-        {/* In a row of a list the line is a place to tap: about 44 px high. */}
+      <details className={bare ? 'min-w-0 open:w-full' : 'min-w-0'} data-install-what="">
+        {/* In a row of a list the line is a place to tap: about 44 px high, still a list-item (it keeps its arrow). Open, it takes the whole line. */}
         <summary
           className={
-            bare
-              ? 'flex min-h-[44px] cursor-pointer items-center text-cell text-muted'
-              : 'cursor-pointer text-cell text-muted'
+            bare ? 'min-h-[44px] cursor-pointer py-3 text-cell text-muted' : 'cursor-pointer text-cell text-muted'
           }
         >
           Show what runs

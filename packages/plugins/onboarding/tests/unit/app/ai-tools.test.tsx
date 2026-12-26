@@ -307,6 +307,25 @@ describe('while an install runs', () => {
   });
 });
 
+describe('the words of the badge over an install', () => {
+  it('a row still "Checking…" says Installing… while its card installs', async () => {
+    const drive: { working?: (on: boolean) => void } = {};
+    const Cardish = {
+      plugin: 'runtimes',
+      id: 'missing-tool',
+      view: (props: { harness?: string; onWorking?: (on: boolean) => void }) => {
+        drive.working = props.onWorking;
+        return <p data-fake-install-card={props.harness} />;
+      },
+    };
+    view = await section(async () => [unread('codex', 'Codex')], [Cardish as never]);
+    const badge = () => rowOf(view as Mounted, 'codex')?.textContent ?? '';
+    await interact(async () => drive.working?.(true));
+    expect(badge()).toContain('Installing…');
+    expect(badge()).not.toContain('Checking…');
+  });
+});
+
 describe('where it stands', () => {
   const HARNESSES = [here('claude-code', 'Claude Code'), gone('codex', 'Codex')];
   const machine = (tools: 'unreadable' | 'ok') => {
