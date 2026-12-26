@@ -1,5 +1,6 @@
 import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
+import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, panel, route, screen } from '@ferretry/kernel/manifest';
 import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
 
@@ -16,6 +17,8 @@ const GUARD = {
   none: 'ask words a ferret, the daemon or the owner wrote; an input holds its prompt, never the value typed',
 } as const;
 const read = { minimum: 'operator', caller: 'any', noStore: true, audit: AUDIT, guard: GUARD } as const;
+/** Writing a topic decides (its permission, its document): a device that only reads and chats is refused by the grant alone, nobody else is asked more. */
+const ANSWERS = cap('fleet', 'configure', { grantOnly: true });
 
 export default definePlugin({
   id: TOPICS,
@@ -42,6 +45,7 @@ export default definePlugin({
     routes: [
       route('POST /v1/topics', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
       }),
       route('GET /v1/topics', read),
@@ -50,6 +54,7 @@ export default definePlugin({
       route('GET /v1/topics/:id/previous', read),
       route('PUT /v1/topics/:id', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
       }),
     ],
