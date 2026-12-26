@@ -436,6 +436,13 @@
 .fy-inbox-head .fy-more-menu > summary {
   min-width: 2.25rem;
 }
+/* With a finger the design system floors every button at 44 px both ways; the head's tools keep the 44 px HEIGHT and take 36 px of width (`:root` outranks
+   the floor), so the four tabs have their room at 390 beside the X. */
+@media (pointer: coarse) {
+  :root .fy-inbox-head__tool {
+    min-width: 2.25rem;
+  }
+}
 .fy-inbox-head__tool:not(.kt-btn) {
   border: 0;
   border-radius: var(--radius-control);

@@ -161,7 +161,13 @@ function RequestsLine({ count }: { readonly count: number }) {
           className="inline-flex items-center justify-center border-0 bg-transparent text-fg"
           data-overlay-close=""
           onClick={close}
-          style={{ width: '2.25rem', height: '2.75rem', borderRadius: 'var(--radius-control)', cursor: 'pointer' }}
+          style={{
+            width: '2.25rem',
+            minWidth: '2.25rem',
+            height: '2.75rem',
+            borderRadius: 'var(--radius-control)',
+            cursor: 'pointer',
+          }}
           type="button"
         >
           <svg

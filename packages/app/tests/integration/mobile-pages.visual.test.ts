@@ -60,6 +60,8 @@ for (const [width, look, mode, query] of [
       expect((await page.locator(`${WITHOUT_AGENDA} h1`).first().innerText()).trim()).toBe('Inbox');
       // The same ground and ONE line on top as with an Agenda: no title bar of the sheet over it, ONE X, "Requests 3" in the line, no chips (nothing to
       // choose between), no second heading over the group.
+      // The page is in its READING state, not its failure state: nothing on it is an alert (the fake machine answers in the form a real one does).
+      expect(await page.locator(`${WITHOUT_AGENDA} [role="alert"]`).count(), 'no alert stands on the page').toBe(0);
       expect(await page.locator('.fy-overlay__head').count(), 'no bar of the sheet over the line').toBe(0);
       expect(await page.locator('[data-overlay-close]').count(), 'ONE X').toBe(1);
       expect((await page.locator('[data-requests-line]').innerText()).replace(/\s+/gu, ' ').trim()).toMatch(
