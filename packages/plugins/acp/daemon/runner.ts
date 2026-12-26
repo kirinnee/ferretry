@@ -553,7 +553,7 @@ export class AcpRunner implements Runner, AcpApi {
   }
 
   #onRequest(live: Live, id: string | number, method: string, params: unknown): void {
-    live.desk.request(id, method, params);
+    void live.desk.request(id, method, params);
   }
 
   /** What the line of questions needs of this agent: its records, its answers, its masker and what is true of it now. */

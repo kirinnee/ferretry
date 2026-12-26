@@ -137,6 +137,17 @@ describe('a question comes in', () => {
     expect(r.log.filter(line => line.startsWith('error'))).toEqual([]);
   });
 
+  test('request answers a promise that resolves once the request is handled and its step is saved', async () => {
+    const r = rig();
+    await r.desk.request(1, 'session/request_permission', params('t1'));
+    expect(r.desk.head?.requestId).toBe('card-1');
+    expect(r.steps.map(step => step.event?.t)).toEqual(['asked']);
+    await r.desk.request(2, 'session/request_permission', { nonsense: true });
+    expect(r.log.at(-1)).toBe('step closed card-1');
+    await r.desk.request(3, 'fs/read', {});
+    expect(r.log.at(-1)).toBe('error 3 -32601');
+  });
+
   test('a method that is not a permission request is refused and records nothing', async () => {
     const r = rig();
     r.desk.request(5, 'fs/read_text_file', {});
@@ -575,6 +586,67 @@ describe('an act that comes in while a step is being saved', () => {
     expect(r.desk.all().map(open => open.answering)).toEqual([false, false]);
     expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
     expect(r.log.filter(line => line === `respond 1 ${selected}`)).toHaveLength(1);
+  });
+});
+
+describe('what a restart leaves behind in the desk', () => {
+  const answeringOne = (): SavedAsk => ({
+    request: holdRequest(1, 'card-1', params('t1'), 'fake-acp', text => text, 'key-t1'),
+    forExtension: false,
+    answering: true,
+  });
+
+  test('a reopened card that is answered again forgets it was unsure: the same tool asking once more and completing is an alarm', async () => {
+    const r = rig([answeringOne()]);
+    expect(r.desk.reopen()).toBe(true);
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+    await ask(r, 3, 't1');
+    r.desk.wentOn('key-t1', 'completed');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-3']);
+    expect(r.log).toContain(`respond 3 ${cancelled}`);
+  });
+
+  test('Stop and the end of a prompt forget it too', async () => {
+    for (const end of [(r: Rig) => r.desk.cancelAll(), (r: Rig) => r.desk.closeAll()]) {
+      const r = rig([answeringOne()]);
+      r.desk.reopen();
+      end(r);
+      await ask(r, 3, 't1');
+      r.desk.wentOn('key-t1', 'completed');
+      await settle(r.desk);
+      expect(r.audits).toEqual(['card-3']);
+    }
+  });
+
+  test('after a join the tools of the open cards count as running: a repeated in_progress is no news, and a later failed no alarm', async () => {
+    const r = rig([{ ...answeringOne(), answering: false }]);
+    r.desk.reopen();
+    r.desk.wentOn('key-t1', 'in_progress');
+    r.desk.wentOn('key-t1', 'failed');
+    await settle(r.desk);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head).toBeUndefined();
+  });
+
+  test('a failed save of a card that Stop took away does not un-mark the card being answered now', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const step = hold(r, 'step');
+    const first = r.desk.answer('card-1', { kind: 'choice', number: 1 }).then(
+      () => 'answered',
+      () => 'failed',
+    );
+    await tick();
+    r.desk.cancelAll();
+    r.desk.request(2, 'session/request_permission', params('t2'));
+    await tick();
+    const second = r.desk.answer('card-2', { kind: 'choice', number: 1 });
+    await tick();
+    step.fail();
+    expect(await first).toBe('failed');
+    expect(await second).toBe('answered');
+    expect(r.log.filter(line => line === `respond 2 ${selected}`)).toHaveLength(1);
   });
 });
 

@@ -95,6 +95,9 @@ export class AskDesk {
     const head = this.#line.head;
     const unsure = head?.answering === true;
     if (unsure && head !== undefined) this.#unsure.add(head.request.toolKey);
+    // After a join nobody knows which tools ran before: a repeated `in_progress` of an open card's tool is no news, so it is not noted.
+    for (const open of this.#line.all())
+      if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(open.request.toolKey);
     this.#line = this.#line.reopen(NOT_SURE_ARRIVED);
     return unsure;
   }
@@ -115,11 +118,15 @@ export class AskDesk {
     void this.#commit(event, line).catch(() => undefined);
   }
 
-  /** One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. */
-  request(id: string | number, method: string, params: unknown): void {
+  /**
+   * One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. The
+   * promise resolves when the request is handled and its step is saved (it never rejects): a reader that moves its place behind a
+   * question line waits for it.
+   */
+  request(id: string | number, method: string, params: unknown): Promise<void> {
     if (method !== 'session/request_permission') {
       this.ports.respondError(id, -32601, 'method not found');
-      return;
+      return Promise.resolve();
     }
     const parsed = PermissionParamsSchema.safeParse(params);
     const state = this.ports.now();
@@ -127,10 +134,9 @@ export class AskDesk {
     // of the person yet. The agent is told no and goes on to answer the handshake.
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
       this.ports.respondError(id, -32602, 'invalid params');
-      this.#later({ t: 'closed', at: state.at }, this.#line);
-      return;
+      return this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
     }
-    void this.#handle(id, parsed.data).catch(error => {
+    return this.#handle(id, parsed.data).catch(error => {
       this.ports.log.warn('an ACP permission request could not be handled', {
         reason: error instanceof Error ? error.name : 'unknown',
       });
@@ -209,12 +215,13 @@ export class AskDesk {
       await this.#commit(undefined, marked);
     } catch (error) {
       // Nothing is saved, so nothing is sent: the card stays and can be answered again, whatever joined the line meanwhile.
-      this.#line = this.#line.reopen();
+      if (this.#line.head?.request.requestId === requestId) this.#line = this.#line.reopen();
       throw error;
     }
     const still = this.#line.head;
     if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
     this.ports.respond(head.rpcId, outcomeOf(choice));
+    this.#unsure.delete(head.toolKey);
     const after = this.#line.settle(requestId);
     this.#line = after;
     await this.#commit(
@@ -227,6 +234,7 @@ export class AskDesk {
   /** Stop and interrupt: every open question is answered cancelled, in order, and the line is empty. The answers go out now. */
   cancelAll(): void {
     this.#epoch += 1;
+    this.#unsure.clear();
     const open = this.#line.all();
     if (open.length === 0) return;
     for (const ask of open) this.ports.respond(ask.request.rpcId, CANCELLED);
@@ -239,6 +247,7 @@ export class AskDesk {
     this.#epoch += 1;
     this.#running.clear();
     this.#noted.clear();
+    this.#unsure.clear();
     if (this.#line.length === 0) return;
     this.#line = this.#line.clear();
     this.#later(undefined, this.#line);
@@ -277,7 +286,7 @@ export class AskDesk {
     this.#line = this.#line.settle(ask.request.requestId);
     // An answer that is only SAVED has not gone out yet (it goes after the save, and only if the card is still there): a tool that goes
     // on meanwhile was not given our yes. Only a card whose answer was on its way when the daemon came back may have had it.
-    const ours = this.#unsure.has(toolKey);
+    const ours = this.#unsure.delete(toolKey);
     if (!ours) this.ports.respond(ask.request.rpcId, CANCELLED);
     const forged = !ours && (status === 'completed' || this.#noted.has(toolKey));
     this.#noted.delete(toolKey);
