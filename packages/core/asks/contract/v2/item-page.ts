@@ -1,5 +1,6 @@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { topicReference } from '../snapshot/ask-reference.ts';
 import { AskIdSchema } from './ids.ts';
 import { MAX_CONTEXT, MAX_OPTION, MAX_OPTION_DETAIL, MAX_TITLE, MAX_WHY } from './input.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
@@ -390,7 +391,7 @@ export function plainContext(item: ItemDocument, projection: ProjectionContext):
     for (const tab of item.tabs)
       blocks.push(
         'from-topic' in tab
-          ? `See the topic ^${projection.topic}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
+          ? `See the topic ${topicReference(projection.topic)}, page ${projection.tabTitles[tab['from-topic']] ?? tab['from-topic']}`
           : 'from-work' in tab
             ? `See the ${tab['from-work']} of &${tab.task}`
             : `## ${tab.title}\n\n${tab.body}`,

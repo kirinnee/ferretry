@@ -3,6 +3,7 @@
  * and its helpers (until G1b), and does not re-export this.
  */
 export * from './agenda-reply.ts';
+export * from './answer-right.ts';
 export * from './answers.ts';
 export * from './api.ts';
 export * from './authority.ts';
@@ -22,6 +23,7 @@ export * from './search.ts';
 export * from './sources.ts';
 export * from './state.ts';
 export * from './requests.ts';
+export * from './request-rows.ts';
 export * from './changes.ts';
 export * from './topics.ts';
 export * from './topic-read.ts';
@@ -46,8 +48,13 @@ export * from './document.ts';
 export {
   ASK_REFERENCE_SIGIL,
   ASK_REFERENCE_SIGIL_CLASS,
+  askIdOfTopicReference,
   askReference,
+  requireTopicId,
   stripAskReferenceSigil,
+  TOPIC_REFERENCE_BODY,
+  TOPIC_REFERENCE_SIGIL,
+  topicReference,
 } from '../snapshot/ask-reference.ts';
 export {
   type AgendaBoardContext,

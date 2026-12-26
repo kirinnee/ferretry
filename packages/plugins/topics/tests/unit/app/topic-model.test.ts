@@ -59,8 +59,8 @@ describe('how long ago the topic moved', () => {
     expect(updatedAgo(['not a time'], now)).toBe('');
   });
   it('says of a row in the list when its topic was started, the only time the list knows', () => {
-    expect(startedAgo('2026-12-18T11:30:00.000Z', now)).toBe('Started 30 min ago');
-    expect(startedAgo('2026-12-13T12:00:00.000Z', now)).toBe('Started 5 d ago');
+    expect(startedAgo('2026-12-18T11:30:00.000Z', now)).toBe('started 30 min ago');
+    expect(startedAgo('2026-12-13T12:00:00.000Z', now)).toBe('started 5 d ago');
     expect(startedAgo('not a time', now)).toBe('');
   });
 });

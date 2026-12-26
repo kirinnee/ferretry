@@ -7,8 +7,10 @@ import {
   TopicReplaceSchema,
   changesText,
   topicChanges,
+  topicReference,
 } from '@ferretry/core-asks/contract/v2';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
+import { lostWordsIn } from '@ferretry/std/yaml-lost-words';
 import { z } from 'zod';
 
 const ChangeReadSchema = z.object({
@@ -17,6 +19,9 @@ const ChangeReadSchema = z.object({
   topic: z.unknown().optional(),
 });
 const ChangePreviousSchema = z.object({ of: z.string(), at: z.string(), topic: z.unknown().optional() });
+
+/** A topic in a command to run: without the sign, which a shell would drop. */
+const typed = (id: string): string => topicReference(id).slice(1);
 
 /** One row of the topic list, as far as `topic ls` reads it: `from` / `raiser` say whose it is. */
 interface TopicRow {
@@ -83,7 +88,7 @@ export class TopicsController {
     this.io.success(
       yaml
         ? documentYaml({ etag: read.etag, topic: read.topic as Record<string, unknown> }, [
-            `${id} as one document: edit it, then \`fy topic put ${id} --file <this file>\`.`,
+            `${typed(id)} as one document: edit it, then \`fy topic put ${typed(id)} --file <this file>\`.`,
             'A topic is written whole: send every tab you keep. `etag` is the read-before-write token: leave it.',
           ])
         : JSON.stringify(read, null, 2),
@@ -96,7 +101,7 @@ export class TopicsController {
     for (let attempt = 0; attempt < 2; attempt++) {
       const current = ChangeReadSchema.parse(await this.client.call('GET /v1/topics/:id', { params: { id } }));
       if (current.previous === undefined) {
-        this.io.success(`${id} has no earlier version: it has been written once`);
+        this.io.success(`${topicReference(id)} has no earlier version: it has been written once`);
         return;
       }
       const previous = ChangePreviousSchema.parse(
@@ -104,14 +109,14 @@ export class TopicsController {
       );
       if (previous.of !== current.etag) continue;
       const changes = topicChanges(TopicBodySchema.parse(previous.topic), TopicBodySchema.parse(current.topic));
-      this.io.success([`${id}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
+      this.io.success([`${topicReference(id)}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
       return;
     }
-    throw new Error(`${id} is being rewritten right now, try again`);
+    throw new Error(`${topicReference(id)} is being rewritten right now, try again`);
   }
 
   async putTopic(id: string, file: string | undefined): Promise<void> {
-    const document = await this.#document(file, `topic put ${id} --file <path | ->`);
+    const document = await this.#document(file, `topic put ${typed(id)} --file <path | ->`);
     this.#put(id, await this.#send('PUT /v1/topics/:id', this.#parse(TopicReplaceSchema, document, file), { id }));
   }
 
@@ -122,7 +127,7 @@ export class TopicsController {
     const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as TopicRead;
     const body = TopicBodySchema.parse(read.topic);
     if (change === 'unpin' && !body.pinned.some(pin => pin.id === value))
-      throw new Error(`no pinned suggestion ${value} on ${id}`);
+      throw new Error(`no pinned suggestion ${value} on ${topicReference(id)}`);
     const topic =
       change === 'autonomy'
         ? { ...body, autonomy: value }
@@ -142,7 +147,9 @@ export class TopicsController {
     const page = (await this.client.call('GET /v1/topics')) as {
       rows: readonly { id: string; title: string; state: string }[];
     };
-    this.io.success(page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${row.id}  ${row.title}`).join('\n'));
+    this.io.success(
+      page.rows.length === 0 ? 'no topics' : page.rows.map(row => `${topicReference(row.id)}  ${row.title}`).join('\n'),
+    );
   }
 
   /**
@@ -179,7 +186,7 @@ export class TopicsController {
     else {
       lines.push('Yours:');
       for (const topic of mine) {
-        lines.push(`${topic.id}  ${topic.title}`);
+        lines.push(`${topicReference(topic.id)}  ${topic.title}`);
         const read = (await this.client.call('GET /v1/agendas', { query: { topic: topic.id, state: 'open' } })) as {
           agendas: readonly { id: string; title: string; action: string }[];
           next?: string;
@@ -187,12 +194,12 @@ export class TopicsController {
         if (read.agendas.length === 0) lines.push('  no open items');
         for (const item of read.agendas) lines.push(`  ${item.id}  [${item.action}]  ${item.title}`);
         if (read.next !== undefined)
-          lines.push(`  more: fy topic items ${topic.id} --state open --before ${read.next}`);
+          lines.push(`  more: fy topic items ${typed(topic.id)} --state open --before ${read.next}`);
       }
     }
     if (theirs.length > 0) {
       lines.push('Not yours (newest first):');
-      for (const topic of theirs) lines.push(`${topic.id}  ${topic.title}`);
+      for (const topic of theirs) lines.push(`${topicReference(topic.id)}  ${topic.title}`);
     }
     if (others > theirs.length) lines.push(`${others - theirs.length} more that are not yours`);
     if (more) lines.push('the list goes on: more topics exist than were read');
@@ -216,7 +223,7 @@ export class TopicsController {
             ...(read.next === undefined
               ? []
               : [
-                  `more: fy topic items ${topic} ${state === undefined ? '' : `--state ${state} `}--before ${read.next}`,
+                  `more: fy topic items ${typed(topic)} ${state === undefined ? '' : `--state ${state} `}--before ${read.next}`,
                 ]),
           ].join('\n'),
     );
@@ -234,6 +241,8 @@ export class TopicsController {
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
       );
+    const lost = lostWordsIn(written);
+    if (lost !== undefined) throw new Error(`${path}, ${lost}`);
     return read.read.value;
   }
 
@@ -260,11 +269,15 @@ export class TopicsController {
   }
 
   #made(result: { readonly id?: string; readonly etag?: string }): void {
-    this.io.success(`topic ${result.id ?? ''} created (${result.etag ?? ''})`);
+    this.io.success(`topic ${result.id === undefined ? '' : topicReference(result.id)} created (${result.etag ?? ''})`);
   }
 
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
-    this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
+    this.io.success(
+      result.changed === true
+        ? `${topicReference(id)} written (${result.etag ?? ''})`
+        : `${topicReference(id)}: no change`,
+    );
   }
 }
 

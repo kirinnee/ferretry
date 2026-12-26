@@ -247,7 +247,7 @@ describe('conversation.reference-proof.attention', () => {
     expect(offered).toHaveLength(1);
     taken = false;
     expect(proof.here?.('A12', { ferret: 'zoe' })).toBe(false);
-    expect(proof.href?.('A12', { ferret: 'zoe' })).toBe('/d/d1/agenda/lead/A12');
+    expect(proof.href?.('A12', { ferret: 'zoe' })).toBe('/d/d1/ferrets/lead/chat?topic=A12');
   });
 
   it('reads every ask held again when the feed comes back live, as the agenda runtime does (B1)', async () => {

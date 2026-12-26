@@ -9,7 +9,7 @@ import { TopicRows } from './topic-rows.tsx';
 export interface TopicsPageProps {
   readonly runtime: TopicRuntime;
   readonly onOpen: (topic: string) => void;
-  /** A fixed clock for "Started N ago". */
+  /** A fixed clock for "started N ago". */
   readonly now?: number;
 }
 

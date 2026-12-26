@@ -1,7 +1,7 @@
 /**
  * INBOX: every other open agenda, in one list, under four filters (Needs you, Updates, Later, Done). Rows act in place
  * (an old ask's one-tap answer, or an agenda's got-it / recommended option), each shows its topic as a chip, and an empty list
- * is a clear "All done". The open rows are the page's own read (shared with Requests); Done is the closed list.
+ * is a clear "All done". The open rows are the page's own read; Done is the closed list.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -14,9 +14,10 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { requestWaits } from './requests-feed.ts';
 import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer } from '../../lib/places.ts';
+import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
+import { answeredWord } from '../agenda/answered-by.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
@@ -29,7 +30,7 @@ const EMPTY: Readonly<Record<InboxFilter, string>> = {
   done: 'Nothing is done yet.',
 };
 
-/** With a Request waiting, nothing here may say "All done": it is only that the agenda holds nothing more. */
+/** With a Request waiting (or not known to be none), nothing here may say "All done": it is only that the agenda holds nothing more. */
 const EMPTY_BESIDE_REQUESTS: Readonly<Record<InboxFilter, string>> = {
   needs: 'Nothing else needs an answer.',
   updates: 'No updates.',
@@ -53,9 +54,12 @@ export function InboxPlace({
   onOpenTopic,
   onStale,
   onSortable,
+  requests,
 }: {
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
+  /** The group above: while a Request waits, or it is not known that none does, nothing here says "All done". */
+  readonly requests: RequestsFeed;
   readonly filter: InboxFilter;
   readonly topics: TopicsSnapshot;
   /** The topics on the page by id: a chip names one, and a tap opens it. */
@@ -160,16 +164,17 @@ export function InboxPlace({
         }
       />
       <PlaceStatus
-        empty={notDone ?? (requestWaits(open) ? EMPTY_BESIDE_REQUESTS[filter] : EMPTY[filter])}
+        empty={notDone ?? (requests.clear ? EMPTY[filter] : EMPTY_BESIDE_REQUESTS[filter])}
         list={showing.list}
         none={rows.length === 0}
-        // An open Request waits on the owner in its own place, so there is nothing to cheer (or to call done) beside it.
-        pose={notDone !== undefined || requestWaits(open) ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
+        // An open Request waits on the owner in its own group, so there is nothing to cheer (or to call done) beside it.
+        pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
       <ul className="fy-asks__rows" inert={fresh}>
         {rows.map(row => (
           <InboxRow
             answer={filter === 'done' ? undefined : offered(row)}
+            answeredBy={answeredWord(row, open.names)}
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
