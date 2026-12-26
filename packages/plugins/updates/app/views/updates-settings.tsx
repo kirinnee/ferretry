@@ -11,8 +11,11 @@ import {
   SettingGroup,
   SettingRow,
   SettingSwitch,
+  UpdateNow,
+  type UpdateDoorHold,
   useAppBuildStanding,
   useAppVersion,
+  useUpdateDoor,
   viewerTime,
 } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
@@ -40,6 +43,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
   function UpdatesSettings() {
     const appVersion = useAppVersion();
     const standing = useAppBuildStanding();
+    const door = useUpdateDoor(client);
     const [view, setView] = useState<DaemonUpdateView | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [readError, setReadError] = useState<string | null>(null);
@@ -100,6 +104,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         view={view}
         appVersion={appVersion}
         standing={standing}
+        door={door}
         note={note}
         readError={readError}
         onStart={(target, when) => void start(target, when)}
@@ -114,6 +119,8 @@ export interface UpdatesViewProps {
   readonly appVersion?: string | undefined;
   /** How that build stands against this machine, by the stop page's own compare; `undefined` where the page cannot say. */
   readonly standing?: BuildStanding | undefined;
+  /** The one press of a computer on the rolling preview. */
+  readonly door?: UpdateDoorHold | undefined;
   readonly note: string | null;
   readonly readError: string | null;
   readonly onStart: (target: string, when: 'now' | 'when-idle') => void;
@@ -122,7 +129,9 @@ export interface UpdatesViewProps {
 
 /** The status badge beside the version: behind, up to date, or honestly unknown. */
 function statusBadge(view: DaemonUpdateView): { readonly tone: 'ok' | 'warn' | 'pend'; readonly text: string } {
-  if (view.available) return { tone: 'warn', text: 'Update available' };
+  if (view.available || view.previewBehind === true) return { tone: 'warn', text: 'Update available' };
+  if (view.previewBehind !== undefined)
+    return view.previewBehind === null ? { tone: 'pend', text: 'Not checked' } : { tone: 'ok', text: 'Up to date' };
   if (view.check.state === 'ok') return { tone: 'ok', text: 'Up to date' };
   if (isNoReleaseYet(view)) return { tone: 'pend', text: 'No release yet' };
   return { tone: 'pend', text: view.check.state === 'never' ? 'Not checked' : 'Check failed' };
@@ -138,7 +147,18 @@ function lastCheckedWords(view: DaemonUpdateView): string {
 }
 
 /** Settings › Updates, drawn from the daemon's own view: what runs, how it was installed, what is newer, and the switch. */
-export function UpdatesView({ view, appVersion, standing, note, readError, onStart, onAutoInstall }: UpdatesViewProps) {
+export function UpdatesView({
+  view,
+  appVersion,
+  standing,
+  door,
+  note,
+  readError,
+  onStart,
+  onAutoInstall,
+}: UpdatesViewProps) {
+  // The rolling preview has no releases to list and never installs one by itself: a person presses.
+  const preview = view.previewBehind !== undefined;
   const offer = updateOffer(view);
   const badge = statusBadge(view);
   const latest = knownLatestRelease(view.check);
@@ -159,15 +179,30 @@ export function UpdatesView({ view, appVersion, standing, note, readError, onSta
           hint={headlineSentence(view)}
           control={() => <Badge tone={badge.tone}>{badge.text}</Badge>}
         />
-        <SettingRow
-          name="Newest release"
-          hint={`Last checked: ${lastCheckedWords(view)}`}
-          control={() => (
-            <span className="text-ui text-fg">
-              {latest === undefined ? (isNoReleaseYet(view) ? 'None yet' : 'Unknown') : latest.version}
-            </span>
-          )}
-        />
+        {preview ? null : (
+          <SettingRow
+            name="Newest release"
+            hint={`Last checked: ${lastCheckedWords(view)}`}
+            control={() => (
+              <span className="text-ui text-fg">
+                {latest === undefined ? (isNoReleaseYet(view) ? 'None yet' : 'Unknown') : latest.version}
+              </span>
+            )}
+          />
+        )}
+        {preview && door !== undefined && door.view.phase !== 'closed' ? (
+          <SettingRow name="Update" wide control={() => null}>
+            <div className="px-panel pb-3 text-ui">
+              {door.view.door?.can === 'line' ? (
+                <p className="m-0 text-ui text-muted">
+                  This computer is updated by hand: run fy update on it, it says how.
+                </p>
+              ) : (
+                <UpdateNow hold={door} />
+              )}
+            </div>
+          </SettingRow>
+        ) : null}
         {offer.kind === 'busy' ? <SettingRow name="Updating" hint={offer.sentence} /> : null}
         {offer.kind === 'update' ? (
           <SettingRow
@@ -210,24 +245,26 @@ export function UpdatesView({ view, appVersion, standing, note, readError, onSta
         />
         <SettingRow name="Match" hint={app.hint} control={() => <Badge tone={app.tone}>{app.text}</Badge>} />
       </SettingGroup>
-      <SettingGroup label="Automatic updates">
-        <SettingRow
-          name="Install updates automatically"
-          hint="Only when no ferret is mid-turn"
-          control={labelId => (
-            <SettingSwitch checked={view.autoInstall} labelledBy={labelId} onChange={onAutoInstall} />
-          )}
-        >
-          {/* Said under the row, not behind an (i) at the far edge: the switch sits beside its name with no dead gap. */}
-          <p className="m-0 pb-3 pl-panel pr-1 text-cell leading-base text-muted">
-            {view.plan.kind === 'self'
-              ? view.plan.rollback === 'automatic'
-                ? 'If the new version does not come up, the old one is put back, unless your stored data was changed or got new kinds of files during the update. Then the new one stays.'
-                : 'This install method keeps no previous version, so a failed update cannot be undone on its own.'
-              : 'This install is updated by hand, so there is nothing to install automatically.'}
-          </p>
-        </SettingRow>
-      </SettingGroup>
+      {preview ? null : (
+        <SettingGroup label="Automatic updates">
+          <SettingRow
+            name="Install updates automatically"
+            hint="Only when no ferret is mid-turn"
+            control={labelId => (
+              <SettingSwitch checked={view.autoInstall} labelledBy={labelId} onChange={onAutoInstall} />
+            )}
+          >
+            {/* Said under the row, not behind an (i) at the far edge: the switch sits beside its name with no dead gap. */}
+            <p className="m-0 pb-3 pl-panel pr-1 text-cell leading-base text-muted">
+              {view.plan.kind === 'self'
+                ? view.plan.rollback === 'automatic'
+                  ? 'If the new version does not come up, the old one is put back, unless your stored data was changed or got new kinds of files during the update. Then the new one stays.'
+                  : 'This install method keeps no previous version, so a failed update cannot be undone on its own.'
+                : 'This install is updated by hand, so there is nothing to install automatically.'}
+            </p>
+          </SettingRow>
+        </SettingGroup>
+      )}
       {note === null ? null : (
         <p className="m-0 px-1 text-ui text-fg" role="status">
           {note}

@@ -71,6 +71,8 @@ interface Machine {
   /** The `fy` on PATH is another one than the profile's. */
   readonly otherFy?: boolean;
   readonly env?: Readonly<Record<string, string>>;
+  /** The time (seconds) the newest version of the flake was made, as `nix flake metadata --json` says; `none` = it cannot be read. */
+  readonly made?: number | 'none';
 }
 
 const machine = (made: Machine = {}) => {
@@ -126,6 +128,8 @@ const machine = (made: Machine = {}) => {
     `held="$(cat '${profiles}/profile')"
     case "$*" in
       'profile list --json') echo '{}' ;;
+      'flake metadata'*) ${made.made === 'none' ? 'exit 1' : `echo '{"lastModified": ${String(made.made ?? 1)}}'`} ;;
+      *lastModified*) printf %s '${String(made.made ?? 1)}' ;;
       *storePaths*) ${made.entry === false ? 'exit 1' : `printf %s "${store}/$held"`} ;;
       *originalUrl*) printf %s 'git+https://example.test/repo?ref=branch' ;;
       *attrPath*) printf %s 'packages.x.v5' ;;
@@ -322,6 +326,99 @@ describe('update', () => {
       expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
     });
 
+  test('the build fails: nix says why, then its own line, then the verdict, and nothing was touched', () => {
+    const it = machine({ before: { 'nix build': 'echo "error: builder for foo failed" >&2; exit 1' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    const lines = ran.err.trimEnd().split('\n');
+    const own = lines.indexOf('❌ the new version could not be built');
+    expect(own).toBeGreaterThan(lines.findIndex(line => line.includes('builder for foo failed')));
+    expect(lines.at(-1)).toBe('❌ NOT done. Nothing was changed.');
+    expect(own).toBeLessThan(lines.length - 1);
+    expect(it.calls()).not.toContain('fy daemon stop');
+    expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
+  });
+
+  describe('never backwards: FY_UPDATE_STAMP is the time of the programs it comes from', () => {
+    const STAMP = 1_800_000_000;
+    const unchanged = (it: ReturnType<typeof machine>): void => {
+      expect(touched(it.calls()).filter(call => !call.startsWith('nix build'))).toEqual([]);
+      expect(it.calls()).not.toContain('fy daemon stop');
+      expect(it.calls().some(call => call.startsWith('nix build'))).toBe(false);
+      expect(it.beside()).toEqual(['.ferretry']);
+    };
+
+    for (const [name, made] of [
+      ['the same time', STAMP],
+      ['an older time', STAMP - 5],
+    ] as const)
+      test(`the newest version was made at ${name}: it says so, builds nothing and stops nothing`, () => {
+        const it = machine({ made });
+        const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
+        expect(ran.code).toBe(0);
+        expect(ran.out).toMatch(/✅ You already have the newest version of .*Nothing was changed\./u);
+        unchanged(it);
+        expect(it.program()).toBe('old');
+      });
+
+    test('the newest version was made later: it updates as it always did', () => {
+      const it = machine({ made: STAMP + 1 });
+      const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
+      expect(ran.code).toBe(0);
+      expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated');
+      expect(it.program()).toBe('new');
+    });
+
+    test('the time of the newest version cannot be read: NOT done, and nothing was changed', () => {
+      const it = machine({ made: 'none' });
+      const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
+      expect(ran.code).toBe(1);
+      expect(ran.err).toContain('❌ NOT done.');
+      expect(ran.err).toContain('could not read when the newest version was made');
+      unchanged(it);
+    });
+
+    test('GitHub did not answer and nix took what it knew: that old time is not read as "the newest"', () => {
+      const it = machine({
+        made: STAMP,
+        before: {
+          'nix flake metadata': 'echo "warning: unable to download: HTTP error 403; using cached version" >&2',
+        },
+      });
+      const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP + 100) });
+      expect(ran.code).toBe(1);
+      expect(ran.err).toContain('❌ NOT done.');
+      expect(ran.out + ran.err).not.toContain('You already have the newest version');
+      unchanged(it);
+    });
+
+    test('nothing new and Ferretry is off: the last line says how to start it', () => {
+      const it = machine({ made: STAMP });
+      it.stopDaemon();
+      const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
+      expect(ran.code).toBe(0);
+      expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
+        /Nothing was changed\. .*still is: fy daemon restart starts it$/u,
+      );
+    });
+
+    for (const word of ['', 'abc', '12x', '-5', '1.5', '0123', '1234567890123', ' 5'])
+      test(`the value ${JSON.stringify(word)} is refused before anything starts`, () => {
+        const it = machine({ made: STAMP + 1 });
+        const ran = it.run(['update'], '', { FY_UPDATE_STAMP: word });
+        expect(ran.code).toBe(1);
+        expect(ran.err).toContain('FY_UPDATE_STAMP must be a time in seconds');
+        unchanged(it);
+      });
+
+    test('without the variable it is exactly as before: a version the flake already holds is not looked up by time', () => {
+      const it = machine({ made: 'none' });
+      const ran = it.run(['update']);
+      expect(ran.code).toBe(0);
+      expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated');
+    });
+  });
+
   const untouched: readonly (readonly [string, Machine])[] = [
     ['the build fails', { before: { 'nix build': 'exit 1' } }],
     ['the disk is too full', { freeKb: 1 }],
@@ -461,7 +558,8 @@ describe('update', () => {
     Bun.sleepSync(300);
     const ran = it.run(['update']);
     lock.kill();
-    expect(ran.err).toContain('runs already in another terminal');
+    expect(ran.err).toContain('❌ an update runs already');
+    expect(ran.err).not.toContain('another terminal');
     expect(touched(it.calls())).toEqual([]);
   });
 

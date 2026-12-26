@@ -36,6 +36,17 @@ describe('the host install facts', () => {
     should(asked.filter(command => !command.startsWith('readlink '))).deepEqual(['nix profile list --json']);
   });
 
+  it('carries where the element came from, as a fact, without putting it into the method', async () => {
+    const url = 'git+https://github.com/kirinnee/ferretry?ref=rebuild/preview';
+    const profile = JSON.stringify({ version: 3, elements: { v5: { storePaths: [STORE], originalUrl: url } } });
+    const facts = await new HostInstallFacts(
+      fakeHost(),
+      runner({ 'nix profile': { code: 0, stdout: profile } }),
+    ).facts();
+    should(facts).containDeep({ nixProfileElement: 'v5', nixProfileUrl: url });
+    should(classifyInstallMethod(facts)).deepEqual({ kind: 'nix-profile', element: 'v5' });
+  });
+
   it('follows the launched link through the bounded readlink, not the file system', async () => {
     const profile = JSON.stringify({ version: 3, elements: { ferretry: { storePaths: [STORE] } } });
     const asked: string[] = [];
