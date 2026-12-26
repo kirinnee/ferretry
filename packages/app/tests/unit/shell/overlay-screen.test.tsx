@@ -30,6 +30,7 @@ const manifest = manifestOf('notes', {
       { id: 'chat', path: 'ferrets/:ferret/chat' },
       { id: 'list', path: 'agenda', layer: 'overlay', nav: { label: 'Agenda', order: 5 } },
       { id: 'item', path: 'agenda/:ferret/:ask', layer: 'overlay' },
+      { id: 'card', path: 'cards/:card' },
     ],
   },
 });
@@ -47,6 +48,7 @@ const half = provideToShell(
             </a>
           </div>
         ),
+        card: () => <div data-testid="card">a card</div>,
         page: () => {
           useReportUnsaved(true);
           return (
@@ -76,6 +78,9 @@ const half = provideToShell(
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              <a data-testid="open-card" href="/d/d1/cards/C1">
+                card
+              </a>
               <a data-testid="next-item-other-ferret" href="/d/d1/agenda/f2/A9">
                 next
               </a>
@@ -169,6 +174,26 @@ describe('an overlay screen', () => {
     expect(window.location.pathname).toBe('/d/d1/page');
     expect(overlay()).toBeNull();
     expect(q('draft')).toBe(draft);
+  });
+
+  test('item, card, Back, then X: closing shows what stood there BEFORE the Inbox, never the card', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    // A card is an ordinary page: for a moment it is the page last on screen.
+    await interact(() => must(q('open-card'), 'the card link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/cards/C1');
+    await interact(() => window.history.back());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(q('card')).toBeNull();
+    expect(overlay()).toBeNull();
   });
 
   test("Escape closes it by taking its steps out, so the next Back is the page's own", async () => {
