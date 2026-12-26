@@ -28,12 +28,15 @@ export function AntigravitySignInPanel({
   api,
   onSignedIn,
   clock = Date.now,
+  pollMs = POLL_MS,
 }: {
   readonly api: AntigravitySignInApi;
   /** Told once the sign-in finished (the page reads the tools again). */
   readonly onSignedIn?: () => void;
   /** Supplied in tests: the clock the end of a sign-in is read on. */
   readonly clock?: () => number;
+  /** Supplied in tests. */
+  readonly pollMs?: number;
 }): ReactNode {
   const [state, setState] = useState<AntigravitySignIn>({ state: 'idle' });
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -85,9 +88,9 @@ export function AntigravitySignInPanel({
   const running = (state.state === 'starting' || state.state === 'awaiting-code') && !ended;
   useEffect(() => {
     if (!running) return undefined;
-    const timer = setInterval(() => void run(api.read), POLL_MS);
+    const timer = setInterval(() => void run(api.read), pollMs);
     return () => clearInterval(timer);
-  }, [api, run, running]);
+  }, [api, pollMs, run, running]);
 
   /** A new link at the press on Open or Copy link of a sign-in that ran out: the old one ends and a new one starts over it. */
   const renew = async (): Promise<string | undefined> => {

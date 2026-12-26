@@ -98,6 +98,13 @@ const state = (container: HTMLElement): string | null | undefined =>
 interface OpenProps {
   readonly login?: ReturnType<typeof login>;
   readonly pollMs?: number;
+  /** A setup page: the sign-in is prepared as it opens. */
+  readonly setup?: boolean;
+  /** The clock the end of a sign-in is read on; the default stands before every fixture's end. */
+  readonly clock?: () => number;
+  /** What a press takes a window with, and writes to the clipboard with. */
+  readonly openWindow?: (url?: string) => { go: (url: string) => void; close: () => void } | null;
+  readonly copy?: (text: string) => Promise<void>;
 }
 
 const open = async (routes: Record<string, unknown>, props: OpenProps = {}) => {
@@ -125,6 +132,10 @@ const open = async (routes: Record<string, unknown>, props: OpenProps = {}) => {
       machineName="studio-mac"
       client={client}
       onSignedIn={() => signedIn.push('signed-in')}
+      clock={props.clock ?? (() => 0)}
+      {...(props.setup === true ? { setup: true } : {})}
+      {...(props.openWindow === undefined ? {} : { openWindow: props.openWindow })}
+      {...(props.copy === undefined ? {} : { copy: props.copy })}
       {...(props.pollMs === undefined ? {} : { pollMs: props.pollMs })}
     />,
   );
@@ -185,7 +196,7 @@ describe('LoginSignIn', () => {
     expect(view.container.querySelector('h3')?.textContent).toBe('Claude · work');
     const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'the-code-on-the-page');
-    await click(button(view.container, 'Finish sign-in'), 'Finish sign-in');
+    await click(button(view.container, 'Check'), 'Check');
 
     expect(only(calls, FLOW_POST)).toHaveLength(1);
     expect(only(calls, FLOW_POST)[0]?.body).toEqual({ code: 'the-code-on-the-page' });
@@ -207,19 +218,19 @@ describe('LoginSignIn', () => {
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
     const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
     await type(field, 'wrong');
-    await click(button(view.container, 'Finish sign-in for 3 runtimes'), 'the finish button');
+    await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[role="alert"]')).toBe('Claude didn’t take that code. Copy all of it.');
     expect(state(view.container)).toBe('awaiting-code');
     expect(field.value).toBe('');
 
     answer = { outcome: 'conflict', reason: 'Another sign-in already finished this login.' };
     await type(field, 'again');
-    await click(button(view.container, 'Finish sign-in for 3 runtimes'), 'the finish button');
+    await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[role="alert"]')).toBe('Another sign-in already finished this login.');
 
     answer = refusal('This machine could not reach Claude.', 502, 'fleet_login_failed');
     await type(field, 'third');
-    await click(button(view.container, 'Finish sign-in for 3 runtimes'), 'the finish button');
+    await click(button(view.container, 'Check'), 'Check');
     expect(text(view.container, '[role="alert"]')).toBe('This machine could not reach Claude.');
     expect(signedIn).toEqual([]);
     await view.unmount();
@@ -514,7 +525,7 @@ describe('LoginSignIn with a Codex link', () => {
     expect(state(view.container)).toBe('awaiting-callback');
 
     await type(must(view.container.querySelector('input'), 'the address field'), ADDRESS);
-    await click(button(view.container, 'Finish sign-in'), 'Finish sign-in');
+    await click(button(view.container, 'Check'), 'Check');
     expect(only(calls, FLOW_POST)[1]?.body).toEqual({ code: ADDRESS });
     expect(view.container.textContent).toContain('Codex is finishing the sign-in…');
     expect(view.container.innerHTML).not.toContain('code-TESTONLY');
@@ -711,28 +722,194 @@ describe('LoginSignIn with a Codex link', () => {
   });
 });
 
-describe('LoginSignIn handing its idle press to a first-run footer (onboarding O3)', () => {
-  it('with onAct: no start button in the card, the footer gets the press, and the footer is given back once it runs', async () => {
-    const calls: Call[] = [];
-    const acts: ({ label: string; onClick: () => void; disabled?: boolean } | null)[] = [];
-    const view = await mount(
-      <LoginSignIn
-        login={CODEX}
-        machineName="studio-mac"
-        client={scripted({ [GRANTS]: OPEN, [LOGIN]: codexFlow('awaiting-approval') }, calls)}
-        onSignedIn={() => undefined}
-        onAct={spec => acts.push(spec)}
-      />,
-    );
-    await settle();
-    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
-    const act = acts.findLast(spec => spec !== null);
-    expect(act?.label).toBe('Sign in to Codex with a link');
-    expect(act?.disabled).toBe(false);
-    await interact(() => act?.onClick());
-    await settle();
+// THE BUTTON RULE, in the setup (docs/design/button-rule.md): the sign-in is prepared as the page opens and the page's footer is only Next.
+const NEEDS = login({
+  status: {
+    word: 'needs_sign_in',
+    label: 'Needs sign in',
+    reason: 'refresh_expired',
+    explanation: 'Sign in again.',
+    lastCheckInconclusive: false,
+  },
+});
+const STEP_UP = {
+  capabilities: [{ capability: 'fleet', use: true, configure: false, configureRefusal: 'step-up-required' }],
+};
+const bodies = (calls: readonly Call[]): unknown[] => only(calls, LOGIN).map(call => call.body);
+
+/** The window a press takes: it records where it was sent. */
+const windows = () => {
+  const went: string[] = [];
+  const opener = (url?: string) => {
+    if (url !== undefined) went.push(url);
+    return { go: (next: string) => went.push(next), close: () => undefined };
+  };
+  return { went, opener };
+};
+
+describe('LoginSignIn in the setup (the button rule)', () => {
+  it('prepares the sign-in as the page opens, once, and draws Open and Copy link in its line', async () => {
+    const { view, calls } = await open({ [LOGIN]: claudeFlow('awaiting-code') }, { login: NEEDS, setup: true });
     expect(only(calls, LOGIN)).toHaveLength(1);
-    expect(acts.at(-1)).toBeNull();
+    expect(state(view.container)).toBe('awaiting-code');
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(button(view.container, 'Open Claude').tagName).toBe('BUTTON');
+    expect(button(view.container, 'Copy link').tagName).toBe('BUTTON');
+    await view.unmount();
+  });
+
+  it('asks no passkey by itself: a device that needs one sees the card and the press asks', async () => {
+    const { view, calls } = await open(
+      { [GRANTS]: STEP_UP, [LOGIN]: claudeFlow('awaiting-code') },
+      { login: NEEDS, setup: true },
+    );
+    expect(only(calls, LOGIN)).toHaveLength(0);
+    expect(state(view.container)).toBe('start');
+    await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    expect(only(calls, LOGIN)).toHaveLength(1);
+    await view.unmount();
+  });
+
+  it('starts nothing for a login that already works', async () => {
+    const { view, calls } = await open({ [LOGIN]: claudeFlow('awaiting-code') }, { login: WORK, setup: true });
+    expect(only(calls, LOGIN)).toHaveLength(0);
+    await view.unmount();
+  });
+
+  it('starts at most once for a visit: a failed start says why with Try again, and waits for the press', async () => {
+    let answer: unknown = refusal('This machine is stopping.', 409, 'fleet_login_unavailable');
+    const { view, calls } = await open({ [LOGIN]: () => answer }, { login: NEEDS, setup: true, pollMs: 5 });
+    await wait(200);
+    expect(only(calls, LOGIN)).toHaveLength(1);
+    expect(view.container.querySelector('[data-sign-in-refusal]')?.textContent).toBe('This machine is stopping.');
+    answer = claudeFlow('awaiting-code');
+    await click(button(view.container, 'Try again'), 'Try again');
+    expect(only(calls, LOGIN)).toHaveLength(2);
+    expect(state(view.container)).toBe('awaiting-code');
+    await view.unmount();
+  });
+
+  it('leaving ends the sign-in this visit began', async () => {
+    const { view, calls } = await open(
+      { [LOGIN]: claudeFlow('awaiting-code'), [FLOW_DELETE]: claudeFlow('failed') },
+      { login: NEEDS, setup: true },
+    );
+    await view.unmount();
+    expect(only(calls, FLOW_DELETE)).toHaveLength(1);
+  });
+
+  it('leaving does NOT end a sign-in picked up from elsewhere, as after a reload: it runs out by itself', async () => {
+    const { view, calls } = await open(
+      { [LOGIN]: { ...claudeFlow('awaiting-code'), resumed: true }, [FLOW_DELETE]: claudeFlow('failed') },
+      { login: NEEDS, setup: true },
+    );
+    await view.unmount();
+    expect(only(calls, FLOW_DELETE)).toHaveLength(0);
+  });
+
+  it('leaving after the sign-in finished cancels nothing', async () => {
+    const { view, calls } = await open({ [LOGIN]: claudeFlow('complete') }, { login: NEEDS, setup: true });
+    await view.unmount();
+    expect(only(calls, FLOW_DELETE)).toHaveLength(0);
+  });
+
+  it('a prepared sign-in nobody used ends QUIETLY, and a press on Open makes a new link and opens only that', async () => {
+    let now = 0;
+    const win = windows();
+    let started = 0;
+    const { view, calls } = await open(
+      {
+        [LOGIN]: () => {
+          started += 1;
+          return started === 1
+            ? claudeFlow('awaiting-code')
+            : {
+                ...claudeFlow('awaiting-code'),
+                flowId: 'flow-2',
+                verificationUrl: 'https://claude.com/cai/oauth/authorize?code=true&state=new',
+              };
+        },
+        [FLOW_GET]: () => claudeFlow('failed'),
+        [FLOW_DELETE]: claudeFlow('failed'),
+      },
+      { login: NEEDS, setup: true, pollMs: 5, clock: () => now, openWindow: win.opener },
+    );
+    now = Date.parse('2026-08-19T10:11:00.000Z');
+    await wait(200);
+    // No red line, no "failed", no worried notice: the line is still there.
+    expect(view.container.querySelector('[role="alert"]')).toBeNull();
+    expect(state(view.container)).toBe('awaiting-code');
+    expect(view.container.textContent).not.toContain('did not offer a sign-in');
+    await click(button(view.container, 'Open Claude'), 'Open Claude');
+    await until(() => win.went.length > 0);
+    expect(bodies(calls)).toEqual([{ loginId: 'claude-work' }, { loginId: 'claude-work', restart: true }]);
+    expect(win.went).toEqual(['https://claude.com/cai/oauth/authorize?code=true&state=new']);
+    await view.unmount();
+  });
+
+  it('copies the whole link of the running sign-in, and the new one after Start over', async () => {
+    const copied: string[] = [];
+    let started = 0;
+    const { view } = await open(
+      {
+        [LOGIN]: () => {
+          started += 1;
+          return started === 1
+            ? claudeFlow('awaiting-code')
+            : {
+                ...claudeFlow('awaiting-code'),
+                flowId: 'flow-2',
+                verificationUrl: 'https://claude.com/cai/oauth/authorize?code=true&state=new',
+              };
+        },
+        [FLOW_DELETE]: claudeFlow('failed'),
+      },
+      { login: NEEDS, setup: true, copy: async text => void copied.push(text) },
+    );
+    await click(button(view.container, 'Copy link'), 'Copy link');
+    await click(button(view.container, 'Start over'), 'Start over');
+    await click(button(view.container, 'Copy link'), 'Copy link');
+    expect(copied).toEqual([
+      'https://claude.com/cai/oauth/authorize?code=true&code_challenge_method=S256&state=fixture',
+      'https://claude.com/cai/oauth/authorize?code=true&state=new',
+    ]);
+    await view.unmount();
+  });
+
+  it('sends one request however many presses reach the code, and never the code of an earlier link', async () => {
+    let started = 0;
+    const { view, calls } = await open(
+      {
+        [LOGIN]: () => {
+          started += 1;
+          return started === 1
+            ? claudeFlow('awaiting-code')
+            : {
+                ...claudeFlow('awaiting-code'),
+                flowId: 'flow-2',
+                verificationUrl: 'https://claude.com/cai/oauth/authorize?code=true&state=new',
+              };
+        },
+        [FLOW_DELETE]: claudeFlow('failed'),
+        [FLOW_POST]: { outcome: 'accepted', flow: claudeFlow('complete') },
+      },
+      { login: NEEDS, setup: true },
+    );
+    await click(button(view.container, 'Start over'), 'Start over');
+    const field = must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
+    await type(field, 'abc123#fixture');
+    await click(button(view.container, 'Check'), 'Check');
+    expect(only(calls, FLOW_POST)).toHaveLength(0);
+    expect(view.container.textContent).toContain('earlier link');
+    await type(field, 'abc123#new');
+    await interact(() => {
+      const check = button(view.container, 'Check');
+      check.click();
+      check.click();
+    });
+    await settle();
+    expect(only(calls, FLOW_POST)).toHaveLength(1);
+    expect(only(calls, FLOW_POST)[0]?.body).toEqual({ code: 'abc123#new' });
     await view.unmount();
   });
 });

@@ -221,6 +221,22 @@ describe('a login that comes from a token file or the environment', () => {
 });
 
 describe('Next', () => {
+  it('is DARK (disabled) while a ticked tool has no login, and one short line near it says what is missing', async () => {
+    const { acts } = await mountPage();
+    const act = acts.findLast(spec => spec !== null);
+    expect(act?.label).toBe('Next');
+    expect(act?.disabled).toBe(true);
+    expect(view?.container.querySelector('[data-sign-in-missing]')?.textContent).toBe(
+      'Sign in to Claude Code and Codex, or press Skip for now.',
+    );
+  });
+
+  it("is the shell's own, lit, once every ticked tool has a login that works: the page hands nothing to the footer", async () => {
+    const { acts } = await mountPage({ logins: () => loginList(ready('claude-code'), ready('codex')) });
+    expect(acts.findLast(spec => spec !== null) ?? null).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-missing]')).toBeNull();
+  });
+
   it("is refused while a ticked tool has no login, with the tools named, and Later (the shell's) never asks", async () => {
     const { held } = await mountPage();
     expect(held.save).not.toBeNull();
@@ -512,7 +528,7 @@ describe('a missing tool whose card says it is here', () => {
           }}
           readLogins={async () => loginList()}
           subscribe={() => () => undefined}
-          flowOf={(row, _way, _onAct, check) => {
+          flowOf={(row, _way, check) => {
             if (row.state.kind === 'missing') refresh = check;
             return <div data-fake-flow={row.key} />;
           }}

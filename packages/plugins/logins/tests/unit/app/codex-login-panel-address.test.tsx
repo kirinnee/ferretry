@@ -25,7 +25,7 @@ const panel = (overrides: Partial<Parameters<typeof CodexLoginPanel>[0]> = {}) =
     onUseLink={() => undefined}
     onStartLink={() => undefined}
     onStartDeviceCode={() => undefined}
-    onSubmitAddress={() => undefined}
+    onSubmitAddress={async () => undefined}
     linked={true}
     copy={async () => {}}
     {...overrides}
@@ -42,12 +42,9 @@ const typeAddress = async (area: HTMLInputElement, text: string): Promise<void> 
   });
 };
 
+/** The person's own press at the field: the address goes when Check is pressed. */
 const submit = async (container: HTMLElement): Promise<void> => {
-  await interact(() =>
-    must(container.querySelector('form'), 'the form').dispatchEvent(
-      new Event('submit', { bubbles: true, cancelable: true }),
-    ),
-  );
+  await interact(() => must(container.querySelector<HTMLButtonElement>('[data-sign-in-check]'), 'Check').click());
 };
 
 describe('the Codex address box', () => {
@@ -64,7 +61,7 @@ describe('the Codex address box', () => {
 
   it('hands the typed address over, empties the box, and never sends a blank one', async () => {
     const sent: string[] = [];
-    const view = await mount(panel({ onSubmitAddress: address => sent.push(address) }));
+    const view = await mount(panel({ onSubmitAddress: async address => void sent.push(address) }));
     const area = areaIn(view.container);
     await submit(view.container);
     expect(sent).toEqual([]);
@@ -76,26 +73,21 @@ describe('the Codex address box', () => {
     await view.unmount();
   });
 
-  it('keeps the button off for spaces only, and refuses to send while busy, showing the finish label it was given', async () => {
+  it('keeps Check off for spaces only, and refuses to send while busy', async () => {
     const sent: string[] = [];
-    const onSubmitAddress = (address: string): void => void sent.push(address);
-    const view = await mount(panel({ onSubmitAddress, wording: { ...WORDING, finishLabel: 'Finish and launch' } }));
-    const button = must(
-      [...view.container.querySelectorAll('button')].find(item => item.textContent?.includes('Finish and launch')) ??
-        null,
-      'the finish button',
-    );
-    expect(button.disabled).toBe(true);
+    const onSubmitAddress = async (address: string): Promise<void> => void sent.push(address);
+    const view = await mount(panel({ onSubmitAddress }));
+    const button = (): HTMLButtonElement =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-check]'), 'Check');
+    expect(button().disabled).toBe(true);
     await typeAddress(areaIn(view.container), '   ');
-    expect(button.disabled).toBe(true);
+    expect(button().disabled).toBe(true);
     await typeAddress(areaIn(view.container), ADDRESS);
-    expect(button.disabled).toBe(false);
-    await view.render(
-      panel({ onSubmitAddress, busy: true, wording: { ...WORDING, finishLabel: 'Finish and launch' } }),
-    );
+    expect(button().disabled).toBe(false);
+    await view.render(panel({ onSubmitAddress, busy: true }));
     await submit(view.container);
     expect(sent).toEqual([]);
-    expect(view.container.textContent).toContain('Sending…');
+    expect(areaIn(view.container).readOnly).toBe(true);
     await view.unmount();
   });
 
@@ -122,25 +114,23 @@ describe('C59 O11 R4: Codex draws the sign-in the way Claude does', () => {
     await view.unmount();
   });
 
-  it('cuts the long link short and opens it on "Show full", with Copy always holding all of it', async () => {
-    const view = await mount(panel());
-    const link = must(view.container.querySelector<HTMLElement>('[data-sign-in-link]'), 'the link');
-    const toggle = must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-link-toggle]'), 'the toggle');
-    expect(link.getAttribute('data-expanded')).toBe('false');
-    expect(link.className).toContain('truncate');
-    expect(toggle.textContent).toBe('Show full');
-    expect(view.container.querySelector('[aria-label="Copy the Codex sign-in link"]')).not.toBeNull();
-    await interact(() => toggle.click());
-    expect(link.getAttribute('data-expanded')).toBe('true');
-    expect(toggle.textContent).toBe('Show less');
+  it('draws the link as Open Codex and Copy link in its line, never as text with a toggle', async () => {
+    const copied: string[] = [];
+    const view = await mount(panel({ copy: async text => void copied.push(text) }));
+    expect(view.container.querySelector('[data-sign-in-link]')).toBeNull();
+    expect(view.container.querySelector('[data-sign-in-link-toggle]')).toBeNull();
+    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').textContent).toBe('Open Codex');
+    await interact(() =>
+      must(view.container.querySelector<HTMLButtonElement>('[data-sign-in-copy-link]'), 'Copy').click(),
+    );
+    expect(copied).toEqual([(codexFlow('awaiting-callback') as { verificationUrl: string }).verificationUrl]);
     await view.unmount();
   });
 
-  it('puts Finish, then Start over beside Cancel, in the same answer rows Claude has', async () => {
+  it('puts Start over beside Cancel under the field, with no Finish button: the way on is the page’s Next', async () => {
     const view = await mount(panel({ onStartOver: () => undefined }));
-    const row = must(view.container.querySelector('[data-sign-in-actions]'), 'the answers');
-    expect(row.querySelector('button[type="submit"]')?.textContent).toContain('Finish sign-in');
-    const secondary = must(row.querySelector('[data-sign-in-secondary]'), 'the secondary row');
+    expect(view.container.querySelector('button[type="submit"]')).toBeNull();
+    const secondary = must(view.container.querySelector('[data-sign-in-secondary]'), 'the secondary row');
     expect([...secondary.querySelectorAll('button')].map(item => item.textContent?.trim())).toEqual([
       'Start over',
       'Cancel',
