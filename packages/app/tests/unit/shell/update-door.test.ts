@@ -201,7 +201,7 @@ describe('one press on a machine that is behind', () => {
   test('the new version is not there yet: no button is active, and the page looks again by itself', async () => {
     const { store, world, look } = page(door({ behind: false }));
     await settle();
-    expect(updateNowWords(store.view())).toStartWith('There is no newer version to take yet.');
+    expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
     world.answer = door();
     await look(30_000);
     expect(store.view().door?.behind).toBe(true);

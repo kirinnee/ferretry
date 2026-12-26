@@ -57,7 +57,7 @@ export function updateNowWords(view: UpdateDoorView): string {
       return view.door?.behind === true
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
         : view.door?.behind === false
-          ? 'There is no newer version to take yet. One that was just announced is here in a few minutes; this page looks again by itself.'
+          ? 'This computer has the newest version. If one was just announced, this page finds it by itself in a few minutes.'
           : 'Could not see yet whether a newer version is there. This page looks again by itself.';
     case 'updating':
       return view.slow

@@ -111,8 +111,9 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
 /**
  * What stands where the page cannot be read yet: on a computer that waits for this device's unlock (or a passkey it never made) the read
  * is held, and the page must not say "Reading…" for ever with nothing to press. The update door is given then (`unlockExempt`, the owner,
- * 2026-12-26: "no passkey for an update"), so when it says it can press and a newer version is there, the one press is drawn alone. Up
- * to date, a door that cannot press, and no door add nothing: the page waits as before.
+ * 2026-12-26: "no passkey for an update"), so when it says it can press and a newer version is there, the one press is drawn alone; when
+ * it says there is none (also right after an update, when the page was built again) one line says so. A door that cannot press, and no
+ * door add nothing: the page waits as before.
  */
 export function UpdatesWaiting({
   door,
@@ -124,6 +125,8 @@ export function UpdatesWaiting({
   const shown = door?.view;
   const under = shown !== undefined && !['looking', 'closed', 'open'].includes(shown.phase);
   const press = door !== undefined && shown?.door?.can === 'press' && (shown.door.behind === true || under);
+  // After an update the page is built again (the computer restarted) and starts from nothing: the door's own answer says it is done.
+  const current = shown?.door?.can === 'press' && shown.door.behind === false && !under;
   return (
     <>
       {press ? (
@@ -133,7 +136,11 @@ export function UpdatesWaiting({
       ) : null}
       {readError !== null ? (
         <p role="status">{readError}</p>
-      ) : press ? null : (
+      ) : press ? null : current ? (
+        <p role="status" data-updates-waiting-current="">
+          This computer has the newest version.
+        </p>
+      ) : (
         <Loading kind="page" label="Reading the update state…" />
       )}
     </>

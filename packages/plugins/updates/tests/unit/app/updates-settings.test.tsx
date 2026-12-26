@@ -167,9 +167,14 @@ describe('Settings › Updates › while the page cannot be read yet (a locked b
   test('a press under way stays drawn, though the computer is no longer behind', () => {
     expect(waiting(door('press', false, 'updating'))).toContain('Updating…');
   });
-  test('up to date, a door that cannot press, no door and a door still being asked add nothing: the page waits as before', () => {
+  test('up to date (also right after an update): one line says so, not "Reading…" for ever, and there is no button', () => {
+    const markup = waiting(door('press', false));
+    expect(markup).toContain('This computer has the newest version.');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Update now');
+  });
+  test('a door that cannot press, no door, an unknown answer and a door still being asked add nothing: the page waits as before', () => {
     for (const hold of [
-      door('press', false),
       door('press', null),
       door('line', true),
       undefined,
