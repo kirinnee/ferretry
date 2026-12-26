@@ -26,8 +26,8 @@ export const LOCK_LEVELS: readonly LockLevelChoice[] = [
 export const lockLevelLabel = (level: SpeakerLevel): string =>
   LOCK_LEVELS.find(choice => choice.level === level)?.label ?? 'Normal';
 
-/** Said in the menu during a call: a change counts from the next sentence, never from the one being said. */
-export const LEVEL_COUNTS_FROM = 'Counts from your next sentence.';
+/** Said in the menu and in Settings: a change moves the bars at once, also for the sentence being said. */
+export const LEVEL_COUNTS_NOW = 'Counts at once.';
 
 /**
  * What the start record says about the lock: `speaker`, and `speakerLevel` ONLY when the lock is on and the level is not `normal`
