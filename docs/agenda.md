@@ -41,13 +41,13 @@ keyboard; with a finger it is plain words and the row takes the press), "Open to
 beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row names who answered when it was not the owner: "answered by Mira", "answered for you" while no name is known);
 the security log is Settings › machine › Security log, task history is the Board's, archived topics are read through the search (closed) and the Topics plugin; the Warden and rule-answer records of the old Log are not shown here.
 
-- **Requests.** A row is a sign, the title (two lines at most), one quiet line (the ferret's NAME and how long ago) and ONE button at its right, **Open** (**Enter** for a password) that only OPENS the request (the ONE Requests modal the shell owns, `openRequest`, or its own page), never answers it, and a press anywhere on the row does the same. The app draws no second modal. A Request the modal has no card for opens its own page, and its X leads back here. A row is a Request
+- **Requests.** A row is a sign, the title (two lines at most), one quiet line (the ferret's NAME and how long ago) and ONE button at its right, **Open** (**Enter** for a password) that only OPENS the request (the ONE Requests modal the shell owns, `openRequest`, or its own page), never answers it, and a press anywhere on the row does the same. The app draws no second modal. A Request the modal does not draw opens its own page, and its X leads back here. A row is a Request
   when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
   sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
   `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
   urgency never make one. `own` is the Request, `twin` the small agenda or topic an older build made beside it, shown only when the Request itself is
   gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
-  **Declared gap:** the modal has a card only for the kinds registered with it (a password or code, an approval on the phone). Any other Request,
+  **Declared gap:** the modal draws only the kinds registered with it (a password or code, an approval on the phone, held settings). Any other Request,
   such as a command to allow, is answered on its own page, not in the modal.
   Its "…" menu holds Later, and Put away where the machine lets the owner end it himself; the ones he put off stand in a closed fold under the group,
   **Requests for later (n)**, with Bring back. When the list could not be read the page says so and never "All done". With the Agenda off the same acts stand under the opened row.

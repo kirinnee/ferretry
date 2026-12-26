@@ -21,7 +21,7 @@ export interface RequestsFeed {
   readonly more: () => void;
 }
 
-export const requestsFeedOf = ({ list, more }: { readonly list: AskList; readonly more: () => void }): RequestsFeed => {
+const requestsFeedOf = ({ list, more }: { readonly list: AskList; readonly more: () => void }): RequestsFeed => {
   const rows = requestsOf(list.rows);
   return {
     list,

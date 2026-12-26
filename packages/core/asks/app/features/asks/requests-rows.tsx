@@ -149,6 +149,9 @@ function useRefusedStill<Read extends { readonly status: string }>(
   return read.status === 'confirm' && retried !== null && retried !== read;
 }
 
+/** Not read yet, or refused and tried again by itself. */
+const coming = (read: { readonly status: string }): boolean => read.status === 'loading' || read.status === 'confirm';
+
 export function RequestRows({ asks, questions, requests, cards, daemon, ferretLink }: RequestRowsProps) {
   const a = asks.read;
   const q = questions.read;
@@ -175,6 +178,9 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
     q.status === 'failed' ? `Could not read the questions for you: ${q.message}` : '',
     r.status === 'failed' ? `Could not read your requests: ${r.message}` : '',
   ].filter(line => line !== '');
+  // "Nothing is waiting on you" is said only when ALL THREE lists were read and nothing was left unread, never while one is still coming.
+  const allRead =
+    a.status === 'ready' && q.status === 'ready' && r.status === 'ready' && a.unread.length === 0 && !q.more;
   const now = new Date();
   const onCard = (id: string): (() => void) | undefined =>
     daemon !== undefined && cards.has(id) ? () => openRequest({ daemon, ask: id }) : undefined;
@@ -225,15 +231,16 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
           {line}
         </p>
       ))}
-      {entries.length > 0 ? null : failures.length === 0 &&
-        confirmRest === null &&
-        r.status === 'ready' &&
-        q.status === 'ready' ? (
+      {entries.length === 0 && failures.length === 0 && confirmRest === null && allRead ? (
         <p className="m-0 min-w-0 text-cell leading-base text-muted" data-asks-empty="">
           Nothing is waiting on you.
         </p>
-      ) : null}
-      {entries.length === 0 ? null : (
+      ) : entries.length === 0 ? (
+        // A list is still being read (or its passkey is being tried again) and nothing else stands: neither a sentence nor an empty group.
+        confirmRest === null && (coming(q) || coming(r)) ? (
+          <Loading kind="page" compact label="Reading what waits on you" />
+        ) : null
+      ) : (
         <section aria-label="Requests" className="flex min-w-0 flex-col gap-2 rounded-panel p-2" style={GROUND}>
           <h2 className="m-0 text-sm font-semibold uppercase tracking-wide">
             Requests <span className="font-medium">{entries.length}</span>
