@@ -93,11 +93,11 @@ export function HomeLeftPanel({
       latest.kind === 'ready'
         ? quotaTogether(latest.list.logins, now(), viewerZoneName()).kinds.find(each => each.id === kindId)
         : undefined;
-    const said = await checkTogetherKind(kind?.checkIds ?? [], {
-      check: loginId => checkLogin(client, loginId),
-      said: refusalSentence,
-      now,
-    });
+    const said = await checkTogetherKind(
+      kind?.checkIds ?? [],
+      { check: loginId => checkLogin(client, loginId), said: refusalSentence, now },
+      { signedOut: kind?.leftOut.some(out => out.reason === 'signed-out') === true },
+    );
     await (store ?? homeLoginsOf(client)).again();
     if (said.kind === 'number') return {};
     return {
@@ -107,7 +107,7 @@ export function HomeLeftPanel({
             link="Logins"
             linkClassName="fy-hm__link"
             words={said.words}
-            {...(to === undefined ? {} : { to })}
+            {...(to === undefined || said.linked === false ? {} : { to })}
           />
         ) : (
           said.words

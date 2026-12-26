@@ -14,6 +14,7 @@ import {
   pickSpread,
   providerOf,
   recordMove,
+  withLoginYes,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
@@ -31,6 +32,8 @@ import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { classifyEnd } from '../../daemon/lib/revive.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
+import { yesOverOlderNo } from '../../daemon/lib/auto-move-memory.ts';
 
 const NOW = Date.parse('2026-12-08T20:00:00.000Z');
 const DAY = 24 * 60 * 60_000;
@@ -65,6 +68,8 @@ interface ApprovalRow {
   readonly trigger: 'login_ended' | 'rate_limited';
   rejected?: true;
   rejectedAt?: string;
+  /** The owner's Yes was taken and the ask is closed (a Yes that waits for jobs). */
+  answered?: true;
 }
 
 /** What Asks says of one ferret's approvals on one login: the rows the rig keeps, the way `approvals` answers (the exact row when an id is named). */
@@ -75,6 +80,8 @@ const viewOfRows = (rows: readonly ApprovalRow[], id: string, from: string, askI
       ? (mine.filter(row => row.rejected === true).at(-1) ?? mine.at(-1))
       : mine.find(row => row.askId === askId);
   const { sessionId: _own, ...approval } = picked ?? ({} as ApprovalRow);
+  if (askId !== undefined && picked?.answered === true)
+    return { open: 0, rejected: false, answeredYes: { askId, raiseKey: picked.raiseKey, at: picked.at } };
   return {
     open:
       askId === undefined
@@ -155,6 +162,9 @@ function rig(
     rows?: ApprovalRow[];
     /** The time a new row is raised at. */
     rowAt?: () => number;
+    /** The file of the owner's Yes that wait for jobs (one object shared by the looks of a story), and the jobs each ferret has. */
+    waitsFile?: { current: ApprovedWaitsFile };
+    jobsOf?: (sessionId: string) => readonly { pid: number; command: string }[];
   } = {},
 ): Rig {
   const state: Rig = {
@@ -209,7 +219,19 @@ function rig(
       return 'pending';
     },
     ownerHold: async sessionId => await options.ownerHold?.(sessionId),
-    blockingJobs: async () => (options.jobs ?? []) as never,
+    blockingJobs: async sessionId => (options.jobsOf?.(sessionId) ?? options.jobs ?? []) as never,
+    ...(options.waitsFile === undefined
+      ? {}
+      : {
+          waits: {
+            read: async () => (options.waitsFile as { current: ApprovedWaitsFile }).current,
+            update: async (change: (file: ApprovedWaitsFile) => ApprovedWaitsFile) => {
+              const holder = options.waitsFile as { current: ApprovedWaitsFile };
+              holder.current = change(holder.current);
+              return holder.current;
+            },
+          },
+        }),
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       await options.move?.(state);
@@ -1949,7 +1971,8 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
   const iso = (ms: number) => new Date(ms).toISOString();
 
   /** The login's own story over a few looks: the same Asks rows, the same ledger and the same places of the ferrets at every look. */
-  function scene() {
+  function scene(story: { jobsOf?: (sessionId: string) => readonly { pid: number; command: string }[] } = {}) {
+    const waitsFile = { current: { format: 1, waits: {}, ranOut: {} } as ApprovedWaitsFile };
     const rows: ApprovalRow[] = [];
     let at = NOW;
     let last: Rig | undefined;
@@ -1960,6 +1983,7 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
       const r = rig(facts, last === undefined ? onDead(two) : Object.fromEntries(last.agents), {
         rows,
         rowAt: () => at,
+        ...(story.jobsOf === undefined ? {} : { jobsOf: story.jobsOf, waitsFile }),
         ...(last === undefined ? {} : { ledger: last.ledger, standing: last.proposed }),
       });
       const out = await r.service.run({ fleet, config: unmarked(), nowMs });
@@ -1973,6 +1997,8 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
       const r = last as Rig;
       const before = r.moves.length;
       const answered = await r.service.approve(proposal, unmarked(), nowMs, askId);
+      // A Yes that waits for jobs closes its ask: Asks then reads it as ONE answered Yes.
+      if (answered === 'waiting') (rows.find(each => each.askId === askId) as ApprovalRow).answered = true;
       moves.push(...r.moves.slice(before));
       return { answered, proposal };
     };
@@ -2007,12 +2033,12 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
       });
       return await answerYes(proposal, askId, nowMs);
     };
-    return { rows, step, yes, yesToNewQuestion, answerYes, no, moves, told, last: () => last as Rig };
+    return { rows, step, yes, yesToNewQuestion, answerYes, no, moves, told, last: () => last as Rig, waitsFile };
   }
 
   /** The order faiga saw: the login ends, A is asked and the answer is No; it is signed in again and ends AGAIN; B is asked and the answer is Yes. */
-  async function faigasOrder(options: { limit?: 'early' | 'late' | 'untimed' } = {}) {
-    const s = scene();
+  async function faigasOrder(options: { limit?: 'early' | 'late' | 'untimed'; story?: ReturnType<typeof scene> } = {}) {
+    const s = options.story ?? scene();
     const first = await s.step(world(), NOW);
     if (options.limit !== undefined) {
       // the question about A was about a usage LIMIT of this ferret, not about the end of the login
@@ -2151,6 +2177,76 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
     await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
     should(s.moves.map(move => move.sessionId)).not.containEql('f0');
     should(s.told.some(line => line.startsWith('f0|held|'))).be.true();
+  });
+
+  it('should count a question key with the counter of a later question (e2-w1) as the SAME end: a No to e2-w1 holds when the Yes is for e2', () => {
+    // Arrange
+    const subject = {
+      id: 'f0',
+      agent: 'claude-4-wrapper',
+      harness: 'claude' as const,
+      mode: 'auto' as const,
+      trigger: 'login_ended' as const,
+      signIn: 2,
+    };
+    const yes = withLoginYes(EMPTY_AUTO_MOVE_MEMORY, 'claude-4-wrapper|e2', 'claude-2-wrapper', NOW);
+    const noOf = (episode: string) => ({
+      raiseKey:
+        proposalKey({
+          sessionId: 'f0',
+          from: 'claude-4-wrapper',
+          to: 'claude-2-wrapper',
+          trigger: 'login_ended',
+          episode,
+        }) ?? '',
+    });
+
+    // Act / Assert: the same end (with its counter, with the stay's suffix) never gives way; an older end does
+    should(yesOverOlderNo(yes, subject, noOf('e2-w1'), 'claude-2-wrapper')).be.false();
+    should(yesOverOlderNo(yes, subject, noOf('e2-s5-w2'), 'claude-2-wrapper')).be.false();
+    should(yesOverOlderNo(yes, subject, noOf('e1-w1'), 'claude-2-wrapper')).be.true();
+  });
+
+  it('should follow the rule of the end for another ferret while one Yes waits for jobs: an older No gives way, and the waiting ferret moves once when its jobs end', async () => {
+    // Arrange: f1 has a background job; its Yes for end 2 waits; f0 holds an EARLIER No to a limit question
+    const jobs = new Set(['f1']);
+    const s = scene({ jobsOf: id => (jobs.has(id) ? [{ pid: 7, command: 'bun run dev' }] : []) });
+    const { again } = await faigasOrder({ limit: 'early', story: s });
+    const said = await s.yes(again, 'f1', NOW + DAY + 30_000);
+
+    // Act
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    const whileWaiting = s.moves.map(move => move.sessionId).sort();
+    jobs.delete('f1');
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 180_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 240_000);
+
+    // Assert
+    should(said.answered).equal('waiting');
+    should(whileWaiting).deepEqual(['f0', 'f2']);
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+    should(Object.keys(s.waitsFile.current.waits)).deepEqual([]);
+  });
+
+  it('should keep a No given after the Yes where the Yes waits for jobs: the ferret with the later No stays, the waiting one moves', async () => {
+    // Arrange
+    const jobs = new Set(['f1']);
+    const s = scene({ jobsOf: id => (jobs.has(id) ? [{ pid: 7, command: 'bun run dev' }] : []) });
+    await faigasOrder({ limit: 'late', story: s });
+    const said = await s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    s.no('f0', NOW + DAY + 45_000);
+
+    // Act
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    jobs.delete('f1');
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 180_000);
+
+    // Assert
+    should(said.answered).equal('waiting');
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.moves.map(move => move.sessionId)).containEql('f1');
   });
 
   it('should hold a ferret with a question still open, whatever the Yes of the later end says', async () => {

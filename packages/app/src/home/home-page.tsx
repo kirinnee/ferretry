@@ -47,7 +47,9 @@ function NotAnswering() {
           tone="err"
           why="This computer may be asleep or offline."
         >
-          <Button onClick={() => runtime.retryReads()}>Try again</Button>
+          <Button data-need-acts="" onClick={() => runtime.retryReads()}>
+            Try again
+          </Button>
         </NeedLine>
       </NeedsBoard>
     </div>
