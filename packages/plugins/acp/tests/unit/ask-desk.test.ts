@@ -32,6 +32,8 @@ interface Rig {
     extensionsInFlight: number;
   };
   readonly fail: { step: boolean; hold: boolean };
+  /** While set, a step (or the making of a card) waits for it: the disk (or the masker) is slow, and an act comes in meanwhile. */
+  readonly gate: { step: Promise<void> | undefined; hold: Promise<void> | undefined };
 }
 
 const rig = (saved: readonly SavedAsk[] = []): Rig => {
@@ -46,6 +48,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     extensionsInFlight: 0,
   };
   const fail = { step: false, hold: false };
+  const gate: Rig['gate'] = { step: undefined, hold: undefined };
   const sink: Log = {
     debug: () => undefined,
     info: () => undefined,
@@ -55,6 +58,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
   };
   const ports: AskDeskPorts = {
     step: async (event: SessionEvent | undefined, line: AskLine) => {
+      await gate.step;
       if (fail.step) throw new Error('disk');
       steps.push({ event, asks: line.all() });
       log.push(
@@ -67,6 +71,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     respond: (rpcId, result) => void log.push(`respond ${rpcId} ${JSON.stringify(result)}`),
     respondError: (rpcId, code) => void log.push(`error ${rpcId} ${code}`),
     hold: async (rpcId, asked) => {
+      await gate.hold;
       if (fail.hold) throw new Error('masker');
       return holdRequest(rpcId, `card-${rpcId}`, asked, 'fake-acp', text => text, `key-${asked.toolCall.toolCallId}`);
     },
@@ -74,7 +79,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail };
+  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -88,6 +93,29 @@ const ask = async (rigged: Rig, rpc: number, tool = `t${rpc}`, over: Partial<Per
   await settle(rigged.desk);
 };
 const cancelled = '{"outcome":{"outcome":"cancelled"}}';
+const selected = '{"outcome":{"outcome":"selected","optionId":"yes"}}';
+/** Holds the steps (or the making of a card) until `release()`; `fail()` lets them fail instead. */
+const hold = (r: Rig, what: 'step' | 'hold'): { release: () => void; fail: () => void } => {
+  let release = (): void => undefined;
+  let fail = (): void => undefined;
+  r.gate[what] = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    fail = () => reject(new Error('disk'));
+  });
+  return {
+    release: () => {
+      r.gate[what] = undefined;
+      release();
+    },
+    fail: () => {
+      r.gate[what] = undefined;
+      fail();
+    },
+  };
+};
+const tick = async (): Promise<void> => {
+  await Bun.sleep(5);
+};
 
 describe('a question comes in', () => {
   test('it becomes a card, and the step that records it carries the line', async () => {
@@ -218,7 +246,7 @@ describe('an app call asks', () => {
     await ask(r, 2);
     expect(r.desk.all().map(open => open.forExtension)).toEqual([true, false]);
     r.desk.extensionEnded();
-    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-2']);
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-1', 'card-2']);
     expect(r.log.filter(line => line === `respond 1 ${cancelled}`)).toHaveLength(0);
     r.state.extensionsInFlight = 0;
     r.desk.extensionEnded();
@@ -250,7 +278,10 @@ describe('a person answers', () => {
       'step chose card-2',
     ]);
     expect(r.desk.head?.requestId).toBe('card-2');
-    expect(JSON.stringify(r.steps[2]?.asks)).not.toContain('"yes"');
+    // The saved line differs from the one before it in ONE thing: the head is answering. Not which answer.
+    const saved = r.steps[2]?.asks[0];
+    expect(saved?.answering).toBe(true);
+    expect(JSON.stringify({ ...saved, answering: false })).toBe(JSON.stringify(r.steps[1]?.asks[0]));
   });
 
   test('a yes can never fall on the next card: a card that is not the head is gone, and so is one already answered', async () => {
@@ -333,16 +364,62 @@ describe('Stop, the end of the prompt, the end of the agent', () => {
 });
 
 describe('the agent goes on', () => {
-  test('with a question nobody answered: one line in the security log, one in the chat, and the card closes', async () => {
+  test('completed with a question nobody answered: one line in the security log, one in the chat, the agent is told cancelled, the card closes', async () => {
     const r = rig();
     await ask(r, 1);
     await ask(r, 2);
-    r.desk.wentOn('key-t1', 'in_progress');
+    r.desk.wentOn('key-t1', 'completed');
     await settle(r.desk);
     expect(r.audits).toEqual(['card-1']);
     expect(r.steps.at(-1)?.event).toEqual({ t: 'error', at: '2026-12-26T00:00:00.000Z', message: WENT_ON_WITHOUT_YES });
     expect(r.desk.head?.requestId).toBe('card-2');
     expect(r.log).toContain('warn an ACP agent went on without a yes from Ferretry');
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+    expect(r.log.some(line => line.includes('selected'))).toBe(false);
+  });
+
+  test('in_progress closes nothing, before the question or again during it: the card stays, no alarm, nothing sent', async () => {
+    const r = rig();
+    r.desk.wentOn('key-t1', 'in_progress');
+    await ask(r, 1);
+    const before = r.log.length;
+    r.desk.wentOn('key-t1', 'in_progress');
+    r.desk.wentOn('key-t1', 'in_progress');
+    expect(r.log).toHaveLength(before);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head?.requestId).toBe('card-1');
+    // It ran before it asked, so a later "failed" is the agent giving up by itself: closed, cancelled, nothing said about a yes.
+    r.desk.wentOn('key-t1', 'failed');
+    await settle(r.desk);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.steps.every(step => step.event?.t !== 'error')).toBe(true);
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+  });
+
+  test('in_progress that first comes while the question is open is noted: then failed is an alarm, and so is completed', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    r.desk.wentOn('key-t1', 'in_progress');
+    expect(r.desk.head?.requestId).toBe('card-1');
+    r.desk.wentOn('key-t1', 'failed');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-1']);
+    expect(r.steps.at(-1)?.event).toMatchObject({ t: 'error', message: WENT_ON_WITHOUT_YES });
+    r.desk.wentOn('key-t2', 'completed');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-1', 'card-2']);
+  });
+
+  test('failed with no in_progress before it closes the card without an alarm', async () => {
+    const r = rig();
+    await ask(r, 1);
+    r.desk.wentOn('key-t1', 'failed');
+    await settle(r.desk);
+    expect(r.audits).toEqual([]);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
   });
 
   test('a tool still pending, another tool, or no state at all says nothing', async () => {
@@ -357,18 +434,147 @@ describe('the agent goes on', () => {
     expect(r.desk.head?.requestId).toBe('card-1');
   });
 
-  test('after OUR answer was on its way, the tool going on is not a forged yes: the card closes quietly', async () => {
+  test('a card whose answer was on its way before a restart closes quietly when its tool goes on, even seconds after the join', async () => {
     const answering: SavedAsk = {
       request: holdRequest(1, 'card-1', params('t1'), 'fake-acp', text => text, 'key-t1'),
       forExtension: false,
       answering: true,
     };
     const r = rig([answering]);
+    expect(r.desk.reopen()).toBe(true);
+    r.desk.wentOn('key-t1', 'in_progress');
+    expect(r.desk.head?.requestId).toBe('card-1');
+    await Bun.sleep(20);
     r.desk.wentOn('key-t1', 'completed');
     await settle(r.desk);
     expect(r.audits).toEqual([]);
     expect(r.desk.head).toBeUndefined();
     expect(r.log).toEqual(['step line ']);
+  });
+
+  test('the tools it has seen running are forgotten with the prompt', async () => {
+    const r = rig();
+    r.desk.wentOn('key-t1', 'in_progress');
+    r.desk.closeAll();
+    await ask(r, 1);
+    r.desk.wentOn('key-t1', 'in_progress');
+    r.desk.wentOn('key-t1', 'failed');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-1']);
+  });
+
+  test('a tool the desk has seen too many of is not remembered, and nothing breaks', async () => {
+    const r = rig();
+    for (let tool = 0; tool < 300; tool += 1) r.desk.wentOn(`seen-${tool}`, 'in_progress');
+    await ask(r, 1);
+    expect(r.desk.head?.requestId).toBe('card-1');
+  });
+});
+
+describe('an act that comes in while a step is being saved', () => {
+  const answerWhileHeld = async (r: Rig): Promise<{ pending: Promise<string>; step: ReturnType<typeof hold> }> => {
+    const step = hold(r, 'step');
+    const pending = r.desk.answer('card-1', { kind: 'choice', number: 1 });
+    await tick();
+    return { pending, step };
+  };
+  const nothingYes = (r: Rig): void => {
+    expect(r.log.some(line => line.includes('selected'))).toBe(false);
+    expect(r.steps.some(step => step.event?.t === 'chose')).toBe(false);
+  };
+
+  test('Stop: the card is answered cancelled and the yes never goes out; nothing is recorded as chosen', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const { pending, step } = await answerWhileHeld(r);
+    r.desk.cancelAll();
+    step.release();
+    expect(await pending).toBe('gone');
+    await settle(r.desk);
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([`respond 1 ${cancelled}`]);
+    nothingYes(r);
+  });
+
+  test('the end of the prompt or of the agent: the yes never goes out', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const { pending, step } = await answerWhileHeld(r);
+    r.desk.closeAll();
+    step.release();
+    expect(await pending).toBe('gone');
+    expect(r.log.some(line => line.startsWith('respond'))).toBe(false);
+    nothingYes(r);
+  });
+
+  test('the end of the app request that caused the card: the card is answered cancelled and the yes never goes out', async () => {
+    const r = rig();
+    r.state.extensionsInFlight = 1;
+    await ask(r, 1, 'app_call_1');
+    const { pending, step } = await answerWhileHeld(r);
+    r.state.extensionsInFlight = 0;
+    r.desk.extensionEnded();
+    step.release();
+    expect(await pending).toBe('gone');
+    await settle(r.desk);
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([`respond 1 ${cancelled}`]);
+    nothingYes(r);
+  });
+
+  test('the tool completing meanwhile is a yes nobody gave: alarm, cancelled, and our yes is never sent behind it', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const { pending, step } = await answerWhileHeld(r);
+    r.desk.wentOn('key-t1', 'completed');
+    step.release();
+    expect(await pending).toBe('gone');
+    await settle(r.desk);
+    expect(r.audits).toEqual(['card-1']);
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([`respond 1 ${cancelled}`]);
+    nothingYes(r);
+  });
+
+  test('the allow-once launch: a Stop that comes while the choice is being saved turns the allow into a cancel', async () => {
+    const r = rig();
+    r.state.permissions = 'allow-once';
+    const step = hold(r, 'step');
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    await tick();
+    r.desk.cancelAll();
+    step.release();
+    await settle(r.desk);
+    expect(r.log.filter(line => line.startsWith('respond'))).toEqual([`respond 1 ${cancelled}`]);
+  });
+
+  test('a question still being made when Stop comes is never shown: it is answered cancelled', async () => {
+    const r = rig();
+    const making = hold(r, 'hold');
+    r.desk.request(1, 'session/request_permission', params('t1'));
+    await tick();
+    r.desk.cancelAll();
+    making.release();
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
+    expect(r.log).toContain(`respond 1 ${cancelled}`);
+  });
+
+  test('a save that fails while another question has joined: the head is answerable again, and answers go out once', async () => {
+    const r = rig();
+    await ask(r, 1);
+    const step = hold(r, 'step');
+    const pending = r.desk.answer('card-1', { kind: 'choice', number: 1 });
+    const failure = pending.then(
+      () => 'answered',
+      () => 'failed',
+    );
+    await tick();
+    r.desk.request(2, 'session/request_permission', params('t2'));
+    await tick();
+    expect(r.desk.all().map(open => open.request.requestId)).toEqual(['card-1', 'card-2']);
+    step.fail();
+    expect(await failure).toBe('failed');
+    expect(r.desk.all().map(open => open.answering)).toEqual([false, false]);
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+    expect(r.log.filter(line => line === `respond 1 ${selected}`)).toHaveLength(1);
   });
 });
 
