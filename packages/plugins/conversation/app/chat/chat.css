@@ -1547,9 +1547,7 @@ button.fy-receipt {
   align-self: stretch;
   grid-area: field;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(
-    [data-ask-reply] *
-  )[data-composer-dock-layout]
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'][data-composer-dock-layout]
   .fy-composer-row
   > .fy-composer-dock {
   align-items: flex-end;
