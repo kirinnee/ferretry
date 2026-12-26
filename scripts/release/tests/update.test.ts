@@ -508,6 +508,41 @@ describe('back', () => {
     for (const name of it.folders(/^\.ferretry-/u)) expect(insideFence(it.home, join(it.user, name)), name).toBe(true);
   });
 
+  test('a bad start, then the same line again: the way back still leads to the version that ran, not to the new one', () => {
+    // The new programs are in, the first start falls over and leaves its trace; the second run finds the same programs again.
+    const it = machine({
+      installer: `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; : >"$FY_HOME/run/daemon.json"; [ ! -e "$HOME/works" ] || : >"$HOME/../running"`,
+      before: { 'fy daemon restart': '[ -e "$HOME/works" ] || exit 1' },
+    });
+    const bad = it.run();
+    expect(bad.code).toBe(1);
+    expect(bad.last).toContain(
+      `The programs from before are at ${join(it.user, it.kept()[0] ?? '')}. How to go back: https://`,
+    );
+    const pair = it.kept();
+    writeFileSync(join(it.user, 'works'), '');
+    Bun.sleepSync(1_100);
+    expect(it.run().code).toBe(0);
+    expect(it.kept()).toEqual(pair);
+    expect(it.back().code).toBe(0);
+    expect([it.build(), it.data()]).toEqual(['fyd old', 'old data']);
+  });
+
+  test('an installer that the power cut off half way, then the line again: the half set is no version to go back to', () => {
+    const it = updated();
+    const pair = it.kept()[0] ?? '';
+    // As the cut left it: the pair of that run with its mark, one new program and one old, and nothing runs.
+    writeFileSync(join(it.user, `${pair}.open`), '');
+    writeFileSync(join(it.local, 'fyd'), 'half');
+    rmSync(join(it.root, 'running'));
+    Bun.sleepSync(1_100);
+    expect(it.run().code).toBe(0);
+    expect(it.kept()).toEqual([pair]);
+    expect(existsSync(join(it.user, `${pair}.open`))).toBe(false);
+    expect(it.back().code).toBe(0);
+    expect(it.build()).toBe('fyd old');
+  });
+
   test('and forward again: the newest version, and one more copy with the version from before', () => {
     const it = updated();
     expect(it.back().code).toBe(0);

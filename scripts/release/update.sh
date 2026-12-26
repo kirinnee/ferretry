@@ -21,7 +21,8 @@ set -euo pipefail
 #     an older program may not know what a newer one has stored.
 #   - No copy, no update; a copy gets its real name only when it is complete.
 #   - The programs from before stand beside the copy, those of the last update only: a copy alone is no way back, for an older build
-#     refuses what a newer one stored. An installer that broke off half way gets them put back.
+#     refuses what a newer one stored. An installer that broke off half way gets them put back. Programs that never ran well (a second
+#     run after a bad one) do not take the place of the ones that did.
 #   - `back` moves the newer folder aside and deletes nothing. The data goes back before the programs, so no older program ever runs
 #     on newer data, and only once no ferret writes into the folder any more.
 #   - Ferretry that was stopped by this script is started again, also after Ctrl-C, and the last line says what is true.
@@ -167,6 +168,8 @@ update_programs() {
     return 0
   fi
 
+  ran=no
+  if service_runs; then ran=yes; fi
   stop_ferretry
   echo "📦 Copying your data"
   said="Your data was not changed. An unfinished copy is at ${copy}.part: you may delete it"
@@ -182,6 +185,8 @@ update_programs() {
 }
 
 # The release has only the newest programs, so these are the last ones of the build that runs here. They get their name when all are there.
+# The new ones once more, or the ones of an update that did not end well and that do not run either, are no version to go back to: they
+# are kept only until the installer is done, and the pair of the run before stays the way back. `.open` says that an update did not end.
 keep_programs() {
   mkdir -m 700 "${work}/before"
   for program in "${work}/programs"/*; do
@@ -189,8 +194,18 @@ keep_programs() {
     [ ! -f "${bin}/${program}" ] || cp -p "${bin}/${program}" "${work}/before/${program}" || fail "the copy of the programs failed"
   done
   sync -f "${work}/before"
+  keep="${work}/before"
+  if same_programs || { [ "${ran}" = no ] && did_not_end; }; then return 0; fi
+  : >"${copy}.programs.open"
   mv -T "${work}/before" "${copy}.programs"
   keep="${copy}.programs"
+}
+
+did_not_end() {
+  for mark in "${home}"-before-*.programs.open; do
+    if [ -d "${mark%.open}" ]; then return 0; fi
+  done
+  return 1
 }
 
 # Each one whole beside its place first: a ferret can be running the file that is replaced. The daemon of a new set starts last, so
@@ -497,12 +512,18 @@ finish() {
   if [ -n "${keep}" ]; then
     if [ "${back}" = yes ]; then
       rm -rf "${keep}"
-    elif [ "${status}" = 0 ]; then
-      drop_older_programs "${keep}"
+      rm -f "${keep}.open"
     else
-      said="${said%.}. The programs from before are at ${keep}. How to go back: ${how_back}"
+      find_copy
+      if [ -n "${copy}" ] && [ "${status}" = 0 ]; then
+        drop_older_programs "${programs}"
+      elif [ -n "${copy}" ]; then
+        said="${said%.}. The programs from before are at ${programs}. How to go back: ${how_back}"
+      fi
     fi
   fi
+  # It ended well: what runs now is a version to go back to.
+  if [ "${status}" = 0 ] && [ -n "${home:-}" ] && runs_well; then rm -f "${home}"-before-*.programs.open; fi
   if [ -n "${staged}" ]; then
     for program in "${staged}"/*; do rm -f "${bin}/.$(basename "${program}").back"; done
   fi
