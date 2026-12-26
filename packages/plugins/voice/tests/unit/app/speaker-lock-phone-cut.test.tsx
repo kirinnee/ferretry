@@ -58,7 +58,7 @@ function rig() {
   const readerSpeaker = createSpeechSynthesisSpeaker(deps);
   const lineSpeaker = createSpeechSynthesisSpeaker(deps);
   const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
-  settings.update({ replyOnPhone: true });
+  settings.update({ replyOnPhone: true, lockToMyVoice: true }); // the lock's question and mark are drawn only with the lock on
   const store = createVoiceModeStore();
   undo.push(registerSpeakerLock(store));
   const controller = createReadAloud({ speaker: readerSpeaker, language: () => 'en-US' });

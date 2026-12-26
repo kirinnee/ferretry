@@ -330,7 +330,7 @@ describe('the question', () => {
   });
 
   test("the phone's own voice speaks it, once per question", async () => {
-    const r = rig({ replyOnPhone: true });
+    const r = rig({ replyOnPhone: true, lockToMyVoice: true });
     await begin(r);
     await hear(r, { speaker: { lock: 'locked', ask: 0 } });
     await hear(r, { speaker: { lock: 'locked', ask: 0 } });

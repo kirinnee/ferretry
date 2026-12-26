@@ -142,6 +142,7 @@ const rig = () => {
   const reader = createReadAloud({ speaker, language: () => 'en-US' });
   const board = createCallBoard(createVoiceModeStore());
   const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
+  settings.update({ lockToMyVoice: true }); // the lock's mark is drawn only with the lock on
   const surfaces = voiceSurfaces(client as never, { board });
   const session = {
     createMic: () => mic,
