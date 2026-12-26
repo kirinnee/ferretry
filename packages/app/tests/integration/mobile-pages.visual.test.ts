@@ -215,6 +215,13 @@ for (const [width, mode] of [
             scroll: line?.scrollWidth ?? -1,
             client: line?.clientWidth ?? -2,
             tabs: document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]').length,
+            // what stands in the line, to read a failure by: the widths of the tabs and of what is beside them
+            tabWidths: [...document.querySelectorAll('.fy-inbox-head__filters [data-inbox-filter]')].map(each =>
+              Math.round(each.getBoundingClientRect().width),
+            ),
+            beside: [...(line?.parentElement?.children ?? [])].map(
+              each => `${each.className.toString().split(' ')[0]}:${Math.round(each.getBoundingClientRect().width)}`,
+            ),
           };
         });
         expect(fit.scroll, `no tab is cut: ${JSON.stringify(fit)}`).toBe(fit.client);
