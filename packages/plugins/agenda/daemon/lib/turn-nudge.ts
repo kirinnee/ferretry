@@ -360,7 +360,7 @@ const terse = (opener: string, reply: string): boolean =>
 /** The words for an answer that stands only in the chat. */
 /** The sentence about a topic stands only while topics are on: with the plugin off nobody holds one to send a ferret to. */
 export const answerNudgeMessage = (binary: string, topics = true): string =>
-  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to, or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your answer to the owner stands only in this chat, which may never be read. Only what stands on the agenda is guaranteed to reach them. Put it there now: \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to (one they answered goes on sleeping), or \`${binary} agenda add --file f\`. ${topics ? 'A decision or an order of theirs goes on its topic. ' : ''}If your reply holds no answer, result or question, do nothing.`;
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
