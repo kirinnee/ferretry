@@ -28,7 +28,7 @@ set -euo pipefail
 # Functions, against the shell rules' default: `main` keeps a cut download from running, and `finish` is the one way out after
 # Ferretry was stopped. The copy is made as `nix-update.sh` makes it; that file is run from a fixed commit, so nothing is shared.
 
-NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/0ec8e22559e55be4e671355d302b4dfb7f95a875/scripts/release/nix-update.sh"
+NIX_UPDATE="https://raw.githubusercontent.com/kirinnee/ferretry/881d52c32f0e6058e6b944e0380fbf0d2c06d59f/scripts/release/nix-update.sh"
 
 fail() {
   echo "❌ $1" >&2
