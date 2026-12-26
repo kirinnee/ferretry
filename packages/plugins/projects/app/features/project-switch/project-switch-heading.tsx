@@ -50,7 +50,10 @@ export function ProjectSwitchHeading({
           data-project-switch-open=""
           onClick={() => setOpen(true)}
         >
-          <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
+          {/* On a phone a long name is cut with dots (the whole name is its tooltip and its aria-label) so the head stays ONE line. */}
+          <span className={phone ? 'min-w-0 truncate' : 'min-w-0 [overflow-wrap:anywhere]'} title={phone ? project.name : undefined}>
+            {project.name}
+          </span>
           <ChevronDown className="shrink-0 text-muted" size={18} aria-hidden="true" />
         </button>
       </Tag>
