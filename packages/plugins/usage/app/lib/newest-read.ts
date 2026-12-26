@@ -11,7 +11,7 @@
  */
 import { readTickets } from '@ferretry/app';
 
-export interface RunOptions {
+interface RunOptions {
   /** The first read of a new machine: every read begun before it is of the old one and never applies. */
   readonly restart?: boolean;
   /** A read nobody asked for: it never opens a prompt, and when it fails it changes nothing at all. */

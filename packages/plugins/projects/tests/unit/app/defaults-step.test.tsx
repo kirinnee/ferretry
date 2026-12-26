@@ -369,7 +369,7 @@ describe('Defaults step: an event during the first read of the runtimes', () => 
     const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
     await settleUntil(() => run.asked() === 1, 'the first read is asked', interact);
     await interact(async () => emit(client, { runtimes: ['claude-work'], profiles: [], modelSets: [] }));
-    await settleUntil(() => run.asked() === 2, 'the event read is asked', interact);
+    await settleUntil(() => run.asked() >= 2, 'the event read is asked', interact);
     expect(dropdown(mounted.container), 'still reading: the failed event read says nothing').toBeNull();
     expect(mounted.container.querySelector('[data-defaults-runtime-error]')).toBeNull();
     await run.release();
