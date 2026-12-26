@@ -1144,12 +1144,12 @@ describe('items that no topic holds (topics off, or an item that stands on none)
   const run = (topics: Fake['topics'], extra: Parameters<typeof world>[2]) =>
     agendaAll(world(topics, undefined, extra).client, options());
 
-  test('an open item the owner replied to is said to be your turn', async () => {
+  test('an item that sleeps after its answer is said to owe nothing, on a topic and on none', async () => {
     const page = await run([], {
       topicsOff: true,
-      own: [{ id: 'A330', title: 'The owner wrote back', waiting: 'ferret' }],
+      own: [{ id: 'A330', title: 'The door is painted', waiting: 'ferret' }],
     });
-    expect(page).toContain('the owner replied, your turn');
+    expect(page).toContain('answered by him, your result stands on it: nothing is owed');
   });
 
   test('more open items on no topic than the page can hold are counted, and the answered ones are counted too', async () => {
