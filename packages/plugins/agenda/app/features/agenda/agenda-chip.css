@@ -1,4 +1,4 @@
-/* THE AGENDA CHIP: one row above the composer with one button at its end, "Agenda · 5 need you · 2 with the ferret". The row never wraps
+/* THE AGENDA CHIP: one row above the composer with one button at its end, "Agenda · 5 need you · 1 new answer". The row never wraps
    and is its own container: a narrow chat leaves out the quiet parts first and never what needs the owner. Role tokens only, so every theme
    draws it from its own palette. */
 .fy-agenda-chip-row {

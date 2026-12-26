@@ -123,7 +123,7 @@ describe('the agenda chip above the composer', () => {
     const root = await draw(<Panel {...props('ferret-1')} />);
     const chip = line(root) as HTMLButtonElement;
     expect(chip.tagName).toBe('BUTTON');
-    expect(chip.textContent).toBe('Agenda · 2 need you · 1 with the ferret');
+    expect(chip.textContent).toBe('Agenda · 2 need you');
     expect(chip.getAttribute('aria-label')).toBe('Agenda: 2 need you, 1 with the ferret');
     expect(chip.getAttribute('data-tone')).toBe('needs');
     // The ferret's own list, read ONCE, and no names for a chip that never says them.
@@ -152,9 +152,7 @@ describe('the agenda chip above the composer', () => {
       row(10, { title: 'It wrote back', from: 'ferret-1', type: 'agenda', waiting: 'ferret' }),
       row(11, { title: 'Now, please', from: 'ferret-1', urgency: 3, at: '2026-12-09T11:00:00.000Z' }),
     ]);
-    expect(line(root)?.textContent).toBe(
-      'Agenda · 3 need you, 1 urgent · 1 new answer · 2 with the ferret · 1 later · 1 to read',
-    );
+    expect(line(root)?.textContent).toBe('Agenda · 3 need you, 1 urgent · 1 new answer');
     await click(root, '[data-agenda-line]');
     const drawn = [...(sheet(root)?.querySelectorAll('[data-asks-group]') ?? [])].map(group => [
       group.getAttribute('data-asks-group'),
@@ -241,7 +239,7 @@ describe('the agenda chip above the composer', () => {
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
-    expect(line(root)?.textContent).toBe('Agenda · 1 needs you · 1 with the ferret');
+    expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
   });
 
   it('counts the ITEMS, and stays quiet, when only the ferret has a turn', async () => {

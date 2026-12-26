@@ -264,8 +264,9 @@ from the machine default below), switched from the
 ferret's **Actions › Agenda mode** toggle or `fy notify agenda on|off`, and it takes effect at the ferret's
 next launch. With it off the ferret is told only the notify rule and the session summary carries no
 `agendaMode`, so the chat draws no agenda chip. With it on, the chip above the composer says how many of the ferret's
-items stand in each group of its list ("Agenda · 5 need you · 2 new answers"), and a tap opens that list over the chat. It counts the
-list's own groups (`app/lib/chip-count.ts`), so the two agree; only a permission or dialog card the chat itself shows is left out of the chip.
+items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
+of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
+(`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission or dialog card the chat itself shows is left out of the chip.
 
 **The machine default** is `agendaMode` in `machine.yaml`, on unless turned off in Settings › Machines, with
 `fy machine set agenda-mode on|off`. It only decides what a ferret records when it starts and has recorded

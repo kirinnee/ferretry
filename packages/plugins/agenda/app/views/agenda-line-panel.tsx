@@ -85,7 +85,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           aria-controls={open ? sheet : undefined}
           aria-expanded={open}
           aria-haspopup="dialog"
-          // Whole, also where a narrow chat leaves the quieter parts out.
+          // Whole: with what rests, which the chip does not draw.
           aria-label={`Agenda: ${count.parts.map(part => part.text).join(', ')}`}
           className="fy-agenda-chip"
           data-agenda-line=""
@@ -99,7 +99,7 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
         >
           <span aria-hidden="true" className="fy-agenda-chip__dot" />
           <span className="fy-agenda-chip__name">Agenda</span>
-          {count.parts.map(part => (
+          {count.shown.map(part => (
             <span className="fy-agenda-chip__part" data-part={part.id} key={part.id}>
               {' · '}
               <b>{part.number}</b>
