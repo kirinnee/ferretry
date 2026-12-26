@@ -723,6 +723,21 @@ describe('the first question', () => {
     expect(window.location.pathname).toBe('/d/fy_daemon_a');
     expect(run.answers).toEqual([]);
   });
+
+  it('"Skip for now" ends the setup, so the steps walked in the /start stepper are not the next setup\'s', async () => {
+    window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
+    sessionStorage.setItem(
+      'fy.start.walked.v1',
+      JSON.stringify({ v: 1, at: Date.now(), labels: ['Computer', 'Install', 'Pair'] }),
+    );
+    const run = setup({ machines: [machine()] });
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await later(40);
+    expect(sessionStorage.getItem('fy.start.walked.v1')).not.toBeNull();
+    await press('[data-step-later]');
+    await later(20);
+    expect(sessionStorage.getItem('fy.start.walked.v1')).toBeNull();
+  });
 });
 
 describe('the setup flow', () => {

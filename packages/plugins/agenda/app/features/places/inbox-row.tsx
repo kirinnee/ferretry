@@ -11,6 +11,8 @@
 import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { menuGesture, RowStateBadge } from '../agenda/ask-row.tsx';
+import type { RowMenuDoor } from '../agenda/row-menu.tsx';
 
 export interface InboxRowProps {
   readonly row: AskRow;
@@ -28,6 +30,7 @@ export interface InboxRowProps {
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
   readonly onAnswer: (row: AskRow) => void;
+  readonly menu: RowMenuDoor | undefined;
 }
 
 export function InboxRow({
@@ -41,6 +44,7 @@ export function InboxRow({
   onOpen,
   onOpenTopic,
   onAnswer,
+  menu,
 }: InboxRowProps) {
   const acts = answer !== undefined && !held;
   return (
@@ -50,14 +54,16 @@ export function InboxRow({
       data-held={held ? '' : undefined}
       data-urgency={row.urgency}
     >
-      <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button">
+      <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
         <span className="fy-ask-row__title">{row.title}</span>
         {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
         <span className="fy-ask-row__meta">
+          <RowStateBadge from={from} row={row} />
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
         </span>
       </button>
+      {menu?.more}
       {topic === undefined && !acts && !reserve ? null : (
         <div className="fy-inbox-row__foot">
           {topic === undefined ? (
@@ -93,6 +99,7 @@ export function InboxRow({
           {refused}
         </p>
       )}
+      {menu?.below}
     </li>
   );
 }

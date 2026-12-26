@@ -255,6 +255,8 @@ export function ContextMenu({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (!isTopEscapeLayer(token)) return;
+      // Used here: without this the browser also sends its own close request (`use-back-dismiss`) to the list or sheet under the menu.
+      event.preventDefault();
       event.stopPropagation();
       restoreOnClose.current = true;
       close();
@@ -476,6 +478,7 @@ export function ContextMenu({
       <button
         type="button"
         aria-label="Close menu"
+        data-context-menu-dismiss=""
         tabIndex={-1}
         onPointerDown={() => close()}
         onContextMenu={event => {

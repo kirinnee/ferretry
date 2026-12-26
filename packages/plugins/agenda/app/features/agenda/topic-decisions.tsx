@@ -14,7 +14,7 @@
  */
 
 import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -25,7 +25,7 @@ import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../..
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { asksForWords } from '../../lib/change-words.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
-import { type AgendaOpenRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
+import { type AgendaOpenRead, readOpenAgenda } from '../../lib/topic-read.ts';
 import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
 
 type Phase =
@@ -114,6 +114,18 @@ function Decision({
   const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
   const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
   const pressing = useRef(false);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const { answers } = runtime;
+  const daemon = runtime.connection.daemonId;
+  /** Answered from this device a moment ago, and still on its way (the page was opened again meanwhile). */
+  const onItsWay = () => answers.onItsWay(daemon, summary.id);
+  const away = useSyncExternalStore(answers.outbox.subscribe, onItsWay, onItsWay);
   const router = useOptionalRouter();
   // A held configuration change is opened, never answered here: who raised it is read from the ask itself, and nothing is offered until that is known.
   const [held, setHeld] = useState<boolean | 'unread' | undefined>(undefined);
@@ -168,13 +180,24 @@ function Decision({
     if (read === null || choice === undefined || pressing.current) return;
     pressing.current = true;
     setPhase({ kind: 'sending', key });
+    const { etag } = read;
     try {
-      await answerAgenda(runtime.client, read.id, read.etag, choice.reply);
-      setPhase({ kind: 'sent', etag: read.etag });
+      // The outbox of every answer (`ask-answers.ts`): on this device it is given, and the machine hears it behind that.
+      const posted = await answers.reply(
+        daemon,
+        { id: read.id, title: summary.title, about: { kind: 'machine' } },
+        read,
+        choice.reply,
+      );
+      if (posted.kept) setPhase({ kind: 'sent', etag });
+      await posted.outcome;
+      setPhase({ kind: 'sent', etag });
       onAnswered();
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
       setTurn(value => value + 1);
+      // Read here; on a page he has left it stays for the list.
+      if (here.current) answers.seen(daemon, read.id);
     } finally {
       pressing.current = false;
     }
@@ -277,7 +300,7 @@ function Decision({
           <Button
             busy={phase.kind === 'sending' && phase.key === choice.key}
             data-recommended={choice.recommended ? '' : undefined}
-            disabled={phase.kind === 'sending' || phase.kind === 'sent'}
+            disabled={away || phase.kind === 'sending' || phase.kind === 'sent'}
             key={choice.key}
             onClick={() => void press(choice.key)}
             type="button"
