@@ -67,7 +67,9 @@ describe('AskBuzzer', () => {
     const { made, sent, ledger } = buzzer();
     expect(await made.buzz(card)).toBe(true);
     expect(await made.buzz(card)).toBe(false);
-    expect(sent).toEqual([{ tag: 'agenda-:A3', title: 'Badge colour', body: 'Badge colour', url: '/agenda?ask=A3' }]);
+    expect(sent).toEqual([
+      { tag: 'agenda-:A3', title: 'Badge colour', body: 'Badge colour', kind: 'agenda', url: '/agenda?ask=A3' },
+    ]);
     expect((ledger as MemoryLedger).records).toEqual([{ format: 1, key: 'ask:A3', at: NOW, kind: 'card-ask' }]);
   });
 
