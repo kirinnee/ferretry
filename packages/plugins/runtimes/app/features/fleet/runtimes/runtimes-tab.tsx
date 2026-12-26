@@ -45,7 +45,7 @@ import { RemoveRuntimeDialog, RuntimeActionButtons } from './runtime-actions.tsx
 import { runtimeActionRefusal } from './runtime-actions-model.ts';
 import { AgentsList } from './agents-list.tsx';
 import { launchHref } from './launch-href.ts';
-import type { InstallHere, RuntimeAct } from './runtime-list.tsx';
+import type { InstallHere, RuntimeAct } from './runtime-acts.ts';
 import { runtimeRows } from './runtime-rows.ts';
 import {
   harnessInstalled,
