@@ -52,7 +52,7 @@ const textOf = (root: ParentNode, find: string): string | undefined =>
 
 /** The row the chat gives for a Board message: a function that wraps the body a panel drew in the owner's side of the chat. */
 const FRAME = { by: 'board', frame: (body: unknown) => <article data-framed="">{body as never}</article> };
-const PRESS = `The owner pressed "Commit it" on the result of &F2 and wrote: Only the outside, please. ${COMMIT_ORDER} Then tell the owner here what you committed.`;
+const PRESS = `The owner pressed "Commit it" on the result of &F2 and wrote: Only the outside, please.. ${COMMIT_ORDER} Then tell the owner here what you committed.`;
 
 describe('the Board’s press, drawn through the row the chat gave', () => {
   it('draws the "Commit it" press as a card in that frame: the task chip, the press as a pill, the owner’s own words', async () => {
