@@ -68,10 +68,10 @@ describe('one press on a machine that is behind', () => {
     world.answer = GONE;
     await look();
     expect(store.view()).toMatchObject({ phase: 'updating', down: true });
-    // The new daemon answers before the script has ended: still updating.
+    // The new daemon answers before the script has ended: still updating, and the words do not go back to "Downloading".
     world.answer = door({ running: true, behind: false, last: null });
     await look();
-    expect(store.view()).toMatchObject({ phase: 'updating', down: false });
+    expect(store.view()).toMatchObject({ phase: 'updating', down: true });
     world.answer = door({ behind: false, last: { ok: true, ended: 'now' } });
     await look();
     expect(store.view().phase).toBe('done');

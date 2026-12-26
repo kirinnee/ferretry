@@ -487,7 +487,9 @@ describe('the app shell', () => {
       // (The shell's own pages, Look and feel and This device, sit first in the list; only the plugin tabs are meant here.)
       const links = [...view.container.querySelectorAll('nav[aria-label="Plugin settings"] .fy-tab-group a')];
       // (Updates has a tab of its own in this scene, for the rows of a computer older than the app; it is not this test's subject.)
-      const hrefs = links.map(link => link.getAttribute('href')).filter(href => href !== '/d/d1/settings/updates');
+      const hrefs = links
+        .map(link => link.getAttribute('href'))
+        .filter(href => !href?.startsWith('/d/d1/settings/updates'));
       expect(hrefs).toEqual([
         '/d/d1/settings/appearance',
         '/d/d1/settings/device',

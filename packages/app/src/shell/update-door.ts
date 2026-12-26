@@ -144,7 +144,7 @@ export class UpdateDoorStore {
     } else if (!door.running && door.behind === false) {
       this.#set({ door, phase: 'done', down: false });
       return;
-    } else this.#set({ door, down: false, slow });
+    } else this.#set({ door, slow }); // `down` stays: a step of the update never goes back to an earlier one
     this.#again(UPDATING_EVERY_MS);
   }
 
