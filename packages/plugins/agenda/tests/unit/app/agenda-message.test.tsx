@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { agendaAnswerMessage } from '@ferretry/core-asks/contract';
-import { deliveryText, readOwnerReply } from '@ferretry/core-asks/contract/v2';
+import { COMMIT_ORDER, deliveryText, readOwnerReply } from '@ferretry/core-asks/contract/v2';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { ferretQuery } from '../../../app/lib/ask-find.ts';
@@ -28,7 +28,11 @@ afterEach(async () => {
 });
 
 /** The panel as the chat mounts it: the ferret as subject, the row's text, the plain words as fallback. */
-const draw = async (text: string, held: readonly ReturnType<typeof row>[] = []) => {
+const draw = async (
+  text: string,
+  held: readonly ReturnType<typeof row>[] = [],
+  extra: Record<string, unknown> = {},
+) => {
   const table = tableOf(askWorld({ '': page([...held]) }), DAEMON);
   if (held.length > 0)
     await table.runtime.store.read(table.runtime.connection.daemonId, table.runtime.client, ferretQuery('ferret-1'));
@@ -38,12 +42,62 @@ const draw = async (text: string, held: readonly ReturnType<typeof row>[] = []) 
     subject: 'ferret-1',
     entry: { id: 'row-1', kind: 'user', text },
     fallback: <p data-plain>{PLAIN}</p>,
+    ...extra,
   };
   mounted = await mountShell(<Panel {...(props as unknown as PanelProps)} />, AGENDA_SCREENS as never);
   return { root: mounted.container, table, readsBefore: asked };
 };
 const textOf = (root: ParentNode, find: string): string | undefined =>
   root.querySelector(find)?.textContent ?? undefined;
+
+/** The row the chat gives for a Board message: a function that wraps the body a panel drew in the owner's side of the chat. */
+const FRAME = { by: 'board', frame: (body: unknown) => <article data-framed="">{body as never}</article> };
+const PRESS = `The owner pressed "Commit it" on the result of &F2 and wrote: Only the outside, please.. ${COMMIT_ORDER} Then tell the owner here what you committed.`;
+
+describe('the Board’s press, drawn through the row the chat gave', () => {
+  it('draws the "Commit it" press as a card in that frame: the task chip, the press as a pill, the owner’s own words', async () => {
+    const { root } = await draw(PRESS, [], FRAME);
+    expect(root.querySelector('[data-plain]')).toBeNull();
+    expect(root.querySelector('[data-framed] .fy-agenda-msg')).not.toBeNull();
+    expect(textOf(root, '.fy-agenda-msg-chip')).toContain('F2');
+    expect(textOf(root, '.fy-agenda-msg-option')).toBe('Commit it');
+    expect(textOf(root, '.fy-agenda-msg-text')).toBe('Only the outside, please.');
+    // the standing order the ferret was told is not the owner's: it is one tap away, never in the card's words
+    expect(root.querySelector('.fy-agenda-msg-text')?.textContent).not.toContain('Then tell');
+  });
+
+  it('every other Board line stays the chat’s grey line: a takeover, a changed commit, one that begins like an item reply', async () => {
+    for (const text of [
+      'The owner asked you to take over &F2 and keep going.',
+      'The owner wanted to accept &F2, but its commits changed. Look again.',
+      '^A12 Go with the blue one, please.',
+      `The owner answered ^A2 (Which colour?): approve`,
+    ]) {
+      const { root } = await draw(text, [], FRAME);
+      expect([text, root.querySelector('[data-plain]') !== null, root.querySelector('[data-framed]') === null]).toEqual(
+        [text, true, true],
+      );
+      await mounted?.unmount();
+    }
+  });
+
+  it('the press without its standing order behind it is not the Board’s press: the grey line', async () => {
+    const { root } = await draw('The owner pressed "Commit it" on the result of &F2. Then commit.', [], FRAME);
+    expect(root.querySelector('[data-plain]')).not.toBeNull();
+  });
+
+  it('without the frame the chat gave, nothing is drawn: the grey line', async () => {
+    const { root } = await draw(PRESS, [], { by: 'board' });
+    expect(root.querySelector('[data-plain]')).not.toBeNull();
+    expect(root.querySelector('.fy-agenda-msg')).toBeNull();
+  });
+
+  it('the owner’s own message that says the same words is the words it is: only a Board message is read as the press', async () => {
+    const { root } = await draw(PRESS);
+    expect(root.querySelector('[data-plain]')).not.toBeNull();
+    expect(root.querySelector('.fy-agenda-msg')).toBeNull();
+  });
+});
 
 describe('the reply card', () => {
   it('draws the plain form (“^A6 words”) as a Reply card: the item chip and the words, no raw reference', async () => {
