@@ -24,18 +24,41 @@
  * A pause also waits for the first sound. A pause that never gets words ends by itself after {@link MAX_PAUSE_MS} (a fan that never
  * stops must not hold the reply for ever), and when the reply stops being played.
  *
+ * WHEN THE PERSON SPEAKS, THE OLD ANSWER NEVER COMES BACK (owner 2026-12-24: "the moment our voice runs, it SHOULD interrupt and
+ * prevent the previous message from being said"). On a slow computer the words come later than {@link RESUME_AFTER_MS}, so a pause
+ * that resumed on silence let the old answer go on while the person talked. So while the machine has a turn OPEN (heard, or being
+ * finished: the snapshot's in-flight turn) whose speech began over the reply (its onset is placed and is at or after the reply's first
+ * sound), the pause HOLDS, past {@link RESUME_AFTER_MS} and past {@link MAX_PAUSE_MS}. It ends in one of two ways:
+ *   - the turn is SENT, or has real words: the reply is stopped for good (an outcome of `sent` always does, also a one-word turn);
+ *   - the machine dropped the turn (noise, backchannel, no words, another voice, a failure): the pause is given back at once.
+ * No turn opened at all (a cough): it resumes {@link RESUME_AFTER_MS} after the sound, as before. A lost stream or a mute gives the
+ * pause back through `release`, as before. THE LAST LIMIT: a turn that never ends (a TV in the room keeps one open for as long as it
+ * talks; the machine itself cuts a turn at 120 s) holds the pause for at most {@link HOLD_MAX_MS}; after that the reply is given back
+ * and that turn does not pause it again.
+ *
  * Pure: time is the `now` of the units it is fed, and every decision is a returned action the caller carries out.
  */
 import { stopsSpeech } from '../../../contract/index.ts';
 
 /** How long after the LAST loud unit a pause waits for words before it gives the reply back. */
 export const RESUME_AFTER_MS = 1_500;
-/** The longest a pause lasts, however long the noise goes on. */
+/** The longest a pause lasts, however long the noise goes on, when no turn of the machine's is open over the reply. */
 export const MAX_PAUSE_MS = 6_000;
+/**
+ * The last limit of a pause that waits for a turn opened over the reply (a TV or a long noise that keeps the turn open): the reply is given back
+ * then, and the turn pauses it no more. A slow machine finishes a turn in a few seconds; this is far past that and far short of the 120 s
+ * the machine allows one turn.
+ */
+export const HOLD_MAX_MS = 20_000;
 /** How many turns' onsets are remembered: words only ever arrive for the newest one or two. */
 const TURNS_KEPT = 8;
 
-export type BargeAction = 'pause' | 'resume' | 'stop';
+/**
+ * `retire`: a turn the machine SENT (its message has already gone) ends the old answer for good. It is a plain hush, never a cut: the ferret
+ * is not told (a cut note would be a second message of its own, a second turn for one "Yes.", and its row would cut the new answer again).
+ * `stop`: the person's words stopped the reply, and the cut note rides on that very message.
+ */
+export type BargeAction = 'pause' | 'resume' | 'stop' | 'retire';
 
 /**
  * Why a turn's words did not stop the reply: no reply was playing, it was already stopped, the machine has not placed the turn,
@@ -66,6 +89,14 @@ export interface BargeConfirm {
   words(turn: number, text: string): BargeAction | undefined;
   /** Why {@link words} would not stop the reply on these words now, or `undefined` when it would. */
   declined(turn: number, text: string): BargeDecline | undefined;
+  /**
+   * The machine's word on its turns, with every snapshot: `open` is the turn in flight (heard or being finished), `last` how the newest
+   * turn ended. `sent` ends a playing reply for good (`retire`: a plain hush, no cut note, no message); any other end gives a pause back (`resume`). Each `last` is read once.
+   */
+  turn(state: {
+    readonly open: number | undefined;
+    readonly last?: { readonly turn: number; readonly outcome: string } | undefined;
+  }): { readonly action: BargeAction; readonly turn: number } | undefined;
   /** The stream ends or the microphone goes away: a pause is given back. */
   release(): BargeAction | undefined;
   readonly paused: boolean;
@@ -84,6 +115,17 @@ export function createBargeConfirm(): BargeConfirm {
   let stopped = false;
   /** Where each recent turn's speech began, in microphone units. */
   const onsets = new Map<number, number>();
+  /** The turn the machine has open now (heard or being finished), if any. */
+  let open: number | undefined;
+  /** The newest turn outcome already acted on (the first snapshot's is the stream's own backlog, never acted on). */
+  let handled: number | undefined;
+  /** The turn whose hold ran to its last limit: it pauses nothing more. */
+  let limited: number | undefined;
+  /** The open turn began over the reply (placed, at or after its first sound): a pause waits for it. */
+  const holdsFor = (): boolean => {
+    const onset = open === undefined ? undefined : onsets.get(open);
+    return onset !== undefined && heardAt !== undefined && onset >= heardAt;
+  };
   const declined = (turn: number, text: string): BargeDecline | undefined => {
     const onset = onsets.get(turn);
     if (heardAt === undefined) return 'no_reply';
@@ -112,12 +154,19 @@ export function createBargeConfirm(): BargeConfirm {
         // A reply already stopped is not paused again: the page learns the reader stopped a few units after the stop, and the
         // person's sound keeps firing the detector meanwhile (it fires every 300 ms of sound).
         if (heardAt === undefined || stopped || !fired) return undefined;
+        if (limited !== undefined && limited === open) return undefined;
         paused = { at: now, lastLoud: now };
         return 'pause';
       }
       // The reply ended under the pause: nothing is left to resume, but the output must be given back.
       if (!armed) return give();
       if (loud) paused.lastLoud = now;
+      if (holdsFor()) {
+        // A turn is open over the reply: only its end (words, sent, dropped) decides, up to the last limit.
+        if (now - paused.at < HOLD_MAX_MS) return undefined;
+        limited = open;
+        return give();
+      }
       if (now - paused.lastLoud >= RESUME_AFTER_MS || now - paused.at >= MAX_PAUSE_MS) return give();
       return undefined;
     },
@@ -137,6 +186,25 @@ export function createBargeConfirm(): BargeConfirm {
       return 'stop';
     },
     declined,
+    turn(state) {
+      open = state.open;
+      const last = state.last;
+      if (handled === undefined) {
+        handled = last?.turn ?? -1;
+        return undefined;
+      }
+      if (last === undefined || last.turn <= handled) return undefined;
+      handled = last.turn;
+      if (last.outcome === 'sent') {
+        // A turn that was SENT is a newer message: the old answer that is playing (or paused) never comes back.
+        if (heardAt === undefined || stopped) return undefined;
+        paused = undefined;
+        stopped = true;
+        return { action: 'retire', turn: last.turn };
+      }
+      // The machine dropped it (noise, backchannel, no words, another voice) or it failed: nothing was said, the reply goes on.
+      return paused === undefined ? undefined : { action: give(), turn: last.turn };
+    },
     release: () => (paused === undefined ? undefined : give()),
   };
 }

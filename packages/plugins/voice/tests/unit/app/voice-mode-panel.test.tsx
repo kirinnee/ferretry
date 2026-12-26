@@ -660,7 +660,9 @@ describe('a ferret that is stopped', () => {
     await start(r);
     await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
     await settle();
-    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm')).toEqual(['GET /v1/ferrets/:ferretId']);
+    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm' && call !== 'GET /v1/voice/reply-voice')).toEqual([
+      'GET /v1/ferrets/:ferretId',
+    ]);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
     expect(q('[data-voice-mode-ferret-resume]')).toBeNull();
   });
@@ -672,7 +674,9 @@ describe('a ferret that is stopped', () => {
     await start(r);
     for (let i = 0; i < 3; i += 1) await interact(() => r.listeners().onFrame(unit({ turn: 1, last: REFUSED })));
     await settle();
-    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm')).toEqual(['GET /v1/ferrets/:ferretId']);
+    expect(m.calls.filter(call => call !== 'POST /v1/voice/warm' && call !== 'GET /v1/voice/reply-voice')).toEqual([
+      'GET /v1/ferrets/:ferretId',
+    ]);
   });
 
   test('Resume brings the ferret back and voice mode then starts', async () => {
@@ -696,6 +700,7 @@ describe('a ferret that is stopped', () => {
       'GET /v1/ferrets/:ferretId',
       'GET /v1/voice/engine',
       'POST /v1/voice/warm',
+      'GET /v1/voice/reply-voice',
     ]);
     expect(r.store.get('ferret-1')).toMatchObject({ active: true, machine: 'desk', notice: null });
   });
