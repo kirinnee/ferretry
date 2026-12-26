@@ -132,7 +132,6 @@ export default definePlugin({
   },
   instructions: [
     // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
-    { id: 'asks', text: 'instructions/agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
     { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead', withoutPlugin: 'agenda' } },

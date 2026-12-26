@@ -1,13 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPOSITORY } from './notice-raisers.ts';
-import { COVERED, DELEGATES, NOT_RAISERS, PENDING } from './notice-raisers.table.ts';
+import { REPOSITORY } from './raisers.ts';
+import { COVERED, DELEGATES, NOT_RAISERS, PENDING } from './table.ts';
 
 /** A test "runs its words through the checker" when it imports the stub that checks every daemon raise or the checker itself. */
 const CHECKER = /StubAsksV2|checkNoticeWords|noticeWordFaults/u;
 
 const HOW =
-  'a test must raise it with its WORST input (the longest name, an unnamed ferret) through StubAsksV2 (raisedBy daemon) or call checkNoticeWords, then a row in packages/core/asks/tests/support/notice-raisers.table.ts must name that test file';
+  'a test must raise it with its WORST input (the longest name, an unnamed ferret) through StubAsksV2 (raisedBy daemon) or call checkNoticeWords, then a row in scripts/gen/tests/notice-raisers/table.ts must name that test file';
 
 /** Why a row's tests do not vouch for the raiser, or `undefined` when they do. */
 export function coverageProblem(
@@ -51,7 +51,7 @@ export function itemProblems(raisers: readonly string[], root = REPOSITORY): rea
     })
     .map(
       raiser =>
-        `${raiser} raises an item about a task, but no test of its row in notice-raisers.table.ts holds its words to checkItemWords (no id, no command, no path): raise it through withAgendas, or call checkItemWords on it`,
+        `${raiser} raises an item about a task, but no test of its row in notice-raisers/table.ts holds its words to checkItemWords (no id, no command, no path): raise it through withAgendas, or call checkItemWords on it`,
     );
 }
 
