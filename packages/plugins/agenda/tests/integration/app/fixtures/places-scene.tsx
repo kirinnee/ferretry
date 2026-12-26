@@ -1,11 +1,10 @@
 /**
- * The browser entry for the four places: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
+ * The browser entry for the one Inbox: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
  * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
- *   ?place=requests|inbox|topics|log   which place (default inbox)
  *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
- *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
+ *   ?cut=1                             the open read has more behind it (the group counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
@@ -19,7 +18,6 @@ import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
 import { FerretNames } from '../../../../app/lib/ferret-names.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
-import { PLACES, type Place } from '../../../../app/lib/places.ts';
 
 const params = new URLSearchParams(window.location.search);
 const theme = params.get('theme') ?? 'studio-light';
@@ -30,8 +28,6 @@ if (style !== null) {
   document.documentElement.dataset.style = style;
   document.documentElement.dataset.palette = theme.slice(0, theme.lastIndexOf('-'));
 }
-const asked = params.get('place');
-const place: Place = PLACES.find(each => each === asked) ?? 'inbox';
 const empty = params.get('empty') === '1';
 const noRequests = params.get('norequests') === '1';
 const cut = params.get('cut') === '1';
@@ -172,12 +168,4 @@ const runtime = {
 
 const root = document.getElementById('root');
 if (root !== null)
-  createRoot(root).render(
-    <PlacesPage
-      onOpen={() => undefined}
-      onOpenCard={() => undefined}
-      onPlace={() => undefined}
-      place={place}
-      runtime={runtime}
-    />,
-  );
+  createRoot(root).render(<PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />);

@@ -46,10 +46,10 @@ describe('the one inbox', () => {
             'Open',
             'Enter',
           ]);
-          // the group stands above the heading, and the heading above the search
+          // the group stands above the heading, and the heading above the agenda's first row
           const order = await page.evaluate(() => {
             const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
-            return [top('[data-place-group="requests"]'), top('.fy-places__heading'), top('[data-place-search]')];
+            return [top('[data-place-group="requests"]'), top('.fy-places__heading'), top('[data-ask="A1"]')];
           });
           expect([...order].sort((a, b) => a - b)).toEqual(order);
           if (width === 1280)
@@ -69,7 +69,7 @@ describe('the one inbox', () => {
   it('without any Request there is no second heading', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
       await run.goto('/?theme=studio-light&place=inbox&norequests=1');
-      await page.waitForSelector('[data-place-search]');
+      await page.waitForSelector('[data-search-toggle]');
       expect(await page.$('[data-place-group="requests"]')).toBeNull();
       expect(await page.$('.fy-places__heading')).toBeNull();
       expect(run.errors).toEqual([]);
