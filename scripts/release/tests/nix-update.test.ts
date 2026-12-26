@@ -60,6 +60,8 @@ interface Machine {
   readonly version?: string;
   readonly homeJson?: boolean;
   readonly entry?: boolean;
+  /** What the entry is called; `v5` when absent. */
+  readonly entryName?: string;
   /** Shell lines a stub runs before its own answer, by the call it stands in front of (`nix profile upgrade`, `fy daemon stop`). */
   readonly before?: Readonly<Record<string, string>>;
   /** Free space `df` reports in KiB; the real `df` when absent. */
@@ -126,11 +128,16 @@ const machine = (made: Machine = {}) => {
   );
   stub(
     'nix',
-    `held="$(cat '${profiles}/profile')"
+    `case "\${NIX_CONFIG:-}" in
+      *'extra-experimental-features = nix-command flakes') ;;
+      *) echo "error: experimental Nix feature 'nix-command' is disabled" >&2; exit 1 ;;
+    esac
+    held="$(cat '${profiles}/profile')"
     case "$*" in
       'profile list --json') echo '{}' ;;
       'flake metadata'*) ${made.made === 'none' ? 'exit 1' : `echo '{"lastModified": ${String(made.made ?? 1)}}'`} ;;
       *lastModified*) printf %s '${String(made.made ?? 1)}' ;;
+      *attrNames*) printf '%s\n' "other /nowhere" "${made.entryName ?? 'v5'} ${store}/$held" ;;
       *storePaths*) ${made.entry === false ? 'exit 1' : `printf %s "${store}/$held"`} ;;
       *originalUrl*) printf %s 'git+https://example.test/repo?ref=branch' ;;
       *attrPath*) printf %s 'packages.x.v5' ;;
@@ -288,6 +295,15 @@ describe('update', () => {
     expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated. The copy from before is at ');
   });
 
+  test('the settings a person gave Nix stay, and the switched-off commands come on top', () => {
+    const it = machine({
+      before: { 'nix profile upgrade': '[ "${NIX_CONFIG%%$\'\\n\'*}" = "access-tokens = none" ] || exit 1' },
+      env: { NIX_CONFIG: 'access-tokens = none' },
+    });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
+  });
+
   test('says what it will do in four sentences before it does anything', () => {
     const out = machine().run(['update']).out;
     expect(out.match(/^📝 [1-4]\. /gmu)).toHaveLength(4);
@@ -302,14 +318,12 @@ describe('update', () => {
     expect(it.beside()).toEqual(['.ferretry']);
   });
 
-  test('nothing new and Ferretry is off, as after a run that was cut off: the last line says how to start it', () => {
+  test('nothing new and Ferretry is off, as after a run that was cut off: it is started', () => {
     const it = machine({ newest: 'old' });
     it.stopDaemon();
     const ran = it.run(['update']);
-    expect(ran.code).toBe(0);
-    expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
-      /Nothing was changed\. .*still is: fy daemon restart starts it$/u,
-    );
+    expect([ran.code, it.running()]).toEqual([0, true]);
+    expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(/Nothing was changed\. Ferretry was off and runs now$/u);
   });
 
   // The first is nix's word for an entry installed from github:…, the second for one from git+https://….
@@ -393,14 +407,12 @@ describe('update', () => {
       unchanged(it);
     });
 
-    test('nothing new and Ferretry is off: the last line says how to start it', () => {
+    test('nothing new and Ferretry is off: it is started', () => {
       const it = machine({ made: STAMP });
       it.stopDaemon();
       const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
-      expect(ran.code).toBe(0);
-      expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
-        /Nothing was changed\. .*still is: fy daemon restart starts it$/u,
-      );
+      expect([ran.code, it.running()]).toEqual([0, true]);
+      expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(/Nothing was changed\. Ferretry was off and runs now$/u);
     });
 
     for (const word of ['', 'abc', '12x', '-5', '1.5', '0123', '1234567890123', ' 5'])
@@ -430,7 +442,7 @@ describe('update', () => {
       const ran = it.run(['update']);
       expect(ran.code).toBe(1);
       expect(ran.err).toContain('NOT done. Nothing was changed.');
-      expect(it.calls().filter(call => call.startsWith('fy daemon'))).toEqual([]);
+      expect(it.calls().filter(call => /^fy daemon (stop|start|restart)/u.test(call))).toEqual([]);
       expect(it.beside()).toEqual(['.ferretry']);
     });
 
@@ -480,25 +492,40 @@ describe('update', () => {
     expect(it.program()).toBe('new');
   });
 
-  test('Ferretry was off before: it is not started', () => {
+  test('Ferretry was off before: it is updated and started', () => {
     const it = machine();
     it.stopDaemon();
     const ran = it.run(['update']);
     expect(ran.code).toBe(0);
-    expect(ran.out.trimEnd().split('\n').at(-1)).toContain(
-      'Ferretry was off before and still is: fy daemon restart starts it',
-    );
+    expect(ran.out.trimEnd().split('\n').at(-1)).toEndWith('Ferretry was off and runs now');
     expect(it.program()).toBe('new');
+    expect(it.running()).toBe(true);
+  });
+
+  test('Ferretry was off before and the new version cannot be built: nothing is changed, and it runs', () => {
+    const it = machine({ before: { 'nix build': 'exit 1' } });
+    it.stopDaemon();
+    const ran = it.run(['update']);
+    expect([ran.code, it.program(), it.running()]).toEqual([1, 'old', true]);
+    expect(ran.err.trimEnd().split('\n').at(-1)).toBe(
+      '❌ NOT done. Nothing was changed. Ferretry was off and runs now',
+    );
+  });
+
+  test('back, left at its question while Ferretry is off: it stays off, as everything stays as it is', () => {
+    const it = machine();
+    expect(it.run(['update']).code).toBe(0);
+    it.stopDaemon();
+    expect(it.run(['back']).code).toBe(1);
     expect(it.running()).toBe(false);
   });
 
-  test('Ferretry was off and somebody starts it during the update: the last line says that, not that it is off', () => {
+  test('Ferretry was off and somebody starts it during the update: it is started again on the new version', () => {
     const it = machine({ before: { 'nix profile upgrade': ': >"$HOME/../running"' } });
     it.stopDaemon();
     const ran = it.run(['update']);
-    const last = ran.out.trimEnd().split('\n').at(-1);
-    expect(last).toContain('was started meanwhile: run fy daemon restart');
-    expect(last).not.toContain('still is');
+    expect(ran.code).toBe(0);
+    expect(it.calls().filter(call => call === 'fy daemon restart')).toHaveLength(1);
   });
 
   test('a copy that fails: no update, Ferretry runs again, and the unfinished copy is named', () => {
@@ -602,12 +629,21 @@ describe('update', () => {
     expect(ran.out).toContain('Ferretry is updated');
   });
 
-  test('Ferretry does not start again: that is the last thing said', () => {
-    const ran = machine({ before: { 'fy daemon restart': 'exit 1' } }).run(['update']);
+  test('no entry is named: the one that fy belongs to is updated, whatever it is called', () => {
+    const it = machine({ entryName: 'ferretry' });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.calls()).toContain('nix profile upgrade --refresh ferretry');
+  });
+
+  test('Ferretry does not start again: that is the last thing said, with the reason and the way back', () => {
+    const ran = machine({ before: { 'fy daemon restart': 'echo "✖ the port is taken." >&2; exit 1' } }).run(['update']);
     expect(ran.code).toBe(1);
     const last = ran.err.trimEnd().split('\n').at(-1);
     expect(last).toStartWith('❌ Ferretry is updated.');
-    expect(last).toContain('But Ferretry does not run as it should yet. Wait a minute and run fy daemon status');
+    expect(last).toContain(
+      'But Ferretry does not run as it should yet: the port is taken. Wait a minute and run fy daemon status',
+    );
+    expect(last).toContain('How to go back: https://');
   });
 
   test('the restart gives up but the service comes up by itself a little later: no second restart, a green tick', () => {

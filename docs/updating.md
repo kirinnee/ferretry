@@ -133,18 +133,34 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   ([The standalone binary](#the-standalone-binary)).
 - **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
-  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Never
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
-  line names the folder the old ones are in (`~/.ferretry-before-<date>.programs`). After a good update that folder goes.
+  line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
+- **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
+  Only the one of the last update is kept; the older ones go when an update ended well.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
+#### A computer that is too old for the press
+
+The app's page of such a computer shows one line, for Linux. It finds out itself whether Ferretry came by Nix or by the install line, and then does what the press does:
+
+```bash
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)
+```
+
 `GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
 (`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
-so the page of such a computer has the button too. Fields may be added; none may go. The read is answered while the computer is locked and holds no path;
-the press needs what every update needs, a person with `fleet.configure` and a fresh passkey.
+so the page of such a computer has the button too. Fields may be added; none may go. Both are answered while the computer is locked for this browser, and hold no path.
+
+**The press asks for no passkey** (the owner, 2026-12-26). A person's device that may configure this computer (`fleet.configure`) presses, also one that
+is locked and one that never made a passkey; a device that only reads and chats, a ferret, the Warden, a worker and a connector are refused. That is enough
+because the press carries nothing and can do one thing: put in the newest official build, never an older one, with a copy of the data first. It starts only a
+build that is known to be newer, at most three times an hour for the whole computer, and the count outlives the restart. It unlocks nothing and moves no
+unlock: what was locked before the update is locked after it, and eight hours stay eight hours. The security log keeps every press that reached the door, a
+refused one too, with its device; a caller that is turned away before the door is not in it. A computer of a version before this one still asks one last time.
 
 ## The real 5.0 by Nix
 
@@ -158,7 +174,7 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 **`fy update` (also spelled `fy daemon update`) takes the newest commit of the branch**, with a copy first ([One press on the preview](#one-press-on-the-preview)). An entry that follows anything else is updated by release numbers.
 
-- **A build from before Dec 26, 2026 has no such `fy update`:** it needs one line once, see [Going back to an older build](#going-back-to-an-older-build).
+- **A build from before Dec 26, 2026 has no such `fy update`:** it needs [the one line](#a-computer-that-is-too-old-for-the-press) once.
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
 - **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
@@ -210,10 +226,10 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
-To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
+**Installed by Nix.** To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) update v5
 ```
 
 It asks nothing. Ferrets go on running. It first gets the new version, then stops Ferretry, copies and starts it again. Nothing new = nothing stopped.
@@ -223,7 +239,7 @@ Ferretry is away while the copy is made: some seconds with a small folder, 1 to 
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
@@ -244,6 +260,28 @@ Limits:
 Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
 
 Linux only. On a Mac the script refuses.
+
+**Installed with the install line.** An update keeps the version from before beside its copy of the data. To go back to both:
+
+```bash
+bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi) back
+```
+
+It finds out itself how Ferretry was installed, so it is right for a Nix install too. What is said above holds here: it says what will happen, waits for Enter,
+ends the running ferrets, keeps what you did since the copy in a folder called …-newer-…, and deletes nothing.
+
+- Only the version of the last update is kept, so it goes one update back, no further.
+- The update that brings a build of Dec 27, 2026 or later is still made by the older `fy`, which throws the version from before away. The update after that one keeps it, and so does [the one line](#a-computer-that-is-too-old-for-the-press) when that update is made with it.
+- The new version must still answer `fy --version` and `fy daemon stop`. When it does not, restart the computer, which ends the ferrets, and put both back by
+  hand, with the date of your copy in place of `<date>`:
+
+```bash
+systemctl --user stop fyd
+mv ~/.ferretry ~/.ferretry-newer
+cp -a ~/.ferretry-before-<date> ~/.ferretry
+cp --remove-destination ~/.ferretry-before-<date>.programs/* ~/.local/bin/
+fy daemon restart
+```
 
 ### Back to one Ferretry when the installer ran on a Nix computer
 

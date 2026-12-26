@@ -39,6 +39,7 @@ import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserUploadMode } from './page-acts.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
+import { RemoteLaunchFailed } from '../worker/control/policy.ts';
 import type { WorkerStagedFile } from '../worker/protocol.ts';
 import { type BrowserSignInWatch, pageActLeavesSignIn, toolbarActLeavesSignIn } from '../target/sign-in/watch.ts';
 
@@ -48,6 +49,8 @@ export class BrowserSessionError extends Error {
   constructor(
     readonly code: 'not_found' | 'capacity' | 'conflict' | 'not_running' | 'launch_failed' | 'upstream_failed',
     message: string,
+    /** The launch was on ANOTHER computer: this computer's Chrome is not what failed. */
+    readonly remote = false,
   ) {
     super(message);
     this.name = 'BrowserSessionError';
@@ -948,7 +951,11 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (this.run?.driver === driver) this.run = undefined;
       throw error instanceof BrowserSessionError
         ? error
-        : new BrowserSessionError('launch_failed', error instanceof Error ? error.message : 'browser launch failed');
+        : new BrowserSessionError(
+            'launch_failed',
+            error instanceof Error ? error.message : 'browser launch failed',
+            error instanceof RemoteLaunchFailed,
+          );
     }
   }
 

@@ -58,7 +58,7 @@ const installationUrl = (tag: string | undefined): string =>
  *
  * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '22c29ee1b468abb489e6aebc65cff9f6ef3c4f37';
+export const NIX_UPDATE_SCRIPT_COMMIT = 'cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>
@@ -86,6 +86,16 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 
 /** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
+
+/** The commit of `scripts/release/update.sh` that {@link UPDATE_LINE} runs, as {@link NIX_UPDATE_SCRIPT_COMMIT} is for the Nix script. */
+export const UPDATE_SCRIPT_COMMIT = 'eb91772c2e5a7b132ac96b05d4e4fd327dbaf7f7';
+
+/**
+ * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the
+ * data first and ends with Ferretry running. For a computer whose own `fy update` is too old to do it. It takes `wget` where there is no
+ * `curl`, by a look and not by trying: a download that breaks off half way must never be followed by a second one in the same script.
+ */
+export const UPDATE_LINE = `bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/${UPDATE_SCRIPT_COMMIT}/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)`;
 
 /** The one-line installer for a computer that has `wget` and no `curl` (an Ubuntu desktop); `sh`, as INSTALLATION.md gives it. */
 export const wgetInstaller = (tag: string | undefined): string => {

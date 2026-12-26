@@ -150,7 +150,7 @@ export class LoginProbeThroughHook implements LoginProbePort {
     values: readonly string[],
   ): Promise<boolean | undefined> {
     if (values.length === 0) return undefined;
-    if (target.kind === 'secret') return undefined;
+    if (target.kind === 'secret' || target.kind === 'secrets') return undefined;
     const text = await this.provider(target.kind)?.text?.(ferretOf(sessionId), target.key, surfaces);
     if (text === undefined) return undefined;
     return values.some(value => value !== '' && text.includes(value));

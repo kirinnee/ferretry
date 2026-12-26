@@ -18,6 +18,7 @@ import {
   LoginViewSchema,
   PAUSED_COUNTED,
   quotaTogether,
+  signInsHash,
 } from '@ferretry/plugin-logins/contract';
 import { useEffect, useState } from 'react';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
@@ -134,18 +135,27 @@ function MachineBlock({ machine, named, together, checkLogin, now, reload }: Mac
   // One press reads this computer's logins of that kind, then this computer's list once more; the other computers' blocks stand.
   const check = useTogetherCheck(async kindId => {
     const kind = together.kinds.find(each => each.id === kindId);
-    const said = await checkTogetherKind(kind?.checkIds ?? [], {
-      check: loginId =>
-        checkLogin === undefined
-          ? Promise.reject(new Error('No check is wired here.'))
-          : checkLogin(machine.connection, loginId),
-      said: analyticsErrorMessage,
-      now: () => now().getTime(),
-    });
+    const said = await checkTogetherKind(
+      kind?.checkIds ?? [],
+      {
+        check: loginId =>
+          checkLogin === undefined
+            ? Promise.reject(new Error('No check is wired here.'))
+            : checkLogin(machine.connection, loginId),
+        said: analyticsErrorMessage,
+        now: () => now().getTime(),
+      },
+      { signedOut: kind?.leftOut.some(out => out.reason === 'signed-out') === true },
+    );
     await reload().catch(() => undefined);
     if (said.kind === 'number') return {};
     return {
-      said: said.kind === 'no-number' ? <TogetherSaid link="Logins" to={link} words={said.words} /> : said.words,
+      said:
+        said.kind === 'no-number' ? (
+          <TogetherSaid link="Logins" words={said.words} {...(said.linked === false ? {} : { to: link })} />
+        ) : (
+          said.words
+        ),
     };
   });
   // Each login's own bar, lowest first, under the block of its computer.
@@ -156,6 +166,7 @@ function MachineBlock({ machine, named, together, checkLogin, now, reload }: Mac
         {...(checkLogin === undefined ? {} : { check })}
         kinds={together.kinds}
         note={together.note}
+        signInTo={loginId => `${link}${signInsHash(machine.connection.daemonId, loginId)}`}
         {...(named ? { computer: machine.name } : {})}
       />
       {members.length === 0 ? null : (

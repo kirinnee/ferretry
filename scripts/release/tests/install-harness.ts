@@ -39,6 +39,9 @@ const REAL_TOOLS = [
   'wc',
   'shasum',
   'cmp',
+  'cp',
+  'mv',
+  'readlink',
 ];
 
 const dirs: string[] = [];
