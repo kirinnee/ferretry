@@ -67,7 +67,7 @@ const topicRead = (topic: Fake['topics'][number]) => ({
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
-  extra: { own?: Own[]; topicsOff?: boolean } = {},
+  extra: { own?: Own[]; topicsOff?: boolean; agendaMode?: string } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
   /** The machine's list of questions was cut at its hundred: the answer says there are more. */
@@ -85,6 +85,7 @@ function world(
       if (route === 'GET /v1/agendas') {
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
+          ...(extra.agendaMode === undefined ? {} : { agendaMode: extra.agendaMode }),
           ...(extra.topicsOff === true
             ? { topicsOff: true }
             : {
@@ -1231,6 +1232,14 @@ describe('items that no topic holds (topics off, or an item that stands on none)
     const on = await run(SIX, { own: [{ id: 'A502', title: 'May I delete?', request: true }] });
     expect(on).toContain('A502  [Request]  May I delete?');
     expect(on).toContain('1 open item on no topic');
+  });
+
+  test('says how the agenda switch stands now, under its first line; an older daemon says nothing of it', async () => {
+    const second = async (agendaMode?: string) =>
+      (await run(SIX, agendaMode === undefined ? {} : { agendaMode })).split('\n')[1];
+    expect(await second('off')).toStartWith('Agenda is OFF for you, as of now');
+    expect(await second('on')).toStartWith('Agenda is ON for you, as of now');
+    expect(await second()).not.toContain('Agenda is');
   });
 
   test('topics off and nothing to list is still a page, not a failure', async () => {

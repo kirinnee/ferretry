@@ -22,7 +22,9 @@ import {
   AsksDbFile,
   OWNER_WORDS_KEY,
   OwnerWordsReads,
+  RaiseKeySchema,
   TopicActivity,
+  AgendaModes,
   TopicsLive,
   type AskRef,
   type RequestMeta,
@@ -121,6 +123,11 @@ export default implementDaemon(manifest, {
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
     /** Asked at each call: the Topics plugin is live while it takes `topics.live`. ONE fact, read by the service's writes and by this view. */
     const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
+    /** Agenda mode of one ferret, asked at each raise; on while the Agenda plugin is not there to ask. */
+    const agendaOn = async (ferret: string): Promise<boolean> => {
+      const modes = hooks.provider(AgendaModes, 'agenda');
+      return modes === 'unavailable' || (await modes.on(ferret));
+    };
     const topics = new TopicsService({
       topicsLive,
       store,
@@ -269,12 +276,13 @@ export default implementDaemon(manifest, {
               kind: 'notice',
               title: notice.title,
               why: notice.body,
-              howToResolve: 'Read it in the agenda; opening it clears it.',
+              howToResolve: 'Only to read. It goes once you have seen it.',
               urgency: 1,
               about: { kind: 'ferret', ref: notice.ferret },
               raisedBy: 'daemon',
             },
-            { requestId: `rule-notice:${notice.key}` },
+            // The key says that it only tells (`told-rows.ts`).
+            { requestId: `rule-notice:${notice.key}`, raiseKey: RaiseKeySchema.parse(`rule-notice:${notice.key}`) },
           )),
       },
     });
@@ -286,6 +294,7 @@ export default implementDaemon(manifest, {
         (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
         true,
         context.subFerrets,
+        agendaOn,
       ),
     );
     return {
@@ -298,6 +307,7 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            agendaOn,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
           },
           { now },

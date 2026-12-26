@@ -110,6 +110,8 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const [now, setNow] = useState<RulesNow | undefined>(undefined);
   /** The one row being changed or asked about; the others stay as they are. */
   const [row, setRow] = useState<Row | undefined>(undefined);
+  // The rule whose "…" is open on a phone: its Change and Remove stand under it.
+  const [menu, setMenu] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   /** The daemon's sentence for the last refusal, shown with the row it concerns. */
   const [refusal, setRefusal] = useState<{ readonly id: string; readonly text: string } | undefined>(undefined);
@@ -152,7 +154,12 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         ? mine?.querySelector<HTMLElement>('textarea')
         : want.to === 'keep'
           ? mine?.querySelector<HTMLElement>('[data-keep]')
-          : mine?.querySelector<HTMLElement>('button');
+          : // Back on the row: the Change beside the words, or on a phone (where the acts stand behind the "…") the "…" itself.
+            mine?.querySelector<HTMLElement>(
+              window.matchMedia?.('(min-width: 640px)').matches === false
+                ? '[data-rule-more]'
+                : '[data-rule-acts] > div button',
+            );
     (target ?? box.current)?.focus();
   });
 
@@ -188,7 +195,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
         data-rule={rule.id}
         key={rule.id}
       >
-        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-row items-start justify-between gap-2 sm:gap-4">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {editing ? null : (
               <p className="m-0 min-w-0 break-words leading-base">
@@ -201,31 +208,56 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
             </p>
           </div>
           {editing || asking ? null : (
-            <div className="-ml-3 flex shrink-0 gap-1 sm:ml-0 sm:-mr-3">
-              <Button
-                className="min-h-[44px] min-w-[44px] px-3"
-                disabled={busy}
-                onClick={() => {
-                  setRefusal(undefined);
-                  setRow({ id: rule.id, mode: 'edit', text: rule.words });
-                }}
-                type="button"
-                variant="ghost"
+            // On a phone the two acts stand behind ONE "…" (a 44 px finger) so the words keep the width; they open beneath it. From the small width up they stand beside the rule as before.
+            <div className="relative -mr-3 flex shrink-0 items-start" data-rule-acts="">
+              <span className="sm:hidden">
+                <Button
+                  aria-expanded={menu === rule.id}
+                  aria-label={`Change or remove ${rule.id}`}
+                  className="min-h-[44px] min-w-[44px] px-0"
+                  data-rule-more=""
+                  disabled={busy}
+                  onClick={() => setMenu(menu === rule.id ? undefined : rule.id)}
+                  type="button"
+                  variant="ghost"
+                >
+                  <svg aria-hidden="true" fill="currentColor" height="18" viewBox="0 0 18 18" width="18">
+                    <circle cx="3" cy="9" r="1.6" />
+                    <circle cx="9" cy="9" r="1.6" />
+                    <circle cx="15" cy="9" r="1.6" />
+                  </svg>
+                </Button>
+              </span>
+              <div
+                className={`${menu === rule.id ? 'flex' : 'hidden'} absolute right-3 top-11 z-10 flex-col rounded-lg border border-solid border-border-soft bg-bg p-1 sm:static sm:flex sm:flex-row sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0`}
               >
-                Change
-              </Button>
-              <Button
-                className="min-h-[44px] min-w-[44px] px-3"
-                disabled={busy}
-                onClick={() => {
-                  setRefusal(undefined);
-                  setRow({ id: rule.id, mode: 'confirm' });
-                }}
-                type="button"
-                variant="ghost"
-              >
-                Remove
-              </Button>
+                <Button
+                  className="min-h-[44px] min-w-[44px] justify-start px-3 sm:justify-center"
+                  disabled={busy}
+                  onClick={() => {
+                    setRefusal(undefined);
+                    setMenu(undefined);
+                    setRow({ id: rule.id, mode: 'edit', text: rule.words });
+                  }}
+                  type="button"
+                  variant="ghost"
+                >
+                  Change
+                </Button>
+                <Button
+                  className="min-h-[44px] min-w-[44px] justify-start px-3 sm:justify-center"
+                  disabled={busy}
+                  onClick={() => {
+                    setRefusal(undefined);
+                    setMenu(undefined);
+                    setRow({ id: rule.id, mode: 'confirm' });
+                  }}
+                  type="button"
+                  variant="ghost"
+                >
+                  Remove
+                </Button>
+              </div>
             </div>
           )}
         </div>

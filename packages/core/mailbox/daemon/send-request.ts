@@ -31,6 +31,8 @@ export type TypedSend = UnwiredSend & {
   readonly liveLead?: true;
   /** Agenda's turn-end check is speaking (`ConversationCaller` `agenda`): typed bare, recorded as the daemon's own. */
   readonly agenda?: true;
+  /** Agenda's note for the next message (`delivery: 'with-next'`): kept, never typed on its own. */
+  readonly withNext?: true;
   /** The loops runner is speaking (`ConversationCaller` `loops`): typed bare, recorded as the daemon's own, never reviving. */
   readonly loops?: true;
   /** The Board is speaking (`ConversationCaller` `board`): typed bare, recorded as the daemon's own (chip: Board), never reviving. */

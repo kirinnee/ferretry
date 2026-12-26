@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QueueAuthorSchema } from '@ferretry/core-mailbox/contract';
+import { withoutCarriedNotes } from './carried-note.ts';
 
 /**
  * How the daemon hands an agent a message through a FILE, and how the app reads that hand-off back.
@@ -118,10 +119,11 @@ export function messageWithAttachments(message: string, files: readonly Delivere
  * Only a list in the LAST position, every line of which has the written shape, is taken off; anything
  * else leaves the text whole and names no files.
  */
-export function parseMessageAttachments(text: string): {
+export function parseMessageAttachments(delivered: string): {
   readonly message: string;
   readonly files: readonly DeliveredAttachment[];
 } {
+  const text = withoutCarriedNotes(delivered);
   const at = text.lastIndexOf(ATTACHED_FILES);
   if (at === -1) return { message: text, files: [] };
   const lines = text
