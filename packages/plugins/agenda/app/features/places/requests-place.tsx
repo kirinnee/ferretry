@@ -21,7 +21,10 @@ export function RequestsPlace({
   open,
   onRequest,
   onSort,
+  grouped = false,
 }: {
+  /** The Requests as the first GROUP of the one list: a heading and the rows only, and nothing at all when none is open. */
+  readonly grouped?: boolean;
   readonly open: ShownAskList;
   /** Opens one Request: the shared modal, or the ask's page. The caller knows the machine. */
   readonly onRequest: (row: AskRow) => void;
@@ -29,6 +32,15 @@ export function RequestsPlace({
   readonly onSort: (rows: readonly AskRow[]) => void;
 }) {
   const rows = requestsOf(open.list.rows);
+  if (grouped)
+    return rows.length === 0 ? null : (
+      <section aria-label="Requests" className="fy-places__group" data-place-group="requests">
+        <h2 className="fy-places__group-title">
+          Requests <span className="fy-places__group-count">{rows.length}</span>
+        </h2>
+        <RequestRows onRequest={onRequest} rows={rows} />
+      </section>
+    );
   return (
     <section aria-label="Requests" className="fy-places__section" data-place-body="requests">
       <SortButton onSort={() => onSort(rows)} rows={rows.length} />
@@ -38,22 +50,34 @@ export function RequestsPlace({
         none={rows.length === 0}
         pose="sit"
       />
-      <ul className="fy-asks__rows">
-        {rows.map(row => (
-          <li className="fy-ask-row fy-request-row" data-ask={row.id} key={row.id}>
-            <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button">
-              <span className="fy-ask-row__title">{row.title}</span>
-              {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
-              <span className="fy-ask-row__meta">
-                <span className="fy-ask-row__kind">{opensRequestModal(row) ? 'Opens the form' : 'Opens the page'}</span>
-                <span className="fy-ask-row__age" data-request-clock="">
-                  {waiting(row.at)}
-                </span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <RequestRows onRequest={onRequest} rows={rows} />
     </section>
+  );
+}
+
+function RequestRows({
+  rows,
+  onRequest,
+}: {
+  readonly rows: readonly AskRow[];
+  readonly onRequest: (row: AskRow) => void;
+}) {
+  return (
+    <ul className="fy-asks__rows">
+      {rows.map(row => (
+        <li className="fy-ask-row fy-request-row" data-ask={row.id} key={row.id}>
+          <button className="fy-ask-row__open" onClick={() => onRequest(row)} type="button">
+            <span className="fy-ask-row__title">{row.title}</span>
+            {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
+            <span className="fy-ask-row__meta">
+              <span className="fy-ask-row__kind">{opensRequestModal(row) ? 'Opens the form' : 'Opens the page'}</span>
+              <span className="fy-ask-row__age" data-request-clock="">
+                {waiting(row.at)}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

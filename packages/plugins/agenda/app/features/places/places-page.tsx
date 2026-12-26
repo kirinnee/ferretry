@@ -43,16 +43,28 @@ export interface PlacesPageProps {
   readonly onOpen: (row: { readonly id: string }, ferret: string) => void;
   /** Opens a task's page, when Board is installed. */
   readonly onOpenCard: (id: string) => void;
+  /** How Requests stand apart from the agenda items: two tabs (Agenda, Requests), or the first group of the one list. */
+  readonly requestsLayout?: 'tabs' | 'group';
 }
 
 const NO_ROWS: readonly AskRow[] = [];
 
-export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onOpenCard }: PlacesPageProps) {
+export function PlacesPage({
+  runtime,
+  place: asked,
+  onPlace,
+  banner,
+  onOpen,
+  onOpenCard,
+  requestsLayout = 'tabs',
+}: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
   const tasksOff = usePluginOff(daemon, 'board');
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
-  const place = topicsOff && asked === 'topics' ? 'inbox' : asked;
+  // The Topics and the Log are not places of the Inbox (topics belong to their ferret, the Log's words stand in Done): old links lead to the Inbox.
+  const gone = asked === 'topics' || asked === 'log' || (requestsLayout === 'group' && asked === 'requests');
+  const place = gone ? 'inbox' : asked;
   const open = useAskList(runtime, OPEN_QUERY);
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
@@ -116,13 +128,20 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
       {/* While sorting, the deck takes the whole place: no heading, no tabs; its X brings them back. */}
       {deck !== null ? null : (
         <header className="fy-asks__head">
-          <h1 className="fy-asks__title">Agenda</h1>
+          <h1 className="fy-asks__title">Inbox</h1>
           <ClearAgentsControl port={runtime.clearPort} targets={[target]} />
         </header>
       )}
       {banner}
-      {deck !== null ? null : (
-        <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} topicsOff={topicsOff} />
+      {deck !== null || requestsLayout === 'group' ? null : (
+        <PlacesNav
+          counts={counts}
+          cut={cut}
+          onPlace={onPlace}
+          place={place}
+          places={['inbox', 'requests']}
+          topicsOff={topicsOff}
+        />
       )}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
       {deckNote === null || deck !== null ? null : (
@@ -144,6 +163,9 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
       ) : null}
       {deck !== null ? null : place === 'requests' ? (
         <RequestsPlace onRequest={openRequestRow} onSort={rows => openDeck(rows, 'Requests')} open={open} />
+      ) : null}
+      {deck === null && place === 'inbox' && requestsLayout === 'group' && filter === 'needs' ? (
+        <RequestsPlace grouped onRequest={openRequestRow} onSort={rows => openDeck(rows, 'Requests')} open={open} />
       ) : null}
       {deck === null && place === 'inbox'
         ? searchable(

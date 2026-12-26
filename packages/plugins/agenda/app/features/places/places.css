@@ -139,3 +139,22 @@
 .fy-places__sort {
   display: flex;
 }
+
+/* The Requests as the FIRST GROUP of the one Inbox list (`RequestsPlace grouped`): a small heading with the count, then the same rows. */
+.fy-places__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 6px);
+  margin-bottom: var(--space-4, 16px);
+}
+.fy-places__group-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--fg-muted, inherit);
+}
+.fy-places__group-count {
+  font-weight: 500;
+}

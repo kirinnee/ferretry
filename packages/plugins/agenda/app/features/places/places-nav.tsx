@@ -17,7 +17,10 @@ export function PlacesNav({
   cut,
   onPlace,
   topicsOff = false,
+  places = PLACES,
 }: {
+  /** The places to offer, in order. With only Agenda and Requests the Inbox tab reads "Agenda" (the page is the Inbox). */
+  readonly places?: readonly Place[];
   readonly place: Place;
   /** The number on a place's tab, from the list the page already holds: a place with none shows no badge. */
   readonly counts: Readonly<Partial<Record<Place, number>>>;
@@ -29,29 +32,31 @@ export function PlacesNav({
 }) {
   return (
     <nav aria-label="Places" className="fy-places__nav" data-places-nav="">
-      {PLACES.filter(each => each !== 'topics' || !topicsOff).map(each => {
-        const count = counts[each] ?? 0;
-        return (
-          <button
-            aria-pressed={each === place}
-            className="kt-tab fy-places__tab"
-            data-place={each}
-            key={each}
-            onClick={() => onPlace(each)}
-            type="button"
-          >
-            <span className="fy-places__glyph">
-              {ICONS[each]}
-              {count > 0 ? (
-                <span className="kt-badge fy-places__count" data-place-count="">
-                  {countLabel(count, cut)}
-                </span>
-              ) : null}
-            </span>
-            <span>{PLACE_LABELS[each]}</span>
-          </button>
-        );
-      })}
+      {places
+        .filter(each => each !== 'topics' || !topicsOff)
+        .map(each => {
+          const count = counts[each] ?? 0;
+          return (
+            <button
+              aria-pressed={each === place}
+              className="kt-tab fy-places__tab"
+              data-place={each}
+              key={each}
+              onClick={() => onPlace(each)}
+              type="button"
+            >
+              <span className="fy-places__glyph">
+                {ICONS[each]}
+                {count > 0 ? (
+                  <span className="kt-badge fy-places__count" data-place-count="">
+                    {countLabel(count, cut)}
+                  </span>
+                ) : null}
+              </span>
+              <span>{each === 'inbox' && places.length === 2 ? 'Agenda' : PLACE_LABELS[each]}</span>
+            </button>
+          );
+        })}
     </nav>
   );
 }

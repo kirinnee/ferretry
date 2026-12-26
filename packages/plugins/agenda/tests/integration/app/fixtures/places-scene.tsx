@@ -3,6 +3,7 @@
  * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
  *   ?place=requests|inbox|topics|log   which place (default inbox)
+ *   ?requests=group                  Requests as the first group of the one list (default: two tabs, Agenda and Requests)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
@@ -25,6 +26,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const asked = params.get('place');
 const place: Place = PLACES.find(each => each === asked) ?? 'inbox';
 const empty = params.get('empty') === '1';
+const requestsLayout = params.get('requests') === 'group' ? 'group' : 'tabs';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
@@ -167,6 +169,7 @@ if (root !== null)
       onOpenCard={() => undefined}
       onPlace={() => undefined}
       place={place}
+      requestsLayout={requestsLayout}
       runtime={runtime}
     />,
   );
