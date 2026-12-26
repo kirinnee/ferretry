@@ -167,6 +167,7 @@ function MachineBlock({ machine, named, together, checkLogin, now, reload }: Mac
                 <LoginUsage
                   name={member.name}
                   tightest
+                  wholeName
                   week={{ left: member.left, ...(member.resets === undefined ? {} : { resets: member.resets }) }}
                   {...(member.fiveLeft === undefined ? {} : { fiveHour: { left: member.fiveLeft } })}
                   {...(member.fiveHour === undefined && member.weekWords === undefined

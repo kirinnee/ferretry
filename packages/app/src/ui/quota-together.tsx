@@ -5,8 +5,8 @@
  *
  *   - One line per KIND of login: its name and what it stands on at the left, its number big at the right ("Claude … 53% left").
  *     Kinds are never mixed.
- *   - Under it the refreshes, one line each in three columns: when | which logins | what it gives back ("+35%"). The first row is the
- *     next refresh and stands out; "Gives back" is said once, above the column. A reader that cannot see the columns hears each row whole.
+ *   - Under it the refreshes, one line each in three columns: when | which logins | the room it gives back ("Room back: +35%"). The first row is the
+ *     next refresh and stands out; Each row says "Room back" itself, with its day beside it. A reader that cannot see the columns hears each row whole.
  *   - A login that does not count is named with its reason, never drawn as 0.
  *   - The tone follows the number as the bars do (25% and under warns, 10% and under is loud), and the number is always said.
  */
@@ -22,14 +22,14 @@ export interface TogetherRefreshView {
   /** Labels of the logins, for the middle column. */
   readonly names: readonly string[];
   readonly points: number;
-  /** The whole row for a screen reader: "Sunday 2:18 AM · Claude · ember · gives back 35%". */
+  /** The whole row for a screen reader: "Sunday 2:18 AM · Claude · ember · room back 35%". */
   readonly words: string;
 }
 
 export interface TogetherLeftOutView {
   readonly id: string;
   readonly name: string;
-  /** "signed out", "switched off", "week not measured", "refilled Sunday 10:00 AM, not read since". */
+  /** "signed out", "switched off", "not known yet", "refilled Sunday 10:00 AM, not read since". */
   readonly words: string;
   /** Why it is left out ("signed-out", "switched-off", …): a signed-out login is said a little stronger. */
   readonly reason?: string;
@@ -112,7 +112,6 @@ function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshVie
     <>
       <div aria-hidden="true" className="fy-together__colhead">
         <span>Next weekly refresh</span>
-        <span>Gives back</span>
       </div>
       <ol aria-label={`${label}: coming refreshes`} className="fy-together__rows">
         {rows.map((row, at) => (
@@ -128,7 +127,7 @@ function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshVie
             <span aria-hidden="true" className="fy-together__who" title={whoTitle(row.names)}>
               {row.names.join(' and ')}
             </span>
-            <span aria-hidden="true" className="fy-together__pts">{`+${String(row.points)}%`}</span>
+            <span aria-hidden="true" className="fy-together__pts">{`Room back: +${String(row.points)}%`}</span>
           </li>
         ))}
       </ol>

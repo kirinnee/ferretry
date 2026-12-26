@@ -14,7 +14,7 @@ const refresh = (at: number, names: readonly string[], points: number): Together
   whenShort: `Day ${String(at)} 2:18 AM`,
   names,
   points,
-  words: `Day ${String(at)} · Claude · ${names.join(' + ')} · gives back ${String(points)}%`,
+  words: `Day ${String(at)} · Claude · ${names.join(' + ')} · room back ${String(points)}%`,
 });
 const rows = [1, 2, 3, 4, 5].map(at => refresh(at, [`l${String(at)}`], at * 5));
 const claude = (extra: Partial<TogetherKindView> = {}): TogetherKindView => ({
@@ -55,15 +55,15 @@ describe('what is left, all logins together', () => {
     await view.unmount();
   });
 
-  test('a refresh is one row in three columns, the first is the next one, and "Gives back" is said once', async () => {
+  test('a refresh is one row in three columns, the first is the next one, and each row says "Room back" itself', async () => {
     const view = await mount(<QuotaTogether kinds={[claude()]} note="n" />);
     const first = view.container.querySelector('.fy-together__row');
     expect(first?.getAttribute('data-next')).toBe('');
-    expect([...(first?.children ?? [])].map(c => c.textContent)).toEqual(['Day 1 2:18 AM', 'l1', '+5%']);
-    expect(view.container.querySelector('.fy-together__colhead')?.textContent).toBe('Next weekly refreshGives back');
-    expect(view.container.textContent).not.toContain('gives back');
+    expect([...(first?.children ?? [])].map(c => c.textContent)).toEqual(['Day 1 2:18 AM', 'l1', 'Room back: +5%']);
+    expect(view.container.querySelector('.fy-together__colhead')?.textContent).toBe('Next weekly refresh');
+    expect(view.container.textContent).not.toContain('room back');
     // A screen reader hears the whole row, in full words.
-    expect(first?.getAttribute('aria-label')).toBe('Day 1 · Claude · l1 · gives back 5%');
+    expect(first?.getAttribute('aria-label')).toBe('Day 1 · Claude · l1 · room back 5%');
     expect(view.container.querySelectorAll('[data-next]')).toHaveLength(1);
     await view.unmount();
   });

@@ -363,7 +363,7 @@ describe('What is left (home.left)', () => {
       c => c.textContent,
     );
     expect(next[1]).toBe('ada');
-    expect(next[2]).toMatch(/^\+\d+%$/);
+    expect(next[2]).toMatch(/^Room back: \+\d+%$/);
     expect(view.container.querySelectorAll('.fy-together__row')).toHaveLength(1);
     expect(view.container.querySelector('.fy-together__more')?.textContent).toBe('Show all 4 refreshes');
     expect(view.container.querySelector('.fy-together__rows-head')?.textContent).toBe('Each login');

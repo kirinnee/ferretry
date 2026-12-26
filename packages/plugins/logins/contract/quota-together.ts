@@ -76,7 +76,7 @@ export interface Refresh {
   /** Inside the kind's block: labels only ("ember"), the full name where a login has no label of its own. */
   readonly names: readonly string[];
   readonly points: number;
-  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · gives back 17%". */
+  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · room back 17%". */
   readonly words: string;
 }
 
@@ -355,7 +355,7 @@ function refreshesOf(
       whenShort: quotaWhen(group.at, now, zone, 'short'),
       names: who,
       points,
-      words: `${when} · ${together} · gives back ${String(points)}%`,
+      words: `${when} · ${together} · room back ${String(points)}%`,
     };
   });
 }

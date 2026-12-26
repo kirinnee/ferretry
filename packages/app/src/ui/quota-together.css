@@ -100,7 +100,7 @@
   gap: 0 10px;
 }
 .fy-together__colhead {
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 10px;
   color: var(--muted);
   font-size: max(12px, var(--text-xs));
@@ -214,8 +214,10 @@
 }
 .fy-together__said {
   margin: 0;
+  /* Not the grey of the lines around it: it is news, so it reads in the text colour, a size up and a weight heavier. */
   color: var(--fg);
-  font-size: max(12px, var(--text-xs));
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
 }
 /* A signed-out login stays named under its kind, and its reason is read in the text colour, not muted. */
