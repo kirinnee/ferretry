@@ -173,8 +173,9 @@
   z-index: 10;
 }
 .fy-spf__footer[data-stuck='true'] {
-  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. */
-  background: var(--spf-fill, var(--bg));
+  /* The surface the frame stands on: the page by default, a dialog sets `--spf-fill` to its own. Not a plain block: the page's own ground
+     (the painting) still shows through, the words behind stay readable. */
+  background: color-mix(in srgb, var(--spf-fill, var(--bg)) 94%, transparent);
   border-top-color: var(--border);
 }
 .fy-spf__actions {
