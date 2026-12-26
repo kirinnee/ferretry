@@ -42,7 +42,9 @@ const panelWith = (overrides: Partial<Parameters<typeof ClaudeLoginPanel>[0]> = 
 const mount = (overrides: Partial<Parameters<typeof ClaudeLoginPanel>[0]> = {}) => mountDom(panelWith(overrides));
 
 const text = (container: HTMLElement): string => container.textContent ?? '';
-const buttons = (container: HTMLElement): HTMLButtonElement[] => [...container.querySelectorAll('button')];
+const buttons = (container: HTMLElement): HTMLElement[] => [
+  ...container.querySelectorAll('button, a[data-sign-in-open]'),
+];
 const codeField = (container: HTMLElement): HTMLInputElement =>
   must(container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
 const typeCode = async (field: HTMLInputElement, value: string): Promise<void> => {
@@ -296,12 +298,14 @@ describe('C59 O5 item 4: the code is one masked line', () => {
 });
 
 describe('THE BUTTON RULE: the link is two real buttons in its line, never a small link', () => {
-  it('draws Open Claude and Copy link in the first line, and the link itself nowhere in the markup', async () => {
+  it('draws Open Claude as a real link and Copy link as a button in the first line; the link is in the href only', async () => {
     const view = await mount({ flow: claudeFlow('awaiting-code') });
-    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').tagName).toBe('BUTTON');
+    const open = must(view.container.querySelector('[data-sign-in-open]'), 'Open');
+    expect(open.tagName).toBe('A');
+    expect(open.getAttribute('target')).toBe('_blank');
+    expect(open.getAttribute('rel')).toBe('noopener noreferrer');
     expect(must(view.container.querySelector('[data-sign-in-copy-link]'), 'Copy link').textContent).toBe('Copy link');
-    expect(view.container.querySelector('a')).toBeNull();
-    expect(view.container.innerHTML).not.toContain('state=fixture');
+    expect(view.container.textContent).not.toContain('state=fixture');
     await view.unmount();
   });
 

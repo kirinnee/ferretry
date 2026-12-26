@@ -50,20 +50,23 @@ function stage(options: { refuseWindow?: boolean; refuseCopy?: boolean; renewTo?
   return { trace, props };
 }
 
-const named = (container: HTMLElement, label: string): HTMLButtonElement =>
+const named = (container: HTMLElement, label: string): HTMLElement =>
   must(
-    [...container.querySelectorAll('button')].find(button => button.textContent?.includes(label)),
+    [...container.querySelectorAll('button, a[data-sign-in-open]')].find(button => button.textContent?.includes(label)),
     `the button ${label}`,
   );
 
 describe('SignInLine', () => {
-  it('draws Open and Copy link as two real buttons in one line, and the link nowhere in the markup', async () => {
+  it('draws Open as a real link (href, new tab, no opener) and Copy link as a button, the link in no visible text', async () => {
     const { props } = stage();
     const view = await mount(<SignInLine {...props} />);
-    expect(named(view.container, 'Open Claude').tagName).toBe('BUTTON');
+    const open = named(view.container, 'Open Claude');
+    expect(open.tagName).toBe('A');
+    expect(open.getAttribute('href')).toBe(OLD);
+    expect(open.getAttribute('target')).toBe('_blank');
+    expect(open.getAttribute('rel')).toBe('noopener noreferrer');
     expect(named(view.container, 'Copy link').tagName).toBe('BUTTON');
-    expect(view.container.querySelector('a')).toBeNull();
-    expect(view.container.innerHTML).not.toContain('state=old');
+    expect(view.container.textContent).not.toContain('state=old');
     await view.unmount();
   });
 
@@ -75,13 +78,32 @@ describe('SignInLine', () => {
     await view.unmount();
   });
 
-  it('opens the whole running link at the press, and says so', async () => {
+  it('a live link is opened by the page link itself: no window is taken by script, and the press only says so', async () => {
     const { props, trace } = stage();
     const view = await mount(<SignInLine {...props} />);
     await interact(() => named(view.container, 'Open Claude').click());
-    expect(trace.opened).toEqual([OLD]);
+    expect(trace.opened).toEqual([]);
     expect(trace.told).toBe(1);
     expect(trace.renewed).toBe(0);
+    await view.unmount();
+  });
+
+  it('a link that ran out AT the press is stopped: nothing opens the old one, a new one is made and opened', async () => {
+    const { props, trace } = stage();
+    let clock = 0;
+    const view = await mount(<SignInLine {...props} expiresAt={100} now={() => clock} />);
+    const open = named(view.container, 'Open Claude');
+    expect(open.tagName).toBe('A');
+    clock = 200;
+    const press = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    await interact(() => {
+      open.dispatchEvent(press);
+    });
+    expect(press.defaultPrevented).toBe(true);
+    expect(trace.opened).toEqual([undefined]);
+    expect(trace.renewed).toBe(1);
+    expect(trace.went).toEqual([NEW]);
+    expect(trace.went).not.toContain(OLD);
     await view.unmount();
   });
 
@@ -138,11 +160,11 @@ describe('SignInLine', () => {
     await view.unmount();
   });
 
-  it('lights the button again with "The link is new" when the browser gives no window after the wait', async () => {
+  it('says "Your browser did not open it. Use Copy link." when the browser gives no window after the wait', async () => {
     const { props, trace } = stage({ refuseWindow: true });
     const view = await mount(<SignInLine {...props} expired />);
     await interact(() => named(view.container, 'Open Claude').click());
-    expect(view.container.textContent).toContain('The link is new. Press Open Claude.');
+    expect(view.container.textContent).toContain('Your browser did not open it. Use Copy link.');
     expect(trace.told).toBe(0);
     await view.unmount();
   });

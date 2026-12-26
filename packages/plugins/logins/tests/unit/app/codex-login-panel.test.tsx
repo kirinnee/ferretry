@@ -59,7 +59,9 @@ const textOf = (node: Node | string): string =>
   typeof node === 'string' ? node : node.children.map(child => textOf(child)).join('');
 
 const buttonNamed = (view: ReactTestRenderer, name: string): Node => {
-  const found = view.root.findAll(node => node.type === 'button' && textOf(node).includes(name))[0];
+  const found = view.root.findAll(
+    node => (node.type === 'button' || node.type === 'a') && textOf(node).includes(name),
+  )[0];
   if (found === undefined) throw new Error(`no button "${name}"`);
   return found;
 };
@@ -99,7 +101,7 @@ describe('CodexLoginPanel', () => {
     // The link is two buttons in its line (Open, Copy link), never text on the page.
     expect(buttonNamed(view, 'Open ChatGPT')).toBeDefined();
     expect(buttonNamed(view, 'Copy link')).toBeDefined();
-    expect(texts(view)).not.toContain(CODEX_URL);
+    expect(textOf(view.root)).not.toContain(CODEX_URL);
     expect(view.root.findByProps({ 'data-codex-login-user-code': '' }).children.join('')).toBe(CODEX_CODE);
   });
 
@@ -118,7 +120,7 @@ describe('CodexLoginPanel', () => {
     const view = mount({ flow: codexFlow('starting') });
 
     expect(view.root.findByProps({ 'data-codex-login': 'starting' })).toBeDefined();
-    expect(texts(view)).not.toContain(CODEX_URL);
+    expect(textOf(view.root)).not.toContain(CODEX_URL);
     expect(texts(view)).not.toContain(CODEX_CODE);
   });
 
@@ -160,7 +162,11 @@ describe('CodexLoginPanel', () => {
 
     await run(() => view.root.findByProps({ 'data-sign-in-copy-link': '' }).props.onClick());
     await new Promise(resolve => setTimeout(resolve, 5));
-    await run(() => view.root.findByProps({ 'aria-label': 'Copy the Codex device code' }).props.onClick());
+    await run(() =>
+      view.root
+        .findAll(node => node.type === 'button' && node.props['aria-label'] === 'Copy the Codex device code')[0]
+        ?.props.onClick(),
+    );
 
     expect(copied).toEqual([CODEX_URL, CODEX_CODE]);
   });
