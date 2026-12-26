@@ -114,5 +114,13 @@ export async function answerAsk(
   return result.kind === 'may-have-applied' ? 'may-have-applied' : 'applied';
 }
 
-/** The sentence a failure reads as. */
-export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** What a read says when the machine's answer does not fit what this app reads (an older or newer machine): never the checker's own words. */
+export const UNFIT_ANSWER = 'Update this computer or try again.';
+
+/** A read that failed in the app's own checker (an answer of another shape), whatever the checker calls itself. */
+const unfit = (error: unknown): boolean =>
+  error instanceof Error && (error.name === 'ZodError' || Array.isArray((error as { issues?: unknown }).issues));
+
+/** The sentence a failure reads as: a machine's sentence as it came, and for an answer that does not fit one plain sentence, never raw code. */
+export const reasonOf = (error: unknown): string =>
+  unfit(error) ? UNFIT_ANSWER : error instanceof Error ? error.message : String(error);

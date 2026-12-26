@@ -8,7 +8,7 @@
  */
 
 import { MoreHorizontal } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../../shell.ts';
 import {
   type ClearOutcome,
@@ -214,6 +214,16 @@ export interface ClearAgentsControlProps {
 export function ClearAgentsControl({ targets, port, sort }: ClearAgentsControlProps) {
   const [phase, setPhase] = useState<ClearPhase>({ kind: 'idle' });
   const menu = useRef<HTMLDetailsElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // A press BESIDE the open menu closes it (the press goes on to what it lands on, as it would anyway).
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (event: PointerEvent): void => {
+      if (menu.current !== null && !menu.current.contains(event.target as Node)) menu.current.removeAttribute('open');
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [menuOpen]);
   const begin = (): void => {
     setPhase({ kind: 'reading' });
     void previewClearAgents(targets, port).then(preview => setPhase({ kind: 'confirm', preview }));
@@ -224,7 +234,24 @@ export function ClearAgentsControl({ targets, port, sort }: ClearAgentsControlPr
   };
   return (
     <div className="fy-attn-inbox__bulk" data-agenda-clear-agents="">
-      <details className="fy-more-menu" ref={menu}>
+      <details
+        className="fy-more-menu"
+        onKeyDown={event => {
+          // ESCAPE CLOSES ONLY THE MENU: the sheet it stands in keeps the page (it leaves a key a control inside it already used).
+          if (event.key !== 'Escape' || menu.current === null || !menu.current.open) return;
+          event.preventDefault();
+          menu.current.removeAttribute('open');
+          menu.current.querySelector<HTMLElement>('summary')?.focus();
+        }}
+        onToggle={event => {
+          const open = event.currentTarget.open;
+          setMenuOpen(open);
+          // Focus is in the menu when it opens (a press may leave it elsewhere), so that Escape reaches it first.
+          if (open && !event.currentTarget.contains(document.activeElement))
+            event.currentTarget.querySelector<HTMLElement>('summary')?.focus();
+        }}
+        ref={menu}
+      >
         <summary aria-label="More" data-agenda-more="">
           <MoreHorizontal aria-hidden="true" size={20} />
         </summary>

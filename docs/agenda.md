@@ -91,15 +91,16 @@ the security log is Settings › machine › Security log, task history is the B
 ## An open ask
 
 An agenda is a smaller view of a conversation (the owner, 2026-12-23), so an open ask (`agenda/:ferret/:ask`) is its words over **that
-ferret's real message box**, never over a text box of its own. **It takes the whole width** (the owner, 2026-12-25: "make the agenda full width"), as a page
-and over a page, and so do the lists: tables, pictures and answers use all of it, running text stops at a line that is read easily. Always in this order:
+ferret's real message box**, never over a text box of its own. **It is as wide as the owner chose the conversation** (Settings › Appearance › Conversation width: Compact, 1200px or
+Full, which is the standard), as a page and over a page, and so are Sort quickly and the Inbox: words, answers and tables end at one right edge, the page's own, at most 1200 px.
+**One column at every width, never two** (the owner, 2026-12-26), always in this order:
 
 1. **Its short topic, a clock, "…" and an X.** Two lines at most; a tap on a longer title shows the whole of it. The X goes back to where the ask was opened: the
-   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
-2. **What this is about**, **Background** (closed when it is long) and **Where we are**.
-3. **What I need from you**: the ask, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
-   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one line above the buttons**
-   ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **Nothing stands below the answer** but the ferret's folded tabs. That words are an answer too is said by the message box
+   ferret's chat, else the Agenda. The **clock** (44 px) is **Later** at the default time (tomorrow 9 AM), an answer like any other: the page goes on to the next item, under the line "Later: <title>. Back at 9:00 AM tomorrow. Undo" (with this browser keeping nothing the page stays and says "Back at 9:00 AM tomorrow · Change · Undo"). **"…"** (44 px) holds Skip, Later at… (1 hour, 4 hours, tomorrow 9 AM, my own time), Ask about this, What changed (below), Copy link and Not needed (the owner, 2026-12-23, replacing the row of Skip, Later and Not needed under the options). Only a notice has no clock. An agenda round is put off by its own `later` reply, under the etag on screen, so a round rewritten since is refused and never parked unseen. **One answer per item at a time**: an item opened again while its answer is on its way says so and takes no second one. Under the title only a state that matters (snoozed until, answered): never who asks, since when or its number (the owner, 2026-12-23).
+2. **What this is about**: of a long one the first lines, with "More", so what is needed stands in the first screen. It is folded only where what is needed stands in words of its own; else it may hold the question, and it is shown whole. It is never folded where a press allows something (a permission, a Request's yes, a yes with a word to type): the owner sees all of it before Approve.
+3. **What I need from you**: the ask, a step larger and stronger than the rest and always whole, directly on the page with no ground or box behind it, then **its options below it**, each with what it means, **all the same size, in the order of the text**; two or three short ones stand in one row, the rest
+   one under the other. An answer is as tall as every other button (44 px under a finger) with its words in the middle. **What follows the answer is one small line right under the buttons**
+   ("Then: I install it."), left out when nothing follows ("Nothing more"; `lib/after-line.ts`). **Below the answers stands only what is looked up.** That words are an answer too is said by the message box
    itself ("Reply to ..."), by no line of the page (the owner, 2026-12-25). The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry), or, when there is none,
@@ -109,13 +110,19 @@ and over a page, and so do the lists: tables, pictures and answers use all of it
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **Where the machine
    cannot say whether an answer landed** (it went down in the middle of it) the item comes back the same way, with every word and pick, and says "Not sure this arrived"; it is not sent again by itself. An answer that has waited
    for more than a few seconds is said over the list: "1 answer waits to be sent." **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.
-4. The ferret's further tabs, closed until opened.
+4. **To look up**: **Where we are**, **Background** (closed when it is long), the **links**, the **tasks**, then the ferret's further tabs, closed until opened. The pages of an item and
+   of its topic stand as tabs right under the answers; the first, "Now", holds these parts.
+
+**Nothing is said twice** (the owner, 2026-12-26: "lots of repeat"). A part whose words are the title's, or those of a part above it, or only a cut beginning of them, is not drawn;
+case, spaces and end marks do not count, and words that begin the same and say more are always drawn whole (`repeats` and `saidOnce` in `lib/ask-view.ts`). Where the title alone says it,
+the title is shown whole. The same rule leaves out an answer's small print that says its label, a row's second line and a row's topic. Nothing stored changes.
 
 - **How Skip and Later are shown and what they mean is the owner's, per device** (Settings › Agenda › Agenda, `lib/sort-preferences.ts`, kept in this
   browser and sent nowhere): what a swipe left and a swipe right do (Skip, Later or nothing; today Skip and Later), what Later means when no time is picked (1 hour, 4 hours,
   tomorrow 9 AM, or a time of day some days ahead; today tomorrow 9 AM), and whether they are swiped, in a menu or buttons. A broken value falls back to these (the owner, 2026-12-23).
 
-- **Every part has a quiet Ask**: it puts a one-line quote of that part into the message box.
+- **No words that say nothing** (the owner, 2026-12-26): "What this is about" and "What I need from you" are headings for a screen reader only, no part has a button beside it, and the ferret
+  is named by the message box ("Reply to Nova…"). **"Ask about this"** in "…" puts a one-line quote of the item into the box, so what is typed is a question and never the answer.
 - **A message sent from there is an ordinary message** in the conversation that names the ask (`[re ^A3 …]`); the ask stays open. The box says so: a
   small chip with the topic, which can be taken off for one plain message. Words
   typed before an option or Not needed is pressed go with that answer. A question is answered by Send itself.
@@ -124,7 +131,7 @@ and over a page, and so do the lists: tables, pictures and answers use all of it
 - **The title is the item's `--title`**, and its one-line ask opens "What I need from you". An item with no title of its own shows the
   ask as its title.
 - A part another plugin owns (an approval, a sign-in, a secret) stands in the place of the options, drawn by that plugin.
-- **Words that quote a part are a question** (that is what Ask writes): Send sends them as a message and the item stays open, also where Send is
+- **Words that quote a part are a question** (that is what "Ask about this" writes): Send sends them as a message and the item stays open, also where Send is
   otherwise the answer. "It is my answer" beside the box says otherwise.
 - An answer is words only: with a file or a place in the box the page says so and sends nothing. An agenda round's pick carries no
   words either: with words in the box the page says so and offers "pick without them".
