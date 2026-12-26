@@ -60,6 +60,7 @@ export {
   useReferenceSurface,
   useProjectReferences,
   useHarnessPromptCards,
+  useCloseOverlay,
   useOptionalRouter,
   usePluginOff,
   useRouter,

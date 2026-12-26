@@ -12,13 +12,13 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
 import { readSessionAgenda } from '../lib/agenda-api.ts';
-import { useAgendaLinks } from '../lib/agenda-links.ts';
+import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
 import { chatLineMode } from '../lib/chat-line-mode.ts';
 import { chipCount } from '../lib/chip-count.ts';
 import { groupAsks } from '../lib/group-asks.ts';
-import { useHarnessPromptCards, useRouter } from '../shell.ts';
+import { useHarnessPromptCards } from '../shell.ts';
 
 /**
  * Whether this ferret works in agenda mode; a read that fails says no, so the chat never draws a line it cannot back.
@@ -41,8 +41,7 @@ const useAgendaMode = (runtime: AgendaRuntime, ferret: string): boolean | undefi
 
 function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
   const daemon = runtime.connection.daemonId;
-  const { navigate } = useRouter();
-  const links = useAgendaLinks();
+  const { open: openItem } = useAgendaOverlay();
   const [open, setOpen] = useState(false);
   const sheet = useId();
   const close = useCallback(() => setOpen(false), []);
@@ -77,9 +76,9 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           count={count}
           groups={groups}
           id={sheet}
-          onAll={cut ? () => navigate(links.agenda(daemon)) : undefined}
+          onAll={cut ? () => openItem({ daemon }) : undefined}
           onClose={close}
-          onOpen={(row, board) => navigate(links.askInChat(daemon, board, row.id))}
+          onOpen={(row, board) => openItem({ daemon, ferret: board, ask: row.id, alone: true })}
           runtime={runtime}
         />
       ) : null}

@@ -98,8 +98,12 @@ export default manifestFragment({
   ],
   ui: {
     screens: [
-      screen('agenda', { path: 'agenda', nav: { label: 'Agenda', icon: 'clipboard-list', order: 10 } }),
-      screen('agenda-ask', { path: 'agenda/:ferret/:ask' }),
+      screen('agenda', {
+        path: 'agenda',
+        layer: 'overlay',
+        nav: { label: 'Agenda', icon: 'clipboard-list', order: 10 },
+      }),
+      screen('agenda-ask', { path: 'agenda/:ferret/:ask', layer: 'overlay' }),
     ],
     panels: [panel('ferret.side', { id: 'ferret-agenda', order: 10 })],
     settings: [

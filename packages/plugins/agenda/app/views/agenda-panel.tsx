@@ -6,17 +6,15 @@
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { useCallback } from 'react';
 import { FerretAgendaList } from '../features/agenda/ferret-agenda-list.tsx';
-import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { useRouter } from '../shell.ts';
+import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 
 function FerretAsks({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
-  const { navigate } = useRouter();
-  const links = useAgendaLinks();
+  const { open: openItem } = useAgendaOverlay();
   const daemon = runtime.connection.daemonId;
   const open = useCallback(
-    (row: { readonly id: string }, board: string) => navigate(links.askInChat(daemon, board, row.id)),
-    [navigate, links, daemon],
+    (row: { readonly id: string }, board: string) => openItem({ daemon, ferret: board, ask: row.id, alone: true }),
+    [openItem, daemon],
   );
   return <FerretAgendaList ferret={ferret} onOpen={open} runtime={runtime} />;
 }

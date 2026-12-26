@@ -71,7 +71,7 @@ describe('a ferret’s agenda panel', () => {
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
     await click(root, '[data-ask="A3"] button');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
   });
 
   it('says “Nothing asked.” of a ferret whose whole list is empty, and “Reading…” until it has read it all', async () => {
@@ -167,7 +167,7 @@ describe('the agenda chip above the composer', () => {
       ['info', '1', ['For you to know']],
     ]);
     await click(root, '[data-agenda-drawer] [data-ask="A2"] button');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2`);
   });
 
   it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {
