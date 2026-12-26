@@ -276,12 +276,7 @@ const DOOR = { door: 1, can: 'press', way: 'nix', behind: true, running: false, 
 
 function setup(
   daemonContracts: Record<string, string>,
-  over: {
-    readonly appVersion?: string;
-    readonly door?: 'press' | 'current' | 'none';
-    /** This device is paired and has not unlocked: the grants read answers "unlock first". */
-    readonly locked?: boolean;
-  } = {},
+  over: { readonly appVersion?: string; readonly door?: 'press' | 'none' } = {},
 ) {
   const transport = new FakeTransport((request: TransportRequest) => {
     if (request.path === '/v1/plugins') {
@@ -293,16 +288,8 @@ function setup(
       );
     }
     if (request.path === '/v1/health') return json({ protocol: 1, version: '5.0.0' });
-    if (request.path === '/v1/update-door' && (over.door === 'press' || over.door === 'current'))
-      return json(
-        request.method === 'POST'
-          ? { ...DOOR, running: true }
-          : over.door === 'current'
-            ? { ...DOOR, behind: false }
-            : DOOR,
-      );
-    if (over.locked === true && request.path === '/v1/grants')
-      return json({ error: 'unlock first', code: 'unlock_required' }, 401);
+    if (request.path === '/v1/update-door' && over.door === 'press')
+      return json(request.method === 'POST' ? { ...DOOR, running: true } : DOOR);
     return json({ error: 'none', code: 'not_found' }, 404);
   });
   const storage = memoryStore();
@@ -426,38 +413,6 @@ describe('the app shell', () => {
       expect(view.container.querySelector('[data-updates-behind]')).toBeNull();
       expect(button(view.container)).toBeUndefined();
       await view.unmount();
-    });
-
-    describe('on a locked browser, the page keeps its lock and only the door is given', () => {
-      test('locked and behind: the button is under the lock, and one press is one POST of the door and no other route of Updates', async () => {
-        go('/d/d1/settings/updates');
-        const { view, transport } = await open({}, { door: 'press', locked: true });
-        const press = button(view.container);
-        expect(press).toBeDefined();
-        await interact(() => press?.click());
-        await settle();
-        const updates = transport.paths().filter(path => path.includes('update'));
-        expect(updates.filter(path => path === 'POST /v1/update-door')).toHaveLength(1);
-        expect(updates.filter(path => path !== 'POST /v1/update-door' && path !== 'GET /v1/update-door')).toEqual([]);
-        await view.unmount();
-      });
-
-      test('locked and up to date: nothing is added, no button and no command', async () => {
-        go('/d/d1/settings/updates');
-        const { view } = await open({}, { door: 'current', locked: true });
-        expect(button(view.container)).toBeUndefined();
-        expect(view.container.querySelector('[data-updates-locked]')).toBeNull();
-        expect(view.container.querySelector('[data-updates-behind-command]')).toBeNull();
-        await view.unmount();
-      });
-
-      test('another plugin’s locked page is unchanged: no button, and the door is not asked', async () => {
-        go('/d/d1/board');
-        const { view, transport } = await open({}, { door: 'press', locked: true });
-        expect(button(view.container)).toBeUndefined();
-        expect(transport.paths().filter(path => path.endsWith('/v1/update-door'))).toEqual([]);
-        await view.unmount();
-      });
     });
 
     test('the computer has no door (a 404): the command, to copy, and no button', async () => {

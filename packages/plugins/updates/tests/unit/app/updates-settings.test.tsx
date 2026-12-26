@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { BuildStanding } from '@ferretry/app';
+import type { BuildStanding, UpdateDoorHold } from '@ferretry/app';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DaemonUpdateViewSchema, planUpdate } from '../../../contract/index.ts';
-import { UpdatesView } from '../../../app/views/updates-settings.tsx';
+import { UpdatesView, UpdatesWaiting } from '../../../app/views/updates-settings.tsx';
 
 const LATEST = { version: '4.29.0', url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.29.0' };
 const standalone = { kind: 'standalone', directory: '/opt/ferretry' } as const;
@@ -134,5 +134,51 @@ describe('Settings › Updates › This app', () => {
     expect(withApp(undefined, stamped('same-build'))).toContain('Unknown');
     expect(withApp('not-a-version', stamped('reload-app'))).toContain('Cannot compare');
     expect(withApp('4.28.0', undefined)).toContain('Cannot compare');
+  });
+});
+
+describe('Settings › Updates › while the page cannot be read yet (a locked browser, or one that never made a passkey)', () => {
+  const door = (can: 'press' | 'line', behind: boolean | null, phase: UpdateDoorHold['view']['phase'] = 'open') =>
+    ({
+      press: () => {},
+      view: {
+        door: { door: 1, can, way: 'installer', behind, running: false, last: null },
+        phase,
+        down: false,
+        slow: false,
+        note: undefined,
+      },
+    }) as UpdateDoorHold;
+  const waiting = (hold: UpdateDoorHold | undefined, readError: string | null = null) =>
+    renderToStaticMarkup(<UpdatesWaiting door={hold} readError={readError} />);
+
+  test('behind: the one press stands in place of "Reading…" for ever, and nothing else of the page is drawn', () => {
+    const markup = waiting(door('press', true));
+    expect(markup).toContain('Update now');
+    expect(markup).toContain('data-updates-waiting-press');
+    expect(markup).not.toContain('Reading the update state');
+    expect(markup).not.toContain('Installed via');
+  });
+  test('behind, and the read was refused in words: the words stay and the press is there too', () => {
+    const markup = waiting(door('press', true), 'This machine is locked.');
+    expect(markup).toContain('This machine is locked.');
+    expect(markup).toContain('Update now');
+  });
+  test('a press under way stays drawn, though the computer is no longer behind', () => {
+    expect(waiting(door('press', false, 'updating'))).toContain('Updating…');
+  });
+  test('up to date, a door that cannot press, no door and a door still being asked add nothing: the page waits as before', () => {
+    for (const hold of [
+      door('press', false),
+      door('press', null),
+      door('line', true),
+      undefined,
+      { ...door('press', true), view: { ...door('press', true).view, phase: 'looking' as const, door: undefined } },
+    ]) {
+      const markup = waiting(hold);
+      expect(markup).toContain('Reading the update state');
+      expect(markup).not.toContain('Update now');
+      expect(markup).not.toContain('data-updates-waiting-press');
+    }
   });
 });
