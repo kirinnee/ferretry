@@ -1,4 +1,5 @@
 /** `fy daemon status|start|stop|restart|install|uninstall|logs|which|reset` (§1.4). The daemon starts itself on the first other command (§9.1). */
+import { toolsLine, toolsLineWords } from '@ferretry/std';
 import { DaemonUpdateViewSchema } from '@ferretry/plugin-updates/contract';
 import { z } from 'zod';
 import type { Manifest, PluginClient } from '@ferretry/kernel/manifest';
@@ -45,6 +46,18 @@ async function limitsLines(ctx: ShellContext): Promise<readonly string[]> {
 async function startLineLines(ctx: ShellContext): Promise<readonly string[]> {
   try {
     return startLineWords(StartLineRowsSchema.parse(await ctx.client('ferrets').call('GET /v1/ferrets')));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The `tools` line of `fy daemon status`: while tmux is missing, that no ferret can start and where it is put right (the app's first page
+ * says the same sentence, from the same function). NOTHING for every reason the read can fail, as the lines above.
+ */
+async function toolsLines(ctx: ShellContext): Promise<readonly string[]> {
+  try {
+    return toolsLineWords(toolsLine(await ctx.client('onboarding').call('GET /v1/onboarding/tools')));
   } catch {
     return [];
   }
@@ -144,6 +157,7 @@ export const daemonStatus: ShellVerb = async ctx => {
   }
   lines.push(...(await limitsLines(ctx)));
   lines.push(...(await startLineLines(ctx)));
+  lines.push(...(await toolsLines(ctx)));
   const { lines: supervised, remedy } = supervisorLines(supervisor, identity.binary, await readTunnel(ctx));
   io.out(`${[...lines, ...supervised].join('\n')}\n`);
   // Still exit 0: an orphan serves, which is the question a script asks. The remedy is said instead, on the error stream.

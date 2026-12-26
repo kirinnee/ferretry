@@ -72,9 +72,7 @@ describe('the sign-in slot panel', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, 'the-code-on-the-page');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const finish = [...view.container.querySelectorAll('button')].find(item =>
-      item.textContent?.startsWith('Finish sign-in'),
-    );
+    const finish = [...view.container.querySelectorAll('button')].find(item => item.textContent === 'Check');
     await interact(() => must(finish, 'finish').click());
     await wait(30);
     // The code went to the daemon's flow, not to the page: the page is told once, and with nothing.

@@ -17,22 +17,25 @@ set -eu
 # That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes
 # the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
-# What it does, in order: checks the host tools a fresh machine may lack (curl, tmux), downloads and
+# What it does, in order: checks the one host tool the install itself needs (curl; an UPDATE also asks for tmux), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - packages, in ONE question ("Install tmux, git, Google Chrome now? [Y/n]"): a missing curl or tmux (the install cannot go on
-#     without them) and, on a FIRST install only, the recommended ones too: git, Google Chrome and, on Linux only, a sign-in
-#     window (Xvfb and x11vnc) and fonts. One line before the question says where they come from (the computer's own packages; Google Chrome from Google's
-#     signed source, dl.google.com). The commands are printed in full, before anything asks for a password, and are the same text the
-#     app's Computer tools page runs (scripts/release/tests/tools-script.test.ts holds the two equal); they run in plain view and sudo
-#     asks for its password itself, on its own terminal, so a password never passes through this script. Homebrew is never run with
-#     sudo, and Homebrew itself is never installed. A "no" when only recommended ones were asked lets the install go on. The
-#     recommended ones never stop the install: an UPDATE (Ferretry is already installed here), a Nix computer (nothing is installed
-#     behind its configuration), a manager this script does not know, no sudo, no terminal and FY_INSTALL_EXTRAS=0 only get the closing
-#     lines, which say what is missing and how to get it (git: the command for this system; on a Mac the installer never waits for
-#     Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
+#   - packages, in ONE question ("Install curl now? [Y/n]"): only what this installer needs itself. On a FIRST install that is curl and
+#     nothing else: tmux, git, Google Chrome, a sign-in window and fonts are NOT asked for here and a missing tmux does not stop the run.
+#     They come in the setup that opens next in the browser (Settings, Computer tools), and the closing lines say what is missing and
+#     the one line to run for whoever never opens it. An UPDATE (Ferretry is already installed here) asks as it always did: a missing curl
+#     or tmux, never the recommended ones. FY_INSTALL_YES=1 (nobody at the keyboard) still brings tmux, as it always did, and only NAMES
+#     the rest; FY_INSTALL_EXTRAS=1, given by hand, brings the rest too (git, Google Chrome and, on Linux only, a sign-in window (Xvfb and
+#     x11vnc) and fonts) in the same ONE question; unset or 0 it only names them. One line before the question says where they come from
+#     (the computer's own packages; Google Chrome from Google's signed source, dl.google.com). The commands are printed in full, before
+#     anything asks for a password, and are the same text the app's Computer tools page runs (scripts/release/tests/tools-script.test.ts
+#     holds the two equal); they run in plain view and sudo asks for its password itself, on its own terminal, so a password never passes
+#     through this script. Homebrew is never run with sudo, and Homebrew itself is never installed. The recommended ones never stop the
+#     install: a Nix computer (nothing is installed behind its configuration), a manager this script does not know, no sudo and no
+#     terminal only get the closing lines, which say what is missing and how to get it (git: the command for this system; on a Mac the
+#     installer never waits for Apple's Command Line Tools: their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
@@ -58,7 +61,7 @@ package_line() {
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
     elif command -v nix >/dev/null 2>&1; then
-      echo "nix profile install nixpkgs#$1"
+      echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -77,7 +80,7 @@ package_line() {
   elif command -v brew >/dev/null 2>&1; then
     echo "brew install $1"
   elif command -v nix >/dev/null 2>&1; then
-    echo "nix profile install nixpkgs#$1"
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
   else
     echo "install $1 with your package manager"
   fi
@@ -103,7 +106,7 @@ git_is_usable() {
 # Tools, said as what it is: large, and the stub /usr/bin/git is never run to find out.
 git_hint() {
   git_is_usable && return 0
-  git_line="$(package_line git)"
+  git_line="$(tool_line git)"
   case "${git_line}" in
   "brew install git   ("*) git_line="xcode-select --install (Apple's Command Line Tools, several hundred megabytes), or get Homebrew from https://brew.sh and run: brew install git" ;;
   "install git with your package manager") git_line="use your package manager to install git" ;;
@@ -242,6 +245,16 @@ tools_script() {
 # Whether this computer has Nix: then nothing is installed behind its configuration's back and only the line is said.
 has_nix() {
   command -v nix >/dev/null 2>&1 || [ -d "${FY_INSTALL_NIX_STORE:-/nix/store}" ]
+}
+
+# The line that gets tool $1 on THIS computer. A computer with Nix gets the Nix line, never the system manager's (apt beside Nix would
+# work behind its configuration's back); package_line itself keeps its order, pinned to packages/std/src/package-managers.ts.
+tool_line() {
+  if has_nix; then
+    echo "nix --extra-experimental-features \"nix-command flakes\" profile install nixpkgs#$1"
+  else
+    package_line "$1"
+  fi
 }
 
 # Whether a program is there: on the search path, or where a Nix or per-user install puts it (nothing is asked for what is there).
@@ -396,8 +409,48 @@ fonts_hint() {
   echo "ℹ️  Fonts are optional: without one, browser pages are drawn empty. Settings, Computer tools in the app shows how."
 }
 
+# One line, only when tmux is missing, on an UPDATE (a first install says it in first_install_hint). Never stops the install.
+tmux_hint() {
+  tool_here tmux && return 0
+  echo "ℹ️  tmux is missing, and no ferret can start without it. To get it:  $(tool_line tmux)"
+}
+
+# A FIRST install ends with ONE line, naming only what is missing of tmux, git and Google Chrome (the setup in the app, which opens next,
+# installs them); nothing missing of the three = no line. An UPDATE keeps one line per tool, as it always did.
+first_install_hint() {
+  still=""
+  tool_here tmux || still="tmux"
+  [ "${missing_git:-0}" != 1 ] || still="${still:+${still}, }git"
+  [ "${missing_chrome:-0}" != 1 ] || still="${still:+${still}, }Google Chrome"
+  [ -n "${still}" ] || return 0
+  case "${still}" in
+  *,*) installs="installs them" ;;
+  *) installs="installs it" ;;
+  esac
+  if has_nix; then
+    # The app installs nothing on a computer with Nix: it shows the line for each tool (nix profile install ...).
+    if tool_here tmux; then
+      case "${still}" in
+      *,*) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for each." ;;
+      *) echo "ℹ️  Still missing: ${still}. The setup in the app, next, shows the line for it." ;;
+      esac
+    else
+      echo "ℹ️  Still missing: ${still}. Ferrets need at least:  $(tool_line tmux)"
+    fi
+  elif tool_here tmux; then
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}."
+  else
+    echo "ℹ️  Still missing: ${still}. The setup in the app, next, ${installs}. Without the app, ferrets need at least:  $(tool_line tmux)"
+  fi
+}
+
 extras_hint() {
   find_extras
+  if [ "${update_run}" != 1 ]; then
+    first_install_hint
+    return 0
+  fi
+  tmux_hint
   git_hint
   chrome_hint
   x11_hint
@@ -444,13 +497,16 @@ confirm() {
 
 # ---- the host tools ---------------------------------------------------------------------------------------
 
-# Sets missing_curl and missing_tmux (1 = missing) and missing_names ("curl and tmux", "tmux", "curl" or ""). git is not here:
-# it is optional (see git_hint).
+# Sets missing_curl and missing_tmux (1 = missing AND asked for) and missing_names ("curl and tmux", "tmux", "curl" or ""). git is not
+# here: it is optional (see git_hint). tmux is asked for only where tmux_required is 1 (an UPDATE, or FY_INSTALL_YES=1: main sets it); on
+# a FIRST install it is only named at the end (tmux_hint), because the setup in the app brings it.
 find_missing() {
   missing_curl=0
   missing_tmux=0
   command -v curl >/dev/null 2>&1 || missing_curl=1
-  tool_here tmux || missing_tmux=1
+  if [ "${tmux_required}" = 1 ]; then
+    tool_here tmux || missing_tmux=1
+  fi
   missing_names=""
   if [ "${missing_curl}" = 1 ] && [ "${missing_tmux}" = 1 ]; then
     missing_names="curl and tmux"
@@ -466,11 +522,11 @@ find_missing() {
 say_missing() {
   if [ "${missing_curl}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 curl is missing. This installer downloads ${BINARY} with it."
-    [ "$2" = 0 ] || echo "   Install curl:  $(package_line curl)"
+    [ "$2" = 0 ] || echo "   Install curl:  $(tool_line curl)"
   fi
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
-    [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
+    [ "$2" = 0 ] || echo "   Install tmux:  $(tool_line tmux)"
   fi
 }
 
@@ -495,6 +551,9 @@ stop_with_lines() {
 find_installer() {
   pm=""
   elevate=""
+  # A computer with Nix is never installed to behind its configuration's back (apt, dnf, brew): nothing is asked, nothing is run, and
+  # the stop says the Nix line. Also under FY_INSTALL_YES=1.
+  has_nix && return 1
   if [ "${os}" = "darwin" ]; then
     # Every Mac ships curl, so one without it is no fresh machine: the person gets the line.
     [ "${missing_curl}" != 1 ] || return 1
@@ -595,12 +654,31 @@ install_missing() {
 # before 3.1 there is no `source-file -`). From 3.2 to 3.6 it works but can lose every session at once when one is ended
 # from outside Ferretry; 3.7 removes that. An answer this cannot read says nothing.
 check_tmux_release() {
-  tmux_label="$(tmux -V 2>/dev/null </dev/null | head -n 1 || true)"
+  tmux_too_old=0
+  # The tmux that was FOUND (the same places tool_here looks), never just the one on PATH: a tmux that only a Nix profile or
+  # ~/.local/bin holds counted as here, and its release is asked of that file.
+  tmux_bin="$(command -v tmux 2>/dev/null || true)"
+  if [ -z "${tmux_bin}" ]; then
+    for tmux_dir in "${HOME}/.nix-profile/bin" "${HOME}/.local/bin"; do
+      if [ -x "${tmux_dir}/tmux" ]; then
+        tmux_bin="${tmux_dir}/tmux"
+        break
+      fi
+    done
+  fi
+  [ -n "${tmux_bin}" ] || return 0
+  tmux_label="$("${tmux_bin}" -V 2>/dev/null </dev/null | head -n 1 || true)"
   tmux_numbers="$(printf '%s' "${tmux_label}" | sed -n 's/^tmux [a-z-]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
   [ -n "${tmux_numbers}" ] || return 0
   tmux_major="${tmux_numbers% *}"
   tmux_minor="${tmux_numbers#* }"
   if [ "${tmux_major}" -lt 3 ] || { [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 2 ]; }; then
+    # A FIRST install goes on: the setup in the app is where tmux is put right, and nothing here is half done. An UPDATE stops, as it always did.
+    if [ "${update_run}" != 1 ]; then
+      tmux_too_old=1
+      echo "ℹ️  ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best. The install goes on, but no ferret can start until a newer tmux is here (${BINARY} doctor shows it)."
+      return 0
+    fi
     echo "❌ ${tmux_label} is too old: ${BINARY} needs tmux 3.2 or newer, and 3.7 or newer is best." >&2
     if [ "${installed_now}" = 1 ]; then
       echo "   This is your distribution's tmux package (the one just installed), and it is too old for this release of your system." >&2
@@ -707,7 +785,10 @@ preflight() {
     [ "${extras_go}" != 1 ] || install_extras
   fi
   check_tmux_release
-  echo "✅ tmux is present"
+  # A tmux that was just called too old is not also "present": one line says it.
+  if tool_here tmux && [ "${tmux_too_old:-0}" != 1 ]; then
+    echo "✅ tmux is present"
+  fi
 }
 
 # Checks one downloaded file in ${tmp} against its line in checksums.txt, and stops the install when it is not there
@@ -974,8 +1055,9 @@ main() {
   INSTALL_SERVICE="${FY_INSTALL_SERVICE:-1}"
   INSTALL_PAIR="${FY_INSTALL_PAIR:-1}"
   SKIP_PREFLIGHT="${FY_INSTALL_SKIP_PREFLIGHT:-0}"
-  # FY_INSTALL_EXTRAS=0 never asks about git, Chrome or a sign-in window (the closing lines still say what is missing).
-  INSTALL_EXTRAS="${FY_INSTALL_EXTRAS:-1}"
+  # FY_INSTALL_EXTRAS=1, given by hand, also brings git, Chrome and a sign-in window (in the one question, or with FY_INSTALL_YES=1).
+  # Unset or 0 the installer asks about none of them: the setup in the app brings them, and the closing lines say what is missing.
+  INSTALL_EXTRAS="${FY_INSTALL_EXTRAS:-0}"
   # The shell the fixed text for those runs in. Only a test changes this.
   EXTRAS_SH="${FY_INSTALL_EXTRAS_SH:-/bin/sh}"
   # FY_INSTALL_YES=1 answers every question yes, for a run with nobody at the keyboard. With neither it nor a terminal,
@@ -987,6 +1069,12 @@ main() {
   # Ferretry is already installed here: this run is an update.
   update_run=0
   [ ! -x "${BIN_DIR}/${BINARY}" ] || update_run=1
+  # tmux is asked for (and stops a run that stays without it) only on an UPDATE and with FY_INSTALL_YES=1, as it always was. On a FIRST
+  # install with somebody at the keyboard the only question is about curl: tmux comes in the setup, and tmux_hint says so at the end.
+  tmux_required=0
+  if [ "${update_run}" = 1 ] || [ "${ASSUME_YES}" = "1" ]; then
+    tmux_required=1
+  fi
 
   # Where the release files come from. Only a test changes this.
   RELEASES_URL="${FY_INSTALL_RELEASES_URL:-https://github.com/${REPO}/releases}"
@@ -1030,7 +1118,7 @@ main() {
   elif ! command -v curl >/dev/null 2>&1; then
     # FY_INSTALL_SKIP_PREFLIGHT skips the tools a ferret needs. This one the installer needs itself.
     echo "❌ curl is missing. This installer downloads ${BINARY} with it." >&2
-    echo "   Install curl:  $(package_line curl)" >&2
+    echo "   Install curl:  $(tool_line curl)" >&2
     exit 1
   fi
 
@@ -1191,11 +1279,19 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing a browser ..."
   if [ -t 1 ]; then
     pair_ok=0
-    "${cli}" pair </dev/null || pair_ok=1
+    if [ "${ASSUME_YES}" = "1" ]; then
+      # Nobody answers: the link, without a question.
+      "${cli}" pair --link </dev/null || pair_ok=1
+    elif open_terminal; then
+      # The keyboard goes to fy pair, so it can ask how to connect (as confirm() reads its own answers). No terminal to open = the full screen, as before.
+      "${cli}" pair <&3 || pair_ok=1
+    else
+      "${cli}" pair </dev/null || pair_ok=1
+    fi
   else
+    echo "📱 pairing a browser ..."
     pair_ok=0
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
@@ -1208,8 +1304,8 @@ main() {
       exit 1
     fi
     if [ -t 1 ]; then
-      echo "ℹ️  nothing new was paired: the reason is above. Ferretry itself is installed and running."
-      echo "   For a new link, which works for 2 minutes:  ${cli} pair"
+      # fy pair has just said what happened and the command for a new one: one more line, that the install itself is fine.
+      echo "ℹ️  Ferretry itself is installed and running."
       return 0
     fi
     echo "❌ no pairing link could be made: the reason is above. Ferretry itself is installed and running." >&2
@@ -1218,7 +1314,11 @@ main() {
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  if [ -t 1 ]; then
+    echo "✅ Next: go on in the browser."
+  else
+    echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
+  fi
 }
 
 main "$@"

@@ -163,8 +163,8 @@ describe('Voice on this machine inside the real setup flow', () => {
     await openFlow();
     expect(pageKey()).toBe('voice.machine');
     expect(root().querySelector('[data-voice-machine-step]')).not.toBeNull();
-    expect(root().querySelector('[data-step-next]')?.textContent).toContain('Done');
-    expect(root().querySelector('[data-step-quiet]')?.textContent).toContain('Skip');
+    expect(root().querySelector('[data-step-next]')?.textContent).toContain('Next');
+    expect(root().querySelector('[data-step-quiet]')?.textContent).toContain('Skip for now');
   });
 
   test('Skip goes on to the next page, records `skipped`, and asks the machine for no install', async () => {

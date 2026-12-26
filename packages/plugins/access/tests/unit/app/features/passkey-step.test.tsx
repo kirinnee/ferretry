@@ -104,13 +104,16 @@ const lastAct = (harness: Recorder) => {
   return call?.kind === 'act' ? call.spec : null;
 };
 
-/** The footer's primary as the page registered it (the way past is the frame's *Skip for now*, never the page's). */
-const action = (harness: Recorder, _id: 'add') => {
-  const part = must(lastAct(harness), 'the page registered no act');
+/** The page's own [Add a passkey] button (the footer only goes on, dark until a passkey is added). */
+const action = (screen: { readonly container: HTMLElement }, _id: 'add') => {
+  const part = must(
+    screen.container.querySelector<HTMLButtonElement>('[data-passkey-add]'),
+    'the Add a passkey button',
+  );
   return {
-    label: part.label,
-    disabled: part.disabled === true,
-    click: () => part.onClick(),
+    label: part.textContent ?? '',
+    disabled: part.disabled,
+    click: () => part.click(),
   };
 };
 
@@ -126,16 +129,17 @@ describe('the access.passkey client step', () => {
     expect(panel?.slot).toBe('onboarding.step');
   });
 
-  it('hands the footer one action (add) and no quiet one of its own, and draws no button in the body, with the minutes left', async () => {
+  it('hands the footer a dark Next and no quiet one of its own, draws [Add a passkey] in the body, with the minutes left', async () => {
     const { harness, screen } = await draw(OPEN);
     try {
       expect(harness.decision).toBe('shown');
       const root = must(screen.container.querySelector<HTMLElement>('[data-passkey-step]'), 'the step');
-      expect(action(harness, 'add').label).toBe('Add a passkey');
+      expect(action(screen, 'add').label).toBe('Add a passkey');
+      expect(lastAct(harness)).toMatchObject({ label: 'Next', disabled: true });
       // The way past is the frame's *Skip for now* (it records the page as left for later): a quiet "Not now" here recorded it done.
       expect(lastAct(harness)?.quiet).toBeUndefined();
       expect(root.textContent).toContain('7 minutes left');
-      expect(root.querySelectorAll('button').length).toBe(0);
+      expect(root.querySelectorAll('button').length).toBe(1);
       expect(root.querySelector('input[type="radio"]')).toBeNull();
       // Nothing chosen yet, nothing run: the page only asked the machine, once.
       expect(harness.count('done')).toBe(0);
@@ -209,7 +213,7 @@ describe('the access.passkey client step', () => {
   it('pressing "Add a passkey" runs the fake ceremony, locks the footer while it runs, then records done', async () => {
     const { harness, paths, screen } = await draw(OPEN);
     try {
-      await interact(() => action(harness, 'add').click());
+      await interact(() => action(screen, 'add').click());
       await interact(async () => await Promise.resolve());
       await interact(async () => await Promise.resolve());
       expect(paths).toEqual(['/v1/passkeys', '/v1/passkeys/options', '/v1/passkeys']);
@@ -229,13 +233,13 @@ describe('the access.passkey client step', () => {
   it('a refused ceremony says why, releases the footer, records nothing, and lets the person press again', async () => {
     const { harness, screen } = await draw(OPEN, { credentials: () => credentials(new Error('refused')) });
     try {
-      await interact(() => action(harness, 'add').click());
+      await interact(() => action(screen, 'add').click());
       await interact(async () => await Promise.resolve());
       await interact(async () => await Promise.resolve());
       expect(screen.container.querySelector('[data-passkey-step-failure]')).not.toBeNull();
       expect(harness.count('done')).toBe(0);
       expect(harness.calls.filter(c => c.kind === 'busy').at(-1)).toEqual({ kind: 'busy', label: null });
-      expect(action(harness, 'add').disabled).toBe(false);
+      expect(action(screen, 'add').disabled).toBe(false);
     } finally {
       await screen.unmount();
     }
@@ -258,7 +262,7 @@ describe('the access.passkey client step', () => {
     const { harness, screen } = await draw(OPEN);
     try {
       const root = must(screen.container.querySelector<HTMLElement>('[data-passkey-step]'), 'the step');
-      expect(root.querySelectorAll('button, [role="radio"], input').length).toBe(0);
+      expect(root.querySelectorAll('[role="radio"], input').length).toBe(0);
       expect(created.count).toBe(0);
       expect(kinds(harness)).toEqual(['ready']);
       expect(harness.calls.filter(c => c.kind === 'act').length).toBe(1);
@@ -271,7 +275,7 @@ describe('the access.passkey client step', () => {
     created.count = 0;
     const { harness, screen } = await draw(OPEN);
     try {
-      const add = action(harness, 'add');
+      const add = action(screen, 'add');
       await interact(() => {
         add.click();
         add.click();
@@ -299,7 +303,7 @@ describe('the access.passkey client step', () => {
     const before = snapshot();
     const { harness, screen } = await draw(OPEN);
     try {
-      await interact(() => action(harness, 'add').click());
+      await interact(() => action(screen, 'add').click());
       await interact(async () => await Promise.resolve());
       await interact(async () => await Promise.resolve());
       const text = `${document.body.textContent}${document.body.innerHTML}`;

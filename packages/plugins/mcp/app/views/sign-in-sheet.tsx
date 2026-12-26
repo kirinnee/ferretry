@@ -14,8 +14,8 @@
  * sent — on success and on a refusal alike — and no answer this sheet posts on the channel repeats it.
  */
 
-import { BottomSheet, Button, useBusyAction } from '@ferretry/app/ui';
-import { CheckCircle2, Clock3, ExternalLink, KeyRound, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { BottomSheet, Button, SignInLine, useBusyAction } from '@ferretry/app/ui';
+import { CheckCircle2, Clock3, KeyRound, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { McpOAuthConnection, McpOAuthFlow } from '../../contract/index.ts';
 import { type McpClient, cancelMcpSignIn, finishMcpSignIn, startMcpSignIn } from '../lib/client.ts';
@@ -81,6 +81,7 @@ export function McpSignInSheet({
   const [signedIn, setSignedIn] = useState<string | null>(null);
   const [address, setAddress] = useState('');
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [linkOpened, setLinkOpened] = useState(false);
   /** Start any new sign-in without a return address, once the person asked for the paste way. */
   const [preferPaste, setPreferPaste] = useState(false);
   const operationHeld = useRef(false);
@@ -343,19 +344,16 @@ export function McpSignInSheet({
 
               <div className="flex flex-col gap-2">
                 <p className="m-0 text-ui font-semibold text-fg">1 · Sign in at {issuer}</p>
-                <div>
-                  <a
-                    href={flow.authorizeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="kt-btn no-underline"
-                    data-variant="primary"
-                    data-mcp-sign-in-open=""
-                  >
-                    <ExternalLink size={16} aria-hidden="true" />
-                    Open sign-in page
-                  </a>
-                </div>
+                <SignInLine
+                  tool={issuer}
+                  words={`Open the sign-in page at ${issuer}.`}
+                  url={flow.authorizeUrl}
+                  expired={phase === 'expired'}
+                  opened={linkOpened}
+                  onOpened={() => setLinkOpened(true)}
+                  renew={async () => undefined}
+                  className="min-w-0"
+                />
               </div>
 
               {flow.mode === 'pwa' ? (

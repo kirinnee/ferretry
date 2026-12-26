@@ -22,7 +22,7 @@
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { appendFile, mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene, pageSettled as pageSettledInTime } from '../support/browser/index.ts';
@@ -37,6 +37,54 @@ const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pa
 const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
+
+/** The sign-in states whose page is taller than its window (checked once at the end of the walk, so one case never hides the others). */
+const tooTall: string[] = [];
+
+/** A picture of a sign-in state, kept only when a pictures folder is asked for (fake data only). A desktop picture is taken at 1280x720. */
+const signShot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
+  const before = tab.viewportSize();
+  if (variant.width >= 600) await tab.setViewportSize({ width: 1280, height: 720 });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  // How far the shell's main column (the box that scrolls) is taller than its window (0 = it fits without scrolling), kept beside the pictures.
+  const over = await tab.evaluate(() => {
+    // What must be in view without a scroll: the last thing the open row draws, and Next. A thing counts as cut when the window or any box that clips
+    // or scrolls around it ends above its bottom edge (the list box scrolls inside itself, which is a scroll too).
+    const last = document.querySelector<HTMLElement>('[data-sign-in-detail] > :last-child');
+    const next = document.querySelector<HTMLElement>('[data-step-next]');
+    if (last === null || next === null) return -1;
+    let worst = 0;
+    for (const target of [last, next]) {
+      const bottom = target.getBoundingClientRect().bottom;
+      worst = Math.max(worst, bottom - window.innerHeight);
+      for (let box = target.parentElement; box !== null; box = box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.overflowY === 'visible') continue;
+        worst = Math.max(worst, bottom - box.getBoundingClientRect().bottom);
+      }
+    }
+    // The whole CARD: its lower edge stands above the top of the foot (Next), and nothing inside the card's list is cut by its own box.
+    const list = document.querySelector<HTMLElement>('.fy-cl__list');
+    if (list !== null) {
+      worst = Math.max(worst, list.scrollHeight - list.clientHeight);
+      worst = Math.max(worst, list.getBoundingClientRect().bottom - next.getBoundingClientRect().top);
+    }
+    // A button's icon stands INSIDE its box (never on the edge, half outside).
+    for (const button of document.querySelectorAll<HTMLElement>('[data-sign-in-open], [data-sign-in-copy-link]')) {
+      const icon = button.querySelector<HTMLElement>('.kt-btn__lead')?.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      if (icon !== undefined && icon.width > 0) worst = Math.max(worst, box.left - icon.left, icon.right - box.right);
+    }
+    return Math.ceil(worst);
+  });
+  if (shotsDir !== '') {
+    await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
+    await tab.screenshot({ path: `${shotsDir}/sign-in-${variant.width}-${name}.png` });
+  }
+  // "Fits" means FITS: the open row and Next are in view without a scroll (at 1280x720 and 390x844).
+  if (over > 0) tooTall.push(`${name} at ${variant.width}: ${over}px`);
+  if (before !== null) await tab.setViewportSize(before);
+};
 
 /**
  * Waits until `test` holds in the page, moving the page's clock on by 250 ms between looks, so a wait that is only the page's own poll interval
@@ -420,28 +468,49 @@ describe('the first run, end to end', () => {
           await tab
             .locator('[data-sign-in-way]')
             .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
-          'the open row offers Sign in and Use an API key',
-        ).toEqual(['sign-in', 'key']);
-        // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
+          'the open row has no Sign in press: its lines are prepared, and the one quiet button is Use a key instead',
+        ).toEqual(['key']);
+        // THE BUTTON RULE: Next is dark while a ticked tool has no login, and one short line says what is missing; it is never pressed to be refused.
         await pageSettled(tab);
-        await tab.locator('[data-step-next]').click();
-        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
-        expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
-          'Sign in to Claude Code and Codex, or press Skip for now.',
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is dark until both tools are signed in').toBe(
+          true,
         );
-        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
+        expect(await tab.locator('[data-sign-in-missing]').innerText(), 'the line says what is missing').toContain(
+          'Sign in to Claude Code and Codex.',
+        );
+        expect(await keyOf(tab), 'the page stays on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
-        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and starts it at once.
-        await tab.locator('[data-sign-in-way="sign-in"]').click();
+        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and has it READY as the page opens: Open and Copy link are buttons in its line.
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
+        await signShot(tab, variant, '1-claude-ready');
+        // Open is a real press: the page the link leads to opens beside this one, and the line says "Open again" afterwards.
+        const [popup] = await Promise.all([
+          tab.context().waitForEvent('page'),
+          tab.locator('[data-sign-in-open]').click(),
+        ]);
+        await popup.close();
+        await tab.locator('[data-sign-in-open]', { hasText: 'Open again' }).waitFor();
+        await signShot(tab, variant, '2-claude-opened');
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Skip for now and Next stay enabled while a sign-in runs',
-        ).toEqual([false, false, false]);
-        await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
-        await tab.getByRole('button', { name: 'Finish sign-in' }).click();
+          'Back and Skip for now stay enabled while a sign-in runs; Next is dark',
+        ).toEqual([false, false, true]);
+        // A wrong code: the sentence is at the field, the field is empty, line 1 is open again; nothing was made.
+        await tab.locator('[data-claude-login-code] input').fill('WRONG-0000#fake');
+        await tab.locator('[data-sign-in-check]').click();
+        await tab.locator('[data-sign-in-code-said]:not(:empty)').waitFor();
+        expect(await tab.locator('[data-sign-in-code-said]').innerText(), 'the refusal is said at the field').toContain(
+          'did not accept',
+        );
+        expect(await tab.locator('[data-claude-login-code] input').inputValue(), 'the field is emptied').toBe('');
+        expect((await daemonOf(tab, A)).runtimesMade, 'a wrong code makes nothing').toEqual([]);
+        await signShot(tab, variant, '3-claude-wrong-code');
+        await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001#fake');
+        await tab.locator('[data-sign-in-check]').click();
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: unknown[] } } }).__fake.daemon(
@@ -451,10 +520,28 @@ describe('the first run, end to end', () => {
         );
         expect((await daemonOf(tab, A)).runtimesMade, 'the sign-in made Claude its one runtime').toHaveLength(1);
         await tab.locator('[data-choice="claude-code"] .fy-cl__pill[data-status="ready"]').waitFor();
+        expect(
+          await tab.locator('[data-choice="claude-code"]').innerText(),
+          'the row names the account, never the login id',
+        ).toContain('Signed in as anna@example.com');
+        await signShot(tab, variant, '4-claude-accepted');
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
-        await tab.locator('[data-choice="codex"]').click();
-        await tab.locator('[data-sign-in-way="sign-in"]').click();
-        // Codex's device grant is polled on the page's own clock: the clock is moved on while waiting, so the wait is the work, not the poll interval.
+        // The next tool opens by itself with its lines prepared, like the first: nothing to choose or press.
+        // Codex starts with the link: Open and Copy link in its line, and the address it ends on is pasted back (the page cannot load, that is right).
+        await tab.locator('[data-codex-login="awaiting-callback"]').waitFor();
+        expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
+        await signShot(tab, variant, '5-chatgpt-link');
+        // An address Codex does not take ends the sign-in and offers the device code instead: nothing was made.
+        await tab
+          .locator('[data-sign-in-code] input')
+          .fill('http://localhost:1455/auth/callback?code=WRONG-0002&state=fake-state');
+        await tab.locator('[data-sign-in-check]').click();
+        await tab.getByRole('button', { name: 'Use a device code instead' }).click();
+        await tab.locator('[data-codex-login-user-code]').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'the device code line has Copy link too').toBe(1);
+        await signShot(tab, variant, '6-codex-device-code');
+        // The page's own clock is moved on while waiting, so the wait is the work, not a poll interval.
         await movingUntil(
           tab,
           30_000,
@@ -470,6 +557,7 @@ describe('the first run, end to end', () => {
         // Both tools end Ready: no row offers a way to sign in any more, Next is open, nothing scrolls sideways.
         expect(await tab.locator('[data-sign-in-way]').count(), 'Ready rows offer no way to sign in').toBe(0);
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is open').toBe(false);
+        expect(tooTall.splice(0), 'every sign-in state fits its window: nothing scrolls').toEqual([]);
         expect(
           await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           'Sign in: no sideways scroll',
@@ -723,7 +811,7 @@ describe('the first run, end to end', () => {
           await tab.locator('[data-step-later-means]:visible').count(),
           'the frame\'s "You can do this later in Settings." is not drawn on the passkey page',
         ).toBe(0);
-        // The page's act is the footer primary ("Add a passkey"); the way past is the frame's own *Skip for now* (the page has no quiet
+        // The page's act is its own button ("Add a passkey") and the footer Next stays dark; the way past is the frame's own *Skip for now* (the page has no quiet
         // "Not now" of its own: that one recorded the page DONE, and the end page then ticked a passkey nobody added).
         expect(await tab.locator('[data-step-quiet]').count(), 'the passkey page has no quiet action of its own').toBe(
           0,
