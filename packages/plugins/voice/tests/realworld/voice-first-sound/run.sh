@@ -11,7 +11,7 @@ mkdir -p "$OUTDIR"
 echo "RUN|cores=$CORES label=$LABEL tag=$TAG host=$(hostname) load=$(cut -d' ' -f1-3 /proc/loadavg) $(date -Is)"
 LD=/home/kirin/rig-times/ld-std
 mkdir -p "$LD"
-for l in libstdc++.so.6 libgcc_s.so.1; do ln -sf "/usr/lib/x86_64-linux-gnu/$l" "$LD/$l"; done
+for l in libstdc++.so.6 libgcc_s.so.1; do ln -sf "/usr/lib/$(uname -m)-linux-gnu/$l" "$LD/$l"; done
 export FY_NATIVE_LD=$LD
 env "$@" RIG_CPUS="$LABEL" RIG_TAG="$TAG" RIG_OUT="$OUTDIR" taskset -c "$CORES" bun packages/plugins/voice/tests/realworld/voice-first-sound/first-sound.ts >"$OUTDIR/stdout.log" 2>&1
 echo "RC|$?"

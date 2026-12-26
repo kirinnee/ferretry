@@ -28,10 +28,10 @@ import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { REPLY_FILES, replyNativeThreads } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { nativeTargetFor, type NativeParts } from '../../../daemon/lib/native/catalog.ts';
-import type { CodecPort } from '../../../daemon/lib/stream/opus.ts';
+import { codecOverThread, type CodecPort, type OpusThread } from '../../../daemon/lib/stream/opus.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
-import { openRealCodec, realCodecs } from '../../support/daemon/stream-codec.ts';
+import { openRealCodec } from '../../support/daemon/stream-codec.ts';
 import { DiskFiles, nativeFor } from '../disk-files.ts';
 
 const epoch = (): number => performance.timeOrigin + performance.now();
@@ -77,8 +77,10 @@ const host = new VoiceHost({
   command: voiceHostCommand(),
   idleMs: 30_000,
 });
-const channel = <C extends { readonly kind: string }, R extends { readonly ok: true }>(engine: 'speech' | 'reply') =>
-  host.channel<C, R>(engine, engine === 'reply' ? 'reply voice' : 'speech engine');
+const channel = <C extends { readonly kind: string }, R extends { readonly ok: true }>(
+  engine: 'speech' | 'reply' | 'opus',
+) =>
+  host.channel<C, R>(engine, engine === 'reply' ? 'reply voice' : engine === 'opus' ? 'sound codec' : 'speech engine');
 
 const engineLog: { level: string; m: string; f: unknown }[] = [];
 const threadsOf = (): number => THREADS ?? replyNativeThreads(availableParallelism());
@@ -176,7 +178,10 @@ async function trial(
       return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
     },
   });
-  const real = realCodecs();
+  // The sound codec as the daemon has it: a channel of the voice host (`60-stream.feature.ts`), so an encode does not block this thread.
+  const real: CodecPort = {
+    open: linkClass => codecOverThread(() => channel('opus') as unknown as OpusThread, linkClass),
+  };
   const codecs: CodecPort = {
     open: linkClass => {
       const codec = real.open(linkClass);
