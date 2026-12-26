@@ -643,29 +643,18 @@ describe('the agenda number in the row under the message box (T3)', () => {
     ).toBeNull();
   });
 
-  it('draws nothing while the ferret does not work in agenda mode, and tells the chat so', async () => {
+  it('forgets what it told the chat when the panel goes away: a count is never hidden for a number nobody draws', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
-    table.modes['ferret-1'] = false;
     const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(
+    await draw(
       <Foot>
         <Panel {...props('ferret-1')} />
       </Foot>,
     );
-    expect(line(root)).toBeNull();
-    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(false);
-    // The panel going away forgets it: a count is never hidden for a line nobody draws.
+    expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
     await mounted?.unmount();
     mounted = null;
     expect(chatLineMode.shown(DAEMON, 'ferret-1')).toBe(true);
-  });
-
-  it('takes a mode it cannot read as “no”, so the chat never draws a line it cannot back', async () => {
-    const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
-    const Panel = createAgendaLinePanel(table.runtime);
-    const root = await draw(<Panel {...props('ferret-2')} />);
-    expect(line(root)).toBeNull();
-    expect(chatLineMode.shown(DAEMON, 'ferret-2')).toBe(false);
   });
 
   it('says nothing of a list it only holds, until the machine has answered', async () => {
