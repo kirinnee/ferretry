@@ -322,7 +322,7 @@ describe('the label of a pick goes to the ferret, the id stays the answer', () =
   test('the ferret reads the label with its id behind it; the stored answer is still the id every yes is compared with', async () => {
     const title = 'Which budget for the shed?';
     const id = await raise(
-      pick(title, { options: [{ label: '500 dollars' }, { label: 'Keep both (safe)' }], recommended: '500 dollars' }),
+      pick(title, { options: [{ label: '500 dollars' }, { label: 'Not now' }], recommended: '500 dollars' }),
     );
     await answer(id, { type: 'choice', choice: 'option-1' });
     expect(await told(title)).toEqual([`The owner answered ^${id} (${title}): chose\n500 dollars (option-1)`]);
