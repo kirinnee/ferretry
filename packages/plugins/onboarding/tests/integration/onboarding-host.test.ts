@@ -283,10 +283,9 @@ describe('onboarding daemon half', () => {
       expect(response.status).toBe(200);
       const view = ToolsViewSchema.parse(response.json());
       expect(view.manager).toBe('apt');
-      expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'gh', 'jq']);
-      expect(view.tools.find(row => row.id === 'tmux')?.get).toMatchObject({
-        command: expect.stringContaining('tmux'),
-      });
+      expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
+      const tmuxGet = view.tools.find(row => row.id === 'tmux')?.get;
+      expect(tmuxGet !== undefined && 'command' in tmuxGet ? tmuxGet.command : '').toContain('tmux');
       expect(view.password?.computer).toBeTruthy();
       expect(view.job).toBeUndefined();
       // nothing was installed and sudo was only asked, never given a password or a command

@@ -88,7 +88,7 @@ function setup(options: {
     read: async (): Promise<ToolsView> => {
       reads += 1;
       if (options.readFailsAfterPress === true && reads > 1) throw new Error('the machine did not answer');
-      return await readTools({ probe: box.probe, privilege });
+      return await readTools({ probe: box.probe, privilege, fonts: async () => 'present' });
     },
     privilege,
     audit: async entry => {

@@ -31,14 +31,15 @@ export default implementDaemon(manifest, {
       events: kernel.events,
     });
     const probe = kernelProbe({ paths: kernel.paths, spawn: kernel.spawn, counters: kernel.selfCounters });
-    const system = toolsSystem({ spawn: kernel.spawn });
+    const system = toolsSystem({ spawn: kernel.spawn, home: () => kernel.paths.home() });
     // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
     const privilege = privilegeCache({
       ask: system.privilege,
       now: () => kernel.clock.now(),
       busy: () => installer.current()?.state === 'running',
     });
-    const readNow = async () => await readTools({ probe, privilege: privilege.get, who: system.who });
+    const readNow = async () =>
+      await readTools({ probe, privilege: privilege.get, who: system.who, fonts: system.fonts });
     const installer: ToolsInstaller = new ToolsInstaller({
       start: system.start,
       now: () => kernel.clock.now(),

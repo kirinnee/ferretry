@@ -4,9 +4,9 @@
  * package managers on the search path, and what `sudo` says. Nothing is installed here and nothing is run to find a tool.
  *
  * Whether a tool is present is the SAME reading as the older `GET /v1/onboarding/host-tools` makes (`readHostTools`), so the two
- * never disagree; `gh` and `jq` are looked up by name in addition.
+ * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
  */
-import type { ToolGet, ToolId, ToolManager, ToolRow, ToolsView } from '../../contract/index.ts';
+import type { ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import { type HostProbe, readHostTools } from './host-tools.ts';
 import {
   byHandOf,
@@ -33,6 +33,8 @@ export interface ToolsEnvironment {
   privilege(): Promise<Privilege>;
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
   who?(): { readonly computer: string; readonly user: string };
+  /** Linux only: whether this machine has any font a browser could draw text with. */
+  fonts(): Promise<ToolState>;
 }
 
 /** Which tools of the older host-tools reading map to the new ids. `undefined`: look the name up directly. */
@@ -78,6 +80,7 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     const hostRow = host.tools.find(row => row.id === HOST_ROW[id]);
     if (hostRow !== undefined) return hostRow.state;
     try {
+      if (id === 'fonts') return await env.fonts();
       return (await probe.which(id)) === undefined ? 'missing' : 'present';
     } catch {
       return 'unknown';
