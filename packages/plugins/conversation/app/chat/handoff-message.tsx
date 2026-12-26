@@ -192,7 +192,14 @@ export function HandoffBody({
   peer = false,
   own,
 }: {
-  readonly handoff: Pick<HandoffDocument, 'message' | 'attachments'>;
+  readonly handoff: {
+    readonly message: string;
+    readonly attachments: readonly {
+      readonly attachmentId?: string | undefined;
+      readonly filename: string;
+      readonly mime: string;
+    }[];
+  };
   /** Null: no daemon to read from, so every file keeps its name as a chip. */
   readonly source: HandoffSource | null;
   /** Another ferret's message: plain Markdown, never offered to the owner's-words slot (see {@link HandoffView}). */
