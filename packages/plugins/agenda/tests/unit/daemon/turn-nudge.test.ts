@@ -1512,7 +1512,7 @@ describe('the Board’s send-back turn about the owner’s task', () => {
   });
 
   // The message as the Board writes it (built-first.ts builtFirstMessage): a first line, then numbered steps.
-  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
+  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --title "<2 to 5 words that name the wish>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
   const afterBack = (back: TranscriptEvent, sends: NudgeSend[] = [ownerSend]) =>
     finishedTurn(
       [

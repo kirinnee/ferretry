@@ -390,7 +390,12 @@ export class GhRunner {
         if (number === undefined) return no(BY_NUMBER);
       }
       const pull = await read(`/repos/${repo}/pulls/${number as number}`);
-      const body = pull.body as { state?: unknown; title?: unknown; head?: { sha?: unknown } } | null;
+      const body = pull.body as {
+        state?: unknown;
+        title?: unknown;
+        head?: { sha?: unknown };
+        base?: { ref?: unknown };
+      } | null;
       if (pull.status === 404) return no('GitHub does not have that pull request, or this account cannot see it.');
       const sha = body?.head?.sha;
       if (pull.status !== 200 || typeof sha !== 'string' || !/^[0-9a-f]{40,64}$/u.test(sha))
@@ -403,6 +408,7 @@ export class GhRunner {
         number: number as number,
         title: typeof body.title === 'string' ? body.title : 'a pull request',
         headSha: sha,
+        base: typeof body.base?.ref === 'string' ? body.base.ref : undefined,
         ferret,
       };
       if (act.kind === 'api' && act.sha !== undefined && act.sha !== sha)

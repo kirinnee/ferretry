@@ -177,11 +177,4 @@ describe('a plan and the tasks behind it', () => {
     await should(world.spec.write(F1, { markdown }, LEAD)).rejectedWith('the projects cannot be read');
     should(world.store.cards.get(F1)?.work?.spec).equal(undefined);
   });
-
-  it('should refuse a loop answer where there is no loop to decide', async () => {
-    const world = workWorld([atSpec(triage())]);
-    const refused = { code: 'invalid', message: 'there is no loop decision to make here' };
-    await should(world.work.triage(F1, {}, OWNER)).rejectedWith(refused);
-    await should(world.work.triage(F1, { loop: { answer: 'no', why: 'a typo' } }, OWNER)).rejectedWith(refused);
-  });
 });

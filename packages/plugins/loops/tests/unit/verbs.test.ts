@@ -315,7 +315,7 @@ describe('a loop file moves its row', () => {
     const again = await testHost({
       plugins: [loopsDaemon(async () => paused.db)],
       gate: new StandInAdmission(() => ownerStanding()),
-      fakes: { ferrets: new FakeFerrets() },
+      fakes: { ferrets: new FakeFerrets(), board: {} },
       config: { loops: { rounds: ROUNDS } },
     });
     expect(paused.db.rows<{ state: string }>("SELECT state FROM loops WHERE slug = 'rounds'")[0]?.state).toBe('paused');

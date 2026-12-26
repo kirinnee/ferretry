@@ -125,6 +125,8 @@ export interface NoReviewPorts {
   readonly change: (task: Task) => Promise<RealChange>;
   /** Why the move to built would be refused with a passed review too (it waits on another task, say); `undefined` when only the review is missing. */
   readonly otherwiseRefused: (task: Task) => Promise<Error | undefined>;
+  /** What somebody who works on the task says while it is not over (`board.course`): the owner's yes would end it under them. Absent: nobody. */
+  readonly held?: (task: Task) => Promise<string | undefined>;
   readonly items: NoReviewItems;
   /** The stage move as the owner's act, once per request id. */
   readonly moveAsOwner: (id: TaskId, request: WorkStageRequest, requestId: string) => Promise<unknown>;
@@ -234,6 +236,8 @@ export class NoReviewService {
 
   /** One of the four and nobody else has looked: the owner's alone to finish, whatever its size or kind. */
   private async unseen(task: Task): Promise<AskedWhy> {
+    const held = await this.ports.held?.(task);
+    if (held !== undefined) throw new BoardError('blocked-by', held);
     const change = await this.changeOf(task, 'question');
     if (change.kind === 'later')
       throw this.notNow(task, `what was changed for it cannot be read right now (${change.why})`, change.why);

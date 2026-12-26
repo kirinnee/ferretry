@@ -342,7 +342,8 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     const off = world({ 'GET /v1/config/file': [FILE('plugins:\n  voice: off\n')] }, ['voice']);
     should(await runFy(['plugin', 'off', 'voice'], off.world)).equal(0);
     should(off.io.stdout()).equal('Voice is already off.\n');
-    const unset = world({ 'GET /v1/config/file': [FILE('')] }, ['board']);
+    // Loops needs Board, so a daemon with Board off has Loops off too.
+    const unset = world({ 'GET /v1/config/file': [FILE('')] }, ['board', 'loops']);
     should(await runFy(['plugin', 'off', 'board'], unset.world)).equal(0);
     should(unset.io.stdout()).equal('Board is already off.\n');
     for (const done of [work, off, unset]) {

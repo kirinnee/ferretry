@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { familyAdapter, ferretsAdapter } from '../../daemon/lib/rounds/adapters.ts';
-import { CONFIG, rig } from '../support/rounds-rig.ts';
+import { CONFIG, openRound, rig, seat } from '../support/rounds-rig.ts';
 
 type Actor = { readonly kind: 'owner' | 'daemon' | 'plugin' | 'ferret'; readonly id?: string };
 interface Ferret {
@@ -67,28 +67,23 @@ async function atWork() {
     begin('fy-lead', { kind: 'owner' }, fakes.now);
     fakes.family = familyAdapter(api as never);
   });
-  const start = r.fakes.ferrets.start;
-  const daemonUp = () => {
-    r.fakes.ferrets = {
-      ...boot(),
-      start: async request => {
-        const started = await start(request);
-        if (started.ok && !all.has(started.value.ferret))
-          begin(started.value.ferret, { kind: 'plugin', id: 'loop' }, now(), request.lead);
-        return started;
-      },
-    };
-    return r.build();
+  const daemonUp = (): void => {
+    r.fakes.ferrets = boot();
+    r.restart();
   };
-  let daemon = daemonUp();
+  daemonUp();
+  await openRound(r);
+  const builder = await seat(r, 'builder', 'builder');
+  begin(builder, { kind: 'plugin', id: 'loop' }, now(), 'fy-lead');
+  /** The loop asks at every look whether its builder still works; that question is what waits for one the computer took down. */
   const looks = async (n: number): Promise<void> => {
     for (let index = 0; index < n; index += 1) {
       r.fakes.advance(15_000);
-      await r.ticks(1, daemon);
+      if ((await r.run())?.state === 'active') standing = await r.fakes.ferrets.standing(builder);
+      await r.look();
     }
   };
-  await looks(2);
-  const builder = r.fakes.ferretOf(1, 'builder');
+  let standing = 'live';
   begin('oak', { kind: 'ferret', id: builder }, now(), builder);
   return {
     r,
@@ -96,10 +91,11 @@ async function atWork() {
     stops,
     looks,
     up: (id: string) => all.get(id)?.live,
-    end: async () => await daemon.stopRun((await r.run()) as never, 'enough'),
+    standing: () => standing,
+    end: async () => await r.end('stopped', 'enough'),
     restart: (...down: string[]): void => {
       for (const id of down) Object.assign(all.get(id)!, { live: false, end: 'terminal_gone', stateAt: now() });
-      daemon = daemonUp();
+      daemonUp();
     },
     revive: (id: string, actor: Actor): void => {
       Object.assign(all.get(id)!, { live: true, stateAt: now() });
@@ -115,7 +111,7 @@ describe('a computer restart around the end of a loop', () => {
     const w = await atWork();
     w.restart(w.builder, 'oak');
     await w.looks(4);
-    expect(w.r.fakes.started).toHaveLength(1); // waited for: no second builder
+    expect(w.standing()).toBe('live'); // waited for: a loop starts no second builder
     await w.end();
     expect(w.stops).toEqual([]);
     // Twice: the look's own stop is the newest line the second time, and it is nobody's wish to go on.
@@ -133,7 +129,7 @@ describe('a computer restart around the end of a loop', () => {
     w.restart(w.builder);
     await w.looks(45);
     expect(w.stops).toEqual([`${w.builder}: it did not come back after its terminal ended`]);
-    expect((await w.r.round(1))?.missed).toBe(true);
+    expect(w.standing()).toBe('ended');
     await w.end();
     w.r.fakes.advance(120_000);
     w.revive(w.builder, DAEMON);
