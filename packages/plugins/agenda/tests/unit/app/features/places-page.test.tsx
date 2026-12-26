@@ -1,10 +1,10 @@
 /**
- * THE ONE INBOX PAGE: one list with Requests as its first group (opening the shared modal), the agenda under its own heading, the filters and
- * in-place answers, and the search box behind its icon.
+ * THE ONE INBOX PAGE: one list with the Requests as its first group (a list of their own; the ones with a card open it), the agenda under its own
+ * heading, the filters and in-place answers, and the search box behind its icon.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { requestOpens } from '@ferretry/app';
+import { publishRequestCards, requestOpens } from '@ferretry/app';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted } from '@ferretry/app/testing';
 import type { AskRow } from '../../../../contract/index.ts';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
@@ -81,7 +81,7 @@ const searchBox = async (root: ParentNode): Promise<HTMLInputElement> => {
 
 const OPEN: readonly AskRow[] = [
   row(1, { title: 'Approve the spec', type: 'permission' }),
-  row(2, { title: 'Enter the code', type: 'input', urgency: 3 }),
+  row(2, { title: 'Enter the code', type: 'input', urgency: 3, request: 'own' }),
   row(3, { title: 'Build is running', waiting: 'ferret', urgency: 0 }),
   row(4, { title: 'Release went out', type: 'notice', urgency: 0 }),
   row(5, { title: 'Look at it later', waiting: 'snoozed', snoozedUntil: '2026-12-20T10:00:00.000Z' }),
@@ -102,6 +102,19 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
   });
 
+  it('draws the Requests group under Needs you only (its number counts them), never above Updates, Later or Done', async () => {
+    const { root } = await draw({ open: OPEN });
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    for (const filter of ['updates', 'later', 'done']) {
+      await click(root, `[data-inbox-filter="${filter}"]`);
+      expect(root.querySelector('[data-place-group="requests"]'), `no Requests group under ${filter}`).toBeNull();
+      expect(root.querySelector('.fy-places__heading'), `no Agenda line under ${filter}`).toBeNull();
+    }
+    await click(root, '[data-inbox-filter="needs"]');
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 3');
+  });
+
   it('has every option in ONE line: the filters with their counts, the search icon and "…"', async () => {
     const { root } = await draw({ open: OPEN });
     const line = root.querySelector('.fy-inbox-head');
@@ -118,13 +131,14 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
   });
 
-  it('is fed by ONE open read (the topics read is the only other list)', async () => {
+  it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(
-      calledOn(world, 'GET /v1/agenda/asks').filter(
-        call => call.query?.type !== 'topic' && call.query?.state === 'open',
-      ),
-    ).toHaveLength(1);
+      calledOn(world, 'GET /v1/agenda/asks')
+        .filter(call => call.query?.type !== 'topic' && call.query?.state === 'open')
+        .map(call => call.query?.requests)
+        .sort(),
+    ).toEqual(['none', 'only']);
   });
 
   it('says no second heading when no Request is open', async () => {
@@ -166,12 +180,14 @@ describe('the counts on the filters when the open read was cut', () => {
     const cursors: (string | undefined)[] = [];
     world.daemon.pagesFor = query => {
       const n = Number(query.cursor?.slice(1) ?? 0);
-      if (query.type !== 'topic') cursors.push(query.cursor);
-      return page([row(300 + n, { urgency: 3 })], n < 4 ? `c${n + 1}` : null) as never;
+      if (query.requests !== 'only') return page([], null) as never;
+      cursors.push(query.cursor);
+      return page([row(300 + n, { urgency: 3, request: 'own' })], n < 4 ? `c${n + 1}` : null) as never;
     };
     const { root } = await draw({}, () => undefined, world);
     expect(cursors.at(-1)).toBe('c3');
     expect(titles(root, 'requests')).toHaveLength(4);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent, 'more may wait').toBe('Needs you 4+');
     await click(root, '[data-asks-more]');
     expect(cursors.at(-1)).toBe('c4');
     expect(titles(root, 'requests')).toHaveLength(5);
@@ -187,24 +203,184 @@ describe('the counts on the filters when the open read was cut', () => {
   });
 });
 
+describe('who answered, under Done', () => {
+  it('names the ferret or the Warden that answered for him, after the time, says so with no name too, and says nothing when it was him', async () => {
+    const over = (n: number, answeredBy: string | undefined, more: Partial<AskRow> = {}) =>
+      row(n, {
+        state: 'answered',
+        title: `Item ${String(n)}`,
+        ...(answeredBy === undefined ? {} : { answeredBy }),
+        ...more,
+      });
+    const world = placesWorld({
+      closed: [
+        over(1, 'ferret-2'),
+        over(2, 'device:phone'),
+        over(3, 'my0zzzzz-0000dead'),
+        over(4, 'warden-00002a'),
+        over(5, undefined, { state: 'dismissed' }),
+      ],
+    });
+    const table = tableOf(world, DAEMON);
+    table.ferrets = [
+      { id: 'ferret-1', name: 'nova' },
+      { id: 'ferret-2', name: 'mira' },
+    ];
+    const nothing = () => undefined;
+    mounted = await mountShell(<PlacesPage onOpen={nothing} onOpenCard={nothing} runtime={table.runtime} />);
+    const root = mounted.container;
+    await click(root, '[data-inbox-filter="done"]');
+    await spin();
+    const line = (n: number) => root.querySelector(`[data-ask="A${String(n)}"] .fy-inbox-row__meta`);
+    const parts = (n: number) => [...(line(n)?.children ?? [])].map(each => each.textContent ?? '');
+    expect(parts(1).at(-1)).toMatch(/^answered by mira$/iu);
+    expect(parts(1).at(-2)).toMatch(/^(now|\d+[smhd])$/u);
+    expect(parts(1)).not.toContain('Answered');
+    // Under Done nothing stands before the row: no badge, and what became of the row is the LAST word of its quiet line.
+    expect(root.querySelectorAll('[data-row-state]')).toHaveLength(0);
+    expect(line(2)?.querySelector('[data-answered-by]')).toBeNull();
+    expect(parts(2).at(-1)).toBe('answered');
+    expect(line(3)?.querySelector('[data-answered-by]')?.textContent).toBe('answered for you');
+    expect(line(3)?.textContent, 'never an id').not.toContain('0zzzzz');
+    expect(line(4)?.querySelector('[data-answered-by]')?.textContent).toBe('answered by Warden');
+    expect(line(5)?.querySelector('[data-answered-by]')).toBeNull();
+    expect(parts(5).at(-1)).toBe('not needed');
+  });
+});
+
 describe('Requests', () => {
-  it('lists the open Requests with their clock, and a secure entry opens the one shared modal', async () => {
-    const { root, opened } = await draw({ open: [...OPEN, row(7, { title: 'Server is down', urgency: 3 })] });
-    expect(titles(root, 'requests')).toEqual(['Enter the code', 'Server is down']);
+  it('lists the open Requests with their clock, and the ones with a card open the one shared modal', async () => {
+    const { root, opened, world } = await draw({
+      open: [
+        ...OPEN,
+        row(7, { title: 'Server is down', urgency: 3, request: 'own' }),
+        row(8, { title: 'Sign in Work again', type: 'notice', urgency: 2, request: 'own', from: undefined }),
+        row(9, { title: 'Sign in Work again (old copy)', urgency: 2, request: 'twin', requestKey: 'a'.repeat(16) }),
+        row(10, {
+          title: 'Approve on your phone',
+          type: 'notice',
+          urgency: 3,
+          request: 'own',
+          requestKey: 'a'.repeat(16),
+        }),
+      ],
+    });
+    expect(titles(root, 'requests')).toEqual([
+      'Enter the code',
+      'Server is down',
+      'Approve on your phone',
+      'Sign in Work again',
+    ]);
+    // Never mixed into the items, and each once: the small agenda an older build made beside one is not a second row.
+    expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
     expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/ · (now|\d+[smhd])$/u);
-    expect([...root.querySelectorAll('[data-request-open]')].map(b => b.textContent)).toEqual(['Enter', 'Open']);
+    expect(
+      root.querySelector('[data-ask="A8"] [data-request-clock]')?.textContent,
+      'the machine asks: only the time',
+    ).toMatch(/^(now|\d+[smhd])$/u);
+    expect([...root.querySelectorAll('[data-request-open]')].map(b => b.textContent)).toEqual([
+      'Enter',
+      'Open',
+      'Open',
+      'Open',
+    ]);
     await click(root, '[data-ask="A2"] button');
     expect(requestOpens.take(DAEMON)).toBe('A2');
     expect(opened.asks).toEqual([]);
-    // A Request the modal does not take opens its own page.
+    // What the modal said has a card opens it; a Request with none opens its own page.
+    await interact(() => publishRequestCards(DAEMON, ['A10']));
+    await click(root, '[data-ask="A10"] button');
+    expect(requestOpens.take(DAEMON)).toBe('A10');
     await click(root, '[data-ask="A7"] button');
     expect(opened.asks).toEqual(['ferret-1/A7']);
+    await interact(() => publishRequestCards(DAEMON, []));
+    expect(calledOn(world, 'POST /v1/requests/:id/later')).toEqual([]);
+  });
+
+  it('puts one off, takes it back and puts it away by its own doors, whatever kind of ask it is', async () => {
+    const ended = row(7, { title: 'Sign in Work again', type: 'notice', request: 'own', putAway: true });
+    const lists = { open: [ended] as readonly AskRow[] };
+    const { root, world } = await draw(lists);
+    const sent: unknown[] = [];
+    const door = (route: string) => (call: { params?: unknown; body?: unknown }) => {
+      sent.push([
+        route,
+        call.params,
+        (call.body as { until?: string | null } | undefined)?.until === null ? 'back' : 'set',
+      ]);
+      return {};
+    };
+    world.daemon.routes = {
+      'POST /v1/requests/:id/later': door('later'),
+      'POST /v1/requests/:id/put-away': door('put-away'),
+    };
+    const choose = async (label: RegExp) => {
+      await click(root, '[data-ask="A7"] .fy-ask-row__more');
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(each =>
+        label.test(each.textContent ?? ''),
+      );
+      expect(item, String(label)).toBeDefined();
+      await interact(() => item?.click());
+      await spin();
+    };
+    await choose(/^Later: /u);
+    lists.open = [{ ...ended, waiting: 'snoozed', snoozedUntil: '2026-12-20T17:00:00.000Z' }];
+    await interact(() => world.changed());
+    await spin();
+    // A Request that is put off stands in the fold under Later.
+    await click(root, '[data-inbox-filter="later"]');
+    await choose(/^Bring back now/u);
+    await choose(/^Put away/u);
+    expect(sent).toEqual([
+      ['later', { id: 'A7' }, 'set'],
+      ['later', { id: 'A7' }, 'back'],
+      ['put-away', { id: 'A7' }, 'set'],
+    ]);
+  });
+
+  it('says so when the Requests could not be read, and never “All done” then', async () => {
+    const { root } = await draw({ open: [] }, world => {
+      const pages = world.daemon.pagesFor;
+      world.daemon.pagesFor = query => {
+        if (query.requests === 'only') throw new Error('down');
+        return pages?.(query) as never;
+      };
+    });
+    expect(root.querySelector('[data-requests-failed]')?.textContent).toContain('Could not read your requests.');
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing else needs an answer.');
+    expect(root.querySelector('[data-empty-ferret]')).toBeNull();
   });
 
   it('draws no Requests group at all when nothing is stopped', async () => {
     const { root } = await draw({ open: [row(1)] });
     expect(root.querySelector('[data-place-group="requests"]')).toBeNull();
     expect(root.querySelector('.fy-requests-group')).toBeNull();
+  });
+
+  it('keeps the ones put off in a closed fold, out of the count and out of the items', async () => {
+    const { root } = await draw({
+      open: [
+        row(1),
+        row(7, {
+          title: 'Sign in Work again',
+          type: 'notice',
+          request: 'own',
+          waiting: 'snoozed',
+          snoozedUntil: '2026-12-20T17:00:00.000Z',
+        }),
+      ],
+    });
+    expect(root.querySelector('[data-place-group="requests"]')).toBeNull();
+    expect(root.querySelector('.fy-places__heading')).toBeNull();
+    // The ones put off belong to Later, not to Needs you.
+    expect(root.querySelector('[data-requests-later]')).toBeNull();
+    await click(root, '[data-inbox-filter="later"]');
+    const fold = root.querySelector<HTMLDetailsElement>('[data-requests-later]');
+    expect(fold?.open).toBe(false);
+    expect(fold?.querySelector('summary')?.textContent).toBe('Requests for later (1)');
+    expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
+    expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
+    expect(titles(root, 'inbox')).toEqual([]);
   });
 });
 
@@ -242,7 +418,7 @@ describe('the Inbox', () => {
     expect(root.querySelector('[data-empty-ferret]')?.getAttribute('data-empty-ferret')).toBe('sit');
     await mounted?.unmount();
     // An open Request waits on the owner beside this empty Inbox: no ferret cheers.
-    const waiting = await draw({ open: [row(2, { type: 'input' })] });
+    const waiting = await draw({ open: [row(2, { type: 'input', request: 'own' })] });
     expect(waiting.root.querySelector('[data-asks-empty]')).not.toBeNull();
     expect(waiting.root.querySelector('[data-empty-ferret]')).toBeNull();
     // And it does not say "All done" either: only that the agenda holds nothing more.

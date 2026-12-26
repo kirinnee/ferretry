@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import should from 'should';
-import { InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
 import { type AgendaId, padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
@@ -21,7 +21,7 @@ const settle = async () => {
 /** The real journal over `folder`; a write of a request record in a state `hold` names waits for `release()` or fails. */
 function world(options: { readonly hold?: 'delivered'; readonly fail?: 'delivered' } = {}) {
   const folder = new MemoryStateFolder();
-  const real = folder.port([InputRequestFiles]);
+  const real = folder.port([InputRequestFiles, InputSetFiles]);
   let release = (): void => undefined;
   const gate = new Promise<void>(resolve => {
     release = resolve;

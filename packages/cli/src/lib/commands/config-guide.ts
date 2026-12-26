@@ -56,7 +56,10 @@ profiles (\`profile/base\`), in order; a later entry overrides an earlier one. A
    layer that spends, raising a cap, letting the Warden act alone, letting agents control more, opening the public usage
    feed, sending dictated text to a provider. It is written, but the tighter version stays in effect until the owner
    runs \`${bin} config confirm <file>\` at the machine (it shows what waits, asks, and confirms exactly what it showed) or confirms it in the app with a passkey. Tell the owner what you
-   changed and why; never confirm it yourself and do not try to work around it.
+   changed and why; never confirm it yourself and do not try to work around it. **Prepare ALL the files of one job first**
+   (the login, the profile, the runtime, the models), run \`${bin} config check\`, then write them one after another with
+   nothing in between and tell the owner ONCE: what you write waits together as one item they approve with one touch.
+   Never ask the owner again for the same job.
 4. Edit only the keys you mean to change, and keep the owner's comments.
 
 ## Writing a file

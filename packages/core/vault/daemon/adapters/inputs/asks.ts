@@ -163,10 +163,6 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
       urgency: card.blocking ? BLOCKING_URGENCY : 1,
       raisedBy: 'daemon',
     },
-    after:
-      card.title === PASTE_TITLE
-        ? 'Nothing is pasted until you allow it; Ferretry closes this when the request ends.'
-        : 'Nothing happens until you type the value in the input; Ferretry closes this when the request ends.',
   };
 };
 
@@ -176,8 +172,7 @@ export class InputAsksAdapter implements InputAgendaPort {
   readonly #active = new Map<string, InputCardState>();
 
   constructor(
-    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'> &
-      Partial<Pick<AsksApiV2, 'notify'>>,
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find'> & Partial<Pick<AsksApiV2, 'notify'>>,
     private readonly records: InputPromptSource,
   ) {}
 
