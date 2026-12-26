@@ -1234,3 +1234,20 @@ its receipt and never reaches the outbox, so it never flushes a reply queued sin
   the row to `native-file` and queues the pointer (it used to be withheld for ever above 1,000 characters).
 - **Rows older than the two-hour ceiling are not re-examined.** A row stuck before this fix stays stuck
   until a person cancels it — which is what Cancel and Clear stuck messages are for.
+
+## A note that goes with the next message
+
+A switch pressed for a running ferret must reach it, and it is not worth one of its turns. So the Agenda may leave a **note** (`{ kind: 'agenda',
+delivery: 'with-next' }`): it is written to the send ledger as a passive receipt (as the Warden's notice to a lead is), typed by nobody, and stands
+under the next message to that ferret in the same delivery, whoever sends it.
+
+- `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
+  note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
+- **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+  same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
+- It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
+- Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped
+  ferret too (it starts nobody), or a note from before the stop would be the newest.
+- A message that starts with `/` or `!` is a command the harness reads itself: it carries nothing, and the note goes on waiting.
+- A delivery that was withdrawn or never landed did not tell it: the note stands under the next one.
+- A build from before this rule types a waiting note once under the Warden's heading. Nothing else of the row is new.
