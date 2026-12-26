@@ -1,0 +1,73 @@
+name: Nix on ARM, one try
+on:
+  push:
+    branches: [nixreal/arm-try]
+permissions: {}
+jobs:
+  try:
+    name: Nix install, update and way back on linux arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      OLD: 68b7d723fa32e649037849fed4740bde6e786cdc
+      NEW: 3bf7ab502ffd7cb0f1facc64d29b09ff7e3b2069
+      LINE: https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh
+    steps:
+      - name: Nix
+        run: |
+          uname -m
+          sudo mkdir -p /etc/nix
+          echo 'experimental-features = nix-command flakes' | sudo tee /etc/nix/nix.conf
+          curl -fsSL --max-time 120 https://nixos.org/nix/install -o /tmp/nix-install.sh
+          sh /tmp/nix-install.sh --daemon --yes >/tmp/nix.log 2>&1 || { tail -30 /tmp/nix.log; exit 1; }
+          grep -q flakes /etc/nix/nix.conf || echo 'experimental-features = nix-command flakes' | sudo tee -a /etc/nix/nix.conf
+          sudo systemctl restart nix-daemon
+          echo "/nix/var/nix/profiles/default/bin" >>"$GITHUB_PATH"
+          echo "$HOME/.nix-profile/bin" >>"$GITHUB_PATH"
+      - name: A user service manager, the relay off
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          mkdir -p ~/.config/environment.d
+          echo 'FY_RELAY_DIRECTORY_ORIGIN=off' >~/.config/environment.d/fy.conf
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          systemctl --user show-environment | grep FY_RELAY
+      - name: Install the older build
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/kirinnee/ferretry ~/mirror
+          git -C ~/mirror fetch -q origin "$OLD" "$NEW"
+          git -C ~/mirror checkout -q -B walk "$OLD"
+          date -u +%T
+          nix profile add "git+file://$HOME/mirror?ref=walk#v5" 2>&1 | tail -25
+          date -u +%T
+          command -v fy
+          fy --version
+          file -L "$(command -v fy)" || true
+      - name: First start
+        run: |
+          fy setup --yes 2>&1 | tail -30 || true
+          fy daemon install --yes 2>&1 | tail -5 || true
+          fy daemon status || true
+          fy plugin on board || true
+          fy plugin on topics || true
+          fy plugin list | grep -E '^(board|agenda|topics|loops) ' || true
+          fyd --check 2>&1 | tail -40 || true
+          fy doctor 2>&1 | tail -40 || true
+      - name: The update line
+        run: |
+          git -C ~/mirror checkout -q -B walk "$NEW"
+          date -u +%T
+          bash <(curl -fsSL --connect-timeout 30 --max-time 60 "$LINE") update v5 2>&1 | tail -40
+          date -u +%T
+          nix profile list | grep -i locked
+          fy daemon status
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
+      - name: The way back
+        run: |
+          script -qefc "bash -c 'bash <(curl -fsSL --connect-timeout 30 --max-time 60 $LINE) back v5'" /dev/null <<<'' 2>&1 | tail -14
+          nix profile list | grep -i locked
+          fy daemon status
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
