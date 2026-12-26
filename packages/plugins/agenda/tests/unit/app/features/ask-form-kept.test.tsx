@@ -97,7 +97,10 @@ describe('a half-filled agenda form and a new page load', () => {
   it('stays when nobody knows the answer arrived (maybe): only a definite yes clears it', async () => {
     const table = setup();
     const daemon = table.runtime.connection.daemonId;
-    (table.runtime.answers as { give: unknown }).give = async () => 'maybe';
+    (table.runtime.answers as { post: unknown }).post = async () => ({
+      kept: false,
+      outcome: Promise.resolve('maybe'),
+    });
     const root = await load(table);
     await pickEu(root);
     await click(root, '[data-ask-more]');

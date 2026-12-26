@@ -22,6 +22,14 @@
   font-size: var(--text-sm);
   margin: 0;
 }
+/* An answer that did not count stands in the same box as on its item, so it is not one more grey line. */
+.fy-asks__status[data-row-refused],
+.fy-asks__status[data-refused-answer] {
+  padding: var(--gap-sm);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--fg);
+}
 /* The line of an empty list under its ferret reads centred, like the ferret. */
 .fy-asks__status[data-with-ferret] {
   text-align: center;
