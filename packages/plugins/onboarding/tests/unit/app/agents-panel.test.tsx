@@ -18,6 +18,7 @@ afterEach(async () => {
   await view?.unmount();
   view = undefined;
   held.save = null;
+  held.nexts = 0;
 });
 
 const SCAN = 'GET /v1/runtimes/setup/scan';
@@ -110,11 +111,14 @@ const machine = (
   };
 };
 
-const held: { save: (() => Promise<void>) | null } = { save: null };
+const held: { save: (() => Promise<void>) | null; nexts: number } = { save: null, nexts: 0 };
 const step = {
   ready: () => undefined,
   segment: {},
   remember: () => undefined,
+  next: () => {
+    held.nexts += 1;
+  },
   commit: (save: (() => Promise<void>) | null) => {
     held.save = save;
   },
@@ -146,9 +150,11 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('claude-code').click());
+    // CHANGED ROW: Next starts the install and the page stays (a SaidOnPage) on its installing page.
     await interact(async () => {
-      await held.save?.();
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
     expect(installs()).toHaveLength(1);
     expect(installs()[0]?.options).toEqual({
       body: {
@@ -159,6 +165,7 @@ describe('the AI tools panel over the shared scan', () => {
     // The first read, and one more for the pages after the install.
     await settle();
     expect(scans()).toBe(2);
+    expect(held.nexts).toBe(1);
   });
 
   it("a failed install keeps the page and says the daemon's sentence, with the command to run by hand", async () => {
@@ -167,12 +174,12 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('claude-code').click());
-    let failure = '';
+    // CHANGED ROW: the failure is said on the failed row (its whole sentence behind "Why"), not thrown from Next.
     await interact(async () => {
-      await held.save?.().catch((error: unknown) => {
-        failure = error instanceof Error ? error.message : '';
-      });
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
+    const failure = view?.container.querySelector('[data-install-item="claude-code"]')?.textContent ?? '';
     expect(failure).toContain('Claude Code could not be installed: It needs admin rights.');
     expect(failure).toContain('sudo install claude');
   });
@@ -183,12 +190,12 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Panel step={step} />);
     await settle();
     await interact(() => box('opencode').click());
-    let failure = '';
+    // CHANGED ROW: said on the failed row, not thrown from Next.
     await interact(async () => {
-      await held.save?.().catch((error: unknown) => {
-        failure = error instanceof Error ? error.message : '';
-      });
+      await held.save?.().catch(() => undefined);
     });
+    await settle();
+    const failure = view?.container.querySelector('[data-install-item="opencode"]')?.textContent ?? '';
     expect(failure).toContain('OpenCode could not be installed: The download could not be saved.');
     expect(failure).not.toContain('run:');
     expect(failure).not.toMatch(/npm/i);
@@ -248,9 +255,11 @@ describe('the AI tools panel over the shared scan', () => {
     view = await mount(<Reader />);
     await settle();
     expect(scans()).toBe(2);
+    expect(held.nexts).toBe(1);
     await view.unmount();
     view = await mount(<Panel step={step} />);
     await settle();
     expect(scans()).toBe(2);
+    expect(held.nexts).toBe(1);
   });
 });
