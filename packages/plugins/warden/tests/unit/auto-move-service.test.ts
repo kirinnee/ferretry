@@ -4239,6 +4239,28 @@ describe('the No to a question at a full login is kept for the login and its lim
     should(lines(again, 'f2')).deepEqual([]);
   });
 
+  it('zz probe: every lead line of the walk, with its key and whether it is lead-only', async () => {
+    const ids = ['f1', 'f2', 'f3', 'f4'];
+    const dump: string[] = [];
+    let ledger: unknown;
+    const look = async (at: number, fleet: string[], approvals?: typeof says) => {
+      const r = subject({ ledger, ...(approvals === undefined ? {} : { approvals }) });
+      for (const id of fleet) r.recorded.agents.set(id, 'claude-a-wrapper');
+      const res = await r.sweep(at, config(), fleetOf(...fleet));
+      ledger = r.recorded.ledger;
+      for (const lead of r.recorded.leads)
+        dump.push(`@${String(Math.round((at - NOW) / MINUTE))}m ${lead.sessionId} ${lead.causeKey.slice(0, 60)} kind=${lead.cause.kind} leadOnly=${String(lead.leadOnly)} ownerItem=${String(lead.ownerItem)}`);
+      for (const n of r.recorded.notices) dump.push(`@${String(Math.round((at - NOW) / MINUTE))}m NOTICE ${n.sessionId} ${n.title}`);
+      for (const act of res.actions) dump.push(`@${String(Math.round((at - NOW) / MINUTE))}m ACTION ${act.sessionId} ${act.outcome} ${act.detail.slice(0, 70)}`);
+    };
+    await look(NOW, ids);
+    await look(NOW + MINUTE, ids, says);
+    await look(NOW + 2 * MINUTE, ids, says);
+    await look(NOW + 3 * MINUTE, ids.slice(1), says);
+    // eslint-disable-next-line no-console
+    console.log('PROBE-START\n' + dump.join('\n') + '\nPROBE-END');
+  });
+
   it('should put no ferret on the owner\u2019s list of ferrets that could not switch, once the owner said No and two more ferrets run into it', async () => {
     // Arrange: f1 is asked (a ferret without a lead), the owner says No, the look reads it; f2 and f3 then run into the same limit
     const first = subject();
