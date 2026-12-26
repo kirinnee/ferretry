@@ -101,6 +101,7 @@ export class HostInstallFacts implements IInstallFactsPort {
       return {
         ...base,
         nixProfileElement: profile.element,
+        nixProfileUrl: profile.originalUrl,
         homeManagerProfile: profile.homeManager,
         viaHomeManagerPath: passesThroughHomeManagerPath(hops),
       };
@@ -108,9 +109,11 @@ export class HostInstallFacts implements IInstallFactsPort {
     return { ...base, systemPackage: await this.#systemPackage(resolvedPath) };
   }
 
-  async #nixProfile(
-    candidates: readonly string[],
-  ): Promise<{ readonly element?: string; readonly homeManager: boolean }> {
+  async #nixProfile(candidates: readonly string[]): Promise<{
+    readonly element?: string | undefined;
+    readonly originalUrl?: string | undefined;
+    readonly homeManager: boolean;
+  }> {
     const listed = await this.run(
       ['nix', '--extra-experimental-features', 'nix-command flakes', 'profile', 'list', '--json'],
       this.timeoutMs,
