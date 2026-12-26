@@ -102,6 +102,19 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
   });
 
+  it('draws the Requests group under Needs you only (its number counts them), never above Updates, Later or Done', async () => {
+    const { root } = await draw({ open: OPEN });
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    for (const filter of ['updates', 'later', 'done']) {
+      await click(root, `[data-inbox-filter="${filter}"]`);
+      expect(root.querySelector('[data-place-group="requests"]'), `no Requests group under ${filter}`).toBeNull();
+      expect(root.querySelector('.fy-places__heading'), `no Agenda line under ${filter}`).toBeNull();
+    }
+    await click(root, '[data-inbox-filter="needs"]');
+    expect(root.querySelector('[data-place-group="requests"]')).not.toBeNull();
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 3');
+  });
+
   it('has every option in ONE line: the filters with their counts, the search icon and "…"', async () => {
     const { root } = await draw({ open: OPEN });
     const line = root.querySelector('.fy-inbox-head');
@@ -357,12 +370,14 @@ describe('Requests', () => {
     });
     expect(root.querySelector('[data-place-group="requests"]')).toBeNull();
     expect(root.querySelector('.fy-places__heading')).toBeNull();
+    // The ones put off belong to Later, not to Needs you.
+    expect(root.querySelector('[data-requests-later]')).toBeNull();
+    await click(root, '[data-inbox-filter="later"]');
     const fold = root.querySelector<HTMLDetailsElement>('[data-requests-later]');
     expect(fold?.open).toBe(false);
     expect(fold?.querySelector('summary')?.textContent).toBe('Requests for later (1)');
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
     expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
-    await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual([]);
   });
 });

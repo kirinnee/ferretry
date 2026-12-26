@@ -12,7 +12,7 @@
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { countLabel } from '../../lib/places.ts';
+import { countLabel, type InboxFilter } from '../../lib/places.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { backAt } from '../../lib/later-times.ts';
@@ -31,14 +31,19 @@ export function RequestsPlace({
   feed,
   names,
   onRequest,
+  filter,
 }: {
   readonly runtime: AgendaRuntime;
   readonly feed: RequestsFeed;
   readonly names: ReadonlyMap<string, FerretName>;
   /** Opens one Request: the shared modal, or the ask's page. The caller knows the machine. */
   readonly onRequest: (row: AskRow) => void;
+  /** The Requests belong to Needs you (its number counts them), the parked ones to Later: under Updates and Done none is drawn. */
+  readonly filter: InboxFilter;
 }) {
-  const { rows, parked, list } = feed;
+  const { list } = feed;
+  const rows = filter === 'needs' ? feed.rows : [];
+  const parked = filter === 'later' ? feed.parked : [];
   const { doorOf, menu } = useRowMenu({ runtime, held: list.held, onOpen: onRequest });
   const rowOf = (row: AskRow, line: string, act: string | undefined) => {
     const door = doorOf(row);

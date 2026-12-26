@@ -48,9 +48,9 @@ const check = (name: string, run: () => Promise<unknown>): void => {
 
 for (const [width, look, mode, query] of [
   [390, 'studio', 'light', 'theme=studio-light'],
-  [390, 'paint', 'light', 'theme=watercolour-light&style=paint'],
-  [390, 'paint', 'dark', 'theme=watercolour-dark&style=paint'],
-  [1280, 'paint', 'light', 'theme=watercolour-light&style=paint'],
+  [390, 'paint', 'light', 'style=paint&palette=watercolour&mode=light'],
+  [390, 'paint', 'dark', 'style=paint&palette=watercolour&mode=dark'],
+  [1280, 'paint', 'light', 'style=paint&palette=watercolour&mode=light'],
 ] as const)
   check(`is the plain list under the name Inbox, at ${width} ${look} ${mode}`, () =>
     offScene.open({ width, scheme: mode }, async (page, run) => {
@@ -148,7 +148,7 @@ for (const [width, mode] of [
     `opened over a page there is ONE head line and ONE X, the first row within 72 px and a row within 64 px, at ${width} paint ${mode}`,
     () =>
       offScene.open({ width, scheme: mode }, async (page, run) => {
-        await run.goto(`/d/ws/ferrets?theme=watercolour-${mode}&style=paint`);
+        await run.goto(`/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}`);
         await page.waitForSelector('[data-sbar-session]', { timeout: 60_000 });
         await page.evaluate(() => {
           window.history.pushState({}, '', '/d/ws/agenda');
@@ -180,6 +180,24 @@ for (const [width, mode] of [
               .map(each => Math.round(each.getBoundingClientRect().height)),
           };
         });
+        // The brightness of the first solid ground under the panel: a "dark" picture that is light proves nothing.
+        const ground = await page.evaluate(() => {
+          for (
+            let node: Element | null = document.querySelector('.fy-overlay__panel');
+            node !== null;
+            node = node.parentElement
+          ) {
+            const [r = 255, g = 255, b = 255, alpha = 1] = (
+              getComputedStyle(node).backgroundColor.match(/[\d.]+/gu) ?? []
+            ).map(Number);
+            if (alpha > 0.5) return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          }
+          return 1;
+        });
+        expect(
+          mode === 'dark' ? ground < 0.35 : ground > 0.65,
+          `the ground is really ${mode} (brightness ${ground.toFixed(2)})`,
+        ).toBe(true);
         expect(seen.closes, 'ONE X').toBe(1);
         expect(seen.ownBar, 'no bar of the sheet above the line').toBe(false);
         expect(seen.headings, 'no title drawn over or in the line').toEqual([]);

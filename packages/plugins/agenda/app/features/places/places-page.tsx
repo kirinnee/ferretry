@@ -147,9 +147,17 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
         />
       ) : null}
       {deck === null ? (
-        <RequestsPlace feed={requests} names={open.names} onRequest={openRequestRow} runtime={runtime} />
+        <RequestsPlace
+          feed={requests}
+          filter={filter}
+          names={open.names}
+          onRequest={openRequestRow}
+          runtime={runtime}
+        />
       ) : null}
-      {deck === null && requests.rows.length > 0 ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null && filter === 'needs' && requests.rows.length > 0 ? (
+        <h2 className="fy-places__heading">Agenda</h2>
+      ) : null}
       {deck === null
         ? searchable(
             <InboxPlace

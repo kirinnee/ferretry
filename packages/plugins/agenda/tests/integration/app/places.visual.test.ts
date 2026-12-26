@@ -108,10 +108,10 @@ for (const width of [390, 1280]) {
           'Open',
           'Enter',
         ]);
-        // the group stands above the heading, and the heading above the agenda's first row
+        // the group stands above the agenda's first row (the line "Agenda" between them is out of sight and holds no place)
         const order = await page.evaluate(() => {
           const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
-          return [top('[data-place-group="requests"]'), top('.fy-places__heading'), top('[data-ask="A1"]')];
+          return [top('[data-place-group="requests"]'), top('[data-ask="A1"]')];
         });
         expect([...order].sort((a, b) => a - b)).toEqual(order);
         if (width === 1280)
