@@ -139,6 +139,9 @@ describe('the stepper view', () => {
     expect(other.textContent).toBe('Continue a conversation');
     expect(view.container.querySelectorAll('button[data-variant="primary"]')).toHaveLength(0);
     expect(view.container.querySelector('p')?.getAttribute('title')).toContain('works in a folder you name');
+    // A phone has no tooltip: the second way is described by the same words.
+    const describedBy = other.getAttribute('aria-describedby') ?? '';
+    expect(view.container.querySelector(`[id="${describedBy}"]`)?.textContent).toContain('works in a folder you name');
     primary.click();
     other.click();
     expect(ran).toEqual(['create', 'resume']);

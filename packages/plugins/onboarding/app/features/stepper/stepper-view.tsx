@@ -12,7 +12,7 @@
  */
 import { Button, LivingBackground, useLayoutMode } from '@ferretry/app/ui';
 import { Check, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { allDone, holdsPage, lineWords, STEP_SENTENCES, type StepperState, type StepperStep } from './stepper-model.ts';
 
 /** What the current step offers: a label and what pressing it does (the owner of the place, not this view, decides where). */
@@ -124,6 +124,7 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
   const finished = allDone(steps);
   // A phone says the short form: the reason after the comma is for a screen with room.
   const long = useLayoutMode() !== 'drawer';
+  const noteId = useId();
   const current = steps.find(step => step.state === 'current');
   const away = finished ? onDismiss : onSkip;
   return (
@@ -133,7 +134,7 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
       data-first-run-stepper={finished ? 'done' : 'open'}
       data-form="line"
     >
-      {/* The projectless words are the line's tooltip: a sentence of their own would be a second line. */}
+      {/* The projectless words are the tooltip of the line and the accessible description of the second way (a phone has no tooltip): a sentence of their own would be a second line. */}
       <p
         className="m-0 min-w-0 flex-1 basis-48 text-ui font-medium text-fg"
         title={finished ? undefined : action?.note}
@@ -148,6 +149,7 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
               size="sm"
               variant="quiet"
               onClick={action.alternative.run}
+              aria-describedby={action.note === undefined ? undefined : noteId}
               data-first-run-stepper-alternative={current.id}
             >
               {action.alternative.label}
@@ -157,6 +159,11 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
             {action.label}
           </Button>
         </>
+      )}
+      {finished || action?.note === undefined ? null : (
+        <span className="sr-only" id={noteId}>
+          {action.note}
+        </span>
       )}
       {away === undefined ? null : (
         <button
