@@ -24,6 +24,7 @@
 
 import type { AttachmentView } from '../../contract/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { announceFilesChanged } from '../files/stored-files.ts';
 import { type UploadHooks, uploadNote } from './upload-pieces.ts';
 import {
   attachmentErrorCopy,
@@ -158,6 +159,7 @@ export function useComposerAttachments(
               if (current()) patch(entry.localId, { note: uploadNote(report) });
             },
           });
+          announceFilesChanged();
           if (current()) settle(entry.localId, { status: 'ready', view });
           return;
         } catch (error) {
