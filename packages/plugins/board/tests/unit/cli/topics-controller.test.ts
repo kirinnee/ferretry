@@ -60,7 +60,7 @@ const refusal = async (work: Promise<unknown>): Promise<string> =>
 describe('fy topic tasks', () => {
   test('prints the counts, the lanes and the live to-do list; --json prints the answer', async () => {
     const { controller, out } = rig();
-    await controller.tasks('^a1', false);
+    await controller.tasks('#t1', false);
     expect(out[0]).toContain('#T1 Big topic · lead lead');
     expect(out[0]).toContain('2 open · 0 closed · 2 in all');
     expect(out[0]).toContain('&F1 [work] First — helper  waits: build-after &F9, which?, access');

@@ -88,6 +88,7 @@ const AGENDA_FILE =
 describe('the agenda put of a file made by hand', () => {
   test('agenda put strips only the read-only reply and refuses a misspelled round field by name', async () => {
     const document = structuredClone(AGENDA_READ);
+    Object.assign(document.agenda, { topic: 'T1' });
     Object.assign(document.agenda.rounds[0] as object, { due: 'Tomorrow' });
     const r = run({ 'misspelled.yaml': JSON.stringify({ etag: document.etag, agenda: document.agenda }) });
     expect(await r.verb('topic agenda put <id>', ['A2'], { file: 'misspelled.yaml' })).toBe(1);
