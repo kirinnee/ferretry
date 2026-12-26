@@ -393,7 +393,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     async (id, noticeId) => {
       const waiting = await queue.list(id);
       const row = sendRecordFor(await ledger.list(id), waiting, noticeId);
-      if (row !== undefined) return row.fate !== 'withdrawn' && row.fate !== 'cancelled';
+      if (row !== undefined) return row.withdrawn !== true && row.fate !== 'cancelled';
       return waiting.some(message => message.id === noticeId && !isFinal(message.state));
     },
   );
