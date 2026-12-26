@@ -158,7 +158,7 @@ export async function discardHeld(
 
 /** What happened to one file of a list (`POST /v1/config/confirm-set`, `discard-set`): the daemon's own word per file. */
 const SET_OUTCOMES = ['confirmed', 'discarded', 'changed', 'gone', 'alone', 'cannot', 'refused'] as const;
-export type SetOutcome = (typeof SET_OUTCOMES)[number];
+type SetOutcome = (typeof SET_OUTCOMES)[number];
 const ConfigSetResultSchema = z.looseObject({
   results: z.array(z.looseObject({ path: NonEmpty, outcome: z.enum(SET_OUTCOMES) })),
 });

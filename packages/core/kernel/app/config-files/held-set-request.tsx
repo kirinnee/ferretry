@@ -42,7 +42,7 @@ const OUTCOME_WORDS: Readonly<Record<string, string>> = {
 };
 
 /** The one line that says what became of the files that were not decided. */
-export const leftOverWords = (results: readonly SetFileResult[]): readonly string[] =>
+const leftOverWords = (results: readonly SetFileResult[]): readonly string[] =>
   results.flatMap(result => {
     const words = OUTCOME_WORDS[result.outcome];
     return words === undefined ? [] : [`${result.path} ${words}`];

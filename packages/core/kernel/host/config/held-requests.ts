@@ -342,7 +342,7 @@ export function heldRequestOf(
 }
 
 /** The Request for one maker's held edits, in the daemon's words only; the page lists them as they are NOW. */
-export function setRequestOf(
+function setRequestOf(
   edits: readonly HeldConfigEdit[],
   author: HeldAuthor,
   key: string,

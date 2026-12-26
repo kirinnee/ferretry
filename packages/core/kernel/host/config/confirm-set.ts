@@ -38,7 +38,7 @@ export const ALONE_FILE = 'accounts.yaml';
 
 const ItemSchema = z.strictObject({ path: z.string().min(1), etag: z.string().min(1) });
 /** The body of both set routes: the list the page drew, each file with the etag it drew. */
-export const ConfirmSetBodySchema = z
+const ConfirmSetBodySchema = z
   .strictObject({ items: z.array(ItemSchema).min(1).max(CONFIRM_SET_MAX) })
   .refine(body => new Set(body.items.map(item => item.path)).size === body.items.length, {
     message: 'a list names each file once',
@@ -50,18 +50,10 @@ export type ConfirmSetItem = z.infer<typeof ItemSchema>;
  * they are: `changed` (it moved after the page was drawn), `gone` (nothing is held at that path any more), `alone` (this
  * file is confirmed on its own), `cannot` (it says it cannot be allowed here), `refused` (this device may not change it).
  */
-export const CONFIRM_SET_OUTCOMES = [
-  'confirmed',
-  'discarded',
-  'changed',
-  'gone',
-  'alone',
-  'cannot',
-  'refused',
-] as const;
-export type ConfirmSetOutcome = (typeof CONFIRM_SET_OUTCOMES)[number];
+const CONFIRM_SET_OUTCOMES = ['confirmed', 'discarded', 'changed', 'gone', 'alone', 'cannot', 'refused'] as const;
+type ConfirmSetOutcome = (typeof CONFIRM_SET_OUTCOMES)[number];
 
-export interface ConfirmSetResult {
+interface ConfirmSetResult {
   readonly path: string;
   readonly outcome: ConfirmSetOutcome;
 }

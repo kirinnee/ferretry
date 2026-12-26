@@ -127,10 +127,11 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
 
   const setSources = {
     writer: writerOrFail,
-    admission: sources.admission,
+    admission: () => sources.admission(),
     resolve,
     judge,
-    ...(sources.held?.deciding === undefined ? {} : { deciding: sources.held.deciding }),
+    deciding: (items: Parameters<NonNullable<NonNullable<ConfigRouteSources['held']>['deciding']>>[0]) =>
+      sources.held?.deciding?.(items) ?? (() => undefined),
   };
 
   const issuesOf = (
