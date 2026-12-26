@@ -10,6 +10,7 @@ import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
 import { agendaInPlace, opensFirst, ROUND_CHANGED, shownReply } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { useFresh } from '../../hooks/use-fresh.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
@@ -93,6 +94,8 @@ export function InboxPlace({
   const refusedOf = (id: string): string | undefined =>
     unsent.get(id) ?? kept.findLast(each => each.itemId === id)?.message;
   const sending = useRef(new Set<string>());
+  // An answered row is gone at once and the next one slides under the thumb.
+  const [fresh, moved] = useFresh(() => false);
   // An answer refused because its round was rewritten: the button drawn for the old one goes, and the row's round is read again.
   const stale = useRef(onStale);
   stale.current = onStale;
@@ -133,6 +136,7 @@ export function InboxPlace({
         onStale(row.id);
         return;
       }
+      moved();
       // The row is gone in this frame. What the machine says comes later, and only a no brings the row back.
       const posted =
         ask !== undefined
@@ -143,7 +147,7 @@ export function InboxPlace({
         .catch(() => undefined)
         .finally(() => sending.current.delete(row.id));
     },
-    [runtime, daemon, topics, onStale],
+    [runtime, daemon, topics, onStale, moved],
   );
 
   return (
@@ -189,7 +193,7 @@ export function InboxPlace({
               : 'sit'
         }
       />
-      <ul className="fy-asks__rows">
+      <ul className="fy-asks__rows" inert={fresh}>
         {rows.map(row => (
           <InboxRow
             answer={filter === 'done' ? undefined : offered(row)}

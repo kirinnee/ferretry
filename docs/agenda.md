@@ -98,7 +98,7 @@ ferret's real message box**, never over a text box of its own. One column, alway
    one under the other. The recommended one only wears a small **My pick** badge with its reason, never a fill (the owner, 2026-12-23).
    **A press goes on at once** (the owner, 2026-12-25: "it should be instant ... close or move on to the next agenda immediately"): the answer is kept on this device first (`features/outbox/`), and in the
    same frame **the next item that needs the owner** stands there, read ahead (the order of the list it stands in, then from the top; Requests first in Requests; never news or a secure entry), or, when there is none,
-   the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>". The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
+   the place or the chat it all began in. A line in it says "Answered “<title>”: <answer>"; for half a second it takes no touch, so a double tap never answers it. The machine hears it behind that, once and only once, also over a reload or a lost line. Every answer goes this way: a choice, words, a
    form, a to-do, Approve, Got it, Not needed, Later, a tap on an Inbox row.
    **What the machine refuses comes back**: the item is first in its list again with the reason ("This changed after you answered. Look at it again."), and its page has the owner's words and picks in it. That refusal is kept on
    this device until its page was opened. An item that is in no list any more says so in one line over the list. **A browser that keeps nothing** (no IndexedDB) waits for the machine on the page, as before. A secure entry never goes this way.

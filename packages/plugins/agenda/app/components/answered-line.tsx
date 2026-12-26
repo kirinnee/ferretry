@@ -59,6 +59,9 @@ export function PressedBefore() {
   return pressed === null ? null : <PressedLine pressed={pressed} />;
 }
 
+/** Whether a press a moment ago led to the page that opens now. */
+export const ledHere = (): boolean => answeredNotice.snapshot() !== null;
+
 /** Over a list: it goes by itself. */
 export function AnsweredLine() {
   const line = useSyncExternalStore(answeredNotice.subscribe, answeredNotice.snapshot, answeredNotice.snapshot);

@@ -950,6 +950,8 @@ describe('an agenda answered on its row', () => {
     });
     await interact(() => root.querySelector<HTMLElement>('[data-ask="A1"] [data-row-answer]')?.click());
     expect(titles(root, 'inbox')).toEqual(['Pick a login', 'Fill the form']);
+    // The row that slid under the thumb takes no touch yet: a double tap answers one item.
+    expect(root.querySelector('.fy-asks__rows')?.hasAttribute('inert')).toBe(true);
     await spin();
     expect(titles(root, 'inbox')).toEqual(['Pick a login', 'Fill the form']);
     open();

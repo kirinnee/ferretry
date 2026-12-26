@@ -41,7 +41,7 @@ import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
-import { PressedBefore } from '../../components/answered-line.tsx';
+import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
 import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
@@ -104,6 +104,7 @@ import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
+import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 
 /** Where an answer stands on this page. */
@@ -217,6 +218,7 @@ export function AskPage({
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
+  const [fresh] = useFresh(() => deck === undefined && ledHere());
   const wordsKey = `${runtime.connection.daemonId}/${id}/words`;
   const [text, setText] = useKept<string>(runtime.store, wordsKey, { persist: true });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -613,9 +615,8 @@ export function AskPage({
     setChangeHeld(null);
     setHeldPick(null);
     // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
-    if (!deckHeld.current && deck?.onSending(id) === false) return;
+    if (subject === undefined || (!deckHeld.current && deck?.onSending(id) === false)) return;
     deckHeld.current = false;
-    if (subject === undefined) return;
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     // Only a Change takes its words with it; any other pick leaves them, and the closed page shows them as not sent. Words answer alone: a
     // half-filled form beside them stays kept, and the closed page shows it as not sent.
@@ -1104,6 +1105,7 @@ export function AskPage({
       className="fy-page-fill fy-ask-page"
       data-ask={subject.id}
       data-ask-page=""
+      inert={fresh}
       onKeyDown={onKeyDown}
     >
       <article className="kt-panel fy-ask-sheet">

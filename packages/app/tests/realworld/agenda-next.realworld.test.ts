@@ -184,6 +184,27 @@ for (const [width, height] of [
     for (const id of [band, cake]) await asTalk('POST', `/v1/ferrets/${TALK_FERRET}/agenda`, { action: 'dismiss', id });
   });
 
+test('a double tap answers one item: the one that came takes no touch for half a second', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const first = await raise('Where the stage stands', 'At which end of the street?', opts('North end', 'South end'));
+  const second = await raise('When the music stops', 'At what hour?', opts('Nine', 'Ten'));
+  await openItem(first);
+  await page.locator('[data-answer="choice-0"]').first().click();
+  const came = page.locator(`[data-ask-page][data-ask="${second}"]`);
+  await came.waitFor({ timeout: 5_000 });
+  const box = await came.locator('[data-answer="choice-0"]').boundingBox();
+  if (box === null) throw new Error('the next item has no answer to tap');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await sleep(2_000);
+  expect(await applied(first)).toBe(1);
+  expect(await applied(second)).toBe(0);
+  // Half a second later it is answered like any other.
+  await came.locator('[data-answer="choice-0"]').click();
+  await came.waitFor({ state: 'detached', timeout: 5_000 });
+  await sleep(2_000);
+  expect(await applied(second)).toBe(1);
+});
+
 test('pressed with the line dead and the page closed: opened again, the machine takes one answer', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   const lamps = await raise('How many lamps', 'How many should hang over the street?', opts('Ten', 'Twenty'));
