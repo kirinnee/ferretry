@@ -191,23 +191,23 @@
   background: var(--ink);
   color: var(--paper);
 }
-.pair {
+.prow {
   display: none;
   width: 100%;
   align-items: center;
   justify-content: center;
   gap: 10px;
 }
-.scene.pairs:not([data-show='codex']) .pair[data-pair='claude'],
-.scene.pairs[data-show='codex'] .pair[data-pair='codex'] {
+.scene.pairs:not([data-show='codex']) .prow[data-pair='claude'],
+.scene.pairs[data-show='codex'] .prow[data-pair='codex'] {
   display: flex;
 }
-.pair figure {
+.prow figure {
   margin: 0;
   flex: 1 1 0;
   min-width: 0;
 }
-.pair figcaption {
+.prow figcaption {
   font:
     600 15px / 1.3 system-ui,
     -apple-system,
@@ -216,7 +216,7 @@
     sans-serif;
   margin: 0 0 8px 4px;
 }
-.pair .arrow {
+.prow .arrow {
   flex: none;
   width: 22px;
   height: 22px;
@@ -233,17 +233,70 @@
   width: 100%;
 }
 @media (max-width: 760px) {
-  .pair {
+  .prow {
     flex-direction: column;
     gap: 6px;
   }
-  .pair .arrow {
+  .prow .arrow {
     transform: rotate(135deg) scale(0.6);
   }
-  .pair figcaption {
+  .prow figcaption {
     margin-bottom: 4px;
   }
   .scene.duo {
     flex-direction: column;
+  }
+}
+
+/* round fixes: grid items may shrink; a pair's figures start at the same top */
+.part-copy,
+.part-scene,
+.scene,
+.scene figure {
+  min-width: 0;
+}
+.part-copy .cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: clamp(14px, 3vh, 26px);
+}
+.prow {
+  align-items: flex-start;
+}
+.prow .arrow {
+  align-self: center;
+}
+.scene.pairs {
+  justify-content: flex-start;
+}
+@media (max-width: 760px) {
+  .part-copy .cta .btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
+
+/* scene 1 is plain blocks: the switch, then the pair */
+.scene.pairs[data-on] {
+  display: block;
+}
+.scene.pairs .pairsw {
+  display: flex;
+  width: max-content;
+  margin: 0 auto 14px;
+}
+
+/* part buttons: left under the names on a laptop, left out of the one-screen phone view (the opening has them) */
+.part-copy .cta {
+  justify-content: flex-start;
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .part-copy .cta {
+    display: none;
+  }
+  .prow .arrow {
+    display: none;
   }
 }
