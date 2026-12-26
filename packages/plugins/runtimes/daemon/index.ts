@@ -533,7 +533,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           const after = expiredUpTo;
           expiredUpTo = now;
           const back = runtimesBackOn(config.collection(runtimeItems), armedLogins, after, now);
-          if (back.length > 0) events.publish(RuntimesChanged, { runtimes: [...back], profiles: [], modelSets: [] });
+          // A reading that already found one startable has told the views (a login's expiry reaches both); the rest are told here.
+          const unheard = told.unheard(back);
+          if (unheard.length > 0)
+            events.publish(RuntimesChanged, { runtimes: [...unheard], profiles: [], modelSets: [] });
           void told.after(back);
         },
         setTimer: (run, ms) => clock.after(milliseconds(ms), run),

@@ -26,6 +26,11 @@ export interface ToldRuntimes {
    * taken into what was told, and not told twice.
    */
   after(already?: readonly string[]): Promise<void>;
+  /**
+   * Of these names, the ones the views were last told (or left at) as NOT startable: a timer that switched runtimes back on
+   * tells only those, because a reading that already found one startable has told it. Before the first reading: all of them.
+   */
+  unheard(names: readonly string[]): readonly string[];
 }
 
 export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
@@ -62,6 +67,7 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
   };
 
   return {
+    unheard: names => (told === undefined ? names : names.filter(name => told?.get(name) !== 'ready')),
     after: async (already = []) => {
       for (const name of already) skip.add(name);
       if (running !== undefined) {

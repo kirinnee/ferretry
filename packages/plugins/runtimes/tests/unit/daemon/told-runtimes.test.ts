@@ -77,6 +77,24 @@ describe('telling the views what moved after a publish', () => {
     expect(runs).toBe(2);
   });
 
+  it('says which runtimes the views were last left at as not startable, so a timer does not tell again what a reading told', async () => {
+    let rows: Row[] = [
+      { name: 'off', canStart: false, why: 'switched off' },
+      { name: 'on', canStart: true },
+    ];
+    const { telling, told } = watched(() => rows);
+    expect(telling.unheard(['off'])).toEqual(['off']);
+    await telling.after();
+    expect(telling.unheard(['off', 'on'])).toEqual(['off']);
+    rows = [
+      { name: 'off', canStart: true },
+      { name: 'on', canStart: true },
+    ];
+    await telling.after();
+    expect(told).toEqual([['off']]);
+    expect(telling.unheard(['off'])).toEqual([]);
+  });
+
   it('says a failed reading once and never throws, then reads again at the next publish', async () => {
     let failing = true;
     const { telling, told, warned } = watched(() => {
