@@ -60,11 +60,11 @@ describe('the Antigravity sign-in panel', () => {
     const f = fakeApi({ state: 'awaiting-code', expiresAt: EXPIRES, verificationUrl: URL_OUT });
     view = await mount(<AntigravitySignInPanel api={f.api} clock={() => 0} />);
     await settle();
-    // The link is two real buttons in its line, never a link on the page.
+    // Open is a real link (the href holds the address, no visible text does); Copy link is a button.
     expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').textContent).toBe('Open Google');
+    expect(must(view.container.querySelector('[data-sign-in-open]'), 'Open').tagName).toBe('A');
+    expect(view.container.textContent).not.toContain(URL_OUT);
     expect(must(view.container.querySelector('[data-sign-in-copy-link]'), 'Copy').textContent).toBe('Copy link');
-    expect(view.container.querySelector('a')).toBeNull();
-    expect(view.container.innerHTML).not.toContain(URL_OUT);
     const input = must(view.container.querySelector<HTMLInputElement>('#antigravity-code'), 'the code field');
     expect(input.type).toBe('password');
     await interact(() => {

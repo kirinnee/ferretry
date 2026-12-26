@@ -365,10 +365,10 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('Testing runs or calls what is shown under each server.');
 
     await click('[data-mcp-signin="web"]');
-    // Open and Copy link are real buttons in the line; the link is never in an attribute.
+    // Open and Copy link are real buttons in the line; the link is only the href of Open.
     expect(find('.fy-mcp-paste [data-sign-in-open]').textContent).toContain('Open web');
     expect(find('.fy-mcp-paste [data-sign-in-copy-link]').textContent).toContain('Copy link');
-    expect(view?.container.querySelector('.fy-mcp-paste a')).toBeNull();
+    expect(view?.container.querySelectorAll('.fy-mcp-paste a')).toHaveLength(1);
     const paste = 'input[aria-label="The address you land on after signing in to web"]';
     const submit = () =>
       interact(() => {

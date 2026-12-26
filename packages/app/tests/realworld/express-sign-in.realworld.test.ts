@@ -10,12 +10,12 @@ import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { appendFile, mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { pageSettled as pageSettledInTime, sharedChromium, visualScene } from '../support/browser/index.ts';
-import { MACHINE_A, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
-import { IDLE_FRAME_MS, loadAware } from './fixtures/onboarding-e2e-support.ts';
+import { MACHINE_A, pairLinkOf } from '../integration/fixtures/onboarding-e2e-daemon.ts';
+import { IDLE_FRAME_MS, loadAware } from '../integration/fixtures/onboarding-e2e-support.ts';
 
 setDefaultTimeout(240_000);
 
-const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
+const scene = new URL('../integration/fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
 const shotsDir = process.env.FY_SIGNIN_SHOTS_DIR ?? '';
 const sceneHost = visualScene({ entry: scene });
 let origin = '';

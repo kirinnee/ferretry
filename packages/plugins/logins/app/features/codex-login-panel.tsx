@@ -31,8 +31,8 @@
  */
 
 import type { CodexLoginFlow, HarnessLoginLastCode } from '../../contract/index.ts';
-import { CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Check, CheckCircle2, Copy, KeyRound, Link2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { cn, SignInCode } from '../ui.ts';
 import { ActionRow, Button } from '../ui.ts';
 import { browserClipboardWriter, type ClipboardWriter, CopyButton } from '../ui.ts';
@@ -116,6 +116,28 @@ const codexEnding = (
   }
   return null;
 };
+
+/** The device code's own button, with its word: [Copy code] (a tick and "Copied" after the press). */
+function CopyCode({ code, write }: { readonly code: string; readonly write: ClipboardWriter }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      icon={copied ? <Check size={16} /> : <Copy size={16} />}
+      aria-label="Copy the Codex device code"
+      data-onboarding-copy="Copy the Codex device code"
+      onClick={() =>
+        void write(code).then(
+          () => setCopied(true),
+          () => setCopied(false),
+        )
+      }
+    >
+      {copied ? 'Copied' : 'Copy code'}
+    </Button>
+  );
+}
 
 export function CodexLoginPanel({
   accountLabel,
@@ -226,26 +248,27 @@ export function CodexLoginPanel({
               >
                 {flow.userCode}
               </code>
-              <CopyButton text={flow.userCode} label="Copy the Codex device code" write={copy} />
+              <CopyCode code={flow.userCode} write={copy} />
             </div>
-            <p className="m-0 text-meta leading-base text-muted">Only if you started this sign-in yourself.</p>
             <p className="m-0 text-meta leading-base text-muted" role="status">
-              Waiting for ChatGPT…
+              Only if you started this sign-in yourself. Waiting for ChatGPT…
             </p>
-            <details className="text-meta leading-base text-muted" data-sign-in-why="">
-              <summary className="cursor-pointer">Why</summary>
-              <p className="m-0 mt-1">
-                ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave you
-                a code, stop.
-              </p>
-              <p className="m-0 mt-1" data-codex-login-use-link="">
-                Device code didn’t work?{' '}
-                <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
-                  Sign in with a link instead
-                </button>
-              </p>
-            </details>
-            <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+            <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+              <details className="text-meta leading-base text-muted" data-sign-in-why="">
+                <summary className="cursor-pointer">Why</summary>
+                <p className="m-0 mt-1">
+                  ChatGPT finishes on its own, so there is nothing to paste back. If a website or another person gave
+                  you a code, stop.
+                </p>
+                <p className="m-0 mt-1" data-codex-login-use-link="">
+                  Device code didn’t work?{' '}
+                  <button type="button" className="fy-inline-action" onClick={onUseLink} disabled={busy}>
+                    Sign in with a link instead
+                  </button>
+                </p>
+              </details>
+              <WayOut busy={busy} onStartOver={onStartOver} onCancel={undefined} extra={extra} />
+            </div>
           </div>
         ) : null}
 

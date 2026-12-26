@@ -261,7 +261,7 @@ export function SignInPage({
       ...(open
         ? {
             detail: (
-              <div className="flex min-w-0 flex-col gap-2 px-4 pb-2" data-sign-in-detail={row.key}>
+              <div className="flex min-w-0 flex-col gap-2 px-4 -mb-1" data-sign-in-detail={row.key}>
                 {row.refusal === undefined ? null : (
                   <p className="m-0 text-cell text-muted" data-sign-in-refusal="">
                     {row.refusal}
@@ -352,7 +352,7 @@ export function SignInPage({
         </details>
       )}
       {blocked ? (
-        <p className="m-0 text-cell leading-base text-muted" data-sign-in-missing="">
+        <p className="sr-only" data-sign-in-missing="">
           {missingLine(rows)}
         </p>
       ) : null}

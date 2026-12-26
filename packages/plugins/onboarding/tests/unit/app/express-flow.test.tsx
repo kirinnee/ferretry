@@ -339,7 +339,8 @@ describe('Express, as the person meets it', () => {
       await press('[data-sign-in-open]');
       await turns();
       expect(find('[data-express-missing]')?.textContent).toBe('Paste the code first.');
-      expect(world.pages).toEqual(['https://claude.example.test/oauth']);
+      // A live link is opened by the page's own link (href), not by a window the script takes: nothing here took one.
+      expect(world.pages).toEqual([]);
       // A refused code: the sentence at the field, the sign-in still there; the new paste is a new request.
       await paste('wrong#x');
       expect(find('[data-express-problem]')?.textContent).toContain('Claude did not accept that.');
