@@ -487,17 +487,20 @@ describe('the first run, end to end', () => {
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
         await tab.locator('[data-choice="codex"]').click();
         await tab.locator('[data-sign-in-way="sign-in"]').click();
-        await tab.locator('[data-codex-login-user-code]').waitFor({ state: 'visible' });
-        await signShot(tab, variant, '5-codex-device-code');
-        // The device code is one way; the link is the other: the address it ends on is pasted back and checked with Check.
-        await tab.getByRole('button', { name: 'Sign in with a link instead' }).click();
+        // Codex starts with the link: Open and Copy link in its line, and the address it ends on is pasted back (the page cannot load, that is right).
         await tab.locator('[data-codex-login="awaiting-callback"]').waitFor();
-        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'the link has Copy link beside Open').toBe(1);
-        await signShot(tab, variant, '6-chatgpt-link');
+        expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
+        await signShot(tab, variant, '5-chatgpt-link');
+        // An address Codex does not take ends the sign-in and offers the device code instead: nothing was made.
         await tab
           .locator('[data-sign-in-code] input')
-          .fill('http://localhost:1455/auth/callback?code=FAKE-CODE-0002&state=fake-state');
+          .fill('http://localhost:1455/auth/callback?code=WRONG-0002&state=fake-state');
         await tab.locator('[data-sign-in-check]').click();
+        await tab.getByRole('button', { name: 'Use a device code instead' }).click();
+        await tab.locator('[data-codex-login-user-code]').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'the device code line has Copy link too').toBe(1);
+        await signShot(tab, variant, '6-codex-device-code');
         // The page's own clock is moved on while waiting, so the wait is the work, not a poll interval.
         await movingUntil(
           tab,
