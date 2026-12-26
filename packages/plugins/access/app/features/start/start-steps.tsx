@@ -152,16 +152,19 @@ export function ComputerStep({ progress, back, computer, nix, onComputer, onNix,
       settle={false}
     >
       <div className="flex min-w-0 flex-col gap-3">
-        <ChoiceCards
-          label="Computer"
-          value={computer}
-          onChange={next => onComputer(next as ComputerId)}
-          options={COMPUTER_CARDS.map(card => ({
-            id: card.id,
-            title: card.title,
-            ...(card.line === undefined ? {} : { line: card.line }),
-          }))}
-        />
+        {/* The words of a card with one line stand in the middle of its height; the rule is this page's own, the shared cards are untouched. */}
+        <div className="min-w-0 [&_.fy-cc__card]:justify-center" data-start-cards="">
+          <ChoiceCards
+            label="Computer"
+            value={computer}
+            onChange={next => onComputer(next as ComputerId)}
+            options={COMPUTER_CARDS.map(card => ({
+              id: card.id,
+              title: card.title,
+              ...(card.line === undefined ? {} : { line: card.line }),
+            }))}
+          />
+        </div>
         <NixRow nix={nix} onNix={onNix} />
         <p className="m-0 text-meta text-muted">Windows: Ferretry does not run there yet.</p>
       </div>
