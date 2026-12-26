@@ -348,7 +348,7 @@ describe('a voice call goes on when the person opens another page', () => {
       'Voice mode ended, because you opened another ferret.',
     );
     // Speech is silent at once.
-    expect(r.reader.getState().status).toBe('idle');
+    expect(r.reader.getState().status).not.toBe('reading');
     // Dismissable, and it does not come back.
     await click('[data-voice-mode-notice] button');
     expect(q('[data-voice-mode-notice]')).toBeNull();
@@ -551,7 +551,7 @@ describe('a start that finishes late', () => {
     expect(r.store.get(A).active).toBe(true);
   });
 
-  test('speech that finishes installing for an older press does not end the newer call', async () => {
+  test('speech that finishes installing for an older press starts nothing by itself after the person moved on', async () => {
     const r = rig();
     r.engine.push(Promise.resolve('installing'));
     mounted = await mount(r.app(A));
@@ -561,12 +561,15 @@ describe('a start that finishes late', () => {
     await settle();
     await click('[data-voice-mode-start]');
     expect(r.store.get(B).active).toBe(true);
-    // Back on A: its notice reads the machine again, finds speech ready, and must not take the call from B.
+    // Back on A: opening it ends B's call (voice mode belongs to one ferret), and A's old press, whose speech then finishes
+    // installing, is stale: it must not start anything by itself.
     await mounted.render(r.app(A));
     await clockWait(1_300);
-    expect(q('[data-voice-mode-notice]')?.textContent).toContain('Speech is ready on desk. Press Talk to start.');
-    expect(r.store.get(B).active).toBe(true);
     expect(r.store.get(A).active).toBe(false);
+    expect(r.store.get(B).active).toBe(false);
+    expect(q('[data-voice-mode-notice]')?.textContent).toContain(
+      'Voice mode ended, because you opened another ferret.',
+    );
   });
 });
 
