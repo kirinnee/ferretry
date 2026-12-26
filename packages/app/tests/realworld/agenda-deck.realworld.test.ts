@@ -234,7 +234,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
 
   // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
-  // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
+  // message box stay in sight, and a finger that goes up on the words brings its end above the box and the answers on it.
   await page.setViewportSize({ width: 320, height: 344 });
   await sleep(700);
   const places = () =>
@@ -247,13 +247,16 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
         screen: window.innerHeight,
         head: at(document.querySelector('[data-deck] .fy-ask-head')),
         box: at(document.querySelector('[data-deck] [data-ask-reply]')),
-        last: at([...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)),
+        last: at([...document.querySelectorAll('[data-deck] .fy-ask-sheet :is(p, li, .fy-ask-choice)')].at(-1)),
       };
     });
   const before = await places();
   if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
   expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
-  expect(before.box.bottom - before.box.top, 'one line of message box and its row').toBeLessThanOrEqual(116);
+  expect(
+    before.box.bottom - before.box.top,
+    'one row of answers, one line of message box and its row',
+  ).toBeLessThanOrEqual(168);
   expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
   expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
   for (let pull = 0; pull < 4; pull += 1) {
@@ -265,7 +268,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
     await sleep(500);
   }
   const after = await places();
-  expect(after.last?.bottom, 'the last answer is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
+  expect(after.last?.bottom, 'the end of the item is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
   expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
     head: before.head,
     box: before.box,
