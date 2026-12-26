@@ -3,7 +3,9 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { homeCopies, runPreviewScript } from '../../src/adapters/update/preview.ts';
+import type { TerminalIo } from '@ferretry/kernel/manifest';
+import { homeCopies, previewUpdate, runPreviewScript } from '../../src/adapters/update/preview.ts';
+import type { DaemonUpdateOptions, DaemonUpdaterDeps } from '../../src/lib/update/updater.ts';
 
 const directories: string[] = [];
 afterAll(async () => {
@@ -51,6 +53,86 @@ describe('runPreviewScript', () => {
     expect(environment).toContain('FY_UPDATE_STAMP=7');
     expect(environment).toContain(`PATH=${bin}:/usr/bin:/bin`);
     expect(environment).not.toMatch(/elsewhere|FY_DAEMON_BIN|BASH_ENV/u);
+  });
+});
+
+describe('previewUpdate', () => {
+  const COMMIT = 'a'.repeat(40);
+  /** A computer whose installed programs stand in a folder of this test, and a GitHub that answers what the case says. */
+  async function computer(answer: () => Promise<Response>, platform = 'linux') {
+    const home = await scratch();
+    const bin = join(home, '.local/bin');
+    await mkdir(bin, { recursive: true });
+    // Its `uname` says another system, so the script ends at its first step.
+    await writeFile(join(bin, 'uname'), '#!/bin/bash\necho Plan9\n');
+    await chmod(join(bin, 'uname'), 0o755);
+    const said: string[] = [];
+    const reports: string[] = [];
+    const facts = {
+      product: 'ferretry',
+      compiled: true,
+      launchedPath: join(bin, 'fyd'),
+      resolvedPath: join(bin, 'fyd'),
+      homeDirectory: home,
+      platform,
+    };
+    const machine = {
+      clientName: 'fy',
+      prompt: { ask: async () => 'y' },
+      interactive: () => true,
+      reports: { writePrivate: async (_path: string, body: string) => void reports.push(body) },
+      clock: { now: () => Date.parse('2026-12-26T16:00:00.000Z') },
+      facts: { facts: async () => facts },
+      lifecycle: { installed: () => ({}) },
+    } as unknown as DaemonUpdaterDeps;
+    const io = {
+      out: (text: string) => said.push(text),
+      err: (text: string) => said.push(text),
+    } as unknown as TerminalIo;
+    const inputs = {
+      environment: { HOME: home, PATH: '/usr/bin:/bin' },
+      home: join(home, '.ferretry'),
+      version: '5.0.0',
+      io,
+    };
+    const update = async (options: DaemonUpdateOptions, previewBuild = true) =>
+      await previewUpdate(options, machine, { ...inputs, fetcher: answer }, previewBuild);
+    return { update, said, reports };
+  }
+  const there = async () => new Response(`commit=${COMMIT}\nstamp=9999999999\n`);
+
+  test('a release build is not the preview: the updater of releases goes on', async () => {
+    const it = await computer(there);
+    expect(await it.update({ check: true }, false)).toBeUndefined();
+    expect(it.said).toEqual([]);
+  });
+
+  test('looks at preview.txt, and says so when it cannot', async () => {
+    const words = async (answer: () => Promise<Response>) => {
+      const it = await computer(answer);
+      expect(await it.update({ check: true })).toBe(0);
+      return it.said.join('');
+    };
+    expect(await words(there)).toBe('A newer preview is there. fy update puts it in.\n');
+    const unknown = 'Could not read which preview is the newest one. Try again in a few minutes.\n';
+    expect(await words(async () => new Response('gone', { status: 404 }))).toBe(unknown);
+    expect(await words(async () => Promise.reject(new Error('offline')))).toBe(unknown);
+  });
+
+  test('asks, runs the script of this program on this computer, and writes what it said into the report', async () => {
+    const it = await computer(there);
+    expect(await it.update({ report: '/r.json' })).toBe(1);
+    expect(JSON.parse(it.reports[0] ?? '{}')).toMatchObject({
+      outcome: 'failed',
+      message: 'this line is for Linux. Nothing was changed.',
+      finishedAt: '2026-12-26T16:00:00.000Z',
+    });
+  });
+
+  test('a Mac gets its line on the error side', async () => {
+    const it = await computer(there, 'darwin');
+    expect(await it.update({ yes: true })).toBe(69);
+    expect(it.said.join('')).toContain('On a Mac, update with this line.');
   });
 });
 

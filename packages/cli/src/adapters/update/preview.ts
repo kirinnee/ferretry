@@ -1,23 +1,21 @@
 import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { BUILD_TIME, previewUpdateEnvironment } from '@ferretry/kernel/contract';
+import { BUILD_TIME, PREVIEW_BUILD, previewUpdateEnvironment } from '@ferretry/kernel/contract';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { PREVIEW_INSTALLER, readCappedText } from '@ferretry/std';
 import NIX_UPDATE from '../../../../../scripts/release/nix-update.sh' with { type: 'text' };
 import UPDATE from '../../../../../scripts/release/update.sh' with { type: 'text' };
 import type { Environment } from '../../lib/credential.ts';
-import { parsePreviewText, type PreviewBuild, previewTextUrl } from '../../lib/update/ports.ts';
-import type { PreviewJob, PreviewUpdateDeps } from '../../lib/update/preview.ts';
-import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
-import type { ReleaseFetch } from './latest-release.ts';
+import { classifyInstallMethod, parsePreviewText, type PreviewBuild, previewTextUrl } from '../../lib/update/ports.ts';
+import { type PreviewJob, type PreviewUpdateDeps, previewWayFor, updatePreview } from '../../lib/update/preview.ts';
+import type { DaemonUpdateOptions, DaemonUpdaterDeps } from '../../lib/update/updater.ts';
+import type { Fetcher } from '../daemon/http-transport.ts';
 
 const SCRIPTS: Readonly<Record<PreviewJob['script'], string>> = { 'update.sh': UPDATE, 'nix-update.sh': NIX_UPDATE };
 
 /** The newest preview by its `preview.txt`, past every cache; `undefined` when it cannot be read. */
-async function newestPreview(
-  fetcher: ReleaseFetch = (input, init) => fetch(input, init),
-): Promise<PreviewBuild | undefined> {
+async function newestPreview(fetcher: Fetcher): Promise<PreviewBuild | undefined> {
   try {
     const response = await fetcher(previewTextUrl(), { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
     const text = response.ok ? await readCappedText(response, 4 * 1024) : undefined;
@@ -27,22 +25,38 @@ async function newestPreview(
   }
 }
 
+interface PreviewInputs {
+  readonly environment: Environment;
+  readonly home: string;
+  readonly version: string;
+  readonly io: TerminalIo;
+  readonly fetcher: Fetcher;
+}
+type PreviewMachine = Pick<
+  DaemonUpdaterDeps,
+  'clientName' | 'prompt' | 'interactive' | 'reports' | 'clock' | 'facts' | 'lifecycle'
+>;
+
+/** `fy update` on an install that follows the preview, and its exit code; `undefined` on any other: the updater of releases goes on. */
+export async function previewUpdate(
+  options: DaemonUpdateOptions,
+  machine: PreviewMachine,
+  inputs: PreviewInputs,
+  previewBuild = PREVIEW_BUILD,
+): Promise<number | undefined> {
+  const facts = await machine.facts.facts(machine.lifecycle.installed());
+  const way = previewWayFor(options, facts, classifyInstallMethod(facts), previewBuild);
+  return way === undefined ? undefined : await updatePreview(way, options, previewDepsOf(machine, inputs));
+}
+
 /** The preview's update over this machine: the ports of the updater of releases, and the scripts of this program. */
-export function previewDepsOf(
-  machine: Pick<DaemonUpdaterDeps, 'clientName' | 'prompt' | 'interactive' | 'reports' | 'clock'>,
-  inputs: {
-    readonly environment: Environment;
-    readonly home: string;
-    readonly version: string;
-    readonly io: TerminalIo;
-  },
-): PreviewUpdateDeps {
+function previewDepsOf(machine: PreviewMachine, inputs: PreviewInputs): PreviewUpdateDeps {
   const { io } = inputs;
   return {
     own: { stamp: BUILD_TIME, version: inputs.version },
     clientName: machine.clientName,
     macLine: PREVIEW_INSTALLER,
-    newest: () => newestPreview(),
+    newest: () => newestPreview(inputs.fetcher),
     run: (job, say) => runPreviewScript(job, inputs.environment, say),
     copies: () => homeCopies(inputs.home),
     writeReport: (path, body) => machine.reports.writePrivate(path, body),

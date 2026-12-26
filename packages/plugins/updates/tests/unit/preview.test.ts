@@ -1,17 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApiRequest, CallContext, FetchPort, PreviewRun } from '@ferretry/kernel/contract';
+import type { ApiRequest, CallContext, PreviewRun } from '@ferretry/kernel/contract';
 import { deviceStanding, ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import {
   classifyInstallMethod,
   followsPreviewBranch,
   type InstallFacts,
   parsePreviewText,
-  previewTextUrl,
   type PreviewWay,
   previewWay,
   type UpdateReport,
 } from '../../contract/index.ts';
-import { newestPreview } from '../../daemon/adapters/preview-text.ts';
 import { PreviewUpdates, type PreviewUpdatesOptions } from '../../daemon/lib/preview.ts';
 import { previewRoutes } from '../../daemon/lib/routes.ts';
 import manifest from '../../manifest.ts';
@@ -50,35 +48,6 @@ describe('which build is the newest preview', () => {
       '',
     ])
       expect(parsePreviewText(text)).toBeUndefined();
-  });
-
-  /** GitHub as it answers a download: one redirect to its file host. */
-  const github = (location: string, seen: string[] = []): FetchPort => ({
-    request: async url => {
-      seen.push(String(url));
-      return String(url) === previewTextUrl()
-        ? new Response(null, { status: 302, headers: { location } })
-        : new Response(`commit=${COMMIT}\nstamp=7\n`);
-    },
-  });
-
-  test('is read through the one redirect GitHub gives, to its own file host and nowhere else', async () => {
-    const seen: string[] = [];
-    expect(await newestPreview(github('https://release-assets.githubusercontent.com/x?sig=1', seen), 'fyd/5')).toEqual({
-      commit: COMMIT,
-      stamp: 7,
-    });
-    expect(seen).toEqual([previewTextUrl(), 'https://release-assets.githubusercontent.com/x?sig=1']);
-    for (const place of ['https://elsewhere.example/x', 'http://release-assets.githubusercontent.com/x', 'nonsense']) {
-      const asked: string[] = [];
-      expect(await newestPreview(github(place, asked), 'fyd/5')).toBeUndefined();
-      expect(asked).toHaveLength(1);
-    }
-  });
-
-  test('is not known when nobody answers', async () => {
-    const down: FetchPort = { request: async () => Promise.reject(new Error('down')) };
-    expect(await newestPreview(down, 'fyd/5')).toBeUndefined();
   });
 });
 
@@ -287,6 +256,20 @@ describe('who may use the door', () => {
     expect(world.launched).toBe(0);
     expect((await press(call(ownerStanding()))).status).toBe(202);
     expect(world.launched).toBe(1);
+  });
+
+  test('a start that failed is said, and a plugin without its host answers that it is not there', async () => {
+    const broken = updates({
+      launcher: { launch: async () => ({ kind: 'failed', reason: 'no fy' }), run: async () => undefined },
+    });
+    expect(previewRoutes(broken.it, async () => true)['POST /v1/update-door'](call(ownerStanding()))).rejects.toThrow(
+      'the update could not start: no fy',
+    );
+    const absent = previewRoutes(it, async () => false);
+    expect((await absent['GET /v1/update-door']()).status).toBe(503);
+    expect((await absent['POST /v1/update-door'](call(ownerStanding()))).status).toBe(503);
+    const byHand = previewRoutes(updates({ previewBuild: false }).it, async () => true);
+    expect((await byHand['POST /v1/update-door'](call(ownerStanding()))).status).toBe(409);
   });
 
   test('only the read is answered while the computer is locked', () => {

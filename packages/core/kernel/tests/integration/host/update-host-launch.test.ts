@@ -103,6 +103,8 @@ describe('updateHostFor with the real detached spawn', () => {
     const at = (JSON.parse(await readFile(run, 'utf8')) as { at: string }).at;
     await writeFile(run, JSON.stringify({ pid: process.pid, start: '1', at }));
     expect(await next.previewRun()).toEqual({ at, alive: false });
+    await writeFile(run, '{"pid":');
+    expect(await next.previewRun()).toBeUndefined();
   });
 
   test("a restart starts the client's own daemon restart as a real detached child, logged privately; no client beside it is a failed launch", async () => {

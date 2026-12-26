@@ -125,6 +125,36 @@ describe('fy update on a preview build', () => {
     expect(await words(undefined)).toBe('Could not read which preview is the newest one. Try again in a few minutes.');
   });
 
+  test('--check for a program, and on a computer that is updated by hand', async () => {
+    const json = machine();
+    await json.run({ check: true, json: true });
+    expect(JSON.parse(json.said[0] ?? '')).toEqual({ preview: true, behind: true, way: 'installer' });
+    for (const [on, words] of [
+      ['mac-nix', 'On a Mac with Nix: stop the daemon with fy daemon stop'],
+      ['other', 'the way it was installed'],
+    ] as const) {
+      const it = machine();
+      await it.run({ check: true }, { kind: 'line', on });
+      expect(it.said.join('\n')).toContain(words);
+    }
+  });
+
+  test('a script that says nothing at its end is not called an update that worked without saying so', async () => {
+    const none = { count: 0, kilobytes: 0 };
+    const quiet = machine({ script: { code: 7, lines: ['…'] }, copies: async () => none });
+    await quiet.run({ yes: true, report: '/r.json' });
+    expect(quiet.report().message).toBe('The update ended without saying how.');
+    const good = machine({ script: { code: 0, lines: [] }, copies: async () => Promise.reject(new Error('gone')) });
+    await good.run({ yes: true, report: '/r.json' });
+    expect(good.report().message).toBe('Ferretry is updated.');
+  });
+
+  test('a Nix entry runs the other script, for that entry', async () => {
+    const it = machine();
+    await it.run({ yes: true }, { kind: 'nix', bin: '/home/anna/.nix-profile/bin', entry: 'v5' });
+    expect(it.jobs[0]).toMatchObject({ script: 'nix-update.sh', args: ['update', 'v5'] });
+  });
+
   test('a Mac is told its line, and nothing runs', async () => {
     const it = machine();
     expect(await it.run({ yes: true }, { kind: 'line', on: 'mac' })).toBe(69);

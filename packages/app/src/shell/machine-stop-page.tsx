@@ -27,6 +27,9 @@ import './machine-stop-page.css';
 /** The stops that are nobody's trouble (a first visit, a reload or an update away): a calm ferret, not a worried one. */
 const RESTS: ReadonlySet<StopFacts['kind']> = new Set(['not-paired', 'needs-reload', 'needs-update', 'ferretry-4']);
 
+/** A fresh document: pressed, or after this machine was updated from here. */
+const reload = (): void => window.location.reload();
+
 export function MachineStopPage({
   daemon,
   facts,
@@ -60,7 +63,7 @@ export function MachineStopPage({
   const hold = useUpdateDoor(calls);
   const updated = hold.view.phase === 'done';
   useEffect(() => {
-    if (updated) window.location.reload();
+    if (updated) reload();
   }, [updated]);
   const stop = waysOfDoor(
     describeStop(waits && newerApp !== 'unknown' ? { ...facts, newerApp } : facts),
@@ -84,7 +87,7 @@ export function MachineStopPage({
         watch.current?.lookNow();
         return;
       case 'reload':
-        window.location.reload();
+        reload();
         return;
       case 'pair-new':
         navigate(pair === undefined ? HOME_HREF : routes.href(pair, {}));

@@ -1,4 +1,16 @@
-import type { DaemonUpdateView, InstallFacts, LatestRelease } from '@ferretry/plugin-updates/contract';
+import {
+  classifyInstallMethod,
+  type DaemonUpdateView,
+  type InstallFacts,
+  type InstallMethod,
+  type LatestRelease,
+  parsePreviewText,
+  type PreviewBuild,
+  previewTextUrl,
+  type PreviewWay,
+  previewWay,
+  serializeUpdateReport,
+} from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { CommandOutcome } from './machine.ts';
 import type { UpdateObserver } from './activity.ts';
@@ -6,7 +18,7 @@ import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { FormsFile, LookResult } from './forms.ts';
 
-/** What the preview's update takes from the Updates plugin, by this one door (`scripts/validate/shell-plugin-allowlist.d/cli.txt`). */
+/** What the preview's update takes from the Updates plugin, by this one door. */
 export {
   classifyInstallMethod,
   type InstallFacts,
@@ -17,7 +29,7 @@ export {
   type PreviewWay,
   previewWay,
   serializeUpdateReport,
-} from '@ferretry/plugin-updates/contract';
+};
 
 /** How the stored data is kept, as an update looks at it from outside, and where it keeps its looks while it runs. */
 export interface IFormsPort {
