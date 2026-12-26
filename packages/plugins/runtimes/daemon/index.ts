@@ -773,7 +773,13 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       return {
         routes: {
           ...fleetCatalogRoutes(catalogForRoutes, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup, assembly.installProgress, publishMissing, publishMissingSoon),
+          ...fleetSetupRoutes(
+            assembly.setup,
+            assembly.installProgress,
+            publishMissing,
+            publishMissingSoon,
+            ctx.kernel.log,
+          ),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
