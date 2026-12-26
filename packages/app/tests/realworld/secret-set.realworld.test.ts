@@ -156,7 +156,10 @@ afterAll(async () => {
   if (keep !== undefined && world !== undefined) {
     await rm(keep, { recursive: true, force: true });
     // The daemon is still up (its own stop ends the private tmux); a socket is not copied, and the terminals folder holds only that.
-    await cp(world.daemon.home, keep, { recursive: true, filter: source => !source.includes('/state/terminals') });
+    await cp(world.daemon.home, keep, {
+      recursive: true,
+      filter: source => !source.endsWith('.sock') && !source.includes('/state/terminals'),
+    });
   }
   await world?.stop().catch(() => undefined);
 });
