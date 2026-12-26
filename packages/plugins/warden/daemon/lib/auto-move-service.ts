@@ -1418,7 +1418,7 @@ export class WardenAutoMoveService {
             kind: 'move_rejected',
             from: subject.agent,
             because: becauseOf(subject),
-            why: { code: 'refused', reason: `Automatic moves are not allowed for ${notMarked}.` },
+            why: { code: 'refused', reason: `automatic moves are not allowed for ${notMarked}` },
             ...resetPart,
           }
         : {
