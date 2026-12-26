@@ -14,18 +14,7 @@ import { useFresh } from '../../hooks/use-fresh.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import {
-  CLOSED_QUERY,
-  countLabel,
-  doneOf,
-  INBOX_FILTER_LABELS,
-  INBOX_FILTERS,
-  type InboxFilter,
-  inboxCounts,
-  inboxRows,
-  inPlaceAnswer,
-  requestsOf,
-} from '../../lib/places.ts';
+import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer, requestsOf } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
@@ -49,8 +38,6 @@ export function InboxPlace({
   runtime,
   open,
   filter,
-  onFilter,
-  cut,
   topics,
   topicRows,
   onOpen,
@@ -61,9 +48,6 @@ export function InboxPlace({
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
   readonly filter: InboxFilter;
-  readonly onFilter: (filter: InboxFilter) => void;
-  /** The open read was cut (more pages wait behind it): the counts on the filters are floors. */
-  readonly cut: boolean;
   readonly topics: TopicsSnapshot;
   /** The topics on the page by id: a chip names one, and a tap opens it. */
   readonly topicRows: ReadonlyMap<string, AskRow>;
@@ -83,7 +67,6 @@ export function InboxPlace({
   const allRefusals = useSyncExternalStore(outbox.subscribe, outbox.refusals, outbox.refusals);
   const kept = useMemo(() => allRefusals.filter(each => each.daemonId === daemon), [allRefusals, daemon]);
   const rows = filter === 'done' ? doneOf(closed.list.rows) : refusedFirst(inboxRows(open.list.rows, filter), kept);
-  const counts = inboxCounts(open.list.rows);
   const sortKey = rows.map(each => each.id).join(',');
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are compared by their ids
   useEffect(() => {
@@ -149,23 +132,6 @@ export function InboxPlace({
 
   return (
     <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox">
-      <fieldset className="fy-places__filters">
-        <legend className="fy-places__legend">Inbox filters</legend>
-        {INBOX_FILTERS.map(each => (
-          <button
-            aria-pressed={each === filter}
-            className="kt-tab"
-            data-inbox-filter={each}
-            key={each}
-            onClick={() => onFilter(each)}
-            type="button"
-          >
-            {INBOX_FILTER_LABELS[each]}
-            {each !== 'done' && counts[each] > 0 ? ` ${countLabel(counts[each], cut)}` : ''}
-          </button>
-        ))}
-      </fieldset>
-
       <RefusedAnswers
         onSeen={id => outbox.dismissRefusal(id)}
         // Only what no row can say: the item was closed or answered elsewhere meanwhile, so it stands in no list.

@@ -102,6 +102,22 @@ describe('the one list', () => {
     expect(titles(root, 'inbox')).not.toContain('Enter the code');
   });
 
+  it('has every option in ONE line: the filters with their counts, the search icon and "…"', async () => {
+    const { root } = await draw({ open: OPEN });
+    const line = root.querySelector('.fy-inbox-head');
+    expect([...(line?.querySelectorAll('[data-inbox-filter]') ?? [])].map(each => each.textContent)).toEqual([
+      'Needs an answer 2',
+      'Updates 1',
+      'Later 1',
+      'Done',
+    ]);
+    expect(line?.querySelector('[data-search-toggle]')).not.toBeNull();
+    expect(line?.querySelector('[data-agenda-more]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-inbox-filter]')).toHaveLength(4);
+    await click(root, '[data-inbox-filter="later"]');
+    expect(titles(root, 'inbox')).toEqual(['Look at it later']);
+  });
+
   it('is fed by ONE open read (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(
