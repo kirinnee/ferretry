@@ -63,6 +63,8 @@ describe('a table in a message', () => {
       expect(theme).toContain(
         `.table-wrap:is([data-fy-more='${edge}'], [data-fy-more='both']) {\n  --fyhm-more-${edge}: 28px;`,
       );
+    // A chat message breaks words anywhere; a table must not, or it never slides.
+    expect(theme).toContain('.fy-hm .dh-doc .table-wrap {\n  overflow-wrap: break-word;\n}');
     expect(theme).toMatch(/\.table-wrap\[data-fy-more\] \{\n {2}mask-image: linear-gradient\(/u);
   });
 });
