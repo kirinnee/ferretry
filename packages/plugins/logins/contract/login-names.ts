@@ -51,3 +51,4 @@ export function chipNames(logins: readonly NameableLogin[]): readonly string[] {
 
 // What is left, all logins together: its functions and types reach the world through the contract this file already exports.
 export * from './quota-together.ts';
+export * from './quota-check.ts';

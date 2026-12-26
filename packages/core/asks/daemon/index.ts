@@ -24,6 +24,7 @@ import {
   OwnerWordsReads,
   RaiseKeySchema,
   TopicActivity,
+  AgendaModes,
   TopicsLive,
   type AskRef,
   type RequestMeta,
@@ -63,8 +64,8 @@ const SYNC_COALESCE_MS = 100;
 /** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
 const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
-/** The plugins whose Asks view can tell a ferret something: the Vault (a request ended), Accounts ("Not me") and the Board (what the owner decided about a task's plan, told to the task's lead). */
-const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts', 'board']);
+/** The plugins whose Asks view can tell a ferret something: the Vault (a request ended), Accounts ("Not me") the Board (what the owner decided about a task's plan, told to the task's lead) and the kernel (what the owner decided about the held changes a ferret made, once for the whole list). */
+const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts', 'board', 'kernel']);
 
 export default implementDaemon(manifest, {
   workers: { 'asks-db': ASKS_DB_WORKER_URL },
@@ -122,6 +123,11 @@ export default implementDaemon(manifest, {
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
     /** Asked at each call: the Topics plugin is live while it takes `topics.live`. ONE fact, read by the service's writes and by this view. */
     const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
+    /** Agenda mode of one ferret, asked at each raise; on while the Agenda plugin is not there to ask. */
+    const agendaOn = async (ferret: string): Promise<boolean> => {
+      const modes = hooks.provider(AgendaModes, 'agenda');
+      return modes === 'unavailable' || (await modes.on(ferret));
+    };
     const topics = new TopicsService({
       topicsLive,
       store,
@@ -288,6 +294,7 @@ export default implementDaemon(manifest, {
         (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
         true,
         context.subFerrets,
+        agendaOn,
       ),
     );
     return {
@@ -300,6 +307,7 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            agendaOn,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
           },
           { now },

@@ -268,21 +268,36 @@ describe('Rules you gave', () => {
     expect(save()?.disabled).toBe(false);
   });
 
-  it('puts Change and Remove behind one "…" on a phone: the "…" opens them, an act closes it', async () => {
+  it('puts Change and Remove behind one "…" on a phone: the app’s menu names the rule in each entry, and an act closes it', async () => {
     const { client } = scripted(() => ({ inForce: [RULE_1, RULE_2] }));
     const root = await show(client);
-    const acts = (id: string) => must(root.querySelector(`[data-rule="${id}"] [data-rule-acts] > div`), 'the acts');
+    const entries = () =>
+      [...document.body.querySelectorAll('[role="menuitem"]')].map(each => each.textContent?.trim());
     const more = must(root.querySelector<HTMLButtonElement>('[data-rule="R1"] [data-rule-more]'), 'the "…"');
     expect(more.getAttribute('aria-label')).toBe('Change or remove R1');
     expect(more.getAttribute('aria-expanded')).toBe('false');
-    expect(acts('R1').className).toContain('hidden');
+    expect(entries()).toEqual([]);
     await interact(() => more.click());
+    await settle();
     expect(more.getAttribute('aria-expanded')).toBe('true');
-    expect(acts('R1').className).not.toContain('hidden');
-    // One rule's menu at a time, and the other rule's stays shut.
-    expect(acts('R2').className).toContain('hidden');
-    await interact(() => must(actOf(root, 'R1', 'Change'), 'Change').click());
+    // The entries say WHOSE they are: the menu may hang over the next rule.
+    expect(entries()).toEqual(['Change R1', 'Remove R1']);
+    // Escape shuts it, and the rule is not touched.
+    await interact(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await settle();
+    expect(entries()).toEqual([]);
+    await interact(() => more.click());
+    await settle();
+    const change = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      each => each.textContent?.trim() === 'Change R1',
+    );
+    await interact(() => must(change, 'Change R1').click());
+    await settle();
+    expect(entries()).toEqual([]);
     expect(root.querySelector('[data-rule="R1"] [data-rule-acts]')).toBeNull();
+    expect(root.querySelector('[data-rule="R1"] textarea')).not.toBeNull();
   });
 
   it('Remove asks once: the first press sends nothing, Keep goes back, Yes sends one drop', async () => {

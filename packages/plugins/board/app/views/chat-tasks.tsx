@@ -8,9 +8,11 @@
  * answers in the agenda.
  * Drawn small in the Info panel, or at page density when `expanded` (the chat page lays that over the chat);
  * either way it is this one host, so the drawer behaves the same in both.
- * Nothing here navigates: a task link inside the drawer reopens the drawer on that task.
+ * Nothing here navigates: a task link inside the drawer reopens the drawer on that task. The drawer has no address of its own, so the
+ * phone's Back is the shell's `useBackDismiss`: it closes the drawer onto these tasks, as the drawer's own button does.
  */
 
+import { useBackDismiss } from '@ferretry/app/ui';
 import { type ReactElement, useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { type BoardMachine, useBoardProjects } from '../hooks/use-board.ts';
@@ -73,6 +75,8 @@ export function ChatTasks({
   const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
   const connections = useMemo(() => [machine.connection], [machine.connection]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const close = useCallback((): void => setOpenId(null), []);
+  useBackDismiss(openId !== null, close);
 
   const siblings = useMemo(() => chatSiblings(chat.cards), [chat.cards]);
   const daemonId = machine.connection.daemonId;
@@ -120,7 +124,7 @@ export function ChatTasks({
               machine={machine}
               names={names}
               now={now}
-              onClose={() => setOpenId(null)}
+              onClose={close}
               onNavigate={navigateFromDrawer}
               phone={phone}
               projectName={id => projectNames.get(id) ?? id.slice(0, 8)}

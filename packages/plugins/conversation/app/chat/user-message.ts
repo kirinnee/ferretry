@@ -38,6 +38,7 @@ import {
   parseFerretryNotice,
   parseHandoffPointer,
   parsePeerEnvelope,
+  withoutCarriedNotes,
 } from '@ferretry/core-mailbox/contract';
 
 /**
@@ -59,7 +60,8 @@ export type UserMessage =
   | { readonly kind: 'handoff'; readonly pointer: HandoffPointer; readonly text: string };
 
 export const readUserMessage = (raw: string): UserMessage => {
-  const text = unwrapPastedContent(raw);
+  // What Ferretry sent along under the words is not the speaker's.
+  const text = withoutCarriedNotes(unwrapPastedContent(raw));
   const notice = parseFerretryNotice(text);
   if (notice !== null) return { kind: 'notice', text: notice };
   const pointer = parseHandoffPointer(text);

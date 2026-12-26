@@ -5,6 +5,7 @@ import {
   closeAck,
   decideHome,
   insideFence,
+  isOtherHome,
   type MintedIds,
   type OpaqueId,
 } from '../../contract/index.ts';
@@ -91,8 +92,30 @@ describe('insideFence (§7.7)', () => {
     expect(insideFence('/u/.ferretry', '/u/.ferretry/state/vault/vault.json')).toBe(true);
     expect(insideFence('/u/.ferretry', '/u/.ferretry-before-2026-11-06-0900/state')).toBe(true);
   });
+  test('every folder an update or a way back leaves beside the home is fenced, by the name of THIS home', () => {
+    for (const home of ['/u/.ferretry', '/srv/one/data'])
+      for (const behind of [
+        '-before-20260102-030405',
+        '-before-20260102-030405.part',
+        '-newer-20260102-030405',
+        '-back-20260102-030405',
+      ]) {
+        expect(insideFence(home, `${home}${behind}`)).toBe(true);
+        expect(insideFence(home, `${home}${behind}/state/vault/vault.json`)).toBe(true);
+        expect(
+          isOtherHome(home.slice(home.lastIndexOf('/') + 1), `${home.slice(home.lastIndexOf('/') + 1)}${behind}`),
+        ).toBe(true);
+      }
+    // A name that is only half there is refused; it is not taken for a whole home, whose rights the start would set.
+    expect(insideFence('/u/.ferretry', '/u/.ferretry-newer-2026')).toBe(true);
+    expect(isOtherHome('.ferretry', '.ferretry-newer-2026')).toBe(false);
+    // The home of another daemon beside this one is that daemon's own to guard.
+    expect(insideFence('/u/.ferretry', '/u/.other-newer-20260102-030405')).toBe(false);
+  });
   test('the worktrees folder and the owner work are not', () => {
     expect(insideFence('/u/.ferretry', '/u/.ferretry-worktrees/x')).toBe(false);
     expect(insideFence('/u/.ferretry', '/u/work/repo')).toBe(false);
+    for (const own of ['notes', 'newer-ideas', 'back-office', 'backup', 'newer'])
+      expect(insideFence('/u/ferretry', `/u/ferretry-${own}/x`)).toBe(false);
   });
 });

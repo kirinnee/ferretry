@@ -17,16 +17,17 @@ const FileViewSchema = z.looseObject({ exists: z.boolean(), text: z.string() });
 const MachineSchema = z.looseObject({ defaultRuntime: z.string().nullable().optional() });
 
 /** The runtimes catalog and the name of the machine's default runtime (`undefined` when it names none). */
-export const readRuntimes = async (client: ProjectsClient) => {
+export const readRuntimes = async (client: ProjectsClient, signal?: AbortSignal) => {
+  const call = signal === undefined ? { quiet: true as const } : { quiet: true as const, signal };
   const [catalog, machine, logins] = await Promise.all([
     // The names the owner gave are sent only to a reader that asks, and this one names the runtimes.
-    client.call<unknown>('GET /v1/runtimes', { quiet: true, query: WITH_NAMES }).then(readCatalog),
-    client.call<unknown>('GET /v1/runtimes/machine', { quiet: true }).then(
+    client.call<unknown>('GET /v1/runtimes', { ...call, query: WITH_NAMES }).then(readCatalog),
+    client.call<unknown>('GET /v1/runtimes/machine', call).then(
       answer => MachineSchema.safeParse(answer).data?.defaultRuntime ?? undefined,
       () => undefined,
     ),
     // Logins' list, read loosely and only for names: a read that fails names every runtime from the runtime itself.
-    client.call<unknown>('GET /v1/logins', { quiet: true }).then(loginsFrom, () => undefined),
+    client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => undefined),
   ]);
   if (catalog === undefined) throw new Error('The daemon answered with a runtimes list this screen cannot read.');
   return { catalog, machineDefault: machine, logins };

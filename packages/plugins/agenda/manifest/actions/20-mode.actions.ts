@@ -33,6 +33,6 @@ export default manifestFragment({
       ],
     }),
   ],
-  ui: { panels: [panel(CONVERSATION_MODES_SLOT, { id: 'ferret-agenda-mode', order: 60 })] },
+  ui: { panels: [panel(CONVERSATION_MODES_SLOT, { id: 'ferret-agenda-mode', order: 10 })] },
   data: { publishes: [AgendaModeChanged] },
 });

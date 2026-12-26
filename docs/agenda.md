@@ -37,7 +37,7 @@ and a question a ferret asks through its own tool; it has no agenda item and say
 wait behind what was read its numbers say `n+` and it ends in Show more.
 
 **Where the old places went.** _Requests_ and _Inbox_ are the two groups above. _Topics_ is no place of this page: a topic is reached from a row's topic word (a mouse or the
-keyboard; with a finger it is plain words and the row takes the press), "Open topic: <name>" in a row's menu, the search (it filters by topic), an item's own page and the Topic tab
+keyboard; with a finger it is plain words and the row takes the press), "Open topic" in a row's menu, the search (it filters by topic), an item's own page and the Topic tab
 beside a ferret's chat; the list of followed topics with its per-device "changed" dot is gone from this page. _Log_: closed items are the **Done** filter (a row names who answered when it was not the owner: "answered by Mira", "answered for you" while no name is known);
 the security log is Settings › machine › Security log, task history is the Board's, archived topics are read through the search (closed) and the Topics plugin; the Warden and rule-answer records of the old Log are not shown here.
 
@@ -65,7 +65,7 @@ the security log is Settings › machine › Security log, task history is the B
   A row with no button draws no slot, so its words have the whole width.
   **Every row says where it stands, in words** (Needs you, New answer, With the ferret, Later until a time, To read, Answered, Not needed;
   `lib/row-state.ts`), **and has a menu**: "…" at its end, a right-click or a held finger, the same in the Inbox, in a ferret's list and in the
-  list above the message box (`features/agenda/row-menu.tsx`). It offers Open, **Open topic: <name>** where the row has a topic (the way to a topic from a phone), the one-press answer where the row does not show it already,
+  list above the message box (`features/agenda/row-menu.tsx`). It offers Open, **Open topic** (without the name) where the row has a topic (the way to a topic from a phone), the one-press answer where the row does not show it already,
   Later or Bring back now, Copy reference, Copy link and Not needed, and only what works for that row (`lib/row-acts.ts`). Nothing is read until
   something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
@@ -286,9 +286,20 @@ the wire contract is `packages/protocol/src/lib/agenda.ts`. This page says what 
 A ferret keeps an agenda only while its **Agenda mode** switch is on. It is a recorded per-session setting
 like Hypermedia and Pack mode (`config.agenda`, `sessionAgendaEnabled`; absent means OFF, but a new ferret records ON
 from the machine default below), switched from the
-ferret's **Actions › Agenda mode** toggle or `fy notify agenda on|off`, and it takes effect at the ferret's
-next launch. With it off the ferret is told only the notify rule and the session summary carries no
-`agendaMode`, so the chat draws no agenda chip. With it on, the chip above the composer says how many of the ferret's
+ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mode on|off --ferret <id>`. **It holds at once, with no restart:**
+
+- A running ferret hears it with its **next message**, whoever sends it: one line of Ferretry's stands under those words in the same delivery and
+  starts no turn ([message-delivery.md](message-delivery.md#a-note-that-goes-with-the-next-message)). A ferret that starts with it off reads the
+  same line at the end of its instructions; the agenda's own text is chosen for the whole machine and still stands above it. A stopped ferret is
+  left the line too, so one from before the stop is never told as the newest. After a compaction the page of `fy agenda all` says how the switch
+  stands now (`agendaMode` of `GET /v1/agendas?ferret=`), because the words of the start stand again then.
+- From the press on, also in the middle of a turn, the ferret's **own new item is refused** (409 `agenda_off`) and it is told to say all of it in
+  the chat. Its open items stay: they may be rewritten and finished. A notice, a value to type, an approval and a Request are never refused, and
+  neither is anything the owner, the Warden or the machine raises.
+- Off, nothing reminds the ferret of an agenda at the end of a turn. Its open items keep their place in the chat and in the Inbox, and an answer
+  on one still reaches it; one it leaves unanswered is still called to mind.
+
+With it on, the chip above the composer says how many of the ferret's
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog

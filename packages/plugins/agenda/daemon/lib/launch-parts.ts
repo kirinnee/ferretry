@@ -1,3 +1,4 @@
+import { modeLine } from './agenda-mode.ts';
 import type { CompactionExtras, LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
 
 /** The pane's agenda variable (read by `instructions` and the agenda prompt section): `1` told, `0` not told. */
@@ -5,10 +6,17 @@ const AGENDA_ENV = 'FY_AGENDA';
 
 /**
  * `launch.parts`: what a launch says about agenda mode. `FY_AGENDA` follows the switch recorded for the ferret (or the
- * machine default when none was), so the pane is told what every surface shows and Ferrets records it for `instructions`.
+ * machine default when none was), so the pane is told what every surface shows and Ferrets records it for `instructions`. A lead that starts with
+ * it off reads that at the end of its instructions: the agenda's own text is chosen for the whole machine and still stands above.
  */
 export const agendaLaunchPart = (enabled: (ferret: string) => Promise<boolean>): LaunchPartSource => ({
-  parts: async spec => [{ kind: 'env', env: { [AGENDA_ENV]: (await enabled(spec.ferret)) ? '1' : '0' } }],
+  parts: async ({ ferret, role }): Promise<readonly LaunchPart[]> => {
+    const on = await enabled(ferret);
+    return [
+      { kind: 'env', env: { [AGENDA_ENV]: on ? '1' : '0' } },
+      ...(on || role !== 'lead' ? [] : [{ kind: 'instruction' as const, id: 'agenda-off', text: modeLine(false) }]),
+    ];
+  },
 });
 
 /** The owner's rules, which a helper writes down too. Where `fy agenda all` can be printed, the page stands below the list instead. */

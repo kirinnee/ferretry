@@ -135,6 +135,31 @@ test('a reveal whose FIRST refusal already names its act and staged subject is a
   expect(sends()).toHaveLength(2);
 });
 
+test('a press whose caller gave it up while the passkey was asked for is never sent again, also when the passkey comes after all', async () => {
+  const { fake, asked } = handler([true]);
+  const answered = fake.confirm;
+  let confirm: () => void = () => undefined;
+  fake.confirm = async (...args) => {
+    await new Promise<void>(resolve => {
+      confirm = resolve;
+    });
+    return await answered(...args);
+  };
+  const { client, sends } = daemon([STEP_UP, OK], fake, { signalAware: true });
+  await client.start();
+  const givenUp = new AbortController();
+  const pressed = client
+    .forPackage('board')
+    .call('POST /v1/board', { body: { title: 'x' }, signal: givenUp.signal })
+    .catch(error => error);
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(sends()).toHaveLength(1);
+  givenUp.abort();
+  confirm();
+  expect(await pressed).toBeInstanceOf(Error);
+  expect([asked.length, sends().length]).toEqual([1, 1]);
+});
+
 test('a refusal naming a different act does not get an escalation retry', async () => {
   const { fake, asked } = handler([true, true]);
   fake.need = refusal =>

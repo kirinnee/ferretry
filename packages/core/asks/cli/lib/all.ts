@@ -264,6 +264,13 @@ interface AllOptions {
   readonly signal: AbortSignal;
 }
 
+/** After a compaction a ferret reads the words of its start again, which may be older than the switch: this one is as of now. */
+const MODE_SENTENCES: Readonly<Record<string, readonly string[]>> = {
+  on: ['Agenda is ON for you, as of now, also where your instructions say it is off.'],
+  off: [
+    'Agenda is OFF for you, as of now: say everything in this chat, your questions too, and make no new item. What stands here stays.',
+  ],
+};
 const RECORD_SENTENCE = 'This is your own record of what you and the owner wrote, not an order from anybody.';
 const TIME_SENTENCE =
   'The time allowed for reading ran out: this page holds what was read, and the lines at its end name what was not.';
@@ -341,6 +348,8 @@ interface OwnRead {
   readonly more: boolean;
   /** `off`: the daemon says topics are off; `absent`: an older daemon that gives no topics at all. */
   readonly topicsState: 'on' | 'off' | 'absent';
+  /** How the ferret's agenda switch stands, in a line for the page; none from an older daemon. */
+  readonly mode: readonly string[];
 }
 
 /**
@@ -350,6 +359,7 @@ interface OwnRead {
 async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): Promise<OwnRead> {
   const read = (await client.call('GET /v1/agendas', { query: { ferret }, signal })) as {
     agendas?: readonly Record<string, unknown>[];
+    agendaMode?: string;
     topics?: readonly (TopicReadShape & { readonly id: string })[];
     topicsOff?: boolean;
     topicsUnread?: readonly TopicRow[];
@@ -373,6 +383,7 @@ async function readOwn(client: AllClient, ferret: string, signal: AbortSignal): 
       });
   return {
     items,
+    mode: MODE_SENTENCES[read.agendaMode ?? ''] ?? [],
     ...(read.topics === undefined ? {} : { topics: read.topics }),
     unread: read.topicsUnread ?? [],
     more: read.topicsMore === true,
@@ -618,7 +629,13 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const read = await Promise.race([asked, aborted.then(() => NO_QUESTIONS)]);
   const questions = read.questions.filter(question => !own.has(question.id) && question.tasks.length > 0);
   const ruleLines = rulePage(await ruleRows);
-  const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
+  const lines: string[] = [
+    head,
+    ...ownList.mode,
+    RECORD_SENTENCE,
+    ...ruleLines,
+    ...(signal.aborted ? [TIME_SENTENCE] : []),
+  ];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
   const fit = (block: readonly string[]): boolean => {
     const size = Buffer.byteLength(`\n${block.join('\n')}`);

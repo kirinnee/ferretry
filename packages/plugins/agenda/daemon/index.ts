@@ -13,6 +13,7 @@ import {
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { RequestReminderSchema } from '@ferretry/plugin-logins/contract';
+import { carriedNoteId, withoutCarriedNotes } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   AGENDA_CONFIG,
@@ -125,6 +126,18 @@ export default implementDaemon(manifest, {
       },
       write: async (ferret, enabled, at) => await modeStore.write(ferret, enabled, at),
       now: () => String(clock.now()),
+      tell: async (ferret, line, at) => {
+        const kept = await uses.conversation
+          .current()
+          ?.send(
+            ferret as FerretId,
+            { kind: 'agenda', delivery: 'with-next' },
+            { message: line, sendId: carriedNoteId(`agenda-mode-${ferret}`, at) },
+          );
+        if (kept?.ok === false)
+          warn(`agenda could not leave ${ferret} the line about its switch: ${kept.error.message}`);
+        return kept?.ok === true;
+      },
     });
 
     const setMode = async (ferret: FerretId, enabled: boolean) => {
@@ -217,7 +230,14 @@ export default implementDaemon(manifest, {
         },
         tail: async (ferret, limit) => {
           const read = await uses.conversation.current()?.transcriptEvents(ferret as FerretId, { limit });
-          return read?.ok === true ? read.value.events : [];
+          // The line a switch left under a message is not the sender's.
+          return read?.ok === true
+            ? read.value.events.map(event =>
+                event.kind === 'message' && event.role === 'user'
+                  ? { ...event, text: withoutCarriedNotes(event.text) }
+                  : event,
+              )
+            : [];
         },
         send: async (ferret, sendId, message) => {
           const sent = await uses.conversation
@@ -362,6 +382,10 @@ export default implementDaemon(manifest, {
         // The session archive (Ferrets): whether a ferret's own board holds an open item. Off until the owner names an
         // age; a board that cannot be read keeps that ferret live.
         'session.archive-keeps': () => [{ id: 'agenda', item: agendaArchiveKeeps(asks) }],
+        // Asks refuses a ferret's new item while its agenda is off.
+        'agenda.modes:agenda': {
+          on: async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode,
+        },
         // What a launch says about agenda mode: FY_AGENDA follows the ferret's switch (or the machine default).
         'launch.parts': () => {
           const enabled = async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode;
