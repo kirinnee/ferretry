@@ -291,12 +291,13 @@ describe('the surfaces', () => {
 
 describe('the Agenda screen’s one page', () => {
   it('is one page: no tab, and an old ?place= address (topics or log) is the Inbox, the address left as it was', async () => {
+    goTo(`/d/${DAEMON}/agenda?place=topics`);
     const table = tableOf(world(), DAEMON);
     const Screen = createAgendaScreen(table.runtime);
     const root = await draw(<Screen {...screenProps()} />);
     expect(root.querySelector('[data-places-nav]')).toBeNull();
     expect(root.querySelector('[data-current-place="inbox"]')).not.toBeNull();
-    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda?place=topics`);
   });
 
   it('opens a task a search found only when Board is installed', async () => {

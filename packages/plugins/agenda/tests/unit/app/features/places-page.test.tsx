@@ -158,11 +158,10 @@ describe('Requests', () => {
     expect(opened.asks).toEqual(['ferret-1/A7']);
   });
 
-  it('says plainly when nothing is stopped, only after a live read reached the end', async () => {
+  it('draws no Requests group at all when nothing is stopped', async () => {
     const { root } = await draw({ open: [row(1)] });
-    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe(
-      'No Requests. Nothing is stopped, waiting on you.',
-    );
+    expect(root.querySelector('[data-place-group="requests"]')).toBeNull();
+    expect(root.querySelector('.fy-requests-group')).toBeNull();
   });
 });
 

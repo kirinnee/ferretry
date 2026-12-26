@@ -15,7 +15,7 @@ import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
 import { isHeldChange } from './held-change.ts';
 
-export const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
+const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
 
 export const PLACE_LABELS: Readonly<Record<Place, string>> = {
@@ -46,15 +46,8 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
 /** The topics you follow. */
 export const TOPICS_QUERY: AskQuery = { state: ['open'], type: ['topic'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
+/** Closed agendas, newest first: the Inbox's Done filter. */
 export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Archived topics, newest first: the Log's second source. */
-export const ARCHIVED_QUERY: AskQuery = {
-  state: ['archived'],
-  type: ['topic'],
-  sort: '-at',
-  limit: AGENDA_FIRST_PAGE,
-};
 
 // ─── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
 

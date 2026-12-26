@@ -101,32 +101,65 @@ afterAll(async () => {
 const WITH_AGENDA = '[data-asks-page]';
 const WITHOUT_AGENDA = '[data-waiting-on-you]';
 
-test('the Inbox stays, and the page under it follows the Agenda switch on -> off -> on with no reload', async () => {
+/** The Inbox entry of the menu (the drawer on a phone): where it leads, read with the drawer open and shut again. */
+const inboxEntry = async (): Promise<string | null> => {
+  await page.click('button[aria-label="Menu"]');
+  await page.waitForSelector('nav[data-nav="dock"] .fy-nav__item', { timeout: 30_000 });
+  const entry = page.locator('nav[data-nav="dock"] .fy-nav__item', { hasText: 'Inbox' });
+  expect(await entry.count(), 'one Inbox entry, never two').toBe(1);
+  const href = await entry.first().evaluate(node => (node.closest('a') ?? node).getAttribute('href'));
+  await page.keyboard.press('Escape');
+  return href;
+};
+
+const openInbox = async (): Promise<void> => {
+  await page.click('button[aria-label="Menu"]');
+  await page.locator('nav[data-nav="dock"] .fy-nav__item', { hasText: 'Inbox' }).first().click();
+};
+
+test('the Inbox entry stays, and its page follows the Agenda switch on -> off -> on with no reload', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(inboxUrl());
-  await pageSettled(page);
+  await page.locator('[data-ask]').first().waitFor({ timeout: 90_000 });
+  await sleep(1_500);
   await closeBanners();
   await page.waitForSelector(WITH_AGENDA, { timeout: 60_000 });
   expect((await page.locator('.fy-asks__title').first().innerText()).trim()).toBe('Inbox');
   await shot('switch-1-agenda-on');
-  const entries = () => page.getByRole('link', { name: /^Inbox/u }).count();
-  const before = await entries();
-  expect(before).toBeGreaterThan(0);
-  // A marker that a reload would clear: the page must change under it, not be loaded again.
+  const entryOn = await inboxEntry();
+  expect(entryOn).toMatch(/\/agenda$/u);
+  // A marker that a reload would clear: the pages change under it, the document is never loaded again.
   await page.evaluate(() => {
     (window as unknown as { __noReload: boolean }).__noReload = true;
   });
 
   await switchAgenda('off');
-  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 90_000 });
+  // The entry stays (one Inbox) and now leads to the plain list; the menu follows the switch by itself.
+  await sleep(2_000);
+  let entryOff = await inboxEntry();
+  for (let tries = 0; tries < 20 && !/\/inbox$/u.test(entryOff ?? ''); tries += 1) {
+    await sleep(3_000);
+    entryOff = await inboxEntry();
+  }
+  expect(entryOff, 'the entry leads to the Inbox without an Agenda').toMatch(/\/inbox$/u);
+  await openInbox();
+  await page.waitForSelector(WITHOUT_AGENDA, { timeout: 60_000 });
   expect((await page.locator('h1').first().innerText()).trim()).toBe('Inbox');
-  expect(await entries(), 'the entry stays while the Agenda is off').toBe(before);
   expect(await page.locator(WITH_AGENDA).count()).toBe(0);
+  await sleep(1_000);
   await shot('switch-2-agenda-off');
 
   await switchAgenda('on');
-  await page.waitForSelector(WITH_AGENDA, { timeout: 90_000 });
+  let entryBack = await inboxEntry();
+  for (let tries = 0; tries < 20 && !/\/agenda$/u.test(entryBack ?? ''); tries += 1) {
+    await sleep(3_000);
+    entryBack = await inboxEntry();
+  }
+  expect(entryBack, "the entry leads to the Agenda's Inbox again").toMatch(/\/agenda$/u);
+  await openInbox();
+  await page.waitForSelector(WITH_AGENDA, { timeout: 60_000 });
   expect(await page.locator(WITHOUT_AGENDA).count()).toBe(0);
-  expect(await entries(), 'the entry stays when the Agenda is back').toBe(before);
+  await sleep(1_000);
   await shot('switch-3-agenda-on-again');
   expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
 });

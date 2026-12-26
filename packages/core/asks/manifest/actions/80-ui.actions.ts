@@ -6,10 +6,10 @@ export default manifestFragment({
     screens: [
       // The address notifications and old links name: always there; with the Agenda on it points at the Inbox that is the Agenda.
       screen('asks', { path: 'asks', title: 'Inbox' }),
-      // THE ONE INBOX with no Agenda: the same entry in the same place with the same name as the Agenda's page, and the Agenda's own addresses lead
-      // here while it is off (a person standing on an agenda page, an old link, a notification). While the Agenda is on this is no place at all.
+      // THE ONE INBOX with no Agenda: the same entry in the same place with the same name as the Agenda's page (`nav.insteadOf`: while the Agenda is
+      // on this is no place at all). Its own address: the router picks a screen by its path alone, so it may not share one with the Agenda's.
       screen('inbox', {
-        path: 'agenda/:ferret?/:ask?',
+        path: 'inbox',
         title: 'Inbox',
         nav: { label: 'Inbox', icon: 'inbox', order: 11, insteadOf: 'agenda.agenda' },
       }),
