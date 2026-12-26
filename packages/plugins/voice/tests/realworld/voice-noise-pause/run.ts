@@ -23,6 +23,10 @@ import { DiskFiles, nativeFor, nativeHost } from '../disk-files.ts';
 
 const RATE = 16_000;
 const LEVELS = [0.03, 0.08, 0.2] as const;
+/** The person's own turn level for the noise table (RMS of the loudest half second), and the noises' offsets from it. */
+const PERSON = 0.08;
+const OFFSETS_DB = [6, 0, -6, -12, -18, -26] as const;
+const dbOf = (ratio: number): number => 20 * Math.log10(ratio);
 const clipsDir = process.env.FY_NOISE_CLIPS ?? '';
 const outDir = process.env.FY_NOISE_OUT ?? '/tmp/voice-noise-pause';
 if (!existsSync(join(clipsDir, 'noise'))) throw new Error(`FY_NOISE_CLIPS=${clipsDir} has no noise/: run prepare.sh`);
@@ -227,11 +231,20 @@ for (const kind of readdirSync(join(clipsDir, 'noise')).sort())
   });
 for (const kind of ['fan', 'music'] as const)
   noiseKinds.push({ name: kind, clips: synthetic(kind), source: 'made up' });
+// Speech-like sound without words: a voice played BACKWARDS (the voice detector and the engine hear words in it).
+const voiceFiles = filesOf(join(clipsDir, 'speech'));
+const voiceClips = voiceFiles.map(readF32);
+noiseKinds.push({
+  name: 'voice backwards',
+  clips: voiceClips.slice(0, 12).map(v => Float32Array.from(v.subarray(0, 5 * RATE)).reverse()),
+  source: 'LibriSpeech reversed',
+});
 
 const noiseRows: string[] = [];
 const noiseJson: unknown[] = [];
 for (const kind of noiseKinds) {
-  for (const level of LEVELS) {
+  for (const offset of OFFSETS_DB) {
+    const level = PERSON * 10 ** (offset / 20);
     const line = withRoom(concat(kind.clips.map(c => scaled(c, level))));
     const minutes = line.length / RATE / 60;
     const a = episodes(ruleA(line));
@@ -247,14 +260,34 @@ for (const kind of noiseKinds) {
     };
     noiseJson.push(row);
     noiseRows.push(
-      `| ${kind.name} (${kind.source}) | ${level} | ${row.minutes} | ${row.loudnessPerMin} | ${row.detectorPerMin} |`,
+      `| ${kind.name} (${kind.source}) | ${offset > 0 ? '+' : ''}${offset} dB (${level.toFixed(3)}) | ${row.minutes} | ${row.loudnessPerMin} | ${row.detectorPerMin} |`,
     );
-    process.stderr.write(`noise ${kind.name} ${level}: A ${row.loudnessPerMin}/min, B ${row.detectorPerMin}/min\n`);
+    process.stderr.write(`noise ${kind.name} ${offset} dB: A ${row.loudnessPerMin}/min, B ${row.detectorPerMin}/min\n`);
   }
 }
 
 // ─── speech ───────────────────────────────────────────────────────────────────────────────────────────────────
-const voices = filesOf(join(clipsDir, 'speech')).map(readF32);
+const voices = voiceClips.slice(0, 40);
+// How far the person's own turns differ from each other: each utterance's level against the median of the same speaker's.
+const bySpeaker = new Map<string, number[]>();
+voiceFiles.forEach((file, index) => {
+  const speaker = (file.split('/').pop() ?? '').split('-')[0] ?? '';
+  bySpeaker.set(speaker, [...(bySpeaker.get(speaker) ?? []), levelOf(voiceClips[index] as Float32Array)]);
+});
+const spread: number[] = [];
+const softest: number[] = [];
+for (const levels of bySpeaker.values()) {
+  if (levels.length < 4) continue;
+  const median = quantile(levels, 0.5) as number;
+  const own = levels.map(l => dbOf(l / median));
+  spread.push(...own);
+  softest.push(Math.min(...own));
+}
+const GAPS_DB = [6, 9, 12, 15, 18, 26] as const;
+const spreadRows = GAPS_DB.map(
+  g => `| ${g} dB | ${((spread.filter(d => d < -g).length / Math.max(1, spread.length)) * 100).toFixed(1)} % |`,
+);
+const spreadLine = `${spread.length} turns of ${softest.length} speakers (4 or more turns each); against the median turn of the same speaker: p5 ${(quantile(spread, 0.05) ?? 0).toFixed(1)} dB, softest of each speaker: median ${(quantile(softest, 0.5) ?? 0).toFixed(1)} dB, worst ${Math.min(...softest).toFixed(1)} dB`;
 const onsetMsOf = (x: Float32Array, level: number): number => {
   const u = unitRms(x);
   const first = u.findIndex(v => v >= 0.25 * level);
@@ -307,9 +340,17 @@ const md = [
   `# Noise pause: two rules on the same clips (engine: ${engineKind}, tick ${TICK_MS} ms)`,
   '',
   '## False pauses per minute (one pause = one episode, fires closer than 1 s count once)',
-  '| noise | loudness of its loudest half second (RMS) | minutes | A: loudness rule | B: voice detector |',
+  `Loudness is the RMS of the loudest half second; the person's own turn is ${PERSON}. "Against the person" is how much louder (+) or softer (-) the noise is.`,
+  '| noise | against the person | minutes | A: loudness rule | B: voice detector |',
   '| --- | --- | --- | --- | --- |',
   ...noiseRows,
+  '',
+  "## How far the person's own turns differ (is there a gap at which nothing of the person is lost?)",
+  spreadLine,
+  '',
+  "| a turn this much softer than the speaker's median turn | share of the person's own turns that are softer |",
+  '| --- | --- |',
+  ...spreadRows,
   '',
   '## Time to pause for speech, ms from the first sound of the voice (median / p90)',
   '| loudness of the voice (RMS) | voices | A: loudness rule | B: voice detector (+ tick, + detect call; no link) | detect call ms (median / p90) |',

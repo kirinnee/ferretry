@@ -38,7 +38,7 @@ for category in "${!kinds[@]}"; do
   done
 done
 
-# Voices: every fifth utterance of LibriSpeech dev-clean-2, so about 26 speakers, a few each.
+# Voices: every eighth utterance of LibriSpeech dev-clean-2: about 26 speakers, a few each.
 tarball="${FY_SPEAKER_TARBALL:-}"
 if [[ -z ${tarball} ]]; then
   tarball="${work}/dev-clean-2.tar.gz"
@@ -51,5 +51,5 @@ while IFS= read -r flac; do
   name="$(basename "${flac}" .flac)"
   "${ffmpeg_bin}" -v error -y -i "${flac}" -f f32le -ac 1 -ar 16000 "${out}/speech/${name}.f32"
   count=$((count + 1))
-done < <(find "${work}" -name '*.flac' | sort | awk 'NR % 40 == 1')
+done < <(find "${work}" -name '*.flac' | sort | awk 'NR % 8 == 1')
 echo "prepared noise clips and ${count} utterances in ${out}"
