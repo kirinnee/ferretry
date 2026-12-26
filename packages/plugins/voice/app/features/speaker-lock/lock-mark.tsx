@@ -2,9 +2,16 @@
  * THE SPEAKER LOCK'S MARK (owner 2026-12-21: "should just not take up vertical space"): one small icon in the composer's row
  * beside the call's buttons, with the sentence as its name and tooltip. The panel that reads the machine's snapshots says
  * the state here; the button row draws it. Nothing but the state and our own sentence is held.
+ *
+ * HOW STRICT (owner 2026-12-26): once locked, the mark carries the word of the level (Loose, Normal, Strict) beside the icon, on a phone
+ * too; learning and asking are the icon alone. A press on any of them opens a small menu of the three, upward over the chat, with a
+ * mark at the chosen one. It sets the same choice Settings does and moves nothing. Only its parent decides where it stands.
  */
 import { Fingerprint, Lock, ShieldQuestion } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { type KeyboardEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import type { SpeakerLevel } from '../../../contract/index.ts';
+import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
+import { LEVEL_COUNTS_FROM, LOCK_LEVELS, lockLevelLabel } from './lock-level.ts';
 import './speaker-lock.css';
 
 export interface LockMarkState {
@@ -38,14 +45,72 @@ export function useLockMark(ferretId: string): LockMarkState | undefined {
 
 const ICONS = { learning: Fingerprint, locked: Lock, asking: ShieldQuestion } as const;
 
+/** The three levels as a menu: a press on the mark opens it upward; Escape, a press elsewhere or a choice closes it. */
+function LevelMenu({ level, onPick, onClose }: { readonly level: SpeakerLevel; readonly onPick: (level: SpeakerLevel) => void; readonly onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    const away = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node) || ref.current?.parentElement?.contains(event.target) !== true) onClose();
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [onClose]);
+  const move = (event: KeyboardEvent): void => {
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
+    const at = items.findIndex(item => item === document.activeElement);
+    if (event.key === 'Escape') onClose();
+    else if (event.key === 'ArrowUp') items[(at + items.length - 1) % items.length]?.focus();
+    else if (event.key === 'ArrowDown') items[(at + 1) % items.length]?.focus();
+    else return;
+    event.preventDefault();
+  };
+  return (
+    <div aria-label="How strict" className="fy-speaker-menu" data-speaker-menu="" onKeyDown={move} ref={ref} role="menu">
+      {LOCK_LEVELS.map(choice => (
+        <button
+          aria-checked={choice.level === level}
+          className="fy-speaker-menu__item"
+          data-lock-level={choice.level}
+          key={choice.level}
+          onClick={() => onPick(choice.level)}
+          role="menuitemradio"
+          tabIndex={choice.level === level ? 0 : -1}
+          type="button"
+        >
+          <span className="fy-speaker-menu__label">{choice.label}</span>
+          <span className="fy-speaker-menu__line">{choice.line}</span>
+        </button>
+      ))}
+      <p className="fy-speaker-menu__note">{LEVEL_COUNTS_FROM}</p>
+    </div>
+  );
+}
+
 export function LockMark({ ferretId }: { readonly ferretId: string }) {
   const mark = useLockMark(ferretId);
+  const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
   if (mark === undefined) return null;
   const Icon = ICONS[mark.kind];
+  const word = lockLevelLabel(settings.lockLevel);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: a sighted keyboard user reaches the icon to read what it says
-    <span className="fy-speaker-mark" data-speaker-mark={mark.kind} tabIndex={0} title={mark.sentence}>
-      <Icon aria-hidden="true" size={16} />
+    <span className="fy-speaker-mark" data-speaker-mark={mark.kind}>
+      <button
+        aria-controls={open ? menuId : undefined}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`How strict: ${word}`}
+        className="fy-speaker-mark__button"
+        data-speaker-level={settings.lockLevel}
+        onClick={() => setOpen(previous => !previous)}
+        title={mark.sentence}
+        type="button"
+      >
+        <Icon aria-hidden="true" size={16} />
+        {mark.kind === 'locked' ? <span className="fy-speaker-mark__word">{word}</span> : null}
+      </button>
       <span className="sr-only" data-speaker-status="" role="status">
         {mark.sentence}
       </span>
@@ -53,6 +118,18 @@ export function LockMark({ ferretId }: { readonly ferretId: string }) {
       <span aria-hidden="true" className="fy-speaker-mark__tip">
         {mark.sentence}
       </span>
+      {open ? (
+        <div id={menuId}>
+          <LevelMenu
+            level={settings.lockLevel}
+            onClose={() => setOpen(false)}
+            onPick={lockLevel => {
+              update({ lockLevel });
+              setOpen(false);
+            }}
+          />
+        </div>
+      ) : null}
     </span>
   );
 }
