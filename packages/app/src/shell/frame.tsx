@@ -185,7 +185,7 @@ export function Frame() {
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
-            className={`fy-frame${plan.nav.side === 'bottom' && !bare ? ' fy-frame--nav-bottom' : ''}`}
+            className={`fy-frame${plan.nav.side === 'bottom' && !bare && over === undefined ? ' fy-frame--nav-bottom' : ''}`}
             data-chrome={bare ? 'none' : undefined}
             data-chat-chrome={chat ? '' : undefined}
             data-layout={plan.layoutId}
