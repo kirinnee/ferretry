@@ -1253,6 +1253,14 @@ export class CredentialStatusService {
   /** The usage of a login with no store of ours: the last Check now and the status line's number, the newer one, while their windows run. */
   async #hostUsageOf(subject: CredentialSubject): Promise<CredentialUsage> {
     const signIn = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+    console.error(
+      'A10DBG view id=' +
+        subject.id +
+        ' tracks=' +
+        String(this.#tracksSignIn(subject.resolution)) +
+        ' signIn=' +
+        String(signIn),
+    );
     return chooseCredentialUsage([
       this.#hostUsage(subject, signIn),
       usageStillRunning(await this.#hostPassive(subject, signIn), this.ports.now()),

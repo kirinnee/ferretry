@@ -58,7 +58,18 @@ export default {
         usageIntervalMs: 60_000,
         secretNames: vaultNames,
         // A login kept in the terminal is judged from its own file's expiry and shape (never a token kept).
-        hostFacts: async () => await readHostClaudeCredential(kernel.roots, kernel.paths.home()),
+        hostFacts: async () => {
+          const r = await readHostClaudeCredential(kernel.roots, kernel.paths.home());
+          console.error(
+            'A10DBG hostFacts home=' +
+              kernel.paths.home() +
+              ' outcome=' +
+              r.outcome +
+              ' signIn=' +
+              String('signIn' in r),
+          );
+          return r;
+        },
         // What is left on it: the one use of its token the owner allowed, made in one function and kept nowhere.
         hostUsage: async harness =>
           await readHostSignInUsage(
