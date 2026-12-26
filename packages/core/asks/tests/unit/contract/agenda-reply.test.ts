@@ -85,6 +85,28 @@ describe("readAgendaReply: the ask's own delivery", () => {
     expect(readAgendaReply(info)?.parts[0]).toMatchObject({ kind: 'needs-info', words: 'Which teapot?' });
   });
 
+  test('typed words on an item are an answer with the act clarify, the words whole under it', () => {
+    // The exact text the typed-reply path writes (invented words): the first line, then the words, which may run over several lines.
+    const text =
+      'The owner answered ^A6 (Colour for the garden door): clarify\nGreen, but only the outside.\nNot the frame.';
+    expect(readAgendaReply(text)?.parts).toEqual([
+      {
+        kind: 'answer',
+        items: [{ id: 'A6', title: 'Colour for the garden door' }],
+        act: 'clarify',
+        words: 'Green, but only the outside.\nNot the frame.',
+      },
+    ]);
+  });
+
+  test('on a to-do the ticked and the open steps follow the words, and stay with them', () => {
+    const text =
+      'The owner answered ^A6 (Paint the door): clarify\nStart tomorrow.\ndone: «Buy the paint»\nstill open: «Wash the door»';
+    expect(readAgendaReply(text)?.parts[0]?.words).toBe(
+      'Start tomorrow.\ndone: «Buy the paint»\nstill open: «Wash the door»',
+    );
+  });
+
   test('a dismissal', () => {
     const text = deliveryText('^A2', TITLE, { effect: 'dismiss', text: 'Not needed any more.' }, 'owner');
     expect(readAgendaReply(text)?.parts[0]).toEqual({
