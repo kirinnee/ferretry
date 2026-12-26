@@ -377,3 +377,16 @@ describe('the call decides before its first sound (castiel 2026-12-26; lori 2026
     expect(r.deviceSaid).toEqual([]);
   });
 });
+
+describe('a first install says so (castiel 2026-12-26)', () => {
+  test('a machine that is installing its voice and has none yet: nothing is spoken by the phone, and the sentence says "The voice is still installing."', async () => {
+    const r = rig({ replyVoice: 'installing' });
+    await begin(r);
+    await wait(50);
+    await r.frame({ reply: 'absent' });
+    expect(said(r).sentence).toContain('The voice is still installing.');
+    expect(said(r).sentence).not.toContain('stopped');
+    expect(say(r, 'One.')).toBe(true);
+    expect(r.deviceSaid).toEqual([]);
+  });
+});

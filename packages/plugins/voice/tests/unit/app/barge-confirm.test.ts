@@ -451,16 +451,20 @@ describe('when the person speaks, the old answer never comes back (owner 2026-12
     expect(r.confirm.release()).toBe('resume');
   });
 
-  test("a sent turn when no reply is sounding stops nothing; the stream's first outcome is its own backlog, never acted on", () => {
+  test("a sent turn ends the answer even when no sound of it was heard yet (a slow machine); the stream's first outcome is its own backlog, never acted on (jazmyn 2026-12-26)", () => {
     const quiet = rig();
     start(quiet);
     quiet.turn(undefined, { turn: 1, outcome: 'sent' });
-    expect(quiet.actions).toEqual([]);
+    expect(quiet.actions).toEqual(['retire']);
     const backlog = rig();
     backlog.run(400);
     backlog.turn(undefined, { turn: 3, outcome: 'sent' });
     expect(backlog.actions).toEqual([]);
     backlog.turn(undefined, { turn: 4, outcome: 'sent' });
     expect(backlog.actions).toEqual(['retire']);
+    // The page found no old answer to end (the sent turn's own row is already there): the reply is not marked stopped.
+    backlog.confirm.rearm();
+    backlog.turn(undefined, { turn: 5, outcome: 'sent' });
+    expect(backlog.actions).toEqual(['retire', 'retire']);
   });
 });
