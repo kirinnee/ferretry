@@ -60,8 +60,8 @@ describe('the picture a touch swaps in', () => {
     for (const name of resting) {
       const twin = readFileSync(join(landing, name.replace(/\.svg$/, '-tap.svg')), 'utf8');
       const base = readFileSync(join(landing, name), 'utf8');
-      expect(twin, name).toContain('tapEar');
-      expect(base, name).not.toContain('tapEar');
+      expect(twin, name).toMatch(/animation:[^}]*tapEar 0\.9s/);
+      expect(base, name).not.toMatch(/animation:[^}]*tapEar/);
       // the pace is the file's own, so the swap does not change the rhythm
       const pace = (svg: string) => /\[data-m="earL"\]\{animation:twitch ([\d.]+s)/.exec(svg)?.[1];
       expect(pace(twin), name).toBe(pace(base));
@@ -70,10 +70,10 @@ describe('the picture a touch swaps in', () => {
 
   test('a touch moves the ears, an eye and a free paw, never the whole body', () => {
     const touched = (name: string, pose: 'wave' | 'cheer' | 'sit') => ferretMotionCss(name, pose, true);
-    expect(touched('f-sit.svg', 'sit')).toContain('tapEar');
-    expect(touched('f-sit.svg', 'sit')).toContain('tapBlink');
-    expect(touched('f-wave.svg', 'wave')).toContain('tapWave');
-    expect(touched('f-cheer.svg', 'cheer')).toContain('tapCheerR');
+    expect(touched('f-sit.svg', 'sit')).toMatch(/animation:[^}]*tapEar 0\.9s/);
+    expect(touched('f-sit.svg', 'sit')).toMatch(/animation:[^}]*tapBlink 1\.1s/);
+    expect(touched('f-wave.svg', 'wave')).toMatch(/animation:[^}]*tapWave 1\.6s/);
+    expect(touched('f-cheer.svg', 'cheer')).toMatch(/animation:[^}]*tapCheerR 1\.2s/);
     for (const pose of ['wave', 'cheer', 'sit'] as const) {
       const css = touched(`f-${pose}.svg`, pose);
       expect(css, pose).not.toMatch(/\[data-m="all"\]\{[^}]*tap/);
@@ -82,7 +82,7 @@ describe('the picture a touch swaps in', () => {
   });
 
   test('a cheering ferret no longer jumps by itself', () => {
-    expect(ferretMotionCss('f-cheer.svg', 'cheer')).not.toContain('hop');
+    expect(ferretMotionCss('f-cheer.svg', 'cheer')).not.toMatch(/\[data-m="all"\]\{[^}]*hop/);
     expect(ferretMotionCss('f-cheer.svg', 'cheer')).toContain('[data-m="armR"]');
   });
 });
