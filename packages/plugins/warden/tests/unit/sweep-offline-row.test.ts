@@ -66,6 +66,8 @@ async function world(
     readonly ids?: readonly string[];
     /** The ferrets are owed to the boot pass (the core handed them over after a restart of the computer). */
     readonly ledger?: boolean;
+    /** When the ledger gets the ferrets: at the start (default), only when the test says so, or never. */
+    readonly handoff?: 'start' | 'later' | 'never';
     readonly restarted?: boolean;
     /** How many minutes ago the ferrets ended (default 1). */
     readonly endedAgo?: number;
@@ -124,13 +126,16 @@ async function world(
     },
     journal: { record: () => undefined },
   };
-  for (const id of ids)
-    await recovery?.take(
-      { ask: 'runtime', ferret: ferretId(id), harness: 'claude-code', runtime: 'work' },
-      true,
-      at(0),
-      'boot-2',
-    );
+  const handOver = async () => {
+    for (const id of ids)
+      await recovery?.take(
+        { ask: 'runtime', ferret: ferretId(id), harness: 'claude-code', runtime: 'work' },
+        true,
+        at(0),
+        'boot-2',
+      );
+  };
+  if ((options.handoff ?? 'start') === 'start') await handOver();
   const subject = harness({
     config: options.config ?? allowed(),
     now: () => n.w.now,
@@ -147,7 +152,7 @@ async function world(
   };
   const waiting = () =>
     (subject.state().actions ?? []).filter(action => action.detail.includes('waits because the internet is down'));
-  return { n, subject, resumed, told, rounds, waiting, force };
+  return { n, subject, resumed, told, rounds, waiting, force, handOver };
 }
 
 describe('the waiting row, while the internet is away', () => {
@@ -284,6 +289,54 @@ describe('the waiting row, while the internet is away', () => {
     const w = await world({ state: { revive: { ...EMPTY_REVIVE_STATE, armedAt: at(0) } } });
     await w.rounds(2);
     should(w.waiting()).eql([]);
+  });
+
+  it('should write the row once the core has handed the ferret over, though the first round ran before it did', async () => {
+    const w = await world({ ledger: true, handoff: 'later' });
+    // The first round of a new daemon: the ledger does not have the ferrets yet. No row, and no mark that would hide the later one.
+    await w.rounds(1);
+    should(w.waiting()).eql([]);
+    should(Object.keys(w.subject.state().revive?.refused ?? {})).eql([]);
+    await w.handOver();
+    await w.rounds(1);
+    should(
+      w
+        .waiting()
+        .map(row => row.sessionId)
+        .sort(),
+    ).eql(['s1', 's2']);
+    await w.rounds(2);
+    should(w.waiting()).have.length(2);
+    should(w.resumed).eql([]);
+  });
+
+  it('should write no row, and not throw, for a ferret the ledger never gets', async () => {
+    const w = await world({ ledger: true, handoff: 'never' });
+    await w.rounds(3);
+    should(w.waiting()).eql([]);
+    should(w.resumed).eql([]);
+  });
+
+  it('should write the row once a cause record that could not be read can be read', async () => {
+    let readable = false;
+    const w = await world({
+      restarted: false,
+      causes: () => {
+        if (!readable) throw new Error('cause record unreadable');
+        return ranUnder('boot-2');
+      },
+    });
+    await w.rounds(2);
+    should(w.waiting()).eql([]);
+    should(Object.keys(w.subject.state().revive?.refused ?? {})).eql([]);
+    readable = true;
+    await w.rounds(2);
+    should(
+      w
+        .waiting()
+        .map(row => row.sessionId)
+        .sort(),
+    ).eql(['s1', 's2']);
   });
 
   it('should write no row for a death too old for the revive window (and not in the ledger)', async () => {
