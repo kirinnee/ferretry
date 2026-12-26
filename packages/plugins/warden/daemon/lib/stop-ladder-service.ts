@@ -47,6 +47,7 @@ import {
   type StopAckResult,
   type StopsMemory,
 } from './stop-points.ts';
+import { instantMs } from './time.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** What the owner's joint item is told: one line per stop that waits for them and has no card of its own. */
@@ -324,11 +325,16 @@ export class StopLadderService {
           // One who could not be asked for a whole step (held, or no confirmed delivery) is written into THESE stops as asked at that
           // time: his step is over, the next one up is asked, his late answer still counts. Finished work keeps trying.
           if (this.ports.nowMs() - since >= STOP_STEP_MS) {
-            const numbers = question.numbers.filter(
-              number => Object.values(memory.points).find(point => point.number === number)?.stop.finished !== true,
-            );
+            // Only the stops that were part of the question when it first failed: one that joined later has had no step of its own yet.
+            const numbers = question.numbers.filter(number => {
+              const point = Object.values(memory.points).find(each => each.number === number);
+              return point !== undefined && point.stop.finished !== true && (instantMs(point.openedAt) ?? 0) <= since;
+            });
             this.unaskable.delete(question.parent.id);
-            if (numbers.length > 0) memory = await this.put(markAsked(memory, { ...question, numbers }, since), nowMs);
+            if (numbers.length > 0) {
+              const given = { ...question, numbers };
+              memory = await this.put(markPassedOver(markAsked(memory, given, since), given), nowMs);
+            }
           }
         }
       }
