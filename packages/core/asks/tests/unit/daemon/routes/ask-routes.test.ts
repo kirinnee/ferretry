@@ -511,7 +511,7 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
-    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(400);
   });
 
   test('an ask raised by a lead is tied to the task Board says it focuses on, and an unknown ferret has no board', async () => {

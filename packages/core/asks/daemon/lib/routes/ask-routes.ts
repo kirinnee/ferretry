@@ -61,6 +61,19 @@ import type { AskDb } from '../store/rows.ts';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
+
+/** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
+const REMOVED_ACTIONS: ReadonlySet<string> = new Set([
+  'edit',
+  'progress',
+  'needs-info',
+  'discuss',
+  'surface',
+  'rest',
+  'log',
+  'merge',
+  'split',
+]);
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
@@ -722,6 +735,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         `\`fy agenda answer\` is gone: answer the owner by rewriting the item, ${ANSWER_ON_ITEM}: fy agenda show <id> --yaml > f, edit f, fy agenda put <id> --file f`,
         'gone',
       );
+    // The verbs of the old board are not verbs of this build: refused as an invalid request (never reaching a handler), whatever the body says.
+    if (raw.action !== undefined && REMOVED_ACTIONS.has(raw.action))
+      throw new NoEffectError(400, `"${raw.action}" is not a verb of this build`, 'invalid_request');
     const parsed = AgendaActionRequestSchema.safeParse(raw);
     if (!parsed.success)
       throw new NoEffectError(
@@ -794,8 +810,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       }
     } else if (request.action === 'snooze') {
       await asks.snooze(ref, { until: InstantSchema.parse(request.until) }, meta);
-    } else {
+    } else if (request.action === 'unsnooze') {
       await asks.snooze(ref, { until: null }, meta);
+    } else {
+      throw new NoEffectError(400, 'that is not a verb of this build', 'invalid_request');
     }
     return jsonResponse(await snapshotFor(call, ferret));
   });
