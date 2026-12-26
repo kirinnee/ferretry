@@ -17,9 +17,9 @@ import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
  * `afterAll` (a hook cannot be registered from inside `beforeAll`), which stops the daemon and removes the home.
  */
 
-const ROOT = join(import.meta.dir, '../../../../..');
-const FYD = join(ROOT, 'packages/core/kernel/host/fyd.ts');
-const FY = join(ROOT, 'packages/cli/bin/fy.ts');
+let ROOT = process.env.RIG_BEFORE ?? join(import.meta.dir, '../../../../..');
+const fydOf = () => join(ROOT, 'packages/core/kernel/host/fyd.ts');
+const fyOf = () => join(ROOT, 'packages/cli/bin/fy.ts');
 const STAMP = '2026-11-13T00:00:00.000Z';
 const READY_MS = 90_000;
 
@@ -40,6 +40,7 @@ interface RanFy {
 
 export interface RealDaemon {
   readonly home: string;
+  program(root: string): Promise<void>;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
   /**
@@ -142,8 +143,9 @@ export async function bootRealDaemon(
   // A restart is the CLI's, so the daemon it starts is its own process: one `fyd` wrapper it can launch by path.
   const wrapper = join(root, 'fyd-wrapper.sh');
   // Offline, and gone when this test process is (even if it is killed before its teardown): one recipe for every spawner.
-  const launch = testDaemon(FYD, options.preload === undefined ? [] : [options.preload]);
-  const fyd = [...launch.cmd];
+  const recipe = () => testDaemon(fydOf(), options.preload === undefined ? [] : [options.preload]);
+  let launch = recipe();
+  let fyd = [...launch.cmd];
   if (options.restartable === true) {
     await writeFile(wrapper, `#!/bin/sh\nexec ${fyd.map(word => `'${word}'`).join(' ')} "$@"\n`, { mode: 0o755 });
   }
@@ -232,7 +234,7 @@ export async function bootRealDaemon(
       headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
       body: JSON.stringify({
         path: 'connections.yaml',
-        text: `direct:\n  host: 127.0.0.1\n  port: 0\n`,
+        text: `direct:\n  host: 127.0.0.1\n  port: 0\nrelay:\n  - source: discovery\n    enabled: false\n`,
       }),
     });
     if (!put.ok) throw new Error(`naming the port failed (${String(put.status)}): ${await put.text()}`);
@@ -253,6 +255,13 @@ export async function bootRealDaemon(
     home,
     dispose,
     halt: async () => await stop(child),
+    program: async root => {
+      ROOT = root;
+      launch = recipe();
+      fyd = [...launch.cmd];
+      await writeFile(wrapper, '#!/bin/sh\nexec ' + fyd.map(word => "'" + word + "'").join(' ') + ' "$@"\n', { mode: 0o755 });
+      ({ child, url, admin } = await start());
+    },
     async resume() {
       ({ child, url, admin } = await start());
     },
@@ -274,7 +283,7 @@ export async function bootRealDaemon(
     tokenOf: ferret => tokens[ferret] ?? '',
     async fy(actor, args) {
       const proc = Bun.spawn({
-        cmd: [process.execPath, FY, ...args],
+        cmd: [process.execPath, fyOf(), ...args],
         cwd: ROOT,
         env: {
           ...base,
