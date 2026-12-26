@@ -215,6 +215,45 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   expect(await count()).toBe('1 of 6');
   if (shots !== undefined) await page.screenshot({ path: `${shots}/deck-390.jpg`, type: 'jpeg', quality: 80 });
 
+  // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
+  // message box stay in sight, and a finger that goes up on the words brings its last answer above the box.
+  await page.setViewportSize({ width: 360, height: 480 });
+  await sleep(700);
+  const places = () =>
+    page.evaluate(() => {
+      const at = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return box === undefined ? null : { top: Math.round(box.top), bottom: Math.round(box.bottom) };
+      };
+      return {
+        screen: window.innerHeight,
+        head: at(document.querySelector('[data-deck] .fy-ask-head')),
+        box: at(document.querySelector('[data-deck] [data-ask-reply]')),
+        last: at([...document.querySelectorAll('[data-deck] .fy-ask-choice')].at(-1)),
+      };
+    });
+  const before = await places();
+  if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
+  expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
+  expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
+  for (let pull = 0; pull < 4; pull += 1) {
+    const from = before.box.top - 30;
+    await touch('touchStart', 150, from);
+    // A thumb: up, and a little sideways.
+    for (let step = 1; step <= 10; step += 1) await touch('touchMove', 150 + step * 2, from - step * 14);
+    await touch('touchEnd');
+    await sleep(500);
+  }
+  const after = await places();
+  expect(after.last?.bottom, 'the last answer is above the message box').toBeLessThanOrEqual(after.box?.top ?? 0);
+  expect({ head: after.head, box: after.box }, 'the head and the box did not move').toEqual({
+    head: before.head,
+    box: before.box,
+  });
+  expect(await title()).toBe('Where the holiday photos live');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sleep(700);
+
   // The finger says what letting go does, and a short drag does nothing.
   await drag(BODY, -90, 0, false);
   await sleep(300);
