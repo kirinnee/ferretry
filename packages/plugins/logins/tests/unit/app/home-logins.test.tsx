@@ -154,6 +154,16 @@ describe('leftCard: what is left', () => {
     expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'held', state: 'Paused by your limit' }] });
   });
 
+  it('says "Out of quota" where the provider says it is spent and no window shows 0', () => {
+    const spent = login({
+      id: 'spent',
+      label: 'spent',
+      email: undefined,
+      usage: { fiveHour: {}, weekly: {}, provider: provider({ exhausted: true }) },
+    });
+    expect(leftCard([spent], NOW)).toMatchObject({ kind: 'rows', rows: [{ id: 'spent', state: 'Out of quota' }] });
+  });
+
   it('says "Switched off" for a login that is switched off, with no number, after the others', () => {
     const card = leftCard([used('off', 10, 20, { disabled: { source: 'login' } }), used('on', 40, 50)], NOW);
     expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'on' }, { id: 'off', state: 'Switched off' }] });
