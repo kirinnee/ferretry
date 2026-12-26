@@ -34,6 +34,7 @@ describe('requestMark', () => {
       ['mcp', 'mcp.sign-in:linear'],
       ['mcp', 'mcp.evening:2026-12-25'],
       ['kernel', 'config-held:warden.yaml:abc'],
+      ['kernel', 'config-held-set:f1'],
       ['conversation', 'conversation.prompt:p:permission:aa:bb'],
       ['conversation', 'conversation.prompt:p:dialog:aa'],
       ['conversation', 'conversation.prompt:g:f1'],

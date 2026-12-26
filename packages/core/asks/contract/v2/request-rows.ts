@@ -25,8 +25,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   vault: ['vault.input:*'],
   // Approve on your phone, a device code, a sign-in's plan, a password change, an SSH key.
   accounts: ['accounts.*'],
-  // A setting the machine holds until the owner allows it.
-  kernel: ['config-held:*'],
+  // A setting the machine holds until the owner allows it, or one approval for all that one ferret changed.
+  kernel: ['config-held:*', 'config-held-set:*'],
   // A login that ended: always a Request, one for each login.
   logins: ['logins.login-ended:*'],
   // A ferret that waits for the yes to a merge or a push is NOT here, on purpose: the owner decides about content there, so it is an item with

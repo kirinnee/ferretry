@@ -122,8 +122,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* No wider than its words: beside them the row takes the press. */
 .fy-inbox-row__meta > .fy-topic-text {
   flex: 1 1 0;
+  max-width: max-content;
 }
 .fy-inbox-row__meta > .fy-ask-row__age {
   flex-shrink: 100;
