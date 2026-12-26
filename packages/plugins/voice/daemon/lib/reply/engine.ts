@@ -44,6 +44,8 @@ export interface ReplyEngineParts {
   readonly clock: Pick<Clock, 'after'>;
   /** What this machine is called, read at each use (the owner can rename it while the daemon runs). */
   readonly machine: () => string;
+  /** How fast the voice speaks (`replyVoice.speed` of `voice.yaml`), read at each line so a change is heard from the next sentence. Absent: 1.0. */
+  readonly speed?: () => number;
   /** Starts one reply thread. */
   readonly start: (kind: RuntimeKind) => ReplyThread;
   readonly log: {
@@ -548,7 +550,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async speak(text: string): Promise<ReplySpeech> {
     const loaded = await this.ensureLoaded();
     try {
-      const spoken = await this.speakOn(loaded, text);
+      const spoken = await this.speakOn(loaded, text, this.parts.speed?.() ?? 1);
       // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
       this.parts.log.info('voice.reply.spoke', {
         engine: loaded.kind,
@@ -561,8 +563,14 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
     }
   }
 
-  private async speakOn(loaded: Loaded, text: string): Promise<ReplySpeech> {
-    const reply = await loaded.thread.call({ kind: 'speak', text, speaker: REPLY_SPEAKER_ID });
+  /** `speed` is 1.0 for the install's own proof: its measured "× the time it lasts" is the voice's, whatever the setting. */
+  private async speakOn(loaded: Loaded, text: string, speed = 1): Promise<ReplySpeech> {
+    const reply = await loaded.thread.call({
+      kind: 'speak',
+      text,
+      speaker: REPLY_SPEAKER_ID,
+      ...(speed === 1 ? {} : { speed }),
+    });
     if (reply.kind !== 'speak') throw new VoiceEngineError('load_failed', SENTENCES.load_failed);
     this.stops.clear();
     // A count and a reason only: what was said never reaches a log.

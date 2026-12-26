@@ -110,7 +110,14 @@ class FakeThread implements ReplyThread {
 }
 
 function build(
-  options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failSpeak?: boolean; failLoad?: boolean } = {},
+  options: {
+    fetchStatus?: number;
+    tamper?: boolean;
+    freeDisk?: number;
+    failSpeak?: boolean;
+    failLoad?: boolean;
+    speed?: () => number;
+  } = {},
 ) {
   const files = new Files();
   files.free = options.freeDisk;
@@ -128,6 +135,7 @@ function build(
     },
     files,
     machine: () => 'Studio Mac',
+    ...(options.speed === undefined ? {} : { speed: options.speed }),
     clock: {
       after: (delay, fn) => {
         const timer = { delay, fn, cancelled: false };
@@ -269,6 +277,28 @@ describe('the reply voice: use', () => {
       { kind: 'speak', text: 'Let me check.', speaker: REPLY_SPEAKER_ID },
       { kind: 'speak', text: 'And again.', speaker: REPLY_SPEAKER_ID },
     ]);
+  });
+
+  test("the computer's voice speed rides each line, read at that line, and the install's own proof stays at 1.0", async () => {
+    let speed = 1.5;
+    const built = build({ speed: () => speed });
+    await built.engine.install();
+    await built.engine.settled();
+    // The install's proof line is spoken at 1.0 whatever the setting: its "× the time it lasts" is the voice's.
+    const proof = built.threads[0]?.requests.filter(request => request.kind === 'speak') ?? [];
+    expect(proof).toEqual([expect.objectContaining({ kind: 'speak' })]);
+    expect(proof[0]).not.toHaveProperty('speed');
+    await built.engine.speak('First.');
+    speed = 0.8; // changed in Settings: the next sentence, no restart
+    await built.engine.speak('Second.');
+    const speaks = built.threads.flatMap(thread => thread.requests).filter(request => request.kind === 'speak');
+    expect(speaks.slice(-2)).toEqual([
+      { kind: 'speak', text: 'First.', speaker: REPLY_SPEAKER_ID, speed: 1.5 },
+      { kind: 'speak', text: 'Second.', speaker: REPLY_SPEAKER_ID, speed: 0.8 },
+    ]);
+    expect(built.threads.flatMap(thread => thread.requests).filter(request => request.kind === 'load')).toHaveLength(
+      built.threads.length,
+    ); // one load per thread: the speed never reloads the voice
   });
 
   test('a line the voice can say nothing of is no sound and one log line with a count and a reason, never the words', async () => {

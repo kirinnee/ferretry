@@ -52,6 +52,17 @@ export const DEFAULT_VOICE_CLEANUP_PROMPTS: Readonly<Record<Exclude<VoiceCleanup
     'Rewrite the dictated text into clear, well-formed sentences with correct spelling, punctuation and capitalization. Keep the same meaning and every fact; do not add, answer or explain anything.',
 };
 
+/** The speed of this machine's own reply voice (Kokoro): 1.0 is the voice as it is, the least 0.8, the most 2.0, in steps of 0.1. */
+export const REPLY_SPEED_MIN = 0.8;
+export const REPLY_SPEED_MAX = 2;
+export const REPLY_SPEED_STEP = 0.1;
+export const REPLY_SPEED_DEFAULT = 1;
+export const ReplySpeedSchema = z
+  .number()
+  .min(REPLY_SPEED_MIN)
+  .max(REPLY_SPEED_MAX)
+  .refine(value => Math.abs(value * 10 - Math.round(value * 10)) < 1e-9, 'a step of 0.1');
+
 /**
  * The reply voice a ferret's `<voice>` lines are read in during voice mode (`replyVoice`): Kokoro on this machine
  * (the default, free) or ElevenLabs on the owner's own account. NO KEY LIVES HERE: ElevenLabs is spent through the Vault's
@@ -59,6 +70,11 @@ export const DEFAULT_VOICE_CLEANUP_PROMPTS: Readonly<Record<Exclude<VoiceCleanup
  */
 export const ReplyVoiceConfigSchema = z.strictObject({
   provider: ReplyProviderSchema.default('kokoro'),
+  /**
+   * How fast THIS MACHINE's voice (Kokoro) speaks, from the next sentence on (read at each line, no restart); absent is 1.0, exactly as before.
+   * ElevenLabs is not covered. Not a loosening: it spends and sends nothing.
+   */
+  speed: ReplySpeedSchema.optional(),
   elevenlabs: z
     .strictObject({
       /** The voice to speak with; the picker in Settings writes it with its name. */
