@@ -15,6 +15,7 @@ import type { NoticesState } from '../../../contract/index.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
   ENDED_HOW_TO_RESOLVE,
+  endedAgendaTitle,
   endedContext,
   endedSubject,
   endedWhy,
@@ -280,11 +281,11 @@ export class LoginNotices {
         BLOCKING_URGENCY,
         ENDED_HOW_TO_RESOLVE,
       );
-      // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
+      // The request is also its own small topic (once per key), with its own title ("Sign in X again"): a failure to make it never fails the notice, and the next pass tries again.
       await asks
         .oneOff?.({
           key,
-          title: oneLine(endedSubject(row)) || 'Login',
+          title: oneLine(endedAgendaTitle(row)) || 'Login',
           premise: clipLines(endedWhy(row), MAX_WHY) || 'Login',
           context: endedContext(row, reason),
           after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
