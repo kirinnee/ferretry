@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { scriptFor } from '../../../packages/plugins/onboarding/daemon/lib/tool-recipes.ts';
 import { StandaloneTransaction } from '../../../packages/cli/src/adapters/update/standalone-transaction.ts';
 import {
   type HomeEntry,
@@ -212,6 +213,8 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
       // No terminal unless a case types one: a test must never read the keyboard of whoever runs it.
       ...(spec.realPty ? {} : { FY_INSTALL_TTY: spec.answers === undefined ? join(root, 'no-such-tty') : ttyFile }),
       FY_INSTALL_POLL_SECONDS: '0',
+      // The older cases do not ask about git, Chrome or a sign-in window: a case that does sets this to 1 (and a stub shell).
+      FY_INSTALL_EXTRAS: '0',
       USER: 'tester',
       SHELL: spec.stdoutIsTerminal || spec.realPty ? shell : '/bin/zsh',
       LOG: log,
@@ -529,6 +532,99 @@ describe('install.sh preflight', () => {
     expect(result.err).toContain('FY_INSTALL_SKIP_PREFLIGHT=1');
     expect(result.err).toContain('go on without this check');
     expect(result.err).not.toContain('install only the programs');
+  });
+});
+
+describe('install.sh asks ONE question for git, Chrome and a sign-in window too', () => {
+  /** A shell that only records the text it was given (never runs it) and says what the real text would say. */
+  const STUB_SH = [
+    'printf \'%s\\n\' "$2" >>"$LOG.extras"',
+    "echo '@@begin'",
+    'for id in git chrome x11; do case "$2" in *"one $id "*|*"$id()"*) echo "@@start $id"; echo "@@ok $id" ;; esac; done',
+  ].join('\n');
+  const EXTRAS = { FY_INSTALL_EXTRAS: '1', FY_INSTALL_EXTRAS_SH: '__TOOLS__/stub-sh' } as const;
+  const root = { 'apt-get': 'exit 0', id: 'echo 0', 'stub-sh': STUB_SH, git: null } as const;
+  const extrasLog = (home: string): string => {
+    const file = join(home, '..', 'calls.log.extras');
+    return existsSync(file) ? readFileSync(file, 'utf8') : '';
+  };
+
+  test('git, Chrome and a sign-in window missing, as root, with a terminal: ONE question names all three, the text is shown first and is the page’s own text', async () => {
+    const result = await run({ stubs: { ...root }, answers: 'y\n', env: EXTRAS });
+    expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
+    expect(result.out).toContain('Install git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
+    expect(result.out).toContain('| one git $apt install -y git');
+    expect(result.out).toContain('https://dl.google.com/linux/chrome/deb/');
+    expect(extrasLog(result.home)).toBe(scriptFor('apt', ['git', 'chrome', 'x11']) ?? 'NO-SCRIPT');
+    expect(result.code).toBe(0);
+  });
+
+  test('tmux missing too: it is the SAME one question, tmux first, and the install still stops if tmux stays missing', async () => {
+    const result = await run({ stubs: { ...root, tmux: null }, answers: 'y\n', env: EXTRAS });
+    expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
+    expect(result.out).toContain('Install tmux, git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
+  });
+
+  test('"n" with only the recommended ones missing: nothing is installed, the install goes on, the closing lines say what is missing', async () => {
+    const result = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
+    expect(result.code).toBe(0);
+    expect(extrasLog(result.home)).toBe('');
+    expect(result.out).toContain('Google Chrome is optional');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('no terminal and no FY_INSTALL_YES: nothing is asked or installed, the lines are only said', async () => {
+    const result = await run({ stubs: { ...root }, env: EXTRAS });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('now?');
+    expect(extrasLog(result.home)).toBe('');
+    expect(result.out).toContain('Google Chrome is optional');
+  });
+
+  test('a Nix computer: nothing is installed behind its configuration, only the line is said', async () => {
+    const result = await run({
+      stubs: { nix: 'exit 0', id: 'echo 0', 'stub-sh': STUB_SH, git: null },
+      answers: 'y\n',
+      env: EXTRAS,
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('now?');
+    expect(extrasLog(result.home)).toBe('');
+    expect(result.out).toContain('nix profile install nixpkgs#git');
+  });
+
+  test('what is already in ~/.nix-profile/bin or ~/.local/bin is there: nothing is asked for it', async () => {
+    const result = await run({
+      stubs: { ...root, tmux: null },
+      answers: 'y\n',
+      env: EXTRAS,
+      prepareHome: home => {
+        for (const dir of ['.nix-profile/bin', '.local/bin']) mkdirSync(join(home, dir), { recursive: true });
+        for (const [dir, name] of [
+          ['.nix-profile/bin', 'tmux'],
+          ['.nix-profile/bin', 'git'],
+          ['.nix-profile/bin', 'google-chrome'],
+          ['.local/bin', 'Xvfb'],
+          ['.local/bin', 'x11vnc'],
+        ] as const)
+          writeExecutable(join(home, dir, name), 'exit 0');
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('now?');
+    expect(extrasLog(result.home)).toBe('');
+  });
+
+  test('a Mac with Homebrew: git and Chrome in the one question, no sign-in window (there is none for a Mac), run as the person', async () => {
+    const result = await run({
+      os: 'Darwin',
+      arch: 'arm64',
+      stubs: { brew: 'exit 0', 'stub-sh': STUB_SH, git: null },
+      answers: 'y\n',
+      env: { ...EXTRAS, FY_INSTALL_MAC_GIT_SHIM: '/nonexistent/git' },
+    });
+    expect(result.out).toContain('Install git, Google Chrome now?');
+    expect(extrasLog(result.home)).toBe(scriptFor('brew', ['git', 'chrome']) ?? 'NO-SCRIPT');
   });
 });
 
