@@ -77,15 +77,19 @@ async function machine() {
       signature: toBase64Url(taken.signature),
     };
   };
+  /** The normal unlock on opening the app: the window every governed device needs, never a fresh proof and never counted. */
+  const unlock = async () => {
+    expect((await access.service.unlockOptions(caller, ORIGIN)).ok).toBe(true);
+    expect((await access.service.unlock(caller, await signed())).ok).toBe(true);
+  };
   /** The owner touches the passkey once for `act` (and, for a list, for the subject the daemon named). Counted. */
   const touch = async (act: MachineSkippableStepUpAct = STEP_UP_ACTS.loosenConfig, subject?: string) => {
     touches += 1;
-    expect((await access.service.unlockOptions(caller, ORIGIN)).ok).toBe(true);
-    expect((await access.service.unlock(caller, await signed())).ok).toBe(true);
     expect((await access.service.stepUpOptions(caller, ORIGIN, act, subject)).ok).toBe(true);
     expect((await access.service.stepUp(caller, await signed())).ok).toBe(true);
   };
 
+  await unlock();
   const devices = new FakeDeviceProvider();
   devices.enrol(holder(phone.deviceId), FULL_DEVICE_GRANTS, instantFromEpochMs(NOW_MS + 3_600_000));
   const witness = stepUpProvider(() => access.service);
@@ -164,7 +168,7 @@ async function machine() {
   };
   const held = () => files.writer().held() as readonly { readonly path: string; readonly etag: string }[];
   const list = () => held().map(item => ({ path: item.path, etag: item.etag }));
-  const inEffect = async (id: string): Promise<string> => await fs.readText(`/home/fy/config/${fileOf(id)}`);
+  const inEffect = async (id: string): Promise<string> => (await fs.readText(`/home/fy/config/${fileOf(id)}`)) ?? '';
   return { access, files, fs, touch, touches: () => touches, call, held, list, inEffect };
 }
 
