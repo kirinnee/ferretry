@@ -37,6 +37,8 @@ export interface DrivenSighting {
   readonly kind: DrivenKind;
   /** When the wait began, for a wait: it names the wait, so a later wait is a new one. */
   readonly since?: string;
+  /** For a watcher that is gone: the turn the ferret is on, so "Got it" is for that stretch of work and a later turn is told again. */
+  readonly turn?: number;
   /** The time the wait said it would end by. */
   readonly until?: string;
   /** What the ferret said it waits for. */
@@ -103,7 +105,11 @@ export function drivenSightings(
     .map((anomaly): DrivenSighting => {
       const wait = byId.get(anomaly.sessionId)?.state.waiting;
       const kind = anomaly.kind as DrivenKind;
-      if (kind === 'dead_monitor') return { sessionId: anomaly.sessionId, kind };
+      if (kind === 'dead_monitor') {
+        // The turn number names the stretch of work the watcher is missing in; the core writes no turn start time, so none is told.
+        const turn = byId.get(anomaly.sessionId)?.state.turn;
+        return { sessionId: anomaly.sessionId, kind, ...(turn === undefined ? {} : { turn }) };
+      }
       if (kind === 'agent_frozen') {
         const seen = lastSignOfLife(byId.get(anomaly.sessionId));
         return {
@@ -118,7 +124,10 @@ export function drivenSightings(
         kind,
         ...(wait?.since === undefined ? {} : { since: wait.since }),
         ...(wait?.until === undefined ? {} : { until: wait.until }),
-        ...(wait?.condition === undefined || wait.condition === '' ? {} : { condition: shortened(wait.condition) }),
+        // Words over the bound are left out whole: a cut before the mask could leave the first part of a secret that no mask knows.
+        ...(wait?.condition === undefined || wait.condition === '' || wait.condition.length > KEPT_BEFORE_MASK
+          ? {}
+          : { condition: wait.condition }),
         ...(kind === 'peer_wait_unanswerable'
           ? {
               peer: wait?.peerName ?? wait?.peer ?? 'another ferret',
@@ -148,16 +157,20 @@ function lastSignOfLife(view: WardenSessionView | undefined): string | undefined
 /** How long after a helper crashed the revive may still be about to start it (its backoff, the brake): it is not told as "ended" before. */
 const REVIVE_STILL_TRYING_MS = 10 * 60_000;
 
-/** The ferret's own words for what it waits for, kept to a line. */
+/** The most of the ferret's own words that go to the mask; longer words are left out whole, never cut before the mask. */
+const KEPT_BEFORE_MASK = 4000;
+
+/** The words kept to a line, cut AFTER they are masked: a secret is masked whole, never cut first with its first part left standing. */
 const shortened = (text: string): string => {
   const line = text.replace(/\s+/gu, ' ').trim();
   return line.length > 120 ? `${line.slice(0, 117)}…` : line;
 };
 
 /** The source of the notice of one sighting: a kind, and for a wait the wait itself, so "Got it" is for that wait only. */
-export const drivenRef = (sighting: Pick<DrivenSighting, 'kind' | 'since'>): string => {
+export const drivenRef = (sighting: Pick<DrivenSighting, 'kind' | 'since' | 'turn'>): string => {
   const at = instantMs(sighting.since);
-  return `warden-driven-seen.${sighting.kind}${at === undefined ? '' : `.${at.toString(36)}`}`;
+  const turn = sighting.turn === undefined ? '' : `.t${sighting.turn}`;
+  return `warden-driven-seen.${sighting.kind}${at === undefined ? '' : `.${at.toString(36)}`}${turn}`;
 };
 
 /** The key of an open notice of this file (`f.<ferret>.warden-driven-seen.<kind>…`), to find them again. */
@@ -235,7 +248,10 @@ export function drivenWords(
     subject: `Cannot see if ${given === undefined ? 'a ferret you drive' : clipName(given, 22)} moves`,
     why: 'It shows as working, but the last looks saw nothing of it.',
     context: untouched,
-    howToResolve: 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.',
+    howToResolve:
+      sighting.turn === undefined
+        ? 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.'
+        : 'Open it. If it moves, press Got it: that holds for this stretch of work, and a later one is told again. If it stands still, restart it from its page.',
   };
 }
 
@@ -258,6 +274,19 @@ export interface DrivenTellPorts {
   readonly open: () => Promise<readonly { readonly id: string; readonly key: string }[]>;
   readonly close: (ids: readonly string[]) => Promise<void>;
   readonly nameOf: (sessionId: string) => Promise<string | undefined>;
+  /** The vault's mask over one text. The ferret's own words pass through it BEFORE they are cut; a mask that fails drops those words. */
+  readonly mask: (text: string) => Promise<string>;
+}
+
+/** The sighting with the ferret's own words masked, THEN cut to a line. A mask that fails leaves those words out: nothing unmasked is told. */
+async function masked(ports: Pick<DrivenTellPorts, 'mask'>, sighting: DrivenSighting): Promise<DrivenSighting> {
+  if (sighting.condition === undefined) return sighting;
+  const { condition, ...rest } = sighting;
+  const words = await ports.mask(condition).then(
+    text => shortened(text),
+    () => undefined,
+  );
+  return words === undefined || words === '' ? rest : { ...rest, condition: words };
 }
 
 /**
@@ -269,9 +298,10 @@ export async function tellDriven(
   sightings: readonly DrivenSighting[],
 ): Promise<{ readonly raised: number; readonly closed: number }> {
   let raised = 0;
-  for (const sighting of sightings) {
-    const sourceRef = drivenRef(sighting);
-    if ((await ports.standing(sighting.sessionId, sourceRef)) === 'dismissed') continue;
+  for (const told of sightings) {
+    const sourceRef = drivenRef(told);
+    if ((await ports.standing(told.sessionId, sourceRef)) === 'dismissed') continue;
+    const sighting = await masked(ports, told);
     const words = drivenWords(sighting, await ports.nameOf(sighting.sessionId));
     if (await ports.raise(sighting.sessionId, { sourceRef, ...words })) raised += 1;
   }

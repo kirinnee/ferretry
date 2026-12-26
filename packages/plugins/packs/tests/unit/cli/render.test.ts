@@ -116,6 +116,15 @@ describe('renderPackRecommendation', () => {
     should(text.split('\n')).eql(['Models usable here now (1):', 'ready  Haiku 5.5 (claude-haiku-5-5) · claude-work']);
   });
 
+  it('should say a model the prompt forbids is not to be used, instead of a position', () => {
+    // Arrange + Act
+    const text = renderAvailable([option({ named: undefined, forbidden: true })]);
+
+    // Assert
+    should(text).containEql(' · the prompt says not to use it');
+    should(text).not.containEql('named ');
+  });
+
   it('should word positions 3, 4, 11, 12, 13 and 21 as English ordinals', () => {
     // Arrange + Act
     const text = renderAvailable([3, 4, 11, 12, 13, 21].map(named => option({ named })));

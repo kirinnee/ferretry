@@ -8,7 +8,7 @@
 
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { AskRow } from '../../../contract/index.ts';
-import { requestsOf } from '../../lib/places.ts';
+import { requestsFeed } from './requests-feed.ts';
 import type { ShownAskList } from '../../hooks/use-ask-list.ts';
 import { askAge } from '../../lib/ask-time.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
@@ -27,7 +27,7 @@ export function RequestsPlace({
   /** Opens one Request: the shared modal, or the ask's page. The caller knows the machine. */
   readonly onRequest: (row: AskRow) => void;
 }) {
-  const rows = requestsOf(open.list.rows);
+  const rows = requestsFeed(open);
   if (rows.length === 0) return null;
   return (
     <section aria-label="Requests" className="fy-requests-group" data-place-group="requests">

@@ -12,7 +12,8 @@ function useToolsApi(client: PluginClient) {
   const api = useMemo(() => endpointsClient(OnboardingEndpoints, client), [client]);
   const read = useCallback(async () => await api.tools({ quiet: true }), [api]);
   const install = useCallback(
-    async (ids: readonly ToolId[]) => await api.toolsInstall({ body: { tools: [...ids] } }),
+    async (ids: readonly ToolId[], password?: string) =>
+      await api.toolsInstall({ body: { tools: [...ids], ...(password === undefined ? {} : { password }) } }),
     [api],
   );
   return { read, install };

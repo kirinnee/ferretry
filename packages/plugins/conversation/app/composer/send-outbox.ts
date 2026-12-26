@@ -42,6 +42,8 @@ export interface OutboxEntry {
   readonly references?: readonly string[];
   /** Files already on the daemon. */
   readonly attachmentIds: readonly string[];
+  /** What each uploaded file is called and its type, kept beside its id so the bubble can draw it before the machine's record lists it. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   /** Files still to upload; emptied (into `attachmentIds`) as each one goes up. */
   readonly files: readonly OutboxFile[];
   /** The explicit "send now" — the daemon's `now` flag; it keeps the message's place in the order. */
@@ -211,6 +213,8 @@ export interface OutboxEnqueue {
   readonly ferretId: string;
   readonly message: string;
   readonly attachmentIds?: readonly string[];
+  /** See {@link OutboxEntry.uploaded}: known at once for a file the composer uploaded when it was picked. */
+  readonly uploaded?: readonly { readonly id: string; readonly name: string; readonly type: string }[];
   readonly files?: readonly OutboxFile[];
   readonly now?: boolean;
   /** The Agenda items it is about; see {@link OutboxEntry.references}. */
@@ -406,6 +410,7 @@ export class SendOutbox {
       message: input.message,
       ...(input.references === undefined || input.references.length === 0 ? {} : { references: [...input.references] }),
       attachmentIds: [...(input.attachmentIds ?? [])],
+      ...(input.uploaded === undefined || input.uploaded.length === 0 ? {} : { uploaded: [...input.uploaded] }),
       files: [...(input.files ?? [])],
       now: input.now === true,
       ...(input.sharedDraft === undefined || input.sharedDraft instanceof Promise
@@ -581,6 +586,7 @@ export class SendOutbox {
         current = {
           ...current,
           attachmentIds: [...current.attachmentIds, attachmentId],
+          uploaded: [...(current.uploaded ?? []), { id: attachmentId, name: file.name, type: file.type }],
           files: current.files.filter(candidate => candidate !== file),
         };
         // Written before the send: a reload after this must not upload the same file again.

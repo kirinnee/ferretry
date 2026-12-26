@@ -237,7 +237,7 @@ describe('words decide', () => {
     r.wiring.words({ turn: 3, text: 'Banana.' });
     r.feedAll(repeat(ROOM, 400));
     expect(r.effects).toEqual(['pause']);
-    r.wiring.snapshot({ state: 'listening', turn: 3, began: 0, last: { turn: 3, outcome: 'sent', sendId: 's:3' } });
+    r.wiring.snapshot({ state: 'listening', turn: 3, began: 0, last: { turn: 3, outcome: 'sent', sendId: 's-3' } });
     expect(r.effects).toEqual(['pause', 'retire']);
   });
 

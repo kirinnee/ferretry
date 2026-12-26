@@ -32,9 +32,14 @@ describe('a renamed verb points at its replacement', () => {
     [['logins'], 'login ls'],
     [['credential', 'add'], 'login'],
     [['fleet', 'recommend'], 'recommend'],
+    [['topic', 'agenda', 'ls', '--topic', 'A1'], 'topic items <id> [--state <state>] [--before <id>]'],
   ] as const) {
     const old =
-      typed[0] === 'session' || typed[0] === 'harness' || typed[0] === 'import' ? typed.slice(0, 2) : typed.slice(0, 1);
+      typed[0] === 'topic'
+        ? typed.slice(0, 3)
+        : typed[0] === 'session' || typed[0] === 'harness' || typed[0] === 'import'
+          ? typed.slice(0, 2)
+          : typed.slice(0, 1);
     it(`should say \`fy ${old.join(' ')}\` is now \`fy ${now}\`, exit 2, and run nothing`, async () => {
       const { code, err, out } = await run(typed);
       should(code).equal(2);
@@ -44,7 +49,14 @@ describe('a renamed verb points at its replacement', () => {
   }
 
   it('should point only at verbs 5.0 really has', () => {
-    for (const line of ['ferret move <id>', 'compact-at', 'link [query...]', 'login ls', 'recommend'])
+    for (const line of [
+      'ferret move <id>',
+      'compact-at',
+      'link [query...]',
+      'login ls',
+      'recommend',
+      'topic items <id>',
+    ])
       should(table.entries.some(entry => entry.line.startsWith(line.split(' <')[0] as string))).be.true();
     should(table.entries.some(entry => entry.words.join(' ') === 'harness codex status')).be.true();
   });

@@ -3,6 +3,7 @@ import { boardAgendaContext } from '../../../daemon/adapters/agenda-context.ts';
 
 const make = () =>
   boardAgendaContext({
+    tasksOf: async ferret => (ferret === 'lead' ? ['F12', 'F13'] : []),
     focusOf: async ferret => (ferret === 'lead' ? { id: 'F12' as never } : null),
     task: async id =>
       id === 'F12'
@@ -23,5 +24,11 @@ describe('M3 Board’s agenda.context provider', () => {
     expect(await ferretsOf?.('F12')).toEqual(['lead', 'helper']);
     expect(await ferretsOf?.('F13')).toEqual(['lead']);
     expect(await ferretsOf?.('F14')).toEqual([]);
+  });
+
+  test('the tasks of a ferret are the ids the store gives, and none for a ferret with no task', async () => {
+    const { tasksOf } = make();
+    expect(await tasksOf?.('lead')).toEqual(['F12', 'F13']);
+    expect(await tasksOf?.('other')).toEqual([]);
   });
 });

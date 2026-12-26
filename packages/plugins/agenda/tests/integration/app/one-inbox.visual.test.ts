@@ -38,6 +38,19 @@ describe('the one inbox', () => {
           // no "Needs you" on a row (the filter says it); the topic is quiet words in the row's one line, beside the answer
           expect(await page.$$eval('[data-row-state]', nodes => nodes.map(node => node.textContent))).toEqual([]);
           expect(await page.textContent('[data-ask="A1"] .fy-inbox-row__meta')).toContain('Phone file speed');
+          // ONE row is about 70 px (five stand on the first screen), and a press in its MIDDLE opens it
+          const box = await page.evaluate(() => {
+            const rect = document.querySelector('[data-ask="A1"]')?.getBoundingClientRect();
+            return rect === undefined
+              ? null
+              : { height: rect.height, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+          });
+          expect(box?.height ?? 999, 'a row is at most 84 px high').toBeLessThanOrEqual(84);
+          const target = await page.evaluate(
+            ({ x, y }) => document.elementFromPoint(x, y)?.closest('.fy-ask-row__open, .fy-inbox-row') !== null,
+            { x: box?.x ?? 0, y: box?.y ?? 0 },
+          );
+          expect(target, 'the middle of a row is its open button').toBe(true);
           // only a plain "Got it" is a button on a row; an item with more than one answer opens on a press
           expect(await page.$('[data-ask="A1"] [data-row-answer]')).toBeNull();
           expect(await page.textContent('[data-ask="A6"] [data-row-answer]')).toBe('Got it');

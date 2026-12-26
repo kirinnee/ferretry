@@ -243,6 +243,24 @@ describe('readOwnMessageFiles', () => {
     expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: ['att_1'] })).toEqual({
       message: 'The Continue button is hidden',
       attachments: [{ filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' }],
+      // Words + list is the text again: an edit of the words puts the list back as it was.
+      list: ONE.slice('The Continue button is hidden'.length),
+    });
+    // A record that names no ids takes the rule for no record.
+    expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: [] })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
+    ]);
+    // The first moment: the text names no file, the outbox has uploaded one.
+    expect(
+      readOwnMessageFiles('thanks', {
+        ferretId: 's1',
+        attachmentIds: ['a'],
+        uploaded: [{ id: 'a', filename: 'x.png', mime: 'image/png' }],
+      }),
+    ).toEqual({
+      message: 'thanks',
+      list: '',
+      attachments: [{ filename: 'x.png', mime: 'image/png', attachmentId: 'a' }],
     });
     expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: undefined })?.attachments).toEqual([
       { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
@@ -261,5 +279,110 @@ describe('readOwnMessageFiles', () => {
         attachmentIds: undefined,
       }),
     ).toBeNull();
+  });
+});
+
+describe('the first moment of a send that carries a picture', () => {
+  it('draws the picture from the ids the outbox has, in the same bubble the machine’s record lands in', async () => {
+    const uploaded = [{ id: 'att_1', filename: 'onboarding.png', mime: 'image/png' }];
+    const way = record('The Continue button is hidden', ['att_1'], {
+      outbox: { reason: 'waiting for connection', phase: 'waiting', position: 1, of: 1, uploaded },
+    } as Partial<LedgerSendRecord>);
+    const view = await mount(row(travelling(way)));
+    const bubble = must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the bubble');
+    const picture = must(bubble.querySelector(PICTURES), 'the picture, before the machine’s record');
+    expect(bubble.textContent).toContain('The Continue button is hidden');
+    await view.render(row(travelling({ ...way, message: ONE, outbox: undefined } as LedgerSendRecord)));
+    expect(view.container.querySelector('[data-send-id="send-1"]')).toBe(bubble);
+    expect(bubble.querySelector(PICTURES)).toBe(picture);
+    await view.unmount();
+  });
+});
+
+describe('the slim note of a send that was never confirmed', () => {
+  it('holds the words and says there is a file: never the list or a path, in its text or its label', async () => {
+    const send = record(ONE, ['att_1'], { fate: 'unaccounted' });
+    const slim: TranscriptEntry = {
+      id: 'send:send-1',
+      kind: 'ledger',
+      text: send.message,
+      ledger: send,
+      settled: 'slim',
+    } as TranscriptEntry;
+    const view = await mount(row(slim));
+    const note = must(view.container.querySelector<HTMLElement>('[data-settled-note]'), 'the slim note');
+    const label = must(note.querySelector('.fy-settled-open'), 'its button').getAttribute('aria-label') ?? '';
+    for (const shown of [note.textContent ?? '', label]) {
+      expect(shown).toContain('The Continue button is hidden');
+      expect(shown).not.toContain('Attached files');
+      expect(shown).not.toContain('/sessions/');
+    }
+    expect(note.textContent).toContain('1 file');
+    await view.unmount();
+  });
+});
+
+describe('the very first frame of a send whose picture is not uploaded yet', () => {
+  it('draws the picture from its own bytes, in the bubble the upload and the machine’s record land in', async () => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:test/first-frame';
+    URL.revokeObjectURL = () => undefined;
+    try {
+      const local = [{ name: 'onboarding.png', type: 'image/png', blob: new Blob(['png'], { type: 'image/png' }) }];
+      const way = record('The Continue button is hidden', [], {
+        outbox: {
+          reason: 'waiting for connection',
+          phase: 'sending',
+          position: 1,
+          of: 1,
+          files: ['onboarding.png'],
+          local,
+        },
+      } as Partial<LedgerSendRecord>);
+      const view = await mount(row(travelling(way)));
+      const bubble = must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the bubble');
+      expect(bubble.textContent).toContain('The Continue button is hidden');
+      expect(bubble.querySelector('.fy-handoff-files img')).not.toBeNull();
+      // The same files handed over again by a poll change nothing: one picture, the same element.
+      const picture = must(bubble.querySelector('.fy-handoff-files'), 'the picture');
+      await view.render(row(travelling({ ...way, outbox: { ...way.outbox, local: [...local] } } as LedgerSendRecord)));
+      expect(bubble.querySelector('.fy-handoff-files')).toBe(picture);
+      await view.unmount();
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+});
+
+describe('another ferret’s short message with a file', () => {
+  const fromPeer = (text: string, ids: readonly string[]): TranscriptEntry =>
+    ({
+      id: 'log:peer',
+      kind: 'user',
+      text,
+      at: Date.parse(SENT) + 1_000,
+      peer: { name: 'bea', sessionId: 's2', kind: 'message', replyExpected: false, note: '' },
+      send: record(text, ids, { fate: 'delivered', from: 's2', fromName: 'bea' }),
+    }) as TranscriptEntry;
+
+  it('shows its words and its picture, never the list or a path, and is never offered to the owner’s-words panels', async () => {
+    const view = render(
+      <RowSlotProvider daemon="picture-daemon" ferret="s1">
+        <AttachmentGalleryProvider load={async () => new Blob()}>
+          <HandoffSourceProvider source={source}>
+            <TranscriptRow entry={fromPeer(ONE, ['att_1'])} />
+          </HandoffSourceProvider>
+        </AttachmentGalleryProvider>
+      </RowSlotProvider>,
+    );
+    const shown = JSON.stringify(view.toJSON());
+    expect(shown).toContain('The Continue button is hidden');
+    expect(shown).not.toContain('Attached files');
+    expect(shown).not.toContain('/sessions/');
+    expect(view.root.findAll(node => node.props.className === 'fy-handoff-files').length).toBeGreaterThan(0);
+    expect(
+      view.root.findAllByType(PanelReplace).filter(each => each.props.slot === CONVERSATION_ROW_BODY_SLOT),
+    ).toHaveLength(0);
+    await runAsync(async () => view.unmount());
   });
 });

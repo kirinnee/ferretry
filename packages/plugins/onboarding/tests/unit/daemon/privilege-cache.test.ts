@@ -118,6 +118,7 @@ describe('the installer with the kept answer', () => {
     const { cache, box } = counted();
     const slow = slowChild();
     const installer: ToolsInstaller = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => slow.child,
       read: async () => await readTools({ probe, privilege: cache.get, fonts: async () => 'present' }),
       privilege: cache.fresh,
@@ -161,6 +162,7 @@ describe('the installer with the kept answer', () => {
     };
     let started = 0;
     const installer = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => {
         started += 1;
         return slowChild().child;
@@ -188,6 +190,7 @@ describe('the installer with the kept answer', () => {
     let children = 0;
     const slow = slowChild();
     const installer = new ToolsInstaller({
+      now: () => instantFromEpochMs(0),
       start: () => {
         children += 1;
         return slow.child;

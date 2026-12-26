@@ -77,7 +77,7 @@ describe('what is never tiny', () => {
 
     // The item lies on the topic the Board gave the task.
     const topic = (await workOf(id))?.topic?.id ?? '';
-    const list = await ran('owner', 'topic', 'agenda', 'ls', '--topic', topic);
+    const list = await ran('owner', 'topic', 'items', topic);
     const ours = list.out.split('\n').filter(line => line.includes('Approve the plan'));
     expect(ours, list.out).toHaveLength(1);
     const item = await ran('owner', 'topic', 'agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '');

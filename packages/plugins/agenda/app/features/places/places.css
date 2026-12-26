@@ -67,6 +67,24 @@
   flex-direction: column;
   min-width: 0;
 }
+/* The WHOLE row is the title's button: its overlay covers the row, and what has its own press (the topic word, the answer, the "…", the opened
+   menu, a refusal) stands above it. A thumb anywhere else on the row opens the item. */
+.fy-ask-row.fy-inbox-row {
+  position: relative;
+}
+.fy-inbox-row .fy-ask-row__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.fy-inbox-row .fy-topic-text,
+.fy-inbox-row__slot,
+.fy-inbox-row > .fy-ask-row__more,
+.fy-inbox-row > .fy-asks__status,
+.fy-inbox-row > :not(.fy-inbox-row__main) {
+  position: relative;
+  z-index: 1;
+}
 .fy-inbox-row .fy-ask-row__open {
   padding: var(--gap-xs) var(--gap-md) 0;
   gap: 0;
@@ -94,6 +112,10 @@
   content: none;
 }
 .fy-topic-text {
+  /* A word in the quiet line, not a tall touch button: the whole row is the big target. */
+  min-height: 0;
+  height: auto;
+  line-height: inherit;
   background: none;
   border: 0;
   padding: 0;
@@ -224,6 +246,19 @@
 }
 .fy-requests-group .fy-request-row .fy-ask-row__open {
   padding-inline-start: var(--gap-xs);
+}
+/* A Request row too: the sign and the space beside the words open it as well; only the button keeps its own press. */
+.fy-requests-group .fy-request-row {
+  position: relative;
+}
+.fy-requests-group .fy-request-row .fy-ask-row__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.kt-btn.fy-request-row__act {
+  position: relative;
+  z-index: 1;
 }
 .fy-request-row__sign {
   display: inline-flex;

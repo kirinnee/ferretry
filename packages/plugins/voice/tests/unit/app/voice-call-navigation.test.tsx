@@ -946,7 +946,7 @@ describe('the call bar: every refused turn, its 6 s, its press, and a dropped co
       state: 'listening',
       turn: 1,
       last,
-      speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1:0' }] },
+      speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1-0' }] },
     });
     // two seconds on, the machine no longer shows the claim's result, but `last` is still the refusal
     await frame(r, { state: 'listening', turn: 1, last, speaker: { lock: 'locked' } });

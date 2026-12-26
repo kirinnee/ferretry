@@ -121,6 +121,16 @@ export function agentScopeInCommand(command: readonly string[]): string | undefi
   return unit !== undefined && isAgentScope(unit) ? unit : undefined;
 }
 
+/** The slice a wrapped launch asked for (`--slice=`), read from the same argv as {@link agentScopeInCommand}; or `undefined`. */
+export function sliceInCommand(command: readonly string[]): string | undefined {
+  if (agentScopeInCommand(command) === undefined) return undefined;
+  const end = command.indexOf('--');
+  return command
+    .slice(0, end < 0 ? command.length : end)
+    .find(word => word.startsWith('--slice='))
+    ?.slice('--slice='.length);
+}
+
 /** One exact unified cgroup path; reject traversal and ambiguous spellings rather than normalising them. */
 export function unifiedCgroupPath(placement: string): string | undefined {
   const path = placement
