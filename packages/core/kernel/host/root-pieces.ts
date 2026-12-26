@@ -38,6 +38,8 @@ export interface PieceDeps<S extends { readonly fs: HostFs }> {
 
 /** The closures of one root handle that a write in pieces goes through (its gates and its pin). */
 export interface PieceLocal<S> {
+  /** Whether this root takes files in pieces at all (`takesPieces`): asked FIRST, in every call, else `read_only`. */
+  readonly takesPieces: boolean;
   writable(): void;
   gate(path: FencedPath, use: 'file'): void;
   realParent(path: FencedPath, create?: boolean): Promise<{ readonly full: string; readonly scope: S }>;
@@ -72,6 +74,7 @@ export function rootPieces<S extends { readonly fs: HostFs }>(local: PieceLocal<
   const { refuse } = steps;
   const deps: PieceDeps<S> = {
     reach: async (path, create) => {
+      if (!local.takesPieces) refuse('read_only');
       local.writable();
       local.gate(path, 'file');
       const reached = await local.realParent(path, create);

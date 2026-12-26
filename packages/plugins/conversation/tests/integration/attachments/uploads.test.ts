@@ -114,7 +114,7 @@ interface World {
 async function world(smallBytes?: number): Promise<World> {
   const parent = await mkdtemp(`${tmpdir()}/fy-uploads-`);
   parents.push(parent);
-  const { root, folder } = await diskRoot(parent);
+  const { root, folder } = await diskRoot(parent, undefined, {}, 'sessions');
   const state = memoryState();
   const store = memoryStore();
   const clock = { now: Date.UTC(2026, 11, 26, 12, 0, 0) };

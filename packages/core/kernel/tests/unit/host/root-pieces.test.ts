@@ -28,6 +28,8 @@ interface World {
   readonly parent: string;
   readonly folder: string;
   readonly open: (change?: (disk: HostFs) => HostFs) => RootHandle;
+  /** A root that is not the sessions one. */
+  readonly other: (name: 'downloads' | 'fleet') => RootHandle;
 }
 
 /** The descriptor calls over `/proc/self/fd`, standing in for the C library's `openat`, `renameat`, … where no path reaches an open folder (macOS). */
@@ -52,7 +54,8 @@ const macOsLike = (): HostFs =>
 async function world(): Promise<World> {
   const parent = await mkdtemp(`${tmpdir()}/fy-root-pieces-`);
   parents.push(parent);
-  const folder = `${parent}/home/state/ferrets/downloads`;
+  // The sessions root, scoped to one ferret's own folder: the ONLY root that takes a file in pieces.
+  const folder = `${parent}/home/state/ferrets/sessions/f1`;
   await mkdir(folder, { recursive: true, mode: 0o700 });
   await mkdir(`${parent}/home/state/vault`, { recursive: true });
   await writeFile(`${parent}/home/state/vault/vault.key`, 'protected-fixture');
@@ -65,7 +68,7 @@ async function world(): Promise<World> {
     rootsPortFor(
       change(real),
       { home: `${parent}/home`, plugin: 'ferrets', worktrees: `${parent}/worktrees` },
-      ['downloads'],
+      ['sessions', 'downloads', 'fleet'],
       () => folders,
       {
         random: () => {
@@ -73,8 +76,15 @@ async function world(): Promise<World> {
           return `t${String(counter)}`;
         },
       },
-    ).root('downloads');
-  return { parent, folder, open };
+    ).root('sessions', { subfolder: 'f1' });
+  const other = (name: 'downloads' | 'fleet'): RootHandle =>
+    rootsPortFor(
+      real,
+      { home: `${parent}/home`, plugin: 'ferrets', worktrees: `${parent}/worktrees` },
+      ['sessions', 'downloads', 'fleet'],
+      () => folders,
+    ).root(name);
+  return { parent, folder, open, other };
 }
 
 const named = (root: RootHandle, relative: string): FencedPath => {
@@ -96,6 +106,25 @@ const refusal = async (run: () => Promise<unknown>): Promise<string | undefined>
     return error instanceof RootError ? error.refusal : `other: ${String(error)}`;
   }
 };
+
+describe('only the sessions root takes a file in pieces', () => {
+  test('a downloads root and a fleet root refuse begin, write, held, finish and abandon with read_only; sessions takes them', async () => {
+    const { other, open } = await world();
+    for (const name of ['downloads', 'fleet'] as const) {
+      const root = other(name);
+      const part = named(root, '.uploads/u1.part');
+      const to = named(root, 'large/att_x/clip.mov');
+      const check = { size: 1, sha256: sha(bytes('x')) };
+      expect(await refusal(async () => await pieces(root).begin(part))).toBe('read_only');
+      expect(await refusal(async () => await pieces(root).write(part, 0, bytes('x')))).toBe('read_only');
+      expect(await refusal(async () => await pieces(root).held(part))).toBe('read_only');
+      expect(await refusal(async () => await pieces(root).finish(part, to, check))).toBe('read_only');
+      expect(await refusal(async () => await pieces(root).abandon(part))).toBe('read_only');
+    }
+    const sessions = open();
+    expect(await pieces(sessions).begin(named(sessions, '.uploads/u1.part'))).toEqual({ outcome: 'begun' });
+  });
+});
 
 describe('a file written in pieces', () => {
   test('begins private, takes pieces and finishes onto its name with nothing left behind', async () => {

@@ -210,7 +210,7 @@ export interface RootPublishOptions {
 }
 
 /**
- * A file written in PIECES (the large-file upload door): a private temp file is made, written at offsets as pieces
+ * A file written in PIECES (the large-file upload door; the sessions root ONLY, every other root refuses all five calls `read_only`, as it does a rename): a private temp file is made, written at offsets as pieces
  * arrive, and at the end checked and moved onto its name, so neither side ever holds the whole file. The temp (`part`)
  * and the name (`to`) are paths of this one root; every step goes through the fenced, descriptor-reached folder and no
  * link is followed. Where a path reaches an open folder (Linux, `/proc/self/fd`) the part is opened through it; where none does

@@ -130,6 +130,7 @@ import {
   spellingHolds,
   takesAnchor,
   takesLinks,
+  takesPieces,
   takesRenames,
   takesUnlinks,
   unlinkNameRefusal,
@@ -2512,7 +2513,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
-    pieces: rootPieces<Scope>({ writable, gate, realParent, leafWritable, pinning }, pieceSteps),
+    pieces: rootPieces<Scope>(
+      { writable, gate, realParent, leafWritable, pinning, takesPieces: takesPieces(name) },
+      pieceSteps,
+    ),
     readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');
       return await withinDeadline(
