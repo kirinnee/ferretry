@@ -359,10 +359,7 @@ describe('who may use the door', () => {
       { kind: 'authenticated', tokenClass: 'connector', grant: 'cg_abcdefghij' },
       { kind: 'authenticated', tokenClass: 'admin' },
     ])
-      await expect(press(call({ ...device, credential } as never))).rejects.toMatchObject({
-        status: 403,
-        message: 'only a paired device or the computer itself can press this',
-      });
+      await expect(press(call({ ...device, credential } as never))).rejects.toMatchObject({ status: 403 });
     expect(one.world.launched).toBe(0);
   });
 

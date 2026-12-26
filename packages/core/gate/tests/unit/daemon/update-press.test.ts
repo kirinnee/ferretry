@@ -117,7 +117,7 @@ test('the security log keeps every press that reached the door, a refused one to
     } as never);
   }
   expect(w.recorded).toMatchObject([
-    { event: 'security.changed', actor: { kind: 'device', id: 'locked' }, outcome: 'succeeded' },
-    { event: 'security.changed', actor: { kind: 'device', id: 'locked' }, outcome: 'refused' },
+    { event: 'security.changed', actor: { kind: 'device', deviceId: 'locked' }, outcome: 'succeeded' },
+    { event: 'security.changed', actor: { kind: 'device', deviceId: 'locked' }, outcome: 'refused' },
   ]);
 });
