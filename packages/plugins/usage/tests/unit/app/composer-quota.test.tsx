@@ -4,7 +4,6 @@ import {
   ComposerQuota,
   composerQuotaPercent,
   composerQuotaSpoken,
-  ringAgeWords,
   ringFreeWords,
 } from '../../../app/shell/composer-quota.tsx';
 
@@ -70,7 +69,5 @@ describe('the composer quota: three rings', () => {
     expect(ringFreeWords(NOW + 130 * 60_000, NOW)).toBe('free in 2 h 10 min');
     expect(ringFreeWords(NOW + 20 * 60_000, NOW)).toBe('free in 20 min');
     expect(ringFreeWords(undefined, NOW)).toBeUndefined();
-    expect(ringAgeWords(NOW - 2 * 60_000, NOW)).toBe('read 2 min ago');
-    expect(ringAgeWords('nonsense', NOW)).toBeUndefined();
   });
 });

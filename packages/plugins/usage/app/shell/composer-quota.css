@@ -167,3 +167,8 @@
 .fy-rings-sheet {
   max-width: calc(100vw - 16px);
 }
+
+/* The rings carry their own finger area (::after): the phone's 44 px button height is not for them, the row stays 32. */
+.fy-composer-actions .fy-ring {
+  min-height: 0;
+}

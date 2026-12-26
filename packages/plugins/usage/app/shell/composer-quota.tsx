@@ -46,18 +46,6 @@ export const ringFreeWords = (resetAt: number | null | undefined, now: number): 
   return `free in ${Math.round(hours / 24)} days`;
 };
 
-/** "read 2 min ago": the age of the reading the numbers come from. */
-export const ringAgeWords = (readAt: string | number | undefined, now: number): string | undefined => {
-  if (readAt === undefined) return undefined;
-  const at = typeof readAt === 'number' ? readAt : Date.parse(readAt);
-  if (!Number.isFinite(at)) return undefined;
-  const minutes = Math.max(0, Math.round((now - at) / 60_000));
-  if (minutes < 1) return 'read just now';
-  if (minutes < 60) return `read ${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `read ${hours} h ago` : `read ${Math.round(hours / 24)} days ago`;
-};
-
 export interface ComposerQuotaProps {
   /** Account use supplied by this session's paired daemon; it is never global. `null` is unknown. */
   readonly quota?: Quota | null;
@@ -65,8 +53,6 @@ export interface ComposerQuotaProps {
   readonly pending?: boolean;
   /** The login's name, for the one quiet line of the sheet. */
   readonly login?: string | undefined;
-  /** When the feed was read (an instant), for the age on that line. */
-  readonly readAt?: string | number | undefined;
   readonly now?: number;
 }
 
@@ -78,7 +64,7 @@ export interface ComposerQuotaProps {
  * person says so in the row. The context ring is the composer's (`useComposerRings`); this claims its place so the
  * composer's own is not drawn twice.
  */
-export function ComposerQuota({ quota, pending = false, login, readAt, now = Date.now() }: ComposerQuotaProps) {
+export function ComposerQuota({ quota, pending = false, login, now = Date.now() }: ComposerQuotaProps) {
   const { context, onOpenContext } = useComposerRings();
   const authFailed = quota?.authOk === false;
   const five = authFailed ? undefined : quota?.fiveHourPercent;
@@ -114,8 +100,7 @@ export function ComposerQuota({ quota, pending = false, login, readAt, now = Dat
         ? (money ?? undefined)
         : undefined;
   const alert = authFailed ? 'login needs you' : quota?.atLimit === true ? 'at limit' : undefined;
-  const age = ringAgeWords(readAt, now);
-  const note = [login, money, age].filter((part): part is string => part !== undefined && part !== null).join(' · ');
+  const note = [login, money].filter((part): part is string => part !== undefined && part !== null).join(' · ');
   const all = context === undefined ? windows : [...windows, context];
   return (
     <span
@@ -124,7 +109,13 @@ export function ComposerQuota({ quota, pending = false, login, readAt, now = Dat
       title={spoken}
     >
       <span className="sr-only">{spoken}</span>
-      <RingsGroup alert={alert} note={note === '' ? undefined : note} onOpenContext={onOpenContext} rings={all} />
+      <RingsGroup
+        alert={alert}
+        note={note === '' ? undefined : note}
+        onOpenContext={onOpenContext}
+        quiet={quiet}
+        rings={all}
+      />
     </span>
   );
 }

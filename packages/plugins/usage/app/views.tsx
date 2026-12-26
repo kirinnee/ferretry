@@ -102,7 +102,6 @@ export function ComposerQuotaPanel({
     quota,
     pending,
     ...(account?.agent === undefined ? {} : { login: account.agent }),
-    ...(slice.feed?.at === undefined ? {} : { readAt: slice.feed.at }),
   });
 }
 
