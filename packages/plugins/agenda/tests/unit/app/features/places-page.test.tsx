@@ -100,7 +100,11 @@ describe('the tab strip', () => {
     const icon = (place: string) => root.querySelector(`[data-place="${place}"] svg`)?.getAttribute('class');
     expect(icon('requests')).not.toBe(icon('inbox'));
     // One read feeds the page and both counts (the topics read is the only other list).
-    expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.type)).toContain(undefined);
+    expect(
+      calledOn(world, 'GET /v1/agenda/asks').filter(
+        call => call.query?.type !== 'topic' && call.query?.state === 'open',
+      ),
+    ).toHaveLength(1);
     await click(root, '[data-places-nav] [data-place="log"]');
     expect(opened.places).toEqual(['log']);
   });
