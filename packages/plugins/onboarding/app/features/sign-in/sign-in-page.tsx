@@ -56,12 +56,12 @@ const PILL: Readonly<Record<string, string | undefined>> = {
   missing: 'Not installed',
   'needs-sign-in': 'Sign in',
   machine: 'Sign in',
-  fixed: 'Needs a login',
+  fixed: 'Needs an account',
 };
 
 /** A row that takes keys only has no sign-in to press, so its pill never says "Sign in". */
 const pillOf = (row: SignInRow): string | undefined =>
-  row.keysOnly === true && row.state.kind === 'needs-sign-in' ? 'Needs a login' : PILL[row.state.kind];
+  row.keysOnly === true && row.state.kind === 'needs-sign-in' ? 'Needs an account' : PILL[row.state.kind];
 
 export function SignInPage({
   step,

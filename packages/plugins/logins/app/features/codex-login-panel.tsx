@@ -208,7 +208,7 @@ export function CodexLoginPanel({
 
         {flow?.state === 'awaiting-approval' ? (
           <div className="space-y-4">
-            <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
+            <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
               <LinkLine
                 tool="Codex"
                 words="1 · Open this link anywhere"
@@ -265,7 +265,7 @@ export function CodexLoginPanel({
                     This account doesn’t allow device codes, so Codex will sign in with a link instead.
                   </p>
                 ) : null}
-                <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
+                <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
                   <LinkLine
                     tool="Codex"
                     words="1 · Open this link and sign in"
@@ -296,9 +296,11 @@ export function CodexLoginPanel({
                   disabled={busy}
                   problem={refusal ?? undefined}
                 >
-                  <p className="m-0 mt-2 text-meta leading-base text-faint">
-                    Goes straight to Codex on this machine. Kept nowhere, never shown back.
-                  </p>
+                  {setup ? null : (
+                    <p className="m-0 mt-2 text-meta leading-base text-faint">
+                      Goes straight to Codex on this machine. Kept nowhere, never shown back.
+                    </p>
+                  )}
                 </SignInCode>
                 <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
               </div>
@@ -368,7 +370,7 @@ export function CodexLoginPanel({
           </div>
         ) : null}
 
-        {compact && state !== 'complete' ? (
+        {compact && !setup && state !== 'complete' ? (
           <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
             {wording.coverage}
           </p>

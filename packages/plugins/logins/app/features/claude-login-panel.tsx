@@ -210,7 +210,7 @@ export function ClaudeLoginPanel({
           <div className="fy-sd-host" data-claude-login-code="">
             <div className="fy-sd-layout" data-compact={compact ? '' : undefined}>
               <div className="fy-sd-steps space-y-4" data-sign-in-steps="">
-                <div className="rounded-panel border border-accent/40 bg-accent-soft p-panel">
+                <div className={setup ? 'min-w-0' : 'rounded-panel border border-accent/40 bg-accent-soft p-panel'}>
                   <LinkLine
                     tool="Claude"
                     words="1 · Open Claude and press Authorize."
@@ -237,9 +237,11 @@ export function ClaudeLoginPanel({
                       : undefined)
                   }
                 >
-                  <p className="m-0 mt-2 text-meta leading-base text-faint">
-                    Goes straight to Claude on this machine. Kept nowhere, never shown back.
-                  </p>
+                  {setup ? null : (
+                    <p className="m-0 mt-2 text-meta leading-base text-faint">
+                      Goes straight to Claude on this machine. Kept nowhere, never shown back.
+                    </p>
+                  )}
                 </SignInCode>
                 <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
               </div>
@@ -289,7 +291,7 @@ export function ClaudeLoginPanel({
           </div>
         ) : null}
 
-        {compact && state !== 'complete' ? (
+        {compact && !setup && state !== 'complete' ? (
           <p className="m-0 text-meta leading-base text-muted" data-sign-in-coverage="">
             {wording.coverage}
           </p>
