@@ -13,7 +13,7 @@ import { useConversationClient, useConversationDaemon } from '../client.ts';
 import type { SendOutbox } from '../composer/send-outbox.ts';
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { RESEND_RISK_COPY } from '../chat/ledger-message.tsx';
-import { HandoffFiles } from '../chat/handoff-message.tsx';
+import { HandoffFiles, type HandoffFileSource } from '../chat/handoff-message.tsx';
 import { type OwnMessageFiles, readOwnMessageFiles } from '../chat/own-message-files.ts';
 import { daemonConnection } from '../composer/seam.ts';
 import { NOT_SURE_SENT } from '../../contract/send-words.ts';
@@ -142,16 +142,20 @@ function QueueResend({
 }
 
 /** A message's words, drawn as the chat draws them, folded behind "Show more" when they run long. */
-function QueueBody({ row, files }: { readonly row: QueueRow; readonly files: OwnMessageFiles | null }) {
+function QueueBody({
+  row,
+  files,
+  source,
+}: {
+  readonly row: QueueRow;
+  readonly files: OwnMessageFiles | null;
+  readonly source: HandoffFileSource;
+}) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   // The words without the list the machine wrote under them; the files are drawn under the words, as in the chat.
   const text = files === null ? row.text : files.message;
   const clamped = needsClamp(text);
-  const source = useMemo(
-    () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
-    [row.daemonId, row.ferretId],
-  );
   return (
     <div className="fy-queue-message">
       <div
@@ -204,6 +208,10 @@ function QueueRowView({
     [row.text, row.ferretId, row.attachmentIds, row.uploaded],
   );
   const words = files === null ? row.text : files.message;
+  const source = useMemo(
+    () => ({ daemon: daemonConnection(row.daemonId), sessionId: row.ferretId }),
+    [row.daemonId, row.ferretId],
+  );
   const [text, setText] = useState(words);
   const [resent, setResent] = useState(false);
   const { sendAgain } = handlers;
@@ -257,6 +265,8 @@ function QueueRowView({
             onChange={event => setText(event.target.value)}
             value={text}
           />
+          {/* The files stay under the box while the words change: the list goes back as it was when this is saved. */}
+          {files === null ? null : <HandoffFiles attachments={files.attachments} source={source} />}
           <div className="fy-queue-actions">
             <Button
               aria-busy={pending ? true : undefined}
@@ -288,7 +298,7 @@ function QueueRowView({
           </div>
         </div>
       ) : (
-        <QueueBody files={files} row={row} />
+        <QueueBody files={files} row={row} source={source} />
       )}
       {note === null ? null : (
         <p className="fy-queue-note" role="status">
