@@ -97,3 +97,41 @@ describe('modeOnFor', () => {
     expect(await modeOnFor({ recorded: async () => undefined }, ferrets({ a: 'b', b: 'a' }))('a')).toBe(true);
   });
 });
+
+describe('Topics on is the owner’s alone', () => {
+  const OWNERS = 'Topics holds back the right to merge, so only the owner turns it on: under Options, Topics.';
+  const build = async () => {
+    const { modeSwitchRoutes } = await import('../../../contract/mode-switch-wiring.ts');
+    const written: boolean[] = [];
+    const service = {
+      get: async () => ({ enabled: true, restartRequired: false, note: 'x' }),
+      set: async (_ferret: string, enabled: boolean) => {
+        written.push(enabled);
+        return { restartRequired: false, note: 'done' };
+      },
+    } as never;
+    const routes = modeSwitchRoutes('topics', service, { mayTouch: () => true }, undefined, OWNERS);
+    const patch = routes['PATCH /v1/ferrets/:ferretId/topics-mode'];
+    const call = (enabled: boolean, ferret?: string) =>
+      ({
+        params: new Map([['ferretId', 'f2']]),
+        request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+        ...(ferret === undefined ? {} : { credential: { tokenClass: 'ferret', ferret } }),
+      }) as never;
+    return { patch: patch as (call: never) => Promise<{ status: number }>, call, written };
+  };
+
+  test('a ferret turns it on: 403 and nothing written, also for its helper and when it is on already', async () => {
+    const { patch, call, written } = await build();
+    expect(await patch(call(true, 'f1')).catch((error: { status: number }) => error.status)).toBe(403);
+    expect(await patch(call(true, 'lead')).catch((error: { status: number }) => error.status)).toBe(403);
+    expect(written).toEqual([]);
+  });
+
+  test('a ferret turns its own off: 200; the owner turns it on: 200', async () => {
+    const { patch, call, written } = await build();
+    expect((await patch(call(false, 'f1'))).status).toBe(200);
+    expect((await patch(call(true))).status).toBe(200);
+    expect(written).toEqual([false, true]);
+  });
+});

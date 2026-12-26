@@ -91,6 +91,8 @@ export function modeSwitchRoutes<const Key extends string>(
   modes: ModeSwitchService,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
   changed: (ferret: string, enabled: boolean) => void = () => undefined,
+  /** Said to a ferret that presses the part ON: set, only the owner turns it on (a ferret may still turn its own off). Topics holds back a right, so it sets it. */
+  ownerTurnsOn?: string,
 ): Record<`GET /v1/ferrets/:ferretId/${Key}-mode` | `PATCH /v1/ferrets/:ferretId/${Key}-mode`, RouteHandler> {
   const mayTouch = (call: CallContext, target: string): void => {
     const caller = ferretOf(call);
@@ -112,6 +114,9 @@ export function modeSwitchRoutes<const Key extends string>(
     const text = await call.request.text();
     const parsed = ModePatchSchema.safeParse(text === '' ? {} : JSON.parse(text));
     if (!parsed.success) throw new ApiError(400, 'say {"enabled": true} or {"enabled": false}', 'invalid');
+    // Already on and asked for on is the same refusal: no special case, and the file is not touched.
+    if (ownerTurnsOn !== undefined && parsed.data.enabled && ferretOf(call) !== undefined)
+      throw new ApiError(403, ownerTurnsOn, 'forbidden');
     const outcome = await modes.set(ferret, parsed.data.enabled).catch(failure);
     changed(ferret, parsed.data.enabled);
     return jsonResponse({ ferret, enabled: parsed.data.enabled, ...outcome });

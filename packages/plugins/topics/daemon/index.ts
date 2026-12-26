@@ -19,6 +19,10 @@ const unavailable = async (): Promise<never> => {
   throw new NoEffectError(503, 'topics are not available on this build', 'unavailable');
 };
 
+/** What a ferret reads when it presses Topics ON: off also shuts the right to merge, so turning it on is the owner's alone. */
+const TOPICS_ON_IS_THE_OWNERS =
+  'Topics holds back the right to merge, so only the owner turns it on: under Options, Topics.';
+
 export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
     const handlers = needs.asks.topicRoutes;
@@ -42,7 +46,7 @@ export default implementDaemon(manifest, {
         'launch.parts': () => [{ id: 'topics-compaction', item: topicsCompactionPart }],
       },
       routes: {
-        ...modeSwitchRoutes('topics', modes, needs.ferrets),
+        ...modeSwitchRoutes('topics', modes, needs.ferrets, undefined, TOPICS_ON_IS_THE_OWNERS),
         'POST /v1/topics': handlers?.['POST /v1/topics'] ?? unavailable,
         'GET /v1/topics': handlers?.['GET /v1/topics'] ?? unavailable,
         'GET /v1/topics/:id': handlers?.['GET /v1/topics/:id'] ?? unavailable,
