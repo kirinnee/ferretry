@@ -36,8 +36,9 @@ jobs:
           systemctl --user show-environment | grep FY_RELAY
       - name: Install the build with the button, under the real address
         run: |
-          git clone -q --filter=blob:none --no-checkout https://github.com/kirinnee/ferretry ~/mirror
-          git -C ~/mirror fetch -q origin "$X"
+          git init -q ~/mirror
+          git -C ~/mirror fetch -q https://github.com/kirinnee/ferretry "$X"
+          du -sh ~/mirror/.git
           git -C ~/mirror checkout -q --detach "$X"
           W=$(( $(git -C ~/mirror show -s --format=%ct "$X") + 600 ))
           export GIT_AUTHOR_NAME=walk GIT_AUTHOR_EMAIL=walk@example.invalid GIT_COMMITTER_NAME=walk GIT_COMMITTER_EMAIL=walk@example.invalid GIT_AUTHOR_DATE="$W +0000" GIT_COMMITTER_DATE="$W +0000"
