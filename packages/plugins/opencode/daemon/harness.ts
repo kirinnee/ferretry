@@ -262,13 +262,13 @@ export function opencodeHarness(
       // No package manager here, on purpose: setup downloads the pinned release's program and runs nothing from the package.
       installer: {
         command: `download OpenCode ${OPENCODE_VERSION} from registry.npmjs.org (size and SHA-256 are checked first; npm and Node never run)`,
-        run: async () => {
+        run: async onBytes => {
           // A program that does not report exactly the pinned version (a musl host, a wrong CPU) is checked as a CANDIDATE
           // and never promoted to the path discovery reads, so an earlier install survives and nothing wrong is found later.
           const done = await install(kernel, OPENCODE_PROGRAM, {
             accept: async candidate => (await versionOf(candidate))?.version === OPENCODE_VERSION,
             refusal: `The pinned OpenCode ${OPENCODE_VERSION} does not run on this machine.`,
-          });
+          }, onBytes);
           return done.installed ? { installed: true } : done;
         },
       },

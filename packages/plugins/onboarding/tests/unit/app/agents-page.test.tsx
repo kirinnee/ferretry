@@ -47,10 +47,13 @@ const HOSTS = hostToolsOf({
 
 const held: { save: (() => Promise<void>) | null } = { save: null };
 const acts: string[] = [];
+/** What the page said in the heading (`StepHost.say`), in order. */
+const said: ({ title?: string; line?: string } | null)[] = [];
 
 const fakeStep = () => {
   held.save = null;
   acts.length = 0;
+  said.length = 0;
   const calls: string[] = [];
   const memory: Record<string, unknown> = {};
   const step = {
@@ -65,6 +68,8 @@ const fakeStep = () => {
       held.save = save;
     },
     busy: () => calls.push('busy'),
+    next: () => calls.push('next'),
+    say: (words: { title?: string; line?: string } | null) => said.push(words),
     act: (spec: { disabled?: boolean } | null) =>
       acts.push(spec === null ? 'cleared' : spec.disabled === true ? 'next-off' : 'next-on'),
   } as unknown as StepHost;
@@ -98,6 +103,15 @@ const mountPage = async (options: Options = {}) => {
     />,
   );
   return fake;
+};
+
+/** Next pressed. A save that installs starts the install and stays on the page (a SaidOnPage, nothing said above Next): the install goes on in the background, on the installing page. */
+const press = async (): Promise<void> => {
+  try {
+    await held.save?.();
+  } catch (error) {
+    if (!(error instanceof SaidOnPage)) throw error;
+  }
 };
 
 const box = (name: string): HTMLInputElement =>
@@ -359,31 +373,39 @@ describe('Next installs what was ticked, and only that', () => {
     await interact(() => box('codex').click());
     expect(step).toEqual(['ready', 'commit:hold']);
     await interact(async () => {
-      await held.save?.();
+      await press();
     });
     expect(calls).toEqual([['codex:install codex']]);
   });
 
-  it('shows "Installing…" on the row while it works, and a failure keeps the page with its sentence', async () => {
+  it('CHANGED ROW (was: "shows Installing… on the row"): after Next the list is GONE and the installing page says Installing for the tool; a plain failure comes back to the list with its sentence', async () => {
     let fail: (error: Error) => void = () => undefined;
     await mountPage({
       install: () => new Promise<void>((_, reject) => (fail = reject)),
     });
     await interact(() => box('codex').click());
-    let running: Promise<void> | undefined;
-    await interact(() => {
-      running = held.save?.();
+    await interact(async () => {
+      await press();
     });
-    expect(rowText('codex')).toContain('Installing…');
+    await settle(30);
+    // The list and the installing never stand together: the choices are gone, the row says ONE word.
+    expect(view?.container.querySelector('[data-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.textContent).toContain('Codex');
+    expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe(
+      'Installing',
+    );
+    expect(acts.at(-1)).toBe('next-off');
     await interact(async () => {
       fail(new Error('Codex could not be installed: needs admin'));
-      await expect(running).rejects.toThrow('could not be installed');
     });
+    await settle(60);
+    expect(pageText()).toContain('could not be installed');
     expect(rowText('codex')).not.toContain('Installing…');
   });
 
-  it("shows how each tool is installed and the daemon's real step while it installs, and no step before it is asked", async () => {
+  it("CHANGED ROW (was: the steps list): the row says one word of the daemon's step, 'What runs' holds how it is installed, and a number only when both are known", async () => {
     let stage: ToolInstallProgress['items'][number]['stage'] = 'installing';
+    let bytes: { received: number; total: number } | undefined;
     let finish: () => void = () => undefined;
     let started = false;
     await mountPage({
@@ -393,30 +415,41 @@ describe('Next installs what was ticked, and only that', () => {
       },
       readProgress: async () => ({
         running: started,
-        items: [{ harness: 'codex', how: 'Download Codex 1.0 from its official release.', stage }],
+        items: [
+          {
+            harness: 'codex',
+            how: 'Download Codex 1.0 from its official release.',
+            stage,
+            ...(bytes === undefined ? {} : { bytes }),
+          },
+        ],
       }),
     });
-    expect(view?.container.querySelector('[data-install-progress]')).toBeNull();
+    expect(view?.container.querySelector('[data-install-item]')).toBeNull();
     await interact(() => box('codex').click());
-    let running: Promise<void> | undefined;
-    await interact(() => {
-      running = held.save?.();
+    await interact(async () => {
+      await press();
     });
     await settle(80);
-    const item = must(view?.container.querySelector('[data-install-item="codex"]'), 'the install item');
-    expect(item.textContent).toContain('Download Codex 1.0 from its official release.');
-    expect(item.querySelector('[data-install-step="installing"]')?.getAttribute('data-step-state')).toBe('now');
-    expect(item.querySelector('[data-install-step="installing"] [data-spinner]')).not.toBeNull();
-    expect(item.querySelector('[data-install-step="waiting"]')?.getAttribute('data-step-state')).toBe('done');
-    expect(item.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe('next');
+    const word = (): string | undefined =>
+      view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent ?? undefined;
+    expect(word()).toBe('Installing');
+    // Not known: the word and the spinner, no number and no bar.
+    expect(view?.container.querySelector('[data-install-item="codex"] [role="progressbar"]')).toBeNull();
+    expect(pageText()).not.toMatch(/\d+ ?%/);
+    expect(view?.container.querySelector('[data-installing-runs]')?.textContent).toContain(
+      'Download Codex 1.0 from its official release.',
+    );
+    bytes = { received: 84 * 1024 * 1024, total: 169 * 1024 * 1024 };
+    await settle(80);
+    expect(word()).toBe('84 of 169 MB');
+    expect(view?.container.querySelector('[data-install-item="codex"] [role="progressbar"]')).not.toBeNull();
+    bytes = undefined;
     stage = 'checking';
     await settle(80);
-    expect(view?.container.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe(
-      'now',
-    );
+    expect(word()).toBe('Checking');
     await interact(async () => {
       finish();
-      await running;
     });
   });
 
@@ -443,7 +476,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(sentence);
@@ -491,7 +524,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     const goOn = view?.container.querySelector<HTMLElement>('[data-install-go-on="codex"]');
@@ -520,7 +553,7 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await interact(() => box('codex').click());
     await interact(async () => {
-      await expect(held.save?.()).rejects.toThrow('could not be installed');
+      await expect(held.save?.()).rejects.toBeInstanceOf(SaidOnPage);
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
@@ -597,7 +630,7 @@ describe('Next installs what was ticked, and only that', () => {
     expect(installs).toBe(0);
     // Next goes on and installs nothing: the save answers without a request.
     await interact(async () => {
-      await held.save?.();
+      await press();
     });
     expect(installs).toBe(0);
   });
@@ -668,7 +701,7 @@ describe('Next installs what was ticked, and only that', () => {
     await settle(400);
     expect(acts.at(-1)).toBe('cleared');
     await interact(async () => {
-      await held.save?.();
+      await press();
     });
     expect(installs).toBe(0);
     expect(fake.memory.stillInstalling).toBe('fourth');
@@ -677,7 +710,7 @@ describe('Next installs what was ticked, and only that', () => {
 
   it('a tool that joins the running install later (the second half of a mixed request) is ticked at THAT read (blocker 2)', async () => {
     let second = false;
-    await mountPage({
+    const { memory } = await mountPage({
       list: async () => THREE,
       hosts: THREE_HOSTS,
       readProgress: async () => ({
@@ -686,11 +719,12 @@ describe('Next installs what was ticked, and only that', () => {
       }),
     });
     await settle(60);
-    expect(box('fourth').checked).toBe(true);
-    expect(box('codex').checked).toBe(false);
+    // CHANGED ROW: the list is gone while an install runs, so what is ticked is read from the run's memory.
+    expect(String(memory.agentsOn).split(',')).toContain('fourth');
+    expect(String(memory.agentsOn).split(',')).not.toContain('codex');
     second = true;
     await settle(60);
-    expect(box('codex').checked).toBe(true);
+    expect(String(memory.agentsOn).split(',')).toContain('codex');
   });
 
   it('Retry that fails for another reason shows the NEW words, and a failed install shows its card even when no progress can be read (blocker 4a, 4c)', async () => {
@@ -716,7 +750,7 @@ describe('Next installs what was ticked, and only that', () => {
     expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(words[1]);
   });
 
-  it('an own install is never taken for a found one: when it fails, Next is the page’s own at once (blocker 5)', async () => {
+  it('CHANGED ROW (was: Next is the page’s own at once): an own install that fails keeps Next off until the failed row is answered, and "Go on without" lights it (blocker 5)', async () => {
     let running = false;
     await mountPage({
       install: async () => {
@@ -733,8 +767,14 @@ describe('Next installs what was ticked, and only that', () => {
     await interact(() => box('codex').click());
     void held.save?.().catch(() => undefined);
     await settle(400);
-    expect(acts).not.toContain('next-off');
+    // The failed row stands with its reason and its two buttons; Next is not lit until it is answered (it was lit at once before).
     expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
+    expect(acts.at(-1)).toBe('next-off');
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-go-on="codex"]'), 'Go on without').click(),
+    );
+    await settle(60);
+    expect(acts.at(-1)).toBe('cleared');
   });
 
   it('an arrival read that fails is asked again, not once for ever', async () => {
@@ -753,7 +793,7 @@ describe('Next installs what was ticked, and only that', () => {
 
   it('a second install refused as already running (409) is shown like the found one, its tool ticked, and not said again above Next', async () => {
     let running = false;
-    await mountPage({
+    const { memory } = await mountPage({
       install: async () => {
         running = true;
         throw Object.assign(new Error('an install is already running on this machine; wait for it to finish'), {
@@ -772,13 +812,13 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-item="codex"]')).not.toBeNull();
-    expect(box('codex').checked).toBe(true);
+    expect(String(memory.agentsOn).split(',')).toContain('codex');
     expect(acts.at(-1)).toBe('next-off');
   });
 
   it('a tool whose install is found running is ticked (what was asked for on the other visit or device stays asked for), and stays ticked when it ends', async () => {
     let finished = false;
-    await mountPage({
+    const { memory } = await mountPage({
       list: async () =>
         finished ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
       readProgress: async () =>
@@ -787,7 +827,7 @@ describe('Next installs what was ticked, and only that', () => {
           : { running: true, items: [{ harness: 'codex', how: 'Download Codex.', stage: 'installing' }] },
     });
     await settle(60);
-    expect(box('codex').checked).toBe(true);
+    expect(String(memory.agentsOn).split(',')).toContain('codex');
     finished = true;
     await settle(120);
     expect(box('codex').checked).toBe(true);
@@ -1014,7 +1054,7 @@ describe('the built-in Ferretry row', () => {
       install: async targets => void installs.push(targets),
     });
     expect(box('ferretry-free').checked).toBe(true);
-    await held.save?.();
+    await press();
     expect(installs).toEqual([]);
     expect(pageText()).not.toContain('Installing…');
   });
@@ -1092,7 +1132,10 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     });
     await interact(() => box('codex').click());
     expect(box('codex').checked).toBe(true);
-    const saving = held.save?.();
+    // The save starts the install and stays on the page (a SaidOnPage): that is its ending here.
+    const saving = held.save?.()?.catch((error: unknown) => {
+      if (!(error instanceof SaidOnPage)) throw error;
+    });
     expect(saving).toBeDefined();
     // Renders flush when each settle ends, so the look is moved on in several short steps.
     for (let step = 0; step < 4; step += 1) await settle(500);
@@ -1174,5 +1217,190 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     });
     await settle(500 + 1500 * 3);
     expect(asked).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('the installing page', () => {
+  const FOURTH: Harness = { key: 'fourth', label: 'Fourth', install: { found: false, reason: 'not here' } };
+  const THREE = [CLAUDE, CODEX_MISSING, FOURTH];
+  const THREE_HOSTS = hostToolsOf({
+    codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+    fourth: { stage: 'not-installed', install: { kind: 'runnable', command: 'install fourth' } },
+  } as never);
+  const step = (harness: string, stage: 'waiting' | 'installing' | 'checking' | 'done' | 'failed', extra = {}) => ({
+    harness,
+    how: `Install ${harness}.`,
+    stage,
+    ...extra,
+  });
+  const words = (): string => said.map(entry => `${entry?.title}|${entry?.line}`).at(-1) ?? '';
+
+  it('after Next the list is GONE and the page says Installing your coding agents with one row per tool, by its label', async () => {
+    let started = false;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: () => {
+        started = true;
+        return new Promise<void>(() => undefined);
+      },
+      readProgress: async () => ({
+        running: started,
+        items: started ? [step('codex', 'installing'), step('fourth', 'waiting')] : [],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(() => box('fourth').click());
+    expect(view?.container.querySelector('[data-installing-view]')).toBeNull();
+    await interact(async () => {
+      await press();
+    });
+    await settle(80);
+    expect(view?.container.querySelector('[data-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-installing-view]')).not.toBeNull();
+    expect(
+      [...(view?.container.querySelectorAll('[data-install-item]') ?? [])].map(item => item.textContent),
+    ).toEqual(['CodexInstalling', 'FourthWaiting']);
+    expect(words()).toBe('Installing your coding agents|This can take a few minutes. You do not have to do anything.');
+    // Next is one word everywhere, and not lit while anything runs.
+    expect(acts.at(-1)).toBe('next-off');
+  });
+
+  it('a reload in the middle comes back to THIS page (the progress read carries it), and a second device sees the same', async () => {
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      readProgress: async () => ({ running: true, items: [step('codex', 'installing'), step('fourth', 'waiting')] }),
+    });
+    await settle(80);
+    expect(view?.container.querySelector('[data-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe('installing');
+    expect(words()).toContain('Installing your coding agents');
+    expect(acts.at(-1)).toBe('next-off');
+  });
+
+  it('Back and coming back stops nothing: the page is drawn again from the progress, and no second install starts', async () => {
+    let installs = 0;
+    const progress = async () => ({ running: true, items: [step('codex', 'installing')] });
+    const options = {
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async () => {
+        installs += 1;
+      },
+      readProgress: progress,
+    };
+    await mountPage(options);
+    await settle(80);
+    await view?.unmount();
+    view = undefined;
+    await mountPage(options);
+    await settle(80);
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe('installing');
+    expect(installs).toBe(0);
+  });
+
+  it('one failed of three: the others run to their end, the failed row says why, Try again sends ONLY the failed one, and the title says so', async () => {
+    const sentence = 'Fourth could not be installed: needs admin.';
+    const sent: string[][] = [];
+    let attempt = 0;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async targets => {
+        sent.push(targets.map(target => target.harness.key));
+        attempt += 1;
+        if (attempt === 1) throw new InstallFailure([{ harness: 'fourth', sentence }]);
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [
+          step('codex', 'done'),
+          attempt === 1 ? step('fourth', 'failed', { sentence }) : step('fourth', 'installing'),
+        ],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(() => box('fourth').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(80);
+    expect(sent).toEqual([['codex', 'fourth']]);
+    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe('done');
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(sentence);
+    expect(words()).toContain('One did not install');
+    // a button that belongs to a line stands IN that line; the bottom button is Next, not lit until the failed row is answered
+    expect(view?.container.querySelector('[data-install-item="fourth"] [data-install-retry="fourth"]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-install-item="codex"] [data-install-retry]')).toBeNull();
+    expect(acts.at(-1)).toBe('next-off');
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-retry="fourth"]'), 'Try again').click(),
+    );
+    await settle(80);
+    expect(sent).toEqual([['codex', 'fourth'], ['fourth']]);
+  });
+
+  it('all ready: the line says "All ready." and the page goes on by itself, once', async () => {
+    let finished = false;
+    const { calls } = await mountPage({
+      list: async () =>
+        finished
+          ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }]
+          : [CLAUDE, CODEX_MISSING],
+      readProgress: async () =>
+        finished
+          ? { running: false, items: [step('codex', 'done')] }
+          : { running: true, items: [step('codex', 'installing')] },
+    });
+    await settle(80);
+    expect(calls).not.toContain('next');
+    finished = true;
+    await settle(300);
+    expect(words()).toContain('All ready.');
+    expect(calls.filter(call => call === 'next')).toEqual(['next']);
+  });
+
+  it('rests: with an install running or ended, the calls to say and act come to rest (no endless loop), and the progress is asked at its own pace', async () => {
+    let reads = 0;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      readProgress: async () => {
+        reads += 1;
+        return { running: true, items: [step('codex', 'installing'), step('fourth', 'waiting')] };
+      },
+    });
+    await settle(100);
+    const said1 = said.length;
+    const acted1 = acts.length;
+    await settle(1_000);
+    expect(said.length).toBe(said1);
+    expect(acts.length).toBe(acted1);
+    // 1.1 s at the page's 20 ms test pace is at most one read every 20 ms, never more
+    expect(reads).toBeLessThanOrEqual(1_100 / 20 + 5);
+  });
+
+  it('a tool that waits behind somebody else’s install says Waiting, and one line says another install runs first', async () => {
+    let busy = false;
+    await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async () => {
+        busy = true;
+        throw Object.assign(new Error('an install is already running on this machine'), {
+          status: 409,
+          code: 'fleet_setup_busy',
+        });
+      },
+      readProgress: async () => (busy ? { running: true, items: [step('fourth', 'installing')] } : { running: false, items: [] }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await press();
+    }).catch(() => undefined);
+    await settle(80);
+    expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe('Waiting');
+    expect(view?.container.querySelector('[data-installing-other]')?.textContent).toBe('Another install runs first.');
   });
 });
