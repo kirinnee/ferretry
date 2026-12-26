@@ -97,6 +97,8 @@ export interface BargeConfirm {
     readonly open: number | undefined;
     readonly last?: { readonly turn: number; readonly outcome: string } | undefined;
   }): { readonly action: BargeAction; readonly turn: number } | undefined;
+  /** A `retire` that found nothing to end (the answer in hand is the new one's): the reply is not marked stopped, so the person can talk over it. */
+  rearm(): void;
   /** The stream ends or the microphone goes away: a pause is given back. */
   release(): BargeAction | undefined;
   readonly paused: boolean;
@@ -197,13 +199,18 @@ export function createBargeConfirm(): BargeConfirm {
       handled = last.turn;
       if (last.outcome === 'sent') {
         // A turn that was SENT is a newer message: the old answer that is playing (or paused) never comes back.
-        if (heardAt === undefined || stopped) return undefined;
+        // Sound heard or not: the lines still waiting are hushed too (an answer the slow machine has not made a sound of yet must not start
+        // after the person spoke). Whether it is the OLD answer is the page's to say (`BargeEffects.retire`).
+        if (stopped) return undefined;
         paused = undefined;
         stopped = true;
         return { action: 'retire', turn: last.turn };
       }
       // The machine dropped it (noise, backchannel, no words, another voice) or it failed: nothing was said, the reply goes on.
       return paused === undefined ? undefined : { action: give(), turn: last.turn };
+    },
+    rearm: () => {
+      stopped = false;
     },
     release: () => (paused === undefined ? undefined : give()),
   };
