@@ -4,6 +4,7 @@
  * are the daemon's (`text`: `describeTaskEvent`, the one spelling every surface uses); a lane and a ferret read as the ids the event
  * holds, because a listing across projects has no one lane set to name them from.
  */
+import { requireTopicId } from '@ferretry/core-asks/contract/v2';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   type ProjectHistoryPage,
@@ -50,7 +51,7 @@ export class ProjectHistoryCommand {
   async run(flags: ProjectHistoryFlags): Promise<void> {
     const page = await this.gateway.history({
       ...(flags.project === undefined ? {} : { project: flags.project as never }),
-      ...(flags.topic === undefined ? {} : { topic: flags.topic }),
+      ...(flags.topic === undefined ? {} : { topic: requireTopicId(flags.topic) }),
       ...(flags.before === undefined ? {} : { before: flags.before }),
       ...(flags.limit === undefined ? {} : { limit: flags.limit }),
     });

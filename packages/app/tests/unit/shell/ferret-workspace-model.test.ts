@@ -65,7 +65,7 @@ describe('the phone ferret page’s chips', () => {
     expect(tabs).toHaveLength(DEFAULT.length + 1);
     expect(new Set(tabs.map(tab => tab.key)).size).toBe(tabs.length);
     expect(tabs.slice(6).map(tab => tab.label)).toEqual([
-      'Topic',
+      'Topics',
       'Agenda',
       'Queue',
       'Tasks',
@@ -247,7 +247,7 @@ describe('the side column files its tabs under named groups', () => {
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
       ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
-      ['Work', ['Topic', 'Agenda', 'Tasks', 'Queue', 'Pack']],
+      ['Work', ['Topics', 'Agenda', 'Tasks', 'Queue', 'Pack']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
       ['Stats', ['Usage', 'Context', 'Time', 'Insights']],
     ]);

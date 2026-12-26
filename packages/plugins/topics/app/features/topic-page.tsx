@@ -42,12 +42,34 @@ export interface TopicPageProps {
   readonly topic: string;
   /** Leaves the page. None: it stands beside a chat, a part of that page and not a page of its own. */
   readonly onBack?: (() => void) | undefined;
+  /** Leads to the list this topic stands in: an arrow before its title, no line of its own. */
+  readonly onList?: (() => void) | undefined;
   /** The tab to open on (the address's `?tab=`). */
   readonly tab?: string | null;
   /** Told when the owner picks a tab, so the address can carry it: the value `?tab=` holds (`log`, `page:status`). */
   readonly onTab?: (tab: string) => void;
   /** A fixed clock for "updated N ago". */
   readonly now?: number | undefined;
+}
+
+/** The title with the arrow to the list before it; a topic that is not read yet has the arrow all the same. */
+function TitleLine({ onList, children }: { readonly onList: (() => void) | undefined; readonly children: ReactNode }) {
+  if (onList === undefined) return <>{children}</>;
+  return (
+    <div className="fy-topic__line">
+      <Button
+        aria-label="Back to the topics"
+        className="fy-topic__toList"
+        data-ferret-topics-list=""
+        onClick={onList}
+        type="button"
+        variant="quiet"
+      >
+        <span aria-hidden="true">←</span>
+      </Button>
+      {children}
+    </div>
+  );
 }
 
 /** The page's own box and its way out: a page of its own is the document's main part; beside a chat it is a part of the chat's page. */
@@ -75,7 +97,7 @@ function TopicFrame({
   );
 }
 
-export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTab, now }: TopicPageProps) {
+export function TopicPage({ runtime, topic: id, onBack, onList, tab: wanted = null, onTab, now }: TopicPageProps) {
   const { state, reload } = useTopic(runtime.client, id);
   // What the address says, as written: read against the topic's pages when it is drawn (a page that was since removed is Now).
   const [chosen, setChosen] = useState<string | null>(wanted);
@@ -91,13 +113,15 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
   if (state.kind !== 'ready')
     return (
       <TopicFrame id={id} onBack={onBack}>
-        <p role={state.kind === 'reading' ? 'status' : 'alert'}>
-          {state.kind === 'reading'
-            ? 'Reading…'
-            : state.kind === 'gone'
-              ? `There is no topic ${id}.`
-              : `Topic ${id} could not be read.`}
-        </p>
+        <TitleLine onList={onList}>
+          <p role={state.kind === 'reading' ? 'status' : 'alert'}>
+            {state.kind === 'reading'
+              ? 'Reading…'
+              : state.kind === 'gone'
+                ? `There is no topic ${id}.`
+                : `Topic ${id} could not be read.`}
+          </p>
+        </TitleLine>
       </TopicFrame>
     );
   return (
@@ -107,6 +131,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
       key={`${runtime.daemon}:${id}`}
       now={now}
       onBack={onBack}
+      onList={onList}
       pick={pick}
       reload={reload}
       runtime={runtime}
@@ -124,6 +149,7 @@ function ReadyTopic({
   pick,
   reload,
   onBack,
+  onList,
   now,
 }: {
   readonly runtime: TopicRuntime;
@@ -134,6 +160,7 @@ function ReadyTopic({
   readonly pick: (tab: string) => void;
   readonly reload: () => void;
   readonly onBack: (() => void) | undefined;
+  readonly onList: (() => void) | undefined;
   readonly now: number | undefined;
 }) {
   const { client, daemon } = runtime;
@@ -171,7 +198,9 @@ function ReadyTopic({
   return (
     <TopicFrame id={id} onBack={onBack} state={topic.state}>
       <header className="fy-topic__head">
-        <h1 className="fy-topic__title">{topic.topic.title}</h1>
+        <TitleLine onList={onList}>
+          <h1 className="fy-topic__title">{topic.topic.title}</h1>
+        </TitleLine>
         <div className="fy-topic__meta">
           {topic.state === 'archived' ? <span data-topic-archived="">archived</span> : null}
           {updated === '' ? null : <span>{updated}</span>}
@@ -199,7 +228,14 @@ function ReadyTopic({
       >
         {page === undefined ? null : (
           <div className="fy-topic__page" data-page-open={page.id}>
-            <TopicTabBody docKey={`topic:${topic.id}`} key={page.id} tab={page} tabs={pages} />
+            <TopicTabBody
+              daemon={daemon}
+              docKey={`topic:${topic.id}`}
+              key={page.id}
+              lead={topic.lead}
+              tab={page}
+              tabs={pages}
+            />
           </div>
         )}
         {Body === undefined ? null : <Body key={builtIn} {...place} />}

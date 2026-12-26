@@ -32,6 +32,9 @@ export const CONVERSATION_REFERENCE_PROOF_TASK_HOOK = 'conversation.reference-pr
 /** `conversation.reference-proof.attention`: `^A3`, provided by Agenda. */
 export const CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK = 'conversation.reference-proof.attention' as const;
 
+/** `conversation.reference-proof.topic`: `#T12`, provided by Topics. */
+export const CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK = 'conversation.reference-proof.topic' as const;
+
 /** `conversation.reference-proof.skill`: `/name` and `$name`, provided by Skills. */
 export const CONVERSATION_REFERENCE_PROOF_SKILL_HOOK = 'conversation.reference-proof.skill' as const;
 
@@ -49,6 +52,7 @@ export const CONVERSATION_REFERENCE_PROOF_HOOKS = {
   [CONVERSATION_REFERENCE_PROOF_PROJECT_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TASK_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_ATTENTION_HOOK]: isConversationReferenceProof,
+  [CONVERSATION_REFERENCE_PROOF_TOPIC_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_SKILL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_TERMINAL_HOOK]: isConversationReferenceProof,
   [CONVERSATION_REFERENCE_PROOF_BROWSER_HOOK]: isConversationReferenceProof,

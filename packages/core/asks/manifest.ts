@@ -12,6 +12,7 @@ import {
   AsksPortV2,
   OwnerWordsReads,
   TopicActivity,
+  AgendaModes,
   TopicsLive,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
@@ -60,6 +61,7 @@ export default definePlugin({
       { hook: AgendaContext },
       { hook: TopicActivity },
       { hook: TopicsLive },
+      { hook: AgendaModes },
     ],
     takes: [{ hook: SyncObjects }],
   },
