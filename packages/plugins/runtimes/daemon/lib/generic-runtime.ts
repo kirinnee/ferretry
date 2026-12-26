@@ -1276,7 +1276,10 @@ export class GenericRuntimes {
                 this.#progress.stage(item.key, 'installing');
                 let done: InstallRun = { ok: false };
                 try {
-                  done = await choice.run();
+                  // A pinned download tells how far it is; the progress keeps it (at most twice a second) for the page that asks.
+                  done = await choice.run((received, total) =>
+                    this.#progress.bytes(item.key, received, total, this.deps.kernel.clock.nowMs()),
+                  );
                 } catch {
                   /* The fixed refusal below never quotes package-manager output. */
                 }
@@ -1360,6 +1363,8 @@ export class GenericRuntimes {
             installHow({ command: step.command, ...(step.pinned ? { pinned: true as const } : {}) }),
           );
         } else if (step.stage === 'running') this.#progress.stage(step.harness, 'installing');
+        else if (step.stage === 'bytes')
+          this.#progress.bytes(step.harness, step.received, step.total, this.deps.kernel.clock.nowMs());
         else if (step.outcome.outcome === 'failed') this.#progress.stage(step.harness, 'failed', step.outcome.reason);
         else this.#progress.stage(step.harness, 'done');
       });
@@ -1368,10 +1373,13 @@ export class GenericRuntimes {
     }
   }
 
-  private async installChoice(
-    item: Registered,
-  ): Promise<
-    { readonly command: string; readonly pinned?: true; readonly run: () => Promise<InstallRun> } | undefined
+  private async installChoice(item: Registered): Promise<
+    | {
+        readonly command: string;
+        readonly pinned?: true;
+        readonly run: (onBytes?: (received: number, total: number) => void) => Promise<InstallRun>;
+      }
+    | undefined
   > {
     for (const [manager, args] of Object.entries(item.runtime.install ?? {})) {
       const program = manager;
@@ -1398,8 +1406,8 @@ export class GenericRuntimes {
       : {
           command: installer.command,
           pinned: true,
-          run: async () => {
-            const done = await installer.run();
+          run: async onBytes => {
+            const done = await installer.run(onBytes);
             const reason = sayingOf(done);
             return { ok: done.installed, ...(reason === undefined || done.installed ? {} : { reason }) };
           },
