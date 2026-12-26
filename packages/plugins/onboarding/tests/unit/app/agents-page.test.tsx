@@ -905,7 +905,7 @@ describe('an empty pick', () => {
 });
 
 describe("the list is the registry's, not the page's", () => {
-  it('lists a third harness, in registry order after Claude Code, and ticks it only when it is installed', async () => {
+  it('lists a third harness, after the ones the tool order names, and ticks it only when it is installed', async () => {
     const { memory } = await mountPage({
       list: async () => [
         { key: 'fake-third', label: 'Fake Third', install: { found: false, reason: 'not here' } },
@@ -913,9 +913,9 @@ describe("the list is the registry's, not the page's", () => {
         CLAUDE,
       ],
     });
-    expect(rows()).toEqual(['claude-code', 'fake-third', 'codex']);
+    expect(rows()).toEqual(['claude-code', 'codex', 'fake-third']);
     expect(box('fake-third').checked).toBe(false);
-    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'fake-third,codex' });
+    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex,fake-third' });
   });
 
   it('draws nothing to pick until the registry is known, then says it is ready', async () => {

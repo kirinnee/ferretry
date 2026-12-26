@@ -190,8 +190,10 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('is shown on the page, but never holds Next (Ferretry cannot read the keyring) and is never named in the hold sentence', () => {
     const rows = rowsOf([AGY, CODEX], { agentsOn: 'antigravity,codex' }, list());
     expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
-    expect(blocksNext(rows[0] as SignInRow)).toBe(false);
-    expect(blocksNext(rows[1] as SignInRow)).toBe(true);
+    // Codex stands before Antigravity in the one tool order.
+    expect(rows.map(row => row.key)).toEqual(['codex', 'antigravity']);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
+    expect(blocksNext(rows[1] as SignInRow)).toBe(false);
     expect(holdWords(rows)).toBe('Sign in to Codex, or press Skip for now.');
     expect(rows.some(blocksNext)).toBe(true);
     expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
@@ -237,11 +239,7 @@ describe('the built-in Ferretry row', () => {
   });
 
   it('stands where Ferretry Free stands in the one tool order, whatever order the registry gave', () => {
-    const rows = rowsOf(
-      [...BOTH, { key: 'claude-code', label: 'Claude Code' }],
-      { agentsOn: 'claude-code,ferretry-free,ferretry-strict' },
-      list(),
-    );
+    const rows = rowsOf([...BOTH].reverse(), { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
     expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
   });
 

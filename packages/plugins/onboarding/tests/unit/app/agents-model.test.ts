@@ -267,7 +267,7 @@ describe('the provider list over the real catalog', () => {
         { key: 'copilot', label: 'GitHub Copilot' },
         { key: 'opencode', label: 'OpenCode' },
       ]),
-    ).toEqual(['claude-code', 'copilot', 'opencode']);
+    ).toEqual(['claude-code', 'opencode', 'copilot']);
   });
   test('a provider only Kiro spends (a Kiro API key) is offered when Kiro is installed, never for Codex', () => {
     expect(harnessesOf('kiro-api-key')).toBeUndefined();
