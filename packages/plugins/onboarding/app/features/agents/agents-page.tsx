@@ -5,7 +5,7 @@
  * Each row carries ONE value line that is a fact: its version, or how it gets here. A tool whose install fact has not arrived says
  * "Checking…" and the page asks the registry once more shortly after (never a loop). A ticked tool that is not installed and that
  * Ferretry can install is installed when Next is pressed; a tool Ferretry has no install step for says how to get it and is left
- * alone. "Other models" opens the providers the CATALOG lists; each ticked provider then asks "Which harness runs it?". Choosing
+ * alone. "Other models" opens the providers the CATALOG lists; each ticked provider then asks "Which coding agent runs it?". Choosing
  * writes nothing: a tick is memory of this run (the flow hides the pages of every harness that was not picked). The page draws no
  * title, progress or footer: the flow owns them, and the one primary is the footer's Next.
  */
@@ -54,7 +54,8 @@ import {
 } from '@ferretry/plugin-runtimes/import-kit';
 import { SaidOnPage } from '../setup-flow/held-save.ts';
 import { InstallingView } from '../setup-flow/installing-view.tsx';
-import { type InstallingRow, installingWords } from '../setup-flow/installing-model.ts';
+import { type InstallRow } from '@ferretry/app/ui';
+import { installingWords } from '../setup-flow/installing-model.ts';
 
 /** The error an install that left tools behind throws (the import kit's): re-offered so a test of this page raises the same one without reaching into Runtimes. */
 export { InstallFailure };
@@ -94,7 +95,7 @@ const keysOf = (value: unknown): ReadonlySet<string> =>
 const harnessLabel = (installed: readonly Harness[], key: string): string =>
   installed.find(harness => harness.key === key)?.label ?? key;
 
-/** One ticked provider's "Which harness runs it?". */
+/** One ticked provider's "Which coding agent runs it?". */
 function HarnessChoice({
   installed,
   provider,
@@ -109,7 +110,7 @@ function HarnessChoice({
   const group = useId();
   return (
     <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0 px-4 pb-2" data-agent-harness={provider.id}>
-      <legend className="mb-1 p-0 text-cell font-semibold text-fg">Which harness runs it?</legend>
+      <legend className="mb-1 p-0 text-cell font-semibold text-fg">Which coding agent runs it?</legend>
       {provider.harnesses.map(key => (
         <label key={key} className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-cell text-fg">
           <input
@@ -326,6 +327,8 @@ export function AgentsPage({
   const [wentOn, setWentOn] = useState(false);
   /** The tools this page asked to install (the rows of a tool that waits for somebody else's install). */
   const [asked, setAsked] = useState<readonly string[]>([]);
+  /** What the person asked for (Next, or Try again) that the daemon refused because somebody else's install runs: it is started again, once, when that one has ended. */
+  const [waiting, setWaiting] = useState<readonly InstallTarget[]>([]);
   /** Every event goes through the one model (`install-watch.ts`); the page only feeds it and draws what it says. */
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -600,12 +603,11 @@ export function AgentsPage({
             setWentOn(false);
             setAsked(run.map(target => target.harness.key));
             void runInstall(run).then(done => {
-              // A failed tool says why in its own row; another install that is now seen has its rows. Anything else is said above the page.
-              // A tool that failed says why in its own row, once: nothing is said above the page for it.
+              // A failed tool says why in its own row, once: nothing is said above the page for it. Somebody else's install ran (busy):
+              // the press was the person's word, so the page starts these again by itself when that one has ended.
               if (done.kind === 'error' && !cards(watchNow.current).some(item => item.stage === 'failed'))
                 setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
-              else if (done.kind === 'busy' && watchNow.current.found.size === 0)
-                setRetryWords('Another install was running when you pressed Next. Press Next again.');
+              else if (done.kind === 'busy') setWaiting(run);
             });
             throw new SaidOnPage('Installing');
           };
@@ -634,16 +636,48 @@ export function AgentsPage({
         // A failed install has its own card and words. Anything else the daemon or the connection said is said here, above the list.
         if (done.kind === 'error')
           setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
-        else if (done.kind === 'busy' && watchNow.current.found.size === 0)
-          setRetryWords('Another install was running when you pressed Retry. Press Retry again.');
+        else if (done.kind === 'busy') setWaiting([target]);
       })
       // Every end lets Next go (a found install, if there is one, holds it by the foreign rule).
       .finally(() => setRetrying(false));
   };
-  // A failed tool can be left out only while another ticked tool is already on this machine (then there is something to go on with).
   const installing = running(watch);
   const working = installing.size > 0;
+  // A failed tool can be left out and the page goes on only while another ticked tool is already on this machine (then there is something
+  // to go on with). When none is, the same button says "Choose another": the failed one is unticked and the list comes back.
   const anotherIsHere = installed.some(tool => pick.ticked.includes(tool.key) && isInstalled(tool));
+  const someoneElse = foreign(watch) && watch.own.size === 0;
+  // The other install has ended: what was refused is started now, once (busy again = it waits again). A tool that is here by then is not asked for again.
+  const otherRuns = foreign(watch);
+  useEffect(() => {
+    if (waiting.length === 0 || otherRuns || working || retrying) return;
+    const timer = setTimeout(() => {
+      const run = waiting.filter(
+        target => !installedNow.current.some(tool => tool.key === target.harness.key && isInstalled(tool)),
+      );
+      setWaiting([]);
+      if (run.length === 0) return;
+      void runInstall(run).then(done => {
+        if (done.kind === 'busy') setWaiting(run);
+        else if (done.kind === 'error' && !cards(watchNow.current).some(item => item.stage === 'failed'))
+          setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
+      });
+    }, progressMs * 2);
+    return () => clearTimeout(timer);
+  }, [waiting, otherRuns, working, retrying, runInstall, progressMs]);
+  /** Leave one failed tool out: with another tool here the page goes on at once when nothing else is open; else the list comes back. */
+  const leave = (key: string): void => {
+    const next = withTicked(pick, key, false);
+    pickNow.current = next;
+    setChosen(next);
+    setWaiting(previous => previous.filter(target => target.harness.key !== key));
+    const open = failedItems.some(item => item.harness !== key) || working || foreign(watch);
+    if (!anotherIsHere || open) return;
+    // The frame turns the page the moment next() is called: the closing pages read what is remembered NOW.
+    host.current?.remember(memoryOfPick(next, providers, installed));
+    setWentOn(true);
+    host.current?.next();
+  };
   // THE INSTALLING PAGE: while anything installs (or a tool failed and has no answer), the list is GONE and the installing page stands in its
   // place; when all is ready it goes on by itself. The way back is the frame's arrow: coming back while it installs shows this page again.
   const progressItems = cards(watch).filter(item =>
@@ -655,7 +689,7 @@ export function AgentsPage({
         watch.seen.has(item.harness) ||
         asked.includes(item.harness),
   );
-  const rows: readonly InstallingRow[] = [
+  const rows: readonly InstallRow[] = [
     ...progressItems.map(item => ({
       key: item.harness,
       label: harnessLabel(installed, item.harness),
@@ -666,21 +700,25 @@ export function AgentsPage({
     // A tool of this page's own request that the daemon has not listed yet (or cannot list): the request is out, so it installs.
     ...[...watch.own]
       .filter(key => !progressItems.some(item => item.harness === key))
-      .map((key): InstallingRow => ({ key, label: harnessLabel(installed, key), stage: 'installing' })),
+      .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'installing' })),
     // A tool this page asked for that waits behind somebody else's install has no step of its own yet: its row says Waiting.
-    ...(foreign(watch) && watch.own.size === 0
+    ...(someoneElse || (waiting.length > 0 && watch.own.size === 0)
       ? asked
           .filter(
             key =>
               !progressItems.some(item => item.harness === key) &&
               !installed.some(tool => tool.key === key && isInstalled(tool)),
           )
-          .map((key): InstallingRow => ({ key, label: harnessLabel(installed, key), stage: 'waiting' }))
+          .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'waiting' }))
       : []),
   ];
   const installingMode =
     harnessRead.kind === 'ready' &&
-    (working || foreign(watch) || failedItems.length > 0 || (shown.current && !wentOn && rows.length > 0));
+    (working ||
+      foreign(watch) ||
+      waiting.length > 0 ||
+      failedItems.length > 0 ||
+      (shown.current && !wentOn && rows.length > 0));
   const showInstalling = installingMode;
   if (showInstalling) shown.current = true;
   const words = installingWords(rows, { plural: 'coding agents', byName: true });
@@ -694,6 +732,7 @@ export function AgentsPage({
     showInstalling &&
     !working &&
     !foreign(watch) &&
+    waiting.length === 0 &&
     failedItems.length === 0 &&
     rows.length > 0 &&
     rows.every(row => row.stage === 'done') &&
@@ -762,9 +801,10 @@ export function AgentsPage({
           runs={progressItems
             .filter(item => item.how !== '')
             .map(item => ({ label: harnessLabel(installed, item.harness), how: item.how }))}
-          waitsForOther={foreign(watch) && watch.own.size === 0 && rows.some(row => row.stage === 'waiting')}
+          waitsForOther={someoneElse && rows.some(row => row.stage === 'waiting')}
           onRetry={retry}
-          {...(anotherIsHere ? { onLeave: (key: string) => setChosen(withTicked(pick, key, false)) } : {})}
+          onLeave={leave}
+          {...(anotherIsHere ? {} : { leaveWords: () => 'Choose another' })}
         />
         {lines}
       </>

@@ -440,7 +440,7 @@ describe('Next installs what was ticked, and only that', () => {
     expect(view?.container.querySelector('[data-installing-runs]')?.textContent).toContain(
       'Download Codex 1.0 from its official release.',
     );
-    bytes = { received: 84 * 1024 * 1024, total: 169 * 1024 * 1024 };
+    bytes = { received: 84_000_000, total: 169_000_000 };
     await settle(80);
     expect(word()).toBe('84 of 169 MB');
     expect(view?.container.querySelector('[data-install-item="codex"] [role="progressbar"]')).not.toBeNull();
@@ -559,7 +559,8 @@ describe('Next installs what was ticked, and only that', () => {
     });
     await settle(60);
     expect(view?.container.querySelector('[data-install-failed]')).not.toBeNull();
-    expect(view?.container.querySelector('[data-install-go-on]')).toBeNull();
+    // CHANGED ROW (the ways out): with no other tool here the second button is "Choose another", never "Go on without" (see the ways out below).
+    expect(view?.container.querySelector('[data-install-go-on]')?.textContent).toBe('Choose another');
   });
 
   it('finds an install that is already running (a reload, a second device): shows its steps, keeps Next off, starts no second one, and lets go when it ends', async () => {
@@ -1385,7 +1386,8 @@ describe('the installing page', () => {
     await settle(100);
     const said1 = said.length;
     const acted1 = acts.length;
-    await settle(1_000);
+    // one render per settle (they run inside act): a few short ones let the page see the other install end, wait, and start again
+    for (let round = 0; round < 8; round += 1) await settle(60);
     expect(said.length).toBe(said1);
     expect(acts.length).toBe(acted1);
     // 1.1 s at the page's 20 ms test pace is at most one read every 20 ms, never more
@@ -1416,5 +1418,144 @@ describe('the installing page', () => {
       'Waiting',
     );
     expect(view?.container.querySelector('[data-installing-other]')?.textContent).toBe('Another install runs first.');
+  });
+});
+
+describe('the ways out of the installing page', () => {
+  const FOURTH: Harness = { key: 'fourth', label: 'Fourth', install: { found: false, reason: 'not here' } };
+  const THREE = [CLAUDE, CODEX_MISSING, FOURTH];
+  const THREE_HOSTS = hostToolsOf({
+    codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+    fourth: { stage: 'not-installed', install: { kind: 'runnable', command: 'install fourth' } },
+  } as never);
+  const step = (harness: string, stage: 'waiting' | 'installing' | 'checking' | 'done' | 'failed', extra = {}) => ({
+    harness,
+    how: `Install ${harness}.`,
+    stage,
+    ...extra,
+  });
+  const busy = (): Error =>
+    Object.assign(new Error('an install is already running'), { code: 'fleet_setup_busy', status: 409 });
+
+  it('the only agent picked fails and none is here: the second button is "Choose another", and it brings the list back with Next lit', async () => {
+    const sentence = 'Codex could not be installed: the download is blocked.';
+    const { calls } = await mountPage({
+      list: async () => [{ ...CLAUDE, install: { found: false, reason: 'not here' } }, CODEX_MISSING],
+      hosts: hostToolsOf({
+        codex: { stage: 'not-installed', install: { kind: 'runnable', command: 'install codex' } },
+      } as never),
+      install: async () => {
+        throw new InstallFailure([{ harness: 'codex', sentence }]);
+      },
+      readProgress: async () => ({ running: false, items: [step('codex', 'failed', { sentence })] }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(80);
+    const second = view?.container.querySelector('[data-install-item="codex"] [data-install-go-on="codex"]');
+    expect(second?.textContent).toBe('Choose another');
+    expect(acts.at(-1)).toBe('next-off');
+    await interact(() => (second as HTMLElement).click());
+    await settle(80);
+    expect(view?.container.querySelector('[data-installing-view]')).toBeNull();
+    expect(view?.container.querySelector('[data-choice]')).not.toBeNull();
+    expect(calls).not.toContain('next');
+    expect(acts.at(-1)).not.toBe('next-off');
+  });
+
+  it('"Go on without" as the last open answer goes on at once when the rest is ready', async () => {
+    const sentence = 'Fourth could not be installed: needs admin.';
+    const { calls } = await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      install: async () => {
+        throw new InstallFailure([{ harness: 'fourth', sentence }]);
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [step('codex', 'done'), step('fourth', 'failed', { sentence })],
+      }),
+    });
+    await interact(() => box('fourth').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(80);
+    const leave = view?.container.querySelector('[data-install-go-on="fourth"]');
+    expect(leave?.textContent).toBe('Go on without Fourth');
+    expect(calls).not.toContain('next');
+    await interact(() => (leave as HTMLElement).click());
+    await settle(60);
+    expect(calls.filter(call => call === 'next')).toEqual(['next']);
+  });
+
+  it('refused because somebody else installs: when that one has ended the page starts the asked tool itself, once, and says "All ready." only when it is here', async () => {
+    let other = false;
+    let codexHere = false;
+    const sent: string[][] = [];
+    const { calls } = await mountPage({
+      list: async () => [
+        CLAUDE,
+        codexHere ? { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } } : CODEX_MISSING,
+      ],
+      install: async targets => {
+        sent.push(targets.map(target => target.harness.key));
+        if (sent.length === 1) {
+          other = true;
+          throw busy();
+        }
+        codexHere = true;
+      },
+      readProgress: async () =>
+        other
+          ? { running: true, items: [step('fourth', 'installing')] }
+          : { running: false, items: [step('fourth', 'done'), ...(codexHere ? [step('codex', 'done')] : [])] },
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(120);
+    expect(sent).toEqual([['codex']]);
+    expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe(
+      'Waiting',
+    );
+    expect(calls).not.toContain('next');
+    other = false;
+    // one render per settle (they run inside act): a few short ones let the page see the other install end, wait, and start again
+    for (let round = 0; round < 8; round += 1) await settle(60);
+    expect(sent).toEqual([['codex'], ['codex']]);
+    expect(calls.filter(call => call === 'next')).toEqual(['next']);
+  });
+
+  it('refused again: the page waits again, and never goes on while the asked tool is not here', async () => {
+    let other = false;
+    const sent: string[][] = [];
+    const { calls } = await mountPage({
+      install: async targets => {
+        sent.push(targets.map(target => target.harness.key));
+        other = true;
+        throw busy();
+      },
+      readProgress: async () =>
+        other
+          ? { running: true, items: [step('fourth', 'installing')] }
+          : { running: false, items: [step('fourth', 'done')] },
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await press();
+    });
+    await settle(100);
+    other = false;
+    // one render per settle (they run inside act): a few short ones let the page see the other install end, wait, and start again
+    for (let round = 0; round < 8; round += 1) await settle(60);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(calls).not.toContain('next');
+    expect(view?.container.querySelector('[data-install-item="codex"] [data-installing-word]')?.textContent).toBe(
+      'Waiting',
+    );
   });
 });

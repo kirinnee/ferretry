@@ -8,13 +8,13 @@
  *   ?case=ready  all ready
  */
 import { StepPageFrame } from '@ferretry/app';
-import { LivingBackground } from '@ferretry/app/ui';
+import { type InstallRow, LivingBackground } from '@ferretry/app/ui';
 import { TOOL_ORDER } from '@ferretry/plugin-logins/contract';
 import { createRoot } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import '../../../../app/features/setup-flow/flow.css';
 import { InstallingView } from '../../../../app/features/setup-flow/installing-view.tsx';
-import { type InstallingRow, installingWords } from '../../../../app/features/setup-flow/installing-model.ts';
+import { installingWords } from '../../../../app/features/setup-flow/installing-model.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'watercolour-light';
@@ -39,14 +39,14 @@ const MB = 1024 * 1024;
 const LONG_REASON =
   'Could not download it: studio could not reach the download address within 30 seconds, twice. The address is checked against a fixed checksum, so nothing was kept. Check that this computer is online and that a proxy or a firewall is not blocking downloads.xyz-releases.example, then press Try again.';
 
-const row = (key: string, stage: InstallingRow['stage'], extra: Partial<InstallingRow> = {}): InstallingRow => ({
+const row = (key: string, stage: InstallRow['stage'], extra: Partial<InstallRow> = {}): InstallRow => ({
   key,
   label: label(key),
   stage,
   ...extra,
 });
 
-function rows(): readonly InstallingRow[] {
+function rows(): readonly InstallRow[] {
   switch (scene) {
     case 'seven':
       return [

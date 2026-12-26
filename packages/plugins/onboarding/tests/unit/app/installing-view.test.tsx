@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import type { InstallRow } from '@ferretry/app/ui';
 import { InstallingView } from '../../../app/features/setup-flow/installing-view.tsx';
-import type { InstallingRow } from '../../../app/features/setup-flow/installing-model.ts';
 
 ensureDom();
 let view: Mounted | undefined;
@@ -10,13 +10,8 @@ afterEach(async () => {
   view = undefined;
 });
 
-const MB = 1024 * 1024;
-const row = (
-  key: string,
-  label: string,
-  stage: InstallingRow['stage'],
-  extra: Partial<InstallingRow> = {},
-): InstallingRow => ({
+const MB = 1_000_000;
+const row = (key: string, label: string, stage: InstallRow['stage'], extra: Partial<InstallRow> = {}): InstallRow => ({
   key,
   label,
   stage,
@@ -53,7 +48,7 @@ describe('the rows', () => {
   });
 
   it('stand in one column up to six rows and in two above that; a failed row stands first', async () => {
-    const some = (count: number): InstallingRow[] =>
+    const some = (count: number): InstallRow[] =>
       Array.from({ length: count }, (_, at) => row(`k${at}`, `Tool ${at}`, 'waiting'));
     view = await mount(<InstallingView rows={some(6)} />);
     expect(q('[data-installing-columns]')?.getAttribute('data-installing-columns')).toBe('1');
