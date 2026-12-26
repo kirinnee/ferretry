@@ -813,7 +813,18 @@ describe('WardenSettingsForm: moving, the remaining choices', () => {
   it('should keep a named list when its own choice is picked again', () => {
     // Arrange
     const changes: WardenConfig[] = [];
-    const named = { ...picker('glm-a'), displayName: 'GLM / Z.ai' };
+    const named: PickerAccount = {
+      id: 'glm-a-id',
+      wrapper: 'glm-a',
+      displayName: 'GLM / Z.ai',
+      toolName: 'Claude Code',
+      kind: 'claude',
+      credentialId: 'glm-a',
+      defaultModel: null,
+      models: [],
+      available: true,
+      unavailableReason: null,
+    };
     const renderer = render(<Harness initial={moving({ targets: ['glm-a'] })} runtimes={[named]} changes={changes} />);
 
     // Act

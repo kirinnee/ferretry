@@ -243,8 +243,8 @@ export const TWIN_RUNTIMES = RuntimeCatalogSchema.parse({
 /** `GET /v1/logins` for those two: the account each one is (the words Logins' own list shows). */
 export const TWIN_LOGINS = {
   logins: [
-    { id: 'acorn', email: 'acorn@example.test', status: { state: 'ready' } },
-    { id: 'team1', email: 'team1@example.test', status: { state: 'ready' } },
+    { id: 'acorn', harness: 'claude-code', store: 'host', email: 'acorn@example.test', status: { state: 'ready' } },
+    { id: 'team1', harness: 'claude-code', store: 'host', email: 'team1@example.test', status: { state: 'ready' } },
   ],
 };
 

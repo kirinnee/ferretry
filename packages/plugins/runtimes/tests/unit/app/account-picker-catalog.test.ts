@@ -81,7 +81,7 @@ describe('a picker row says its name, its login and its harness apart', () => {
           store: 'environment',
           label: 'GLM / Z.ai',
           harnesses: ['claude-code', 'codex'],
-          usedByDerived: ['claude-glm'],
+          usedByDerived: ['glm'],
         }),
       ),
     });

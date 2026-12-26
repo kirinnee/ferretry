@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 
 const OLD_FUNCTIONS =
   /\b(runtimeDisplayName|loginDisplayName|runtimeAccounts|runtimeAccountsFrom|RuntimeAccounts|LoginNameSource|RuntimeNameSource|LoginAccountSource)\b/u;
