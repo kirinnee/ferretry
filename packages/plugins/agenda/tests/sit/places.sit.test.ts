@@ -5,7 +5,7 @@ import path from 'node:path';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 import { AskRowsPageSchema } from '../../contract/index.ts';
 import { closedEntry } from '../../app/lib/places-log.ts';
-import { inboxRows, requestsOf } from '../../app/lib/places.ts';
+import { inboxRows } from '../../app/lib/places.ts';
 
 setDefaultTimeout(120_000);
 
@@ -158,7 +158,6 @@ describe('the four places over a real daemon (SIT)', () => {
     // It is an item in the Inbox: however urgent, only what the machine marks is a Request.
     const open = await list('state=open&sort=-urgency&limit=25');
     expect(inboxRows(open, 'needs').map(row => String(row.id))).toContain(agendaId);
-    expect(requestsOf(open).map(row => String(row.id))).not.toContain(agendaId);
     expect((await list('state=open&requests=none&limit=25')).map(row => String(row.id))).toContain(agendaId);
     expect((await list('state=open&requests=only&limit=25')).map(row => String(row.id))).not.toContain(agendaId);
 

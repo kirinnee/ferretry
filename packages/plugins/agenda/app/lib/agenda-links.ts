@@ -19,6 +19,8 @@ export const openedFromChat = (search: string): boolean => new URLSearchParams(s
 export interface AgendaLinks {
   /** A ferret's chat; the Agenda page when Conversation is not installed. */
   readonly chat: (daemonId: string, ferret: string) => string;
+  /** The core Requests page of a machine: where a Request stands (an old `?place=requests` link leads here). */
+  readonly requests: (daemonId: string) => string;
   /** The Agenda page of a machine. */
   readonly agenda: (daemonId: string) => string;
   /** One ask's page. */
@@ -41,6 +43,7 @@ const agendaLinks = (href: ReturnType<typeof useScreenHref>): AgendaLinks => {
     `${agendaPagePath(daemonId)}/${encodeURIComponent(ferret)}/${encodeURIComponent(id)}`;
   return {
     chat: (daemonId, ferret) => href(daemonId, 'conversation', 'chat', { ferret }) ?? agendaPagePath(daemonId),
+    requests: daemonId => href(daemonId, 'asks', 'asks') ?? `${daemonHomeHref(daemonId)}/asks`,
     agenda: daemonId => href(daemonId, 'agenda', 'agenda') ?? agendaPagePath(daemonId),
     ask,
     askInChat: (daemonId, ferret, id) => `${ask(daemonId, ferret, id)}?${FROM_CHAT}`,

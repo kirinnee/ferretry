@@ -43,15 +43,22 @@ export interface AskQuery {
 }
 
 /** The first screen's one query: every open ask, urgent first, one page of 25 (PLAN §8). */
-export const AGENDA_QUERY: AskQuery = { state: ['open'], sort: '-urgency', limit: AGENDA_FIRST_PAGE };
+export const AGENDA_QUERY: AskQuery = { state: ['open'], requests: 'none', sort: '-urgency', limit: AGENDA_FIRST_PAGE };
 
 /** What waits on the owner right now (the nav badge, the Needs you panel and `ferrets.needs-you`): one page, newest first. */
-export const ME_QUERY: AskQuery = { state: ['open'], in: 'me', sort: '-at', limit: AGENDA_FIRST_PAGE };
+export const ME_QUERY: AskQuery = {
+  state: ['open'],
+  in: 'me',
+  requests: 'none',
+  sort: '-at',
+  limit: AGENDA_FIRST_PAGE,
+};
 
 /** One ferret's open asks, for its panel. */
 export const ferretQuery = (ferret: string): AskQuery => ({
   state: ['open'],
   in: `ferret:${ferret}`,
+  requests: 'none',
   sort: '-urgency',
   limit: AGENDA_FIRST_PAGE,
 });

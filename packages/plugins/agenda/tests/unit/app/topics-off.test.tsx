@@ -116,7 +116,7 @@ const topicReads = (world: ReturnType<typeof placesWorld>) =>
 describe('the places while topics are off', () => {
   it('has no Topics tab, no chip and no topic word, reads no topic, and an old link to the place is the Inbox', async () => {
     const { root, world } = await places('off', 'topics');
-    expect(tabs(root)).toEqual(['requests', 'inbox', 'log']);
+    expect(tabs(root)).toEqual(['inbox', 'log']);
     expect(root.querySelector('[data-place-body="inbox"]')).not.toBeNull();
     expect(root.querySelector('[data-topic-chip]')).toBeNull();
     expect(root.textContent?.toLowerCase()).not.toContain('topic');
@@ -152,7 +152,7 @@ describe('the places while topics are off', () => {
   for (const says of ['on', 'never heard of it'] as const)
     it(`has them all on a machine where the plugin is ${says}`, async () => {
       const { root, world } = await places(says, 'topics');
-      expect(tabs(root)).toEqual(['requests', 'inbox', 'topics', 'log']);
+      expect(tabs(root)).toEqual(['inbox', 'topics', 'log']);
       expect(root.querySelector('[data-place-body="topics"]')?.textContent).toContain('Release');
       expect(root.querySelector<HTMLInputElement>('[data-place-search] input')?.placeholder).toBe(
         'Search agendas, topics and tasks',

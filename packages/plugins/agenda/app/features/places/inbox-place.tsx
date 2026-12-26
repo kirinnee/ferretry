@@ -1,7 +1,7 @@
 /**
  * INBOX: every other open agenda, in one list, under four filters (Needs an answer, Updates, Later, Done). Rows act in place
  * (an old ask's one-tap answer, or an agenda's got-it / recommended option), each shows its topic as a chip, and an empty list
- * is a clear "All done". The open rows are the page's own read (shared with Requests); Done is the closed list.
+ * is a clear "All done". The open rows are the page's own read; Done is the closed list.
  */
 
 import { useCallback, useRef, useState } from 'react';
@@ -23,7 +23,6 @@ import {
   inboxRows,
   inPlaceAnswer,
   opensInstead,
-  requestsOf,
 } from '../../lib/places.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { InboxRow } from './inbox-row.tsx';
@@ -165,14 +164,7 @@ export function InboxPlace({
         empty={notDone ?? EMPTY[filter]}
         list={showing.list}
         none={rows.length === 0}
-        // An open Request waits on the owner in its own place, so there is nothing to cheer (or to call done) beside it.
-        pose={
-          notDone !== undefined || requestsOf(open.list.rows).length > 0
-            ? undefined
-            : filter === 'needs'
-              ? 'cheer'
-              : 'sit'
-        }
+        pose={notDone !== undefined ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
       <ul className="fy-asks__rows">
         {rows.map(row => (

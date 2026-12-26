@@ -2,7 +2,7 @@
  * The browser entry for the four places: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
  * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
- *   ?place=requests|inbox|topics|log   which place (default inbox)
+ *   ?place=inbox|topics|log   which place (default inbox)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
  *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")

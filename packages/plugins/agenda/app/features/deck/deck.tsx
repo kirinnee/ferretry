@@ -1,5 +1,5 @@
 /**
- * SORT QUICKLY: one open ask at a time, over the place it was opened from (Inbox or Requests). A card IS the ask page of that item
+ * SORT QUICKLY: one open ask at a time, over the place it was opened from (the Inbox). A card IS the ask page of that item
  * (`AskPage`, same parts, same buttons, same real message box). A swipe NEVER answers: left is Skip (nothing sent, the item stays
  * open, the next card), right is Later (the page's own snooze, with Change and Undo). An answer is only ever pressed on the page.
  *
@@ -72,7 +72,7 @@ export interface DeckProps {
   readonly rows: readonly AskRow[];
   /** The rows the deck sorts, as the place listed them when the owner pressed the button. */
   readonly start: readonly AskRow[];
-  readonly place: 'Inbox' | 'Requests';
+  readonly place: 'Inbox';
   /** Back to the list. */
   readonly onClose: (notice?: string) => void;
   /** Runs `fn` after `ms` and returns how to cancel it: a test passes its own, so no real wait is armed. */

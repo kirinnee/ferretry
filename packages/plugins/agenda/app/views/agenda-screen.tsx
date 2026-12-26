@@ -1,12 +1,12 @@
 /**
- * The `agenda` screen: this machine's four places (Requests, Inbox, Topics, Log), the place in the address (`?place=`). The page
+ * The `agenda` screen: this machine's three places (Inbox, Topics, Log), the place in the address (`?place=`). An old `?place=requests` link leads to the core Requests page. The page
  * itself is this half's; the runtime (the client, the ask store, the answers) is the half's one, shared with every view; the open
  * ask's conversation is Conversation's panel in the `agenda.conversation` slot. A push that opens `/agenda?ask=A3` shows that
  * ask's own page.
  */
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AgendaBannerSlot } from '../features/agenda/agenda-banner-slot.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
 import { PlacesPage } from '../features/places/places-page.tsx';
@@ -30,6 +30,11 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const search = typeof window === 'undefined' ? '' : window.location.search;
     const asked = askFromSearch(search);
     const place = placeFromSearch(search);
+    const toRequests = new URLSearchParams(search).get('place') === 'requests';
+    // A Request is not an agenda item: an old link to the Requests place opens the page that holds them.
+    useEffect(() => {
+      if (toRequests) navigate(links.requests(daemon), { replace: true });
+    }, [toRequests, navigate, links]);
     const back = useCallback(() => navigate(links.agenda(daemon), { replace: true }), [navigate, links]);
     const open = useCallback(
       (row: { readonly id: string }, ferret: string) => {
@@ -57,7 +62,7 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
             {answered}
           </p>
         ) : null}
-        {asked === null ? (
+        {toRequests ? null : asked === null ? (
           <PlacesPage
             banner={<AgendaBannerSlot daemon={daemon} />}
             onOpen={open}

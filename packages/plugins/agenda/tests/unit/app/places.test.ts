@@ -1,4 +1,4 @@
-/** THE FOUR PLACES' RULES: which place an address names, what is a Request, what each Inbox filter holds, the in-place answer. */
+/** THE THREE PLACES' RULES: which place an address names, that no Request is an Inbox row, what each Inbox filter holds, the in-place answer. */
 
 import { describe, expect, it } from 'bun:test';
 import {
@@ -8,12 +8,13 @@ import {
   inboxRows,
   inPlaceAnswer,
   opensInstead,
-  isRequest,
-  opensRequestModal,
+  OPEN_QUERY,
+  CLOSED_QUERY,
+  TOPICS_QUERY,
+  ARCHIVED_QUERY,
   PLACE_LABELS,
   placeFromSearch,
   placeHref,
-  requestsOf,
 } from '../../../app/lib/places.ts';
 import { RAISERS_THAT_ACT } from '../../../app/lib/answer-acts.ts';
 import { row } from '../../support/app/ask-world.ts';
@@ -22,7 +23,8 @@ const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(eac
 
 describe('the place an address names', () => {
   it('reads ?place=, and anything else is the Inbox', () => {
-    expect(placeFromSearch('?place=requests')).toBe('requests');
+    // An old link to the Requests place is the Inbox here: the Agenda screen sends it on to the Requests page.
+    expect(placeFromSearch('?place=requests')).toBe('inbox');
     expect(placeFromSearch('?place=topics')).toBe('topics');
     expect(placeFromSearch('?place=log')).toBe('log');
     expect(placeFromSearch('?place=inbox')).toBe('inbox');
@@ -33,46 +35,21 @@ describe('the place an address names', () => {
   it('spells a place as an address; the Inbox is the bare page', () => {
     expect(placeHref('/d/x/agenda', 'inbox')).toBe('/d/x/agenda');
     expect(placeHref('/d/x/agenda', 'log')).toBe('/d/x/agenda?place=log');
-    expect(Object.values(PLACE_LABELS)).toEqual(['Requests', 'Inbox', 'Topics', 'Log']);
+    expect(Object.values(PLACE_LABELS)).toEqual(['Inbox', 'Topics', 'Log']);
   });
 });
 
-describe('Requests', () => {
-  it('are the open rows on the owner’s turn that the machine marks as one; urgency and kind alone make none', () => {
-    const own = { request: 'own' } as const;
-    expect(isRequest(row(1, { type: 'input', ...own }))).toBe(true);
-    expect(isRequest(row(2, { type: 'notice', ...own }))).toBe(true);
-    expect(isRequest(row(3, { urgency: 3 }))).toBe(false);
-    expect(isRequest(row(4, { type: 'permission' }))).toBe(false);
-    expect(isRequest(row(5, { ...own, waiting: 'ferret' }))).toBe(false);
-    expect(isRequest(row(6, { ...own, waiting: 'snoozed' }))).toBe(false);
-    expect(isRequest(row(7, { ...own, state: 'answered' }))).toBe(false);
-    expect(isRequest(row(8, { request: 'twin', type: 'topic' }))).toBe(false);
+describe('A Request is not an agenda item', () => {
+  it('is left out of every read this page makes, whatever the place', () => {
+    for (const query of [OPEN_QUERY, CLOSED_QUERY, TOPICS_QUERY, ARCHIVED_QUERY]) expect(query.requests).toBe('none');
   });
 
-  it('show a Request once: its twin only when the Request itself is gone, and neither ever in the Inbox', () => {
+  it('is never an Inbox row, neither the Request nor its twin, even in a page that was held before the change', () => {
     const own = row(1, { type: 'input', request: 'own', requestKey: 'a'.repeat(16) });
     const twin = row(2, { type: 'agenda', request: 'twin', requestKey: 'a'.repeat(16) });
-    expect(ids(requestsOf([own, twin]))).toEqual(['A1']);
-    expect(ids(requestsOf([twin]))).toEqual(['A2']);
-    expect(ids(inboxRows([own, twin], 'needs'))).toEqual([]);
-    expect(ids(inboxRows([own, twin], 'updates'))).toEqual([]);
-  });
-
-  it('go most urgent first, then the one waiting longest, then the page’s order', () => {
-    const rows = [
-      row(1, { request: 'own', urgency: 3, at: '2026-12-09T10:30:00.000Z' }),
-      row(2, { request: 'own', type: 'input', urgency: 1, at: '2026-12-09T09:00:00.000Z' }),
-      row(3, { request: 'own', urgency: 3, at: '2026-12-09T10:00:00.000Z' }),
-      row(4, { request: 'own', urgency: 3, at: '2026-12-09T10:00:00.000Z' }),
-      row(5),
-    ];
-    expect(ids(requestsOf(rows))).toEqual(['A3', 'A4', 'A1', 'A2']);
-  });
-
-  it('open the shared modal for a secure entry and the ask’s own page for the rest', () => {
-    expect(opensRequestModal(row(1, { type: 'input' }))).toBe(true);
-    expect(opensRequestModal(row(2, { urgency: 3 }))).toBe(false);
+    for (const filter of ['needs', 'updates', 'later'] as const)
+      expect(ids(inboxRows([own, twin], filter))).toEqual([]);
+    expect(inboxCounts([own, twin])).toEqual({ needs: 0, updates: 0, later: 0 });
   });
 });
 

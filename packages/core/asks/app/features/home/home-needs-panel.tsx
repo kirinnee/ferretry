@@ -1,7 +1,8 @@
 /**
- * The `home.needs` panel `home-needs`: with Agenda OFF, the cards a person must act on (a code or password to type, a secret to
- * allow, a sign-in to approve) as lines of a computer's first page. Its button opens that card in the Requests modal. With Agenda
- * ON it draws nothing and says 0: Agenda draws the asks, and the owner never sees two copies.
+ * The `home.needs` panel `home-needs`: the cards a person must act on (a code or password to type, a secret to allow, a sign-in to
+ * approve) as lines of a computer's first page, Agenda ON or OFF: a Request is not an agenda item, and Agenda leaves it out of its
+ * own lines. Its button opens that card in the Requests modal. With Agenda OFF it also says the questions and the asks that wait
+ * (Agenda says those when it is on), so the owner never sees two copies.
  */
 import {
   daemonHomeHref,
@@ -29,7 +30,7 @@ const WAITING_FOR_ASKS: readonly string[] = ['ferrets.home-parked'];
 
 export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
   const agendaOn = useAppHook(daemon, AGENDA_PROVIDES, AGENDA_PLUGIN) !== undefined;
-  const read = useRequestCards(daemon ?? '', daemon !== undefined && !agendaOn);
+  const read = useRequestCards(daemon ?? '', daemon !== undefined);
   const lines = useMemo(() => (read.status === 'ready' ? homeRequestLines(read.cards) : []), [read]);
   const asked = useQuestionCount(daemon, daemon !== undefined && !agendaOn);
   const router = useOptionalRouter();
@@ -41,20 +42,21 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     ([, said]) =>
       said === undefined || (typeof said === 'object' && said.reading === true && said.failed === undefined),
   );
-  const standFor = others.reduce((sum, [, said]) => sum + (typeof said === 'object' ? (said.asks ?? 0) : 0), 0);
+  const standFor = agendaOn
+    ? 0
+    : others.reduce((sum, [, said]) => sum + (typeof said === 'object' ? (said.asks ?? 0) : 0), 0);
   const unchecked = read.status === 'ready' ? read.unchecked : 0;
   const stillReadingKinds = read.status === 'ready' ? read.reading : 0;
   // "More things wait" is said only when it is SURE: every kind of card and every other place answered (or failed), and the machine's
   // count is today's. A kind that could not be read leaves the cards unknown, so nothing is subtracted and the note below stands.
   const sure =
-    asked.status === 'ready' &&
-    asked.stale !== true &&
+    (agendaOn || (asked.status === 'ready' && asked.stale !== true)) &&
     read.status === 'ready' &&
     unchecked === 0 &&
     stillReadingKinds === 0 &&
     !othersPending;
   const known =
-    sure && read.status === 'ready' && asked.status === 'ready'
+    !agendaOn && sure && read.status === 'ready' && asked.status === 'ready'
       ? Math.max(0, unexplainedBy(read.cards, asked.others) - standFor)
       : undefined;
   // A request stored as a notice is said by that request's own line. When NO line stands anywhere (this device may not read the
@@ -72,7 +74,9 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     if (counted !== undefined) lastSure.current = { count: counted, kinds };
   }, [counted, kinds]);
   const kept = lastSure.current.kinds === kinds ? lastSure.current.count : 0;
-  const unexplained = counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others + asked.oneOffs) : 0);
+  const unexplained = agendaOn
+    ? 0
+    : (counted ?? (asked.status === 'ready' ? Math.min(kept, asked.others + asked.oneOffs) : 0));
   const cannotCheck = read.status === 'failed';
   const waiting = `${daemon === undefined ? '' : daemonHomeHref(daemon)}/asks`;
   const drawn =
@@ -82,23 +86,21 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     (unchecked > 0 ? 1 : 0) +
     (cannotCheck ? 1 : 0);
   // A plain number says "this is all, and it is known now". Lines may stand on an older answer; the all-clear may not.
-  const notFinal = read.status === 'ready' && asked.status === 'ready' && (!sure || read.old);
+  const notFinal = read.status === 'ready' && (agendaOn || asked.status === 'ready') && (!sure || read.old);
   useNeeds(
     HOME_NEEDS_ID,
-    agendaOn
-      ? 0
-      : asked.status === 'failed'
-        ? { failed: 'questions', drawn }
-        : read.status === 'failed' || unchecked > 0
-          ? // Its own line says so, with the button: the head's note would be a second copy. What stands is not known to be all.
-            { reading: true, drawn }
-          : read.status === 'reading' || asked.status === 'reading'
-            ? undefined
-            : notFinal
-              ? { reading: true, drawn }
-              : drawn,
+    !agendaOn && asked.status === 'failed'
+      ? { failed: 'questions', drawn }
+      : read.status === 'failed' || unchecked > 0
+        ? // Its own line says so, with the button: the head's note would be a second copy. What stands is not known to be all.
+          { reading: true, drawn }
+        : read.status === 'reading' || (!agendaOn && asked.status === 'reading')
+          ? undefined
+          : notFinal
+            ? { reading: true, drawn }
+            : drawn,
   );
-  if (daemon === undefined || agendaOn) return null;
+  if (daemon === undefined) return null;
   return (
     <>
       {questions === 0 ? null : (

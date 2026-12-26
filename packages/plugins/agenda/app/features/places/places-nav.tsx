@@ -1,11 +1,10 @@
-/** The four places as one tab strip. Requests and Inbox wear different icons (two groups you tell apart by eye). */
+/** The places as one tab strip. */
 
-import { BellRing, Inbox, Layers, ScrollText } from 'lucide-react';
+import { Inbox, Layers, ScrollText } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { countLabel, PLACE_LABELS, PLACES, type Place } from '../../lib/places.ts';
 
 const ICONS: Readonly<Record<Place, ReactNode>> = {
-  requests: <BellRing aria-hidden="true" size={16} />,
   inbox: <Inbox aria-hidden="true" size={16} />,
   topics: <Layers aria-hidden="true" size={16} />,
   log: <ScrollText aria-hidden="true" size={16} />,
