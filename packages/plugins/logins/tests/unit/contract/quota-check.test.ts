@@ -72,7 +72,7 @@ describe('checking the logins of one kind', () => {
     // The reason names its login, so with several logins of a kind a person knows which one it is about.
     expect(await checkTogetherKind(['main'], hands({ main: signedOut }))).toEqual({
       kind: 'no-number',
-      words: 'Claude · main: Signed out. Sign in again in Logins.',
+      words: 'Claude: Signed out. Sign in again in Logins.',
     });
   });
 

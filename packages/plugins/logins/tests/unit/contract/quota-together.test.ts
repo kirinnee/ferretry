@@ -209,7 +209,7 @@ describe('what does not count is named, never 0', () => {
     );
     expect(kind.percent).toBeUndefined();
     expect(kind).toMatchObject({ counted: 0, of: 3, refreshes: [] });
-    expect(kind.leftOut.map(l => l.reason)).toEqual(['signed-out', 'not-measured', 'refilled-not-read']);
+    expect(kind.leftOut.map(l => l.reason)).toEqual(['signed-out', 'no-week', 'refilled-not-read']);
     expect(kind.next).toBeUndefined();
   });
 
