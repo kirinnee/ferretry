@@ -1648,9 +1648,10 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
 - **Sort quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
   compass; the older rule that every item swipes in place is gone). A **Sort quickly** button sits at the top of each place and
   is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
-  time, "3 of 12", an X back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
+  time, "3/12" in the item's head, whose X goes back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
-    second ask. Every option is the same size, one under the other, the pick only a small badge.
+    second ask, no card and no head of its own: "3/12" (and Skip, where it is a button) stand in the item's one head line, beside the clock, "…" and X.
+    The item scrolls between that line and the message box, which are always in sight; on a phone both are one line high. Every option is the same size, one under the other, the pick only a small badge.
   - **Order**: most urgent first, then the one waiting longest, the same for Inbox and Requests. The list is taken once when the
     deck opens, from the rows of the SAME place and filter; an item answered, put off or closed elsewhere drops out, one raised since
     waits for **All sorted**, which offers it.
