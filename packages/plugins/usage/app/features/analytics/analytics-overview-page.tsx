@@ -63,6 +63,7 @@ import {
   topSessionValue,
 } from './analytics-overview.ts';
 import { readMachineWindow } from './analytics-overview-load.ts';
+import { type LoginsRequest, QuotaTogetherSection } from './analytics-quota-together.tsx';
 import {
   applyRefresh,
   EMPTY_LOADED,
@@ -168,6 +169,8 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCommands?: CommandRequest;
   /** Reads one machine's running ferrets (`GET /v1/usage/cost`); absent, the overview says nothing of them. */
   readonly requestCost?: CostRequest;
+  /** Reads one machine's logins (`GET /v1/logins`); absent, the overview does not say what is left. */
+  readonly requestLogins?: LoginsRequest;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
@@ -179,6 +182,7 @@ export function AnalyticsOverviewPage({
   timeZone,
   requestCommands,
   requestCost,
+  requestLogins,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
@@ -363,6 +367,15 @@ export function AnalyticsOverviewPage({
           </div>
         </div>
       </div>
+
+      {requestLogins === undefined ? null : (
+        <QuotaTogetherSection
+          machines={machines}
+          now={now}
+          request={requestLogins}
+          {...(timeZone === undefined ? {} : { timeZone })}
+        />
+      )}
 
       {failed.length > 0 && (
         <ul role="status" className="m-0 grid list-none gap-xs p-0 text-meta text-warn" data-analytics-failed="">

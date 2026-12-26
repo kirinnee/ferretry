@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { render, runAsync } from '@ferretry/app/testing';
+import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
+import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { act, type ReactTestRenderer } from 'react-test-renderer';
+import { QuotaTogetherSection } from '../../../../app/features/analytics/analytics-quota-together.tsx';
+import type { AnalyticsMachine } from '../../../../app/features/analytics/analytics-fanout.ts';
+import { daemonConnection } from '../support/shell.ts';
+
+/** Invented computers and logins only. */
+const NOW = Date.parse('2026-11-01T18:00:00.000Z');
+const DAY = 86_400_000;
+const alpha: AnalyticsMachine = {
+  connection: daemonConnection({ daemonId: 'daemon-a', baseUrl: 'https://a.example.test', deviceId: 'a' }),
+  name: 'Studio box',
+};
+const beta: AnalyticsMachine = {
+  connection: daemonConnection({ daemonId: 'daemon-b', baseUrl: 'https://b.example.test', deviceId: 'b' }),
+  name: 'Loft box',
+};
+
+const claude = (id: string, used: number): LoginView =>
+  sampleLogin(id, {
+    store: 'ferretry',
+    label: id,
+    usage: { fiveHour: {}, weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() } },
+  });
+const list = (...logins: LoginView[]) => LoginListSchema.parse({ format: 1, machine: 'x', logins });
+
+const renderers: ReactTestRenderer[] = [];
+afterEach(() => {
+  act(() => {
+    for (const renderer of renderers) renderer.unmount();
+  });
+  renderers.length = 0;
+});
+const textOf = (node: unknown): string => {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (node !== null && typeof node === 'object' && 'children' in node)
+    return textOf((node as { children: unknown }).children);
+  return '';
+};
+const mount = async (
+  machines: readonly AnalyticsMachine[],
+  request: Parameters<typeof QuotaTogetherSection>[0]['request'],
+) => {
+  const renderer = render(
+    <QuotaTogetherSection machines={machines} now={() => new Date(NOW)} request={request} timeZone="UTC" />,
+  );
+  renderers.push(renderer);
+  for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+  return textOf(renderer.toJSON());
+};
+
+describe('Insights: what is left, all logins together', () => {
+  it('draws one computer without naming it', async () => {
+    const text = await mount([alpha], async () => list(claude('ada', 60)));
+    expect(text).toContain('Claude');
+    expect(text).toContain('40%');
+    expect(text).not.toContain('Studio box');
+  });
+
+  it('draws one block per computer with its name, and never adds across computers', async () => {
+    const text = await mount([alpha, beta], async connection =>
+      connection.daemonId === 'daemon-a' ? list(claude('ada', 60)) : list(claude('bea', 20)),
+    );
+    expect(text).toContain('Studio box');
+    expect(text).toContain('Loft box');
+    expect(text).toContain('40%');
+    expect(text).toContain('80%');
+    expect(text).not.toContain('60%');
+  });
+
+  it('says a computer that does not answer in its own block while the other stands', async () => {
+    const text = await mount([alpha, beta], async connection => {
+      if (connection.daemonId === 'daemon-b') throw new Error('down');
+      return list(claude('ada', 60));
+    });
+    expect(text).toContain('40%');
+    expect(text).toContain('Loft box: Could not read your logins just now.');
+  });
+
+  it('says so when no login has a week measured', async () => {
+    const text = await mount([alpha], async () => list(sampleLogin('ada', { store: 'ferretry' })));
+    expect(text).toContain('No login has a week measured yet.');
+  });
+
+  it('says it is reading before the first answer', async () => {
+    const renderer = render(
+      <QuotaTogetherSection
+        machines={[alpha]}
+        now={() => new Date(NOW)}
+        request={() => new Promise(() => undefined)}
+      />,
+    );
+    renderers.push(renderer);
+    expect(textOf(renderer.toJSON())).toContain('Reading your logins…');
+  });
+});
