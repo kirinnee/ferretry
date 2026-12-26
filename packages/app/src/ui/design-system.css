@@ -18,6 +18,7 @@
 @import './dialog.css';
 @import './select-box.css';
 @import './action-row.css';
+@import './page-tabs.css';
 
 /* ---- scroll-fade: soft top/bottom edge fades on the transcript ----------- */
 .scroll-fade-y {

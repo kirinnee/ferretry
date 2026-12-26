@@ -28,8 +28,6 @@ export const FERRETS_LIST = 'GET /v1/ferrets';
 export const TOPIC_ONE = 'GET /v1/topics/:id';
 /** The version of that topic before its last whole write (Asks'). */
 export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
-/** The machine's security log (Gate's): the Log place shows its latest records. */
-export const AUDIT_LIST = 'GET /v1/audit';
 /** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
 export const WORK_SEARCH = 'GET /v1/search';
 

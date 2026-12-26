@@ -378,6 +378,32 @@
   background: color-mix(in srgb, var(--surface) var(--fyhm-fill), transparent);
 }
 
+/* A chat message breaks a word anywhere (`.fy-message`), which let a table squeeze its columns to "W / h / at" and never slide: a
+   table keeps its words whole, and slides. */
+.fy-hm .dh-doc .table-wrap {
+  overflow-wrap: break-word;
+}
+
+/* A TABLE WIDER THAN ITS ROOM SAYS THAT IT SLIDES: the edge with more beyond it fades, as in the app's own tables
+   (`.md-table-scroll`). `use-wide-tables.ts` marks the edge. The fade is a mask: only the alpha of `--fg` counts. */
+.fy-hm .dh-doc .table-wrap:is([data-fy-more='start'], [data-fy-more='both']) {
+  --fyhm-more-start: 28px;
+}
+
+.fy-hm .dh-doc .table-wrap:is([data-fy-more='end'], [data-fy-more='both']) {
+  --fyhm-more-end: 28px;
+}
+
+.fy-hm .dh-doc .table-wrap[data-fy-more] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--fg) var(--fyhm-more-start, 0px),
+    var(--fg) calc(100% - var(--fyhm-more-end, 0px)),
+    transparent
+  );
+}
+
 /* A style that draws outlines (fill alpha near 0) has only the edge to say where a callout is, so the edge is the tone's own
    colour, not its pale ground. */
 .fy-hm .dh-doc :is(.callout-note, .banner-info) {

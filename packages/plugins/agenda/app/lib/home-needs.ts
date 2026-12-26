@@ -13,6 +13,7 @@ import { summaryOf } from './ask-view.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { groupOf } from './group-asks.ts';
 import { needsYouFerrets } from './needs-you-rows.ts';
+import { countLabel } from './places.ts';
 
 /** The most lines of one group (ferrets, or the machine's notices) before one line opens the rest. */
 export const HOME_NEEDS_CAP = 4;
@@ -39,6 +40,8 @@ export interface HomeNeedOptions {
   readonly loginsDraws: boolean;
   /** Warden's panel is on this page and can run: it draws every notice of its own, about the machine and about a ferret. */
   readonly wardenDraws: boolean;
+  /** More pages wait behind these rows: a number of the rest is a floor (`2+`), and a page with no such line gets one. */
+  readonly cut?: boolean;
 }
 
 export interface HomeNeedLine {
@@ -48,12 +51,13 @@ export interface HomeNeedLine {
   /** Absent for a notice whose words only repeat the title: a notice asks nothing, so there is no filler line. */
   readonly why?: string | undefined;
   /** The one button's words. */
-  readonly act: 'Answer' | 'Look' | 'Open Agenda';
+  readonly act: 'Answer' | 'Look' | 'Open Inbox';
   /** Where the button goes, under the machine's own address. */
   readonly to: { readonly kind: 'ask'; readonly ferret: string; readonly ask: string } | { readonly kind: 'agenda' };
 }
 
-const plural = (count: number, one: string, many: string): string => `${String(count)} ${count === 1 ? one : many}`;
+const plural = (count: number, one: string, many: string, cut = false): string =>
+  cut ? `${countLabel(count, true)} ${many}` : `${String(count)} ${count === 1 ? one : many}`;
 
 /** The oldest ask, with the number first when there are several ("2 questions. <oldest>"): a phone cuts the END of a line. */
 const whyOf = (ask: string, count: number): string => {
@@ -65,6 +69,7 @@ const whyOf = (ask: string, count: number): string => {
 const ferretLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
+  cut: boolean,
 ): readonly HomeNeedLine[] => {
   const ferrets = needsYouFerrets(rows);
   const shown: HomeNeedLine[] = ferrets.slice(0, HOME_NEEDS_CAP).map(ferret => ({
@@ -83,9 +88,9 @@ const ferretLines = (
         {
           key: 'ferrets-more',
           tone: 'accent',
-          title: `${plural(rest, 'more ferret', 'more ferrets')} ${rest === 1 ? 'asks' : 'ask'} you`,
+          title: `${plural(rest, 'more ferret', 'more ferrets', cut)} ${rest === 1 && !cut ? 'asks' : 'ask'} you`,
           why: 'They are waiting on an answer.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -136,7 +141,7 @@ const approvalLines = (rows: readonly AskRow[]): readonly HomeNeedLine[] => {
           tone: 'accent',
           title: `${plural(rest, 'more approval', 'more approvals')} ${rest === 1 ? 'waits' : 'wait'} for you`,
           why: 'Warden is asking before it moves a ferret.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -206,9 +211,9 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         {
           key: 'machine-more',
           tone: 'quiet',
-          title: `${plural(rest, 'more notice', 'more notices')} ${rest === 1 ? 'waits' : 'wait'} for you`,
+          title: `${plural(rest, 'more notice', 'more notices', options.cut)} ${rest === 1 && options.cut !== true ? 'waits' : 'wait'} for you`,
           why: 'This computer has more to tell you.',
-          act: 'Open Agenda',
+          act: 'Open Inbox',
           to: { kind: 'agenda' },
         },
       ];
@@ -219,12 +224,28 @@ export const homeNeedLines = (
   rows: readonly AskRow[],
   nameOf: (ferret: string) => string | undefined,
   options: HomeNeedOptions = { loginsDraws: false, wardenDraws: true },
-): readonly HomeNeedLine[] => [
-  ...ferretLines(rows, nameOf),
-  ...signInLines(rows),
-  ...approvalLines(rows),
-  ...machineLines(rows, options),
-];
+): readonly HomeNeedLine[] => {
+  const lines = [
+    ...ferretLines(rows, nameOf, options.cut === true),
+    ...signInLines(rows),
+    ...approvalLines(rows),
+    ...machineLines(rows, options),
+  ];
+  // With no line drawn the panel looks further by itself (`agenda-home-needs-panel.tsx`), so this says nothing then.
+  return options.cut !== true || lines.length === 0 || lines.some(line => line.act === 'Open Inbox')
+    ? lines
+    : [
+        ...lines,
+        {
+          key: 'more',
+          tone: 'quiet',
+          title: 'More waits in the Inbox',
+          why: 'Only the newest items are listed here.',
+          act: 'Open Inbox',
+          to: { kind: 'agenda' },
+        },
+      ];
+};
 
 /** What the panel tells the page: see {@link homeNeedsAnswer}. */
 export type HomeNeedsAnswer =

@@ -33,21 +33,13 @@ describe('the Agenda page’s cold paint', () => {
     for (let call = 0; call < P99_CALLS; call += 1) {
       const world = askWorld({ '': page([row(1, { title: 'Pick a colour' }), row(2), row(3)]) });
       mounted = await mountShell(
-        <PlacesPage
-          onOpen={() => {}}
-          onOpenCard={() => {}}
-          onPlace={() => {}}
-          place="inbox"
-          runtime={tableOf(world).runtime}
-        />,
+        <PlacesPage onOpen={() => {}} onOpenCard={() => {}} runtime={tableOf(world).runtime} />,
       );
       await mounted.unmount();
       world.daemon.hang = true;
       const cold = tableOf(world);
       const started = performance.now();
-      mounted = await mountShell(
-        <PlacesPage onOpen={() => {}} onOpenCard={() => {}} onPlace={() => {}} place="inbox" runtime={cold.runtime} />,
-      );
+      mounted = await mountShell(<PlacesPage onOpen={() => {}} onOpenCard={() => {}} runtime={cold.runtime} />);
       durations.push(performance.now() - started);
       expect(mounted.container.querySelector('[data-place-body="inbox"] .fy-ask-row__title')?.textContent).toBe(
         'Pick a colour',

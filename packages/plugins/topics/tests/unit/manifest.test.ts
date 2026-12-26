@@ -26,16 +26,28 @@ describe('the Topics manifest', () => {
   test('is no part of the chat set: simple mode turns it off as it does Board and Agenda', () => {
     expect('chatSet' in manifest).toBe(false);
   });
-  test('has a page for one topic, and a list that is a place in the nav only where the Agenda is off', () => {
+  test('has a page for one topic and a list by address only: topics belong to their ferret, so no menu entry lists them all', () => {
     expect(manifest.ui.screens.map(({ id, path }) => ({ id, path }))).toEqual([
       { id: 'topics', path: 'topics' },
       { id: 'topic', path: 'topic/:topic' },
     ]);
-    expect(manifest.ui.screens[0]?.nav).toMatchObject({ label: 'Topics', insteadOf: 'agenda.agenda' });
+    expect(manifest.ui.screens.every(screen => !('nav' in screen))).toBe(true);
   });
-  test('needs Asks and has no verb or capability of its own yet', () => {
+  test('has one tab beside a ferret’s chat', () => {
+    expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
+  });
+  test('needs Asks, declares the eight topic verbs, and has no capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
-    expect('cli' in manifest.actions).toBe(false);
+    expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
+      'topic autonomy <id> <value>',
+      'topic items <id>',
+      'topic ls',
+      'topic new',
+      'topic pin <id> <text>',
+      'topic put <id>',
+      'topic show <id>',
+      'topic unpin <id> <pin-id>',
+    ]);
     expect(manifest.actions.routes.every(route => route.capability === undefined)).toBe(true);
   });
 });

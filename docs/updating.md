@@ -226,7 +226,7 @@ To go back to the copy the update made, the same script with `back`:
 bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) back v5
 ```
 
-It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.
+It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
 
 The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.
 
@@ -244,6 +244,44 @@ Limits:
 Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
 
 Linux only. On a Mac the script refuses.
+
+### Back to one Ferretry when the installer ran on a Nix computer
+
+The installer line on a computer that has Ferretry by Nix puts a second Ferretry into `~/.local/bin`, and the service then runs that one.
+You see it so: `command -v fy` says `.local/bin/fy` while `~/.nix-profile/bin/fy` is there too, and the Nix line says "this is not a Nix install of Ferretry 5".
+
+Nothing is lost and there is no hurry: the second one works, and `fy update` updates it. To be back on Nix, in a normal terminal, in this order:
+
+1. Put the four programs aside:
+
+   ```bash
+   mkdir ~/ferretry-second && mv ~/.local/bin/fy ~/.local/bin/fyd ~/.local/bin/fyd-browser-worker ~/.local/bin/fyw ~/ferretry-second/
+   ```
+
+2. Open a **new** terminal and run the Nix update line [above](#going-back-to-an-older-build). Its last line decides:
+   - **A green tick:** go on with step 3.
+   - **"Ferretry is updated", but it "does not run as it should yet":** the new version is in. Do **not** put the programs back. Do what the line says, and go on with step 3 when `fy daemon status` is good.
+   - **"NOT done", or only an error of `curl`:** put the programs back, and all is as before. Begin again at step 1 another time.
+
+     ```bash
+     mv ~/ferretry-second/* ~/.local/bin/ && rmdir ~/ferretry-second
+     ```
+
+   - **Cut off, none of these:** run the line again.
+
+3. Give the service to the Nix one:
+
+   ```bash
+   ~/.nix-profile/bin/fy daemon install
+   ```
+
+Ferrets go on running. When `fy daemon status` is good, `~/ferretry-second` may be deleted. A line for `~/.local/bin` in `~/.bashrc` may stay.
+
+- **Do not stop half way.** The second one goes on running without its files, but it does not come back after a restart of the computer, and browser pages do not open.
+- **The update comes before step 3** because the second one is usually newer, and an older build must not start on data a newer one has written.
+- **Never use `back` with the copy step 2 made.** It holds data of the newer second one but is kept with the older Nix build; going back would put the two together.
+
+Tried on Ubuntu with bash (Dec 26). Not tried: zsh, NixOS, Home Manager.
 
 ## Major versions
 

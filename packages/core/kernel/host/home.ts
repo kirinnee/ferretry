@@ -6,6 +6,7 @@ import {
   HOME_SCAFFOLDING_FOLDERS,
   type HomeDecision,
   type HomeProbe,
+  isOtherHome,
   scanHomeEntries,
 } from '../contract/home.ts';
 import type { HostFs } from './adapters/node-fs.ts';
@@ -82,8 +83,8 @@ async function ensureLogs(fs: HostFs, home: string): Promise<'present' | 'made' 
 
 /**
  * §7.6 step 2: `decideHome`, then the fence. Creates the tree on an empty or missing home and writes `home.json`;
- * on every start, before anything is served, sets every `<home>-before-*` folder and every `state/<id>-before-*`
- * folder to `0700`. Anything else is refused with nothing touched.
+ * on every start, before anything is served, sets every other home beside it (`isOtherHome`) and every
+ * `state/<id>-before-*` folder to `0700`. Anything else is refused with nothing touched.
  */
 export async function openHome(fs: HostFs, home: string, createdBy: string, now: Instant): Promise<HomeOutcome> {
   // Decided again under the home lock: the reading before it is stale the moment another daemon sets the home up.
@@ -107,14 +108,13 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
   return { kind: 'ready', created, ...(logs === 'present' ? {} : { logs }) };
 }
 
-/** Sets every fenced `-before-` folder to `0700` (§9.3 fence rule 1). */
+/** Sets every other home and every `-before-` folder to `0700` (§9.3 fence rule 1). */
 export async function fenceFolders(fs: HostFs, home: string): Promise<readonly string[]> {
   const fenced: string[] = [];
   const slash = home.lastIndexOf('/');
   const parent = home.slice(0, slash) || '/';
   const name = home.slice(slash + 1);
-  for (const entry of await fs.list(parent))
-    if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) fenced.push(`${parent}/${entry}`);
+  for (const entry of await fs.list(parent)) if (isOtherHome(name, entry)) fenced.push(`${parent}/${entry}`);
   for (const entry of await fs.list(`${home}/state`))
     if (BEFORE_SUFFIX.test(entry)) fenced.push(`${home}/state/${entry}`);
   for (const folder of fenced) {

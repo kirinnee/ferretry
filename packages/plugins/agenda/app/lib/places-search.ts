@@ -20,7 +20,7 @@ const PLACES_SEARCH_PAGE = 20;
 export const PLACES_SEARCH_MAX_LENGTH = 200;
 
 /** `ask` is an agenda or a topic (both are asks), `card` a task. */
-export type SearchKind = 'any' | 'ask' | 'card';
+type SearchKind = 'any' | 'ask' | 'card';
 export type SearchState = 'all' | 'open' | 'closed';
 
 export interface SearchFilters {
