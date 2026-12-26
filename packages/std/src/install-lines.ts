@@ -58,7 +58,7 @@ const installationUrl = (tag: string | undefined): string =>
  *
  * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '881d52c32f0e6058e6b944e0380fbf0d2c06d59f';
+export const NIX_UPDATE_SCRIPT_COMMIT = 'cf3ea2adfa4b77c148bd42ea3676afa2e6a64cf3';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>
