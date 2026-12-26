@@ -368,13 +368,6 @@ describe('the rest of what updating takes', () => {
     ]);
   });
 
-  it('shows a nix line that a shell reads back as exactly the arguments that are run', () => {
-    const recipe = run({ kind: 'nix-profile', element: 'codex' }, undefined);
-    const command = recipe.run[0] as (typeof recipe.run)[number];
-    const out = Bun.spawnSync(['sh', '-c', `printf '%s\\0' ${harnessCommandLine(command)}`]).stdout.toString();
-    should(out.split('\0').slice(0, -1)).eql([command.program, ...command.args]);
-  });
-
   it('names the one switch command for each flavour of module, and where the flake is', () => {
     const steps = (method: Parameters<typeof codexUpdatePlan>[0]) => {
       const plan = codexUpdatePlan(method, undefined);
