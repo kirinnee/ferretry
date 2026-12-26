@@ -135,6 +135,9 @@ const begin = async (r: ReturnType<typeof machine>, reconnectMs: (attempt: numbe
   await interact(() => store.start('ferret-1', 'desk'));
   await until(() => r.sockets() === 1, 'the first stream to be opened');
   await r.open();
+  // The call's one read of the machine for the fast-voice notice (`fast-voice.tsx`) is not what these tests count.
+  await wait(30);
+  r.asked.length = 0;
   return store;
 };
 
