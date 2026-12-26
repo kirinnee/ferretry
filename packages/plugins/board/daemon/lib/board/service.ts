@@ -454,12 +454,13 @@ export class BoardService {
    */
   async create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     await this.refuseSubFerret(caller, 'create tasks');
-    if (caller.kind === 'ferret' && !((await this.ports.workOn?.(caller.ferret)) ?? true))
-      throw new BoardError('forbidden', WORK_OFF_REFUSAL);
     // A retried create (the same request id and body) answers the first one's task before anything is judged again.
     const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, { create: request });
     const made = stamp === undefined ? undefined : await this.ports.store.answered(stamp);
     if (made !== undefined) return await this.view(made);
+    // After the look for the first answer: a repeat of a task that was made already is answered, never refused.
+    if (caller.kind === 'ferret' && !((await this.ports.workOn?.(caller.ferret)) ?? true))
+      throw new BoardError('forbidden', WORK_OFF_REFUSAL);
     // One Yes makes one task: two creates on the same approval are decided one after the other.
     if (caller.kind === 'ferret' && request.approval !== undefined) {
       const key = `board:approval:${caller.ferret}:${request.approval}`;

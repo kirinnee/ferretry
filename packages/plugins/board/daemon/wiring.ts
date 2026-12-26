@@ -608,9 +608,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const read = await messages.tail(ferret, limit);
     return read.kind === 'read' ? read.events : [];
   };
-  // The one place the turn-end check and the built-first service ask: a ferret whose work is off is not nudged about tasks it may not make.
   const boardOn = async (ferret: string): Promise<boolean> =>
-    (await (needs.workOn?.(ferret) ?? true)) && (await switches.isOn(await projectBoards.projectOf(ferret)));
+    await switches.isOn(await projectBoards.projectOf(ferret));
+  // The turn-end check alone reads the Work switch (no nudge to make tasks the ferret may not make); built-first keeps boardOn: a task it still holds is still reviewed.
+  const turnBoardOn = async (ferret: string): Promise<boolean> =>
+    (await (needs.workOn?.(ferret) ?? true)) && (await boardOn(ferret));
   const readable = async (): Promise<boolean> => needs.conversation() !== undefined;
   const checkSend = async (ferret: string, sendId: string, message: string): Promise<void> => {
     await messages.send(ferret, message, sendId);
@@ -618,7 +620,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const turnCheck = new BoardTurnCheck(
     {
       readable,
-      boardOn,
+      boardOn: turnBoardOn,
       tail: tailEvents,
       focus: {
         focusOf: async ferret => await focus.focusOf(ferret),
