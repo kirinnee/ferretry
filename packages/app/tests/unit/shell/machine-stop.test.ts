@@ -443,7 +443,7 @@ describe('the words of each page', () => {
     for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
       const way = nixWay('laptop', entry);
       expect(way.command, entry).toBeUndefined();
-      expect(way.heading).toBe('Use this if you installed with Nix');
+      expect(way.heading).toBe('Use this only if you installed with nix profile');
       expect(way.note).toContain('fy daemon stop');
       expect(way.note).toContain('copy the folder');
       expect(way.note).toContain('fy daemon restart');
@@ -461,13 +461,13 @@ describe('the words of each page', () => {
         'Not sure which? Run command -v fy on laptop. A path with .nix-profile means Nix. A path with .local/bin means the install line.',
       );
       expect(stop.ways?.map(way => way.heading)).toEqual([
-        'Use this if you installed with the install line',
-        'Use this if you installed with Nix',
+        'Use this only if you installed with the install line',
+        'Use this only if you installed with nix profile',
       ]);
       const installer = wayOf(stop, 'installer');
       expect(installer.command).toBe(PREVIEW_INSTALLER);
       expect(installer.note).toBe(
-        'It restarts the daemon and makes no copy of your data first. Run this in a terminal on laptop:',
+        'It restarts the daemon and makes no copy of your data. Want a way back? Stop the daemon and copy the folder ~/.ferretry first. Run this in a terminal on laptop:',
       );
       // "keeps a copy" belongs to the Nix line only, wherever it is said on the page.
       const said = (text: string): boolean => text.includes('keeps a copy');

@@ -80,7 +80,7 @@ test('the older machine on the same version shows the line with the copy, and on
   // "keeps a copy" stands only with the Nix line; the installer row says it makes no copy.
   expect(nixRow.textContent).toContain('This keeps a copy of your data first.');
   expect(installerRow.textContent).not.toContain('keeps a copy');
-  expect(installerRow.textContent).toContain('It restarts the daemon and makes no copy of your data first.');
+  expect(installerRow.textContent).toContain('It restarts the daemon and makes no copy of your data.');
   const buttonIn = (row: Element): HTMLButtonElement => {
     const found = [...row.querySelectorAll('button')].filter(button =>
       (button.getAttribute('aria-label') ?? '').startsWith('Copy'),

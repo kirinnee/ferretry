@@ -72,7 +72,7 @@ export interface StopFacts {
 /** One way to update: a question the reader answers by knowing how they installed, what it does, and the one line. */
 export interface StopWay {
   readonly id: 'installer' | 'nix';
-  /** When this way is the right one, e.g. "Use this if you installed with Nix". */
+  /** When this way is the right one, e.g. "Use this only if you installed with nix profile". */
   readonly heading: string;
   /** What the line does, in plain words (and nothing the line does not do). */
   readonly note: string;
@@ -125,14 +125,14 @@ export function nixWay(name: string, entry: string): StopWay {
   try {
     return {
       id: 'nix',
-      heading: 'Use this if you installed with Nix',
+      heading: 'Use this only if you installed with nix profile',
       note: `${COPY_FIRST} ${runOn(name)}`,
       command: nixUpdateWithCopy(entry),
     };
   } catch {
     return {
       id: 'nix',
-      heading: 'Use this if you installed with Nix',
+      heading: 'Use this only if you installed with nix profile',
       note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
     };
   }
@@ -146,8 +146,8 @@ export function nixWay(name: string, entry: string): StopWay {
 export function installerWay(name: string): StopWay {
   return {
     id: 'installer',
-    heading: 'Use this if you installed with the install line',
-    note: `It restarts the daemon and makes no copy of your data first. ${runOn(name)}`,
+    heading: 'Use this only if you installed with the install line',
+    note: `It restarts the daemon and makes no copy of your data. Want a way back? Stop the daemon and copy the folder ~/.ferretry first. ${runOn(name)}`,
     command: PREVIEW_INSTALLER,
   };
 }
