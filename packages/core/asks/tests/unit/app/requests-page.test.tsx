@@ -4,6 +4,7 @@
  * having answered.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { type RequestKind, requestOpens, useRegisterRequestKind } from '@ferretry/app';
 import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { RequestsScreen } from '../../../app/features/requests/requests-screen.tsx';
 import { KINDS, requestRow, rowsWorld } from './request-fixtures.ts';
@@ -240,5 +241,105 @@ describe('an announced change reads the list again, without a reload', () => {
     await settle();
     expect(root.querySelector(`[data-request="${KINDS.allow.id}"]`)).not.toBeNull();
     expect(countOf(root)).toBe('2');
+  });
+});
+
+describe('what goes wrong, and what stands behind a card', () => {
+  it('says plainly that the list could not be read, and how many rows this app could not read', async () => {
+    const broken = {
+      call: async () => {
+        throw new Error('the machine is down');
+      },
+      subscribe: () => () => undefined,
+    };
+    noteClientDaemon(broken, 'alpha');
+    mounted = await mount(
+      <WithAppHooks provided={AGENDA_ON}>
+        <RequestsScreen client={broken as never} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('Could not read your Requests');
+    await mounted.unmount();
+    const world = rowsWorld({ open: [KINDS.code, { nope: true } as never, { nope: 2 } as never], ended: [] });
+    noteClientDaemon(world.client, 'alpha');
+    mounted = await mount(
+      <WithAppHooks provided={AGENDA_ON}>
+        <RequestsScreen client={world.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-requests-unread]')?.textContent).toBe(
+      '2 Requests could not be read by this app.',
+    );
+    expect(mounted.container.querySelectorAll('[data-request]')).toHaveLength(1);
+  });
+
+  it('says why a Later was refused, keeps the row, and reads a summary: an open row shows it, an ended one on Read', async () => {
+    const withSummary = requestRow('A50', { title: 'Needs words', summary: 'The deploy waits for the code.' });
+    const gone = requestRow('A51', { state: 'dismissed', title: 'Old one', summary: 'It ran out.' });
+    const { world, root } = await draw('on', [withSummary], [gone]);
+    expect(rowOf(root, 'A50').textContent).toContain('The deploy waits for the code.');
+    expect(rowOf(root, 'A51').textContent).not.toContain('It ran out.');
+    await interact(() => must(rowOf(root, 'A51').querySelector('button'), 'Read').click());
+    expect(rowOf(root, 'A51').textContent).toContain('It ran out.');
+    expect(buttons(rowOf(root, 'A51'))).toEqual(['Close']);
+    world.refuse = 'the machine did not answer';
+    await interact(() =>
+      must(
+        [...rowOf(root, 'A50').querySelectorAll('button')].find(each => each.textContent?.trim() === 'Later'),
+        'Later',
+      ).click(),
+    );
+    await settle();
+    expect(rowOf(root, 'A50').querySelector('[data-request-failed]')?.textContent).toContain(
+      'the machine did not answer',
+    );
+  });
+
+  it('offers Open on a Request that has a card on top, even with the Agenda off, and that press opens the card', async () => {
+    const world = rowsWorld({ open: [KINDS.code, KINDS.phone], ended: [] });
+    noteClientDaemon(world.client, 'alpha');
+    const kind: RequestKind = {
+      list: async () => [
+        {
+          key: KINDS.code.id,
+          ask: KINDS.code.id,
+          pending: true,
+          rank: 1,
+          raisedAt: KINDS.code.at,
+          title: KINDS.code.title,
+          render: () => null,
+        },
+      ],
+    };
+    // A kind that cannot be read keeps what it last listed: the page still draws.
+    const broken: RequestKind = {
+      list: async () => {
+        throw new Error('this kind is down');
+      },
+    };
+    function Cards() {
+      useRegisterRequestKind('alpha', 'cards', kind);
+      useRegisterRequestKind('alpha', 'broken', broken);
+      return null;
+    }
+    mounted = await mount(
+      <WithAppHooks provided={{}}>
+        <Cards />
+        <RequestsScreen client={world.client} daemon="alpha" />
+      </WithAppHooks>,
+    );
+    await settle();
+    const root = mounted.container;
+    expect(buttons(rowOf(root, KINDS.code.id))).toContain('Open');
+    expect(buttons(rowOf(root, KINDS.phone.id))).not.toContain('Open');
+    await interact(() =>
+      must(
+        [...rowOf(root, KINDS.code.id).querySelectorAll('button')].find(each => each.textContent?.trim() === 'Open'),
+        'Open',
+      ).click(),
+    );
+    expect(requestOpens.take('alpha')).toBe(KINDS.code.id);
   });
 });

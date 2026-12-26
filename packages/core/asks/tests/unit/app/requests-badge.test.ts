@@ -19,12 +19,14 @@ function fake(options: {
   let standing: Stand = options.standing ?? { state: 'allowed' };
   let open = options.open ?? [KINDS.code, KINDS.phone];
   let fail = false;
+  let hold: Promise<void> | undefined;
   const standingListeners = new Set<() => void>();
   const eventListeners = new Set<() => void>();
   const client = {
     call: async (route: string, init?: { quiet?: boolean }): Promise<unknown> => {
       calls.push(`${route}${init?.quiet === true ? ' (quiet)' : ''}`);
       if (fail) throw new Error('down');
+      if (route === 'GET /v1/requests/rows') await hold;
       if (route === 'GET /v1/requests/rows')
         return { open, ended: [], ...(options.more === true ? { moreOpen: true } : {}) };
       if (route === 'GET /v1/ferrets') return [];
@@ -60,6 +62,17 @@ function fake(options: {
     },
     setFail: (value: boolean) => {
       fail = value;
+    },
+    /** The next reads of the list wait until the returned function is called. */
+    holdReads: (): (() => void) => {
+      let release: () => void = () => undefined;
+      hold = new Promise<void>(resolve => {
+        release = () => {
+          hold = undefined;
+          resolve();
+        };
+      });
+      return release;
     },
     announce: () => {
       for (const listener of [...eventListeners]) listener();
@@ -168,6 +181,33 @@ describe('the number on the Requests entry', () => {
     world.announce();
     await time.advance(REQUESTS_BADGE_REFRESH_MIN_MS + 1);
     expect(badge.count()).toBe(1);
+  });
+
+  it('does not tell the shell when a read finds the same, and reads once more when a change is announced while a read is out', async () => {
+    const world = fake({});
+    const time = clock();
+    const badge = requestsBadgeOf(world.client as never, time.environment);
+    let told = 0;
+    badge.subscribe(() => {
+      told += 1;
+    });
+    await later();
+    const first = told;
+    world.announce();
+    await time.advance(REQUESTS_BADGE_REFRESH_MIN_MS + 1);
+    expect(told, 'a read that finds the same number says nothing').toBe(first);
+    const release = world.holdReads();
+    world.announce();
+    await time.advance(REQUESTS_BADGE_REFRESH_MIN_MS + 1);
+    world.setOpen([KINDS.code]);
+    world.announce();
+    await time.advance(REQUESTS_BADGE_REFRESH_MIN_MS + 1);
+    release();
+    await later();
+    // The change that came while the read was out is read once more, after the gap.
+    await time.advance(REQUESTS_BADGE_REFRESH_MIN_MS + 1);
+    expect(badge.count()).toBe(1);
+    expect(time.pending()).toBe(0);
   });
 
   it('keeps the last number while a read fails, says a floor when the list goes on, and stops listening with the last subscriber', async () => {

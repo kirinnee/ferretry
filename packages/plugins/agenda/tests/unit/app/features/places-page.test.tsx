@@ -149,6 +149,19 @@ describe('A Request is not an agenda item', () => {
   });
 });
 
+describe('Sort quickly over the Inbox', () => {
+  it('opens the card deck over the Inbox rows, and leaving it brings the page back', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox');
+    await click(root, '[data-sort-quickly]');
+    const deck = root.querySelector('[aria-label="Sort quickly: Inbox"]');
+    expect(deck?.getAttribute('data-place')).toBe('Inbox');
+    expect(root.querySelector('[data-places-nav]'), 'the tabs give way to the deck').toBeNull();
+    await click(root, '[aria-label="Back to Inbox"]');
+    expect(root.querySelector('[aria-label="Sort quickly: Inbox"]')).toBeNull();
+    expect(root.querySelector('[data-places-nav]')).not.toBeNull();
+  });
+});
+
 describe('the Inbox', () => {
   it('shows the open rows that are not Requests under Needs an answer, and each filter holds its own', async () => {
     const { root } = await draw({ open: OPEN }, 'inbox');
