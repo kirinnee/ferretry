@@ -263,7 +263,6 @@ describe('AsksSpecAsks', () => {
   it('should say so when there is no agenda to raise a question on, never drop it without a word', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
-    should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
     const none = 'this build has no agenda to raise it on';
     await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
       none,

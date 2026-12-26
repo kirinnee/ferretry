@@ -222,9 +222,13 @@ describe('the words', () => {
   });
   it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
     const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false, ...PLAIN };
-    // While Loops is off: no word of a loop, whatever was asked or passed before.
+    // Nobody else looked: no word of a loop, whatever was asked before. Who did look is said.
     should(resultWords({ ...base, askedLoopNone: 'one-runtime', loopsOff: true }).premise).equal('It is finished.');
-    should(resultWords({ ...base, reviewed: true, loopsOff: true }).premise).equal('It is finished.');
+    const passed: ResultRecord = { ...base, reviewed: true, byLoop: true, loopsOff: true };
+    should(resultWords({ ...passed, byLoop: false }).premise).equal('One other ferret reviewed it.');
+    should(resultWords(passed).premise).equal('The loop passed it: other ferrets reviewed it.');
+    should(resultWords({ ...passed, repair: 'landed' }).premise).startWith('The loop passed it. Then one ferret went');
+    should(resultWords({ ...passed, repair: 'not-landed' }).premise).startWith('The loop passed it. The repair of');
     should(resultWords({ ...base, askedLoopNone: 'one-runtime' }).premise).equal(
       'You asked for a loop. None could run: this computer has only one runtime.',
     );
