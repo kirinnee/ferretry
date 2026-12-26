@@ -51,7 +51,6 @@ export class ToolsRefused extends Error {}
 
 const NEEDS_PASSWORD = 'This one needs your computer’s password.';
 const NO_RECIPE = 'Ferretry does not install this one on this computer.';
-const NOT_FOUND_AFTER = 'It did not install.';
 const STOPPED_BEFORE = 'The install stopped before it got to this one.';
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
@@ -201,14 +200,16 @@ export class ToolsInstaller {
         if (!final && row?.state === 'missing') return;
         const tried = tool.state === 'installing';
         tool.state = 'failed';
-        tool.why =
+        // A tool that was tried and is not there afterwards: the machine does not say why, so neither does the row.
+        const why =
           row === undefined || row.state === 'unknown'
             ? COULD_NOT_TELL
             : tried
-              ? NOT_FOUND_AFTER
+              ? undefined
               : began
                 ? STOPPED_BEFORE
                 : SUDO_REFUSED;
+        if (why !== undefined) tool.why = why;
         tool.byHand = byHandOf(manager, id);
       });
     };

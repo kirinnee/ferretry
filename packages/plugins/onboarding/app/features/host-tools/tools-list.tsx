@@ -33,6 +33,7 @@ import {
   initialTicks,
   isRunning,
   JOB_WORDS,
+  MISSING_WORD,
   lacksTmux,
   lineOf,
   mainLabel,
@@ -62,9 +63,10 @@ export interface ToolsListProps {
   readonly write?: ClipboardWriter;
 }
 
-type RowState = JobTool['state'];
+type RowState = JobTool['state'] | 'missing';
 
 const TONE: Readonly<Record<RowState, BadgeTone>> = {
+  missing: 'pend',
   waiting: 'pend',
   installing: 'accent',
   here: 'ok',
@@ -74,7 +76,8 @@ const TONE: Readonly<Record<RowState, BadgeTone>> = {
 interface ToolRow {
   readonly id: string;
   readonly title: string;
-  readonly value: string;
+  /** What it is for; for a tool that did not install only why, when that is known. */
+  readonly value?: string | undefined;
   readonly state: RowState;
 }
 
@@ -94,10 +97,10 @@ function ToolRows({ rows }: { readonly rows: readonly ToolRow[] }): ReactNode {
         >
           <div className="min-w-0">
             <p className="m-0 text-cell text-fg">{row.title}</p>
-            <p className="m-0 text-meta text-fg">{row.value}</p>
+            {row.value === undefined || row.value === '' ? null : <p className="m-0 text-meta text-fg">{row.value}</p>}
           </div>
           <Badge tone={TONE[row.state]} className="shrink-0">
-            {JOB_WORDS[row.state]}
+            {row.state === 'missing' ? MISSING_WORD : JOB_WORDS[row.state]}
           </Badge>
         </li>
       ))}
@@ -257,15 +260,21 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
     view === undefined
       ? 'idle'
       : phaseOf(view, job, pressing, looked, job === undefined || job.state === 'running' || settledJob === job.id);
+  /** The computer's name as the frame shows it (only when this run is of exactly one computer). */
+  const machine = step?.appliesTo.length === 1 ? step.appliesTo[0]?.name : undefined;
   const handOnly = view !== undefined && waitsForHand(view) && pick.length === 0;
 
   // The words in the frame's heading (first run only).
   useEffect(() => {
     if (step?.say === undefined || view === undefined) return;
-    const line = lineOf(view, phase);
-    step.say({ title: titleOf(view, phase), ...(line === undefined ? {} : { line }), pose: 'think' });
+    const line = lineOf(view, phase, machine);
+    step.say({
+      title: titleOf(view, phase, finished === undefined ? 0 : failedIds(finished).length),
+      ...(line === undefined ? {} : { line }),
+      pose: 'think',
+    });
     return () => step.say?.(null);
-  }, [step, view, phase]);
+  }, [step, view, phase, finished, machine]);
 
   // The frame's main button IS the press (first run only). The frame's own "Skip for now" is the way out: no second word here.
   useEffect(() => {
@@ -304,7 +313,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
       : job.tools.map(tool => ({
           id: tool.id,
           title: label(tool.id),
-          value: tool.why ?? use(tool.id),
+          value: tool.state === 'failed' ? tool.why : (tool.why ?? use(tool.id)),
           state: tool.state,
         }));
   // Settings lists what is installed too, with the same word, as a list.
@@ -336,11 +345,23 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
   const plan = byHandPlan(view);
   const byHand =
     job === undefined
-      ? [...(plan.all === '' ? [] : [{ id: 'all', label: '', line: plan.all }]), ...plan.extras]
+      ? [
+          ...(plan.all === '' ? [] : [{ id: 'all', label: '', line: plan.all }]),
+          ...plan.extras.map(extra => ({ ...extra, label: `${extra.label} · Optional` })),
+        ]
       : job.tools.flatMap(tool =>
           tool.byHand === undefined ? [] : [{ id: tool.id, label: label(tool.id), line: tool.byHand }],
         );
-  const settingsLine = step === undefined && missingAny && job === undefined ? lineOf(view, phase) : undefined;
+  // The tools only a terminal can get, named above the line (name and what for), as a list without tick boxes.
+  const handRows: readonly ToolRow[] =
+    job !== undefined || view.manager === 'none'
+      ? []
+      : view.tools
+          .filter(row => row.state === 'missing' && row.get !== undefined && 'byHand' in row.get)
+          .map(row => ({ id: row.id, title: row.label, value: row.use, state: 'missing' as const }));
+  // With no known package manager an entry is a sentence: words, never code, never a copy button.
+  const wordEntries = view.manager !== 'none' ? [] : job === undefined ? plan.words : byHand;
+  const settingsLine = step === undefined && missingAny && job === undefined ? lineOf(view, phase, machine) : undefined;
   const settingsPress =
     step !== undefined ? undefined : (
       <div className="flex flex-wrap items-center gap-2">
@@ -372,12 +393,13 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           {RESTARTED_WORDS}
         </p>
       ) : null}
-      {lacksTmux(view) && job === undefined ? (
+      {lacksTmux(view) && phase !== 'running' ? (
         <p className="m-0 text-cell text-warn" data-tools-no-tmux="">
           {NO_TMUX_WORDS}
         </p>
       ) : null}
       {jobRows !== undefined ? <ToolRows rows={jobRows} /> : null}
+      {handRows.length === 0 ? null : <ToolRows rows={handRows} />}
       {jobRows === undefined && pickGroups.length > 0 ? (
         <ChoiceList
           label="Tools"
@@ -394,7 +416,16 @@ export function ToolsList({ step, read, install, pollMs = 1000, write }: ToolsLi
           {said}
         </p>
       )}
-      {byHand.length === 0 ? null : (
+      {wordEntries.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand-words="">
+          {wordEntries.map(entry => (
+            <p key={entry.id} className="m-0 text-cell text-fg" data-tool={entry.id}>
+              {entry.line}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {byHand.length === 0 || view.manager === 'none' ? null : (
         <div className="flex min-w-0 flex-col gap-2" data-tools-by-hand="">
           {job === undefined ? null : <p className="m-0 text-cell text-muted">{RUN_BY_HAND_THEN_AGAIN}</p>}
           {byHand.map(entry => (

@@ -101,7 +101,8 @@ describe('the install job', () => {
     const { installer } = setup({ script: () => ['@@begin\n', '@@start chrome\n', '@@ok chrome\n', '@@end\n'] });
     const job = await finished(installer, await installer.start(['chrome'], BY));
     expect(states(job)).toEqual({ chrome: 'failed' });
-    expect(job.tools[0]?.why).toContain('did not install');
+    // the machine does not say why, so the row does not either: it only has the line for the own terminal
+    expect(job.tools[0]?.why).toBeUndefined();
     expect(job.tools[0]?.byHand).toContain('google-chrome-stable');
   });
 

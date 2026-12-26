@@ -57,10 +57,10 @@ export function phaseOf(
 }
 
 /** The heading: how many tools the page offers to get, or how the install stands. */
-export function titleOf(view: ToolsView, phase: Phase = 'idle'): string {
+export function titleOf(view: ToolsView, phase: Phase = 'idle', failed = 0): string {
   if (phase === 'running') return 'Installing your tools';
   if (phase === 'done') return missingNeeded(view).length === 0 ? 'Your tools are ready' : 'Installed';
-  if (phase === 'failed') return 'Some tools did not install';
+  if (phase === 'failed') return failed === 1 ? 'One tool did not install' : 'Some tools did not install';
   const missing = view.tools.filter(row => row.state === 'missing' && row.need !== 'extra').length;
   return missing === 1 ? 'One tool is missing' : 'A few tools are missing';
 }
@@ -72,7 +72,7 @@ export const lacksTmux = (view: ToolsView): boolean =>
 export const NO_TMUX_WORDS = 'Without tmux no ferret can start yet.';
 
 /** The one line under the heading: only what is true for this machine. Nothing for a failed install (the rows say why). */
-export function lineOf(view: ToolsView, phase: Phase = 'idle'): string | undefined {
+export function lineOf(view: ToolsView, phase: Phase = 'idle', machine?: string): string | undefined {
   if (phase === 'running') return 'This can take a few minutes. You can leave this page; it goes on.';
   if (phase === 'done') {
     // "Everything Ferretry needs" only when the fresh reading has every needed and recommended tool (a person may untick one, or a
@@ -88,7 +88,9 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle'): string | undefin
   if (tickable && byHand)
     return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
   if (tickable) return 'Ferretry gets them for you.';
-  return 'Copy this line and run it in your own terminal.';
+  if (view.manager === 'none')
+    return 'Ferretry does not know which package manager this computer uses. Install these yourself, then press Check again.';
+  return `Open a terminal on ${machine ?? 'this computer'} and paste this line, then press Check again.`;
 }
 
 /** The group heading each need is listed under. */
@@ -102,8 +104,11 @@ export const JOB_WORDS: Readonly<Record<JobTool['state'], string>> = {
   waiting: 'Waiting',
   installing: 'Installing…',
   here: 'Installed',
-  failed: 'Did not work',
+  failed: 'Not installed',
 };
+
+/** The word on a row of a tool that is not there and nothing was pressed for it yet. */
+export const MISSING_WORD = 'Not installed';
 
 /** The tickable tools of one need, in the page's order. */
 export const rowsOfNeed = (view: ToolsView, need: ToolNeed): readonly ToolRow[] =>
@@ -127,11 +132,14 @@ export function byHandRows(
 export function byHandPlan(view: ToolsView): {
   readonly all: string;
   readonly extras: readonly { readonly id: ToolId; readonly label: string; readonly line: string }[];
+  /** With no known package manager the entries are SENTENCES: shown as words, with no code block and no copy button, never joined. */
+  readonly words: readonly { readonly id: ToolId; readonly label: string; readonly line: string }[];
 } {
+  if (view.manager === 'none') return { all: '', extras: [], words: byHandRows(view) };
   const rows = byHandRows(view);
   const wanted = view.tools.filter(row => row.need !== 'extra').map(row => row.id);
   const ids = rows.filter(row => wanted.includes(row.id)).map(row => row.id);
-  return { all: byHandAll(view, ids), extras: rows.filter(row => !wanted.includes(row.id)) };
+  return { all: byHandAll(view, ids), extras: rows.filter(row => !wanted.includes(row.id)), words: [] };
 }
 
 /**

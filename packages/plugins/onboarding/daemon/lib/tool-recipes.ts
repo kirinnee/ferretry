@@ -71,11 +71,12 @@ export const toolsFor = (platform: HostPlatform): readonly ToolId[] =>
 
 const APT_PRELUDE = [
   'exec </dev/null',
+  "trap '' PIPE",
   "echo '@@begin'",
   'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
   'apt="apt-get -o DPkg::Lock::Timeout=300"',
-  '$apt update',
-  'one() { id=$1; shift; echo "@@start $id"; if "$@"; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+  '$apt update >/dev/null 2>&1',
+  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
 const APT_CHROME = [
@@ -90,7 +91,7 @@ const APT_CHROME = [
   '    added=1',
   '  }',
   // One broken foreign source makes "apt-get update" fail; Google's own source is fine, so Chrome is tried anyway.
-  '  $apt update',
+  '  $apt update >/dev/null 2>&1',
   '  if $apt install -y google-chrome-stable; then',
   // Chrome's package replaces our .list by its own .sources and its own key: our key file is then unused.
   '    [ -e /etc/apt/sources.list.d/google-chrome.list ] || rm -f /etc/apt/keyrings/google-chrome.asc',
@@ -111,9 +112,10 @@ const APT_CHROME_FROM = [
 
 const DNF_PRELUDE = [
   'exec </dev/null',
+  "trap '' PIPE",
   "echo '@@begin'",
   'export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin',
-  'one() { id=$1; shift; echo "@@start $id"; if "$@"; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
 const DNF_CHROME = [
@@ -132,16 +134,17 @@ const DNF_CHROME = [
 
 const DNF_CHROME_FROM = [
   'google-chrome-stable from https://dl.google.com/linux/chrome/rpm/stable/ (Google’s own signed source)',
-  'its key https://dl.google.com/linux/linux_signing_key.pub, checked for that source only (gpgcheck=1)',
+  'its key https://dl.google.com/linux/linux_signing_key.pub, checked for that source (gpgcheck=1)',
 ];
 
 // ─── Homebrew (macOS) ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const BREW_PRELUDE = [
   'exec </dev/null',
+  "trap '' PIPE",
   "echo '@@begin'",
   'export LC_ALL=C NONINTERACTIVE=1 HOMEBREW_NO_ENV_HINTS=1 PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-  'one() { id=$1; shift; echo "@@start $id"; if "$@"; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+  'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
 ];
 
 const END = ["echo '@@end'"];

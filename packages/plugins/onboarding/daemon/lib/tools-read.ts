@@ -84,7 +84,9 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   const tools: ToolRow[] = states.map(({ id, state }) => {
     const info = TOOL_INFO[id];
     const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
-    return state === 'missing' ? { ...row, get: getFor(manager, id, privilege), hand: byHandOf(manager, id) } : row;
+    return state === 'missing'
+      ? { ...row, get: getFor(manager, id, privilege), ...(manager === 'none' ? {} : { hand: byHandOf(manager, id) }) }
+      : row;
   });
   const handFirst = handFirstOf(manager);
   return {

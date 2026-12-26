@@ -16,6 +16,7 @@ import type { StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { InstallJob, ToolId, ToolRow, ToolsView } from '../../../../contract/index.ts';
+import { byHandOf } from '../../../../daemon/lib/tool-recipes.ts';
 import { ToolsList } from '../../../../app/features/host-tools/tools-list.tsx';
 import { FlowPage } from '../../../../app/features/setup-flow/page-frame.tsx';
 import type { FlowStep } from '../../../../app/lib/index.ts';
@@ -42,7 +43,7 @@ const PROGRESS = {
     { id: 'claude-code', label: 'Claude Code' },
     { id: 'device', label: 'This device' },
   ],
-  current: 'onboarding',
+  current: 'claude-code',
   step: 2,
   of: 3,
   pages: true as const,
@@ -73,16 +74,10 @@ const LABEL: Record<ToolId, [string, string, ToolRow['need']]> = {
   jq: ['jq', 'reading JSON in scripts', 'extra'],
   cloudflared: ['cloudflared', 'the tunnel carrier', 'extra'],
 };
-const HAND: Partial<Record<ToolId, string>> = {
-  tmux: 'sudo apt-get install -y tmux',
-  git: 'sudo apt-get install -y git',
-  chrome:
-    'sudo install -d -m 0755 /etc/apt/keyrings && sudo /usr/lib/apt/apt-helper download-file https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc && sudo apt-get install -y google-chrome-stable',
-  x11: 'sudo apt-get install -y xvfb x11vnc',
-  gh: 'sudo apt-get install -y gh',
-  jq: 'sudo apt-get install -y jq',
-  cloudflared: 'https://pkg.cloudflare.com/',
-};
+// The REAL lines of the table (never a shortened one): what a person would be shown on an apt machine.
+const HAND: Partial<Record<ToolId, string>> = Object.fromEntries(
+  (['tmux', 'git', 'chrome', 'x11', 'gh', 'jq'] as const).map(id => [id, byHandOf('apt', id)]),
+);
 
 const row = (id: ToolId, state: ToolRow['state'], runs: boolean): ToolRow => {
   const [label, use, need] = LABEL[id];
@@ -111,7 +106,13 @@ const viewOf = (missing: readonly ToolId[], runs: boolean, job?: InstallJob): To
   platform: 'linux',
   manager: 'apt',
   handFirst: 'sudo apt-get update',
-  prelude: ['exec </dev/null', "echo '@@begin'", 'apt="apt-get -o DPkg::Lock::Timeout=300"', '$apt update'],
+  prelude: [
+    'exec </dev/null',
+    "trap '' PIPE",
+    "echo '@@begin'",
+    'apt="apt-get -o DPkg::Lock::Timeout=300"',
+    '$apt update',
+  ],
   end: ["echo '@@end'"],
   tools: ALL.map(id => row(id, missing.includes(id) ? 'missing' : 'present', runs)),
   ...(job === undefined ? {} : { job }),
