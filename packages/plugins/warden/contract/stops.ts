@@ -469,7 +469,16 @@ export function needsOwnerWords(why: NeedsOwnerWhy): string {
       : `nobody took it over (asked ${why.asked.join(', ')}: no answer)`;
   if (why.by === 'nobody-can')
     return `nobody could be asked (${why.passedOver
-      .map(each => `${each.name}: ${each.state === 'in-this-stop' ? 'stopped too' : each.state.replaceAll('-', ' ')}`)
+      .map(
+        each =>
+          `${each.name}: ${
+            each.state === 'in-this-stop'
+              ? 'stopped too'
+              : each.state === 'waiting-for-an-answer'
+                ? 'could not be reached'
+                : each.state.replaceAll('-', ' ')
+          }`,
+      )
       .join('; ')})`;
   return 'it has no parent to ask';
 }
