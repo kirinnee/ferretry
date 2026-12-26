@@ -119,6 +119,9 @@ const choose = (daemon: string, chosen: Chosen | undefined): void => {
 };
 /** After the press the page waits this long for sudo to say yes (a tool installs) or no (refused), then goes on: a later no is shown on the last page. */
 const ASK_WAIT_MS = 10_000;
+/** The first question waits this long for the machine's first read when somebody presses Express before it came. */
+const LOOK_MS = 3_000;
+const HAVE_PLACE: Place = { at: 'have' };
 
 const keep = (daemon: string, place: Place): void => {
   try {
@@ -193,8 +196,31 @@ function Pages({
   // The programs: read once at the start (the read carries a running job, so a reload finds it again), read again while one runs.
   const tools = useExpressTools(client);
   const [refused, setRefused] = useState<string | undefined>();
+  /** Express was pressed before the first read came back: the card says so and waits (at most LOOK_MS) so nothing is installed that it did not name. */
+  const [looking, setLooking] = useState(false);
+  const pressing = useRef(false);
+  const { settled } = tools;
+  useEffect(() => {
+    if (!looking) return;
+    if (settled) {
+      // The card names what it would install now: the person decides with that line in front of them.
+      setLooking(false);
+      if (planOf(tools.view) === undefined) go({ at: 'have' });
+      return;
+    }
+    const wait = setTimeout(() => {
+      setLooking(false);
+      go({ at: 'have' });
+    }, LOOK_MS);
+    return () => clearTimeout(wait);
+  }, [looking, settled, tools.view, go]);
   const express = (): void => {
+    if (pressing.current || looking) return;
     setRefused(undefined);
+    if (!settled) {
+      setLooking(true);
+      return;
+    }
     const plan = planOf(tools.view);
     // Nothing missing, or the machine did not answer: Express goes on as it always did.
     if (plan === undefined) {
@@ -207,7 +233,10 @@ function Pages({
     }
     // No password asked: the press on Express IS the consent, and the programs install at once.
     choose(daemon, 'pressed');
+    // A second press while this one is on its way sends nothing.
+    pressing.current = true;
     void tools.press(plan.ids).then(pressed => {
+      pressing.current = false;
       if (pressed.ok) {
         go({ at: 'have' });
         return;
@@ -225,7 +254,7 @@ function Pages({
       return (
         <StartPage
           machine={machine}
-          toolsLine={installLine(planOf(tools.view))}
+          toolsLine={looking ? 'Looking at this computer…' : installLine(planOf(tools.view))}
           refused={refused}
           onExpress={express}
           onAdvanced={onAdvanced}
@@ -238,6 +267,7 @@ function Pages({
           daemon={daemon}
           tools={tools}
           restarted={place.restarted === true}
+          from={place.from}
           go={go}
           back={back}
           onRefused={words => {
@@ -285,11 +315,12 @@ function Pages({
   return <ToolsNote.Provider value={note}>{page()}</ToolsNote.Provider>;
 }
 
-/** E2: the computer's password, only where sudo asks. The press goes out; the page waits for sudo's answer before it goes on. */
+/** E2: the computer's password, only where sudo asks. The press goes out; the page waits for sudo's answer to THAT press before it goes on. */
 function Ask({
   daemon,
   tools,
   restarted,
+  from,
   go,
   back,
   onRefused,
@@ -297,6 +328,8 @@ function Ask({
   readonly daemon: string;
   readonly tools: ExpressTools;
   readonly restarted: boolean;
+  /** The page the person came from (the working page, after a late no or a restart); the way back and the way on. */
+  readonly from: Place | undefined;
   readonly go: (place: Place) => void;
   readonly back: () => void;
   readonly onRefused: (words: string) => void;
@@ -308,60 +341,91 @@ function Ask({
   if (planned !== undefined) kept.current = planned;
   const plan = planned ?? kept.current;
   const [asking, setAsking] = useState(false);
+  /** The id of the job the accepted press started. The machine keeps its LAST job until the next one: only this one is sudo's answer. */
+  const [pressed, setPressed] = useState<string | undefined>();
+  /** Jobs whose "refused" is old news: the machine said the pause is over. */
+  const [over, setOver] = useState<readonly string[]>([]);
+  const viewNow = useRef(view);
+  viewNow.current = view;
   const { refresh, take } = tools;
+  const onward = from ?? HAVE_PLACE;
   const job = view?.job;
-  // sudo said yes (a tool is installing or here) or no (the job came back refused): that is what the page waits for.
+  const mine = pressed !== undefined && job?.id === pressed ? job : undefined;
+  // sudo said yes (a tool is installing or here, or the job ended otherwise) or no (the job came back refused).
   const said =
-    job === undefined
+    mine === undefined
       ? 'nothing'
-      : job.state === 'finished' && job.refused !== undefined
+      : mine.state === 'finished' && mine.refused !== undefined
         ? 'no'
-        : job.tools.some(tool => tool.state === 'installing' || tool.state === 'here') || job.state === 'finished'
+        : mine.tools.some(tool => tool.state === 'installing' || tool.state === 'here') || mine.state === 'finished'
           ? 'yes'
           : 'nothing';
   useEffect(() => {
-    if (!asking) return;
+    // The ten seconds start when the press is ACCEPTED, not while the person still answers the passkey question.
+    if (!asking || pressed === undefined) return;
     if (said === 'no') {
       setAsking(false);
       return;
     }
     if (said === 'yes') {
-      go({ at: 'have' });
+      go(onward);
       return;
     }
     const poll = setInterval(() => void refresh(), 1_000);
-    const limit = setTimeout(() => go({ at: 'have' }), ASK_WAIT_MS);
+    const limit = setTimeout(() => go(onward), ASK_WAIT_MS);
     return () => {
       clearInterval(poll);
       clearTimeout(limit);
     };
-  }, [asking, said, refresh, go]);
+  }, [asking, pressed, said, refresh, go, onward]);
   // Nothing (more) to install and no answer awaited: the question has no point, the flow goes on.
   useEffect(() => {
-    if (view !== undefined && plan === undefined && !asking) go({ at: 'have' });
-  }, [view, plan, asking, go]);
+    if (view !== undefined && plan === undefined && !asking) go(onward);
+  }, [view, plan, asking, go, onward]);
   if (view === undefined || plan === undefined) return null;
+  const shown =
+    job !== undefined && over.includes(job.id)
+      ? (() => {
+          const clean = { ...view };
+          delete clean.job;
+          return clean;
+        })()
+      : view;
+  const markOver = (id: string | undefined): void => {
+    if (id !== undefined) setOver(old => (old.includes(id) ? old : [...old, id]));
+  };
   return (
     <AskPage
-      view={view}
+      view={shown}
       plan={plan}
       words={{ restarted, said: undefined }}
       asking={asking}
       read={tools.read}
-      onRead={take}
+      onRead={next => {
+        take(next);
+        const old = next.job;
+        // A read that says no pause stands while the last job still says "paused": that job is old news.
+        if (old?.state === 'finished' && old.refused === 'paused' && next.password?.pausedUntil === undefined)
+          markOver(old.id);
+      }}
+      onOver={() => markOver(viewNow.current?.job?.id)}
       onInstall={password => {
         choose(daemon, 'pressed');
+        setPressed(undefined);
         setAsking(true);
-        void tools.press(plan.ids, password).then(pressed => {
-          if (pressed.ok) return;
+        void tools.press(plan.ids, password).then(result => {
+          if (result.ok) {
+            setPressed(result.job.id);
+            return;
+          }
           choose(daemon, undefined);
           setAsking(false);
-          onRefused(pressed.words);
+          onRefused(result.words);
         });
       }}
       onWithout={() => {
         choose(daemon, 'declined');
-        go({ at: 'have' });
+        go(onward);
       }}
       onBack={back}
     />
@@ -709,10 +773,15 @@ function Ready({
           continue;
         }
         const job = read?.job;
-        if (job?.state === 'finished' && job.refused === 'wrong-password') {
-          go({ at: 'ask' });
-        } else if (job === undefined && chosenOf(daemon) === 'pressed' && read?.password !== undefined) {
-          go({ at: 'ask', restarted: true });
+        const refusedBy = job?.state === 'finished' ? job.refused : undefined;
+        const canAsk = read?.password !== undefined;
+        const chosen = chosenOf(daemon);
+        // Where a password would do, the person is asked for it (also after a late no or a restart, and in another tab):
+        // the one line stands only after "Go on without it", a failure, a pause that still stands, or where no command exists.
+        const pauseStands = refusedBy === 'paused' && read?.password?.pausedUntil !== undefined;
+        const noJobToJudge = job === undefined || refusedBy === 'paused';
+        if (canAsk && !pauseStands && chosen !== 'declined' && (refusedBy === 'wrong-password' || noJobToJudge)) {
+          go({ at: 'ask', from: place, ...(chosen === 'pressed' && job === undefined ? { restarted: true } : {}) });
         } else if (live) {
           setNeedsLine(true);
         }
