@@ -11,7 +11,7 @@
  * RIG_TAG, RIG_OUT, RIG_REPLY_THREADS (override of `replyNativeThreads`), FY_VOICE_ENGINE_DIR, FY_REPLY_VOICE_DIR, FY_NATIVE_LD.
  * Output: `$RIG_OUT/first-sound-<tag>-<cpus>.jsonl`, one line per trial.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
@@ -26,6 +26,7 @@ import { VoiceHost, voiceHostCommand } from '../../../daemon/adapters/voice-host
 import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { REPLY_FILES, replyNativeThreads } from '../../../daemon/lib/reply/catalog.ts';
+import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { nativeTargetFor, type NativeParts } from '../../../daemon/lib/native/catalog.ts';
 import { codecOverThread, type CodecPort, type OpusThread } from '../../../daemon/lib/stream/opus.ts';
@@ -474,6 +475,52 @@ async function hearTrial(
   };
 }
 
+/** RIG_WAV=1: three invented sentences spoken as the daemon would say them (its pieces, joined with no gap), as one 16 kHz wav each, for a person's ear. */
+async function wavs(engines: { reply: ReplyVoiceEngine }): Promise<void> {
+  const SAMPLE_TEXTS = [
+    'I found the login redirect in the settings module and fixed it, so the tests should pass now.',
+    'Okay, the build failed because one dependency was missing from the lock file, so I added it again.',
+    'Your three open pull requests are all green, and the oldest one is ready for you to merge today.',
+  ];
+  for (const [i, text] of SAMPLE_TEXTS.entries()) {
+    const pieces = splitForSpeech(text);
+    const parts: Int16Array[] = [];
+    for (const piece of pieces) {
+      const made = await engines.reply.speak(piece);
+      parts.push(Int16Array.from(made.samples, x => Math.max(-32768, Math.min(32767, Math.round(x * 32767)))));
+    }
+    const pcm = new Int16Array(parts.reduce((sum, p) => sum + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      pcm.set(p, at);
+      at += p.length;
+    }
+    const out = new Uint8Array(44 + pcm.length * 2);
+    const v = new DataView(out.buffer);
+    const t = (pos: number, str: string): void => {
+      for (let k = 0; k < str.length; k += 1) v.setUint8(pos + k, str.charCodeAt(k));
+    };
+    t(0, 'RIFF');
+    v.setUint32(4, 36 + pcm.length * 2, true);
+    t(8, 'WAVEfmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, 16_000, true);
+    v.setUint32(28, 32_000, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    t(36, 'data');
+    v.setUint32(40, pcm.length * 2, true);
+    for (let k = 0; k < pcm.length; k += 1) v.setInt16(44 + k * 2, pcm[k] as number, true);
+    writeFileSync(join(OUT, `sentence${i + 1}-${TAG}.wav`), out);
+    writeFileSync(join(OUT, `sentence${i + 1}-${TAG}.txt`), `${pieces.join(' | ')}\n`);
+    console.log(
+      `WAV|sentence${i + 1}-${TAG}|${(pcm.length / 16_000).toFixed(2)} s|pieces ${pieces.length}: ${pieces.map(p => p.split(' ').length).join('+')} words`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   mkdirSync(OUT, { recursive: true });
   const file = join(OUT, `first-sound-${TAG}-${CPUS}.jsonl`);
@@ -499,6 +546,10 @@ async function main(): Promise<void> {
     write({ kind: 'engines', when, speech: sv.runtime, reply: rv.runtime, replyLoaded: rv.loaded });
   };
   await kinds('after start');
+  if (process.env.RIG_WAV === '1') {
+    await wavs(engines);
+    process.exit(0);
+  }
   let clip: Clip | undefined;
   for (const cell of CELL_NAMES) {
     for (let i = 0; i < N; i += 1) {
