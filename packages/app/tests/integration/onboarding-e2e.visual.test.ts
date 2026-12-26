@@ -292,12 +292,11 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-pair-hint]').innerText(), 'Connect: the reason Continue is off').toContain(
           'Paste',
         );
-        expect(
-          await tab.locator('details[data-pair-install]').getAttribute('open'),
-          'the install command is closed',
-        ).toBeNull();
-        await tab.locator('details[data-pair-install] summary').click();
-        await tab.locator('details[data-pair-install] summary').click();
+        // Where Ferretry is not on the computer yet there is ONE quiet button (it opens the /start stepper); no fold, and it is not pressed here:
+        // the journey goes on with the pasted link.
+        expect(await tab.locator('details[data-pair-install]').count(), 'no install fold on Connect').toBe(0);
+        expect(await tab.locator('button[data-pair-install]').count(), 'one install button on Connect').toBe(1);
+        expect(await tab.locator('button[data-pair-install]').isVisible(), 'the install button is visible').toBe(true);
         await tab.getByLabel('Pairing link').fill(pairLinkOf(MACHINE_A, origin));
         await pageSettled(tab);
         await tab.locator('[data-step-next]').click();

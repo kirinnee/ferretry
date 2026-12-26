@@ -171,15 +171,7 @@ describe('the Layout tab', () => {
     for (const path of ['nav.items', 'top', 'panels.ferret.side', 'phone.nav.items', 'phone.top']) {
       expect(list(view.container, path).querySelector('[data-sortable-grip]')).not.toBeNull();
     }
-    expect(names(view.container, 'nav.items')).toEqual([
-      'ferrets',
-      'agenda',
-      'asks',
-      'board',
-      'projects',
-      'insights',
-      'settings',
-    ]);
+    expect(names(view.container, 'nav.items')).toEqual(['ferrets', 'agenda', 'projects', 'insights', 'settings']);
     await view.unmount();
   });
 
@@ -189,9 +181,7 @@ describe('the Layout tab', () => {
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Move Ferrets later').click());
     await settle();
-    expect(script.calls).toEqual([
-      'set nav.items agenda,ferrets,asks,board,projects,insights,settings + set nav.hidden ',
-    ]);
+    expect(script.calls).toEqual(['set nav.items agenda,ferrets,projects,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -199,7 +189,7 @@ describe('the Layout tab', () => {
     const script = scriptedLayouts();
     const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
-    const grip = press(list(view.container, 'nav.items'), 'Reorder Board');
+    const grip = press(list(view.container, 'nav.items'), 'Reorder Projects');
     const key = (name: string) =>
       interact(() => {
         grip.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
@@ -209,9 +199,7 @@ describe('the Layout tab', () => {
     expect(script.calls).toEqual([]);
     await key('Enter');
     await settle();
-    expect(script.calls).toEqual([
-      'set nav.items ferrets,agenda,board,asks,projects,insights,settings + set nav.hidden ',
-    ]);
+    expect(script.calls).toEqual(['set nav.items ferrets,projects,agenda,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -219,11 +207,9 @@ describe('the Layout tab', () => {
     const script = scriptedLayouts();
     const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
-    await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
+    await interact(() => press(list(view.container, 'nav.items'), 'Hide Projects').click());
     await settle();
-    expect(script.calls).toEqual([
-      'set nav.items ferrets,agenda,asks,board,projects,insights,settings + set nav.hidden board',
-    ]);
+    expect(script.calls).toEqual(['set nav.items ferrets,agenda,projects,insights,settings + set nav.hidden projects']);
     const nav = list(view.container, 'nav.items');
     expect(
       [...nav.querySelectorAll('button')].some(
@@ -256,17 +242,15 @@ describe('the Layout tab', () => {
 
   test('a hidden place shows as hidden and its eye shows it again', async () => {
     const script = scriptedLayouts(
-      readOf({ layout: { ...DEFAULT_LAYOUT, nav: { ...DEFAULT_LAYOUT.nav, hidden: ['board'] } } }),
+      readOf({ layout: { ...DEFAULT_LAYOUT, nav: { ...DEFAULT_LAYOUT.nav, hidden: ['projects'] } } }),
     );
     const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const row = must(list(view.container, 'nav.items').querySelector<HTMLElement>('[data-hidden]'), 'the hidden row');
-    expect(row.textContent).toContain('Board');
-    await interact(() => press(list(view.container, 'nav.items'), 'Show Board').click());
+    expect(row.textContent).toContain('Projects');
+    await interact(() => press(list(view.container, 'nav.items'), 'Show Projects').click());
     await settle();
-    expect(script.calls).toEqual([
-      'set nav.items ferrets,agenda,asks,board,projects,insights,settings + set nav.hidden ',
-    ]);
+    expect(script.calls).toEqual(['set nav.items ferrets,agenda,projects,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -297,7 +281,7 @@ describe('the Layout tab', () => {
     await interact(() => press(list(bare.container, 'phone.nav.items'), 'Hide Projects').click());
     await settle();
     expect(alone.calls).toEqual([
-      'set phone.nav.items ferrets,agenda,asks,board,projects,insights,settings + set phone.nav.hidden projects',
+      'set phone.nav.items ferrets,agenda,projects,insights,settings + set phone.nav.hidden projects',
     ]);
     await bare.unmount();
   });
@@ -306,11 +290,11 @@ describe('the Layout tab', () => {
     const script = scriptedLayouts();
     const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
-    script.refuseWith = refusal('"board" is not an installed screen');
-    await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
+    script.refuseWith = refusal('"projects" is not an installed screen');
+    await interact(() => press(list(view.container, 'nav.items'), 'Hide Projects').click());
     await settle();
     const alerts = [...view.container.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-    expect(alerts).toContain('that layout cannot be used: "board" is not an installed screen');
+    expect(alerts).toContain('that layout cannot be used: "projects" is not an installed screen');
     expect(list(view.container, 'nav.items').querySelector('[data-hidden]')).toBeNull();
     await view.unmount();
   });
@@ -593,11 +577,11 @@ describe('the Layout tab', () => {
     const view = await mount(<LayoutSettings connection={script.connection} />);
     await settle();
     const chip = must(
-      list(view.container, 'nav.items').querySelector<HTMLElement>('[data-chip-key="board"]'),
-      'the Board chip',
+      list(view.container, 'nav.items').querySelector<HTMLElement>('[data-chip-key="projects"]'),
+      'the Projects chip',
     );
-    expect(chip.querySelector('[data-chip-main]')?.textContent).toContain('Board');
-    for (const name of ['Move Board earlier', 'Move Board later', 'Hide Board'])
+    expect(chip.querySelector('[data-chip-main]')?.textContent).toContain('Projects');
+    for (const name of ['Move Projects earlier', 'Move Projects later', 'Hide Projects'])
       expect(press(chip, name)).toBeDefined();
     const first = must(
       list(view.container, 'nav.items').querySelector<HTMLElement>('[data-chip-key="ferrets"]'),
@@ -639,7 +623,7 @@ describe('the Layout tab', () => {
     await interact(() => document.dispatchEvent(point('pointerup', 130)));
     await settle();
     expect(script.calls).toHaveLength(1);
-    expect(script.calls[0]).toContain('set nav.items agenda,asks,ferrets,board,projects');
+    expect(script.calls[0]).toContain('set nav.items agenda,projects,ferrets,insights');
     await view.unmount();
   });
 
@@ -648,7 +632,7 @@ describe('the Layout tab', () => {
     const view = await mount(<LayoutSettings connection={script.connection} device={fakeDevice()} />);
     await settle();
     const before = [localStorage.length, sessionStorage.length];
-    await interact(() => press(list(view.container, 'nav.items'), 'Hide Board').click());
+    await interact(() => press(list(view.container, 'nav.items'), 'Hide Projects').click());
     await settle();
     expect([localStorage.length, sessionStorage.length]).toEqual(before);
     await view.unmount();

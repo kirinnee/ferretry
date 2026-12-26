@@ -83,13 +83,13 @@ describe('one row', () => {
     const root = await draw(
       <AskRowView from="Ms-1" held onOpen={() => {}} row={row(6, { waiting: 'snoozed', snoozedUntil: until })} />,
     );
-    expect(root.querySelector('.fy-ask-row__note')?.textContent).toBe(`Snoozed until ${pacificMoment(until)}`);
+    expect(root.querySelector('[data-row-state]')?.textContent).toBe(`Later, until ${pacificMoment(until)}`);
     expect(root.querySelector('li')?.hasAttribute('data-held')).toBe(true);
   });
 
-  it('says nothing of a snooze for an ask that is snoozed with no end, or not snoozed', async () => {
+  it('says no time for an ask that is put off with no end', async () => {
     const root = await draw(<AskRowView from="Ms-1" onOpen={() => {}} row={row(7, { waiting: 'snoozed' })} />);
-    expect(root.querySelector('.fy-ask-row__note')).toBeNull();
+    expect(root.querySelector('[data-row-state]')?.textContent).toBe('Later');
   });
 });
 
@@ -168,6 +168,21 @@ describe('the Needs-you nav', () => {
     expect(links[0]?.querySelector('.fy-unread-badge--dot .sr-only')).toBeNull();
     await interact(() => (links[1] as HTMLElement).click());
     expect(went).toEqual(['/d/d2/agenda/f2/A9']);
+  });
+
+  it('the rail form has one more icon for a machine with more than was read', async () => {
+    const went: string[] = [];
+    const more = [
+      { daemonId: 'd1', to: '/d/d1/agenda' },
+      { daemonId: 'd2', to: '/d/d2/agenda', machine: 'Laptop' },
+    ];
+    const root = await draw(
+      <NeedsYouRail isActive={active} more={more} onNavigate={to => void went.push(to)} rows={[]} />,
+    );
+    const links = [...root.querySelectorAll('[data-sbar-needs-more]')];
+    expect(links.map(l => l.getAttribute('aria-label'))).toEqual(['More in the Agenda', 'More in the Agenda: Laptop']);
+    await interact(() => (links[1] as HTMLElement).click());
+    expect(went).toEqual(['/d/d2/agenda']);
   });
 
   it('draw nothing when nobody waits', async () => {

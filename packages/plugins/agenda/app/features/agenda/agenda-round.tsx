@@ -10,6 +10,7 @@ import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { aheadOf } from '../../lib/read-ahead.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
 import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
@@ -32,7 +33,10 @@ export type RoundRead =
 
 /** Reads the agenda's round; `again` changes to read it afresh (after an answer, or when the row says it moved). */
 export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: boolean, again: string): RoundRead {
-  const [read, setRead] = useState<RoundRead>({ kind: 'reading' });
+  const [read, setRead] = useState<RoundRead>(() => {
+    const { round } = aheadOf(runtime.client, id);
+    return round === undefined ? { kind: 'reading' } : { kind: 'ready', round };
+  });
   const [tries, setTries] = useState(0);
   const retry = useCallback(() => setTries(count => count + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `again` and `tries` are the re-read signals
@@ -145,7 +149,13 @@ export function AgendaRoundWords({
     })),
   );
   return (
-    <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
+    <div
+      className="fy-ask-parts"
+      data-agenda-action={round.action.type}
+      data-agenda-round=""
+      // An item's parts are a few sentences each by contract: side by side where there is room.
+      data-short-parts={page === undefined ? undefined : ''}
+    >
       {partShown(page, 'about') ? (
         <AskSection
           docKey={`agenda:${id}:premise`}

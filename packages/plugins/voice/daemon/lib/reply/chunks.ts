@@ -10,6 +10,74 @@ const MAX_PIECE_WORDS = 12;
 const SHORT_CLAUSE = 3;
 const CLAUSE_STARTS = new Set(['and', 'but', 'because', 'so', 'when', 'while']);
 /**
+ * THE FIRST PIECE OF A LINE is the one a person waits for, and the time to make a piece grows with its words (measured: see
+ * docs/voice/reply-voice.md, "First sound"). So the first piece is cut short: a first piece of more than {@link FIRST_PIECE_LONG}
+ * words ends at a natural break (a comma, or just before a conjunction or a phrase) of {@link FIRST_PIECE_MIN} to
+ * {@link FIRST_PIECE_LONG} words, nearest to five; with no natural break by {@link FIRST_PIECE_LONG} words it is cut there, never after a
+ * word a phrase cannot end on. The rest follows as the next piece, cut as ever (so the melody of the later pieces stays). Fewer
+ * than {@link SHORT_CLAUSE} words are never left alone behind it.
+ */
+const FIRST_PIECE_MIN = 4;
+const FIRST_PIECE_LONG = 7;
+/** A word before which a sentence breaks naturally: a conjunction, a preposition that opens a phrase, a relative word. */
+const BREAK_BEFORE = new Set([
+  ...CLAUSE_STARTS,
+  'or',
+  'then',
+  'that',
+  'which',
+  'with',
+  'after',
+  'before',
+  'in',
+  'on',
+  'at',
+  'from',
+  'for',
+  'to',
+  'by',
+  'into',
+  'about',
+  'if',
+  'since',
+  'until',
+  'where',
+]);
+/** A word a piece never ends on: it belongs with the one after it. */
+const NEVER_LAST = new Set([
+  'the',
+  'a',
+  'an',
+  'of',
+  'to',
+  'in',
+  'on',
+  'at',
+  'for',
+  'with',
+  'from',
+  'by',
+  'and',
+  'or',
+  'but',
+  'my',
+  'your',
+  'our',
+  'its',
+  'their',
+  'this',
+  'that',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'will',
+  'can',
+  'not',
+  'i',
+]);
+/**
  * A longer piece is cut at a space. It is the caption's own cap, so every piece's words reach the phone with its sound (the
  * phone's echo check compares with them; review 3378, 4).
  */
@@ -151,10 +219,42 @@ export function spokenNumbers(text: string): string {
   });
 }
 
+/** Where a first piece may end after `at` words: 3 after a comma, 2 before a break word, 0 after a word a phrase cannot end on, else 1. */
+function breakScore(tokens: readonly string[], at: number): number {
+  const last = (tokens[at - 1] ?? '').toLowerCase();
+  const next = (tokens[at] ?? '').toLowerCase();
+  if (/[,;:]$/u.test(last)) return 3;
+  if (NEVER_LAST.has(last)) return 0;
+  return BREAK_BEFORE.has(next) ? 2 : 1;
+}
+
+/** The first piece of a line, shortened (see {@link FIRST_PIECE_LONG}). */
+function shortFirst(piece: string): string[] {
+  const tokens = piece.split(' ');
+  if (tokens.length <= FIRST_PIECE_LONG) return [piece];
+  const top = Math.min(FIRST_PIECE_LONG, tokens.length - SHORT_CLAUSE);
+  let best = 0;
+  for (let at = FIRST_PIECE_MIN; at <= top; at += 1) {
+    const score = breakScore(tokens, at);
+    if (score < 2) continue;
+    if (
+      best === 0 ||
+      score > breakScore(tokens, best) ||
+      (score === breakScore(tokens, best) && Math.abs(at - 5) < Math.abs(best - 5))
+    )
+      best = at;
+  }
+  // No natural break: cut as late as the limit allows, at a word that can end a phrase.
+  for (let at = top; best === 0 && at >= FIRST_PIECE_MIN; at -= 1) if (breakScore(tokens, at) > 0) best = at;
+  return best === 0 ? [piece] : [tokens.slice(0, best).join(' '), tokens.slice(best).join(' ')];
+}
+
 export function splitForSpeech(text: string): string[] {
   const folded = spokenNumbers(text).replace(/\s+/gu, ' ').trim();
-  return sentencesOf(folded)
+  const pieces = sentencesOf(folded)
     .flatMap(clausesOf)
     .flatMap(cut)
     .filter(piece => /[\p{L}\p{N}]/u.test(piece));
+  const [first, ...rest] = pieces;
+  return first === undefined ? [] : [...shortFirst(first), ...rest];
 }

@@ -5,7 +5,8 @@
  * own words. Made-up content.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { flushKept, KEPT_STORAGE_KEY } from '../../../../app/hooks/use-kept.ts';
@@ -40,6 +41,8 @@ const leave = async (): Promise<void> => {
   await mounted?.unmount();
   mounted = null;
 };
+// What another suite pressed a moment ago did not lead to these pages.
+beforeEach(() => answeredNotice.clear());
 afterEach(async () => {
   await leave();
   globalThis.localStorage.clear();
@@ -344,29 +347,19 @@ describe('Change on the Board’s plan and spec question', () => {
     expect(document.activeElement).toBe(box(root));
   });
 
-  it('says “Already answered: Change.” (no other device) when this page sent something nobody confirmed', async () => {
+  it('a line that breaks refuses nothing: the same answer stays on this device to go out again, and the words are kept', async () => {
     const table = setup();
     const root = await open(table);
     await click(root, '[data-answer="change"]');
     await typeInto(box(root) as HTMLTextAreaElement, 'make the lid round');
-    // The line broke: nobody knows whether it arrived.
     table.world.daemon.answer = { status: 502, code: 'bad_gateway', message: 'The line broke.' };
     await click(root, '[data-ask-change-send]');
     await spin();
-    expect(root.querySelector('[data-ask-refused]')).not.toBeNull();
-    // It had arrived: the next press is refused as closed, and the round says Change.
-    table.world.daemon.answer = {
-      status: 409,
-      code: 'closed',
-      message: 'this round was answered (an_x: change by device:y)',
-    };
-    table.world.daemon.agendas.A9 = round(
-      { state: 'answered', etag: 'etag-2' },
-      { at: '2026-12-24T18:00:00.000Z', by: 'device:this', answer: { effect: 'choose', choice: 'change' } },
-    );
-    await click(root, '[data-ask-change-send]');
-    await spin();
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('Already answered: Change.');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+    expect(table.runtime.answers.outbox.snapshot()).toHaveLength(1);
+    expect(table.runtime.answers.onItsWay(table.runtime.connection.daemonId, 'A9')).toBe(true);
+    flushKept();
+    expect(localStorage.getItem('fy:agenda:kept') ?? '').toContain('make the lid round');
   });
 
   it('says a question closed without an answer (withdrawn, replaced) was closed before the answer arrived', async () => {

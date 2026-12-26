@@ -2,8 +2,9 @@
  * A FERRET WITH A PENDING ASK SHOWS IT, in a real browser, over fake data (`fixtures/ferret-asks-scene.tsx`): the REAL app
  * over the REAL generated plugins (Conversation's chat and composer, Agenda's line above it), a fake machine behind them.
  *
- *  - agenda mode ON: the Agenda pill sits above the composer and says how many asks wait; the side toggle draws NO count
- *    (the same asks are not said twice).
+ *  - agenda mode ON: the Agenda chip sits above the composer and says how many asks wait; the side toggle draws NO count
+ *    (the same asks are not said twice). A press opens the ferret's list upward out of the chip: over the messages, which are dimmed, and never
+ *    over the message box.
  *  - agenda mode OFF: the chat draws no line (the asks live in the side column), so the CLOSED column's toggle carries the
  *    count, and its label says it. On a phone the Agenda chip is the way in, and the line is Conversation's to draw.
  *  - the top nav is 44px tall on a phone, 32px at a desk.
@@ -217,6 +218,40 @@ const cardsStayVisible = async (viewport: Viewport, mode: 'light' | 'dark') => {
     ).toBe(true);
     // Playwright's click waits until the line is visible, still and receives the press: a covered one would time out.
     await line.click();
+    const list = tab.locator('[data-agenda-drawer]');
+    await list.waitFor({ state: 'visible' });
+    expect(await list.locator('[data-ask]').count()).toBe(2);
+    // The page did not change, and the list stands between the messages' top and the chip, as wide as the message box.
+    expect(new URL(tab.url()).pathname).toBe('/d/ws/ferrets/zoe/chat');
+    await tab.waitForFunction(() => document.getAnimations().every(each => each.playState !== 'running'));
+    const at = await tab.evaluate(() => {
+      const box = (selector: string) => {
+        const { top, bottom, left, right } = (document.querySelector(selector) as Element).getBoundingClientRect();
+        return { top, bottom, left, right };
+      };
+      const field = box('[data-session-input] textarea, [data-session-input] [contenteditable="true"]');
+      const messages = box('.fy-chat-log');
+      return {
+        list: box('[data-agenda-drawer]'),
+        chip: box('[data-agenda-line]'),
+        messages,
+        fieldFree:
+          document
+            .elementFromPoint((field.left + field.right) / 2, (field.top + field.bottom) / 2)
+            ?.closest('[data-session-input]') !== null,
+        // The dimmed layer lies over the messages: a point in them is the log's own, not a message's.
+        dimmed: document.elementFromPoint(messages.left + 4, messages.top + 4)?.classList.contains('fy-chat-log'),
+      };
+    });
+    expect(at.list.top).toBeGreaterThanOrEqual(at.messages.top);
+    expect(at.list.bottom).toBeLessThanOrEqual(at.chip.top);
+    expect(at.chip.right).toBeLessThanOrEqual(at.list.right + 1);
+    expect(at.fieldFree).toBe(true);
+    expect(at.dimmed).toBe(true);
+    if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${mode}-agenda-list.png`) });
+    // A press on the dimmed messages closes it.
+    await tab.mouse.click(at.messages.left + 4, at.messages.top + 4);
+    await list.waitFor({ state: 'detached' });
   } finally {
     await close();
   }

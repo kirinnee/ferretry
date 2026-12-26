@@ -323,7 +323,7 @@ export async function openApp(
   const passkey =
     options.passkey === true
       ? registeredPasskey(app.surfaces as readonly SurfaceEntry[], {
-          clientOf: (daemon, plugin) => runtime.client(daemon, plugin),
+          clientOf: (daemon, plugin) => runtime.passkeyClient(daemon, plugin),
           daemons,
           origin: 'https://pwa.example.test',
           credentials: {

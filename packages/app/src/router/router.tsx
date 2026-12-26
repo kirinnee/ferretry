@@ -20,6 +20,10 @@ export interface RouterController {
   readonly entryKey: string;
   /** The pathname of the entry behind this one in the trail, or undefined for a deep link, a fresh tab or the first entry. */
   readonly previousPath: string | undefined;
+  /** This entry's place in the trail (0 for the first), what a step back counts from. */
+  readonly index: number;
+  /** A history step by `delta` entries (negative goes back), the browser's own Back or Forward. */
+  readonly go: (delta: number) => void;
   /**
    * An in-app "← back to `to`". When the entry before this one IS `to`, it is a real history step —
    * the same transition the browser's Back makes, so the page returns exactly as it was left and the
@@ -199,8 +203,13 @@ export function RouterProvider({
       back,
       entryKey: entry.fyEntry,
       previousPath: trail.current?.[entry.fyIndex - 1]?.path,
+      index: entry.fyIndex,
+      go: (delta: number) => {
+        steps.letThrough();
+        browser.history.go(delta);
+      },
     }),
-    [back, entry.fyEntry, entry.fyIndex, navigate, route],
+    [back, browser, entry.fyEntry, entry.fyIndex, navigate, route, steps],
   );
   return (
     <RouterContext.Provider value={value}>
@@ -243,6 +252,24 @@ function adopt(
     saveTrail(storage, list);
   }
   return state;
+}
+
+/**
+ * Reads a held page as the route and entry for everything inside: a page kept mounted under an overlay screen still reads
+ * its OWN route, while navigating, going back and the trail stay the real ones.
+ */
+export function HeldRoute({
+  route,
+  entryKey,
+  children,
+}: {
+  readonly route: Route;
+  readonly entryKey: string;
+  readonly children: ReactNode;
+}) {
+  const real = useRouter();
+  const value = useMemo<RouterController>(() => ({ ...real, route, entryKey }), [real, route, entryKey]);
+  return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
 
 /** Reads the nearest app-root router. Rendering outside the root is a wiring error. */

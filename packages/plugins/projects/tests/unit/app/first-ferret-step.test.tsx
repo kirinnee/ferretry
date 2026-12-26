@@ -6,7 +6,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
-import { RuntimeCatalogSchema, SetupScanSchema } from '@ferretry/plugin-runtimes/contract';
+import {
+  RuntimeCatalogSchema,
+  RuntimeLabelSchema,
+  SetupScanSchema,
+  WITH_NAMES,
+} from '@ferretry/plugin-runtimes/contract';
 import { FirstFerretStep } from '../../../app/views/first-ferret-step.tsx';
 import { attemptKey } from '../../../app/views/first-ferret-model.ts';
 import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
@@ -100,6 +105,27 @@ const chosenRow = (mounted: Mounted): string | undefined =>
 const forget = (): void => globalThis.localStorage?.clear();
 beforeEach(forget);
 afterEach(forget);
+
+describe('the First ferret step names runtimes as Settings does', () => {
+  it('asks for the names the owner gave: a runtime renamed "Work" is "Work", the other on its login "Claude"', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer.
+    const one = { id: 'login-one', store: 'host', status: 'ready' };
+    const rows = [
+      { ...runtime('claude-a', 'claude-code'), credential: one, label: RuntimeLabelSchema.parse('Work') },
+      { ...runtime('claude-b', 'claude-code'), credential: one },
+    ];
+    const { mounted } = await open({
+      [RUNTIMES]: (call: Call) =>
+        RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (call.query?.names === WITH_NAMES.names ? row : { ...row, label: undefined })),
+        }),
+    });
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain('Work');
+    expect(text).not.toContain('claude-a');
+  });
+});
 
 describe('the First ferret step', () => {
   it('draws the prompt first, prefilled with the first job and its chip pressed', async () => {

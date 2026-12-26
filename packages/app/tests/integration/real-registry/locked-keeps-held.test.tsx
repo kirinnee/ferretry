@@ -189,7 +189,14 @@ describe('the Agenda page of a locked device draws what the device held, read-on
         conditional: (async () => ({ status: 200, etag: '"seed"', body: page })) as typeof real.conditional,
       },
       'GET /v1/agenda/asks',
-      { query: { limit: '25', sort: '-urgency', state: 'open' } },
+      {
+        query: {
+          limit: '25',
+          sort: '-urgency',
+          state: 'open',
+          type: 'task,yesno,permission,choice,review,notice,reply,form,input,agenda',
+        },
+      },
     );
     await turnUnlockOnAtTheMachine(daemon);
     after = await openApp(
@@ -225,17 +232,26 @@ describe('the Agenda page of a locked device draws what the device held, read-on
     // "Reading…" then). A page that never draws it still fails, on the assertions below.
     while (Date.now() < deadline && view.container.querySelector('[data-ask][data-held]') === null)
       await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
+    // Opened from a link, the Agenda lies over the machine's Home, and the open setup steps there hold its banners: only once they
+    // stand is "the unlock line is there" an answer, else the row is green by the order two reads came back in.
+    while (Date.now() < deadline && view.container.querySelector('[data-first-run-stepper="open"]') === null)
+      await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
+    expect(view.container.querySelector('[data-first-run-stepper="open"]')).not.toBeNull();
     const text = view.container.textContent ?? '';
     expect(text).toContain('Rebase the held branch?');
-    expect(text).toContain('Because it was waiting when the unlock ended.');
     // Read-only: the held row carries no control of any kind, and the machine's one Unlock stands beside it.
     const row = view.container.querySelector('[data-ask][data-held]');
+    // The held row itself says what is asked (a calm row: its title and one quiet line, never the summary, which its page shows).
+    expect(row?.textContent).toContain('Rebase the held branch?');
     // A held row is one open-the-ask button and nothing that answers: no input, no field, no link.
     expect(row?.querySelectorAll('button')).toHaveLength(1);
     expect(row?.querySelector('input, textarea, a')).toBeNull();
     expect(view.container.querySelector('[data-asks-held]')).not.toBeNull();
     expect(text).toContain('This machine is locked');
-    expect([...view.container.querySelectorAll('button')].some(button => button.textContent === 'Unlock')).toBe(true);
+    // The bar's own button: the setup step under the overlay says "Unlock" too, and nobody can press it there.
+    expect(view.container.querySelector('[data-passkey-bar="unlock"] [data-passkey-bar-press]')?.textContent).toBe(
+      'Unlock',
+    );
     // A held ask is not "nothing needs you".
     expect(text).not.toContain('Nothing needs you');
     await view.unmount();

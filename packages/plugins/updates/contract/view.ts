@@ -73,6 +73,8 @@ export const DaemonUpdateViewSchema = z.strictObject({
   midTurn: NonNegativeIntegerSchema,
   /** "Install updates automatically when idle" — off unless somebody turned it on. */
   autoInstall: z.boolean(),
+  /** On the rolling preview only: whether a newer build is there (`null`: not known yet). Its update is `/v1/update-door`. */
+  previewBehind: z.boolean().nullable().optional(),
   /** The update in flight, or the last one that finished; `null` when there has been none. */
   job: UpdateJobSchema.nullable(),
 });

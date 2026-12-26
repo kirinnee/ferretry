@@ -63,6 +63,7 @@ import {
   topSessionValue,
 } from './analytics-overview.ts';
 import { readMachineWindow } from './analytics-overview-load.ts';
+import { type LoginCheck, type LoginsRequest, QuotaTogetherSection } from './analytics-quota-together.tsx';
 import {
   applyRefresh,
   EMPTY_LOADED,
@@ -168,6 +169,10 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCommands?: CommandRequest;
   /** Reads one machine's running ferrets (`GET /v1/usage/cost`); absent, the overview says nothing of them. */
   readonly requestCost?: CostRequest;
+  /** Reads one machine's logins (`GET /v1/logins`); absent, the overview does not say what is left. */
+  readonly requestLogins?: LoginsRequest;
+  /** A person's "Check now" on one login of one machine (`POST /v1/logins/:loginId/check`); absent, no button is offered. */
+  readonly checkLogin?: LoginCheck;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
@@ -179,12 +184,17 @@ export function AnalyticsOverviewPage({
   timeZone,
   requestCommands,
   requestCost,
+  requestLogins,
+  checkLogin,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
   // What is on screen. A new read replaces it whole, and never clears it first (see `overview-refresh.ts`).
   const [loaded, setLoaded] = useState<Loaded>(EMPTY_LOADED);
   const [costs, setCosts] = useState<readonly CostRead[] | undefined>(undefined);
+  // Whether any computer has ever answered the running read on this page: once true it stays true while the page is open, a change of
+  // period included. A line that vanishes after a number stood there would look like "nothing is running".
+  const runningEverKnown = useRef(false);
   const visible = useDocumentVisible();
   // A page that opens while hidden reads nothing until it is looked at.
   const [seen, setSeen] = useState(visible);
@@ -324,10 +334,30 @@ export function AnalyticsOverviewPage({
   const pending = machines.length - reads.length;
   const summary = machinesSummary(reads, machines.length);
   const updated = answered.length === 0 ? undefined : updatedWords(loaded, timeZone ?? 'UTC');
-  const running = costs === undefined ? undefined : runningNowLine(runningNow(costs), costs.length);
+  const runningRead = costs === undefined ? undefined : runningNow(costs);
+  if (runningRead !== undefined && costs !== undefined && runningRead.silent.length < costs.length)
+    runningEverKnown.current = true;
+  // Never answered yet and nobody answers: no line (an empty "not known" over the numbers on opening). Answered once: "not known" as before.
+  const running =
+    runningRead === undefined || costs === undefined
+      ? undefined
+      : runningRead.silent.length === costs.length && !runningEverKnown.current
+        ? undefined
+        : runningNowLine(runningRead, costs.length);
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
+      {/* First: what is left is the answer Insights is opened for; the period buttons below do not change it. */}
+      {requestLogins === undefined ? null : (
+        <QuotaTogetherSection
+          machines={machines}
+          now={now}
+          request={requestLogins}
+          {...(checkLogin === undefined ? {} : { checkLogin })}
+          {...(timeZone === undefined ? {} : { timeZone })}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
         <div className="grid min-w-0 gap-xs">
           {running === undefined ? null : (

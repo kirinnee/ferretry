@@ -111,6 +111,66 @@ describe('near items: the sentence', () => {
   });
 });
 
+describe('near items: one the owner already answered', () => {
+  const answered = (title: string, more = {}) => open('A12', title, { card: 'A1', answered: true, ...more } as never);
+  it('the same question again is near, and the sentence names the result and the same item', () => {
+    const verdict = nearItem(made('Pick the relay plan', { card: 'A1' }), [
+      answered('Which relay plan should we pick?'),
+    ]);
+    const said = nearSentence(verdict as never, '^A12', 'fy', 'item', 'item');
+    should(said).containEql('which the owner already answered').and.not.containEql('which is open');
+    should(said).containEql('fy agenda done A12 --result').and.containEql('fy agenda put A12 --file f');
+    should(said).containEql('add the item file again with --new --reason');
+  });
+  it('another question on the same topic is not: sharing its words is enough only while the other one is open', () => {
+    const fresh = made('Approve the release notes', { card: 'A1' });
+    should(nearItem(fresh, [answered('Approve the release date')])).be.undefined();
+    should(nearItem(fresh, [answered('Approve the release date', { answered: false })])).not.be.undefined();
+  });
+  const passes: readonly [string, string, string, string?, string?][] = [
+    ['the next pull request', 'Merge PR 5143?', 'Merge PR 5144?'],
+    ['the plan of another task', 'Approve the plan for &F12', 'Approve the plan for &F13'],
+    ['the next version', 'Release 4.1.2?', 'Release 4.1.3?'],
+    ['one word more', 'Delete the backup', 'Delete the old backup'],
+    ['another name in backticks', 'Delete the branch `fix/a`', 'Delete the branch `fix/b`'],
+    ['another name in other letters', 'Delete the file für', 'Delete the file früh'],
+    ['the same title about another task', 'Approve the plan', 'Approve the plan', 'It is &F12.', 'It is &F13.'],
+    ['a title with no word of its own', 'What is it?', 'What is it?'],
+  ];
+  for (const [name, old, fresh, oldAsk, freshAsk] of passes) {
+    it(`a new question passes: ${name}`, () => {
+      const item = answered(old, oldAsk === undefined ? {} : { ask: oldAsk });
+      const again = made(fresh, { card: 'A1', ...(freshAsk === undefined ? {} : { ask: freshAsk }) });
+      should(nearItem(again, [item])).be.undefined();
+    });
+  }
+  const caught: readonly [string, string, string, string?, string?][] = [
+    ['the same number', 'Merge PR 5143?', 'Merge PR 5143?'],
+    ['the same number, written with a mark', 'Merge PR 5143?', 'Should we merge PR #5143?'],
+    ['the same title, only one says which task', 'Approve the plan', 'Approve the plan', 'It is &F12.', 'Ready.'],
+    [
+      'the same pull request, once as a link',
+      'Merge it now?',
+      'Merge it now?',
+      'See #51.',
+      'See https://x.test/pull/51',
+    ],
+  ];
+  for (const [name, old, fresh, oldAsk, freshAsk] of caught) {
+    it(`the same question does not: ${name}`, () => {
+      const item = answered(old, oldAsk === undefined ? {} : { ask: oldAsk });
+      const again = made(fresh, freshAsk === undefined ? {} : { ask: freshAsk });
+      should(nearItem(again, [item])).not.be.undefined();
+    });
+  }
+  it("another ferret's: whose it is, never a command that is refused", () => {
+    const verdict = nearItem(made('Pick the relay plan'), [answered('Pick the relay plan', { from: 'bob' })]);
+    const said = nearSentence(verdict as never, '^A12');
+    should(said).containEql('which the owner already answered').and.containEql('fy send bob');
+    should(said).not.containEql('agenda put').and.not.containEql('agenda done');
+  });
+});
+
 describe('near items: the numbers the thresholds rest on (computed here, not remembered)', () => {
   it('"Test the new login screen" vs "Try the login screen change" share 2 of 6 words', () => {
     should(nearScore(made('Test the new login screen'), open('A1', 'Try the login screen change'))).be.approximately(

@@ -38,10 +38,10 @@ describe('"That was me" on short held words the tap dropped', () => {
     r.stream.fromClient(encodeClaimFrame({ t: 'claim', turn: turnNumber }));
     await r.talk(600);
     expect(r.snapshot().speaker?.claims).toEqual([
-      { turn: turnNumber, outcome: 'sent', sendId: `spk123:${turnNumber}` },
+      { turn: turnNumber, outcome: 'sent', sendId: `spk123-${turnNumber}` },
     ]);
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain('okay so');
-    expect(r.sendIds[1]).toBe(`spk123:${turnNumber}`);
+    expect(r.sendIds[1]).toBe(`spk123-${turnNumber}`);
   });
 });

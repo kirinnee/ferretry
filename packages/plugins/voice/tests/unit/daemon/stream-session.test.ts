@@ -312,9 +312,10 @@ describe('the voice stream: when it sends, and when it must not', () => {
     r.start(chat);
     await speakThenPause(r);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]).toMatchObject({ ferretId: 'fer-1', sendId: 'abc123:1' });
+    expect(r.sent[0]).toMatchObject({ ferretId: 'fer-1', sendId: 'abc123-1' });
+    expect(r.sent[0]?.sendId).toMatch(/^[a-z0-9_-]{1,128}$/u); // it names the file of a long message to a busy ferret
     expect(r.sent[0]?.message).toStartWith('(voice mode on) (voice) please check');
-    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123:1' });
+    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123-1' });
     await r.talk(2_000);
     expect(r.sent).toHaveLength(1);
   });
@@ -368,7 +369,7 @@ describe('the voice stream: when it sends, and when it must not', () => {
     await speakThenPause(r);
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
-    expect(r.sent.map(item => item.sendId)).toEqual(['abc123:1', 'abc123:2']);
+    expect(r.sent.map(item => item.sendId)).toEqual(['abc123-1', 'abc123-2']);
   });
 
   test('RED→GREEN: a phone that stopped answering at the pause cancels the turn and nothing is sent', async () => {
@@ -459,7 +460,7 @@ describe('the voice stream: when it sends, and when it must not', () => {
       await speakThenPause(second);
       await second.talk(2_500, { loud: true });
       await second.talk(3_000);
-      expect(second.sent.map(item => item.sendId)).toEqual(['xyz789:1', 'xyz789:2']);
+      expect(second.sent.map(item => item.sendId)).toEqual(['xyz789-1', 'xyz789-2']);
       // The earlier stream's words are still kept (never auto-sent), offered by the new stream under their OWN stream id.
       expect(registry.kept.peek('device:d1', 'fer-1', second.clock.nowMs())).toMatchObject({
         streamId: 'abc123',
@@ -1360,7 +1361,7 @@ describe('the voice stream: a turn is a stream, heard as it is spoken', () => {
     expect(given).toBeLessThan(5_500 * 16);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toContain('(voice) please check the build');
-    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123:1' });
+    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123-1' });
   });
 
   test('V-B38 RED→GREEN: a turn that does not finish in time is GIVEN UP, so the next turn is not made to wait behind it', async () => {
@@ -1537,8 +1538,8 @@ describe('the voice stream: interim decodes are best-effort on a busy machine (e
       r.snapshots().some(item => item.last?.code === 'engine_behind' || item.error?.code === 'engine_behind'),
     ).toBe(false);
     expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]).toMatchObject({ sendId: 'abc123:1' });
-    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123:1' });
+    expect(r.sent[0]).toMatchObject({ sendId: 'abc123-1' });
+    expect(r.snapshot().last).toEqual({ turn: 1, outcome: 'sent', sendId: 'abc123-1' });
   });
 
   test('interim decodes are never queued: one at a time, and the engine is left alone as long as it was kept busy', async () => {
@@ -1886,7 +1887,7 @@ describe('the keyword spotter never worsens what a person says over the reply', 
 
   test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it, sent once as the stop and wait', async () => {
     const r = await overReply('.', { keyword: 'STOP', agoS: 0.1 });
-    expect(r.sent.map(item => item.sendId)).toEqual(['abc123:stop:1']); // the page cut nothing: the machine sends the stop itself (StopAlone)
+    expect(r.sent.map(item => item.sendId)).toEqual(['abc123-stop-1']); // the page cut nothing: the machine sends the stop itself (StopAlone)
     expect(r.sent[0]?.message).toContain('[cut after: nothing] [interrupted: the person stopped you');
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
@@ -3199,7 +3200,7 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     await r.talk(2_000);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toContain('our budget for dinner is thirty dollars');
-    expect(r.sent[0]?.sendId).toBe('abc123:2');
+    expect(r.sent[0]?.sendId).toBe('abc123-2');
   });
 
   test('RED→GREEN: unfinished words and then silence are sent once, at hold (3.0 s), not at done (0.5 s)', async () => {
@@ -3211,7 +3212,7 @@ describe('the voice stream: words that stop mid-sentence are held, then joined o
     await r.talk(1_800);
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]?.message).toEndWith('our budget for dinner is');
-    expect(r.sent[0]?.sendId).toBe('abc123:1');
+    expect(r.sent[0]?.sendId).toBe('abc123-1');
     await r.talk(4_000);
     expect(r.sent).toHaveLength(1);
   });

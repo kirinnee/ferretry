@@ -176,8 +176,20 @@ describe('asking to name a machine again', () => {
     expect(told).toBe(1);
     list.askToName('ws');
     expect(told, 'asking twice is one change').toBe(1);
+    expect(list.nameAsked('ws')).toBe(true);
     list.nameSettled('ws');
-    expect(list.namePending('ws')).toBe(false);
+    expect([list.namePending('ws'), list.nameAsked('ws')]).toEqual([false, false]);
+    list.askToName('ws');
+    list.remove('ws');
+    expect(list.nameAsked('ws')).toBe(false);
+  });
+
+  test('an offer a pairing made is not pressed for until the person presses', () => {
+    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    list.add({ ...pairing('d1'), askName: true });
+    expect([list.namePending('d1'), list.nameAsked('d1')]).toEqual([true, false]);
+    list.askToName('d1');
+    expect(list.nameAsked('d1')).toBe(true);
   });
 
   test('a machine that is not paired is never asked', () => {

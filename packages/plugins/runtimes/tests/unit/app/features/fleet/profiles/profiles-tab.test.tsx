@@ -175,9 +175,9 @@ describe('ProfilesTab — the profile page', () => {
     const runtimes = [...root.querySelectorAll('[data-catalog-link]')].map(link => link.textContent);
     // Each is said as the Runtimes screen says it: its name, the harness in brackets, and how it reaches this profile.
     expect(runtimes).toEqual([
-      'Claude Code login (Claude Code)Through Agent work',
-      'Claude Code login 2 (Claude Code)',
-      'Claude Code login 3 (Claude Code)Through Review',
+      'Claude (Claude Code)Through Agent work',
+      'Claude 2 (Claude Code)',
+      'Claude 3 (Claude Code)Through Review',
     ]);
     expect(text(root, '[data-change-submit]')).toBe('Save changes');
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
@@ -631,9 +631,7 @@ describe('ProfilesTab — delete (E21)', () => {
     await click(root, '[data-profile-delete]');
     const blocked = text(root, '[data-catalog-note="delete"]');
     expect(blocked).toContain('Default is in use, so it can’t be deleted');
-    expect(blocked).toContain(
-      'It is inside Agent work and Review, and these runtimes use it: Claude Code login 2 (Claude Code).',
-    );
+    expect(blocked).toContain('It is inside Agent work and Review, and these runtimes use it: Claude 2 (Claude Code).');
     await click(root, '[data-profile-keep]');
     await click(root, '[data-profile-delete]');
     await click(root, '[data-profile-detach]');

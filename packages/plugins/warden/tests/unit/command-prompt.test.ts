@@ -276,20 +276,21 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
 
 /** The ONE row's words for a question left standing (the three answers: not on the short list, not dangerous by its program). */
 const LEFT = 'Left for you: not on the short list.';
+/** The same row for a command that IS on the short list but whose screen the Warden may not press Yes on (the cursor is not on plain Yes). */
+const LEFT_SCREEN = 'Left for you: on the short list, but the screen is not one it may press Yes on.';
 
 /** A question left standing: no key, nothing typed to the ferret, one `held` row, and handed back to the notice path. */
 function expectStands(
   run: ReturnType<typeof stand>,
   result: { readonly toTell: readonly unknown[]; readonly pressed: number },
   by?: 'jev',
+  detail: string = LEFT,
 ): void {
   should(run.pressed).eql([]);
   should(result.pressed).equal(0);
   should(result.toTell).have.length(1);
   should(run.nudges).eql([]);
-  should(run.acts).eql([
-    { action: 'refuse_command', outcome: 'held', detail: LEFT, ...(by === undefined ? {} : { by }) },
-  ]);
+  should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail, ...(by === undefined ? {} : { by }) }]);
   should(run.events).eql([]);
 }
 
@@ -407,7 +408,7 @@ describe('a safe command is answered Yes', () => {
     const run = stand({ cursor: 2 });
     const result = await run.prompts.handle([watched()]);
     // Never Yes, and a doubt about a Yes is never a No: the prompt is left standing, no key.
-    expectStands(run, result);
+    expectStands(run, result, undefined, LEFT_SCREEN);
   });
 });
 
@@ -682,7 +683,7 @@ describe('Yes is pressed only with the cursor on the plain Yes row', () => {
     for (const over of [{ selected: 2 }, { selected: 'none' as const }, { firstKind: 'allow-always' }]) {
       const run = stand(over);
       const result = await run.prompts.handle([watched()]);
-      expectStands(run, result);
+      expectStands(run, result, undefined, LEFT_SCREEN);
     }
   });
 });

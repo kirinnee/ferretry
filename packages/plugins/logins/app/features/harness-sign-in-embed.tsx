@@ -13,7 +13,7 @@ import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { harnessName, harnessWords } from '../../contract/harness-words.ts';
-import { type HarnessKind, suggestLoginId } from '../lib/logins-view.ts';
+import { type HarnessKind, signInTitle, suggestLoginId } from '../lib/logins-view.ts';
 import { ActionRow, Button, ChangeApplyPanel } from '../ui.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
 import { type ActSink, actSinkOf, useStepAct } from './step-act.ts';
@@ -179,6 +179,7 @@ export function HarnessSignInEmbed({
     return (
       <LoginSignIn
         login={login}
+        title={signInTitle(list, login)}
         machineName={list.machine}
         client={client}
         autoStart={login.id === made || autoStart}

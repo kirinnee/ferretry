@@ -5,6 +5,12 @@ import { summaryOf } from './rows.ts';
 
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
 export const MAX_OPEN_PER_FERRET = 20;
+/**
+ * What counts toward it: an open ask that still wants something. One the owner answered that sleeps with its result on it (`topics/new-need.ts`)
+ * asks nothing, so twenty results the owner has not pressed never keep their ferret from asking a real question.
+ */
+export const COUNTS_AS_OPEN =
+  "state = 'open' AND kind <> 'topic' AND NOT (waiting = 'ferret' AND kind IN ('agenda', 'notice'))";
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
 export const MAX_VERSIONS = 20;
 
@@ -78,7 +84,7 @@ export function insertAsk(ask: NewAsk): Statement {
   if (input.from === undefined || input.kind === 'topic')
     return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
   return {
-    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic') < ?`,
+    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND ${COUNTS_AS_OPEN}) < ?`,
     params: [...values, input.from, MAX_OPEN_PER_FERRET],
     expectChanges: 1,
   };
@@ -186,12 +192,13 @@ export const backfillVersionShape = (id: number, kind: string, fieldsJson: strin
 });
 
 /**
- * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and waiting on the owner, quiet. His answer stays in
+ * The ferret finished an item: it becomes a notice (a Got it) carrying the result, open and quiet. One the owner had answered goes on sleeping
+ * (it waits on its ferret, as an item object does: `topics/new-need.ts`); one never answered waits on them. His answer stays in
  * the feed (`ask_acts`), the old words in the version row before this one. Only an open or answered row of a kind a ferret raises.
  */
 export const finishAsk = (id: number, version: number, input: RaiseParsed): Statement => ({
   sql: `UPDATE asks SET kind = 'notice', why = ?, recommendation = NULL, how_to_resolve = ?, context = NULL, options_json = NULL, fields_json = NULL,
-        state = 'open', waiting = 'owner', snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
+        state = 'open', waiting = CASE WHEN state = 'answered' THEN 'ferret' ELSE 'owner' END, snoozed_until = NULL, closed_at = NULL, close_reason = NULL, answer_json = NULL, answered_by = NULL,
         urgency = ?, summary = ?, wording = ?, version = version + 1
         WHERE id = ? AND version = ? AND state IN ('open', 'answered') AND kind NOT IN ('topic', 'agenda', 'input', 'permission')`,
   params: [input.why, input.howToResolve ?? null, input.urgency, summaryOf(input.why), wordingOf(input), id, version],

@@ -52,6 +52,26 @@ export default definePlugin({
         audit: { record: AUDIT.securityChanged },
         guard: GUARD_NONE,
       }),
+      // The preview's update, for an app of ANY build: both answers have a frozen form (`UpdateDoor`). The read is answered while the
+      // computer is locked; the press never is, and is admitted as the update above.
+      route('GET /v1/update-door', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.fleet,
+        unlockExempt: true,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/update-door', {
+        naturallyIdempotent: 'a press while an update runs starts nothing and answers that it runs',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.fleet,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+      }),
       // Restart the daemon (the plugin switch's "Restart now"): admitted and recorded as an update is, because it too
       // changes what runs on the machine. Started through the client's own `daemon restart`, never by the daemon alone.
       route('POST /v1/daemon/restart', {
@@ -107,7 +127,7 @@ export default definePlugin({
   doctor: ['update'],
 
   permissions: {
-    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com'],
+    network: ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],
     spawn: ['nix', 'brew', 'dpkg', 'rpm', 'apt-get', 'dnf', 'yum', 'readlink'],
     updateHost: true,
   },

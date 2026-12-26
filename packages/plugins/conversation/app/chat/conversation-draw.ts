@@ -13,6 +13,8 @@ interface SendDrawNote {
   /** A pending send's first boundary is remembered even while it still trails an older pending send. */
   readonly pending?: true;
   readonly taken?: true;
+  /** Taken because the ferret was typing it right then, drawn where it was said: a refusal (busy) can still take it back. */
+  readonly inPlace?: true;
   /** The turn the send was held in, remembered at its first sight pending; `null` when that was not known. */
   readonly heldIn?: string | null;
 }
@@ -54,12 +56,18 @@ export const drawConversation = (
   for (const record of ordered) {
     if (record.withdrawn === true || !['accepted', 'queued', 'delivered'].includes(record.fate)) continue;
     if (memory.echoed?.has(record.sendId)) continue;
-    const known = sends.get(record.sendId);
-    if (known?.taken === true) continue;
+    const was = sends.get(record.sendId);
+    // A spoken send drawn where it was said that the ferret then refused (busy) is a WAIT again: it goes back to trailing
+    // everything the ferret writes meanwhile, and its old boundary is let go, so it never stands above that work.
+    const refused =
+      was?.taken === true && was.inPlace === true && record.fate !== 'delivered' && isHeldByHarness(record);
+    if (was?.taken === true && !refused) continue;
+    const known = refused ? undefined : was;
     const pending = record.fate === 'accepted' || record.fate === 'queued';
     const direct = record.fate === 'accepted' && !isHeldByHarness(record);
     const delivered = record.fate === 'delivered' && record.evidence !== undefined && known?.pending === true;
-    const taken = (isSpokenInPlace(record) && direct && !pendingBefore) || delivered;
+    const inPlace = isSpokenInPlace(record) && direct && !pendingBefore;
+    const taken = inPlace || delivered;
     // Capture a direct send's boundary on FIRST observation, even when it must still trail an older pending send.
     // Delivery activates that same boundary; it never substitutes the newer transcript snapshot for it.
     const before =
@@ -78,6 +86,7 @@ export const drawConversation = (
       ...(heldIn === undefined ? {} : { heldIn }),
       ...(pending ? { pending: true } : {}),
       ...(taken ? { taken: true } : {}),
+      ...(inPlace ? { inPlace: true } : {}),
     });
     if (pending && !taken) pendingBefore = true;
     if (!isHeldByHarness(record) && !isSpokenInPlace(record)) openerBefore = true;

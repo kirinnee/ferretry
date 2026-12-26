@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { readAskTabs } from '../lib/ask-find.ts';
 import type { AskTabText } from '../lib/ask-view.ts';
+import { aheadOf } from '../lib/read-ahead.ts';
 
 /** After this long the page says the notes could not be read, and the answers are free; notes that come later still show. */
 const TABS_WAIT_MS = 10_000;
@@ -26,10 +27,14 @@ interface Settled {
 
 /** `version` is the ask's as it was read; `undefined` while it is not, or for an ask that has no tabs. */
 export function useAskTabs(runtime: AgendaRuntime, id: string, version: number | undefined): AskTabsRead {
-  const [settled, setSettled] = useState<Settled | undefined>(undefined);
+  const { client } = runtime;
+  // Read ahead of the press that led here: the answers are free on the first frame, and the notes are read again behind it.
+  const [settled, setSettled] = useState<Settled | undefined>(() => {
+    const { ask, tabs } = aheadOf(client, id);
+    return ask === undefined || tabs === undefined ? undefined : { key: `${id}@${ask.version}#0`, tabs, failed: false };
+  });
   const [turn, setTurn] = useState(0);
   const again = useCallback(() => setTurn(last => last + 1), []);
-  const { client } = runtime;
   const key = version === undefined ? undefined : `${id}@${version}#${turn}`;
   useEffect(() => {
     if (key === undefined) return undefined;

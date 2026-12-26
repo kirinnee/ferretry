@@ -57,6 +57,13 @@ const seen = (over: Partial<RestNudgeRecord> = {}): RestNudgeRecord =>
 const seenAll = (items: readonly RestItem[]): Record<string, RestNudgeRecord> =>
   Object.fromEntries(items.map(item => [item.id, seen({ since: item.at })]));
 
+describe('an item object that sleeps after its answer', () => {
+  test('is never reminded of: it holds what came of the answer, and nothing is owed', () => {
+    const sleeping = resting('A1', { type: 'agenda' });
+    expect(restNudgesDue([sleeping], { A1: seen() }, Date.parse(at(600)))).toEqual([]);
+  });
+});
+
 describe('when a resting item’s nudge is due', () => {
   test('is 30 minutes after it began resting, then doubles after each nudge, up to a day', () => {
     expect(AGENDA_REST_NUDGE_MS).toBe(30 * 60_000);

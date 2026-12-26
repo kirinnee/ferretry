@@ -382,7 +382,7 @@ describe('fy agenda all over the real routes', () => {
         title: 'Posts are cedar',
         about: 'He chose cedar.',
         where: 'The posts are ordered.',
-        need: 'not-needed',
+        need: 'Press Got it.',
         tabs: 'not-needed',
         after: 'Nothing is asked of you.',
       },

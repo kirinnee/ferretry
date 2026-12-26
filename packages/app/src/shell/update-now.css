@@ -1,0 +1,23 @@
+/* THE ONE PRESS TO UPDATE (`update-now.tsx`): words, the button, and why a press started nothing. Only the shell's tokens. */
+.fy-updatenow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.fy-updatenow__words,
+.fy-updatenow__note {
+  margin: 0;
+  color: var(--fg-soft);
+  line-height: 1.5;
+}
+.fy-updatenow__note {
+  color: var(--fg);
+}
+@media (max-width: 479.98px) {
+  .fy-updatenow > button {
+    width: 100%;
+  }
+}

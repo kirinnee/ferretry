@@ -55,7 +55,7 @@ describe('an echo the caller said is kept for one press', () => {
     expect(r.sent).toHaveLength(2);
     expect(r.sent[1]).toContain(ANSWER);
     expect(claims(r)?.claims).toEqual([
-      { turn: last?.turn ?? -1, outcome: 'sent', sendId: `spk123:${last?.turn ?? -1}` },
+      { turn: last?.turn ?? -1, outcome: 'sent', sendId: `spk123-${last?.turn ?? -1}` },
     ]);
   });
 

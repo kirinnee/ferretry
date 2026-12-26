@@ -18,6 +18,7 @@ import { ferretNamer } from '../lib/board-present.ts';
 import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { laneGroups, topicHealth, type TopicRow } from '../lib/topic-lanes.ts';
+import type { TopicHealthSlotProps } from '../../contract/topic-slots.ts';
 import { BoardLane } from './board-lane.tsx';
 import type { BoardRuntime } from './runtime.ts';
 
@@ -116,8 +117,18 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
 
 /** `agenda.topic-health` — the header's health line; nothing while reading, failed or when the topic has no task. */
 export const topicHealthLine = (runtime: BoardRuntime): AppComponent<PanelProps> =>
-  function TopicHealthLine({ subject }: PanelProps): ReactNode {
+  function TopicHealthLine(props: PanelProps): ReactNode {
+    const { subject } = props;
+    const { onHolds } = props as TopicHealthSlotProps;
     const state = useTopicTree(runtime, subject ?? '');
+    const read = state.kind === 'ready' ? state.read : undefined;
+    const failed = state.kind === 'failed';
+    const tasks = failed || (read?.counts.total ?? 0) > 0;
+    const watches = failed || read?.truncated === true || (read?.tasks.some(task => task.kind === 'watch') ?? false);
+    const known = failed || read !== undefined;
+    useEffect(() => {
+      if (known) onHolds?.({ tasks, watches });
+    }, [known, tasks, watches, onHolds]);
     const health = state.kind === 'ready' ? topicHealth(state.read.tasks) : null;
     if (health === null || state.kind !== 'ready') return null;
     const { open, total } = state.read.counts;

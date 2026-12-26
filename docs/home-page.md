@@ -6,14 +6,14 @@ a plugin owns its facts and puts them in a place. Nobody else decides what stand
 
 ## The places
 
-| Slot            | Holds                                                                                     |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `home.needs`    | One line per thing that needs the person: what, why in plain words, one button            |
-| `home.ferrets`  | Who works, needs the person, rests and stopped, and the few that moved last               |
-| `home.left`     | Every login and ONE number: what is left in the window that runs out first (`LoginUsage`) |
-| `home.today`    | Money today beside the last seven days, and this computer in three facts                  |
-| `home.foot`     | Quiet facts: connection, checks, version. Loud only when something is wrong               |
-| `daemon.status` | Anything else a plugin wants to say here, and first-run setup, which holds the whole page |
+| Slot            | Holds                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `home.needs`    | One line per thing that needs the person: what, why in plain words, one button                      |
+| `home.ferrets`  | Who works, needs the person, rests and stopped, and the few that moved last                         |
+| `home.left`     | One number per KIND of login (what is left of the week), its next refresh, and each login's own bar |
+| `home.today`    | Money today beside the last seven days, and this computer in three facts                            |
+| `home.foot`     | Quiet facts: connection, checks, version. Loud only when something is wrong                         |
+| `daemon.status` | Anything else a plugin wants to say here, and first-run setup, which holds the whole page           |
 
 A plugin that is off leaves its place empty and the page closes over it.
 
@@ -59,6 +59,37 @@ or if it fails.
 
 A ferret that asks says only "Waits for your answer" there: its question stands once, in Needs you. When the rows are not all the ferrets
 counted above them, a line under them says so ("6 of 36 shown. The ones that ask you are under Needs you.").
+
+## What is left, all logins together
+
+`home.left` and the top of Insights draw the same answer, from one pure function (`quotaTogether`,
+[`packages/plugins/logins/contract/quota-together.ts`](../packages/plugins/logins/contract/quota-together.ts)) over `GET /v1/logins`
+and nothing else: no route, no field, no timer, nothing stored, no new asking of a provider. The drawing is one part that reads nothing
+(`packages/app/src/ui/quota-together.tsx`). Insights imports it through the Logins contract (`@ferretry/plugin-logins/contract`).
+
+- **One number per kind**, never a mixed one. Kinds: Claude (Claude Code sign-ins and one-year Claude tokens, `provider: anthropic`),
+  ChatGPT (Codex), GLM, MiniMax, and any other provider with a measured week under its preset's label. A money login stays money.
+- **The number is the mean of the week's percent left** over the logins that COUNT: signed in, switched on, the week measured, and its
+  reset still ahead. A login paused by its own money limit counts and says so. A login that is a key says "needs a key", not "signed out".
+- **What does not count is named with its reason, never read as 0**: signed out, switched off, not known yet, "refilled Sunday
+  10:00 AM, not read since" (its reset passed), and "not read for 9 days" (a week with no reset time, read over 7 days ago). The big
+  number says what it stands on: "4 of 6 logins counted, 1 signed out" (who is missing, by reason). No login counting: no number, only the names.
+- **A reading is believed only as long as it can be true.** A 5-hour window whose reset passed is full again and is not said; a reading
+  with no reset time is believed for 5 hours (the 5-hour window) or 7 days (the week), by `usage.at` or the provider's own `at`. No age
+  known: it counts. Percent, reset and age come from the SAME window.
+- **The points of a refresh** are the rounded number after it minus the rounded number before, taken along the list in time order, so
+  they add up to what the page shows. Two logins that refill within one minute are one row. A refresh that gives 0 stays in the full
+  list and is never "the next refresh". A login with no reset time counts and is not in the list.
+- **One sign-in counts once**: every `store: host` login of one tool is the same sign-in ([provider-quotas.md](provider-quotas.md)), and
+  the second row says "same sign-in as …". The same email is NOT proof of the same quota: nothing merges by email.
+- **Plan size**: every login counts the same, unless EVERY counted login of a kind reports a week `limit` in one `unit`; then the number is
+  weighed by it and the line says so. A plan's name is never turned into a size.
+- **The 5 hours** are only on a login's own row, and only where tighter than the week; they never change the number.
+- **Words**: the first page shows each kind's next refresh ("Sun 2:35 AM · ember + loft · +35%", labels alone inside a kind) and ONE
+  button for the block ("Show all 8 refreshes"); Insights shows all. "Gives back" is said once above the column; a screen reader hears each
+  row whole. Times are in the person's zone (Insights: the zone it is drawn in), the date too past six days.
+- **Insights covers several computers**: one block per computer, named when there is more than one, never added across computers (the same
+  account can be signed in on two).
 
 ## Questions with Agenda off
 

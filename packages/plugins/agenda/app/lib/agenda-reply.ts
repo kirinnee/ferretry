@@ -8,15 +8,15 @@
  *
  * A tap answers THE ROUND THE BUTTON SHOWED, never whatever the round is at tap time. So the row is drawn from one read of the
  * agenda ({@link readShown}: its etag, its action type and, for a choice, the option "Use default" stands for), and the tap
- * ({@link replyToAgenda}) reads the agenda again and REFUSES, sending nothing, when it no longer says what was shown. The etag
- * sent is the one of the draw, never one read in the tap: the daemon then also refuses a round rewritten between the two reads.
- * The reply goes through the one answer route Asks owns (`POST /v1/agendas/:id/answer`, exactly once).
+ * ({@link shownReply}) answers under THAT etag, read again by nobody: every rewrite moves the etag, so the daemon refuses a round that
+ * is no longer the one shown. The reply goes through the answer outbox (`ask-answers.ts`), so the row is gone in the frame of the tap.
  */
 
 import { z } from 'zod';
 import type { AskRow } from '../../contract/index.ts';
-import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
-import { AGENDA_ANSWER, AGENDA_ONE } from './agenda-wire.ts';
+import { type AgendaCall, agendaCall } from './agenda-call.ts';
+import type { AgendaRoundReply } from './agenda-round.ts';
+import { AGENDA_ONE } from './agenda-wire.ts';
 import { actsOnAnswer } from './answer-acts.ts';
 import { isHeldChange } from './held-change.ts';
 
@@ -83,31 +83,13 @@ export const agendaInPlace = (row: AskRow, shown: ShownRound | undefined): { rea
     ? { label: shown.type === 'got-it' ? 'Got it' : 'Use default' }
     : undefined;
 
-const sameRound = (shown: Exclude<ShownRound, { type: 'page' }>, now: ShownRound | undefined): boolean => {
-  if (now === undefined || shown.etag !== now.etag) return false;
-  return shown.type === 'got-it'
-    ? now.type === 'got-it'
-    : now.type === 'choice' && now.recommended === shown.recommended;
-};
-
-/**
- * Replies to the round the row SHOWED (none: the row has no such round any more, so nothing is sent). Reads the agenda once more and, when it no longer says what was shown (another round,
- * another default, another etag), throws {@link ROUND_CHANGED} having sent nothing. Rejects with the machine's words otherwise.
- */
-export const replyToAgenda = async (
-  client: AgendaCall,
-  id: string,
+/** The reply a row's button stands for, under the etag of the round it was drawn for; nothing when the item is answered on its page only. */
+export const shownReply = (
   shown: ShownRound | undefined,
-  topicsOff = false,
-): Promise<void> => {
-  if (shown === undefined || shown.type === 'page') throw new Error(ROUND_CHANGED);
-  const now = await roundOf(client, id, topicsOff);
-  if (!sameRound(shown, now)) throw new Error(ROUND_CHANGED);
-  const reply =
-    shown.type === 'got-it' ? { type: 'got-it' as const } : { type: 'choice' as const, choice: shown.recommended };
-  await agendaCall(client, AGENDA_ANSWER, {
-    params: { id },
-    body: { etag: shown.etag, reply },
-    headers: requestIdHeaders(),
-  });
+): { readonly etag: string; readonly reply: AgendaRoundReply } | undefined => {
+  if (shown === undefined || shown.type === 'page') return undefined;
+  return {
+    etag: shown.etag,
+    reply: shown.type === 'got-it' ? { type: 'got-it' } : { type: 'choice', choice: shown.recommended },
+  };
 };

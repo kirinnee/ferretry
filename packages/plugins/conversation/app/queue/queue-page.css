@@ -145,6 +145,13 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* A picture or file card under the words (or the edit box) keeps a small gap from them, as in the chat. */
+.fy-queue-message .fy-handoff-files,
+.fy-queue-message .fy-handoff-chips,
+.fy-queue-edit .fy-handoff-files,
+.fy-queue-edit .fy-handoff-chips {
+  margin-top: 8px;
+}
 .fy-queue-body > :first-child {
   margin-top: 0;
 }

@@ -76,6 +76,7 @@ async function draw(
   onAdvanced = () => {},
   onDone: (href: string, ferret: string) => void = () => {},
   onSkip = () => {},
+  walked?: readonly string[],
 ) {
   view = await mount(
     <RouterProvider>
@@ -85,6 +86,7 @@ async function draw(
         onAdvanced={onAdvanced}
         onSkip={onSkip}
         onDone={onDone}
+        {...(walked === undefined ? {} : { walked })}
       />
     </RouterProvider>,
   );
@@ -105,6 +107,35 @@ const toKeyPage = async () => {
   await press('[data-express-go="deepseek"]');
   await turns();
 };
+
+const barText = (): string => find('[role=progressbar]')?.getAttribute('aria-valuetext') ?? '';
+const STEPPER = ['Computer', 'Install', 'Pair'];
+
+describe('the bar of Express after the /start stepper', () => {
+  it('counts the steps walked in front of its own three: 4 of 6 on its first page, 5 of 6 on the key page', async () => {
+    await draw(expressMachine('ok'), undefined, undefined, undefined, STEPPER);
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('What do you have?');
+    expect(barText()).toBe('Step 4 of 6 · What you have — next: Connect');
+    await press('[data-express-go="deepseek"]');
+    await turns();
+    expect(barText()).toBe('Step 5 of 6 · Connect — next: First answer');
+  });
+
+  it('ends at 6 of 6 on the first answer', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    await draw(helloMachine(), undefined, undefined, undefined, STEPPER);
+    await turns(40);
+    expect(find('[data-express-answer]')).not.toBeNull();
+    expect(barText()).toBe('Step 6 of 6 · First answer');
+  });
+
+  it('opened any other way it is 1 of 3, as it always was', async () => {
+    await draw(expressMachine('ok'));
+    await press('[data-express-go="express"]');
+    expect(barText()).toBe('Step 1 of 3 · What you have — next: Connect');
+  });
+});
 
 describe('Express, as the person meets it', () => {
   it('asks one thing, and "Something else" and "Advanced" both lead to the setup with every choice', async () => {

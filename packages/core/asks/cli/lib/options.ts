@@ -38,6 +38,10 @@ export interface AgendaResolveOptions extends AgendaCommandOptions, AnswerFlags 
   readonly reason?: string;
   /** `done --result`: what came out; the item becomes this and a Got it. */
   readonly result?: string;
+  /** `done --result --ack`: it could not be done, so the owner has to see it and press Got it. */
+  readonly ack?: boolean;
+  /** `done --result --no-ack`: the result of what they decided, in words too: nothing to press. */
+  readonly noAck?: boolean;
 }
 
 /** Flags that snooze an item: exactly one of them. */

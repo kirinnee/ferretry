@@ -3,6 +3,7 @@ import { useRouter } from '../router/router.tsx';
 import { isPlaceOf, type NavEntry } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
 import { navIconName } from './icons.tsx';
+import { useOverlayRoute } from './overlay-layers.tsx';
 
 /**
  * WHERE EACH NAV ENTRY GOES, once: the nav bar draws these as tabs and the chat's one menu lists the same places, so a
@@ -34,9 +35,21 @@ export const routeDaemon = (route: Route): string | undefined =>
 /** The route is a ferret's own page: the chat. */
 export const isChatRoute = (route: Route): boolean => route.kind === 'screen' && route.params.ferret !== undefined;
 
+/**
+ * Whether the "Name this machine" step is drawn over the page on screen. The offer that comes BY ITSELF waits for the machine's Home:
+ * over a chat it takes a third of a phone. Pressed for, it shows where the person pressed.
+ */
+export const showsNameStep = (
+  daemons: { readonly namePending: (daemon: string) => boolean; readonly nameAsked: (daemon: string) => boolean },
+  daemon: string,
+  route: Route,
+): boolean => daemons.namePending(daemon) && (route.kind === 'daemon-home' || daemons.nameAsked(daemon));
+
 export function useNavTargets(daemon: string | undefined): readonly NavTarget[] {
   const { plan, routes, offeredOn } = useShell();
-  const { route } = useRouter();
+  const router = useRouter();
+  // An overlay open over the page is what is on screen: its place is the marked one, as when it was a page of its own.
+  const route = useOverlayRoute() ?? router.route;
   const href = (entry: NavEntry): string | undefined => {
     if (entry.kind === 'shell') {
       if (entry.item === 'settings')

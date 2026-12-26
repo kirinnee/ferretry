@@ -90,6 +90,8 @@ export const AskRowSchema = z.strictObject({
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
   /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
   harnessPromptId: z.string().max(200).optional(),
+  /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
+  gotIt: z.enum(['first', 'again']).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 

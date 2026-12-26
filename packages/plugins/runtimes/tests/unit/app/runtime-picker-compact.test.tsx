@@ -204,7 +204,7 @@ describe('the runtime picker in the composer row', () => {
       () => `the popover named the runtime; drew: ${popover()?.textContent ?? ''}`,
       interact,
     );
-    expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe('Runs on Claude Code login');
+    expect(popover()?.querySelector('[data-runtime-runs-on]')?.textContent).toBe('Runs on Claude');
   });
 
   it('says plainly that a runtime the roster no longer has is gone, while the ferret keeps running', async () => {

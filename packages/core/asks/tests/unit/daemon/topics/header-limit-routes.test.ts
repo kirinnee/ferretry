@@ -67,7 +67,7 @@ const item = (topic: string, title: string, over: Record<string, unknown> = {}) 
   type: 'got-it',
   about: 'Why it matters.',
   where: 'Where it stands.',
-  need: 'not-needed',
+  need: 'Press Got it.',
   tabs: 'not-needed',
   after: 'It will be done.',
   ...over,
@@ -210,7 +210,7 @@ describe('an item is written by a ferret', () => {
     const etag = await etagOf('agendas', id);
     const back = await send(strict, 'PUT', `/v1/agendas/${id}`, lead, {
       etag,
-      stillTrue: ['about'],
+      stillTrue: ['about', 'need'],
       item: item(topic, 'Old long about', { about: long(250), where: 'It moved on.' }),
     });
     expect([back.status, textOf(back)]).toEqual([
@@ -220,6 +220,7 @@ describe('an item is written by a ferret', () => {
     expect(await etagOf('agendas', id)).toBe(etag);
     const short = await send(strict, 'PUT', `/v1/agendas/${id}`, lead, {
       etag,
+      stillTrue: ['need'],
       item: item(topic, 'Old long about', { about: 'Short now.', where: 'It moved on.' }),
     });
     expect([short.status, short.status === 200 ? '' : textOf(short)]).toEqual([200, '']);

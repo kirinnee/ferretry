@@ -288,6 +288,8 @@ see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-fe
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
+  demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
   never carry it, and a test build refuses to boot off its own origin, port and marker ([grants](grants.md#test-builds-ask-no-passkey)).
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code

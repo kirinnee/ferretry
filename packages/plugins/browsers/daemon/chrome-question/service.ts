@@ -36,7 +36,6 @@ export const NO_CHROME_HOW = 'Open Settings, Computer tools. It installs Chrome 
 /** The note an item closes with when Chrome is there. */
 export const NO_CHROME_CLOSED = 'Chrome is installed.';
 
-/** The item's title carries the computer's name, cut so a long name cannot crowd out the question. */
 /** The title is "Install Google Chrome on <name>?": a name that would push it past the checker's title length is left out, never cut in half. */
 const TITLE_HEAD = 'Install Google Chrome on ';
 

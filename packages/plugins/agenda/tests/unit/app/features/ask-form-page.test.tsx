@@ -114,7 +114,7 @@ describe('answering a form in the app', () => {
     });
   });
 
-  it('says "Sent to your ferret." where the page goes back to, and tells a deck the same, after a sent form round', async () => {
+  it('says "Answered." where the page goes back to, and tells a deck the same, after a sent form round', async () => {
     const table = setup();
     let left = 0;
     mounted = await mountShell(
@@ -130,7 +130,7 @@ describe('answering a form in the app', () => {
     await pick(root, 'restart', 'Yes');
     await send(root);
     expect(left).toBe(1);
-    expect(answeredNotice.snapshot()).toBe('Sent to your ferret.');
+    expect(answeredNotice.snapshot()).toMatch(/^Answered “.+”\.$/u);
   });
 
   it('tells a deck what was sent: a form, not a label', async () => {

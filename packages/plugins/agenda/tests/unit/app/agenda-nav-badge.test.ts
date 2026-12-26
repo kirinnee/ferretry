@@ -61,6 +61,15 @@ describe('the Agenda door’s count', () => {
     stop();
   });
 
+  it('is 0 with only a topic open, whoever its row says it waits on: the number on the menu and on its icon', async () => {
+    const daemon = scripted(() => page([row(1, { type: 'topic', waiting: 'ferret' }), row(2, { type: 'topic' })]));
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect(badge.count()).toBe(0);
+    stop();
+  });
+
   it('takes the machine’s own exact count when its page gives one', async () => {
     const daemon = scripted(() => page([row(1)], 'c2', { total: { n: 40, exact: true } } as never));
     const badge = inboxBadgeOf(daemon.client, immediate);

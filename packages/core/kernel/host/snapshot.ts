@@ -12,6 +12,9 @@ export interface DataPluginManifest {
   readonly onboarding?: readonly { readonly id: string; readonly title: string; readonly order: number }[];
 }
 
+/** Where a text stands that names no `order`. */
+const USUAL_ORDER = 50;
+
 /**
  * The post-build snapshot (§7.6 step 5): instructions, words, nav, doctor checks and onboarding steps, read from the
  * started manifests. Frozen; readers take it from the kernel's `snapshot` port, so it adds no start-order edge.
@@ -32,13 +35,21 @@ export function buildSnapshot(
           if (withPlugin !== undefined && !runs.has(withPlugin)) return [];
           if (withoutPlugin !== undefined && runs.has(withoutPlugin)) return [];
           const text = instructionText(manifest.id, entry.text);
-          return text === undefined ? [] : [{ plugin: id(manifest.id), id: entry.id, text, when: entry.when ?? {} }];
+          if (text === undefined) return [];
+          const said = { plugin: id(manifest.id), id: entry.id, text, when: entry.when ?? {} };
+          return [{ order: entry.order ?? USUAL_ORDER, said }];
         }),
       ),
       ...data.flatMap(plugin =>
-        (plugin.instructions ?? []).map(entry => ({ plugin: id(plugin.id), id: entry.id, text: entry.text, when: {} })),
+        (plugin.instructions ?? []).map(entry => ({
+          order: USUAL_ORDER,
+          said: { plugin: id(plugin.id), id: entry.id, text: entry.text, when: {} },
+        })),
       ),
-    ],
+    ]
+      // The sort is stable: equal ones keep the order their plugins started in, data plugins last.
+      .sort((a, b) => a.order - b.order)
+      .map(each => each.said),
     words: [
       ...started.flatMap(manifest => (manifest.words ?? []).map(word => ({ ...word, plugin: id(manifest.id) }))),
       ...data.flatMap(plugin => (plugin.words ?? []).map(word => ({ ...word, plugin: id(plugin.id) }))),

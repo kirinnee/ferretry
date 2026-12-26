@@ -25,10 +25,14 @@ export function deliveryText(
   by: string,
   fields?: readonly AgendaFormField[],
   steps?: StepsNote,
+  /** The label of the picked option as the owner saw it, when the item holds one: said as `label (id)`; the answer itself keeps the id. */
+  choiceLabel?: string,
 ): string {
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
   const body = [
-    answer.choice,
+    answer.choice !== undefined && choiceLabel !== undefined && choiceLabel !== answer.choice
+      ? `${choiceLabel} (${answer.choice})`
+      : answer.choice,
     answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
     answer.text,
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice

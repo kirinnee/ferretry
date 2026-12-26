@@ -52,6 +52,9 @@ export interface PageTab {
  */
 export type MoreOpen = 'none' | 'reading' | 'cut';
 
-/** An item waits on the owner while it is open and not parked (a Later reply snoozes it until its time). */
+/** An item waits on the owner while it is open, not parked (a Later reply snoozes it until its time) and not asleep ({@link isTold}). */
 export const isWaiting = (agenda: AgendaSummaryRead): boolean =>
-  agenda.state === 'open' && agenda.waiting !== 'snoozed';
+  agenda.state === 'open' && agenda.waiting !== 'snoozed' && !isTold(agenda);
+
+/** An item the owner answered that sleeps with new words of its ferret on it: nothing is asked, so it is shown apart and never counted. */
+export const isTold = (agenda: AgendaSummaryRead): boolean => agenda.state === 'open' && agenda.waiting === 'ferret';

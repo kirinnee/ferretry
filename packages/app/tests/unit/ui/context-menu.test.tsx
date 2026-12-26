@@ -6,6 +6,7 @@ import {
   firstEnabledIndex,
   nextEnabledIndex,
 } from '../../../src/ui/context-menu.tsx';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount, pressKey } from '../../support/dom.ts';
 
 const VIEWPORT = { width: 360, height: 640 };
@@ -25,6 +26,12 @@ describe('clampMenuPosition', () => {
   it('flips back toward the middle rather than running off the right or bottom edge', () => {
     expect(clampMenuPosition({ x: 340, y: 60 }, { width: 200, height: 180 }, VIEWPORT).left).toBe(140);
     expect(clampMenuPosition({ x: 40, y: 620 }, { width: 200, height: 180 }, VIEWPORT).top).toBe(440);
+  });
+
+  it('ends under its button when it cannot open rightwards and the button says where it ends', () => {
+    const under = { x: 300, y: 60, end: 350 };
+    expect(clampMenuPosition(under, { width: 200, height: 180 }, VIEWPORT).left).toBe(150);
+    expect(clampMenuPosition({ ...under, x: 40, end: 90 }, { width: 200, height: 180 }, VIEWPORT).left).toBe(40);
   });
 
   it('clamps to the margin as the final guarantee after a flip', () => {
@@ -92,7 +99,7 @@ const menuItems = (harness: Harness, overrides: Partial<ContextMenuItem>[] = [])
     { key: 'migrate', label: 'Migrate', danger: true, onSelect: () => harness.chosen.push('migrate') },
   ].map((item, index) => ({ ...item, ...overrides[index] }));
 
-const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean } = {}) => {
+const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean; filterLabel?: string } = {}) => {
   const state = { chosen: [] as string[], closes: 0 };
   const harness: Harness = state as unknown as Harness;
   const trigger = document.createElement('button');
@@ -110,6 +117,7 @@ const openMenu = async (options: { items?: ContextMenuItem[]; touch?: boolean } 
       ariaLabel="Session actions"
       triggerRef={{ current: trigger }}
       touch={options.touch}
+      filterLabel={options.filterLabel}
     />,
   );
 
@@ -206,7 +214,7 @@ describe('ContextMenu', () => {
     await menu.unmount();
   });
 
-  it('closes on Escape, on an outside pointer, on a reader-driven scroll, on resize and on a route change', async () => {
+  it('closes on Escape, on an outside pointer, on a reader-driven scroll, on a change of width and on a route change', async () => {
     const menu = await openMenu();
 
     await interact(() => pressKey(document, 'Escape'));
@@ -221,11 +229,180 @@ describe('ContextMenu', () => {
     await interact(() => window.dispatchEvent(new Event('scroll')));
     expect(menu.state.closes).toBe(3);
 
+    // Another WIDTH (the device turned) closes it; a plain resize of the same size does not.
     await interact(() => window.dispatchEvent(new Event('resize')));
+    expect(menu.state.closes).toBe(3);
+    const width = window.innerWidth;
+    window.innerWidth = width + 100;
+    await interact(() => window.dispatchEvent(new Event('resize')));
+    window.innerWidth = width;
     expect(menu.state.closes).toBe(4);
 
     await interact(() => window.dispatchEvent(new Event('popstate')));
     expect(menu.state.closes).toBe(5);
+    await menu.unmount();
+  });
+
+  describe('above everything (the top layer)', () => {
+    /** The browser's own layer is not in this DOM: stand in for it, and count what asked for it. */
+    const withTopLayer = async (
+      run: (shown: HTMLElement[], layer: Set<HTMLElement>) => Promise<void>,
+      refuse = false,
+    ): Promise<void> => {
+      const shown: HTMLElement[] = [];
+      const layer = new Set<HTMLElement>();
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      const putMatchesBack = rememberOwn(Element.prototype, 'matches');
+      const matchesBefore = Element.prototype.matches;
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+        configurable: true,
+        writable: true,
+        value(this: HTMLElement) {
+          if (refuse) throw new Error('InvalidStateError');
+          shown.push(this);
+          layer.add(this);
+        },
+      });
+      Object.defineProperty(Element.prototype, 'matches', {
+        configurable: true,
+        writable: true,
+        value(this: Element, selector: string) {
+          return selector === ':popover-open' ? layer.has(this as HTMLElement) : matchesBefore.call(this, selector);
+        },
+      });
+      try {
+        await run(shown, layer);
+      } finally {
+        putMatchesBack();
+        putShowBack();
+      }
+    };
+
+    it('puts the menu and its outside-tap surface into ONE manual layer, shown the moment it opens', async () => {
+      await withTopLayer(async shown => {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.getAttribute('popover')).toBe('manual');
+        expect(shown).toEqual([layer]);
+        // The press surface and the rows lie in that one layer: a tap anywhere else closes, a row is a row.
+        expect(layer.querySelector('button[aria-label="Close menu"]')).not.toBeNull();
+        expect(layer.contains(menu.rows()[0] as Element)).toBe(true);
+        // The layer is only a holder: it takes no press of its own and has no box of the browser's.
+        expect(layer.style.pointerEvents).toBe('none');
+        expect(layer.style.margin).toBe('0px');
+        await menu.unmount();
+      });
+    });
+
+    it('puts the layer back when the browser took it out while the menu is open, and leaves a shown one alone', async () => {
+      await withTopLayer(async (shown, layer) => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(shown.length).toBe(1);
+        // A render with the layer shown: no second request.
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(shown.length).toBe(1);
+        // React moved the row, the browser dropped the layer: the next render shows it again.
+        layer.delete(holder);
+        await interact(() => window.dispatchEvent(new Event('resize')));
+        expect(layer.has(holder)).toBe(true);
+        expect(shown.length).toBe(2);
+        await menu.unmount();
+      });
+    });
+
+    it('draws the menu in the page, with no popover mark, when the browser refuses to show the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        const holder = menu.menu.parentElement as HTMLElement;
+        expect(holder.hasAttribute('popover')).toBe(false);
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      }, true);
+    });
+
+    it("keeps the layer inside the page where it was opened, so its theme and its swatch are the page's", async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        expect(menu.container.contains(menu.menu)).toBe(true);
+        await menu.unmount();
+      });
+    });
+
+    it('is drawn as it always was where the browser has no top layer', async () => {
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+      try {
+        const menu = await openMenu();
+        const layer = menu.menu.parentElement as HTMLElement;
+        expect(layer.hasAttribute('popover')).toBe(false);
+        expect(layer.className).toBe('contents');
+        expect(menu.rows().length).toBe(3);
+        await menu.unmount();
+      } finally {
+        putShowBack();
+      }
+    });
+
+    it('still closes on Escape and gives the focus back, and on a tap outside, with the layer', async () => {
+      await withTopLayer(async () => {
+        const menu = await openMenu();
+        await interact(() => pressKey(document.body, 'Escape'));
+        expect(menu.state.closes).toBe(1);
+        await menu.unmount();
+      });
+    });
+  });
+
+  describe('on a phone with a keyboard', () => {
+    it('never takes the focus into its filter field by itself on a touch screen, so no keyboard comes up', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      expect(document.activeElement?.tagName).not.toBe('INPUT');
+      await menu.unmount();
+    });
+
+    it('still focuses the field of a mouse menu, as before', async () => {
+      const menu = await openMenu({ touch: false, filterLabel: 'Filter' });
+      expect(document.activeElement?.tagName).toBe('INPUT');
+      await menu.unmount();
+    });
+
+    it('stays open when the window gets shorter (the keyboard) and is placed anew; only another width closes it', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      const height = window.innerHeight;
+      window.innerHeight = height - 300;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(menu.state.closes).toBe(0);
+      expect(menu.container.querySelector('[role="menu"]')).not.toBeNull();
+      window.innerHeight = height;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      expect(menu.state.closes).toBe(0);
+      const width = window.innerWidth;
+      window.innerWidth = width + 100;
+      await interact(() => window.dispatchEvent(new Event('resize')));
+      window.innerWidth = width;
+      expect(menu.state.closes).toBe(1);
+      await menu.unmount();
+    });
+
+    it('keeps the focus in the field once the person has tapped it', async () => {
+      const menu = await openMenu({ touch: true, filterLabel: 'Filter' });
+      const field = menu.container.querySelector('input') as HTMLInputElement;
+      await interact(async () => field.focus());
+      await interact(() => field.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+      expect(document.activeElement).toBe(field);
+      await menu.unmount();
+    });
+  });
+
+  it('uses the Escape it closes on, so the browser sends no close request of its own to the list under the menu', async () => {
+    const menu = await openMenu();
+    const pressed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+    await interact(() => document.dispatchEvent(pressed));
+
+    expect(menu.state.closes).toBe(1);
+    expect(pressed.defaultPrevented).toBe(true);
     await menu.unmount();
   });
 

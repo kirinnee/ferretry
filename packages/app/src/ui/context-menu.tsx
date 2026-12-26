@@ -26,6 +26,11 @@
  *     did not move), and a scroll that holds it without a wheel / touch / scroll
  *     key / outside press just before it carries the menu along with its trigger
  *     (decideScroll, pure + tested). With no known trigger, any scroll dismisses.
+ *   - ABOVE EVERYTHING. The menu and its outside-tap surface are drawn in the browser's TOP LAYER (a manual popover) where the
+ *     browser has one, so nothing the page draws over its chat or list (the bar under the list, the message box, a header) can
+ *     cover a row: the last waiting message's menu used to open with Cancel under the Agenda button and Copy text under the
+ *     box. The element stays where it is in the page (theme, swatches, Escape layers and dialogs read it from there). Without a
+ *     popover (an older browser) it is drawn as it always was.
  *   - THE NATIVE MENU IS NOT GLOBALLY SUPPRESSED. The trigger sites decide when
  *     to preventDefault the browser's own contextmenu; this component only draws
  *     the replacement once they ask for it.
@@ -43,6 +48,7 @@ import {
   useState,
 } from 'react';
 import { isTopEscapeLayer, pushEscapeLayer } from './hooks/use-dialog-focus.ts';
+import { coarsePointer } from './lib/coarse-pointer.ts';
 import { cn } from './lib/class-names.ts';
 import { decideScroll, isReaderDriven, type ScrollPoint } from './lib/context-menu-scroll.ts';
 
@@ -81,6 +87,8 @@ export interface ContextMenuItem {
 export interface MenuAnchor {
   readonly x: number;
   readonly y: number;
+  /** The trigger's right edge: a menu with no room to open rightwards ends there, under its button, and not at `x`. */
+  readonly end?: number;
 }
 
 export interface MenuSize {
@@ -116,7 +124,7 @@ export function clampMenuPosition(
 ): MenuPosition {
   let left = anchor.x;
   let top = anchor.y;
-  if (left + size.width + margin > viewport.width) left = anchor.x - size.width;
+  if (left + size.width + margin > viewport.width) left = (anchor.end ?? anchor.x) - size.width;
   if (top + size.height + margin > viewport.height) top = anchor.y - size.height;
   const maxLeft = Math.max(margin, viewport.width - size.width - margin);
   const maxTop = Math.max(margin, viewport.height - size.height - margin);
@@ -211,6 +219,55 @@ export function filterMenuItems(items: readonly ContextMenuItem[], query: string
   return kept;
 }
 
+/** Whether this browser has the top layer for a popover: the layer is shown by hand (`showPopover`) and never dismisses itself. */
+const hasTopLayer = (): boolean =>
+  typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
+
+/** Whether the browser has this layer in its top layer now (a browser that cannot say has it not). */
+function inTopLayer(node: HTMLElement): boolean {
+  try {
+    return node.matches(':popover-open');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Put the layer of an open menu into the top layer; a layer that is shown already is left alone. A browser that refuses loses the
+ * popover mark: a holder with the mark that is not shown is hidden by the browser, without it the menu is drawn in the page, as before.
+ */
+function showInTopLayer(node: HTMLElement | null): void {
+  if (node === null || !hasTopLayer() || !node.hasAttribute('popover') || inTopLayer(node)) return;
+  try {
+    node.showPopover();
+  } catch {
+    node.removeAttribute('popover');
+  }
+}
+
+/** What the top layer's own box looks like: no box at all (the browser gives a popover a margin, an edge, a fill and a size). */
+const TOP_LAYER_BOX = {
+  position: 'fixed',
+  inset: 0,
+  width: '100vw',
+  height: '100vh',
+  margin: 0,
+  padding: 0,
+  border: 0,
+  background: 'transparent',
+  overflow: 'visible',
+  pointerEvents: 'none',
+} as const;
+
+/** The size of what is visible now: the visual viewport when there is one (a keyboard shortens it), else the window. */
+function readViewport(): { readonly width: number; readonly height: number } {
+  if (typeof window === 'undefined') return { width: 0, height: 0 };
+  return {
+    width: window.innerWidth,
+    height: Math.round(Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight)),
+  };
+}
+
 export function ContextMenu({
   open,
   anchor,
@@ -225,9 +282,18 @@ export function ContextMenu({
   const filterRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   /** While the reader is typing in the field, focus stays there; a hover or an arrow hands it to the rows. */
-  const typing = useRef(filterLabel !== undefined);
+  /**
+   * A touch screen never has a menu take the focus into its field by itself: that raises the keyboard, the window gets shorter, and
+   * the menu was shut by the resize (the + beside "Chat" opened its menu and the keyboard closed it again). The person taps the field.
+   */
+  const touchScreen = touch === true || coarsePointer();
+  const typing = useRef(filterLabel !== undefined && !touchScreen);
   const items = filterLabel === undefined ? allItems : filterMenuItems(allItems, query);
   const [size, setSize] = useState<MenuSize | null>(null);
+  /** What the menu is placed in. A keyboard makes it shorter; the menu is placed anew in what is left, it is not closed. */
+  const [viewport, setViewport] = useState(readViewport);
+  /** The window's width when the menu opened: only another width (a turn of the device) closes it. */
+  const openWidth = useRef(0);
   const [active, setActive] = useState(0);
   const layer = useRef<object>({});
   /**
@@ -255,11 +321,19 @@ export function ContextMenu({
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (!isTopEscapeLayer(token)) return;
+      // Used here: without this the browser also sends its own close request (`use-back-dismiss`) to the list or sheet under the menu.
+      event.preventDefault();
       event.stopPropagation();
       restoreOnClose.current = true;
       close();
     };
     const dismiss = () => close();
+    // A shorter window is a keyboard coming up: place the menu again. Another width is the device turned: close it.
+    const onResize = () => {
+      if (window.innerWidth !== openWidth.current) close();
+      else setViewport(readViewport());
+    };
+    const onViewport = () => setViewport(readViewport());
     const insideMenu = (target: EventTarget | null) => target instanceof Node && !!menuRef.current?.contains(target);
     const noteReaderInput = () => {
       lastReaderInputAt.current = Date.now();
@@ -297,7 +371,8 @@ export function ContextMenu({
     window.addEventListener('touchmove', noteReaderInput, { capture: true, passive: true });
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', dismiss);
+    window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onViewport);
     window.addEventListener('popstate', dismiss);
     return () => {
       document.removeEventListener('keydown', onKey);
@@ -306,7 +381,8 @@ export function ContextMenu({
       window.removeEventListener('touchmove', noteReaderInput, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onViewport);
       window.removeEventListener('popstate', dismiss);
       release();
     };
@@ -332,9 +408,11 @@ export function ContextMenu({
     lastReaderInputAt.current = null;
     setShift(NO_SHIFT);
     setQuery('');
-    typing.current = filterLabel !== undefined;
+    typing.current = filterLabel !== undefined && !touchScreen;
+    openWidth.current = window.innerWidth;
+    setViewport(readViewport());
     setActive(firstEnabledIndex(itemsRef.current));
-  }, [opening, triggerRef, filterLabel]);
+  }, [opening, triggerRef, filterLabel, touchScreen]);
 
   // Measure after every render, so a menu whose rows changed is re-clamped
   // rather than left at a stale size. Cheap, and the write is idempotent: the
@@ -351,10 +429,7 @@ export function ContextMenu({
   // what guarantees it is right in the same commit that paints the menu.
   const position =
     open && size && typeof window !== 'undefined'
-      ? clampMenuPosition({ x: anchorX + shift.x, y: anchorY + shift.y }, size, {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        })
+      ? clampMenuPosition({ x: anchorX + shift.x, y: anchorY + shift.y }, size, viewport)
       : null;
   const positioned = position !== null;
 
@@ -398,6 +473,19 @@ export function ContextMenu({
     restoreTarget.current = null;
     if (target && typeof target.focus === 'function' && document.contains(target)) target.focus();
   }, [open]);
+
+  // Open, the layer goes into the top layer in the same commit that draws it, so it is never seen below the page.
+  const topLayer = hasTopLayer();
+  const layerNode = useRef<HTMLDivElement | null>(null);
+  const layerRef = useCallback((node: HTMLDivElement | null) => {
+    layerNode.current = node;
+    showInTopLayer(node);
+  }, []);
+  // The ref runs once. If React moves the holder while the menu is open (a waiting line changes its place) the browser takes the
+  // layer out of the top layer by itself; after every render it is put back. A layer that is shown is not touched.
+  useLayoutEffect(() => {
+    if (open) showInTopLayer(layerNode.current);
+  });
 
   if (!open) return null;
 
@@ -467,7 +555,11 @@ export function ContextMenu({
   };
 
   return (
-    <>
+    <div
+      ref={layerRef}
+      data-context-menu-layer=""
+      {...(topLayer ? { popover: 'manual' as const, style: TOP_LAYER_BOX } : { className: 'contents' })}
+    >
       {/*
         Outside-dismiss surface. A real button so a tap or a keyboard activation
         both close, and a reader meets something named. It does NOT restore
@@ -476,6 +568,7 @@ export function ContextMenu({
       <button
         type="button"
         aria-label="Close menu"
+        data-context-menu-dismiss=""
         tabIndex={-1}
         onPointerDown={() => close()}
         onContextMenu={event => {
@@ -487,7 +580,7 @@ export function ContextMenu({
             ? undefined
             : { left: -frame.x, top: -frame.y, right: 'auto', bottom: 'auto', width: '100vw', height: '100vh' }
         }
-        className="fixed inset-0 z-50 cursor-default"
+        className="pointer-events-auto fixed inset-0 z-50 cursor-default"
       />
       <div
         ref={menuRef}
@@ -504,7 +597,7 @@ export function ContextMenu({
           // below its trigger (never less than half the screen) instead of flipping up over the button that opened it.
           maxHeight: `min(calc(100dvh - 16px), max(50dvh, calc(100dvh - ${Math.round(anchorY)}px - 16px)))`,
         }}
-        className="kt-popover fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
+        className="kt-popover pointer-events-auto fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
       >
         {filterLabel === undefined ? null : (
           <div className="sticky top-0 z-10 -mx-1 -mt-1 mb-1 flex items-center gap-1 border-b border-border-soft bg-surface px-2">
@@ -518,6 +611,10 @@ export function ContextMenu({
               data-menu-filter=""
               placeholder={filterLabel}
               value={query}
+              // Tapping the field is the person's choice to type: from then on the focus stays in it, as with a keyboard.
+              onFocus={() => {
+                typing.current = true;
+              }}
               onChange={event => {
                 typing.current = true;
                 setQuery(event.target.value);
@@ -584,6 +681,6 @@ export function ContextMenu({
           </Fragment>
         ))}
       </div>
-    </>
+    </div>
   );
 }

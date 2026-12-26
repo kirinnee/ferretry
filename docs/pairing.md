@@ -240,6 +240,25 @@ and the mint response carries that answer rather than making each renderer infer
   invariant, enforced by the schema, is that **a disclosed rendezvous only ever rides beside a link**:
   there is no address to disclose one beside, and no link to draw.
 
+### `/start`: install and pair in one stepper
+
+A device with no machine yet, and no Ferretry on the computer it will pair with, opens **`/start`** (Access, daemon-less, no menu around
+it, like `/pair`): one question at a time in the app's own step frame. Computer (Mac, Ubuntu or Debian, Fedora, another Linux; "I use Nix"
+small under them) → Install (ONE line, Copy, "I've run it") → Start (only for Homebrew and Nix, which install and stop: `fy setup`) → Pair, which is
+`/pair`'s own scanner, paste field and confirm page given the stepper's bar. The script's own end starts the daemon and shows the code, so
+with the script there is no Start step. The lines come from `packages/std/src/install-lines.ts` (`installPlan`) and from nowhere else;
+`INSTALLATION.md` is pinned to them. On a phone, where a copied line cannot reach the computer, the install step shows the short address
+(this page's host and `/start`) to open there, and the line only as the second way (Share, or Copy).
+
+The step and the computer chosen are kept on this device (one small versioned key, `fy.start.v1`, in local storage: **never a code, a link
+or an address**) and cleared when a pairing worked; the step is also in the address (`?step=`), so a reload keeps it and the browser's Back
+is one step back. `/start` takes **no link**: a pairing link goes to `/pair`, and `arrival.js` drops a fragment that lands on `/start`
+like on any undeclared path. After a pairing from the stepper the labels of the steps walked wait in the tab's session storage
+(`@ferretry/std` `start-walk`; labels only) and the setup flow that opens by itself draws its bar with them in front ("Step 5 of 9"); a
+setup opened any other way looks as it did. `/get-started/` stays an address only: a static page that forwards to `/start`
+(`public/start-forward.js`) and, with no JavaScript, shows the install line of each computer as text. `/pair` keeps one quiet button,
+"Ferretry isn't on that computer yet", that opens `/start`.
+
 ### The code leaves the address bar before anything else loads
 
 A pairing or share link's fragment must not sit in the tab's address while the app downloads, because anything that reads
@@ -546,7 +565,8 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   **Console and network reads keep the lifetime refusal**: their worker buffers span document loads and may still hold
   records from the pairing document. A new document authorizes only current-document content, never those older logs.
   The non-secret, pending "Name this machine" offer stays with the paired machine across this document load until the
-  offer first shows or is settled. Showing it consumes the stored flag while keeping the open form in memory, so
+  offer first shows or is settled. By itself it shows on that machine's Home only, never over a chat or another page (pressed for
+  beside the machine switcher, it opens where the person is). Showing it consumes the stored flag while keeping the open form in memory, so
   subsequent loads do not offer it again.
   **A document a pairing link opened is refused on ANY origin, while it is the page’s current document** (`NavigationEvidence.linked`, v4
   #1598): the daemon cannot know every deployment’s app origin (another daemon’s app, a self-hosted one), and a link-entered page

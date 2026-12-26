@@ -7,6 +7,7 @@
  */
 
 import { PanelSlot, useSlotHasPanels } from '@ferretry/app';
+import { MISSING_TOOL_SLOT } from '@ferretry/plugin-logins/contract';
 import { ChevronRight, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ADD_RUNTIME_LOGIN_SLOT, ADD_RUNTIME_SIGN_IN_SLOT } from '../../../../contract/index.ts';
@@ -127,6 +128,26 @@ export function MachineSignInSlot({ tool }: { readonly tool: string }) {
   return (
     <div className="w-full min-w-0" data-add-runtime-machine-sign-in-panel={tool}>
       <PanelSlot daemon={daemon} slot="settings" include={ref => ref.plugin === tool && ref.id === 'sign-in'} />
+    </div>
+  );
+}
+
+/** A picked tool that is not on this machine: its install card (Logins' `logins.missing-tool`, which Runtimes fills). Nothing where none is placed. */
+export function MissingToolSlot({
+  harness,
+  label,
+  onInstalled,
+}: {
+  readonly harness: string;
+  readonly label: string;
+  /** The tool is on the machine now: the page reads the machine again. */
+  readonly onInstalled: () => void;
+}) {
+  const daemon = currentDaemon();
+  if (daemon === null) return null;
+  return (
+    <div className="min-w-0" data-add-runtime-missing-tool={harness}>
+      <PanelSlot daemon={daemon} slot={MISSING_TOOL_SLOT} props={{ harness, label, onInstalled }} />
     </div>
   );
 }

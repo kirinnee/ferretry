@@ -15,7 +15,14 @@
  *
  * Every answer is a statement about now: what is installed, and what the host's setup says.
  */
-import { ApiError, type ApiResponse, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type ApiResponse,
+  jsonResponse,
+  type Log,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import type { z } from 'zod';
 import {
   CloneBundleSchema,
@@ -65,6 +72,10 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
   }
 }
 
+/** The sentence with the person's home folder written as `~`: a log line names no home. */
+const withoutHome = (sentence: string, home: string): string =>
+  home.length > 1 ? sentence.split(home).join('~') : sentence;
+
 /**
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are
  * the manifest's descriptors now; a handler only does the work.
@@ -76,6 +87,10 @@ export function fleetSetupRoutes(
   publishMissing: () => Promise<void> = async () => {},
   /** The same for one who does not wait. */
   publishMissingSoon: () => void = () => {},
+  /** The daemon's log: an install that failed says so there (the audit log only says that somebody asked). */
+  log?: Pick<Log, 'warn'>,
+  /** The owner's home folder (the kernel's `paths.home()`): written as `~` in what the log says. */
+  home: () => string = () => '',
 ) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
@@ -87,7 +102,18 @@ export function fleetSetupRoutes(
     },
     'POST /v1/runtimes/machine/tools/install': async call => {
       const request = await parseBody(call.request, ToolInstallRequestSchema);
-      const installed = await answer(ToolInstallResultSchema, () => subsystem.installTools(request, call.governance));
+      const installed = await answer(ToolInstallResultSchema, async () => {
+        const result = await subsystem.installTools(request, call.governance);
+        // One warning per tool that did not install: its key, how it ended and the daemon's own sentence, nothing else (no home path, no environment).
+        for (const outcome of result.outcomes)
+          if (outcome.outcome === 'failed')
+            log?.warn('runtimes: a tool did not install', {
+              tool: outcome.harness,
+              cause: outcome.cause,
+              reason: withoutHome(outcome.reason, home()),
+            });
+        return result;
+      });
       // Before the answer: whoever installed starts the first ferret next.
       await publishMissing();
       return installed;

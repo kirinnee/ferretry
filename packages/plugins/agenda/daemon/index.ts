@@ -30,7 +30,7 @@ import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } 
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
 import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
+import { stopBuzzKey, stopBuzzWords, worthABuzz } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
@@ -127,7 +127,7 @@ export default implementDaemon(manifest, {
 
     /** A ferret went idle with asks waiting: ONE buzz for the stop, named by the instant it began. */
     const buzzStop = async (ferret: FerretId): Promise<void> => {
-      const waiting = waitingOnOwner((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
+      const waiting = worthABuzz((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
       const [first, ...rest] = waiting;
       if (first === undefined) return;
       const name = (await ferrets.get(ferret))?.name ?? ferret;
