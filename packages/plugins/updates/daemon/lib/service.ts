@@ -44,6 +44,9 @@ export const UPDATE_BACKSTOP_INTERVAL_MS = 15 * 60_000;
  */
 export const UPDATE_REPORT_TIMEOUT_MS = 15 * 60_000;
 
+/** How long a daemon has run before its build counts as a good one, and an update may delete copies from before it. */
+export const SETTLED_MS = 10 * 60_000;
+
 type DaemonUpdateCode = (typeof DAEMON_UPDATE_CODES)[keyof typeof DAEMON_UPDATE_CODES];
 
 /** A request the update cannot honour, with the code the app says the right sentence for. */
@@ -67,6 +70,8 @@ export interface DaemonUpdateServiceOptions {
   readonly releases: LatestReleaseSource;
   readonly documents: UpdateDocuments;
   readonly autoInstall: AutoInstallSetting;
+  /** Whether an update may delete old copies of the data; absent: it may not. */
+  readonly removeOldCopies?: AutoInstallSetting;
   readonly launcher: UpdateLauncher;
   readonly activity: UpdateActivity;
   readonly clock: UpdateClock;
@@ -119,6 +124,7 @@ export interface DaemonUpdateSubsystem {
 export class DaemonUpdateService implements DaemonUpdateSubsystem {
   readonly #options: DaemonUpdateServiceOptions;
   readonly #intervalMs: number;
+  readonly #startedAtMs: number;
   #method: Promise<InstallMethod> | undefined;
   #check: UpdateCheck | undefined;
   #checking: Promise<UpdateCheck> | undefined;
@@ -130,6 +136,7 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
 
   constructor(options: DaemonUpdateServiceOptions) {
     this.#options = options;
+    this.#startedAtMs = options.clock.now();
     this.#intervalMs = options.checkIntervalMs ?? UPDATE_CHECK_INTERVAL_MS;
   }
 
@@ -199,6 +206,8 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
       available: isUpdateAvailable(this.#options.current, knownLatestRelease(check)),
       midTurn,
       autoInstall,
+      removeOldCopies: this.#options.removeOldCopies?.current() ?? false,
+      settled: this.#options.clock.now() - this.#startedAtMs >= SETTLED_MS,
       job,
     };
   }

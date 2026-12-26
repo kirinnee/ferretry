@@ -343,6 +343,18 @@ describe('turning automatic install on is the owner’s act; turning it off is n
     expect([second.status, json(second).code, writes.length]).toEqual([403, STEP_UP_REQUIRED_CODE, 1]);
   });
 
+  test('G22 letting an update delete old copies asks for the same passkey, and a ferret may not', async () => {
+    const { writes, door } = recordingDoor();
+    await expect(patch(door)(call({ removeOldCopies: true }, ferretStanding('F1' as never)))).rejects.toMatchObject({
+      status: 403,
+    });
+    const refused = await patch(door)(call({ removeOldCopies: true }, remoteDevice(false).standing()));
+    expect([refused.status, json(refused).code, writes]).toEqual([403, STEP_UP_REQUIRED_CODE, []]);
+    const phone = remoteDevice(true);
+    const done = await patch(door)(call({ removeOldCopies: true }, phone.standing()));
+    expect([done.status, writes, phone.state.spent]).toEqual([200, [{ patch: { removeOldCopies: true } }], 1]);
+  });
+
   test('G22 turning it off needs no passkey and spends nothing', async () => {
     const { writes, door } = recordingDoor();
     const phone = remoteDevice(false);

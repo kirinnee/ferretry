@@ -100,8 +100,11 @@ export function updateRoutes(
 
     'PATCH /v1/daemon/update/settings': async (call: CallContext) => {
       const patch = await parseBody(call.request, DaemonUpdateSettingsPatchSchema, BODY_LIMIT);
-      if (patch.autoInstall) {
-        const refused = claimOwnerOnly(call, 'turn on automatic updates');
+      if (patch.autoInstall === true || patch.removeOldCopies === true) {
+        const refused = claimOwnerOnly(
+          call,
+          patch.autoInstall === true ? 'turn on automatic updates' : 'let an update delete old copies of the data',
+        );
         if (refused !== undefined) return refused;
       } else if (isFerretCall(call)) {
         throw new ApiError(403, 'a ferret cannot change how this machine updates; the owner does', 'forbidden');

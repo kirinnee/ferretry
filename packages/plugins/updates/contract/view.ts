@@ -73,6 +73,10 @@ export const DaemonUpdateViewSchema = z.strictObject({
   midTurn: NonNegativeIntegerSchema,
   /** "Install updates automatically when idle" — off unless somebody turned it on. */
   autoInstall: z.boolean(),
+  /** Whether an update of the preview may delete the old copies of the data: the setting IN EFFECT, never one that waits for the owner. */
+  removeOldCopies: z.boolean().optional(),
+  /** Whether this daemon has run for ten minutes: before that nobody knows that its build is a good one. */
+  settled: z.boolean().optional(),
   /** On the rolling preview only: whether a newer build is there (`null`: not known yet). Its update is `/v1/update-door`. */
   previewBehind: z.boolean().nullable().optional(),
   /** The update in flight, or the last one that finished; `null` when there has been none. */

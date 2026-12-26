@@ -221,7 +221,7 @@ update() {
   echo "📝 1. It gets the newest version while Ferretry goes on running."
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It starts Ferretry again on the new version. Your ferrets go on running."
-  echo "📝 4. It deletes nothing. To go back later, run this line again with back at its end instead of update."
+  echo "📝 4. ${FY_UPDATE_OLD_COPIES:-It deletes nothing.} To go back later, run this line again with back at its end instead of update."
 
   # Built BEFORE anything stops: a failing build costs nothing, and the pause is short.
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
@@ -259,6 +259,7 @@ update() {
   still_stopped
   printf '%s\n%s\n' "${generation}" "${held}" >"${copy}.nix-generation"
   mv -T "${copy}.part" "${copy}"
+  mark_copy
   sync -f "${copy}.nix-generation"
   said="Your data was not changed, and a copy of it is at ${copy}"
   nix profile upgrade --refresh "${entry}"
@@ -266,6 +267,17 @@ update() {
   [ -n "${now}" ] || fail "nix does not say which version it holds now"
   [ "${now}" != "${held}" ] || fail "nix still holds the old version"
   said="Ferretry is updated. The copy from before is at ${copy}"
+}
+
+# What tells this copy from any other folder, for old-copies.sh: a running number, which no clock can turn back, the folder itself and
+# the time. A mark that cannot be written costs nothing: that copy is then never deleted.
+mark_copy() {
+  last=0
+  for mark in "${home}"-before-*.update-copy; do
+    number="$(head -n 1 "${mark}" 2>/dev/null | grep -E '^[1-9][0-9]{0,17}$' || true)"
+    [ "${number:-0}" -le "${last}" ] || last="${number}"
+  done
+  printf '%s\n%s\n%s\n' "$((last + 1))" "$(stat -c %i "${copy}")" "$(date +%s)" >"${copy}.update-copy" || true
 }
 
 # Every process of this folder's ferrets: the first one of each terminal, and whatever they started. Everything in a terminal

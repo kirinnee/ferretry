@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -27,7 +28,7 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 const SCRIPT = join(import.meta.dir, '..', 'update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
 const TOOLS =
-  'awk basename bash cat cmp cp curl cut date df dirname du find flock grep gzip head mkdir mktemp mv readlink rm sha256sum sort touch uname'.split(
+  'awk basename bash cat cmp cp curl cut date df dirname du find flock grep gzip head mkdir mktemp mv readlink rm sha256sum sort stat touch uname'.split(
     ' ',
   );
 const ARCHIVE = `fy_linux_${process.arch === 'arm64' ? 'arm64' : 'amd64'}.tar.gz`;
@@ -160,7 +161,8 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
   );
   if (made.missing !== undefined) rmSync(join(release, made.missing));
 
-  const beside = (): string[] => readdirSync(join(real, '..')).filter(name => /-before-|ferretry-update-/u.test(name));
+  const beside = (): string[] =>
+    readdirSync(join(real, '..')).filter(name => /-before-(?!.*\.update-copy$)|ferretry-update-/u.test(name));
   return {
     root,
     user,
@@ -232,6 +234,23 @@ describe('installed with the install line', () => {
     expect(it.build()).toBe('fyd new');
     expect(it.beside()).toHaveLength(1);
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
+  });
+
+  test('each copy gets a mark: the next number, the folder itself and the time', () => {
+    const it = machine();
+    const other = join(it.user, '.ferretry-before-20200101-000000');
+    writeFileSync(`${other}.update-copy`, '41\n5\n1577836800\n');
+    const from = Math.floor(Date.now() / 1000);
+    expect(it.run().code).toBe(0);
+    const copy = join(it.user, it.beside()[0] ?? '');
+    const [number, inode, made] = readFileSync(`${copy}.update-copy`, 'utf8').trim().split('\n').map(Number);
+    expect([number, inode]).toEqual([42, statSync(copy).ino]);
+    expect(made).toBeGreaterThanOrEqual(from);
+  });
+
+  test('step 4 says what happens to old copies when the owner let them go', () => {
+    expect(machine().run().said).toContain('📝 4. It deletes nothing of yours.');
+    expect(machine().run({ FY_UPDATE_OLD_COPIES: 'Old copies go.' }).said).toContain('📝 4. Old copies go.');
   });
 
   test('the newest version runs already: nothing is stopped or copied', () => {

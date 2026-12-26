@@ -5,6 +5,7 @@ import { BUILD_TIME, PREVIEW_BUILD, previewUpdateEnvironment } from '@ferretry/k
 import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { PREVIEW_INSTALLER, readCappedText } from '@ferretry/std';
 import NIX_UPDATE from '../../../../../scripts/release/nix-update.sh' with { type: 'text' };
+import OLD_COPIES from '../../../../../scripts/release/old-copies.sh' with { type: 'text' };
 import UPDATE from '../../../../../scripts/release/update.sh' with { type: 'text' };
 import type { Environment } from '../../lib/credential.ts';
 import { classifyInstallMethod, parsePreviewText, type PreviewBuild, previewTextUrl } from '../../lib/update/ports.ts';
@@ -12,7 +13,11 @@ import { type PreviewJob, type PreviewUpdateDeps, previewWayFor, updatePreview }
 import type { DaemonUpdateOptions, DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import type { Fetcher } from '../daemon/http-transport.ts';
 
-const SCRIPTS: Readonly<Record<PreviewJob['script'], string>> = { 'update.sh': UPDATE, 'nix-update.sh': NIX_UPDATE };
+const SCRIPTS: Readonly<Record<PreviewJob['script'], string>> = {
+  'update.sh': UPDATE,
+  'nix-update.sh': NIX_UPDATE,
+  'old-copies.sh': OLD_COPIES,
+};
 
 /** The newest preview by its `preview.txt`, past every cache; `undefined` when it cannot be read. */
 async function newestPreview(fetcher: Fetcher): Promise<PreviewBuild | undefined> {
@@ -34,7 +39,7 @@ interface PreviewInputs {
 }
 type PreviewMachine = Pick<
   DaemonUpdaterDeps,
-  'clientName' | 'prompt' | 'interactive' | 'reports' | 'clock' | 'facts' | 'lifecycle'
+  'clientName' | 'prompt' | 'interactive' | 'reports' | 'clock' | 'facts' | 'lifecycle' | 'updateView'
 >;
 
 /** `fy update` on an install that follows the preview, and its exit code; `undefined` on any other: the updater of releases goes on. */
@@ -59,6 +64,10 @@ function previewDepsOf(machine: PreviewMachine, inputs: PreviewInputs): PreviewU
     newest: () => newestPreview(inputs.fetcher),
     run: (job, say) => runPreviewScript(job, inputs.environment, say),
     copies: () => homeCopies(inputs.home),
+    mayRemoveOldCopies: async () => {
+      const view = await machine.updateView.view();
+      return view?.removeOldCopies === true && view.settled === true;
+    },
     writeReport: (path, body) => machine.reports.writePrivate(path, body),
     ask: question => machine.prompt.ask(question),
     interactive: machine.interactive(),

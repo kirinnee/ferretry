@@ -22,7 +22,14 @@ const view = (overrides: Record<string, unknown> = {}) =>
 
 const html = (overrides: Record<string, unknown> = {}, note: string | null = null) =>
   renderToStaticMarkup(
-    <UpdatesView view={view(overrides)} note={note} readError={null} onStart={() => {}} onAutoInstall={() => {}} />,
+    <UpdatesView
+      view={view(overrides)}
+      note={note}
+      readError={null}
+      onStart={() => {}}
+      onAutoInstall={() => {}}
+      onRemoveOldCopies={() => {}}
+    />,
   );
 
 describe('Settings › Updates', () => {
@@ -92,6 +99,19 @@ describe('Settings › Updates › no release yet', () => {
   });
 });
 
+describe('Settings › Updates › Copies of your data', () => {
+  test('on a preview: the switch shows what is in effect, and says what stays', () => {
+    const markup = html({ previewBehind: false, removeOldCopies: true });
+    expect(markup).toContain('Delete old copies after an update');
+    expect(markup).toContain('The newest 3 stay, and one at least a day old');
+    expect(markup).toContain('Copies from before this setting existed are never deleted.');
+    expect(markup).toContain('aria-checked="true"');
+  });
+  test('a release makes no copies, so there is no such switch', () => {
+    expect(html({ removeOldCopies: true })).not.toContain('Copies of your data');
+  });
+});
+
 describe('Settings › Updates › This app', () => {
   const stamped = (remedy: BuildStanding['remedy'], unstamped = false): BuildStanding => ({ remedy, unstamped });
   const withApp = (
@@ -108,6 +128,7 @@ describe('Settings › Updates › This app', () => {
         readError={null}
         onStart={() => {}}
         onAutoInstall={() => {}}
+        onRemoveOldCopies={() => {}}
       />,
     );
 

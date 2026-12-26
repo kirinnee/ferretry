@@ -22,7 +22,7 @@ import type { DaemonUpdateOptions } from './updater.ts';
 
 /** What to run: one of the scripts in this program, with the folder of the `fy` it is for first on its `PATH`. */
 export interface PreviewJob {
-  readonly script: 'update.sh' | 'nix-update.sh';
+  readonly script: 'update.sh' | 'nix-update.sh' | 'old-copies.sh';
   readonly args: readonly string[];
   readonly bin: string;
   /** Said to the script beside the cleaned environment. */
@@ -40,6 +40,11 @@ export interface PreviewUpdateDeps {
   run(job: PreviewJob, say: (line: string) => void): Promise<number>;
   /** How many copies of the data stand beside the folder, and how big they are. */
   copies(): Promise<{ readonly count: number; readonly kilobytes: number }>;
+  /**
+   * Whether the owner lets an update delete old copies, and the daemon that runs now has run long enough to be a good one. Asked of that
+   * daemon, which knows the setting in effect: the file can hold an edit that still waits for the owner.
+   */
+  mayRemoveOldCopies(): Promise<boolean>;
   writeReport(path: string, body: string): Promise<void>;
   ask(question: string): Promise<string>;
   readonly interactive: boolean;
@@ -81,11 +86,17 @@ const size = (kilobytes: number): string =>
     ? `${(kilobytes / 1024 / 1024).toFixed(1)} GB`
     : `${String(Math.max(1, Math.round(kilobytes / 1024)))} MB`;
 
+/** Said by the script instead of "It deletes nothing", and by the last line, when the owner turned the clean-up on. */
+const OLD_COPIES_GO = 'Old copies are deleted after an update: the newest 3 stay, and one at least a day old.';
+
 /** "There are 3 copies of your data now, 4.1 GB together. Nothing deletes them." */
-export const copiesSentence = (copies: { readonly count: number; readonly kilobytes: number }): string | undefined =>
+export const copiesSentence = (
+  copies: { readonly count: number; readonly kilobytes: number },
+  go = false,
+): string | undefined =>
   copies.count === 0
     ? undefined
-    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`;
+    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. ${go ? OLD_COPIES_GO : `Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`}`;
 
 /**
  * What both scripts say at their end: `✅ <what is true now>`, or `❌ NOT done. <what is true now>` after a `❌ <why>`. The report holds
@@ -164,19 +175,31 @@ export async function updatePreview(
     }
   }
 
+  // Before the update: afterwards another daemon answers, which has only just started. No answer is a no.
+  const go = await deps.mayRemoveOldCopies().catch(() => false);
+  const job = jobFor(way, own.stamp);
   const verdict = new Verdict();
   let code: number;
   try {
-    code = await deps.run(jobFor(way, own.stamp), line => {
-      verdict.read(line);
-      deps.out(line);
-    });
+    code = await deps.run(
+      go ? { ...job, variables: { ...job.variables, FY_UPDATE_OLD_COPIES: OLD_COPIES_GO } } : job,
+      line => {
+        verdict.read(line);
+        deps.out(line);
+      },
+    );
   } catch (error) {
     const why = `The update could not start: ${error instanceof Error ? error.message : String(error)}`;
     deps.err(why);
     return await end(false, why);
   }
-  const copies = copiesSentence(await deps.copies().catch(() => ({ count: 0, kilobytes: 0 })));
+  // The update stands, whatever becomes of the clean-up: it says its own lines, and a failure of it is one more.
+  if (go && code === 0)
+    await deps
+      .run({ script: 'old-copies.sh', args: [], bin: way.bin, variables: {} }, line => deps.out(line))
+      .then(ended => ended === 0 || deps.err('The old copies could not all be deleted. The next update tries again.'))
+      .catch(() => deps.err('The old copies could not be looked at. The next update tries again.'));
+  const copies = copiesSentence(await deps.copies().catch(() => ({ count: 0, kilobytes: 0 })), go);
   if (copies !== undefined) deps.out(copies);
   const said = verdict.words() ?? (code === 0 ? 'Ferretry is updated.' : 'The update ended without saying how.');
   return await end(code === 0, copies === undefined ? said : `${said} ${copies}`);

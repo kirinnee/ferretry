@@ -1,0 +1,282 @@
+/**
+ * The clean-up of old copies of the data, on a real bash and a real disk. It deletes a person's data, so most rows are about what it
+ * leaves alone. The lines in the log, the lock and the marks are the real ones; only the clock of a mark is written by hand.
+ */
+import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const describe = describeAnywhere.skipIf(process.platform !== 'linux');
+const test = testAnywhere.skipIf(process.platform !== 'linux');
+const SCRIPT = join(import.meta.dir, '..', 'old-copies.sh');
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** The date in a name says nothing about its age here: day `n` of a month that is long gone. */
+const nameOf = (n: number): string => `-before-202001${String(n).padStart(2, '0')}-000000`;
+
+const computer = (folder = '.ferretry') => {
+  const user = mkdtempSync(join(tmpdir(), 'old-copies-'));
+  dirs.push(user);
+  const home = join(user, folder);
+  mkdirSync(join(home, 'logs'), { recursive: true });
+  writeFileSync(join(home, 'home.json'), '{}');
+  const now = Math.floor(Date.now() / 1000);
+  /** A copy called by day `n`, `age` seconds old, with the mark an update writes; `mark` writes another text, or none. */
+  const copy = (
+    n: number,
+    age: number,
+    made: { number?: number; mark?: string | null; nix?: boolean; name?: string } = {},
+  ): string => {
+    const name = `${folder}${made.name ?? nameOf(n)}`;
+    mkdirSync(join(user, name, 'state'), { recursive: true });
+    writeFileSync(join(user, name, 'home.json'), '{}');
+    writeFileSync(join(user, name, 'state/board'), 'old data');
+    const inode = statSync(join(user, name)).ino;
+    const mark =
+      made.mark === undefined ? `${String(made.number ?? n)}\n${String(inode)}\n${String(now - age)}\n` : made.mark;
+    if (mark !== null) writeFileSync(join(user, `${name}.update-copy`), mark);
+    if (made.nix === true) writeFileSync(join(user, `${name}.nix-generation`), '7\n/nix/store/old\n');
+    return name;
+  };
+  const run = (env: Readonly<Record<string, string>> = {}) => {
+    const ran = Bun.spawnSync(['bash', '-p', SCRIPT], {
+      env: { HOME: user, PATH: process.env.PATH ?? '/usr/bin:/bin', FY_HOME: home, ...env },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return { code: ran.exitCode, out: ran.stdout.toString(), err: ran.stderr.toString() };
+  };
+  const beside = (): string[] =>
+    readdirSync(user)
+      .filter(name => name !== folder)
+      .sort();
+  const log = (): string =>
+    existsSync(join(home, 'logs/old-copies.log')) ? readFileSync(join(home, 'logs/old-copies.log'), 'utf8') : '';
+  return { user, home, now, copy, run, beside, log };
+};
+const withMarks = (...names: string[]): string[] => names.flatMap(name => [name, `${name}.update-copy`]).sort();
+
+describe('what stays', () => {
+  test('the newest three, and the newest one at least a day old; the rest goes, each with one line before and one after', () => {
+    const it = computer();
+    const [one, two, three, four, five, six] = [
+      it.copy(1, 3 * DAY),
+      it.copy(2, 2 * DAY),
+      it.copy(3, 4 * HOUR),
+      it.copy(4, 3 * HOUR),
+      it.copy(5, 2 * HOUR),
+      it.copy(6, HOUR),
+    ];
+    const ran = it.run();
+    expect([ran.code, ran.err]).toEqual([0, '']);
+    expect(it.beside()).toEqual(withMarks(two, four, five, six));
+    const said = ran.out.trim().split('\n');
+    expect(said).toHaveLength(4);
+    for (const name of [one, three]) {
+      expect(said.filter(line => line.startsWith(`🧹 Deleting the old copy ${name} (`))).toHaveLength(1);
+      expect(said.filter(line => line.startsWith(`🧹 Deleted the old copy ${name} (`))).toHaveLength(1);
+    }
+    for (const line of said)
+      expect(it.log()).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\d .* ${RegExp.escape(line)}$`, 'mu'));
+  });
+
+  test('three or fewer: nothing goes and nothing is said', () => {
+    const it = computer();
+    const names = [it.copy(1, 9 * DAY), it.copy(2, 8 * DAY), it.copy(3, 7 * DAY)];
+    const ran = it.run();
+    expect([ran.code, ran.out, ran.err, it.log()]).toEqual([0, '', '', '']);
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('a clock that was turned back: the number says which is newer, not the name and not the time', () => {
+    const it = computer();
+    // The four newest by number carry the oldest names, and all of them say they are days old.
+    it.copy(20, 5 * DAY, { number: 1 });
+    it.copy(21, 5 * DAY, { number: 2 });
+    const kept = [
+      it.copy(1, 9 * DAY, { number: 3 }),
+      it.copy(2, 9 * DAY, { number: 4 }),
+      it.copy(3, 9 * DAY, { number: 5 }),
+    ];
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...kept));
+  });
+
+  test('a copy with a time in the future is not known to be old: it stays', () => {
+    const it = computer();
+    const names = [it.copy(1, -DAY), it.copy(2, 5 * HOUR), it.copy(3, 4 * HOUR), it.copy(4, 3 * HOUR)];
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('the copy the way back of Nix takes stays, whatever its number', () => {
+    const it = computer();
+    const way = it.copy(28, 9 * DAY, { number: 1, nix: true });
+    it.copy(1, 8 * DAY, { number: 2, nix: true });
+    const kept = [3, 4, 5].map(n => it.copy(n, 2 * DAY, { number: n }));
+    it.run();
+    expect(it.beside()).toEqual([...withMarks(way, ...kept), `${way}.nix-generation`].sort());
+  });
+});
+
+describe('what is never touched', () => {
+  /** Four newer copies with good marks, so that anything beside them would go if it counted. */
+  const crowded = () => {
+    const it = computer();
+    const good = [10, 11, 12, 13].map(n => it.copy(n, 2 * DAY));
+    return { it, good: good.slice(1) };
+  };
+
+  test('a copy with no mark, as every one made before this', () => {
+    const { it, good } = crowded();
+    const own = it.copy(1, 90 * DAY, { mark: null });
+    const ran = it.run();
+    expect(it.beside()).toEqual([own, ...withMarks(...good)].sort());
+    expect(ran.out).not.toContain(own);
+  });
+
+  test('a mark that names another folder, is not whole, or is a link: left alone, and said', () => {
+    const { it, good } = crowded();
+    const other = it.copy(1, 90 * DAY, { mark: `1\n999999999\n${String(it.now - 90 * DAY)}\n` });
+    const half = it.copy(2, 90 * DAY, { mark: '2\n' });
+    const words = it.copy(3, 90 * DAY, { mark: '3\n$(touch x)\n1\n' });
+    const linked = it.copy(4, 90 * DAY);
+    renameSync(join(it.user, `${linked}.update-copy`), join(it.user, 'elsewhere'));
+    symlinkSync(join(it.user, 'elsewhere'), join(it.user, `${linked}.update-copy`));
+    const before = it.beside();
+    const ran = it.run();
+    const gone = before.filter(name => !it.beside().includes(name));
+    expect(gone).toEqual(withMarks(`.ferretry${nameOf(10)}`));
+    expect(it.beside()).toEqual(expect.arrayContaining([other, half, words, linked, ...good]));
+    for (const name of [other, half, words, linked])
+      expect(ran.err).toContain(`Left alone: ${name} is not the copy its mark names`);
+  });
+
+  test('a link in the place of a copy: neither the link nor what it points to', () => {
+    const { it, good } = crowded();
+    const name = it.copy(1, 90 * DAY);
+    renameSync(join(it.user, name), join(it.user, 'my-own-place'));
+    symlinkSync(join(it.user, 'my-own-place'), join(it.user, name));
+    it.run();
+    expect(it.beside()).toEqual(['my-own-place', ...withMarks(name, ...good)].sort());
+    expect(readFileSync(join(it.user, 'my-own-place/state/board'), 'utf8')).toBe('old data');
+  });
+
+  test('a folder in the place of a copy that is no Ferretry folder', () => {
+    const { it, good } = crowded();
+    const name = it.copy(1, 90 * DAY);
+    rmSync(join(it.user, name, 'home.json'));
+    it.run();
+    expect(it.beside()).toEqual(withMarks(name, ...good));
+  });
+
+  test('what a person did since (-newer-), what a way back left (-back-), an unfinished copy, and names of a person, marks or not', () => {
+    const { it, good } = crowded();
+    const names = ['-newer-20200101-000000', '-back-20200101-000000', '-before-the-move', '-before-20200101', '-notes'];
+    for (const name of names) it.copy(1, 90 * DAY, { name });
+    const part = it.copy(1, 90 * DAY, { name: '-before-20200101-000000.part', mark: null });
+    it.run();
+    expect(it.beside()).toEqual([part, ...withMarks(...good, ...names.map(name => `.ferretry${name}`))].sort());
+  });
+
+  test('the copies of another Ferretry folder beside this one', () => {
+    const { it, good } = crowded();
+    const names = [1, 2, 3, 4, 5].map(n => it.copy(n, 90 * DAY, { name: `5${nameOf(n)}` }));
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...good, ...names));
+  });
+
+  test('what a link INSIDE a copy points to', () => {
+    const { it } = crowded();
+    mkdirSync(join(it.user, 'project'));
+    writeFileSync(join(it.user, 'project/work.txt'), 'mine');
+    symlinkSync(join(it.user, 'project'), join(it.user, `.ferretry${nameOf(10)}`, 'to-project'));
+    it.run();
+    expect(it.beside()).not.toContain(`.ferretry${nameOf(10)}`);
+    expect(readFileSync(join(it.user, 'project/work.txt'), 'utf8')).toBe('mine');
+  });
+
+  test('anything, while an update or a way back runs: they hold the same lock', () => {
+    const { it } = crowded();
+    const before = it.beside();
+    const held = Bun.spawnSync(
+      ['bash', '-c', 'exec 8<"$FY_HOME/home.json"; flock -n 8 || exit 9; bash -p "$1" 8<&-', 'bash', SCRIPT],
+      {
+        env: { HOME: it.user, PATH: process.env.PATH ?? '/usr/bin:/bin', FY_HOME: it.home },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+    expect([held.exitCode, held.stdout.toString()]).toEqual([0, '']);
+    expect(it.beside()).toEqual(before);
+  });
+
+  test('a folder that is not a Ferretry folder', () => {
+    const { it } = crowded();
+    const before = it.beside();
+    rmSync(join(it.home, 'home.json'));
+    expect(it.run().code).toBe(0);
+    expect(it.beside()).toEqual(before);
+  });
+});
+
+describe('a delete that did not end', () => {
+  test('cut off half way: what is left never looks like a good copy, and the next run finishes it', () => {
+    const it = computer();
+    const cut = it.copy(1, 9 * DAY);
+    renameSync(join(it.user, cut), join(it.user, `${cut}.part`));
+    rmSync(join(it.user, `${cut}.part/home.json`));
+    const names = [2, 3].map(n => it.copy(n, 2 * DAY));
+    const ran = it.run();
+    expect(ran.out).toContain(`Deleted the old copy ${cut}`);
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('a folder without the right to write in it goes too', () => {
+    const it = computer();
+    const locked = it.copy(1, 9 * DAY);
+    chmodSync(join(it.user, locked, 'state'), 0o500);
+    const names = [2, 3, 4].map(n => it.copy(n, 2 * DAY));
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('a copy that cannot be put aside stays as it is', () => {
+    const it = computer();
+    const name = it.copy(1, 9 * DAY);
+    mkdirSync(join(it.user, `${name}.part`));
+    const names = [2, 3, 4].map(n => it.copy(n, 2 * DAY));
+    const ran = it.run();
+    expect(ran.out).toContain(`Left alone: ${name} could not be put aside`);
+    expect(it.beside()).toEqual([`${name}.part`, ...withMarks(name, ...names)].sort());
+    expect(readFileSync(join(it.user, name, 'state/board'), 'utf8')).toBe('old data');
+  });
+});
+
+test('the folder is a link, and another name than .ferretry: the copies beside the real one', () => {
+  const it = computer('data of mine');
+  const names = [1, 2, 3, 4].map(n => it.copy(n, 2 * DAY));
+  symlinkSync(it.home, join(it.user, 'link'));
+  expect(it.run({ FY_HOME: join(it.user, 'link') }).code).toBe(0);
+  expect(it.beside()).toEqual(['link', ...withMarks(...names.slice(1))].sort());
+});

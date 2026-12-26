@@ -78,6 +78,7 @@ export default implementDaemon(manifest, {
       }),
       documents,
       autoInstall: { current: autoInstall },
+      removeOldCopies: { current: () => kernel.config.file(UPDATES_CONFIG)?.removeOldCopies ?? false },
       launcher: { launch: async target => await port.launchUpdate(target) },
       activity: { midTurn: async () => (await needs.ferrets.list({ state: 'working' })).length },
       clock,

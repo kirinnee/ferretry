@@ -84,6 +84,7 @@ describe('previewUpdate', () => {
       clock: { now: () => Date.parse('2026-12-26T16:00:00.000Z') },
       facts: { facts: async () => facts },
       lifecycle: { installed: () => ({}) },
+      updateView: { view: async () => undefined },
     } as unknown as DaemonUpdaterDeps;
     const io = {
       out: (text: string) => said.push(text),

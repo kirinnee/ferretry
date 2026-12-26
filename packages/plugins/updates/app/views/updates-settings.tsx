@@ -23,6 +23,7 @@ import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel
 import { useEffect, useState } from 'react';
 import {
   type DaemonUpdateSettingsHeld,
+  type DaemonUpdateSettingsPatch,
   type DaemonUpdateView,
   DaemonUpdateViewSchema,
   describeInstallMethod,
@@ -77,12 +78,12 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         setNote(refusalSentence(code, cause instanceof Error ? cause.message : 'The update could not start.'));
       }
     };
-    const setAutoInstall = async (autoInstall: boolean): Promise<void> => {
+    const setSetting = async (body: DaemonUpdateSettingsPatch): Promise<void> => {
       setNote(null);
       try {
         const answer = await client.call<DaemonUpdateView | DaemonUpdateSettingsHeld>(
           'PATCH /v1/daemon/update/settings',
-          { body: { autoInstall } },
+          { body },
         );
         if ('held' in answer) {
           setView(DaemonUpdateViewSchema.parse(answer.view));
@@ -108,7 +109,8 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         note={note}
         readError={readError}
         onStart={(target, when) => void start(target, when)}
-        onAutoInstall={next => void setAutoInstall(next)}
+        onAutoInstall={next => void setSetting({ autoInstall: next })}
+        onRemoveOldCopies={next => void setSetting({ removeOldCopies: next })}
       />
     );
   };
@@ -125,6 +127,7 @@ export interface UpdatesViewProps {
   readonly readError: string | null;
   readonly onStart: (target: string, when: 'now' | 'when-idle') => void;
   readonly onAutoInstall: (next: boolean) => void;
+  readonly onRemoveOldCopies: (next: boolean) => void;
 }
 
 /** The status badge beside the version: behind, up to date, or honestly unknown. */
@@ -156,6 +159,7 @@ export function UpdatesView({
   readError,
   onStart,
   onAutoInstall,
+  onRemoveOldCopies,
 }: UpdatesViewProps) {
   // The rolling preview has no releases to list and never installs one by itself: a person presses.
   const preview = view.previewBehind !== undefined;
@@ -237,6 +241,26 @@ export function UpdatesView({
         ) : null}
         {view.job?.state === 'finished' ? <SettingRow name="Last update" hint={view.job.report.message} /> : null}
       </SettingGroup>
+      {preview && (door?.view.door?.can === 'press' || view.removeOldCopies === true) ? (
+        <SettingGroup label="Copies of your data">
+          <SettingRow
+            name="Delete old copies after an update"
+            hint="The newest 3 stay, and one at least a day old"
+            control={labelId => (
+              <SettingSwitch
+                checked={view.removeOldCopies === true}
+                labelledBy={labelId}
+                onChange={onRemoveOldCopies}
+              />
+            )}
+          >
+            <p className="m-0 pb-3 pl-panel pr-1 text-cell leading-base text-muted">
+              Every update keeps a full copy of your data first. Copies from before this setting existed are never
+              deleted.
+            </p>
+          </SettingRow>
+        </SettingGroup>
+      ) : null}
       <SettingGroup label="This app">
         <SettingRow
           name="Version"

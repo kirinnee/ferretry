@@ -45,7 +45,7 @@ const TRACE_AFTER_THE_MARK = [
   'touch -d "@$(( $(date -r "$m" +%s) + 60 ))" "$HOME/.ferretry/run/daemon.json"',
 ].join('; ');
 const REAL_TOOLS =
-  'awk basename cat chmod cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
+  'awk basename cat chmod cmp cut date df dirname du find flock grep head ln mkdir mktemp mountpoint mv readlink rm sed sort stat tail touch tty uname'.split(
     ' ',
   );
 
@@ -284,6 +284,11 @@ describe('update', () => {
     expect(copy).toMatch(/^\.ferretry-before-\d{8}-\d{6}$/u);
     expect(generation).toBe(`${copy}.nix-generation`);
     expect(it.data(copy)).toBe('old data');
+    // The mark old-copies.sh needs: the first number, the folder itself and the time.
+    const mark = readFileSync(join(it.home, '..', `${copy}.update-copy`), 'utf8')
+      .trim()
+      .split('\n');
+    expect(mark.slice(0, 2)).toEqual(['1', String(statSync(join(it.home, '..', copy)).ino)]);
     expect(it.program()).toBe('new');
     expect(ran.out.trimEnd().split('\n').at(-1)).toContain('Ferretry is updated. The copy from before is at ');
   });

@@ -38,6 +38,7 @@ function machine(
       return script.code;
     },
     copies: async () => ({ count: 2, kilobytes: 3 * 1024 * 1024 }),
+    mayRemoveOldCopies: async () => false,
     writeReport: async (path, body) => void reports.push({ path, body }),
     ask: async () => over.answer ?? 'y',
     interactive: true,
@@ -72,6 +73,47 @@ describe('fy update on a preview build', () => {
       message:
         'Ferretry is updated. The copy from before is at /home/anna/.ferretry-before-20261226-080000. There are 2 copies of your data now, 3.0 GB together. Nothing deletes them.',
     });
+  });
+
+  test('the owner lets old copies go: said to the script and in the last line, and the clean-up runs after a good update', async () => {
+    const it = machine({ mayRemoveOldCopies: async () => true });
+    expect(await it.run({ yes: true, report: '/r.json' })).toBe(0);
+    const words = 'Old copies are deleted after an update: the newest 3 stay, and one at least a day old.';
+    expect(it.jobs).toEqual([
+      {
+        script: 'update.sh',
+        args: [],
+        bin: '/home/anna/.local/bin',
+        variables: { FY_UPDATE_STAMP: '100', FY_UPDATE_OLD_COPIES: words },
+      },
+      { script: 'old-copies.sh', args: [], bin: '/home/anna/.local/bin', variables: {} },
+    ]);
+    expect(it.report().message).toEndWith(`There are 2 copies of your data now, 3.0 GB together. ${words}`);
+  });
+
+  test('no clean-up after an update that failed, nor when nobody could say whether the owner wants it', async () => {
+    const failed = machine({ mayRemoveOldCopies: async () => true, script: { code: 1, lines: ['❌ NOT done.'] } });
+    expect(await failed.run({ yes: true })).toBe(1);
+    const unknown = machine({ mayRemoveOldCopies: async () => Promise.reject(new Error('no daemon')) });
+    expect(await unknown.run({ yes: true })).toBe(0);
+    for (const it of [failed, unknown]) expect(it.jobs.map(job => job.script)).toEqual(['update.sh']);
+    expect(unknown.said.at(-1)).toEndWith('Nothing deletes them.');
+  });
+
+  test('a clean-up that fails or cannot start changes nothing about the update: one line more', async () => {
+    for (const ends of [async () => 1, async () => Promise.reject(new Error('no bash'))]) {
+      const it = machine({
+        mayRemoveOldCopies: async () => true,
+        run: async (job, say) => {
+          if (job.script === 'old-copies.sh') return await ends();
+          say('✅ Ferretry is updated.');
+          return 0;
+        },
+      });
+      expect(await it.run({ yes: true, report: '/r.json' })).toBe(0);
+      expect(it.report().outcome).toBe('succeeded');
+      expect(it.said.join('\n')).toContain('The next update tries again.');
+    }
   });
 
   test('a script that failed is a failed report with its own reason', async () => {

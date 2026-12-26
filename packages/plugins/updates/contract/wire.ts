@@ -28,7 +28,9 @@ export const DaemonUpdateStartRequestSchema = z.strictObject({
 export type DaemonUpdateStartRequest = z.infer<typeof DaemonUpdateStartRequestSchema>;
 
 /** `PATCH /v1/daemon/update/settings`. */
-export const DaemonUpdateSettingsPatchSchema = z.strictObject({ autoInstall: z.boolean() });
+export const DaemonUpdateSettingsPatchSchema = z
+  .strictObject({ autoInstall: z.boolean().optional(), removeOldCopies: z.boolean().optional() })
+  .refine(patch => Object.values(patch).some(value => value !== undefined), 'name a setting');
 export type DaemonUpdateSettingsPatch = z.infer<typeof DaemonUpdateSettingsPatchSchema>;
 
 /** Refusal codes the update routes answer with, so the app can say the right sentence. */
@@ -53,14 +55,23 @@ export type UpdateStatus = z.infer<typeof UpdateStatusSchema>;
 
 /**
  * `config/updates.yaml`. Installing unasked is OFF unless the owner turned it on, and 5.0.0 ships with it off (§9.3):
- * the first release never installs a newer one by itself.
+ * the first release never installs a newer one by itself. `removeOldCopies` lets an update of the preview delete the old
+ * copies of the data that updates before it made (docs/updating.md): OFF unless the owner turned it on.
  */
-export const UpdatesConfigSchema = z.strictObject({ autoInstall: z.boolean().default(false) });
+export const UpdatesConfigSchema = z.strictObject({
+  autoInstall: z.boolean().default(false),
+  removeOldCopies: z.boolean().default(false),
+});
 export type UpdatesConfig = z.infer<typeof UpdatesConfigSchema>;
 
-/** Turning on automatic installs lets the machine run new code unasked: a loosening the owner confirms. */
+/** Running new code unasked, and deleting copies of the owner's data: each is a loosening the owner confirms. */
 export function updatesLoosens(before: UpdatesConfig | undefined, after: UpdatesConfig): readonly string[] {
-  return after.autoInstall && before?.autoInstall !== true ? ['updates install automatically when idle'] : [];
+  return [
+    ...(after.autoInstall && before?.autoInstall !== true ? ['updates install automatically when idle'] : []),
+    ...(after.removeOldCopies && before?.removeOldCopies !== true
+      ? ['an update deletes old copies of your data: the newest 3 stay, and one at least a day old']
+      : []),
+  ];
 }
 
 /**
