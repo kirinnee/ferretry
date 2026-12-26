@@ -5,9 +5,9 @@
  * other screen does (`runtimeWords`). Missing evidence stays missing: a read that fails, or a runtime that is not
  * in the answer, is named by its tool ("Claude runtime"), never by its stored name.
  */
-import { type RereadClient, useReread, whenEvent } from '@ferretry/app';
+import { type RereadClient, useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { LoginChanged } from '@ferretry/plugin-logins/contract';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   RuntimeCatalogSchema,
   RuntimesChanged,
@@ -54,18 +54,19 @@ const readRuntimeNames = async (
 /** The runtime names, read once when `enabled` first holds (a view that shows them only on demand asks for them then). */
 export const useRuntimeNames = (client: McpClient & RereadClient, enabled = true): RuntimeNames => {
   const [names, setNames] = useState<RuntimeNames>(NONE);
-  const newest = useRef(0);
+  // A read counts when it LANDS WELL (a higher number than the last one drawn): the first read and the event reads share it.
+  const tickets = useReadTickets();
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    const mine = ++newest.current;
+    const mine = tickets.start({ restart: true });
     void readRuntimeNames(client).then(read => {
-      if (live && newest.current === mine) setNames(read);
+      if (live && tickets.land(mine)) setNames(read);
     });
     return () => {
       live = false;
     };
-  }, [client, enabled]);
+  }, [client, enabled, tickets]);
   // The words come from the runtimes and from who owns each login: a runtime that appeared, a login added, removed, edited or signed
   // out. A login's `status` comes much more often and changes no word here, so it is left out.
   useReread(
@@ -77,10 +78,10 @@ export const useRuntimeNames = (client: McpClient & RereadClient, enabled = true
         ]
       : [],
     async call => {
-      const mine = ++newest.current;
+      const mine = tickets.start();
       const read = await readRuntimeNames(client, call);
-      // A failed background read says NONE; the names already on screen stay then.
-      if (newest.current === mine && !call.signal.aborted && read.size > 0) setNames(read);
+      // A failed background read says NONE and changes nothing: the names on screen, or the first read still on its way, stay.
+      if (read.size > 0 && !call.signal.aborted && tickets.land(mine)) setNames(read);
     },
   );
   return names;

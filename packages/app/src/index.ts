@@ -167,6 +167,7 @@ export {
 // ─── what a screen reads and does (one read hook, one action hook) ────────────────────────────────────────────────
 export { type Action, useAction } from './hooks/use-action.ts';
 export { type Read, type ReadCall, useRead } from './hooks/use-read.ts';
+export { type ReadTickets, readTickets, useReadTickets } from './hooks/read-tickets.ts';
 export { type BackgroundRead, type RereadClient, type RereadSource, useReread, whenEvent } from './hooks/use-reread.ts';
 
 // ─── layout, slots, theme (§5.2, §5.3) ────────────────────────────────────────────────────────────────────────────

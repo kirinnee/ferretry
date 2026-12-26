@@ -12,7 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
-import { useReread, whenEvent } from '@ferretry/app';
+import { useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -128,6 +128,8 @@ export const createRuntimePicker = (
     const chip = useRef<HTMLButtonElement | null>(null);
     const panel = useRef<HTMLDivElement | null>(null);
     const refreshNow = useRef<() => void>(() => undefined);
+    /** The name beside the chooser: the first roster read and every event read share one rule (a read counts when it LANDS WELL). */
+    const rosters = useReadTickets();
     const lists = {
       model: useRef<HTMLDivElement | null>(null),
       effort: useRef<HTMLDivElement | null>(null),
@@ -170,9 +172,10 @@ export const createRuntimePicker = (
             );
           const wrapper = read.config.runtime;
           if (wrapper === undefined) return;
+          const mine = rosters.start({ restart: true });
           readAccountPickerCatalog(client).then(
             roster => {
-              if (!live) return;
+              if (!live || !rosters.land(mine)) return;
               const found = roster.accounts.find(account => account.wrapper === wrapper);
               setRunsOn(
                 found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
@@ -207,8 +210,9 @@ export const createRuntimePicker = (
       async call => {
         const wrapper = wrapperRef.current;
         if (wrapper === undefined) return;
+        const mine = rosters.start();
         const roster = await readAccountPickerCatalog(client, call);
-        if (call.signal.aborted || wrapperRef.current !== wrapper) return;
+        if (call.signal.aborted || wrapperRef.current !== wrapper || !rosters.land(mine)) return;
         const found = roster.accounts.find(account => account.wrapper === wrapper);
         setRunsOn(
           found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },

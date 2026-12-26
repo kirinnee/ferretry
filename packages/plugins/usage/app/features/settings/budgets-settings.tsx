@@ -79,9 +79,13 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   useEffect(() => {
     let live = true;
     setState({ status: 'loading' });
-    void reads.current.run(read, next => {
-      if (live) setState(next);
-    });
+    void reads.current.run(
+      read,
+      next => {
+        if (live) setState(next);
+      },
+      { restart: true },
+    );
     return () => {
       live = false;
     };
@@ -100,13 +104,12 @@ export function BudgetsSettings({ connection, client, deviceTimeZone }: BudgetsS
   // A login added, removed, renamed or signed out somewhere else is capped here at once. A login's `status` comes much more often and
   // changes nothing on this page, so it is left out. The editors keep what was typed in them: only the failed read is skipped.
   useReread(client, [whenEvent(LoginChanged, changed => changed.change !== 'status')], async call => {
+    // A background read that fails changes nothing (the first read, still on its way, is not called failed because of it); the
+    // answer of a computer the page has left is never drawn.
     await reads.current.run(
       () => read(call),
-      next => {
-        // The answer of a computer the page has left is never drawn.
-        if (call.signal.aborted) return;
-        setState(previous => (next.status === 'failed' && previous.status === 'ready' ? previous : next));
-      },
+      next => setState(next),
+      { background: true, signal: call.signal },
     );
   });
 

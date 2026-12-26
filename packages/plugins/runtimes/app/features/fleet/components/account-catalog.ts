@@ -10,8 +10,9 @@
  */
 
 import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
+import { useReadTickets } from '@ferretry/app';
 import { type ReadPress, readPress } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   type ComponentCatalog,
   ComponentCatalogSchema,
@@ -101,19 +102,21 @@ export interface UseAccountCatalog {
   readonly press: () => Promise<AccountCatalogRead>;
 }
 
-/** The catalogue for one machine, read on mount and on demand. A newer read always wins. */
+/**
+ * The catalogue for one machine, read on mount and on demand. A read counts when it LANDS WELL: a later read (a press, a reload)
+ * retires the earlier ones, and a background read that fails changes nothing, so the first read still on its way is not thrown away.
+ */
 export function useAccountCatalog(client: LiveRuntimesClient): UseAccountCatalog {
   const [read, setRead] = useState<AccountCatalogRead>({ kind: 'loading' });
-  const generation = useRef(0);
+  const tickets = useReadTickets();
   const load = useCallback(
     async (press: ReadPress): Promise<AccountCatalogRead> => {
-      generation.current += 1;
-      const mine = generation.current;
+      const mine = tickets.start({ restart: true });
       const next = await readAccountCatalog(client, press);
-      if (mine === generation.current) setRead(next);
+      if (tickets.land(mine)) setRead(next);
       return next;
     },
-    [client],
+    [client, tickets],
   );
   const reload = useCallback((): Promise<AccountCatalogRead> => load({}), [load]);
   const press = useCallback((): Promise<AccountCatalogRead> => load(readPress(true)), [load]);
@@ -123,11 +126,10 @@ export function useAccountCatalog(client: LiveRuntimesClient): UseAccountCatalog
   // Changed anywhere else and read again; a re-read that fails keeps the catalogue on screen.
   // The logins' names are in it (who a runtime belongs to), so a login added, removed or renamed counts; a login's `status` does not.
   useMachineChanges(client, ['runtimes', 'catalogue', 'loginList'], () => {
-    generation.current += 1;
-    const mine = generation.current;
-    // A background read: never the passkey dialog.
+    const mine = tickets.start();
+    // A background read: never the passkey dialog. One that fails changes nothing.
     void readAccountCatalog(client, { quiet: true }).then(next => {
-      if (mine === generation.current && next.kind === 'ready') setRead(next);
+      if (next.kind === 'ready' && tickets.land(mine)) setRead(next);
     });
   });
   return { read, reload, press };

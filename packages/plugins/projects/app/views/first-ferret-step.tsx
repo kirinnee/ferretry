@@ -17,6 +17,7 @@ import {
   type ChoiceListOption,
   daemonOfClient,
   daemonHomeHref,
+  useReadTickets,
   useReread,
   useScreenHref,
   whenEvent,
@@ -103,45 +104,59 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const held = useRef<Attempt | undefined>(readAttempt(storage(), daemon));
   const working$ = useRef(false);
 
+  /** The tools LIST: the first read and every event read share one rule (a read counts when it LANDS WELL, with a higher number than the last drawn). */
+  const lists = useReadTickets();
+  /** What an event read drew while the first read was still on its way: the first read then takes this list, never the older one. */
+  const heard = useRef<readonly ReadyRuntime[] | undefined>(undefined);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     let live = true;
     setRead({ kind: 'reading' });
+    heard.current = undefined;
+    const mine = lists.start({ restart: true });
     // A read nobody asked for is quiet: it never raises a passkey prompt. A scan that fails is "nothing found" (a new empty
     // project is still offered); a runtimes read that fails is said, with Try again, because "no tool ready" would be untrue.
-    Promise.all([
-      client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined),
+    const scanned = client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined);
+    const listed = Promise.all([
       // The owner's own names come only to a reader that asks for them.
       client.call<unknown>(RUNTIMES_ROUTE, { quiet: true, query: WITH_NAMES }),
       client.call<unknown>('GET /v1/logins', { quiet: true }).then(loginsFrom, () => undefined),
-    ]).then(
-      ([scan, runtimesAnswer, logins]) => {
-        if (!live) return;
-        const runtimes = readyRuntimes(runtimesAnswer, logins);
-        setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
-        host.current?.ready();
-      },
-      () => {
-        if (!live) return;
+    ])
+      .then(([runtimesAnswer, logins]) => ({ runtimes: readyRuntimes(runtimesAnswer, logins) }))
+      .catch(() => undefined);
+    Promise.all([scanned, listed]).then(([scan, list]) => {
+      if (!live) return;
+      // This read's own list is drawn only when it is the newest to land; a newer list an event read already drew stands instead.
+      const drawn = list !== undefined && lists.land(mine);
+      const runtimes = drawn ? list.runtimes : (heard.current ?? list?.runtimes);
+      if (runtimes === undefined) {
+        // Failed, and no event read has a list either: say so (Try again).
         setRead({ kind: 'failed' });
-        host.current?.ready();
-      },
-    );
+      } else {
+        setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
+      }
+      host.current?.ready();
+    });
     return () => {
       live = false;
     };
-  }, [client, attempt]);
+  }, [client, attempt, lists]);
 
   // A tool that became ready while this page is open (a login added, a sign-in finished) is offered at once. Only the runtimes are read
   // again, in the background; the folders found, the prompt and the tool already chosen stay. A read that fails leaves the list.
   useReread(client, [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0)], async call => {
+    // A read that fails throws here and changes nothing: the first read, still on its way, is not thrown away for it.
+    const mine = lists.start();
     const [runtimesAnswer, logins] = await Promise.all([
       client.call<unknown>(RUNTIMES_ROUTE, { ...call, query: WITH_NAMES }),
       client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => undefined),
     ]);
     const runtimes = readyRuntimes(runtimesAnswer, logins);
-    // The answer of a computer the page has left is never drawn.
-    if (call.signal.aborted) return;
+    // The answer of a computer the page has left is never drawn; nor an older list over a newer one.
+    if (call.signal.aborted || !lists.land(mine)) return;
+    // Kept for the first read, when it lands after this: it takes this list, and its own folders.
+    heard.current = runtimes;
     setRead(previous => (previous.kind === 'read' ? { ...previous, runtimes } : previous));
   });
 
