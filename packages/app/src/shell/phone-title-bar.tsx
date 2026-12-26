@@ -65,6 +65,11 @@ const sameWords = (a: string, b: string): boolean => a.trim().toLowerCase() === 
 function usePageDrawsOwnH1(title: string | undefined): boolean {
   const [own, setOwn] = useState(false);
   useLayoutEffect(() => {
+    // No title to compare (a wide screen, a ferret's own page: no bar is drawn): nothing to mark and nothing to watch, so a chat that streams pays nothing.
+    if (title === undefined) {
+      setOwn(false);
+      return undefined;
+    }
     const main = document.querySelector('[data-slot="main"]');
     if (main === null) return undefined;
     const read = (): void => {
