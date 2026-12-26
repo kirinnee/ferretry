@@ -44,7 +44,7 @@ export class AgendaFleet {
       daemon => this.#refreshers.get(daemon)?.(),
     );
     // The answers a previous page left in the outbox are tried now, and again whenever the browser says it is online.
-    void this.answers.outbox.start();
+    void this.answers.start();
     watchOnline(this.answers.outbox);
   }
 

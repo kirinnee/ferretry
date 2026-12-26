@@ -31,6 +31,7 @@ import { PlaceSearch, type SearchOpen } from './place-search.tsx';
 import { PlacesNav } from './places-nav.tsx';
 import { RequestsPlace } from './requests-place.tsx';
 import { TopicsPlace } from './topics-place.tsx';
+import { WaitingAnswers } from './waiting-answers.tsx';
 
 export interface PlacesPageProps {
   readonly runtime: AgendaRuntime;
@@ -123,6 +124,7 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
       {deck !== null ? null : (
         <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} topicsOff={topicsOff} />
       )}
+      {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
       {deckNote === null || deck !== null ? null : (
         <p className="fy-asks__status" data-deck-note="" role="status">
           {deckNote}
