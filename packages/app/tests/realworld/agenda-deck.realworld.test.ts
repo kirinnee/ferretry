@@ -253,10 +253,8 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   const before = await places();
   if (before.box === null || before.last === null || before.head === null) throw new Error('the item is not drawn');
   expect(before.head.bottom - before.head.top, 'one line of head').toBeLessThanOrEqual(56);
-  expect(
-    before.box.bottom - before.box.top,
-    'one row of answers, one line of message box and its row',
-  ).toBeLessThanOrEqual(168);
+  // 52 px of answers, and the box as in the chat: the words, its buttons under them, and the row of readouts (160 px).
+  expect(before.box.bottom - before.box.top, 'one row of answers and the message box').toBeLessThanOrEqual(212);
   expect(before.box.bottom, 'the message box is on the screen').toBeLessThanOrEqual(before.screen);
   expect(before.last.bottom, 'the item is longer than its place').toBeGreaterThan(before.box.top);
   for (let pull = 0; pull < 4; pull += 1) {

@@ -85,6 +85,12 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26). */
+@media (max-width: 767.98px) {
+  .fy-ask-head__words {
+    -webkit-line-clamp: 3;
+  }
+}
 .fy-ask-head__title[data-whole] .fy-ask-head__words {
   -webkit-line-clamp: none;
 }
@@ -517,9 +523,8 @@
 .fy-ask-reply [data-about-ask='on'] {
   display: none;
 }
-/* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
-   options come up sooner. */
-.fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
+/* A panel with nothing to say takes no room, so the options come up sooner. */
+.fy-ask-reply .fy-panel:empty {
   display: none;
 }
 @media (max-width: 639.98px) {
@@ -558,13 +563,6 @@
     max-width: none;
     height: 44px;
     min-height: 44px;
-  }
-  /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
-  .fy-ask-reply
-    .fy-composer[data-composer-layout='phone'][data-composer-empty]
-    .fy-composer-row
-    .fy-composer-dock[data-composer-dock] {
-    flex-direction: row;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);
