@@ -29,6 +29,7 @@ export function loginNoticeReader(deps: ReaderDeps): LoginNoticeReader {
         ...(login.label === undefined ? {} : { label: login.label }),
         ...(login.signInCounter === undefined ? {} : { signInCounter: login.signInCounter }),
         ...(login.ended === undefined ? {} : { ended: login.ended }),
+        ...(login.sharedWithTerminal ? { terminal: true as const } : {}),
         ...(login.ended === undefined ? {} : { waiting: waiting.get(login.id) ?? 0 }),
         ...(deps.tokenIssuedAt(login.id) === undefined ? {} : { tokenIssuedAt: deps.tokenIssuedAt(login.id) }),
       }));

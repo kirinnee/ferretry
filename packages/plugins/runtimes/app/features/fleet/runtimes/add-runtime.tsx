@@ -21,9 +21,9 @@ import {
 } from '../../../../contract/index.ts';
 import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
 import { harnessAbout } from '../../../lib/harness-about.ts';
-import { loginWords } from '../../../lib/login-words.ts';
+import { loginWords } from '../../../../contract/index.ts';
 import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
-import { freshName, nameTaken, runtimeWords } from '../../../lib/runtime-words.ts';
+import { freshName, nameTaken, runtimeWords } from '../../../../contract/index.ts';
 import { Button, cn, SelectBox } from '../../../ui.ts';
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';

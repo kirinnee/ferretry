@@ -21,6 +21,7 @@ import { clockOfInstant, useScreenHref } from '@ferretry/app';
 import { ferretryChip, stripFraming } from '../chat/message-framing.ts';
 import type { PeerFrom } from '../chat/peer-message.ts';
 import { peerPreview } from '../chat/peer-preview.ts';
+import { HandoffFiles, useHandoffSource, useOwnMessageFiles } from '../chat/handoff-message.tsx';
 import type { ResolvedAgent } from '@ferretry/app';
 import type { TranscriptEntry } from '../chat/transcript-entries.ts';
 import { Markdown } from '@ferretry/app';
@@ -147,7 +148,12 @@ export function PeerMessageRow({
   readonly text?: string;
 }) {
   const surface = useReferenceSurface();
-  const words = body === undefined ? stripFraming(entry.text).body : text;
+  const framed = body === undefined ? stripFraming(entry.text).body : '';
+  // A short message with files names them in a list under the words (the delivered copies): the words and the files, never the path.
+  // A ferret's words are Markdown and are never offered to the panels that draw the OWNER's words.
+  const files = useOwnMessageFiles(framed, entry.send);
+  const filesSource = useHandoffSource();
+  const words = body === undefined ? (files?.message ?? framed) : text;
   const name = displayCallsign(peer.name);
   const agent = provedPeer(surface, peer);
   const kind = KIND_LABEL[peer.kind];
@@ -183,7 +189,17 @@ export function PeerMessageRow({
         )}
       </header>
       <PeerBody detailId={detailId} open={open} preview={preview} truncated={truncated}>
-        {body ?? <Markdown className="fy-peer-body" text={stripFraming(entry.text).body} {...surface} />}
+        {body ??
+          (files === null ? (
+            <Markdown className="fy-peer-body" text={framed} {...surface} />
+          ) : (
+            <>
+              {files.message.trim() === '' ? null : (
+                <Markdown className="fy-peer-body" text={files.message} {...surface} />
+              )}
+              <HandoffFiles attachments={files.attachments} source={filesSource} />
+            </>
+          ))}
       </PeerBody>
       {/* The whole foot is ONE row — the controls at the left, the time and ticks pushed to the right
           (`MessageFooter`'s `lead`, the handoff's "via turn file" move) — where each used to take a

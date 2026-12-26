@@ -52,15 +52,38 @@ const sleeper = (): number => {
 /**
  * A made-up child that stands alone in its own process group (its number is its group's) and writes "T" to `mark` when it is sent
  * TERM; a KILL ends it with no mark. It waits for its `sleep` (never runs it in front), so the trap answers at once, not after a second.
+ *
+ * It is handed back only once its trap STANDS: the child sets the trap first and then writes "ready" to a file of its own, and this
+ * waits for that word. A TERM that came before the trap would end it by TERM's ordinary effect with no "T" (a busy machine, seen once).
+ * A child that ends first, or says nothing within `TRAP_WAIT_MS`, fails the test HERE, before any line is typed.
  */
+const TRAP_WAIT_MS = 10_000;
 const trapper = (mark: string): number => {
+  const ready = `${mark}.ready`;
   const child = Bun.spawn(
-    ['setsid', 'sh', '-c', `trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1 & wait $!; done`],
+    [
+      'setsid',
+      'sh',
+      '-c',
+      `trap 'echo T > "${mark}"; exit 0' TERM; echo ready > "${ready}"; while :; do sleep 1 & wait $!; done`,
+    ],
     {
       stdio: ['ignore', 'ignore', 'ignore'],
     },
   );
   kids.push(child);
+  const readyWord = (): string => {
+    try {
+      return readFileSync(ready, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  };
+  for (let waited = 0; readyWord() !== 'ready'; waited += 50) {
+    if (!alive(child.pid)) throw new Error('the made-up child ended before its trap stood');
+    if (waited >= TRAP_WAIT_MS) throw new Error('the made-up child did not say its trap stands');
+    Bun.sleepSync(50);
+  }
   return child.pid;
 };
 

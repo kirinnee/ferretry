@@ -795,6 +795,9 @@ test('login capability, sign-in and empty discovery prevent native launch, and i
 
 test('native runtime compatibility is checked before any login status or credential-store read', async () => {
   const f = await fixture();
+  // The daemon's own first reading of the runtimes (to tell the views what moves) is over before the reads are watched.
+  await f.host.settle();
+  await new Promise(resolve => setTimeout(resolve, 0));
   let reads = 0;
   const destinations: string[] = [];
   f.logins.get = async () => {

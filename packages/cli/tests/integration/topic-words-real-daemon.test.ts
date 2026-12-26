@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
+ * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `plugins/agenda/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
  * and does what it says with the REAL `fy` against a REAL `fyd`: makes a topic, raises a choice and a to-do from the shapes
  * the text names (`fy agenda add --file`), reads them again with `fy agenda all`, rewrites one whole with `fy agenda put`
  * (the refusal of a rewrite that names nothing says the command), takes his answer as the next round, and finishes with
@@ -79,7 +79,7 @@ topic: ${topic}
 title: The fence plan is written
 about: The plan is on the topic.
 where: It is done.
-need: not-needed
+need: "Press Got it."
 tabs: not-needed
 after: Nothing; he can close it.
 `;

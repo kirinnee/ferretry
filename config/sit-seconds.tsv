@@ -41,6 +41,8 @@
 5.3	packages/plugins/loops/tests/sit/round-show.sit.test.ts
 4.5	packages/plugins/loops/tests/sit/watch.sit.test.ts
 5.3	packages/plugins/onboarding/tests/sit/builtin-first-run.sit.test.ts
+# tools-password (the password part): a few seconds, one real child per row; estimate until a full run reports it.
+3.0	packages/plugins/onboarding/tests/sit/tools-password.sit.test.ts
 2.6	packages/plugins/projects/tests/sit/existing-repos.sit.test.ts
 2.5	packages/plugins/projects/tests/sit/rename.sit.test.ts
 7.1	packages/plugins/relocate/tests/sit/import.sit.test.ts

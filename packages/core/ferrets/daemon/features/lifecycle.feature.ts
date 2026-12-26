@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import {
   ApiError,
   type CallContext,
@@ -23,6 +24,12 @@ import { callerFerret, causeActorOf, resumeActorOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
+const AutoPreviewBodySchema = z.strictObject({
+  model: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  effort: z.string().min(1).optional(),
+});
+
 const principalOf = (call: CallContext): string => `http:${call.actor}`;
 
 function register(f: FerretsContext): FeatureContribution | undefined {
@@ -170,6 +177,21 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         if (summary === undefined)
           throw new ApiError(404, `no start by this daemon carries request id ${JSON.stringify(id)}`, 'not-found');
         return jsonResponse(summary);
+      },
+      // What `fy new --auto` would use, said BEFORE it starts: the same right as a start, reads only, writes and spends nothing.
+      'POST /v1/ferrets/auto-preview': async call => {
+        await ready();
+        const asked = AutoPreviewBodySchema.safeParse(parseJson(await call.request.text()));
+        if (!asked.success)
+          throw new ApiError(400, 'the preview takes only a model, a harness and an effort', 'bad_request');
+        return jsonResponse(
+          await service.previewAuto({
+            by: callerIsAgent(call) ? 'ferret' : 'owner',
+            ...(asked.data.model === undefined ? {} : { model: asked.data.model }),
+            ...(asked.data.harness === undefined ? {} : { harness: asked.data.harness }),
+            ...(asked.data.effort === undefined ? {} : { effort: asked.data.effort }),
+          }),
+        );
       },
       'POST /v1/ferrets/:ferretId/stop': async call => {
         refuseSharedName(call);

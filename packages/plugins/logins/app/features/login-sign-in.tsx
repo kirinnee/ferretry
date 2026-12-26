@@ -23,6 +23,7 @@ import {
   type HarnessLoginFlow,
   type LoginView,
   MISSING_TOOL_SLOT,
+  chipNames,
 } from '../../contract/index.ts';
 import { refusalSentence, type LoginsClient } from '../lib/client.ts';
 import type { LoginPanelWording } from '../lib/harness-login-model.ts';
@@ -36,7 +37,7 @@ import {
   submitLoginSignInCode,
   switchLoginSignInToLink,
 } from '../lib/harness-login-api.ts';
-import { finishSignInLabel, loginName, signedInSentence, signInCoverage } from '../lib/logins-view.ts';
+import { finishSignInLabel, signedInSentence, signInCoverage } from '../lib/logins-view.ts';
 import { Button, ChangeApplyPanel, useChangeAuthority } from '../ui.ts';
 import { ClaudeLoginPanel } from './claude-login-panel.tsx';
 import { CodexLoginPanel } from './codex-login-panel.tsx';
@@ -309,7 +310,7 @@ export function LoginSignIn({
     finishLabel: finishSignInLabel(login),
   };
   const common = {
-    accountLabel: title ?? loginName(login),
+    accountLabel: title ?? chipNames([login])[0] ?? login.id,
     loginId: login.id,
     busy,
     refusal,

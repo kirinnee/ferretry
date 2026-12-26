@@ -7,14 +7,14 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 /**
  * THE ONE-ITEM RULE IS TRUE, end to end and offline: a question the owner asks beside the work ends as ONE item they can
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
- * are the ones `core/asks/instructions/agenda.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
+ * are the ones `plugins/agenda/instructions/agenda.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
  * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
  * `fy agenda put <id> --file f --still-true …` with the answer in `where`. (No topic fits: the small-questions flow, `small-questions-real-daemon.test.ts`.)
  */
 
 setDefaultTimeout(180_000);
 
-const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
+const ASKS_RULE = join(import.meta.dir, '../../../plugins/agenda/instructions/agenda.md');
 
 let daemon: RealDaemon;
 let scratch: string;
@@ -47,7 +47,7 @@ topic: ${topic}
 title: Why the launch is a Tuesday
 about: He asked beside the work why the launch is a Tuesday.
 where: ${FIRST_WHERE}
-need: not-needed
+need: "Press Got it."
 tabs: not-needed
 after: Nothing; he can close it.
 `;
@@ -136,7 +136,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       '--file',
       await file('a2.yaml', second),
       '--still-true',
-      'about',
+      'about,need',
     ]);
     expect([answered.code, answered.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('Thursday clashes');
@@ -159,7 +159,7 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       '--file',
       await file('a3.yaml', third),
       '--still-true',
-      'about',
+      'about,need',
     ]);
     expect([again.code, again.err]).toEqual([0, '']);
     expect((await fy('owner', ['topic', 'agenda', 'show', id])).out).toContain('two days to fix');

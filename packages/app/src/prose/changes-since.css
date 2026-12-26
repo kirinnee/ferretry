@@ -6,6 +6,28 @@
   gap: var(--gap-sm);
   min-width: 0;
 }
+/* Opened from the page's own menu: its title and its Close, in a box of its own, so it does not read as a part of the item. */
+.fy-changes:has(> .fy-changes__head) {
+  align-items: stretch;
+  padding: var(--gap-md);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--surface-2);
+}
+.fy-changes:focus {
+  outline: none;
+}
+.fy-changes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-changes__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
 .fy-changes__body {
   display: flex;
   flex-direction: column;

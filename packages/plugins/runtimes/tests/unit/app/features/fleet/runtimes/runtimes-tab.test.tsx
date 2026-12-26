@@ -6,7 +6,7 @@ import {
   type RuntimeView,
 } from '../../../../../../contract/index.ts';
 import { launchHref, RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
-import { runtimeWords } from '../../../../../../app/lib/runtime-words.ts';
+import { runtimeWords } from '../../../../../../contract/index.ts';
 import { conversationsHref } from '../../../../../../app/lib/conversations-link.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, mount, must } from '../../../../support/dom.ts';
@@ -154,6 +154,10 @@ describe('Runtimes tab list', () => {
     expect(rowNames(view.container)).toEqual(['claude-default', 'codex-work']);
     const row = must(view.container.querySelector<HTMLElement>('[data-runtime-card="codex-work"]'), 'the row');
     expect(text(row, '[data-runtime-reason]')).toBe('Signed out');
+    // The ONE short name of the login, its tool as the badge, and the state beside them: never a composed "tool · source".
+    expect(text(row, '[data-runtime-row] .sr-only')).toMatch(/^ChatGPT( \d+)?, Codex$/);
+    expect(text(row, '[data-runtime-harness]')).toBe('Codex');
+    expect(row.textContent).not.toContain('·');
     expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
     expect(row.querySelector('[data-runtime-help="sign-in"]')?.getAttribute('href')).toBe(
       '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins/codex-work',
@@ -161,6 +165,7 @@ describe('Runtimes tab list', () => {
     expect(row.querySelector('[data-disable-toggle]'), 'a switch is for what can start').toBeNull();
     const ready = must(view.container.querySelector<HTMLElement>('[data-runtime-card="claude-default"]'), 'ready');
     expect(ready.querySelector('[data-runtime-reason]')).toBeNull();
+    expect(text(ready, '[data-runtime-row] .sr-only')).toMatch(/^Claude.*, Claude Code$/);
     expect(ready.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
   });
@@ -172,7 +177,11 @@ describe('Runtimes tab list', () => {
     });
     const view = await open({ routes: reads([orphan]) });
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(1);
-    expect(text(view.container, '[data-runtime-card="orphan"]')).toContain('Claude Code login');
+    // The login the list does not hold is named from the runtime itself: its account word alone, never "… login".
+    expect(runtimeWords([orphan], [], [orphan]).get('orphan')?.login).toBe('Claude');
+    const card = text(view.container, '[data-runtime-card="orphan"]');
+    expect(card).toContain('Claude');
+    expect(card).not.toMatch(/Claude Code login|Codex login/u);
     expect(view.container.textContent).not.toContain('Unknown login');
     expect(view.container.textContent).not.toContain('gone');
     await view.unmount();

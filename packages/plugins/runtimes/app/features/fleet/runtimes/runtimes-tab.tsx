@@ -10,7 +10,7 @@
  * picked, so the person still chooses the folder and says what they want; it is a click, never a load.
  */
 
-import { type RuntimeWords, nameIn, runtimeWords } from '../../../lib/runtime-words.ts';
+import { type RuntimeWords, nameIn, runtimeWords } from '../../../../contract/index.ts';
 import type { UsageAccountView } from '@ferretry/plugin-usage/contract';
 import { Fold, Loading, LoginUsage } from '@ferretry/app/ui';
 import { daemonHomeHref } from '@ferretry/app';
