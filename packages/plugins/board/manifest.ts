@@ -104,7 +104,6 @@ const ANSWERS = defineState({
   schema: AnswersFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
-/** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
 /** Each ferret's own recorded work mode (`state/board/modes.json`); a recorded value always wins over "on". */
 const MODES = defineState({
   name: 'modes',
@@ -113,6 +112,7 @@ const MODES = defineState({
   format: MODES_FILE_FORMAT,
   schema: ModesFileSchema,
 });
+/** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
 const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({

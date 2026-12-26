@@ -1,5 +1,5 @@
 import { ANSWER_RIGHT, AsksPortV2, TopicsLive, TopicsModes } from '@ferretry/core-asks/contract/v2';
-import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import {
   CONVERSATION_MODES_SLOT,
   ConversationPort,
@@ -9,7 +9,7 @@ import {
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
 import { defineState } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
-import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
+import { ITEM_TOPIC_PAGE_SLOT, TOPICS, TOPICS_MODE_CHANGED_AUDIT } from './contract/index.ts';
 
 /**
  * Topics: the record of work that goes on for days and of facts needed again, as a plugin of its own. Step 2 of the untangling: this
@@ -51,7 +51,13 @@ export default definePlugin({
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
   hooks: {
-    takes: [{ hook: TopicsLive, key: 'topics' }, { hook: TopicsModes, key: 'topics' }, { hook: LaunchParts }],
+    takes: [
+      { hook: TopicsLive, key: 'topics' },
+      { hook: TopicsModes, key: 'topics' },
+      { hook: LaunchParts },
+      // A removed ferret takes its switch row with it (an archived one keeps it: a ferret that comes back keeps what the owner pressed).
+      { hook: FerretChanged },
+    ],
   },
   // Topics mode: each ferret's own recorded switch (`state/topics/modes.json`), written only when somebody presses it.
   data: { state: [MODES] },
@@ -79,7 +85,8 @@ export default definePlugin({
         caller: 'any',
         capability: ANSWER_RIGHT,
         noStore: true,
-        audit: { skip: 'a switch is stored with its time; nothing it holds is read' },
+        // It opens and shuts a right (the merge grant), so it is recorded, as Agenda's and Work's are.
+        audit: { record: TOPICS_MODE_CHANGED_AUDIT },
         guard: { none: 'a boolean and a sentence' },
       }),
       route('POST /v1/topics', {

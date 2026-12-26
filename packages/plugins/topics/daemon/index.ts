@@ -43,6 +43,12 @@ export default implementDaemon(manifest, {
         'topics.live:topics': { live: true as const },
         // Asks asks at each topic a ferret makes whether its topics are on.
         'topics.modes:topics': { on: topicsOn },
+        'ferret.changed': ({ ferret, change }: { readonly ferret: string; readonly change?: string }) => {
+          if (change === 'removed')
+            void store
+              .forget(ferret)
+              .catch(error => kernel.log.warn(`topics could not forget the switch of ${ferret}: ${String(error)}`));
+        },
         'launch.parts': () => [{ id: 'topics-compaction', item: topicsCompactionPart }],
       },
       routes: {

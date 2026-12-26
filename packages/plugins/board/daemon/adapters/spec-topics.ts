@@ -56,14 +56,16 @@ export class AsksSpecTopics implements SpecTopics {
     }
   }
 
-  async fieldsOf(topic: AskRef, ferret?: string): Promise<TopicFields | undefined> {
+  async fieldsOf(topic: AskRef, ferrets?: readonly string[]): Promise<TopicFields | undefined> {
     const id = AskIdSchema.safeParse(topic.id);
     if (!id.success) return undefined;
     try {
       const found = await this.asks.topicFields?.(id.data);
       if (found === undefined) return undefined;
       // The ferret that sends the plan has Topics off (or it cannot be read): the stored word reads as "ask", as with the plugin off.
-      const shut = ferret !== undefined && !((await this.asks.topicsOnFor?.(ferret).catch(() => false)) ?? true);
+      let shut = false;
+      for (const ferret of ferrets ?? [])
+        if (!((await this.asks.topicsOnFor?.(ferret).catch(() => false)) ?? true)) shut = true;
       return { autonomy: shut && found.autonomy === 'own' ? 'ask' : found.autonomy, pinned: found.pinned };
     } catch {
       return undefined;

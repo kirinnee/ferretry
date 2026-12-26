@@ -15,7 +15,7 @@ export function createWorkModePanel(runtime: BoardRuntime) {
     const [on, setOn] = useState<boolean | undefined>(undefined);
     const [line, setLine] = useState('');
     // A helper follows its lead and shows no switch of its own.
-    const [helper, setHelper] = useState(false);
+    const [helper, setHelper] = useState<boolean | undefined>(undefined);
     useEffect(() => {
       if (subject === undefined) return;
       runtime
@@ -28,7 +28,7 @@ export function createWorkModePanel(runtime: BoardRuntime) {
       runtime.client
         .call('GET /v1/ferrets/:ferretId/work-mode', { params: { ferretId: subject } })
         .then(read => setOn(ModeReadingSchema.parse(read).enabled))
-        .catch(() => undefined);
+        .catch(() => setHelper(false));
     }, [subject]);
     const flip = useCallback(
       (next: boolean): void => {
@@ -48,7 +48,8 @@ export function createWorkModePanel(runtime: BoardRuntime) {
       },
       [subject],
     );
-    if (subject === undefined || helper) return null;
+    // Nothing is drawn until it is known whether this ferret is a helper (a helper follows its lead and shows no switch).
+    if (subject === undefined || helper !== false) return null;
     return (
       <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="work">
         <input

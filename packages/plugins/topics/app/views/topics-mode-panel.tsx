@@ -13,7 +13,7 @@ export function createTopicsModePanel(client: PluginClient) {
   return function TopicsModePanel({ subject }: PanelProps) {
     const [on, setOn] = useState<boolean | undefined>(undefined);
     const [line, setLine] = useState('');
-    const [helper, setHelper] = useState(false);
+    const [helper, setHelper] = useState<boolean | undefined>(undefined);
     useEffect(() => {
       if (subject === undefined) return;
       client
@@ -28,7 +28,7 @@ export function createTopicsModePanel(client: PluginClient) {
           }[];
           setHelper(list.find(row => row.id === subject)?.parent !== undefined);
         })
-        .catch(() => undefined);
+        .catch(() => setHelper(false));
     }, [subject]);
     const flip = useCallback(
       (next: boolean): void => {
@@ -48,7 +48,8 @@ export function createTopicsModePanel(client: PluginClient) {
       },
       [subject],
     );
-    if (subject === undefined || helper) return null;
+    // Nothing is drawn until it is known whether this ferret is a helper.
+    if (subject === undefined || helper !== false) return null;
     return (
       <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="topics">
         <input
