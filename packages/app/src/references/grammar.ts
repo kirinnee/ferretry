@@ -5,7 +5,7 @@
  *   `:agent`  `@file[:line[-end]]`  `&task`  `^attention`  `~loop`  `+project`  `%surface:key`
  *   `/skill` or `$skill`
  *
- * `^A3` is the attention sigil; the old `!A3` is still READ (an alias) and never written.
+ * `^A3` is the attention sigil; `!A3` and `?A3` are no reference (plain words).
  * `~L12` names a loop. It is lexical until the Loops plugin supplies a `loop` resolver: with none it is plain prose.
  *
  * A reference is a TOKEN, never a Markdown link. `[label](#fy-reference?…)`
