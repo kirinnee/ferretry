@@ -170,7 +170,7 @@ describe('the downlink unit', () => {
           turn: 3,
           reply: 'ready',
           words: { turn: 3, rev: 2, offset: 0, total: 5, text: 'hello', final: false },
-          last: { turn: 2, outcome: 'sent', sendId: 'abc:2' },
+          last: { turn: 2, outcome: 'sent', sendId: 'abc-2' },
           audio: { id: 4, samples: 3_200, last: false },
         },
         [packet(area, 1), packet(area, 2), packet(area, 3), packet(area, 4), packet(area, 5)],
@@ -282,7 +282,7 @@ describe('the downlink unit', () => {
       turn: 9_999,
       reply: 'loading',
       scanned: 4_000_000,
-      last: { turn: 9_998, outcome: 'cancelled', sendId: 'abcdef012345:9998', code: 'engine_overloaded' },
+      last: { turn: 9_998, outcome: 'cancelled', sendId: 'abcdef012345-9998', code: 'engine_overloaded' },
       audio: { id: 2_147_483_647, samples: 3_200, last: false, failed: 'reply_voice_failed' },
     };
     const packets = [packet(80), packet(80), packet(80), packet(80), packet(80)];

@@ -778,7 +778,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(other.textContent).toContain('Where we are');
   });
 
-  it('draws a held change with no "After you reply" line, since nothing is replied', async () => {
+  it('draws a held change with no line of what follows, since nothing is replied', async () => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, {
       type: 'agenda',
@@ -789,10 +789,37 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     } as never);
     world.daemon.agendas.A9 = SPEC_ROUND;
     const root = await open(tableOf(world), 'A9');
-    expect(root.textContent).not.toContain('After you reply');
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
     expect(labels(root)).toEqual(['Open in Settings']);
     const board = await open(setup(), 'A9');
-    expect(board.textContent).toContain('After you reply');
+    expect(board.querySelector('[data-agenda-after]')?.textContent).toMatch(/^Then: /u);
+  });
+
+  it('says nothing of what follows when nothing does', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda' });
+    world.daemon.agendas.A9 = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'got-it' }, after: 'Nothing more.' }] },
+      action: { type: 'got-it' },
+    } as never;
+    const root = await open(tableOf(world), 'A9');
+    expect(labels(root)).toEqual(['Got it']);
+    expect(root.textContent).not.toContain('Nothing more');
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
+  });
+
+  it('says what follows also where nothing but words answers', async () => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', howToResolve: undefined } as never);
+    world.daemon.agendas.A9 = {
+      ...SPEC_ROUND,
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'words' }, after: 'I start the work.' }] },
+      action: { type: 'words' },
+    } as never;
+    const root = await open(tableOf(world), 'A9');
+    expect(labels(root)).toEqual([]);
+    expect(root.querySelector('[data-ask-answer] [data-agenda-after]')?.textContent).toBe('Then: I start the work.');
   });
 
   it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
@@ -809,7 +836,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-recommend]')?.textContent).toContain(
       'Approve starts the work when you say yes.',
     );
-    expect(root.querySelector('[data-agenda-after]')?.textContent).toContain('Not now parks it');
+    const then = root.querySelector('[data-agenda-after]') as HTMLElement;
+    expect(then.textContent).toContain('Not now parks it');
+    // The item lies flat on its sheet: no card in it (only Sort quickly has one).
+    expect(root.querySelector('.fy-ask-sheet')?.classList.contains('kt-panel')).toBe(false);
+    // What follows is read before the buttons, and nothing stands below them.
+    const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+    expect(then.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(root.querySelector('.fy-ask-parts')?.lastElementChild).toBe(root.querySelector('[data-ask-answer]'));
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
     // The owner reads what the spec is for BEFORE the choices he is asked to make.

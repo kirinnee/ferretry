@@ -1,4 +1,4 @@
-/* THE CALL BAR (call-bar.tsx) and the question before a second call (end-call-ask.tsx). Theme tokens only. */
+/* THE CALL BAR (call-bar.tsx). Theme tokens only. */
 .fy-call-bar {
   align-items: center;
   background: var(--surface-2);
@@ -55,18 +55,6 @@
    Mute from landing on it. */
 :root .fy-call-bar__end {
   margin-inline-start: var(--gap-sm);
-}
-.fy-call-ask {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-md);
-  padding: var(--pad-panel, var(--gap-md));
-}
-.fy-call-ask p {
-  margin: 0;
-}
-.fy-call-ask > button {
-  min-height: max(var(--target-floor, 0px), 44px);
 }
 /* What did not go (call-notes.tsx): a second row of the bar, one short line per thing, so a refused turn is seen wherever the person is. */
 .fy-call-bar {

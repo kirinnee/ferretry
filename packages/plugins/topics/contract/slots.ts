@@ -32,6 +32,19 @@ export const TOPIC_PAGE_SLOTS = [
   TOPIC_LOG_SLOT,
 ] as const;
 
+/** What is on a topic that only its board knows; the page has a tab for a thing only where there is some of it. */
+export interface TopicHolds {
+  readonly tasks: boolean;
+  readonly watches: boolean;
+}
+
+/** What the page hands the health line, the one read of the topic's tasks that is always on the page. */
+export interface TopicHealthSlotProps {
+  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
+  readonly topic: string;
+  readonly onHolds: (holds: TopicHolds) => void;
+}
+
 /** What the page hands the Decisions panel: the items it has read already, so no panel reads the topic a second time. */
 export interface TopicDecisionsSlotProps {
   /** The topic's ask id (`A12`): the same text as the slot's `subject`. */

@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -36,6 +37,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { forgetKept, peekKept, putKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
+import { afterLine } from '../../lib/after-line.ts';
 import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from '../../lib/agenda-round.ts';
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -81,6 +83,7 @@ import {
   PanelSlot,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
+  useOverlayOwnChat,
   useProjectReferences,
   useReferenceSurface,
   useRouter,
@@ -88,6 +91,7 @@ import {
   WorkProse,
 } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
+import { DeckHeadContext } from '../deck/deck-head.ts';
 import { DeckReporter } from '../deck/deck-reporter.tsx';
 import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
@@ -211,6 +215,7 @@ export function AskPage({
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
+  const overOwnChat = useOverlayOwnChat();
   const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -250,6 +255,15 @@ export function AskPage({
   const [later, setLater] = useState<LaterState | null>(null);
   /** A Later's own refusal or doubt, in words. */
   const [laterNote, setLaterNote] = useState<string | null>(null);
+  /** The item has an earlier version, and whether the owner asked to see what changed since ("…" on top). */
+  const [hasChanges, setHasChanges] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const closeChanges = useCallback(() => {
+    // The keyboard goes back to where the comparison was asked for, unless it left it by itself.
+    const at = document.activeElement?.closest('[data-what-changed]');
+    at?.closest('[data-ask-page]')?.querySelector<HTMLElement>('[data-ask-more]')?.focus();
+    setChangesOpen(false);
+  }, []);
   /** The field for a time of the owner's own is open. */
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
@@ -391,8 +405,11 @@ export function AskPage({
   /** When a Later with no other word comes back: this device's own choice (Settings), the same as in the deck. */
   const sorting = useSortPreferences();
   const usualLater = (now: Date): Date => laterUntil(sorting.later, now);
-  /** In a deck whose owner chose the menu: the page's clock and "…" put the item off through the deck. */
-  const inMenu = deck?.laterAt !== undefined && sorting.show === 'menu';
+  /** In a deck the page's clock and "…" put the item off through the deck: its lock, its line, Change and Undo. */
+  const byDeck = deck?.laterAt !== undefined;
+  /** In Sort quickly nothing but the X can be pressed while an answer is on its way or the item is new. */
+  const deckHead = useContext(DeckHeadContext);
+  const still = deckHead?.still;
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   /** This page has put the round off once: its etag has moved, so the next Later reads it again. */
@@ -676,7 +693,7 @@ export function AskPage({
   if (subject === undefined) {
     return (
       <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
-        <article className="kt-panel fy-ask-sheet">
+        <article className="fy-ask-sheet">
           <AskHead
             closeLabel={closeLabel}
             onClose={onBack}
@@ -698,7 +715,7 @@ export function AskPage({
   if (topicsOff && subject.type === 'topic')
     return (
       <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
-        <article className="kt-panel fy-ask-sheet">
+        <article className="fy-ask-sheet">
           <AskHead closeLabel={closeLabel} onClose={onBack} title="Topics are off" />
           <p className="fy-ask-page__line" data-topics-off="" role="status">
             {TOPICS_OFF_LINE}
@@ -713,6 +730,8 @@ export function AskPage({
   const sendable =
     !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
+  // In a sheet that is not over THIS ferret's own chat (another ferret's chat, another page, a cold link) the head names the ferret.
+  const namesFerret = overOwnChat !== undefined && overOwnChat !== `${daemon}/${ferret ?? ''}` && who !== undefined;
   const drawn =
     shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
       ? {}
@@ -782,9 +801,13 @@ export function AskPage({
   const where = tabs.tabs.filter(isWhereTab);
   const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
   const given = tabs.tabs.filter(isLinksTab);
-  /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
+  /** A notice is read and a topic only stands there, so neither is put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
-    open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
+    open &&
+    shown !== undefined &&
+    shown.type !== 'notice' &&
+    shown.type !== 'topic' &&
+    (forms.planForm === undefined || shown.raiser === 'mcp');
   /**
    * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
    * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which
@@ -863,7 +886,6 @@ export function AskPage({
       () => setHint('Could not copy the link.'),
     );
   };
-  // In a deck the page draws "…" once (Skip, Copy link, Not needed) and no clock: the deck's one Later is its swipe, with its own bar, Change and Undo.
   /** What is on screen, in one word: the item's version and its round's. The deck puts off only what was seen. */
   const seenVersion = `${shown?.version ?? 0}:${readyRound?.etag ?? ''}`;
   const tools =
@@ -871,11 +893,13 @@ export function AskPage({
       <AskTools
         disabled={!sendable}
         laterAt={usualLater}
+        laterTitle={deckHead?.laterTitle}
+        onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onLater={
           canLater && deck === undefined
             ? at => void snooze(at, later)
-            : canLater && inMenu
+            : canLater && byDeck
               ? at => deck?.laterAt?.({ id, version: seenVersion }, at)
               : undefined
         }
@@ -886,9 +910,36 @@ export function AskPage({
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
         onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
       />
+    ) : hasChanges ? (
+      // A closed item is only read: what changed before it closed, and its link.
+      <AskTools
+        disabled
+        laterAt={usualLater}
+        laterTitle={deckHead?.laterTitle}
+        onChanges={() => setChangesOpen(true)}
+        onCopyLink={copyLink}
+        onOwnTime={() => undefined}
+      />
     ) : undefined;
-  // Nothing is replied to a held change, so no "After you reply" line.
-  const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
+  // What the answer brings, above the buttons. Nothing is replied to a held change, so it has no such line.
+  const after = heldChange || !open ? undefined : afterLine(readyRound?.agenda.rounds.at(-1)?.after);
+  /**
+   * An empty box "What I need from you" is never drawn (owner, 25 Dec 2026): a topic asks for nothing, and an item whose round is not read yet
+   * (or offers nothing here) has nothing to put in it. An item page's box has no heading of its own, and stands.
+   */
+  const asksSomething =
+    shown !== undefined &&
+    shown.type !== 'topic' &&
+    (itemPage !== undefined ||
+      sure ||
+      owned ||
+      choices.length > 0 ||
+      need !== undefined ||
+      after !== undefined ||
+      recommended.why !== undefined ||
+      shown.type === 'input' ||
+      olderForm.state !== 'none' ||
+      readyRound?.action.type === 'form');
   const changeShown =
     changeOpen &&
     open &&
@@ -952,19 +1003,14 @@ export function AskPage({
           words={changeWords}
         />
       ) : null}
-      {(inWords !== undefined || wordsAnswer) && !ownBox && sendable ? (
-        asking ? (
-          <p className="fy-ask-page__line" data-ask-asking="" role="status">
-            Send asks your question; this stays open.{' '}
-            <Button onClick={() => setDraftIs(() => 'answer')} size="sm" type="button" variant="quiet">
-              It is my answer
-            </Button>
-          </p>
-        ) : (
-          <p className="fy-ask-page__line" data-ask-in-words="">
-            {wordsAnswer ? 'Or answer in your own words below.' : 'Write your answer in the message box below.'}
-          </p>
-        )
+      {/* That words are an answer too is said by the message box itself ("Reply to ..."): no line repeats it. */}
+      {(inWords !== undefined || wordsAnswer) && !ownBox && sendable && asking ? (
+        <p className="fy-ask-page__line" data-ask-asking="" role="status">
+          Send asks your question; this stays open.{' '}
+          <Button onClick={() => setDraftIs(() => 'answer')} size="sm" type="button" variant="quiet">
+            It is my answer
+          </Button>
+        </p>
       ) : null}
       {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText) || text !== '') ? (
         <textarea
@@ -1120,8 +1166,16 @@ export function AskPage({
       inert={fresh}
       onKeyDown={onKeyDown}
     >
-      <article className="kt-panel fy-ask-sheet">
-        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
+      {/* Flat, from edge to edge, and the same in Sort quickly. */}
+      <article className="fy-ask-sheet">
+        <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools} />
+        {/* Whose it is and how it stands: small, and it scrolls away with the text. */}
+        <div className="fy-ask-state">
+          {namesFerret ? (
+            <p className="fy-ask-page__meta" data-ask-ferret="">
+              {who}
+            </p>
+          ) : null}
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
@@ -1136,9 +1190,20 @@ export function AskPage({
           {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
-        </AskHead>
+        </div>
         <AskReferences ferret={subject.from} runtime={runtime}>
-          <div className="fy-ask-parts">
+          <div className="fy-ask-parts" inert={still}>
+            {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
+            {subject.type === 'topic' || subject.type === 'agenda' ? (
+              <WhatChanged
+                door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
+                id={subject.id}
+                key={`${subject.type}:${subject.id}`}
+                kind={subject.type}
+                runtime={runtime}
+                version={shown === undefined ? '' : String(shown.version)}
+              />
+            ) : null}
             {deck === undefined ? <PressedBefore /> : null}
             {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
@@ -1225,6 +1290,7 @@ export function AskPage({
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
+                after={itemAnswers ? after : undefined}
                 onAsk={onAsk}
                 answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
@@ -1279,11 +1345,11 @@ export function AskPage({
                 </Button>
               </div>
             ) : null}
-            {!open || shown === undefined ? (
+            {!open || shown === undefined || !asksSomething ? (
               <>
                 {/* What another plugin drew for it stays readable: what was approved, or how it ended. */}
                 {card}
-                {need === undefined || owned || itemPage !== undefined ? null : (
+                {need === undefined || open || owned || itemPage !== undefined ? null : (
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 <div className="fy-ask-page__after">{note}</div>
@@ -1329,6 +1395,11 @@ export function AskPage({
               >
                 {need === undefined || owned || itemPage !== undefined ? null : (
                   <WorkProse docKey={`agenda:${id}:need`} text={need} />
+                )}
+                {after === undefined || itemAnswers ? null : (
+                  <p className="fy-ask-page__line" data-agenda-after="">
+                    {after}
+                  </p>
                 )}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
@@ -1395,11 +1466,6 @@ export function AskPage({
                 )}
               </AskNeed>
             )}
-            {after === undefined || !open ? null : (
-              <p className="fy-ask-page__line" data-agenda-after="">
-                After you reply: {after}
-              </p>
-            )}
             {more.map(tab => (
               <AskSection
                 docKey={`agenda:${id}:tab:${tab.name}`}
@@ -1411,22 +1477,12 @@ export function AskPage({
                 text={tab.body}
               />
             ))}
-            {/* After everything above it, so its arrival moves nothing. */}
-            {subject.type === 'topic' || subject.type === 'agenda' ? (
-              <WhatChanged
-                id={subject.id}
-                key={`${subject.type}:${subject.id}`}
-                kind={subject.type}
-                runtime={runtime}
-                version={shown === undefined ? '' : String(shown.version)}
-              />
-            ) : null}
           </div>
         </AskReferences>
       </article>
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
-        <div className="fy-ask-reply" data-ask-reply="">
+        <div className="fy-ask-reply" data-ask-reply="" inert={still}>
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
       ) : null}

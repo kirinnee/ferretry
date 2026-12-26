@@ -8,7 +8,7 @@ import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { type ReactNode, useState } from 'react';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
-import { TopicShell } from '../../support/app/topic-shell.tsx';
+import { HOLDS_ALL, TopicShell } from '../../support/app/topic-shell.tsx';
 import { summary, topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
@@ -32,7 +32,7 @@ const tab = (root: HTMLElement, id: string): HTMLElement =>
   root.querySelector<HTMLElement>(`[data-tab="${id}"]`) as HTMLElement;
 
 describe('reading the topic', () => {
-  it('says Reading, then draws the topic with its title, id and how long ago it moved', async () => {
+  it('says Reading, then draws the topic with its title and how long ago it moved, and not its number', async () => {
     const world = topicWorld();
     world.topic = topicRead({
       agendas: [summary(2, { state: 'answered', at: '2026-12-01T09:00:00.000Z' })],
@@ -40,7 +40,7 @@ describe('reading the topic', () => {
     });
     const root = await draw(world);
     expect(root.querySelector('h1')?.textContent).toBe('Ship the topic page');
-    expect(root.textContent).toContain('A1');
+    expect(root.textContent).not.toContain('A1');
     expect(root.textContent).toContain('Updated 3 h ago');
     expect(world.asked[0]).toMatchObject({ route: 'GET /v1/topics/:id', init: { params: { id: 'A1' } } });
   });
@@ -92,24 +92,44 @@ describe('reading the topic', () => {
   });
 });
 
+const tabsOf = (root: HTMLElement): (string | null)[] =>
+  [...root.querySelectorAll('[role="tab"]')].map(each => each.getAttribute('data-tab'));
+
 describe('the tabs', () => {
-  it('shows the five tabs, opens on Now, and a pick tells the address', async () => {
+  it('has every tab that holds something, opens on Now, and a pick tells the address', async () => {
     const world = topicWorld();
-    // a topic with no pages of its own: the five tabs and nothing else (the pages are tested in topic-pages-tabs.test.tsx)
-    world.topic = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
+    // a topic with no pages of its own (the pages are tested in topic-pages-tabs.test.tsx)
+    world.topic = topicRead({
+      topic: { ...topicRead().topic, tabs: [] },
+      agendas: [summary(2), summary(3, { state: 'answered' })],
+    });
     const picked: string[] = [];
-    const root = await draw(world, { onTab: next => void picked.push(next) });
-    expect([...root.querySelectorAll('[role="tab"]')].map(each => each.getAttribute('data-tab'))).toEqual([
-      'now',
-      'tasks',
-      'decisions',
-      'watches',
-      'log',
-    ]);
+    mounted = await mountShell(
+      <TopicShell panels={HOLDS_ALL}>
+        <TopicPage
+          now={NOW}
+          onBack={() => undefined}
+          onTab={next => void picked.push(next)}
+          runtime={world.runtime}
+          topic="A1"
+        />
+      </TopicShell>,
+    );
+    const root = mounted.container as HTMLElement;
+    expect(tabsOf(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
     expect(tab(root, 'now').getAttribute('aria-selected')).toBe('true');
     await click(root, '[data-tab="log"]');
     expect(tab(root, 'log').getAttribute('aria-selected')).toBe('true');
     expect(picked).toEqual(['log']);
+  });
+
+  it('has no tab for what the topic has none of, keeps an empty one that a link opened until it is left, and says no code', async () => {
+    const world = topicWorld();
+    const root = await draw(world, { tab: 'log' });
+    expect(tabsOf(root)).toEqual(['now', 'page:status', 'log']);
+    await click(root, '[data-tab="now"]');
+    expect(tabsOf(root)).toEqual(['now', 'page:status']);
+    expect(root.querySelector('.fy-topic__meta')?.textContent).not.toContain('A1');
   });
 
   it('opens on the tab the address names', async () => {
@@ -145,13 +165,15 @@ describe('Now', () => {
 
 describe('Tasks and Watches with no plugin to draw them', () => {
   it('say what is missing instead of an empty tab', async () => {
-    const root = await draw(topicWorld(), { tab: 'tasks' });
-    expect(root.querySelector('[data-empty="agenda.topic-tasks"]')?.textContent).toContain('no board');
-    await click(root, '[data-tab="watches"]');
+    const board = await draw(topicWorld(), { tab: 'tasks' });
+    expect(board.querySelector('[data-empty="agenda.topic-tasks"]')?.textContent).toContain('no board');
+    await mounted?.unmount();
+    const root = await draw(topicWorld(), { tab: 'watches' });
     expect(root.querySelector('[data-empty="agenda.topic-watches"]')?.textContent).toContain('No watch is running');
   });
 });
 
+type Holds = (holds: { readonly tasks: boolean; readonly watches: boolean }) => void;
 const probe =
   (name: string, drawn: Record<string, unknown>[]) =>
   (props: Record<string, unknown>): ReactNode => {
@@ -178,6 +200,8 @@ describe('the slots other plugins fill', () => {
     const root = mounted.container as HTMLElement;
     expect(root.querySelector('[data-slot="agenda.topic-health"] [data-probe="health"]')).not.toBeNull();
     expect(root.querySelector('[data-slot="agenda.topic-tasks"] [data-probe="tasks"]')).not.toBeNull();
+    const health = drawn.find(each => each.name === 'health') as unknown as { readonly onHolds: Holds };
+    await interact(() => health.onHolds({ tasks: true, watches: true }));
     await click(root, '[data-tab="watches"]');
     expect(root.querySelector('[data-slot="agenda.topic-watches"] [data-probe="watches"]')).not.toBeNull();
     expect(drawn.every(each => each.topic === 'A1' && each.subject === 'A1')).toBe(true);

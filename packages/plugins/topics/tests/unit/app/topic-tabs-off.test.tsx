@@ -8,8 +8,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
 import { mountShell } from '../../support/app/topic-mount.tsx';
-import { TopicShell } from '../../support/app/topic-shell.tsx';
-import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
+import { HOLDS_ALL, TopicShell } from '../../support/app/topic-shell.tsx';
+import { summary, topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -23,10 +23,13 @@ const ALL = ['now', 'tasks', 'decisions', 'watches', 'log'];
 
 const draw = async (off: readonly string[], tab: string | null = null): Promise<HTMLElement> => {
   const world = topicWorld();
-  // a topic with no pages of its own: the five tabs and nothing else
-  world.topic = topicRead({ topic: { ...topicRead().topic, tabs: [] } });
+  // a topic with no pages of its own that holds something for every tab: the five tabs and nothing else
+  world.topic = topicRead({
+    topic: { ...topicRead().topic, tabs: [] },
+    agendas: [summary(2), summary(3, { state: 'answered' })],
+  });
   mounted = await mountShell(
-    <TopicShell off={off}>
+    <TopicShell off={off} panels={HOLDS_ALL}>
       <TopicPage onBack={() => undefined} runtime={world.runtime} tab={tab} topic="A1" />
     </TopicShell>,
   );
@@ -60,7 +63,7 @@ describe('with one plugin off', () => {
       const root = await draw([plugin], tab);
       expect(shown(root)).toEqual(ALL.filter(each => each !== tab));
       expect(open(root)).toBe('now');
-      expect(root.querySelector('[role="tabpanel"]')?.id).toBe('fy-topic-panel-now');
+      expect(root.querySelector('[role="tabpanel"] [data-now]')).not.toBeNull();
       expect(root.querySelector('[data-empty]')).toBeNull();
       expect(root.querySelector('[role="tablist"]')?.textContent).not.toContain(word);
     });
@@ -96,7 +99,7 @@ describe('with several plugins off', () => {
 
   it('has only Now with all three off', async () => {
     const root = await draw(['agenda', 'board', 'loops'], 'decisions');
-    expect(shown(root)).toEqual(['now']);
-    expect(open(root)).toBe('now');
+    expect(root.querySelector('[role="tablist"]')).toBeNull();
+    expect(root.querySelector('[data-now]')).not.toBeNull();
   });
 });
