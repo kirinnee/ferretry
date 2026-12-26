@@ -17,7 +17,7 @@ interface Machine {
   readonly nix?: NixLook;
 }
 
-const LOOK = { ours: false, fits: true, prelude: [], end: [], install: { version: '2.36.1', sizeMb: 400 } } as const;
+const LOOK = { ours: false, fits: true, prelude: [], end: [], install: { version: '2.36.1', sizeMb: 400 } };
 const THERE: NixLook = { ...LOOK, there: true, way: 'nix' };
 const FRESH: NixLook = { ...LOOK, there: false, way: 'nix' };
 
