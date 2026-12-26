@@ -4,6 +4,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import manifest from '../manifest.ts';
 import { askFromUrl } from './features/requests/requests-model.ts';
+import { requestsBadgeOf } from './features/requests/requests-badge.ts';
 import { tappedAsks } from './features/requests/requests-seat.ts';
 import { lazyComponent } from './lazy.ts';
 
@@ -26,9 +27,9 @@ const requestsHost = lazyComponent<BackgroundViewProps>(
 );
 
 /**
- * Asks' app half (§2.2): where the owner answers an ask when the Agenda plugin is off — a "Waiting on you" screen across the
- * machine's ferrets, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer
- * through the core routes, and none draws when Agenda is on (Agenda is then how the owner sees asks).
+ * Asks' app half (§2.2): the Inbox of a machine whose Agenda is off, with its number: the Requests, and the questions and asks across the machine's
+ * ferrets, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer through the core
+ * routes, and none draws when the Agenda is on (its page is then the Inbox).
  *
  * It also owns the one Requests modal (`shell.background`, once per paired machine): the queue, the seat, the tap that names an
  * ask (`notificationOpened`, `openRequest`) and the dialog. Plugins give it cards through the shell's request seam.
@@ -57,6 +58,8 @@ export default provideToShell(
     },
   }),
   {
+    // The number on the Inbox while the Agenda is off: the Requests, the questions and the asks that wait, each once (`waiting-count.ts`).
+    navBadges: { inbox: ({ client }) => requestsBadgeOf(client) },
     // The Requests modal (react) loads when first drawn, like the views above; the shell draws a view as nodes.
     background: {
       requests: props => requestsHost(props) as ReactNode,

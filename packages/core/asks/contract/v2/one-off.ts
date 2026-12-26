@@ -197,6 +197,31 @@ export async function closeRequest(asks: OneOffAsks, key: string, close: CloseIn
   }
 }
 
+/** What the Log says of a twin: the question itself did not end. */
+const TWIN_NOTE = 'This only said again what the request says. The request is still open.';
+
+/**
+ * A request is said ONCE. An older build made a small agenda beside each one (its twin); this closes the twin and never touches the
+ * request. Only while the request itself is open and can be read: a twin that is the only one left to say it stays. Run it in the key's own
+ * queue. Resolves whether it closed one; a second run finds none and writes nothing. Total: a read or a close that fails leaves the twin.
+ */
+export async function closeTwin(asks: OneOffAsks, key: string): Promise<boolean> {
+  try {
+    const [twin] = (await asks.find({ key: oneOffKey(key), state: ['open'], limit: 1 })).rows;
+    if (twin === undefined) return false;
+    const [own] = (await asks.find({ key, state: ['open'], limit: 1 })).rows;
+    if (own === undefined || (await asks.show(own.id))?.state !== 'open') return false;
+    const version = (await asks.show(twin.id))?.version;
+    if (version === undefined) return false;
+    // The version is in the id: a twin that was opened again is closed again, never answered from the first close.
+    const requestId = `oneoff-twin:${twin.id}:v${version}`;
+    await asks.close(twin.id, { reason: 'withdrawn', note: TWIN_NOTE }, { requestId });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * A restart sweep for one producer: every request open under `prefix` whose key is not live when its turn comes is closed, each in its
  * key's own queue (see {@link RequestLine}). `live` is the producer's own word on a key, asked at close time and not before.
