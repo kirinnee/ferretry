@@ -92,8 +92,7 @@
   margin-top: 12px;
 }
 /* The refreshes: when | which logins | what it gives back. */
-.fy-together__colhead,
-.fy-together__row {
+.fy-together__colhead {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: baseline;
@@ -112,7 +111,12 @@
   padding: 0;
   list-style: none;
 }
+/* One line where it fits. Where it does not, the names drop to the next line WHOLE (never cut inside a word) with the room back beside them. */
 .fy-together__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
   padding-block: 3px;
   color: var(--muted);
   font-size: max(13px, var(--text-sm));
@@ -124,9 +128,12 @@
 }
 /* The names of the logins stand whole, on a second line where they must: "Room back: +64%" takes room, and a name cut to "em…" says nothing. */
 .fy-together__who {
-  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .fy-together__pts {
+  margin-inline-start: auto;
   font-weight: var(--weight-strong);
   text-align: end;
   white-space: nowrap;
