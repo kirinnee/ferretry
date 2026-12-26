@@ -18,29 +18,22 @@ const changed = (): void => {
   for (const listener of listeners) listener();
 };
 
-/** Says what was sent, for a few seconds. */
-export const noteAnswered = (sent: Sent | undefined): void => {
-  line = sentLine(sent);
+/** Says one line for a few seconds; the next one takes its place. */
+const say = (words: string): void => {
+  line = words;
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(clearAnswered, NOTICE_MS);
   changed();
 };
+
+/** Says what was pressed. */
+export const noteAnswered = (sent: Sent | undefined): void => say(sentLine(sent));
 
 /** Says that an item was put off, and until when: the page left it at once, so this line is where the owner reads the time. */
-export const noteLater = (title: string, at: string): void => {
-  line = `Later: ${title}. Back at ${at}.`;
-  if (timer !== undefined) clearTimeout(timer);
-  timer = setTimeout(clearAnswered, NOTICE_MS);
-  changed();
-};
+export const noteLater = (title: string, at: string): void => say(`Later: ${title}. Back at ${at}.`);
 
-/** Says that the owner's yes went through (the place the page goes back to reads "Approved: <title>"), for a few seconds. */
-export const noteApproved = (title: string): void => {
-  line = `Approved: ${title}`;
-  if (timer !== undefined) clearTimeout(timer);
-  timer = setTimeout(clearAnswered, NOTICE_MS);
-  changed();
-};
+/** Says that the owner's yes went through. */
+export const noteApproved = (title: string): void => say(`Approved: ${title}`);
 
 function clearAnswered(): void {
   if (timer !== undefined) clearTimeout(timer);

@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
-import { answeredNotice, clearAnswered } from '../../../../app/lib/answered-notice.ts';
+import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
 import { useRouter } from '../../../../app/shell.ts';
@@ -30,12 +30,10 @@ const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 let mounted: Mounted | null = null;
 beforeEach(() => {
   if (typeof globalThis.localStorage !== 'undefined') localStorage.clear();
-  clearAnswered();
 });
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
-  clearAnswered();
 });
 
 const choice = (n: number, over: Parameters<typeof full>[1] = {}) =>
@@ -180,10 +178,10 @@ describe('an answer the machine does not take', () => {
     await click(root, '[data-ask-close]');
     const rows = [...root.querySelectorAll('[data-ask]')].map(each => each.getAttribute('data-ask'));
     expect(rows).toEqual(['A1', 'A3']);
-    expect(root.textContent).toContain('This changed after you answered. Look at it again.');
+    expect(root.textContent).toContain('It changed.');
     await click(root, '[data-ask="A1"] button');
     expect(shown(root)).toBe('A1');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('This changed after you answered');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('It changed.');
     expect(slow.table.runtime.answers.outbox.refusals()).toEqual([]);
     // It can be answered again, and that is a new press with a new id.
     await click(root, '[data-answer="choice-0"]');
