@@ -120,7 +120,7 @@ describe.skipIf(!on)('a computer that does not answer never blocks the app', () 
             `no way on within ${LIMIT_MS} ms; the page said: ${(await texts(page, 'main')).join(' ').slice(0, 200)}`,
           ).toBeDefined();
           const buttons = await texts(page, '[data-dead-ways] button, [data-dead-ways] a, main button');
-          expect(buttons.some(words => /^(Try again|Reload|Pair again)$/u.test(words))).toBe(true);
+          expect(buttons.some(words => /^(Try again|Reload|Look now|Pair again)$/u.test(words))).toBe(true);
           expect(buttons).toContain('Pair another computer');
           expect(buttons).toContain('Remove this computer');
           const words = (await texts(page, 'main')).join(' ');

@@ -41,7 +41,7 @@ export type StopKind =
   | 'silent';
 
 /** What the page's one main button does. */
-type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new';
+type StopAction = 'pair-again' | 'reload' | 'look' | 'pair-new' | 'retry';
 
 export interface StopFacts {
   readonly kind: StopKind;
