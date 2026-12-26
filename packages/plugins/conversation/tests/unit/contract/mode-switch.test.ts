@@ -73,3 +73,15 @@ describe('the three sentences', () => {
     expect(partOfNote(old)).toBe('Agenda');
   });
 });
+
+describe('modeOnFor', () => {
+  const ferrets = (parents: Record<string, string | undefined>) => ({
+    get: async (id: string) => (id in parents ? ({ id, parent: parents[id] } as never) : undefined),
+  });
+  test('walks up to the ferret with no parent; a loop ends the walk and counts as on', async () => {
+    const { modeOnFor } = await import('../../../contract/mode-switch-wiring.ts');
+    const off = { recorded: async (id: string) => (id === 'lead' ? false : undefined) };
+    expect(await modeOnFor(off, ferrets({ lead: undefined, h: 'lead', hh: 'h' }))('hh')).toBe(false);
+    expect(await modeOnFor({ recorded: async () => undefined }, ferrets({ a: 'b', b: 'a' }))('a')).toBe(true);
+  });
+});

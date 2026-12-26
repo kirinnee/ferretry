@@ -1,5 +1,6 @@
-import { ANSWER_RIGHT, AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
-import { LaunchParts } from '@ferretry/core-ferrets/contract';
+import { ANSWER_RIGHT, AsksPortV2, TopicsLive, TopicsModes } from '@ferretry/core-asks/contract/v2';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { CONVERSATION_MODES_SLOT, ConversationPort, defineModesState } from '@ferretry/plugin-conversation/contract';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
 import { definePlugin, panel, route, screen, verb } from '@ferretry/kernel/manifest';
 import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
@@ -29,10 +30,16 @@ export default definePlugin({
   core: false,
   kinds: [],
 
-  needs: { asks: AsksPortV2 },
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
+  // Conversation (optional): the line a switch leaves for the ferret's next message goes through it.
+  uses: { conversation: ConversationPort },
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
-  hooks: { takes: [{ hook: TopicsLive, key: 'topics' }, { hook: LaunchParts }] },
+  hooks: {
+    takes: [{ hook: TopicsLive, key: 'topics' }, { hook: TopicsModes, key: 'topics' }, { hook: LaunchParts }],
+  },
+  // Topics mode: each ferret's own recorded switch (`state/topics/modes.json`), written only when somebody presses it.
+  data: { state: [defineModesState()] },
 
   instructions: [
     // An item and its topic together: only where both run. How a task and a topic meet is the Board's (`tasks-topics.md`).
@@ -44,6 +51,22 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // Topics mode: whether a ferret may make topics of its own (the switch Agenda and Work have, beside them in the ferret's Options).
+      route('GET /v1/ferrets/:ferretId/topics-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of one switch' },
+        guard: { none: 'a boolean and a sentence' },
+      }),
+      route('PATCH /v1/ferrets/:ferretId/topics-mode', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: ANSWER_RIGHT,
+        noStore: true,
+        audit: { skip: 'a switch is stored with its time; nothing it holds is read' },
+        guard: { none: 'a boolean and a sentence' },
+      }),
       route('POST /v1/topics', {
         ...read,
         capability: ANSWER_RIGHT,
@@ -61,6 +84,11 @@ export default definePlugin({
     ],
     // `fy topic …`: a topic is written WHOLE, from a file, with the etag the last read printed; no verb appends to it.
     cli: [
+      verb('topic mode', {
+        summary: 'switch topics mode for a ferret: whether it may make topics of its own',
+        args: [{ name: 'mode', help: 'on or off', optional: true }],
+        options: [{ flag: '--ferret <id>', help: 'the ferret to read or switch' }],
+      }),
       verb('topic new', {
         summary:
           'create a topic: premise, context and free-form tabs, from a file (refused when an open topic is near)',
@@ -129,6 +157,7 @@ export default definePlugin({
     panels: [
       // The topics of ONE ferret, beside its chat: a tab of the side panel, and on a phone of the row on top.
       panel('ferret.side', { id: 'topic', order: 9 }),
+      panel(CONVERSATION_MODES_SLOT, { id: 'ferret-topics-mode', order: 30 }),
       // A page of a topic inside an item of the Agenda (its `from-topic` tab).
       panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 }),
     ],

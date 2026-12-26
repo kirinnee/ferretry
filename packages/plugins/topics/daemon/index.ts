@@ -1,5 +1,13 @@
 import { NoEffectError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import {
+  modeOnFor,
+  type ModesStateFile,
+  modeSwitchRoutes,
+  modeSwitchServiceFor,
+  StateModeStore,
+  TOPICS_SWITCH,
+} from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { topicsCompactionPart } from './launch-parts.ts';
 
@@ -12,14 +20,28 @@ const unavailable = async (): Promise<never> => {
 };
 
 export default implementDaemon(manifest, {
-  build: ({ needs }) => {
+  build: ({ needs, uses, kernel }) => {
     const handlers = needs.asks.topicRoutes;
+    // Topics mode (per ferret): its own small file; a helper follows its lead; a switch that cannot be read counts as on.
+    const store = new StateModeStore(kernel.state, manifest.data.state[0] as unknown as ModesStateFile);
+    const topicsOn = modeOnFor(store, needs.ferrets);
+    const modes = modeSwitchServiceFor(
+      { key: 'topics', name: 'Topics mode', lines: TOPICS_SWITCH },
+      store,
+      needs.ferrets,
+      () => String(kernel.clock.now()),
+      () => uses.conversation.current(),
+      message => kernel.log.warn(message),
+    );
     return {
       hooks: {
         'topics.live:topics': { live: true as const },
+        // Asks asks at each topic a ferret makes whether its topics are on.
+        'topics.modes:topics': { on: topicsOn },
         'launch.parts': () => [{ id: 'topics-compaction', item: topicsCompactionPart }],
       },
       routes: {
+        ...modeSwitchRoutes('topics', modes, needs.ferrets),
         'POST /v1/topics': handlers?.['POST /v1/topics'] ?? unavailable,
         'GET /v1/topics': handlers?.['GET /v1/topics'] ?? unavailable,
         'GET /v1/topics/:id': handlers?.['GET /v1/topics/:id'] ?? unavailable,

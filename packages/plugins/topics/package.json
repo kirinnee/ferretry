@@ -19,6 +19,8 @@
     "@ferretry/app": "workspace:*",
     "@ferretry/core-asks": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/std": "workspace:*",
     "react": "^19.0.0",

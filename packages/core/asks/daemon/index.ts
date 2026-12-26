@@ -26,6 +26,7 @@ import {
   TopicActivity,
   AgendaModes,
   TopicsLive,
+  TopicsModes,
   type AskRef,
   type RequestMeta,
   type StandingTopicInput,
@@ -126,6 +127,11 @@ export default implementDaemon(manifest, {
     /** Agenda mode of one ferret, asked at each raise; on while the Agenda plugin is not there to ask. */
     const agendaOn = async (ferret: string): Promise<boolean> => {
       const modes = hooks.provider(AgendaModes, 'agenda');
+      return modes === 'unavailable' || (await modes.on(ferret));
+    };
+    /** Topics mode of one ferret, asked at each topic a ferret makes; on while the Topics plugin is not there to ask. */
+    const topicsOn = async (ferret: string): Promise<boolean> => {
+      const modes = hooks.provider(TopicsModes, 'topics');
       return modes === 'unavailable' || (await modes.on(ferret));
     };
     const topics = new TopicsService({
@@ -295,6 +301,7 @@ export default implementDaemon(manifest, {
         true,
         context.subFerrets,
         agendaOn,
+        topicsOn,
       ),
     );
     return {

@@ -65,6 +65,8 @@ export {
   AgendaModes,
   type AgendaModesSource,
   TopicsLive,
+  TopicsModes,
+  type TopicsModesSource,
   type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,

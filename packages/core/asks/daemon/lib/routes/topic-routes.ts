@@ -30,6 +30,7 @@ import {
 } from '../../../contract/v2/index.ts';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
+import { refuseTopicWhileOff, type TopicsOn } from '../topics-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
@@ -65,6 +66,8 @@ export function topicRoutes(
   subFerrets?: SubFerretDirectory,
   /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a Request). */
   agendaOn?: AgendaOn,
+  /** Whether topics are on for a ferret: off, its own new topic is refused, `newTopic` inside an item too. */
+  topicsOn?: TopicsOn,
 ) {
   const create =
     createWith ??
@@ -102,6 +105,7 @@ export function topicRoutes(
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
     if (!isOwner(by)) await refuseWhileOff(agendaOn, by);
+    if (!isOwner(by) && body.item.newTopic !== undefined) await refuseTopicWhileOff(topicsOn, by);
     headersHeld(by, { about: body.item.about });
     return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
@@ -109,6 +113,7 @@ export function topicRoutes(
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
+      if (!isOwner(actorId(call))) await refuseTopicWhileOff(topicsOn, actorId(call));
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       return jsonResponse(
         await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {

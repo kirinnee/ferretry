@@ -21,6 +21,15 @@ describe('workOnFor', () => {
     expect(await workOnFor(offFor('lead'), ferrets({ lead: undefined, helper: 'lead' }))('helper')).toBe(false);
   });
 
+  test('a helper of a helper follows the lead at the top', async () => {
+    const on = workOnFor(offFor('lead'), ferrets({ lead: undefined, helper: 'lead', deeper: 'helper' }));
+    expect(await on('deeper')).toBe(false);
+  });
+
+  test('a loop in the records ends the walk and counts as on', async () => {
+    expect(await workOnFor(offFor(), ferrets({ a: 'b', b: 'a' }))('a')).toBe(true);
+  });
+
   test('a switch that cannot be read counts as on', async () => {
     const broken = {
       recorded: async (): Promise<boolean | undefined> => {
