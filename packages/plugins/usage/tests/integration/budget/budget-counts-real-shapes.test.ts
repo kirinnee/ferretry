@@ -287,8 +287,14 @@ async function boot(specs: readonly Spec[], reportedZone?: string) {
       mtimeMs: 2,
     });
   };
-  const reached = () =>
+  const sent = () =>
     h.published.filter(entry => entry.event === 'usage.budget-reached').map(entry => entry.payload as { body: string });
+  /** The notice is told AFTER the tick, outside it (one login at a time): wait for it to be sent, a few turns at most. */
+  const reached = async (): Promise<{ body: string }[]> => {
+    for (let round = 0; round < 200 && sent().length === 0; round += 1)
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    return sent();
+  };
   /** The ferret stops at `seconds` (its state changes then), and the clock moves on by `ahead` ms. */
   const stopAt = async (id: string, seconds: number, ahead: number): Promise<void> => {
     const spec = specs.find(candidate => candidate.id === id);
@@ -321,7 +327,7 @@ test('Claude past its HARD limit: the running ferret is stopped, the finished on
     expect(standing?.budget.daily?.spentUsd).toBeCloseTo(3 * CLAUDE_REQUEST_USD, 2);
     expect(standing?.budget.level).toBe('over_hard');
     expect(w.fake.stops.map(stop => stop.ferret)).toEqual([ferretId('running')]);
-    expect(w.reached()).toHaveLength(1);
+    expect(await w.reached()).toHaveLength(1);
   } finally {
     await w.h.stop();
   }
@@ -406,8 +412,8 @@ test('a request with no price is SAID: the amount is at least, and the owner and
     // amount, as a floor.
     expect(w.fake.stops[0]?.reason).toContain('hard limit of $20.00');
     expect(w.fake.stops[0]?.reason).not.toContain('27.');
-    expect(w.reached()[0]?.body).toContain('spent at least $');
-    expect(w.reached()[0]?.body).toContain('hard limit may have acted late');
+    expect((await w.reached())[0]?.body).toContain('spent at least $');
+    expect((await w.reached())[0]?.body).toContain('hard limit may have acted late');
   } finally {
     await w.h.stop();
   }
@@ -756,9 +762,9 @@ test('past the HARD limit the owner notice says when the budget resets in the de
     await w.settle();
 
     // Assert
-    expect(w.reached()).toHaveLength(1);
-    expect(w.reached()[0]?.body).toContain('It resets Sun 4:00 PM PST.');
-    expect(w.reached()[0]?.body).not.toContain('UTC');
+    expect(await w.reached()).toHaveLength(1);
+    expect((await w.reached())[0]?.body).toContain('It resets Sun 4:00 PM PST.');
+    expect((await w.reached())[0]?.body).not.toContain('UTC');
   } finally {
     await w.h.stop();
   }
