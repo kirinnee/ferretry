@@ -3,7 +3,6 @@ import { DEFAULT_LAYOUT } from '@ferretry/plugin-layouts/contract';
 import {
   addressNamesFile,
   CHAT_TAB,
-  fitTabs,
   groupTabs,
   newTabChoices,
   nextTab,
@@ -17,6 +16,7 @@ import {
   sideTabs,
   tabOrChat,
 } from '../../../src/shell/ferret-workspace-model.ts';
+import { fitTabs } from '../../../src/ui/lib/fit-tabs.ts';
 import { ensureDom } from '../../../src/testing/index.ts';
 
 ensureDom();

@@ -36,6 +36,7 @@ export * from './spinner.tsx';
 export * from './stale-mark.tsx';
 export * from './theme-toggle.tsx';
 export * from './underline-tabs.tsx';
+export { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from './page-tabs.tsx';
 export * from './hooks/use-app-viewport.ts';
 export * from './hooks/use-back-dismiss.ts';
 export * from './hooks/use-dialog-focus.ts';

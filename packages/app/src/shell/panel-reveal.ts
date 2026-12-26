@@ -19,7 +19,7 @@
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { PanelRef } from '../layout/engine.ts';
-import { panelKey } from './ferret-workspace-model.ts';
+import { panelKey, STANDING_PANEL } from './ferret-workspace-model.ts';
 
 /** A tiny observable, shaped for `useSyncExternalStore`. */
 class Signal<T> {
@@ -98,10 +98,24 @@ const sinks = new Set<(event: PanelRevealEvent) => boolean>();
  * the ferret); with none, the ferret is marked, so the dot is there on pages that have no chat.
  */
 export function announcePanelReveal(event: PanelRevealEvent): void {
+  if (!offered(event)) markUnseen(event.daemon, event.ferret, event.panel);
+}
+
+const offered = (event: PanelRevealEvent): boolean => {
   let taken = false;
   for (const sink of [...sinks]) if (sink(event)) taken = true;
-  if (!taken) markUnseen(event.daemon, event.ferret, event.panel);
-}
+  return taken;
+};
+
+/**
+ * The person pressed a topic's name in this ferret's chat: its Topic tab shows that topic, and the chat stays. `false` where no such tab can
+ * be shown now (no page of that ferret on screen, or Topics is switched off): the caller then goes to the topic's own address.
+ */
+export const showTopicHere = (at: {
+  readonly daemon: string;
+  readonly ferret: string;
+  readonly topic: string;
+}): boolean => offered({ daemon: at.daemon, ferret: at.ferret, panel: panelKey(STANDING_PANEL), page: at.topic });
 
 export interface PanelRevealOptions {
   readonly daemon: string;

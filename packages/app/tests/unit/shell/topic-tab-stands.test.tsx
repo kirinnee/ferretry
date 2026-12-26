@@ -3,8 +3,9 @@
  * mounted for it (so nothing is read) until it is pressed. Where the machine says Topics is off there is no trace of it.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { implementApp } from '@ferretry/kernel/manifest';
+import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { showTopicHere } from '../../../src/shell/panel-reveal.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
 import { WorkspaceInstances } from '../../../src/shell/workspace-instances.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -28,9 +29,13 @@ const part = (id: string, screens: readonly string[], panels: readonly string[])
         panels: Object.fromEntries(
           panels.map(panel => [
             panel,
-            () => {
+            ({ intent }: PanelProps) => {
               if (panel === 'topic') drawn += 1;
-              return <p data-drawn={panel}>{panel}</p>;
+              return (
+                <p data-asked={intent?.target} data-drawn={panel}>
+                  {panel}
+                </p>
+              );
             },
           ]),
         ),
@@ -73,6 +78,32 @@ describe('the Topic tab', () => {
     const root = await open(['topics']);
     expect(row(root)).toEqual(['chat', 'terminals.console']);
     expect(root.querySelector('[data-panel="topics.topic"]')).toBeNull();
+  });
+});
+
+describe('a topic pressed in the chat', () => {
+  const at = { daemon: 'd1', ferret: 'zoe', topic: 'A12' };
+  test('opens the side column on the Topic tab with that topic, and the tab stays the one tab', async () => {
+    const root = await open();
+    await interact(() => sidePaneOpen.set(false));
+    let shown = false;
+    await interact(() => {
+      shown = showTopicHere(at);
+    });
+    await settle();
+    expect(shown).toBe(true);
+    expect(sidePaneOpen.get()).toBe(true);
+    expect(root.querySelector('[data-drawn="topic"]')?.getAttribute('data-asked')).toBe('A12');
+    expect(row(root)).toEqual(['chat', 'topics.topic', 'terminals.console']);
+    expect(root.querySelector('[data-phone-chip="topics.topic"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  test('is not shown here for another ferret, nor where Topics is off: the caller goes to its address', async () => {
+    await open();
+    expect(showTopicHere({ ...at, ferret: 'kai' })).toBe(false);
+    await view?.unmount();
+    await open(['topics']);
+    expect(showTopicHere(at)).toBe(false);
   });
 });
 

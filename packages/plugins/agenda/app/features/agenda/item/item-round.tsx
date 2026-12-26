@@ -1,7 +1,8 @@
 /**
  * THE ITEM'S PARTS ON THE ASK'S PAGE: mounts {@link ItemParts} for a round that carries an item page, wired to the machine. A tick goes to the
  * ticks route; the round is read again when Asks says this ask changed (a tick moves no version, so a second device only learns of his ticks
- * this way) and after any refused tick; a `from-topic` tab shows the topic's page whole, found in the topic the agenda is on and drawn by Topics (its panel in this page's slot).
+ * this way) and after any refused tick; the pages of the topic the agenda is on
+ * stand as tabs by themselves, each shown whole and drawn by Topics (its panel in this page's slot).
  * The page draws this after the round's own words, so no part is drawn twice.
  */
 
@@ -59,7 +60,10 @@ function useRoundRefresh(runtime: AgendaRuntime, onRefresh: () => void): void {
   }, [client]);
 }
 
-/** The parts, with the topic's pages found in the topic the item is on. Read only when the item has a `from-topic` tab. */
+/**
+ * The parts, with the topic's pages found in the topic the item is on: the owner reads what an item is about beside it, whether or not the ferret
+ * named a page. A topic with no page, or one that cannot be read, adds nothing.
+ */
 function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: string }) {
   const daemon = props.runtime.connection.daemonId;
   const { state, reload } = useLiveRead(props.runtime.client, topic, readTopic, AsksChangedV2);
@@ -111,6 +115,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
           </p>
         );
       }}
+      topicPages={pages.map(each => each.id)}
       topicTabTitle={tabId => pages.find(each => each.id === tabId)?.title}
     />
   );
@@ -130,11 +135,13 @@ function Parts({
   onAsk,
   renderTopicTab,
   topicNotice,
+  topicPages,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
   readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
+  readonly topicPages?: readonly string[] | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
   return (
@@ -153,6 +160,7 @@ function Parts({
       read={read}
       renderTopicTab={renderTopicTab}
       topicNotice={topicNotice}
+      topicPages={topicPages}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
     />
@@ -171,10 +179,11 @@ function TopicsOff() {
 export function ItemRound(props: ItemRoundProps) {
   const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
-  if (page === undefined) return null;
+  const topic = topicOf(props.read);
+  // An old item with no page of its own has only its topic's pages to show here.
+  if (page === undefined && (topicsOff || topic === undefined)) return null;
   // Off is said, not read: the machine would answer "no such topic", and that is not true.
   if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
-  const topic = topicOf(props.read);
-  if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
+  if (topic !== undefined && topic !== props.read.id) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;
 }

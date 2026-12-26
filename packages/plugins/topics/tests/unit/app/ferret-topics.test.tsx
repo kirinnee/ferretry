@@ -1,9 +1,9 @@
 /** THE TOPIC TAB BESIDE A CHAT: whose topics it shows, when it opens one at once, the way to the others, and that it rests while hidden. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, noteClientDaemon } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, noteClientDaemon } from '@ferretry/app/testing';
 import { WorkspaceInstancesProvider } from '@ferretry/app/testing/shell';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import type { ComponentProps, FunctionComponent } from 'react';
+import { type ComponentProps, type FunctionComponent, useState } from 'react';
 import { FerretTopics } from '../../../app/features/ferret-topics.tsx';
 import { quietClient } from '../../../app/lib/quiet-client.ts';
 import { readTopicsOf } from '../../../app/lib/topic-list.ts';
@@ -83,7 +83,7 @@ describe('the tab', () => {
     expect(root.querySelector('main')).toBeNull();
     expect([...root.querySelectorAll('button')].map(each => each.textContent)).not.toContain('Back');
     expect(root.querySelector('[data-tab="now"]')?.getAttribute('aria-selected')).toBe('true');
-    expect(root.querySelector('[data-page-tab="status"]')?.textContent).toBe('Status');
+    expect(root.querySelector('[data-tab="page:status"]')?.textContent).toBe('Status');
   });
 
   it('lists more than one first, opens the one pressed, and goes back to the list', async () => {
@@ -97,14 +97,43 @@ describe('the tab', () => {
     expect(rowsOf(root)).toEqual(['A1', 'A2']);
   });
 
-  it('has the archived ones under the list, read only when the list is on show', async () => {
-    const { client, world } = machine([row(1)], [row(8, { title: 'Old work' }), row(9, { from: 'kai' })]);
+  it('with one topic has no way to a list, and with an archived one beside it has, with that one under Earlier', async () => {
+    const alone = await draw(machine([row(1)]).client);
+    expect(alone.querySelector('[data-topic="A1"]')).not.toBeNull();
+    expect(alone.querySelector('[data-ferret-topics-list]')).toBeNull();
+    await mounted?.unmount();
+    const { client } = machine([row(1)], [row(8, { title: 'Old work' }), row(9, { from: 'kai' })]);
     const root = await draw(client);
-    expect(world.asked).not.toContain('GET /v1/topics archived');
+    expect(root.querySelector('[data-ferret-topics-list]')?.textContent).toBe('← Topics');
     await click(root, '[data-ferret-topics-list]');
     expect(rowsOf(must(root.querySelector('[data-earlier-topics]')))).toEqual(['A8']);
     await click(root, '[data-topic-row="A8"]');
     expect(root.querySelector('[data-topic="A8"]')).not.toBeNull();
+  });
+
+  it('shows the topic a press in the chat named, whoever leads it, again on each press', async () => {
+    const { client } = machine([row(1), row(2)]);
+    const Panel = createFerretTopicPanel(client) as FunctionComponent<PanelProps>;
+    let ask: (intent: PanelProps['intent']) => void = () => undefined;
+    const Host = () => {
+      const [intent, setIntent] = useState<PanelProps['intent']>({ id: 1, action: 'show-page', target: 'A7' });
+      ask = setIntent;
+      return (
+        <TopicShell>
+          <Panel intent={intent} subject="zoe" />
+        </TopicShell>
+      );
+    };
+    mounted = await mountShell(<Host />);
+    const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
+    await click(root, '[data-ferret-topics-list]');
+    expect(rowsOf(root)).toEqual(['A1', 'A2']);
+    await interact(() => ask({ id: 2, action: 'show-page', target: 'A7' }));
+    expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
+    // Another act of the host's is not a topic.
+    await interact(() => ask({ id: 3, action: 'new', target: 'A2' }));
+    expect(root.querySelector('[data-topic="A7"]')).not.toBeNull();
   });
 
   it('says plainly that the ferret has none, and that earlier ones could not be read', async () => {

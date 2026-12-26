@@ -1,7 +1,5 @@
 /* THE TOPIC PAGE (Work E16). Tokens and `kt-` classes only: the colours, spacing and type are the theme's. */
 .fy-topic {
-  /* The narrow form goes by the room the page HAS, not by the window: beside a chat on a wide screen it is as narrow as on a phone. */
-  container: fy-topic / inline-size;
   box-sizing: border-box;
   width: 100%;
   display: flex;
@@ -30,16 +28,6 @@
   gap: var(--gap-sm);
   color: var(--muted);
   font-size: var(--text-sm);
-}
-/* The strip WRAPS: with many pages nothing is hidden and nothing scrolls sideways (Decisions, with its count, is always in sight). */
-.fy-topic__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-xs);
-  padding-bottom: var(--gap-xs);
-}
-.fy-topic__tabs .kt-tab {
-  flex: none;
 }
 .fy-topic__panel {
   display: flex;
@@ -83,72 +71,9 @@
 .fy-topic__section.kt-panel {
   padding: var(--gap-sm);
 }
-@container fy-topic (max-width: 640px) {
-  /* Five tabs must not push the last one out of sight on a 390 px phone: tighter tabs (a narrower phone still scrolls the strip). */
-  .fy-topic__tabs {
-    gap: 0;
-  }
-  .fy-topic__tabs .kt-tab {
-    padding-inline: 6px;
-  }
-}
-/* THE TOPIC'S PAGES. A wide screen: each page is a tab of its own and the one "Pages" tab is hidden. A narrow page (640 px and under: a phone, or beside a chat): the pages
-   are ONE tab, "Pages", that opens a list; "All pages" goes back to it. The same breakpoint the rest of this page uses. */
-.fy-topic__tabs .fy-topic__pages-tab,
-.fy-topic .fy-topic__all-pages {
-  display: none;
-}
-@container fy-topic (max-width: 640px) {
-  .fy-topic__tabs .fy-topic__page-tab {
-    display: none;
-  }
-  .fy-topic__tabs .fy-topic__pages-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--gap-xs);
-  }
-  .fy-topic .fy-topic__all-pages {
-    display: inline-flex;
-    align-self: flex-start;
-  }
-}
-.fy-topic__pagelist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.fy-topic__pagelink {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--gap-sm);
-  width: 100%;
-  min-height: var(--control-h);
-  padding: var(--gap-sm);
-  text-align: start;
-  background: var(--card-bg);
-  border: var(--border-width, 1px) solid var(--border);
-  border-radius: var(--card-radius);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.fy-topic__pagelink small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
 .fy-topic__page {
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
   min-width: 0;
-}
-.fy-topic__page-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  margin: 0;
-  overflow-wrap: anywhere;
 }

@@ -1,6 +1,7 @@
 /**
  * The `ferret.side` panel `topic`: the topics of the ferret whose chat is open, beside the chat on a wide screen and a tab of the row on top
- * on a phone (`features/ferret-topics.tsx`). It reads through a client that rests while another tab is on show.
+ * on a phone (`features/ferret-topics.tsx`). It reads through a client that rests while another tab is on show. A topic named in the chat
+ * and pressed there arrives as the host's `show-page` intent.
  */
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
@@ -14,13 +15,18 @@ const PANEL = 'topics.topic';
 
 export function createFerretTopicPanel(client: PluginClient) {
   const runtime = topicRuntime(client);
-  return function FerretTopicPanel({ subject }: PanelProps) {
+  return function FerretTopicPanel({ subject, intent }: PanelProps) {
     const tabs = useWorkspaceInstances();
     const quiet = useMemo(() => {
       if (tabs === null) return runtime;
       const shown = { now: () => tabs.active() === PANEL, subscribe: tabs.subscribe };
       return { ...runtime, client: quietClient(runtime.client, shown) };
     }, [tabs]);
-    return subject === undefined ? null : <FerretTopics ferret={subject} key={subject} runtime={quiet} />;
+    // A new object for each press, so the same topic pressed again is shown again.
+    const asked = useMemo(
+      () => (intent?.action === 'show-page' && intent.target !== undefined ? { topic: intent.target } : undefined),
+      [intent],
+    );
+    return subject === undefined ? null : <FerretTopics asked={asked} ferret={subject} key={subject} runtime={quiet} />;
   };
 }

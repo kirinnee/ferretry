@@ -17,7 +17,7 @@ const TopicRowSchema = z.object({
   raiser: z.string().optional(),
 });
 const TopicListSchema = z.object({ rows: z.array(TopicRowSchema), next: z.string().nullish() });
-type TopicRow = z.infer<typeof TopicRowSchema>;
+export type TopicRow = z.infer<typeof TopicRowSchema>;
 
 export interface TopicList {
   readonly rows: readonly TopicRow[];

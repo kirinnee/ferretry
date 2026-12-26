@@ -1,18 +1,35 @@
-/* THE TOPIC TAB BESIDE A CHAT. Tokens only. The way to the ferret's other topics is one quiet line above the topic. */
+/* THE TOPIC TAB BESIDE A CHAT. Tokens only. It is read at arm's length beside a conversation: no words under 14 px, whatever the theme. */
 .fy-ferret-topics {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-}
-.fy-ferret-topics__bar {
-  display: flex;
-  color: var(--muted);
-}
-.fy-ferret-topics__bar + .fy-topic {
-  padding-top: 0;
 }
 .fy-ferret-topics__line {
   gap: var(--gap-sm);
   margin: 0;
   padding: var(--gap-md);
+}
+.fy-ferret-topics__back {
+  align-self: flex-start;
+  min-height: 2.75rem;
+  font-size: max(14px, var(--text-sm));
+}
+.fy-ferret-topics__back + .fy-topic {
+  padding-top: 0;
+}
+.fy-ferret-topics
+  :is(.fy-topic__meta, .fy-topic__label, .fy-topic__muted, .kt-badge, .kt-btn, .fy-topics__summary, .fy-topics__meta) {
+  font-size: max(14px, var(--text-sm));
+}
+.fy-ferret-topics :is(.fy-topic__meta, .fy-topic__muted, .fy-topics__meta) {
+  color: var(--fg-soft);
+}
+.fy-ferret-topics .md {
+  font-size: max(14px, var(--md-font-size));
+}
+/* A table takes the room there is: beside a chat there is none to waste, and a narrow one reads as something cut off. */
+.fy-ferret-topics .md-table-scroll {
+  width: 100%;
+}
+.fy-ferret-topics .md table {
+  font-size: 14px;
 }

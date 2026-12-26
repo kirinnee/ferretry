@@ -1,0 +1,99 @@
+/** THE ROW OF PAGES (`page-tabs.tsx`): what fits stands by its name, the rest is behind More, the open one is always in the row, and one page is no row. */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { useState } from 'react';
+import { PageTabs, type PageTabSpec, pagePanelId, pageTabId } from '../../../src/ui/page-tabs.tsx';
+import { ensureDom, interact, type Mounted, mount } from '../../support/dom.ts';
+
+ensureDom();
+
+const TABS: readonly PageTabSpec[] = ['Now', 'Plan', 'Costs', 'Route', 'Log'].map(title => ({
+  key: title.toLowerCase(),
+  title,
+}));
+
+let view: Mounted | null = null;
+/** The row's own width, as the browser would lay it out; every name (and More) is 80 wide. 0: not laid out. */
+let room = 0;
+const kept = ['clientWidth', 'offsetWidth'].map(
+  name => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const,
+);
+beforeEach(() => {
+  room = 0;
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => room });
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => (room === 0 ? 0 : 80) });
+});
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+  for (const [name, own] of kept)
+    if (own === undefined) Reflect.deleteProperty(HTMLElement.prototype, name);
+    else Object.defineProperty(HTMLElement.prototype, name, own);
+});
+
+const draw = async (tabs = TABS, first = 'now') => {
+  const picked: string[] = [];
+  const Host = () => {
+    const [current, setCurrent] = useState(first);
+    return (
+      <PageTabs
+        base="t"
+        current={current}
+        label="Pages"
+        marker="data-item-tab"
+        onPick={key => {
+          picked.push(key);
+          setCurrent(key);
+        }}
+        tabs={tabs}
+      />
+    );
+  };
+  view = await mount(<Host />);
+  return { root: view.container as HTMLElement, picked };
+};
+const names = (root: ParentNode): (string | null)[] =>
+  [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+const press = (root: ParentNode, key: string) =>
+  interact(() =>
+    root
+      .querySelector('[role="tab"][aria-selected="true"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })),
+  );
+
+describe('a row of pages', () => {
+  test('draws every page while there is room, one of them in the Tab order, each paired with the one panel', async () => {
+    room = 800;
+    const { root } = await draw();
+    expect(names(root)).toEqual(['Now', 'Plan', 'Costs', 'Route', 'Log']);
+    expect(root.querySelector('[data-page-tabs-more]')).toBeNull();
+    expect(root.querySelectorAll('[role="tab"][tabindex="0"]')).toHaveLength(1);
+    const now = root.querySelector('[data-item-tab="now"]');
+    expect([now?.id, now?.getAttribute('aria-controls')]).toEqual([pageTabId('t', 'now'), pagePanelId('t')]);
+  });
+
+  test('keeps what fits and puts the rest behind More; a page chosen there comes into the row', async () => {
+    room = 330;
+    const { root, picked } = await draw();
+    expect(names(root)).toEqual(['Now', 'Plan', 'Costs']);
+    await interact(() => root.querySelector<HTMLElement>('[data-page-tabs-more]')?.click());
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(rows.map(each => each.textContent)).toEqual(['Route', 'Log']);
+    await interact(() => rows[1]?.click());
+    expect(picked).toEqual(['log']);
+    expect(names(root)).toEqual(['Now', 'Plan', 'Log']);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  test('draws them all where nothing is laid out yet, and nothing at all for one page', async () => {
+    expect(names((await draw()).root)).toHaveLength(5);
+    await view?.unmount();
+    expect((await draw(TABS.slice(0, 1))).root.querySelector('.kt-page-tabs')).toBeNull();
+  });
+
+  test('moves along the row with the arrows, Home and End, and leaves every other key alone', async () => {
+    const { root, picked } = await draw();
+    for (const key of ['ArrowRight', 'End', 'ArrowRight', 'ArrowLeft', 'Home', 'ArrowDown']) await press(root, key);
+    expect(picked).toEqual(['plan', 'log', 'now', 'log', 'now']);
+    expect(document.activeElement?.id).toBe('t-tab-now');
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  heldTabs,
   mayHaveMoreOpen,
   OPEN_AGENDAS_LISTED,
   parseTopicTab,
@@ -15,6 +16,33 @@ describe('the topic page tabs', () => {
     expect(parseTopicTab(null)).toBe('now');
     expect(parseTopicTab('nonsense')).toBe('now');
     expect(parseTopicTab('watches')).toBe('watches');
+  });
+});
+
+describe('which tabs hold something', () => {
+  const empty = {
+    tabs: TOPIC_TABS,
+    open: null,
+    read: { agendas: [] },
+    agendas: [],
+    more: 'none',
+    holds: undefined,
+  } as const;
+  it('has only Now while nothing is on the topic, and the empty one that is open', () => {
+    expect(heldTabs(empty)).toEqual(['now']);
+    expect(heldTabs({ ...empty, holds: { tasks: false, watches: false } })).toEqual(['now']);
+    expect(heldTabs({ ...empty, open: 'watches' })).toEqual(['now', 'watches']);
+  });
+  it('has Decisions while an item is open or may be, and the Log once something ended', () => {
+    expect(heldTabs({ ...empty, agendas: [summary(2)] })).toEqual(['now', 'decisions']);
+    expect(heldTabs({ ...empty, agendas: [summary(2, { state: 'answered' })] })).toEqual(['now']);
+    expect(heldTabs({ ...empty, more: 'cut' })).toEqual(['now', 'decisions']);
+    expect(heldTabs({ ...empty, read: { agendas: [summary(2, { state: 'answered' })] } })).toEqual(['now', 'log']);
+    expect(heldTabs({ ...empty, read: { agendas: [], moreClosed: 'A3' as never } })).toEqual(['now', 'log']);
+  });
+  it('has what the board says it holds (a task has a history), and never a tab the machine has not', () => {
+    expect(heldTabs({ ...empty, holds: { tasks: true, watches: false } })).toEqual(['now', 'tasks', 'log']);
+    expect(heldTabs({ ...empty, holds: { tasks: true, watches: true }, tabs: ['now', 'log'] })).toEqual(['now', 'log']);
   });
 });
 

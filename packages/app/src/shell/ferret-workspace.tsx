@@ -254,7 +254,8 @@ function FerretWorkspaceBody({
     onShow: useCallback(
       (panel, request) => {
         reveal(panel.id);
-        if (request.target !== undefined) store.select(`${panelKey(panel)}:${request.target}`);
+        if (request.target !== undefined && !isStandingPanel(panel))
+          store.select(`${panelKey(panel)}:${request.target}`);
         ask(request);
       },
       [reveal, ask, store],
@@ -379,7 +380,8 @@ function PhoneWorkspace({
     onShow: useCallback(
       (panel, request) => {
         showPanel(panel.id);
-        if (request.target !== undefined) store.select(`${panelKey(panel)}:${request.target}`);
+        if (request.target !== undefined && !isStandingPanel(panel))
+          store.select(`${panelKey(panel)}:${request.target}`);
         ask(request);
       },
       [showPanel, ask, store],
