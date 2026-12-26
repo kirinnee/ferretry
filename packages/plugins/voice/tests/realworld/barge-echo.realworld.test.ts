@@ -216,6 +216,7 @@ describe.skipIf(!ASKED)('the reply heard back through the real canceller and the
         effects.push('stop');
         stopped = true;
       },
+      retire: () => undefined,
       interruptWork: () => effects.push('interruptWork'),
     });
 
