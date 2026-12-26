@@ -1,6 +1,7 @@
 // This import MUST come first: it captures Bun's WebSocket and WebCrypto before anything replaces the globals.
 import { NativeResponse, nativeSetTimeout } from '../two-release/native-socket.ts';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
 import { type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
 import type { DaemonTransport } from '../../../src/client/transport.ts';
@@ -46,7 +47,7 @@ beforeAll(async () => {
   session = await openApp(
     daemon,
     { surfaces, appVersion: generated.appVersion },
-    { grants: 'full', passkey: true, appBuild: 2 },
+    { grants: 'full', passkey: true, origin: HOSTED_APP_ORIGIN, appBuild: 2 },
   );
   await session.ready({ daemonVersion: true });
   const link = session.recording();
