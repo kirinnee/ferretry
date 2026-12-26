@@ -64,6 +64,18 @@
   overflow-wrap: break-word;
   white-space: normal;
 }
+/* The jump to the answers hangs under the head, over the words: it takes no room, so nothing moves when it comes or goes. */
+.fy-ask-below {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  padding-top: var(--gap-xs);
+  transform: translateX(-50%);
+}
+.fy-ask-below .kt-btn {
+  background: var(--surface);
+  white-space: nowrap;
+}
 .kt-btn.fy-ask-head__tool,
 .kt-btn.fy-ask-head__close {
   flex: none;
