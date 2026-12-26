@@ -54,6 +54,7 @@ import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { startRefusal } from './adapters/may-start.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
+import { readFerretTaskIds } from './adapters/store/ferret-task-ids.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import {
@@ -159,6 +160,7 @@ export interface BoardWorld {
   readonly topicHooks: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
+  readonly ferretTaskIds: (ferret: string) => Promise<readonly string[]>;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
@@ -794,6 +796,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     outcomes,
     find,
     counts,
+    ferretTaskIds: async ferret => await readFerretTaskIds(cardsDb, ferret),
     projectHistory: new ProjectHistoryReader({
       read: (scope, after, limit) => readProjectHistory(cardsDb, scope, after, limit),
     }),
