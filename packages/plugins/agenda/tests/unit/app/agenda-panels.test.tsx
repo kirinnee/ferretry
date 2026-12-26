@@ -71,7 +71,7 @@ describe('a ferret’s agenda panel', () => {
     const Panel = createAgendaPanel(table.runtime);
     const root = await draw(<Panel {...props('ferret-1')} />);
     await click(root, '[data-ask="A3"] button');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A3`);
   });
 
   it('says “Nothing asked.” of a ferret whose whole list is empty, and “Reading…” until it has read it all', async () => {
@@ -102,8 +102,8 @@ describe('a ferret’s agenda panel', () => {
 describe('the agenda chip above the composer', () => {
   const line = (root: HTMLElement) => root.querySelector('[data-agenda-line]');
   const sheet = (root: HTMLElement) => root.querySelector('[data-agenda-drawer]');
-  const chipOf = async (rows: readonly ReturnType<typeof row>[]) => {
-    const table = tableOf(askWorld({ '': page([...rows]) }), DAEMON);
+  const chipOf = async (rows: readonly ReturnType<typeof row>[], next: string | null = null) => {
+    const table = tableOf(askWorld({ '': page([...rows], next) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     return { table, root: await draw(<Panel {...props('ferret-1')} />) };
@@ -167,7 +167,7 @@ describe('the agenda chip above the composer', () => {
       ['info', '1', ['For you to know']],
     ]);
     await click(root, '[data-agenda-drawer] [data-ask="A2"] button');
-    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2?from=chat`);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A2`);
   });
 
   it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {
@@ -196,6 +196,41 @@ describe('the agenda chip above the composer', () => {
     expect(sheet(root)).not.toBeNull();
     await press(-1);
     expect(sheet(root)).toBeNull();
+  });
+
+  it('leads to the whole Agenda when more items wait than it lists, and says nothing of it otherwise', async () => {
+    const whole = await chipOf([...MIXED]);
+    await click(whole.root, '[data-agenda-line]');
+    expect(sheet(whole.root)?.querySelector('[data-agenda-drawer-all]')).toBeNull();
+    await mounted?.unmount();
+    const { root } = await chipOf([...MIXED], 'page-2');
+    await click(root, '[data-agenda-line]');
+    await click(root, '[data-agenda-drawer-all]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('has a menu on every row, and a press in that menu or beside it leaves the list open', async () => {
+    const { root } = await chipOf([...MIXED]);
+    await click(root, '[data-agenda-line]');
+    expect(sheet(root)?.querySelectorAll('[data-row-more]').length).toBe(
+      sheet(root)?.querySelectorAll('[data-ask]').length,
+    );
+    await click(root, '[data-agenda-drawer] [data-ask="A2"] [data-row-more]');
+    const press = (selector: string) =>
+      interact(() => {
+        const event = new Event('pointerdown', { bubbles: true });
+        Object.assign(event, { clientY: -1 });
+        document.querySelector(selector)?.dispatchEvent(event);
+      });
+    // Beside the menu: that press closes the menu alone.
+    await press('[data-context-menu-dismiss]');
+    expect(document.querySelector('[data-context-menu]')).toBeNull();
+    expect(sheet(root)).not.toBeNull();
+    await click(root, '[data-agenda-drawer] [data-ask="A2"] [data-row-more]');
+    await press('[data-menu-key="own"]');
+    expect(sheet(root)).not.toBeNull();
+    await click(document, '[data-menu-key="own"]');
+    expect(sheet(root)?.querySelector('[data-ask="A2"] [data-row-below]')).not.toBeNull();
   });
 
   it('says so in the list when nothing in it needs the owner', async () => {

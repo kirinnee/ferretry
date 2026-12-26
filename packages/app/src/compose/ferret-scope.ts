@@ -41,20 +41,35 @@ export const daemonFerretKey = (scope: DaemonFerretScope): string =>
 
 // ─── the pane in front of the reader (today's pin-bridge.ts) ──────────────────────────────────────────────────────
 
-let foreground: DaemonFerretScope | null = null;
+/**
+ * THE PANES IN FRONT, LAST ONE IN ON TOP. A page kept under an overlay (a chat under an agenda item that draws the same ferret's chat for its
+ * message box) means two panes can claim the same ferret at once; each one's leaving takes out only its own claim, so the one before is the
+ * foreground again, and a ferret's chat is never "nothing in front" while it is still on screen.
+ */
+const panes: DaemonFerretScope[] = [];
 
 /**
  * Declares the complete identity of the pane currently in front of the reader. The ferret screen sets it (Ferrets'
- * pinned panes, Conversation's chat); a quote with no explicit scope goes there and nowhere else.
+ * pinned panes, Conversation's chat); a quote with no explicit scope goes there and nowhere else. `null` says nothing is in front.
  */
 export const setForegroundPinScope = (scope: DaemonFerretScope | null): void => {
-  if (foreground !== null && scope !== null && daemonFerretKey(foreground) === daemonFerretKey(scope)) return;
-  foreground = scope;
+  if (scope === null) {
+    panes.length = 0;
+    return;
+  }
+  if (!panes.includes(scope)) panes.push(scope);
 };
 
-/** Clears a departing pane only when it is still the foreground pane. */
+/** Takes a departing pane's own claim out (the one before it is in front again); one that never claimed leaves the others alone. */
 export const clearForegroundPinScope = (scope: DaemonFerretScope): void => {
-  if (foreground !== null && daemonFerretKey(foreground) === daemonFerretKey(scope)) setForegroundPinScope(null);
+  const own = panes.lastIndexOf(scope);
+  if (own !== -1) {
+    panes.splice(own, 1);
+    return;
+  }
+  const key = daemonFerretKey(scope);
+  const same = panes.map(each => daemonFerretKey(each)).lastIndexOf(key);
+  if (same !== -1) panes.splice(same, 1);
 };
 
-export const getForegroundPinScope = (): DaemonFerretScope | null => foreground;
+export const getForegroundPinScope = (): DaemonFerretScope | null => panes[panes.length - 1] ?? null;

@@ -1,5 +1,5 @@
 /**
- * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.give` (it says Sent, or the
+ * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.post` (it says Sent, or the
  * machine's own refusal, or that the machine may already have had it), and the owner's own part drawn by RAISER.
  */
 
@@ -294,7 +294,7 @@ describe('answering an ask', () => {
 
   it('says so in plain words when a refusal has no words of its own', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => {
+    (table.runtime.answers as { post: unknown }).post = async () => {
       throw 'nope';
     };
     const root = await open(table);
@@ -304,7 +304,10 @@ describe('answering an ask', () => {
 
   it('says the machine may already have had it when it settled the answer elsewhere', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = async () => 'maybe';
+    (table.runtime.answers as { post: unknown }).post = async () => ({
+      kept: false,
+      outcome: Promise.resolve('maybe'),
+    });
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent — the machine may already have had it.');
@@ -312,7 +315,7 @@ describe('answering an ask', () => {
 
   it('shows Sending… while the answer is on its way', async () => {
     const table = setup();
-    (table.runtime.answers as { give: unknown }).give = () => new Promise(() => undefined);
+    (table.runtime.answers as { post: unknown }).post = () => new Promise(() => undefined);
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.textContent).toContain('Sending…');
@@ -321,7 +324,7 @@ describe('answering an ask', () => {
   it('spins only the pressed button while the answer is on its way, sends once, and stops spinning on a refusal', async () => {
     const table = setup({ from: 'ferret-1' });
     const gives: { reject: (failure: unknown) => void }[] = [];
-    (table.runtime.answers as { give: unknown }).give = () =>
+    (table.runtime.answers as { post: unknown }).post = () =>
       new Promise((_resolve, reject) => void gives.push({ reject }));
     const root = await open(table);
     const buttons = () => [
@@ -408,20 +411,15 @@ describe('answering an ask', () => {
     expect(posts(table)).toHaveLength(4);
   });
 
-  it('says "Back at" only after a definite yes: a Later nobody knows about keeps the page, with its sentence', async () => {
+  it('says "Back at" only after a definite yes: a Later nobody knows about says so, and so does an answer', async () => {
     const table = setup({ from: 'ferret-1' });
     table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
-    let left = 0;
-    const root = await open(table, 'A1', () => {
-      left += 1;
-    });
+    const root = await open(table, 'A1');
     await click(root, '[data-ask-later]');
     expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
     expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
-    // An answer nobody knows about does not take the owner away either.
     await click(root, { text: 'Done' });
-    expect(left).toBe(0);
-    expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('Not sure this arrived.');
   });
 
   it('"Why" stands under the pick: directly under a short row, naming it, and inside its button in a list', async () => {
@@ -981,7 +979,9 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe(
+      'This question was closed before your answer arrived.',
+    );
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
 
@@ -1003,13 +1003,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
   });
 
-  it('lets the owner press the same button again after a refused answer: busy is in flight only', async () => {
+  it('lets the owner press the same button again after a refused answer: held is in flight only', async () => {
     const table = setup();
-    table.world.daemon.answer = { status: 503, code: 'unavailable', message: 'The machine is busy.' };
+    table.world.daemon.answer = { status: 403, code: 'refused', message: 'Not from this device.' };
     const root = await open(table, 'A9');
 
     await click(root, '[data-answer="approve"]');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine is busy.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('Not from this device.');
     expect(answers(table)).toHaveLength(1);
 
     table.world.daemon.answer = { status: 200 };

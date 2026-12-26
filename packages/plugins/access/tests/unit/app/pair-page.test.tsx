@@ -763,3 +763,20 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     }
   });
 });
+
+describe('the quiet install button on /pair', () => {
+  it('opens /start at its FIRST step by its address, so a kept Pair step does not lead back here in a circle', async () => {
+    const { Page } = setup(async () => {
+      throw new Error('nothing is paired here');
+    });
+    const moves: Navigation[] = [];
+    const shell = shellAt('/pair');
+    view = await mount(
+      <shell.Harness place="daemonless" screen="pair">
+        <Page {...props(PAGE, moves)} />
+      </shell.Harness>,
+    );
+    await interact(() => button("Ferretry isn't on that computer yet").click());
+    expect(moves).toEqual([{ to: '/start?step=computer', replace: undefined }]);
+  });
+});

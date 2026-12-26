@@ -229,6 +229,17 @@ describe('ContextMenu', () => {
     await menu.unmount();
   });
 
+  it('uses the Escape it closes on, so the browser sends no close request of its own to the list under the menu', async () => {
+    const menu = await openMenu();
+    const pressed = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+
+    await interact(() => document.dispatchEvent(pressed));
+
+    expect(menu.state.closes).toBe(1);
+    expect(pressed.defaultPrevented).toBe(true);
+    await menu.unmount();
+  });
+
   describe('scrolling', () => {
     const rectAt = (left: number, top: number) => () =>
       ({ left, top, right: left, bottom: top, width: 0, height: 0, x: left, y: top, toJSON: () => ({}) }) as DOMRect;

@@ -1,5 +1,5 @@
 /**
- * THE INSTALL LINES OF A 5.x BUILD, one owner for the app's Connect page and the static get-started page.
+ * THE INSTALL LINES OF A 5.x BUILD, one owner for the app's `/start` stepper and the static get-started page.
  *
  * The page is stamped at build time and cannot import app code, and the app shell may not import a plugin, so the facts
  * both read live here, in the shared package, as pure strings.
@@ -43,14 +43,6 @@ export const nixProfileInstall = (tag: string | undefined): string =>
   `nix profile install ${nixFlake(tag)}${releaseVersionOfTag(tag) === undefined ? '#v5' : ''}`;
 
 /**
- * Where the page sends a reader to read more. The repository's default branch is `main`, which is version 4 until the
- * merge, so a preview build links the branch it is built from (`rebuild/preview`); a release build keeps `main`.
- */
-const repoUrl = (tag: string | undefined): string =>
-  releaseVersionOfTag(tag) === undefined
-    ? 'https://github.com/kirinnee/ferretry/tree/rebuild/preview'
-    : 'https://github.com/kirinnee/ferretry';
-/**
  * The Quick start of `rebuild/preview` still gives version 4 lines, so a preview build links its own part of the file:
  * the heading "Test builds (the rolling 5.0 preview)" (the script build stands there, the Nix part follows below).
  */
@@ -59,13 +51,6 @@ const installationUrl = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
     ? `https://github.com/kirinnee/ferretry/blob/rebuild/preview/INSTALLATION.md#${PREVIEW_INSTALLATION_ANCHOR}`
     : 'https://github.com/kirinnee/ferretry/blob/main/INSTALLATION.md';
-
-/** What the page says before the INSTALLATION.md link: a preview build points at its own part, not at "every option". */
-const optionsLead = (tag: string | undefined): string =>
-  releaseVersionOfTag(tag) === undefined ? "The preview's options are in" : 'Every option is in';
-
-/** The section of docs/updating.md a preview reader is sent to; its heading is "Going back to an older build". */
-const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
 
 /**
  * The commit of `scripts/release/nix-update.sh` that both lines below run: 40 lower-case hex characters, so the line runs
@@ -102,52 +87,69 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 /** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
+/** The one-line installer for a computer that has `wget` and no `curl` (an Ubuntu desktop); `sh`, as INSTALLATION.md gives it. */
+export const wgetInstaller = (tag: string | undefined): string => {
+  const release = releaseVersionOfTag(tag);
+  return release === undefined
+    ? 'wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh'
+    : `wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v${release}/install.sh | VERSION=v${release} sh`;
+};
+
+/** The two Homebrew lines of a release build (there is no cask before the release). */
+export const BREW_INSTALL = [
+  'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
+  `brew install --cask ${BREW_CASK}`,
+].join('\n');
+
+/**
+ * THE COMPUTERS A PERSON CHOOSES BETWEEN, and the line each one runs. Mac with an Apple chip; Ubuntu or Debian (a desktop has `wget` and no
+ * `curl`); Fedora and any other Linux (`curl`). Linux on x64 and arm64 only; no Intel Mac, no Windows. apt and dnf give version 4, so they are never a line.
+ */
+export const COMPUTER_IDS = ['mac', 'debian', 'fedora', 'linux'] as const;
+export type ComputerId = (typeof COMPUTER_IDS)[number];
+
+/** What is typed once the install line has run, for Homebrew and Nix, which only install: it starts Ferretry and shows the code. */
+export const START_COMMAND = 'fy setup';
+
+export interface InstallPlan {
+  /** The one command to copy in the install step (two lines for the Homebrew cask, one copy). */
+  readonly install: string;
+  /** The command of the Start step, or `undefined` when the install line already starts Ferretry and shows the code (the script). */
+  readonly start: string | undefined;
+}
+
+/**
+ * The line for one computer on this build. A Mac gets the cask on a release and the script on the preview (the preview has no cask).
+ * `nix` is "I use Nix" under the cards: the flake line, then `fy setup`. The script starts Ferretry and prints the code by itself
+ * (`scripts/release/install.sh`), so only Homebrew and Nix have a Start step.
+ */
+export const installPlan = (computer: ComputerId, nix: boolean, tag: string | undefined): InstallPlan => {
+  const release = releaseVersionOfTag(tag);
+  if (nix) return { install: nixProfileInstall(tag), start: START_COMMAND };
+  const script = release === undefined ? PREVIEW_INSTALLER : releaseInstaller(release);
+  if (computer === 'mac')
+    return release === undefined
+      ? { install: script, start: undefined }
+      : { install: BREW_INSTALL, start: START_COMMAND };
+  return { install: computer === 'debian' ? wgetInstaller(tag) : script, start: undefined };
+};
+
 const htmlText = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/**
- * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
- * A newer build may change the files in the Ferretry folder, and an older build can refuse a database that a newer one has changed,
- * so the note promises no way back by rolling the programs back: it asks for a copy of the folder first, gives the one line and links the section.
- */
-const nixNote = (tag: string | undefined): string =>
-  releaseVersionOfTag(tag) === undefined
-    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code class="line">${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
-    : 'Updates with <code>fy update</code>, no config to edit.';
+const planText = (plan: InstallPlan): string =>
+  htmlText(plan.start === undefined ? plan.install : `${plan.install}\n${plan.start}`);
 
 /**
- * The parts of the page only a release has (the Homebrew tab: there is no 5.0 cask before the release), between
- * `<!-- release-only -->` and `<!-- /release-only -->`. A test build is served without them, as the Connect page leaves Homebrew out.
+ * The get-started page as served: the redirect page to `/start`, which shows each computer's line as plain text for a browser with no
+ * JavaScript. The release version and the lines of THIS build's tag are stamped in.
  */
-const RELEASE_ONLY = /[ \t]*<!-- release-only -->\n([\s\S]*?)[ \t]*<!-- \/release-only -->\n/gu;
-
-const BREW_BLOCK = `<div class="command">
-                  <header><span>Homebrew · macOS</span><button class="copy" type="button" hidden>Copy</button></header>
-                  <pre><code data-command>brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry</code><code data-command>brew install --cask ${BREW_CASK}</code><code data-command>fy onboard</code></pre>
-                </div>`;
-const BREW_NOTE = "The cask clears macOS's quarantine flag for you, so the first run just works.";
-
-/** The build the page is part of: a release by its version, anything else as a test build (that version is not released yet). */
-const buildName = (version: string, tag: string | undefined): string =>
-  releaseVersionOfTag(tag) === undefined
-    ? `Test build of <strong>${version.split('.').slice(0, 2).join('.')}</strong>`
-    : `This release <strong>v${version}</strong>`;
-
-/** The get-started page as served: the release version and the install lines of THIS build's tag. */
-export const stampGetStarted = (page: string, version: string, tag: string | undefined): string => {
-  const release = releaseVersionOfTag(tag);
-  return page
-    .replaceAll(RELEASE_ONLY, release === undefined ? '' : '$1')
-    .replaceAll('%FY_BUILD_NAME%', buildName(version, tag))
-    .replaceAll('%FY_BREW_BLOCK%', BREW_BLOCK)
-    .replaceAll('%FY_NIX_INSTALL%', nixProfileInstall(tag))
-    .replaceAll('%FY_NIX_INPUT%', nixFlake(tag))
-    .replaceAll('%FY_NIX_PACKAGE%', nixPackage(tag))
-    .replaceAll('%FY_NIX_NOTE%', nixNote(tag))
-    .replaceAll('%FY_OPTIONS_LEAD%', optionsLead(tag))
+export const stampGetStarted = (page: string, version: string, tag: string | undefined): string =>
+  page
+    .replaceAll('%FY_LINE_MAC%', planText(installPlan('mac', false, tag)))
+    .replaceAll('%FY_LINE_DEBIAN%', planText(installPlan('debian', false, tag)))
+    .replaceAll('%FY_LINE_FEDORA%', planText(installPlan('fedora', false, tag)))
+    .replaceAll('%FY_LINE_LINUX%', planText(installPlan('linux', false, tag)))
+    .replaceAll('%FY_LINE_NIX%', planText(installPlan('linux', true, tag)))
     .replaceAll('%FY_INSTALLATION_URL%', installationUrl(tag))
-    .replaceAll('%FY_REPO_URL%', repoUrl(tag))
-    .replaceAll('%FY_BREW_NOTE%', BREW_NOTE)
-    .replaceAll('%FY_SCRIPT_INSTALL%', release === undefined ? PREVIEW_INSTALLER : releaseInstaller(release))
     .replaceAll('%FY_RELEASE_VERSION%', version);
-};

@@ -26,7 +26,16 @@ interface UnsavedGuard {
 
 const GuardContext = createContext<UnsavedGuard | null>(null);
 
-export function UnsavedChangesGuard({ children }: { readonly children: ReactNode }) {
+export function UnsavedChangesGuard({
+  children,
+  overlayOpen = false,
+}: {
+  readonly children: ReactNode;
+  /** An overlay is drawn over the page: a step out of it goes back to that page, which is still mounted with its forms, so nothing is lost. */
+  readonly overlayOpen?: boolean;
+}) {
+  const overlay = useRef(overlayOpen);
+  overlay.current = overlayOpen;
   /** Each dirty form, and whether leaving keeps its words all the same. */
   const dirtyForms = useRef(new Map<string, boolean>());
   const [waiting, setWaiting] = useState<(() => void) | null>(null);
@@ -47,7 +56,8 @@ export function UnsavedChangesGuard({ children }: { readonly children: ReactNode
   const asking = useRef(false);
   asking.current = waiting !== null;
   const gate = useMemo<StepGate>(() => {
-    const loses = (): boolean => [...dirtyForms.current.values()].some(keptElsewhere => !keptElsewhere);
+    const loses = (): boolean =>
+      !overlay.current && [...dirtyForms.current.values()].some(keptElsewhere => !keptElsewhere);
     return {
       holds: loses,
       ask: proceed => {
