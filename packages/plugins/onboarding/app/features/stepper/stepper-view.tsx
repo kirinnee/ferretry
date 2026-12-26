@@ -63,6 +63,8 @@ const SHORT_LABEL: Readonly<Record<string, string>> = { 'Create a project': 'Cre
 
 function StepperCard({ steps, action, onSkip }: Omit<StepperViewProps, 'onDismiss'>): ReactNode {
   const current = steps.find(step => step.state === 'current');
+  // On a big screen the button is 36 px high (the design system's default is smaller); under a finger it is already 44.
+  const big = useLayoutMode() !== 'drawer';
   return (
     <section
       aria-labelledby="first-run-stepper-heading"
@@ -72,7 +74,10 @@ function StepperCard({ steps, action, onSkip }: Omit<StepperViewProps, 'onDismis
     >
       {/* the breathing dots the owner asked for; the drifting glow read as a grey smudge behind the title */}
       <LivingBackground fill="parent" glow={false} />
-      <h2 id="first-run-stepper-heading" className="m-0 font-display text-title font-bold tracking-display text-fg">
+      <h2
+        id="first-run-stepper-heading"
+        className="m-0 font-display text-title font-bold tracking-display text-fg sm:text-[24px]"
+      >
         Get this computer ready
       </h2>
       <ol className="m-0 mt-3 flex list-none flex-col p-0">
@@ -109,7 +114,13 @@ function StepperCard({ steps, action, onSkip }: Omit<StepperViewProps, 'onDismis
       </ol>
       {current === undefined || action === undefined ? null : (
         <div className="mt-3 flex min-w-0 flex-col gap-2" data-first-run-stepper-choice="">
-          <Button className="w-full" variant="primary" onClick={action.run} data-first-run-stepper-action={current.id}>
+          <Button
+            className="w-full"
+            style={big ? { height: 36 } : undefined}
+            variant="primary"
+            onClick={action.run}
+            data-first-run-stepper-action={current.id}
+          >
             {action.label}
           </Button>
         </div>
