@@ -1,10 +1,10 @@
 /** Where a notice stands (counts, told, seen, old), and what a look and the one press for the old ones do. Over the real rules of the stand-in store. */
 import { describe, expect, test } from 'bun:test';
-import { type AskId, type AskRow, type RaiseInput, toldKey } from '@ferretry/core-asks/contract/v2';
+import { type AskId, AskRefusedError, type AskRow, type RaiseInput, toldKey } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { type Instant, InstantSchema } from '@ferretry/std';
 import type { NoticesFile } from '../../../contract/index.ts';
-import { noticeAs, Notices } from '../../../daemon/lib/notices.ts';
+import { noticeAs, Notices, SEEN_KEPT } from '../../../daemon/lib/notices.ts';
 
 const at = (value: string): Instant => InstantSchema.parse(value);
 const SINCE = at('2026-12-27T17:00:00.000Z');
@@ -182,6 +182,55 @@ describe('seen', () => {
     expect(both).toEqual([[id], [id]]);
     expect(w.store.answers.filter(each => each.ask === id)).toHaveLength(1);
   });
+});
+
+describe('in the very moment of the answer', () => {
+  /** The notice as it is read first and after the refusal, and what the answer throws. */
+  const refusing = (failure: Error, after: 'open' | 'answered') => {
+    const states = ['open', after];
+    const ask = { ...row({ told: true, raiser: 'asks' }), raiseKey: 'rule-notice:f1:ended:r1' };
+    return new Notices({
+      store: { read: async () => file(), update: async () => undefined },
+      asks: {
+        show: async () => ({ ...ask, state: states.shift() }) as never,
+        answer: async () => {
+          throw failure;
+        },
+      },
+      now: () => SINCE,
+      warn: () => undefined,
+    }).act({ act: 'seen', asks: [named('A1' as AskId)] }, 'host');
+  };
+  const refused = () => new AskRefusedError('It is over.');
+
+  test('another device was first: done, and no error', async () => {
+    expect(await refusing(refused(), 'answered')).toEqual(['A1' as AskId]);
+  });
+
+  test('its raiser gave it new words: not done, and no error', async () => {
+    expect(await refusing(refused(), 'open')).toEqual([]);
+  });
+
+  test('a fault of the machine is said, never taken for done', async () => {
+    await expect(refusing(new Error('the disk is full'), 'open')).rejects.toThrow('the disk is full');
+  });
+});
+
+test('the file never grows without end: the newest marks are kept', async () => {
+  const old = Object.fromEntries(
+    Array.from({ length: SEEN_KEPT }, (_, n) => [
+      `A${String(9000 + n)}`,
+      { version: 1, at: at(new Date(Date.parse('2026-01-01T00:00:00.000Z') + n * 60_000).toISOString()) },
+    ]),
+  );
+  const w = world(file(old));
+  const id = await w.raise('warden', 'warden:outage', {}, true);
+  await w.notices.act({ act: 'seen', asks: [named(id)] }, 'host');
+  const kept = Object.keys(w.held()?.seen ?? {});
+  expect(kept).toHaveLength(SEEN_KEPT);
+  expect(kept).toContain(id);
+  expect(kept, 'the oldest one went').not.toContain('A9000');
+  expect(kept).toContain('A9001');
 });
 
 describe('the one press on the old ones', () => {
