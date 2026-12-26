@@ -249,6 +249,37 @@ describe('a number and the sign-in it was taken under', () => {
     should(other.seen.settled).be.true();
   });
 
+  it('(SHOULD 1) should take out only the windows the record carries: A, then B, back to A, and B\u2019s idle redraw is still refused', () => {
+    // B counted 12 while A's 96 stood "before"; the terminal goes back to A, whose own number then grows
+    const atB: SeenSignIn = {
+      format: 1,
+      signIn: B,
+      counted: [{ resetAt: NOW + 3 * HOUR, usedPercent: 12 }],
+      before: [{ resetAt: NOW + HOUR, usedPercent: 96 }],
+      settled: true,
+    };
+
+    const backToA = lookAtHostPassive({
+      kept: atB,
+      signIn: A,
+      record: record({ usedPercent: 97, resetAt: NOW + HOUR }),
+      now: NOW,
+    });
+    should(backToA.record?.fiveHour?.usedPercent).equal(97);
+    should(backToA.seen.before).eql([{ resetAt: NOW + 3 * HOUR, usedPercent: 12 }]);
+    should(backToA.seen.settled).be.true();
+
+    // an idle ferret of B draws its status line again, higher than B's remembered number: refused, not taken for A's
+    const redraw = lookAtHostPassive({
+      kept: backToA.seen,
+      signIn: A,
+      record: record({ usedPercent: 13, resetAt: NOW + 3 * HOUR }),
+      now: NOW,
+    });
+    should(redraw.record).be.undefined();
+    should(redraw.refuse).be.true();
+  });
+
   it('should write nothing when nothing changed', () => {
     const kept = countedFor(A, 64, NOW + HOUR);
 

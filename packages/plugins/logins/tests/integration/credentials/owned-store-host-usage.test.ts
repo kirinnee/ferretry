@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import type { RootName, RootsPort } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { OwnedLoginStore } from '../../../daemon/adapters/credentials/owned-store.ts';
+import { CredentialStatusService, localCredentialFacts } from '../../../daemon/lib/credentials/credential-status.ts';
 import { cacheNamesOf } from '../../../daemon/lib/credentials/credential-folder.ts';
 
 const NOW = Date.parse('2026-12-24T22:00:00Z');
@@ -119,6 +120,63 @@ describe('the usage of a login shared with the terminal', () => {
     await f.store.recordPassiveUsage(environment, reading(NOW, 99));
 
     expect(await f.ports.passiveUsage(environment)).toBeUndefined();
+    expect(await readdir(f.base)).toEqual([]);
+  });
+
+  test('through the service\u2019s own view, a terminal login from the CATALOG over a real folder shows 64 as fy statusline wrote it, and its sign-in is kept', async () => {
+    const f = await fixture();
+    const catalog = f.store.catalog(
+      () => new Map([['terminal-login', { harness: 'claude-code' as const, store: 'host' as const }]]),
+    );
+    const entry = await catalog.entry('terminal-login');
+    const subject = { id: entry.id, resolution: entry.resolution };
+    const signIn = 'c'.repeat(32);
+    const service = new CredentialStatusService(
+      f.store.statusPorts({
+        anthropic: {} as never,
+        codex: {} as never,
+        refresh: { refresh: async () => ({ outcome: 'ran' }) },
+        usageIntervalMs: 60_000,
+        hostFacts: async () => ({
+          outcome: 'found',
+          facts: localCredentialFacts('claude', { outcome: 'found', blob: '{}' }, undefined),
+          signIn,
+        }),
+      }),
+    );
+    const write = async (percent: number) => {
+      await mkdir(join(f.base, 'terminal-login'), { recursive: true });
+      await writeFile(
+        join(f.base, 'terminal-login', 'usage.json'),
+        `${JSON.stringify(reading(NOW - 1_000, percent, NOW + 3_600_000))}\n`,
+        { mode: 0o600 },
+      );
+    };
+
+    // what stood there before the first look is "before"; the status line's next higher number is the account's own
+    await write(63);
+    expect((await service.view(subject)).usage.fiveHour).toEqual({});
+    await write(64);
+    expect((await service.view(subject)).usage.fiveHour).toEqual({ usedPercent: 64, resetAt: NOW + 3_600_000 });
+    expect(JSON.parse(await readFile(join(f.base, 'terminal-login', 'seen-sign-in.json'), 'utf8'))).toMatchObject({
+      format: 1,
+      signIn,
+      counted: [{ resetAt: NOW + 3_600_000, usedPercent: 64 }],
+    });
+  });
+
+  test('the terminal\u2019s CODEX login from the catalog gets no folder: the number is written nowhere and shown nowhere', async () => {
+    const f = await fixture();
+    const catalog = f.store.catalog(
+      () => new Map([['codex-terminal', { harness: 'codex' as const, store: 'host' as const }]]),
+    );
+    const entry = await catalog.entry('codex-terminal');
+    const subject = { id: entry.id, resolution: entry.resolution } as never;
+
+    await f.store.recordPassiveUsage(subject, reading(NOW, 99, NOW + 3_600_000));
+    await f.ports.rebasePassiveUsage?.(subject, reading(NOW, 98, NOW + 3_600_000));
+
+    expect(await f.ports.passiveUsage(subject)).toBeUndefined();
     expect(await readdir(f.base)).toEqual([]);
   });
 

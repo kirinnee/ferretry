@@ -198,6 +198,26 @@ describe('the status line number of a sign-in kept in the terminal', () => {
     should((await service.view(subject('claude'))).usage).eql(unknown);
   });
 
+  it('should keep no sign-in for a Check now when the terminal signed in to another account while it was made', async () => {
+    let signIn = A;
+    const { service, kept } = world({
+      hostFacts: async () => terminal(signIn),
+      hostUsage: async () => {
+        signIn = B;
+        return { source: 'anthropic-usage', at: NOW, fiveHour: { usedPercent: 70, resetAt: NOW + HOUR } };
+      },
+      folder: { seen: seenFor(A, passive(64)), record: passive(64) },
+    });
+
+    await service.readHostUsage(subject('claude'), 'person');
+
+    // no digest kept for it, no proof given to the folder, and it shows for neither sign-in
+    should(kept?.calls.some(call => call.endsWith(':proof'))).be.false();
+    should((await service.view(subject('claude'))).usage).eql(unknown);
+    signIn = A;
+    should((await service.view(subject('claude'))).usage.fiveHour.usedPercent).not.equal(70);
+  });
+
   it('(f) should let a real Check now that finds a LOWER number of the same window take the status line number\u2019s place', async () => {
     const { service, kept } = world({
       hostFacts: async () => terminal(A),

@@ -104,9 +104,12 @@ export function lookAtHostPassive(input: HostLookInput): HostLook {
   }
 
   if (input.proof !== undefined && input.proof.length > 0) {
-    // The account's own windows: when they are windows "before" held, it IS that account (renewed); otherwise it is another one.
-    if (input.proof.some(window => matching(before, window) !== undefined)) before = [];
-    else if (before.length > 0) settled = true;
+    // The account's own windows: the ones "before" held that they carry are that account's (renewed or come back) and go; any that
+    // stay belong to another sign-in, so a record that matches one of them is refused from now on.
+    const carriedByProof = (window: SeenWindow): boolean =>
+      (input.proof ?? []).some(own => Math.abs(own.resetAt - window.resetAt) <= SAME_HOST_WINDOW_MS);
+    before = before.filter(window => !carriedByProof(window));
+    if (before.length > 0) settled = true;
     counted = [...input.proof];
   }
 
@@ -135,8 +138,11 @@ export function lookAtHostPassive(input: HostLookInput): HostLook {
           hit.window.usedPercent > hit.remembered.usedPercent,
       )
     ) {
-      // An idle redraw never grows; a renewed token of the same account does: it is the same account again.
-      before = [];
+      // An idle redraw never grows; a renewed token of the same account does: it is the same account again. Only the windows the
+      // record carries go (A, then B, then back to A: B's windows stand beside A's, and B's idle redraw must stay refused).
+      const carried = new Set(hits.map(hit => hit.remembered));
+      before = before.filter(window => !carried.has(window));
+      if (before.length > 0) settled = true;
       counts = record;
     } else {
       refuse = true;

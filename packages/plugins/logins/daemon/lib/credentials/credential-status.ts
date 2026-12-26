@@ -1039,12 +1039,16 @@ export class CredentialStatusService {
     if (subject.resolution.store === 'host') this.#hostAskedAt.set(harness, this.ports.now());
     return await this.#flight.run(subject.id, async () => {
       if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
+        const signInBefore = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
         const reading = await this.ports.hostUsage(harness).catch(() => undefined);
         if (reading === undefined) {
           this.#hostRead.delete(harness);
           this.#hostReadSignIn.delete(harness);
         } else {
-          const signIn = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+          // The sign-in is read before the number was asked for and again after it came: a sign-in in between puts the number under
+          // none, never under the new one.
+          const after = this.#tracksSignIn(subject.resolution) ? await this.#hostSignIn() : undefined;
+          const signIn = after !== undefined && after === signInBefore ? after : undefined;
           this.#hostRead.set(harness, reading);
           this.#hostReadSignIn.set(harness, signIn);
           await this.#proveHostRead(subject, signIn, reading);
