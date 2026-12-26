@@ -5,6 +5,7 @@ import {
   type InputRequestRecord,
   InputSetFiles,
   InputRequestRecordSchema,
+  InputSetRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
 import type { InputCardState } from './asks.ts';
@@ -56,9 +57,6 @@ function raiseOf(request: InputRequest): InputRaise {
   };
 }
 
-/** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
-const filesOf = (raise: InputRaise) => (raise.target.kind === 'secrets' ? InputSetFiles : InputRequestFiles);
-
 export class InputStateJournal implements InputJournal {
   readonly #cards = new Map<string, InputCardState>();
   readonly #requestOfCard = new Map<AgendaId, string>();
@@ -87,7 +85,7 @@ export class InputStateJournal implements InputJournal {
             blocking: remembered.card.blocking,
           };
     const record: InputRequestRecord = {
-      format: 2,
+      format: 1,
       id: event.requestId,
       ferret: sessionId,
       raise,
@@ -100,7 +98,7 @@ export class InputStateJournal implements InputJournal {
       expiresAt: (event.expiresAt ?? current?.expiresAt ?? event.at) as InputRequestRecord['expiresAt'],
       ...(card === undefined ? {} : { card }),
     };
-    await this.state.write(filesOf(raise), InputRequestRecordSchema.parse(record), event.requestId);
+    await this.put(record);
     this.#cards.delete(event.requestId);
     if (card !== undefined && record.state !== 'pending') this.#requestOfCard.delete(card.id as AgendaId);
     // Every way a request ends is journalled here, so the one-off agenda is reconciled for each (an owner's dismissal closes no card of
@@ -155,20 +153,16 @@ export class InputStateJournal implements InputJournal {
   async rememberCard(state: InputCardState): Promise<void> {
     const current = await this.record(state.card.requestId);
     if (current !== undefined)
-      await this.state.write(
-        filesOf(current.raise),
-        {
-          ...current,
-          card: {
-            id: state.id,
-            generation: state.card.generation ?? 0,
-            title: state.card.title,
-            ask: state.card.ask,
-            blocking: state.card.blocking,
-          },
+      await this.put({
+        ...current,
+        card: {
+          id: state.id,
+          generation: state.card.generation ?? 0,
+          title: state.card.title,
+          ask: state.card.ask,
+          blocking: state.card.blocking,
         },
-        state.card.requestId,
-      );
+      });
     this.#cards.set(state.card.requestId, state);
   }
 
@@ -222,6 +216,13 @@ export class InputStateJournal implements InputJournal {
         const record = await this.record(name);
         if (record !== undefined) yield record;
       }
+  }
+
+  /** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
+  private async put(record: InputRequestRecord): Promise<void> {
+    if (record.raise.target.kind === 'secrets')
+      await this.state.write(InputSetFiles, InputSetRecordSchema.parse(record), record.id);
+    else await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), record.id);
   }
 
   private async record(id: string): Promise<InputRequestRecord | undefined> {

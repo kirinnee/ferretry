@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { z } from 'zod';
 import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import {
@@ -8,6 +9,40 @@ import {
   type InputEvent,
   type InputRequest,
 } from '../../../../daemon/lib/inputs/wire.ts';
+
+/**
+ * THE ORDINARY RECORD AS THE RELEASE BEFORE MANY SECRETS (base 3006350e29) READ IT: FROZEN HERE, never imported, so a change to
+ * the live schema can not move it. Strict, format 1, no `results`, no target kind `secrets`. `config/store-schemas.tsv` holds
+ * the exact hash of the live schema (the old line, unchanged); this is the row that shows the old reader accepting the new
+ * build's file, which is what a step back to that release does.
+ */
+const FrozenBefore = z.strictObject({
+  format: z.literal(1),
+  id: z.string(),
+  ferret: z.string(),
+  raise: z.strictObject({
+    target: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('terminal'), key: z.string() }),
+      z.strictObject({ kind: z.literal('page'), key: z.string() }),
+      z.strictObject({ kind: z.literal('secret'), key: z.string(), scope: z.string().optional() }),
+    ]),
+    prompt: z.string(),
+    sensitivity: z.string().optional(),
+    fields: z.array(z.looseObject({ id: z.string() })).optional(),
+    submit: z.string(),
+    expiresInSeconds: z.number().optional(),
+    blocking: z.boolean().optional(),
+    chain: z.string().optional(),
+    secretHint: z.string().optional(),
+    factor: z.string().optional(),
+    source: z.looseObject({ kind: z.string() }).optional(),
+  }),
+  state: z.string(),
+  reason: z.string().optional(),
+  raisedAt: z.string(),
+  expiresAt: z.string(),
+  card: z.looseObject({ id: z.string() }).optional(),
+});
 
 const REQUEST = 'a'.repeat(32);
 const AT = '2026-11-07T12:00:00.000Z';
@@ -97,7 +132,7 @@ describe('the request records', () => {
       chain: 'A3',
       source: { kind: 'sealed', name: 'copy1' },
     });
-    expect(stored).toMatchObject({ format: 2, id: REQUEST, ferret: 'f1', state: 'pending', raisedAt: RAISED });
+    expect(stored).toMatchObject({ format: 1, id: REQUEST, ferret: 'f1', state: 'pending', raisedAt: RAISED });
     expect(await journal.promptOf(REQUEST)).toBe('Password:');
     expect(await journal.history(ALL)).toEqual([
       {
@@ -152,6 +187,36 @@ describe('the request records', () => {
     expect(folder.raw(InputRequestFiles, REQUEST)).toBeUndefined();
   });
 
+  test('the way back: the build before reads the ordinary record the new build wrote, and never lists the folder of rows', async () => {
+    const SET = 'b'.repeat(32);
+    const { folder, journal } = withCards({ [REQUEST]: 'A7', [SET]: 'A8' });
+    await journal.publish(
+      'f1',
+      published('pending', INPUT_JOURNAL_EVENT_TYPES.requested, { expiresAt: UNTIL }),
+      request(),
+    );
+    const target = {
+      kind: 'secrets',
+      key: 'set',
+      rows: [{ id: 'a', kind: 'secret', name: 'DEMO_ALPHA', why: 'the demo' }],
+    };
+    await journal.publish(
+      'f1',
+      published('pending', INPUT_JOURNAL_EVENT_TYPES.requested, {
+        requestId: SET,
+        expiresAt: UNTIL,
+        target,
+      } as Partial<InputEvent>),
+      request({ id: SET, target, fields: [{ id: 'a', sensitivity: 'secret' }] } as unknown as Partial<InputRequest>),
+    );
+    // The ordinary file is one the frozen old reader accepts, key for key.
+    expect(FrozenBefore.safeParse(JSON.parse(folder.raw(InputRequestFiles, REQUEST) ?? '{}')).success).toBe(true);
+    // The old build lists only input-requests/: the request of rows is not in it, so it never meets a record it cannot read.
+    expect(await folder.port([InputRequestFiles]).list(InputRequestFiles)).toEqual([REQUEST]);
+    expect(folder.raw(InputRequestFiles, SET)).toBeUndefined();
+    expect(JSON.parse(folder.raw(InputSetFiles, SET) ?? '{}').format).toBe(1);
+  });
+
   test('a later event moves the state and keeps what the first one raised, its instants and its reason', async () => {
     const { journal } = withCards({ [REQUEST]: 'A7' });
     await journal.publish(
@@ -187,7 +252,7 @@ describe('the request records', () => {
     folder.plant(
       InputRequestFiles,
       JSON.stringify({
-        format: 2,
+        format: 1,
         id: REQUEST,
         ferret: 'f1',
         raise: { target: { kind: 'page', key: 'login' }, prompt: 'Sign in', sensitivity: 'private', submit: 'agent' },

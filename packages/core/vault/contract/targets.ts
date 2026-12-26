@@ -82,13 +82,18 @@ export function secretRowsProblem(rows: readonly SecretRow[]): string | undefine
 }
 
 /** Where a value goes: a terminal, a page, or the Vault's own store (a secure-copy paste, or a card of many secrets). */
-export const InputTargetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('secrets'),
-    /** Fixed: the card has no surface to name; the rows are the whole target. */
-    key: z.literal('set'),
-    rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
-  }),
+const SecretsTargetSchema = z.strictObject({
+  kind: z.literal('secrets'),
+  /** Fixed: the card has no surface to name; the rows are the whole target. */
+  key: z.literal('set'),
+  rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
+});
+
+/**
+ * The targets an ORDINARY request names, exactly as the release before many secrets knew them. The stored ordinary record
+ * (`input-requests/`) is judged by THIS union alone, so its stored shape never moved and a step back to that release reads it.
+ */
+export const OrdinaryTargetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal'), key: SurfaceKeySchema }),
   z.strictObject({ kind: z.literal('page'), key: SurfaceKeySchema }),
   z.strictObject({
@@ -102,6 +107,9 @@ export const InputTargetSchema = z.discriminatedUnion('kind', [
     scope: SecretScopeSchema.optional(),
   }),
 ]);
+
+/** Every target a request can name: the ordinary ones and the card of many secrets (kept in its own folder). */
+export const InputTargetSchema = z.discriminatedUnion('kind', [SecretsTargetSchema, ...OrdinaryTargetSchema.options]);
 export type InputTarget = z.infer<typeof InputTargetSchema>;
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────

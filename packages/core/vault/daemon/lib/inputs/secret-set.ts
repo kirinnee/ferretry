@@ -349,9 +349,10 @@ export async function deliverSet(
       const saw = looked.facts.rows.find(fact => fact.id === row.id);
       if (value === undefined || saw === undefined) {
         // An empty row is `not given` only by the press that ENDS the card; any other press leaves it open and unsaid.
-        if (finish || saw === undefined) results.push({ id: row.id, status: 'not_given' });
-        if (finish && saw !== undefined) endedEmpty.add(row.id);
-        else {
+        if (finish || saw === undefined) {
+          results.push({ id: row.id, status: 'not_given' });
+          if (finish && saw !== undefined) endedEmpty.add(row.id);
+        } else {
           // A row the daemon refused and the owner has not typed again keeps its word, so the card still says it was not saved.
           const refused = before.find(result => result.id === row.id && result.status === 'refused');
           if (refused !== undefined) results.push(refused);
