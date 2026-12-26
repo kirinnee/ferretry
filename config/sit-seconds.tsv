@@ -27,6 +27,7 @@
 1.6	packages/core/kernel/tests/sit/host/private-files-races.sit.test.ts
 0.5	packages/core/kernel/tests/sit/kiro-launch.sit.test.ts
 0.3	packages/core/kernel/tests/sit/opencode-acp.sit.test.ts
+41.4	packages/plugins/acp/tests/sit/outlive-restart.sit.test.ts
 5.1	packages/plugins/agenda/tests/sit/places.sit.test.ts
 0.8	packages/plugins/board/tests/sit/board-decisions.sit.test.ts
 23.8	packages/plugins/codex/tests/sit/launch-first-turn.test.ts
