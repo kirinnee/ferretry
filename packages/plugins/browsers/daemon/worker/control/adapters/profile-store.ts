@@ -1,5 +1,5 @@
 import { constants, readFileSync } from 'node:fs';
-import { chmod, link, lstat, mkdir, open, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, link, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -26,6 +26,7 @@ import {
   type SignalOutcome,
 } from './orphan-chrome.ts';
 import { tryProfileReclaimLock } from './profile-reclaim-lock.ts';
+import { processIsAlive, readSingletonLock } from './singleton-lock.ts';
 
 // GAP (kernel port, banned-globals stays visible here): Chrome takes a REAL `--user-data-dir`, so the agent profile, its
 // lease file and the symlink checks need a real state path and a lease no kernel port gives (`kernel.state` stores
@@ -175,16 +176,7 @@ export class BrowserProfileStore implements BrowserProfilePort {
     this.displayDirectory = path.join(this.browserDirectory, 'x11');
     this.daemonPid = options.daemonPid ?? process.pid;
     this.hostname = options.hostname ?? os.hostname();
-    this.isProcessAlive =
-      options.isProcessAlive ??
-      (pid => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch (error) {
-          return (error as NodeJS.ErrnoException).code === 'EPERM';
-        }
-      });
+    this.isProcessAlive = options.isProcessAlive ?? processIsAlive;
     this.orphans = options.orphans ?? systemOrphanChromeInspector();
     this.now = options.now ?? (() => new Date());
     this.sleep = options.sleep ?? (milliseconds => Bun.sleep(milliseconds));
@@ -577,20 +569,9 @@ export class BrowserProfileStore implements BrowserProfilePort {
   }
 
   private async singletonLockState(paths: IdentityPaths): Promise<SingletonLockState> {
-    let target: string;
-    try {
-      target = await readlink(path.join(paths.profile, 'SingletonLock'));
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === 'ENOENT'
-        ? { kind: 'missing' }
-        : { kind: 'unknown', detail: 'not a readable symlink' };
-    }
-    const match = path.basename(target).match(/^(.+)-(\d+)$/);
-    if (!match || match[1] !== this.hostname || !isPositiveInteger(Number(match[2]))) {
-      return { kind: 'unknown', detail: 'owner hostname or pid is not local and parseable' };
-    }
-    const pid = Number(match[2]);
-    return this.isProcessAlive(pid) ? { kind: 'live', pid } : { kind: 'stale', pid };
+    const read = await readSingletonLock(paths.profile, this.hostname);
+    if (read.kind !== 'held') return read;
+    return this.isProcessAlive(read.pid) ? { kind: 'live', pid: read.pid } : { kind: 'stale', pid: read.pid };
   }
 
   private async readLease(paths: IdentityPaths): Promise<BrowserProfileLeaseRecord | undefined> {
