@@ -286,7 +286,8 @@ describe('Your MCP servers: picking', () => {
 
     expect(outcome()).toBe('pick');
     expect(text()).toContain('acme changed since you looked. Check it again, then add it.');
-    expect(act(harness)).toMatchObject(DARK_NEXT);
+    // Nothing is ticked any more (the row is a new one): Next is lit.
+    expect(act(harness)).toBeNull();
     await click(`input[value="${ID('e')}"]`);
     expect(text()).toContain('npx acme --new');
     expect(daemon.bodies(ADOPT)).toHaveLength(1);
