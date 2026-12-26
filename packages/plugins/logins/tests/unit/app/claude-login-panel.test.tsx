@@ -43,7 +43,7 @@ const mount = (overrides: Partial<Parameters<typeof ClaudeLoginPanel>[0]> = {}) 
 
 const text = (container: HTMLElement): string => container.textContent ?? '';
 const buttons = (container: HTMLElement): HTMLElement[] => [
-  ...container.querySelectorAll('button, a[data-sign-in-open]'),
+  ...container.querySelectorAll<HTMLElement>('button, a[data-sign-in-open]'),
 ];
 const codeField = (container: HTMLElement): HTMLInputElement =>
   must(container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field');
