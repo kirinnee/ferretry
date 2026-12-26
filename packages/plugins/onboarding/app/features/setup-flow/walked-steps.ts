@@ -39,7 +39,10 @@ export function useHeldWalkedSteps(
 }
 
 /** The flow's own bar with `walked` steps counted as done in front of it. */
-export function withWalkedSteps(read: ProgressRead | undefined, walked: readonly string[]): ProgressRead | undefined {
+export function withWalkedSteps<T extends Pick<ProgressRead, 'segments' | 'step' | 'of'>>(
+  read: T | undefined,
+  walked: readonly string[],
+): T | undefined {
   if (read === undefined || walked.length === 0) return read;
   return {
     ...read,

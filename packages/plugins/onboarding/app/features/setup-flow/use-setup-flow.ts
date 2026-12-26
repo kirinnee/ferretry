@@ -141,6 +141,8 @@ export interface SetupFlow {
   readonly upcoming: readonly FlowStep[];
   readonly canBack: boolean;
   readonly progress: ProgressRead | undefined;
+  /** The steps walked in the /start stepper, held from when this setup opened: Express draws them in front of its own bar too. */
+  readonly walked: readonly string[];
   /** Every answer the machine did not take, oldest first; one entry per step. */
   readonly unsaved: readonly Unsaved[];
   /** The move counter of this run: pass it back with `next`, `back`, `later` and `skip` so a stale page's call is ignored. */
@@ -537,6 +539,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     upcoming,
     canBack: live.trail.some(key => !hidden.has(key)),
     progress,
+    walked,
     unsaved: Object.values(failed),
     visit: live.visit,
     target,

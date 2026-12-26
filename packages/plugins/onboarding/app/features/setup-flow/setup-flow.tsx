@@ -255,6 +255,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
         return (
           <ExpressFlow
             client={client}
+            walked={flow.walked}
             machine={page.appliesTo.find(row => row.daemon === target)?.name}
             onAdvanced={() => setAdvanced(true)}
             // The machine's home, where the rail still lists the setup as a step to do.
