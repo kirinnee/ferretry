@@ -8,7 +8,7 @@ const desired = (generation = 0): DesiredOneOff => ({
   input: { kind: 'notice', title: 'Code', why: 'Type it', raisedBy: 'daemon' },
 });
 
-test('the generic reconciler raises the missing card alone, closes old generations, orphans and what an older build made beside it, and is idempotent', async () => {
+test('the generic reconciler raises the missing card alone, closes old generations and orphans, leaves what an older build made beside the card (an ordinary item), and is idempotent', async () => {
   const asks = withOneOff(new StubAsksV2Store().view('producer'));
   const line = new RequestLine();
   const reconcile = async (current: DesiredOneOff | undefined) =>
@@ -21,11 +21,11 @@ test('the generic reconciler raises the missing card alone, closes old generatio
     );
   await reconcile(desired());
   expect(await oneOffRows(asks, 'probe:')).toHaveLength(1);
-  // an older build made a small agenda beside the card: the next pass over the SAME card closes it and leaves the card
+  // an older build made a small agenda beside the card: the pass over the SAME card leaves both (the small one is an ordinary item)
   await asks.oneOff?.({ key: 'probe:request:0', title: 'Code', premise: 'Type it', after: 'Nothing until typed.' });
   expect(await oneOffRows(asks, 'probe:')).toHaveLength(2);
   await reconcile(desired());
-  expect((await oneOffRows(asks, 'probe:')).map(row => row.key)).toEqual(['probe:request:0']);
+  expect(await oneOffRows(asks, 'probe:')).toHaveLength(2);
   await reconcile(desired(1));
   expect((await oneOffRows(asks, 'probe:')).map(row => row.key)).toEqual(['probe:request:1']);
   const before = await asks.find({ state: ['open'], limit: 200 });

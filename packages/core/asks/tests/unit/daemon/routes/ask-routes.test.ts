@@ -224,6 +224,8 @@ describe('a removed verb never wakes an item that is put off', () => {
       .view('asks')
       .show(id as never);
     expect(shown?.waiting).toBe('snoozed');
+    // The rig is shared by the file: a ferret holds at most 20 open asks, so this one is closed again.
+    await send(FERRET, agentIn(FERRET), { action: 'dismiss', id });
   });
 });
 
