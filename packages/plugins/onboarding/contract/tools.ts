@@ -10,8 +10,8 @@
  */
 import { z } from 'zod';
 
-/** The tools the page offers, in the order it lists them. `x11` is Xvfb + x11vnc together (Linux only). */
-export const TOOL_IDS = ['tmux', 'git', 'chrome', 'x11', 'gh', 'jq', 'cloudflared'] as const;
+/** The tools the page offers, in the order it lists them. `x11` is Xvfb + x11vnc together, `fonts` is any font at all (both Linux only). */
+export const TOOL_IDS = ['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq', 'cloudflared'] as const;
 export const ToolIdSchema = z.enum(TOOL_IDS);
 export type ToolId = z.infer<typeof ToolIdSchema>;
 

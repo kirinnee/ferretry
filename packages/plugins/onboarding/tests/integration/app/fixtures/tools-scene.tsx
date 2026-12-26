@@ -70,13 +70,14 @@ const LABEL: Record<ToolId, [string, string, ToolRow['need']]> = {
   git: ['git', 'branches, worktrees and pull requests', 'recommended'],
   chrome: ['Google Chrome', 'browser pages', 'recommended'],
   x11: ['Sign-in window', 'for websites that need a real window (Xvfb, x11vnc)', 'recommended'],
+  fonts: ['Fonts', 'so browser pages are not empty', 'recommended'],
   gh: ['gh', 'GitHub from the command line', 'extra'],
   jq: ['jq', 'reading JSON in scripts', 'extra'],
   cloudflared: ['cloudflared', 'the tunnel carrier', 'extra'],
 };
 // The REAL lines of the table (never a shortened one): what a person would be shown on an apt machine.
 const HAND: Partial<Record<ToolId, string>> = Object.fromEntries(
-  (['tmux', 'git', 'chrome', 'x11', 'gh', 'jq'] as const).map(id => [id, byHandOf('apt', id)]),
+  (['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq'] as const).map(id => [id, byHandOf('apt', id)]),
 );
 
 const row = (id: ToolId, state: ToolRow['state'], runs: boolean): ToolRow => {
@@ -100,7 +101,7 @@ const row = (id: ToolId, state: ToolRow['state'], runs: boolean): ToolRow => {
   };
 };
 // a Linux machine: no cloudflared row there
-const ALL: readonly ToolId[] = ['tmux', 'git', 'chrome', 'x11', 'gh', 'jq'];
+const ALL: readonly ToolId[] = ['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq'];
 
 const viewOf = (missing: readonly ToolId[], runs: boolean, job?: InstallJob): ToolsView => ({
   platform: 'linux',

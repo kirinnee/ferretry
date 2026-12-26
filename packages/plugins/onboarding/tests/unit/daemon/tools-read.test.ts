@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { byHandAll, type HostPlatform, ToolsViewSchema } from '../../../contract/index.ts';
+import { byHandAll, type HostPlatform, type ToolState, ToolsViewSchema } from '../../../contract/index.ts';
 import type { HostProbe } from '../../../daemon/lib/host-tools.ts';
 import { type Privilege, readTools } from '../../../daemon/lib/tools-read.ts';
 
@@ -7,6 +7,7 @@ interface Machine {
   readonly platform: HostPlatform;
   readonly commands?: Readonly<Record<string, string>>;
   readonly privilege?: Privilege;
+  readonly fonts?: ToolState;
 }
 
 const probeOf = (machine: Machine): HostProbe => ({
@@ -27,6 +28,10 @@ const read = async (machine: Machine) => {
       asked.push('sudo');
       return machine.privilege ?? 'asks';
     },
+    fonts: async () => {
+      if (machine.platform !== 'linux') asked.push('fonts');
+      return machine.fonts ?? 'missing';
+    },
   });
   return { view, asked };
 };
@@ -38,9 +43,10 @@ describe('readTools', () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
     expect(view.manager).toBe('apt');
-    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'gh', 'jq']);
+    expect(view.tools.map(entry => entry.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
     expect(view.tools.map(entry => entry.need)).toEqual([
       'required',
+      'recommended',
       'recommended',
       'recommended',
       'recommended',
@@ -82,7 +88,7 @@ describe('readTools', () => {
       ...probeOf({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' } }),
       isDirectory: async (path: string) => path === '/nix/store',
     };
-    const view = await readTools({ probe, privilege: async () => 'free' });
+    const view = await readTools({ probe, privilege: async () => 'free', fonts: async () => 'missing' });
     expect(view.manager).toBe('nix');
   });
 
@@ -103,6 +109,25 @@ describe('readTools', () => {
     expect(row(view, 'git')?.get).toHaveProperty('command');
   });
 
+  test('fonts: missing is a recommended row with a command, present says nothing, a look that failed is "unknown"', async () => {
+    const box = { platform: 'linux', commands: { 'apt-get': '/x' }, privilege: 'free' } as const;
+    expect(row((await read(box)).view, 'fonts')).toMatchObject({
+      label: 'Fonts',
+      need: 'recommended',
+      state: 'missing',
+      hand: 'sudo apt-get install -y fonts-liberation',
+      get: { command: 'one fonts $apt install -y fonts-liberation' },
+    });
+    const there = row((await read({ ...box, fonts: 'present' })).view, 'fonts');
+    expect([there?.state, there?.get]).toEqual(['present', undefined]);
+    const failed = await readTools({
+      probe: probeOf(box),
+      privilege: async () => 'free',
+      fonts: async () => await Promise.reject(new Error('no shell')),
+    });
+    expect(row(failed, 'fonts')?.state).toBe('unknown');
+  });
+
   test('sudo is asked about only when something is missing and the manager needs root', async () => {
     const complete = await read({
       platform: 'linux',
@@ -117,6 +142,7 @@ describe('readTools', () => {
         jq: '/x',
         cloudflared: '/x',
       },
+      fonts: 'present',
     });
     expect(complete.asked).toEqual([]);
     expect(complete.view.tools.every(entry => entry.state === 'present' && entry.get === undefined)).toBe(true);
@@ -136,7 +162,8 @@ describe('readTools', () => {
 
   test('a Mac has no Xvfb row; Nix gets a line and no command; no manager is said so', async () => {
     const mac = await read({ platform: 'darwin', commands: { nix: '/x' } });
-    expect(mac.view.tools.some(entry => entry.id === 'x11')).toBe(false);
+    expect(mac.view.tools.some(entry => entry.id === 'x11' || entry.id === 'fonts')).toBe(false);
+    expect(mac.asked).toEqual([]);
     expect(row(mac.view, 'tmux')?.get).toEqual({ byHand: 'nix profile install nixpkgs#tmux' });
     const bare = await read({ platform: 'linux' });
     const line = row(bare.view, 'tmux')?.get;
@@ -153,7 +180,7 @@ describe('readTools', () => {
       ...probe,
       which: async (name: string) => (name === 'jq' ? Promise.reject(new Error('no')) : probe.which(name)),
     };
-    const view = await readTools({ probe: failing, privilege: async () => 'free' });
+    const view = await readTools({ probe: failing, privilege: async () => 'free', fonts: async () => 'missing' });
     expect(row(view, 'jq')?.state).toBe('unknown');
     expect(ToolsViewSchema.safeParse(view).success).toBe(true);
   });

@@ -264,6 +264,7 @@ export default definePlugin({
     // `xcode-select -p`: whether a Mac has the Command Line Tools, asked BEFORE `git` (whose stub opens an install dialog).
     // `id -u` and `sudo -n -k true` say whether an install could run without a password; the install is ONE child, `sh -c` of the fixed text
     // of tool-recipes.ts (directly when already root or on Homebrew, else under `sudo -n`): nothing of a request becomes part of it.
+    // `sh -c` of a second fixed text only looks whether a Linux machine has a font (adapters/tools-system.ts).
     spawn: ['xcode-select', 'id', 'sudo', 'sh'],
     secrets: [],
     // A command's place on the daemon's search path (nothing is run), the Mac app folders Chrome lives in, the platform name.
