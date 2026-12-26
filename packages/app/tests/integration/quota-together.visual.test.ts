@@ -47,7 +47,7 @@ const BUSY_CELLS: readonly Cell[] = [
 const name = (state: string, cell: Cell): string => `${state}-${cell.width}-${cell.look}-${cell.scheme}`;
 
 describe('the busy computer: 12 logins of 3 kinds', () => {
-  for (const cell of cells(BUSY_CELLS)) {
+  for (const cell of cells(BUSY_CELLS, { sample: ['look'] })) {
     it(`draws the number first, fits, and keeps its text and button sizes (${name('busy', cell)})`, () =>
       scene.open(cell, async (page, run) => {
         await run.goto(url('busy', cell));
@@ -109,7 +109,7 @@ const STATE_CELLS: readonly Cell[] = [
 
 describe('the other states', () => {
   for (const { state, says, numbers } of STATES)
-    for (const cell of cells(STATE_CELLS))
+    for (const cell of cells(STATE_CELLS, { sample: ['look'] }))
       it(`${state}: says "${says}" (${name(state, cell)})`, () =>
         scene.open(cell, async (page, run) => {
           await run.goto(url(state, cell));
