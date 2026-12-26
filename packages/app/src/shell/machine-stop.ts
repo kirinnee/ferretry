@@ -149,8 +149,8 @@ export function installerWay(name: string): StopWay {
   return {
     id: 'installer',
     heading: 'You installed with the install line (curl or wget)',
-    // The copy comes FIRST: once the line has run it is too late for it. Three small sentences in all (the last is under the line).
-    note: `This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. It restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
+    // "Not for a Nix install" first (an installer line on a Nix copy moves the service to ~/.local/bin and leaves Nix behind); the copy comes before anything the line does: once the line has run it is too late for it. Three small sentences in all (the last is under the line).
+    note: `Not for a Nix install: it would put a second Ferretry beside it, and the Nix line would stop working. This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The line restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
     after: 'If this page is still here afterwards, wait two minutes and run the line again.',
     command: PREVIEW_INSTALLER,
   };
@@ -161,7 +161,7 @@ export function installerWay(name: string): StopWay {
  * (`scripts/release/install.sh` `BIN_DIR` defaults to `~/.local/bin`; a Nix profile puts `fy` under `~/.nix-profile`).
  */
 const CHECK_LINE =
-  'Not sure? Run command -v fy there. A path with .nix-profile means Nix, one with .local/bin means the install line.';
+  'Not sure? Run command -v fy there. A path with nix in it means Nix, one with .local/bin means the install line.';
 
 /** What the update page shows when the version numbers are equal (so `fy update` would say "up to date"): the check line and both ways. */
 const bothWays = (name: string): { readonly check: string; readonly ways: readonly StopWay[] } => ({

@@ -458,7 +458,7 @@ describe('the words of each page', () => {
     ] as const) {
       const stop = describeStop(facts);
       expect(stop.check).toBe(
-        'Not sure? Run command -v fy there. A path with .nix-profile means Nix, one with .local/bin means the install line.',
+        'Not sure? Run command -v fy there. A path with nix in it means Nix, one with .local/bin means the install line.',
       );
       expect(stop.ways?.map(way => way.heading)).toEqual([
         'You installed with Nix',
@@ -467,11 +467,13 @@ describe('the words of each page', () => {
       const installer = wayOf(stop, 'installer');
       expect(installer.command).toBe(PREVIEW_INSTALLER);
       expect(installer.note).toBe(
-        'This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. It restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. Run this in a terminal on laptop:',
+        'Not for a Nix install: it would put a second Ferretry beside it, and the Nix line would stop working. This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The line restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. Run this in a terminal on laptop:',
       );
       expect(installer.after).toBe('If this page is still here afterwards, wait two minutes and run the line again.');
       // The copy comes before anything the line does.
-      expect(installer.note.indexOf('To keep one')).toBeLessThan(installer.note.indexOf('It restarts the daemon'));
+      expect(installer.note.indexOf('To keep one')).toBeLessThan(
+        installer.note.indexOf('The line restarts the daemon'),
+      );
       // "keeps a copy" belongs to the Nix line only, wherever it is said on the page.
       const said = (text: string): boolean => text.includes('keeps a copy');
       expect(said(installer.note)).toBe(false);
