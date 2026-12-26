@@ -66,6 +66,10 @@ function world() {
       trace.push(`notice ${from} ${sendId}`);
       if (failNotice) throw new Error('invented notice failure');
     },
+    arrived: async (from: string, sendId: string, _row: LedgerRecord) => {
+      trace.push(`arrived ${from} ${sendId}`);
+      if (failNotice) throw new Error('invented notice failure');
+    },
     returnRefused: async () => {
       trace.push('return');
       return returned;
@@ -143,6 +147,31 @@ test('a late proof corrects an uncertain fate without sending a second failure n
   expect(w.row()?.fate).toBe('delivered');
   expect(w.row()?.unaccountedReason).toBeUndefined();
   expect(w.trace.filter(line => line.startsWith('notice '))).toHaveLength(1);
+});
+
+test('a late proof tells each sender once that it did arrive, and a correction that fails stays owed', async () => {
+  const w = world();
+  await projectAttemptFate(entry('unconfirmed'), w.deps);
+  w.failNotice(true);
+  await expect(projectAttemptFate(entry('proven'), w.deps)).rejects.toThrow('notice failure');
+  expect(w.row()?.fate).toBe('delivered');
+  expect(w.row()?.noticesOwed).toEqual([{ from: 'invented-sender', sendId: 'invented-send' }]);
+  w.failNotice(false);
+  await projectAttemptFate(entry('proven'), w.deps);
+  await projectAttemptFate(entry('proven'), w.deps);
+  expect(w.trace.filter(line => line.startsWith('arrived '))).toEqual([
+    'arrived invented-sender invented-send',
+    'arrived invented-sender invented-send',
+  ]);
+  expect(w.row()?.noticesOwed).toBeUndefined();
+  // Proven at once, or a person's own: nobody is told.
+  const first = world();
+  await projectAttemptFate(entry('proven'), first.deps);
+  const human = world();
+  human.change({ senderKind: 'human', from: undefined });
+  await projectAttemptFate(entry('unconfirmed'), human.deps);
+  await projectAttemptFate(entry('proven'), human.deps);
+  expect([...first.trace, ...human.trace].filter(line => line.startsWith('arrived '))).toEqual([]);
 });
 
 test('a failed public write performs no effect and leaves projection debt with its owner', async () => {

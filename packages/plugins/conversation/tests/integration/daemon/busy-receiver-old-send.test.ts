@@ -1,6 +1,6 @@
 import { fixedClock } from '@ferretry/kernel/testing';
 /**
- * Does an old send that was never proven make every LATER send to the same ferret read as "transcript unreadable"?
+ * An old send that was never proven must not make every LATER send to the same ferret read as "transcript unreadable".
  *
  * The evidence (`EntriesSendEvidence`) and the decision (`SendTracker`) are production code. The reader is a stand-in
  * that keeps the harness contract (`readCovering` over a window cut from the end), as in long-transcript-delivery.test.ts.
@@ -61,6 +61,7 @@ function busyReceiver(options: { readonly old: boolean; readonly windowStartsAt:
     },
   ];
   let now = SENT;
+  let screen: 'queue' | undefined = 'queue';
   const told: string[] = [];
   const retyped: string[] = [];
   const evidence = new EntriesSendEvidence(async () => ({
@@ -86,23 +87,39 @@ function busyReceiver(options: { readonly old: boolean; readonly windowStartsAt:
       },
       evidence,
       terminal: {
-        observe: async () => ({ alive: true, dead: false, promptReady: false, activeWork: true }),
-        heldAt: async () => 'queue',
+        observe: async () => ({
+          alive: true,
+          dead: false,
+          promptReady: screen === undefined,
+          activeWork: screen !== undefined,
+        }),
+        heldAt: async () => screen,
       },
       repository: {
-        read: async () => ({ id: 'f1', status: 'running', mode: 'auto', turn: 4, turnState: 'working' }),
+        read: async () => ({
+          id: 'f1',
+          status: 'running',
+          mode: 'auto',
+          turn: 4,
+          turnState: screen === undefined ? 'idle' : 'working',
+        }),
         journal: async () => {},
       },
       attempts: {
         reattempt: async (_id: unknown, sendId: string) => {
           retyped.push(sendId);
-          return rows.at(-1);
+          const at = rows.findIndex(row => row.sendId === sendId);
+          rows[at] = { ...rows[at], fate: 'accepted', attempt: 2, attemptAt: iso(now) };
+          return rows[at];
         },
         resubmit: async () => undefined,
       },
       notifier: {
         notify: async (_sender: string, _to: unknown, record: { fate: string; unaccountedReason?: string }) => {
           told.push(`${record.fate}: ${record.unaccountedReason ?? ''}`);
+        },
+        arrived: async () => {
+          told.push('arrived');
         },
       },
       alarm: { stuck: async () => {} },
@@ -118,6 +135,11 @@ function busyReceiver(options: { readonly old: boolean; readonly windowStartsAt:
     told,
     retyped,
     newest: () => rows.at(-1) as Record<string, unknown>,
+    /** The harness lets go of the message: neither its screen nor its transcript shows it held any more. */
+    letGo: () => {
+      screen = undefined;
+      window.splice(window.indexOf(held), 1);
+    },
     lookAt: async (afterMs: number) => {
       now = SENT + afterMs;
       await tracker.check('f1' as never);
@@ -152,12 +174,60 @@ describe('a message the busy receiver’s harness holds in its own queue', () =>
   });
 
   test('a sender who was told "could not confirm" hears it when the message did arrive', async () => {
-    const receiver = busyReceiver({ old: true, windowStartsAt: SENT - 2 * HOUR });
+    // Nothing holds it and the read starts after it was sent: a real "could not confirm".
+    const receiver = busyReceiver({ old: false, windowStartsAt: SENT + 100 });
+    receiver.letGo();
     await receiver.lookAt(16_000);
     expect(receiver.told).toEqual(['unaccounted: transcript_unreadable']);
     receiver.window.push(arrived);
     await receiver.lookAt(11 * 60_000);
+    await receiver.lookAt(12 * 60_000);
     expect(receiver.newest().fate).toBe('delivered');
-    expect(receiver.told).toHaveLength(2);
+    expect(receiver.newest().noticesOwed).toBeUndefined();
+    expect(receiver.told).toEqual(['unaccounted: transcript_unreadable', 'arrived']);
+    expect(receiver.retyped).toEqual([]);
+  });
+});
+
+describe('a message is never typed a second time because an old send no longer hides it', () => {
+  /** Every look for ten minutes, as the tracker's own timer makes them. */
+  const looks = async (receiver: ReturnType<typeof busyReceiver>, from: number, to: number) => {
+    for (let at = from; at <= to; at += 5_000) await receiver.lookAt(at);
+  };
+
+  for (const [name, options] of [
+    ['with an old send', { old: true, windowStartsAt: SENT - 2 * HOUR }],
+    ['with 8 MiB written since', { old: false, windowStartsAt: SENT + 100 }],
+    ['with both', { old: true, windowStartsAt: SENT + 100 }],
+  ] as const)
+    test(`held for ten minutes, then read: typed once, and the sender hears nothing (${name})`, async () => {
+      const receiver = busyReceiver(options);
+      await looks(receiver, 2_000, 10 * 60_000);
+      receiver.letGo();
+      receiver.window.push(arrived);
+      await looks(receiver, 10 * 60_000 + 5_000, 12 * 60_000);
+      expect(receiver.newest().fate).toBe('delivered');
+      expect(receiver.retyped).toEqual([]);
+      expect(receiver.told).toEqual([]);
+    });
+
+  test('a read that starts after the message was sent never proves it absent, held or not', async () => {
+    for (const windowStartsAt of [SENT + 100, SENT, SENT - 59_000, SENT - 60_000]) {
+      const receiver = busyReceiver({ old: true, windowStartsAt });
+      receiver.letGo();
+      await looks(receiver, 2_000, 10 * 60_000);
+      expect(receiver.retyped).toEqual([]);
+      expect(receiver.newest().fate).toBe('unaccounted');
+    }
+  });
+
+  test('really absent beside an old send: the one resend of every lost message, never a third typing', async () => {
+    for (const old of [true, false]) {
+      const receiver = busyReceiver({ old, windowStartsAt: SENT - 2 * HOUR });
+      receiver.letGo();
+      await looks(receiver, 2_000, 10 * 60_000);
+      expect(receiver.retyped).toEqual(['send-new']);
+      expect(receiver.newest()).toMatchObject({ fate: 'timed_out', attempt: 2 });
+    }
   });
 });
