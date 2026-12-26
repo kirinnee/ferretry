@@ -106,6 +106,12 @@ test('a turn is bounded: a message bigger than one turn goes on at the next look
   }
 });
 
+/** What the agent has read so far: the file is made only by its first byte. */
+const readLog = async (log: string): Promise<string> =>
+  await Bun.file(log)
+    .text()
+    .catch(() => '');
+
 test('the first start sends no fence: the agent sees its first message and nothing before it; a reattach does fence', async () => {
   const w = await heldWorld();
   const log = join(w.root, 'read-by-agent.log');
@@ -117,14 +123,14 @@ test('the first start sends no fence: the agent sees its first message and nothi
     await waitFor(() => lines.lines.includes('{"ready":true}'), 'agent ready');
     first.write('{"id":1}\n');
     await waitFor(
-      async () => (await Bun.file(log).text()) === '{"id":1}\n',
+      async () => (await readLog(log)) === '{"id":1}\n',
       'exactly the first message, no empty line before it',
     );
     await first.detach();
     const again = await w.pipes.reattach(w.ferret, { generation: first.generation, offset: lines.offset });
     if (!again.ok || again.value?.kind !== 'held') throw new Error('reattach failed');
     again.value.write('{"id":2}\n');
-    await waitFor(async () => (await Bun.file(log).text()) === '{"id":1}\n\n{"id":2}\n', 'a reattach fences first');
+    await waitFor(async () => (await readLog(log)) === '{"id":1}\n\n{"id":2}\n', 'a reattach fences first');
     await again.value.stop();
   } finally {
     await w.cleanup();
