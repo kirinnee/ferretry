@@ -60,6 +60,13 @@
   background: var(--surface);
   border: var(--stroke) solid var(--border-soft);
   border-radius: var(--radius-panel);
+  /* The row's own button, and its "…" at the end; whatever else a row has stands under both. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+.fy-ask-row > :not(.fy-ask-row__open, .fy-ask-row__more) {
+  grid-column: 1 / -1;
 }
 .fy-ask-row[data-held] {
   opacity: 0.8;
@@ -75,6 +82,39 @@
   border: 0;
   color: var(--fg);
   min-height: 2.75rem;
+  /* A held finger opens the row's menu, so it never starts a selection or the phone's own menu. */
+  -webkit-touch-callout: none;
+}
+@media (pointer: coarse) {
+  .fy-ask-row__open {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+.kt-btn.fy-ask-row__more {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+.kt-badge.fy-ask-row__state {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.fy-ask-row__below {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  padding: 0 var(--gap-md) var(--gap-sm);
+}
+.fy-ask-row__sure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+.fy-ask-row__sure > .fy-asks__status {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
 }
 .fy-ask-row__title {
   font-weight: var(--weight-medium);
@@ -88,6 +128,7 @@
 .fy-ask-row__meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--gap-sm);
   color: var(--muted);
   font-size: var(--text-xs);

@@ -13,26 +13,33 @@ import { openedFromChat, useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { placeFromSearch, placeHref } from '../lib/places.ts';
-import { useRouter } from '../shell.ts';
+import { useCloseOverlay, useOwnOverlayHead, useRouter } from '../shell.ts';
 
 export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
   const daemon = runtime.connection.daemonId;
   return function AgendaAskScreen({ params }: ScreenProps) {
-    const { navigate } = useRouter();
+    const { navigate, back: stepBack, previousPath } = useRouter();
+    const closeOverlay = useCloseOverlay();
+    // The item page has its own head row and X; over a page the frame draws none beside it.
+    useOwnOverlayHead();
     const links = useAgendaLinks();
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
     const ask = AskIdSchema.safeParse(params.ask);
     const ferret = params.ferret;
     const inChat = ferret !== undefined && typeof window !== 'undefined' && openedFromChat(window.location.search);
     const back = useCallback(
-      // Back to where it was opened: its ferret's chat, else the place of the Agenda it came from (Inbox, Requests, Topics).
-      () =>
-        navigate(
-          inChat
-            ? links.chat(daemon, ferret)
-            : placeHref(links.agenda(daemon), placeFromSearch(window.location.search)),
-        ),
-      [navigate, links, inChat, ferret],
+      // Over a page (the Agenda is an overlay): one real step back when the list is the entry behind this one, else the overlay's own
+      // steps taken out, so the way back never ADDS a step. Anywhere else: back to the ferret's chat, else the place it came from.
+      () => {
+        const list = placeHref(links.agenda(daemon), placeFromSearch(window.location.search));
+        if (closeOverlay !== undefined) {
+          if (previousPath === links.agenda(daemon)) stepBack(list);
+          else closeOverlay();
+          return;
+        }
+        navigate(inChat ? links.chat(daemon, ferret) : list);
+      },
+      [navigate, stepBack, previousPath, closeOverlay, links, inChat, ferret],
     );
     // Told on the ask's machine (the owner opened it): its buzz comes down on every device.
     // biome-ignore lint/correctness/useExhaustiveDependencies: told once per ask opened
@@ -53,7 +60,15 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
         {/* One page per ask: what was pressed or typed on one never stands on the next. */}
         <AskPage
           ask={ask.data}
-          closeLabel={inChat ? 'Back to the chat' : 'Back to the agenda'}
+          closeLabel={
+            closeOverlay !== undefined
+              ? previousPath === links.agenda(daemon)
+                ? 'Back to the agenda'
+                : 'Close'
+              : inChat
+                ? 'Back to the chat'
+                : 'Back to the agenda'
+          }
           key={ask.data}
           onBack={back}
           runtime={runtime}
