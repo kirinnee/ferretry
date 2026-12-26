@@ -123,6 +123,8 @@ function limitStop(facts: LimitStopFacts, sentence: string): StopInput {
     ferrets: [{ id: facts.ferret.id, name: facts.ferret.name ?? '' }],
     sentence,
     canDo: [...limitStopChoices(facts)],
+    // No login has room: every lead above the one asked first hears one passive line for this login and episode.
+    tellLeads: `limit|${facts.login}|${facts.episode}`.replaceAll(/\s+/gu, '_').slice(0, 200),
   };
 }
 
@@ -147,6 +149,79 @@ export async function reportLimitStop(
     return 'reported';
   } catch {
     return 'failed';
+  }
+}
+
+/** What is known about a ferret whose login ENDED and that no login can take: it stays where it is until the login is signed in again. */
+export interface EndedStopFacts {
+  readonly ferret: { readonly id: string; readonly name?: string };
+  /** The ended login, as the ferret's session names it. */
+  readonly login: string;
+  /** The login's id and the sign-in counter: one episode, shared by every ferret of that login (the chain line is one for them all). */
+  readonly loginId: string;
+  readonly signIn: number;
+  readonly tried: readonly MoveTargetTried[];
+  readonly nowMs: number;
+}
+
+/** One key per ferret and end ({@link LoginEndRecord}'s own key): reporting it again changes nothing. */
+const endedStopKey = (endKey: string): string =>
+  `${LIMIT_STOP_BY}.ended:${endKey}`.replaceAll(/\s+/gu, '_').slice(0, 200);
+
+/**
+ * A ferret on an ENDED login that no login can take is one open stop of the ladder, as at a full login (its parent asked, every lead
+ * above told once, then the owner). The owner's one item is Logins' "needs signing in again", so the stop raises none of its own
+ * (`ownerHasItem`). It ends when the ferret moved, runs again, is gone or its login is signed in again (`settleEndedStops`). Total.
+ */
+export async function reportEndedStop(
+  port: LimitStopPort | undefined,
+  facts: EndedStopFacts,
+  endKey: string,
+  mask?: (text: string) => Promise<string>,
+): Promise<LimitStopOutcome> {
+  if (port === undefined) return 'none';
+  try {
+    const name = facts.ferret.name ?? 'A ferret';
+    const asLimit: LimitStopFacts = { ...facts, reason: 'usage', episode: endKey };
+    const build = (withLogins: boolean): string =>
+      `${name} stands still: its login ${facts.login} ended and needs signing in again. ${otherLoginsWords(asLimit, withLogins)}`;
+    const safe = mask === undefined ? build(true) : await mask(build(true)).catch(() => undefined);
+    await port.report({
+      key: endedStopKey(endKey),
+      kind: 'paused',
+      by: LIMIT_STOP_BY,
+      at: isoFromMs(facts.nowMs),
+      ferrets: [{ id: facts.ferret.id, name: facts.ferret.name ?? '' }],
+      sentence: safe ?? build(false),
+      canDo: [
+        `Sign ${facts.login} in again (the item "needs signing in again" shows how): the ferret then goes on by itself`,
+        `Move it anyway: fy recommend shows what has room, then fy ferret move ${facts.ferret.id} -a <runtime>`,
+        `Stop it, if its work can wait: fy stop ${facts.ferret.id}`,
+      ],
+      tellLeads: `ended|${facts.loginId}|${String(facts.signIn)}`.replaceAll(/\s+/gu, '_').slice(0, 200),
+      ownerHasItem: true,
+    });
+    return 'reported';
+  } catch {
+    return 'failed';
+  }
+}
+
+/**
+ * Tell the ladder that an ended login's episode is over for a ferret: it moved, runs again (its login signed in again), or is gone,
+ * so its record of the end is no longer `parked`. A key the ladder never had is nothing to it. Total.
+ */
+export async function settleEndedStops(
+  port: LimitStopPort | undefined,
+  before: AutoMoveMemory,
+  after: AutoMoveMemory,
+): Promise<void> {
+  if (port === undefined) return;
+  for (const [key, end] of Object.entries(before.ends ?? {})) {
+    if (end.phase !== 'parked' || after.ends?.[key]?.phase === 'parked') continue;
+    await port
+      .settle(endedStopKey(key), 'its login episode is over: it was moved, signed in again, stopped or is gone')
+      .catch(() => undefined);
   }
 }
 

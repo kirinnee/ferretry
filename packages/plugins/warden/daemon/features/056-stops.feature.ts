@@ -58,6 +58,19 @@ function register({
         throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
       throw new Error('the question has no confirmed delivery');
     },
+    // The chain line of a stop with no room (`tellLeads`): the passive live-lead route of the lead teller, never a turn, never a revive.
+    tell: async (lead, message, sendId) => {
+      if (host.accounts?.()?.ownerHold?.(lead) !== false)
+        throw new Error('the lead surface is held, or the hold cannot be read');
+      if (late.outage?.offlineKnown() === true) throw new Error('offline: nothing was sent');
+      const sent = await conversation.send(
+        lead as FerretId,
+        { kind: 'warden', delivery: 'live-lead' },
+        { message, sendId, label: 'action' },
+      );
+      if (!sent.ok || sent.value.fate !== 'delivered')
+        throw new Error('the chain line has no confirmed passive inbox receipt');
+    },
     offline: () => late.outage?.offlineKnown() === true,
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,

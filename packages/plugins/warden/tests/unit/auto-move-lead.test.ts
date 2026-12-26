@@ -896,6 +896,78 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(sentence.length).be.belowOrEqual(400);
   });
 
+  it('should name the episode (login and reset) for the chain line, never the ferret, so ten ferrets of one login are one line', async () => {
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+    await r.run([named(NOW + 2 * HOUR)]);
+    const [stop] = door1.reports;
+    should(stop?.tellLeads?.startsWith('limit|claude-a-wrapper|')).equal(true);
+    should(stop?.tellLeads?.includes('s1')).equal(false);
+  });
+
+  describe('a login that ended and that no login can take', () => {
+    const ENDED = { signIn: 3, reason: 'time_limit', since: '2026-12-18T13:17:00.000Z' };
+    const alone = facts({
+      now: FACTS_NOW,
+      runtimes: [runtime('claude-4')],
+      credentials: [credential('claude-4-login', { ended: ENDED })],
+      tools: [tool('claude', true)],
+    });
+    const onDead = (): WardenSessionView =>
+      ({
+        config: {
+          id: 's1',
+          mode: 'auto',
+          agent: 'claude-4-wrapper',
+          harness: 'claude',
+          model: 'exact-model',
+          teammate: 'ada',
+        },
+        state: { status: 'running' },
+        hasLiveMonitor: true,
+      }) as WardenSessionView;
+    const endedConfig = config({}, true, ['login_ended']);
+
+    it('should report ONE stop for the ladder, with the chain and no item of its own, and tell the lead nothing by the old line', async () => {
+      const door1 = door();
+      const r = rig({ facts: async () => alone, stops: door1.port });
+      r.agents.set('s1', 'claude-4-wrapper');
+
+      await r.run([onDead()], endedConfig);
+      await r.run([onDead()], endedConfig, NOW + MINUTE);
+      await r.run([onDead()], endedConfig, NOW + 2 * MINUTE);
+
+      should(new Set(door1.reports.map(stop => stop.key)).size).equal(1);
+      const [stop] = door1.reports;
+      should(stop?.key.startsWith('warden.ended:s1|claude-4-login|')).equal(true);
+      should(stop).containEql({ kind: 'paused', by: 'warden', ownerHasItem: true });
+      should(stop?.tellLeads).equal('ended|claude-4-login|3');
+      should(stop?.sentence).containEql(
+        'ada stands still: its login claude-4-wrapper ended and needs signing in again',
+      );
+      should(r.told).have.length(0);
+      should(r.notices).have.length(0);
+    });
+
+    it('should settle the stop when the ferret is gone, and tell the old way when there is no door or it fails', async () => {
+      const door1 = door();
+      const r = rig({ facts: async () => alone, stops: door1.port });
+      r.agents.set('s1', 'claude-4-wrapper');
+      await r.run([onDead()], endedConfig);
+      should(door1.settled).have.length(0);
+
+      await r.run([], endedConfig, NOW + 2 * MINUTE);
+
+      should(door1.settled.map(each => each.key)).eql([door1.reports[0]?.key]);
+
+      const broken = door(true);
+      const failing = rig({ facts: async () => alone, stops: broken.port });
+      failing.agents.set('s1', 'claude-4-wrapper');
+      await failing.run([onDead()], endedConfig);
+      should(failing.told).have.length(1);
+    });
+  });
+
   it('should say the Warden resumes it by itself when it will, and say no reset time when none was shown', async () => {
     const withReset = door();
     await rig({ facts: async () => nowhere, stops: withReset.port }).run([named(NOW + HOUR)], config({}, true));

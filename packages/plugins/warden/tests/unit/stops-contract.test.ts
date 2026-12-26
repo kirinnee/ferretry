@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { parseStopsMemory } from '../../daemon/lib/stop-points.ts';
 import { fakeOpenStops } from '../../contract/testing/index.ts';
 import {
   ackLine,
@@ -541,5 +542,36 @@ describe('the door a plugin reports through (the fake a plugin tests with)', () 
     await door.settle(stop.key, 'over');
     await door.report(StopSchema.parse(stop));
     expect((await door.read([stop.key]))[0]?.state).toBe('settled');
+  });
+});
+
+describe('a stops file written before the chain fields', () => {
+  test('still opens: no tellLeads, no ownerHasItem, and the point keeps its number and state', () => {
+    const old = {
+      format: 1,
+      next: 2,
+      points: {
+        'warden:stuck:a': {
+          number: 1,
+          stop: {
+            key: 'warden:stuck:a',
+            kind: 'stopped',
+            by: 'warden',
+            at: '2026-12-24T20:00:00.000Z',
+            ferrets: [{ id: 'a', name: 'a' }],
+            sentence: 'a was stuck.',
+            canDo: ['start it again'],
+          },
+          openedAt: '2026-12-24T20:00:00.000Z',
+          state: 'open',
+          asked: [],
+        },
+      },
+    };
+    const memory = parseStopsMemory(old);
+    expect(memory.next).toBe(2);
+    expect(memory.points['warden:stuck:a']).toMatchObject({ number: 1, state: 'open' });
+    expect(memory.points['warden:stuck:a']?.stop.tellLeads).toBeUndefined();
+    expect(memory.points['warden:stuck:a']?.stop.ownerHasItem).toBeUndefined();
   });
 });
