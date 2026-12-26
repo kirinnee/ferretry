@@ -5,6 +5,10 @@ import { useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { usePageCovered } from '../../../src/index.ts';
 import { useOverlayDaemon } from '../../../src/shell/overlay-layers.tsx';
 import { useOwnOverlayHead } from '../../../src/shell/overlay-layers.tsx';
+import { storedOverrides } from '../../../src/layout/device-layout.ts';
+import type { LayoutOverrides } from '../../../src/layout/layout.ts';
+import { APP_STORAGE } from '../../../src/storage/names.ts';
+import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted, must, pressKey } from '../../support/dom.ts';
 import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
 
@@ -86,8 +90,21 @@ afterEach(async () => {
 
 const q = (id: string): HTMLElement | null => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const overlay = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-overlay-screen]');
-const boot = async (path: string, machines = ['d1']) => {
-  const app = await bootApp({ surfaces, machines, path });
+/** A device whose menu holds the list: a layout names what is in the menu. */
+const withMenu = () => {
+  const storage = memoryStore();
+  writeRecord(
+    storage,
+    APP_STORAGE.layout,
+    storedOverrides({
+      nav: { side: 'left', style: 'list', items: ['list', 'settings'] },
+      phone: { nav: { side: 'bottom', items: ['list', 'settings'] } },
+    } as LayoutOverrides),
+  );
+  return storage;
+};
+const boot = async (path: string, machines = ['d1'], storage?: ReturnType<typeof withMenu>) => {
+  const app = await bootApp({ surfaces, machines, path, ...(storage === undefined ? {} : { storage }) });
   view = app.view;
   await settle();
   return app;
@@ -233,12 +250,14 @@ describe('an overlay screen', () => {
 
   test('the menu marks the place that is open over the page, and the page again after it closes', async () => {
     const marked = () =>
-      [...document.querySelectorAll('[data-slot="nav"] [aria-current="page"]')].map(link => link.textContent);
-    await boot('/d/d1');
+      [...document.querySelectorAll('.fy-nav__item[aria-current="page"]')].map(
+        link => link.querySelector('.sr-only, .fy-nav__label')?.textContent,
+      );
+    await boot('/d/d1', ['d1'], withMenu());
     const home = marked();
     expect(home).not.toContain('Agenda');
     await view?.unmount();
-    await boot('/d/d1/agenda/f1/A3');
+    await boot('/d/d1/agenda/f1/A3', ['d1'], withMenu());
     expect(marked()).toEqual(['Agenda']);
     await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
     await settle();

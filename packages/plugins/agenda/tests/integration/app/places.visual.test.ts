@@ -27,14 +27,7 @@ describe('the agenda inbox (phone)', () => {
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
         'nothing scrolls sideways',
       ).toBe(true);
-      expect(run.errors).toEqual([]);
-    }));
-
-  it('shows the whole number on a place’s tab', () =>
-    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
-      await run.goto('/?theme=studio-light&place=inbox');
-      await page.waitForSelector('[data-place="inbox"] [data-place-count]');
-      await settled(page);
+      // And the number on a place's tab is whole: nothing of it is cut away.
       const cut = await page.evaluate(() =>
         [...document.querySelectorAll('[data-places-nav] [data-place]')].flatMap(tab => {
           const box = tab.getBoundingClientRect();
