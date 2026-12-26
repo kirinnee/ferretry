@@ -446,10 +446,12 @@ export const createRuntimePicker = (
     const focusFor = (key: Section) => section === key;
     // The thinking level the effort list checks is the one the bar names, so the two always agree.
     const effortProps = parts.effort === undefined ? {} : { claudeEffort: parts.effort };
-    // The same three lists in both shells: the popover above the composer, or on a phone the app's bottom sheet.
+    // The list of the chip that was pressed, and only that one (T1: three chips, three menus), in both shells: the popover above the
+    // composer, or on a phone the app's bottom sheet. "Runs on" belongs to the model's menu.
+    const listName = section === 'effort' ? 'Thinking' : section === 'speed' ? 'Speed' : 'Model';
     const choices = (
       <>
-        {runsOn === null ? null : runsOn.kind === 'gone' ? (
+        {section !== 'model' || runsOn === null ? null : runsOn.kind === 'gone' ? (
           <p className="m-0 px-cell-x pb-2 text-meta leading-base text-warn" data-runtime-runs-on="gone">
             {goneRuntimeSentence(runsOn.runtime)}
           </p>
@@ -458,38 +460,44 @@ export const createRuntimePicker = (
             Runs on <span className="font-semibold text-fg">{runsOn.name}</span>
           </p>
         )}
-        <div data-runtime-list="model" ref={lists.model}>
-          <div className="kt-label px-cell-x pb-0.5">Model</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
-            <RuntimeModelControls {...common} open presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        <div data-runtime-list="effort" ref={lists.effort}>
-          <div className="kt-label mt-2 px-cell-x pb-0.5">Thinking</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
-            <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        <div data-runtime-list="speed" ref={lists.speed}>
-          <div className="kt-label mt-2 px-cell-x pb-0.5">Speed</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
-            <RuntimeSpeedControls
-              {...common}
-              fast={fast}
-              onFastSent={next => {
-                setSent(was => ({ ...was, fast: next }));
-                refreshNow.current();
-              }}
-              presentation="popover"
-              view={current}
-            />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
+        {section !== 'model' ? null : (
+          <div data-runtime-list="model" ref={lists.model}>
+            <div className="kt-label px-cell-x pb-0.5">Model</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
+              <RuntimeModelControls {...common} open presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'effort' ? null : (
+          <div data-runtime-list="effort" ref={lists.effort}>
+            <div className="kt-label px-cell-x pb-0.5">Thinking</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
+              <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'speed' ? null : (
+          <div data-runtime-list="speed" ref={lists.speed}>
+            <div className="kt-label px-cell-x pb-0.5">Speed</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
+              <RuntimeSpeedControls
+                {...common}
+                fast={fast}
+                onFastSent={next => {
+                  setSent(was => ({ ...was, fast: next }));
+                  refreshNow.current();
+                }}
+                presentation="popover"
+                view={current}
+              />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
       </>
     );
     const popover = (
       <div
-        aria-label="Model, thinking and speed"
+        aria-label={listName}
         className="kt-popover fixed z-50 overflow-y-auto p-2"
         data-runtime-popover=""
         ref={panel}
@@ -511,7 +519,7 @@ export const createRuntimePicker = (
     );
     const sheet = (
       <BottomSheet
-        ariaLabel="Model, thinking and speed"
+        ariaLabel={listName}
         closeLabel="Close"
         id="runtime-picker-sheet"
         maxHeight="min(90dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"
