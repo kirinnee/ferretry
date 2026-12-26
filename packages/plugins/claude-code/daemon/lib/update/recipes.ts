@@ -8,6 +8,7 @@
  * this plugin needs no other. The contract and its reasons are `docs/updating.md` › "Updating Claude Code
  * and Codex".
  */
+import { nixInstallLine } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type HarnessInstallMethod,
@@ -415,7 +416,7 @@ export function updateRecipe(method: HarnessInstallMethod, target: string | unde
       return {
         kind: 'manual',
         explanation: `${CLAUDE_CODE_LABEL} here runs from a temporary nix shell store path, which never updates and which garbage collection can delete. Install it into your nix profile, and every later update is one click.`,
-        steps: [{ command: `nix profile install nixpkgs#${CLAUDE_CODE_PACKAGES.nixpkgs}` }],
+        steps: [{ command: nixInstallLine(CLAUDE_CODE_PACKAGES.nixpkgs) }],
       };
     case 'standalone':
       return {

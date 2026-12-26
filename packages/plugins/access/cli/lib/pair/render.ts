@@ -336,3 +336,86 @@ export function renderBrowserRefused(binaryName: string): string {
     `\`${binaryName} pair\` without --open prints the same screen.`
   );
 }
+
+// ---- the short screen: ONE question, then only that one thing -----------------------------------------------------------------
+
+/**
+ * The ways to connect that `fy pair` asks about, as a LIST: a third is one more entry. `words` are what a person may type instead of
+ * the number. A typed code alone is not here on purpose: the app's page takes a link or a QR, never a code, so a choice that could not
+ * be done would be a sentence that is not true.
+ */
+export const PAIR_CHOICES = [
+  { key: 'link', words: ['link'], label: 'Link, for a browser on this computer' },
+  { key: 'qr', words: ['qr', 'qr code'], label: "QR code, for a phone's camera" },
+] as const;
+export type PairChoice = (typeof PAIR_CHOICES)[number]['key'];
+
+/** The question, with the choices numbered; Enter takes the first. */
+export const renderChoiceQuestion = (): string =>
+  [
+    'How do you want to connect?',
+    ...PAIR_CHOICES.map((choice, index) => `  ${index + 1}  ${choice.label}`),
+    `Choose ${PAIR_CHOICES.map((_, index) => String(index + 1)).join(' or ')} [1]:`,
+  ].join('\n');
+
+/** What a typed answer means: a choice, or `undefined` for one this does not know (Enter is the first choice). */
+export function readChoice(answer: string): PairChoice | undefined {
+  const typed = answer.trim().toLowerCase();
+  if (typed === '') return PAIR_CHOICES[0].key;
+  const byNumber = PAIR_CHOICES[Number(typed) - 1];
+  if (/^\d+$/u.test(typed) && byNumber !== undefined) return byNumber.key;
+  return PAIR_CHOICES.find(choice => (choice.words as readonly string[]).includes(typed))?.key;
+}
+
+/** The link, alone on its line, under the line that leads to it (a line that already leads to it takes the place of "Open this link:"). */
+export const renderLinkShort = (link: string, lead = 'Open this link:'): string => [lead, '', link, ''].join('\n');
+
+/** The QR, with the one line above it. */
+export const renderQrShort = (qr: string): string => ["Scan this with your phone's camera:", indented(qr)].join('\n');
+
+/** Said instead of a QR no camera could read: the window is too narrow. */
+export const renderQrTooNarrow = (qr: string, columns: number, binaryName: string): string =>
+  `The QR needs ${qrColumns(qr) + QR_INDENT} columns and this window has ${columns}. Widen it, or run \`${binaryName} pair --link\`.`;
+
+/** Said instead of a QR when no other device can reach this computer: it leads to the link, which still works in a browser here. */
+export const renderQrNoReach = (): string =>
+  'No other device can reach this computer, so a QR would not work. The link works in a browser on this computer:';
+
+/** `--code`: a code alone connects nothing in a browser; it leads to the link. */
+export const renderCodeAlone = (): string => 'A code alone cannot connect a browser. Use this link, or --qr:';
+
+/** `--limited` was asked and the daemon did not apply it: said INSTEAD of everything, no link, no QR. */
+export const renderLimitedNotApplied = (): string =>
+  'Read and chat only was asked, but this daemon gave full access. No link is shown. Update Ferretry, then try again.';
+
+/** What the device that comes in may do, only when it is not the usual: by what the daemon applied, never by the flag alone. */
+export function renderRightsShort(mint: PairingCodeMintResponse): string | undefined {
+  if (mint.grants === 'limited') return 'This device may only read and chat.';
+  if (mint.form === 'phone') return 'This device will not ask for a passkey.';
+  return undefined;
+}
+
+/** The ONE live line: it says the code is a key. */
+export const renderWaitingShort = (remainingMs: number): string =>
+  `Works once, and only for you. Waiting, ${renderRemaining(remainingMs)} left`;
+
+/** The same line when nothing waits (`--no-wait`). */
+export const renderNoWaitShort = (remainingMs: number): string =>
+  `Works once, and only for you, for ${renderRemaining(remainingMs)}.`;
+
+/** The ending: the device's own name stays, because it is how the owner sees that a stranger used the code. */
+export const renderPairedShort = (deviceName: string, daemonName: string): string =>
+  `${deviceName} is paired with ${daemonName}.`;
+
+/** The other ending: nobody came. */
+export const renderExpiredShort = (again: string, what: 'link' | 'QR'): string =>
+  `The ${what} ran out, nobody used it. For a new one: ${again}`;
+
+/**
+ * `--open` on a terminal: the line that leads to the link, which is ALWAYS shown. The opener answers "opened" before its launcher has
+ * failed (a computer with no browser and no xdg-open says so later), so "Opened" is never claimed and nobody is left without the link.
+ */
+export const renderOpeningShort = (): string => 'Opening your browser. If nothing opens, use this link:';
+
+/** `--open` when the opener itself said no: the line that leads to the link. */
+export const renderNotOpenedShort = (): string => 'No browser could be opened here. Use this link:';
