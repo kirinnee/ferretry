@@ -1,4 +1,4 @@
-import { nixUpdateWithCopy } from '@ferretry/std';
+import { nixUpdateWithCopy, PREVIEW_INSTALLER } from '@ferretry/std';
 import { afterEach, expect, test } from 'bun:test';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
@@ -69,17 +69,30 @@ test('the older machine on the same version shows the line with the copy, and on
   );
   await settle();
   expect(view.container.querySelector('h1')?.textContent).toBe('Update laptop to keep using it');
-  const line = nixUpdateWithCopy('v5');
-  expect(view.container.querySelector('[data-stop-command]')?.textContent).toBe(line);
-  expect(view.container.textContent).toContain(
-    'This keeps a copy of your data first. Installed with nix profile on Linux? Run this in a terminal on laptop:',
-  );
-  const buttons = [...view.container.querySelectorAll('button')].filter(
-    button => button.getAttribute('aria-label') === 'Copy command',
-  );
-  expect(buttons).toHaveLength(1);
-  await interact(async () => (buttons[0] as HTMLButtonElement).click());
+  const nixLine = nixUpdateWithCopy('v5');
+  // BOTH lines are on the page, each in its own row, each with its OWN copy button that copies exactly that line.
+  const rows = [...view.container.querySelectorAll('[data-stop-way]')];
+  expect(rows.map(row => row.getAttribute('data-stop-way'))).toEqual(['installer', 'nix']);
+  const [installerRow, nixRow] = rows as [Element, Element];
+  expect(installerRow.querySelector('[data-stop-command]')?.textContent).toBe(PREVIEW_INSTALLER);
+  expect(nixRow.querySelector('[data-stop-command]')?.textContent).toBe(nixLine);
+  expect(view.container.querySelector('[data-stop-check]')?.textContent).toContain('command -v fy');
+  // "keeps a copy" stands only with the Nix line; the installer row says it makes no copy.
+  expect(nixRow.textContent).toContain('This keeps a copy of your data first.');
+  expect(installerRow.textContent).not.toContain('keeps a copy');
+  expect(installerRow.textContent).toContain('It restarts the daemon and makes no copy of your data first.');
+  const buttonIn = (row: Element): HTMLButtonElement => {
+    const found = [...row.querySelectorAll('button')].filter(button =>
+      (button.getAttribute('aria-label') ?? '').startsWith('Copy'),
+    );
+    expect(found).toHaveLength(1);
+    return found[0] as HTMLButtonElement;
+  };
+  await interact(async () => buttonIn(installerRow).click());
   await settle();
-  expect(written).toEqual([line]);
+  expect(written).toEqual([PREVIEW_INSTALLER]);
+  await interact(async () => buttonIn(nixRow).click());
+  await settle();
+  expect(written).toEqual([PREVIEW_INSTALLER, nixLine]);
   await view.unmount();
 });
