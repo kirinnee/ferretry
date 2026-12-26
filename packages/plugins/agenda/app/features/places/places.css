@@ -253,7 +253,10 @@
   max-width: none;
 }
 /* The Requests, the FIRST GROUP of the Inbox's one list: a tinted ground, a sign on each row, a button on the row itself. */
+/* The tinted ground wraps its rows from the OUTSIDE of the list's margin: the rows are exactly as wide as the items' below, so the answer and the "…" of a Request
+   stand in one line with those of an item (the group's own padding and border are taken back from the list's margin). */
 .fy-requests-group {
+  margin-inline: calc(-1 * (var(--gap-sm) + 1px));
   display: flex;
   flex-direction: column;
   gap: var(--gap-sm);
@@ -306,7 +309,6 @@
 }
 .kt-btn.fy-request-row__act {
   min-height: 2rem;
-  margin-inline-end: var(--gap-sm);
 }
 /* What stands under a Request's row (the time to pick, what the machine said) takes the whole width. */
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {

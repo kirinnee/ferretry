@@ -122,8 +122,40 @@ for (const width of [390, 1280]) {
             'the list takes the whole place at 1280',
           ).toBe(true);
         expect(await page.$('[data-agenda-more]'), 'the rare things are behind a "…" menu').not.toBeNull();
+        // The "…" and the answer of a Request stand in one line with those of an item (to the pixel), and the group takes nothing from the list's width.
+        const edges = await page.evaluate(() => {
+          const right = (selector: string): number =>
+            Math.round(document.querySelector(selector)?.getBoundingClientRect().right ?? -1);
+          return {
+            dots: [
+              right('[data-place-group="requests"] .fy-ask-row__more'),
+              right('[data-ask="A6"] .fy-ask-row__more'),
+            ],
+            answer: [right('[data-request-open]'), right('[data-ask="A6"] [data-row-answer]')],
+            rows: [right('[data-place-group="requests"] .fy-request-row'), right('[data-ask="A6"]')],
+          };
+        });
+        expect(
+          Math.abs(edges.dots[0]! - edges.dots[1]!),
+          `the dots are in one line: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(edges.answer[0]! - edges.answer[1]!),
+          `the answers are in one line: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(edges.rows[0]! - edges.rows[1]!),
+          `the rows are as wide as the items: ${JSON.stringify(edges)}`,
+        ).toBeLessThanOrEqual(1);
         await settled(page);
         await run.shot(page, `inbox-${look}-${width}-${mode}`);
+        // The Requests belong to Needs you: under Updates, Later and Done there is none (the number on Needs you counts them).
+        for (const filter of ['updates', 'later', 'done']) {
+          await page.click(`[data-inbox-filter="${filter}"]`);
+          await page.waitForSelector(`[data-inbox-filter="${filter}"][aria-pressed="true"]`);
+          expect(await page.$('[data-place-group="requests"]'), `no Requests group under ${filter}`).toBeNull();
+        }
+        await page.click('[data-inbox-filter="needs"]');
         expect(run.errors).toEqual([]);
       }),
     );
