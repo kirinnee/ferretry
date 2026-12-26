@@ -44,6 +44,7 @@ import {
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
   sendPayload,
+  isFinal,
   sendRecordFor,
   sendRecordView,
 } from '../contract/index.ts';
@@ -388,6 +389,13 @@ export function buildSendHalf(deps: SendHalfDeps) {
       resolveSender: sendRepository.resolveSender,
     },
     defaultSessionSendSettings.clientName,
+    // Told = the notice was typed to that ferret (its own row, or the combined turn that carried it), or waits in its queue.
+    async (id, noticeId) => {
+      const waiting = await queue.list(id);
+      const row = sendRecordFor(await ledger.list(id), waiting, noticeId);
+      if (row !== undefined) return row.withdrawn !== true && row.fate !== 'cancelled';
+      return waiting.some(message => message.id === noticeId && !isFinal(message.state));
+    },
   );
   const tracker = new SendTracker(
     {
@@ -423,6 +431,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
           kernel.log.info('send.failed', { ferret: recipient, sendId: record.sendId, sender, fate: record.fate });
           await failureNotifier.notify(sender, recipient, record);
         },
+        // The correction of that notice, when the message turns out to have arrived: only to a sender that was told.
+        arrived: async (sender, recipient, record) => await failureNotifier.arrived(sender, recipient, record),
       },
       // A send the tracker could not type for `stuckAlarmMs` is said LOUDLY, once: a warning in the daemon's log
       // naming the ferret, the send and the wait. Ids and numbers only, never the message or the screen. The row's

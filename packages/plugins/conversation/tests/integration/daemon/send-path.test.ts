@@ -930,6 +930,34 @@ describe('BG-052 / BG-053 what a look cannot prove, it does not claim', () => {
     await host.stop();
   });
 
+  test('a peer send told as lost that arrived after all: its sender hears that once, and nothing is typed again', async () => {
+    const { host, ferrets, api, row, stored, advance } = await conversation();
+    ferrets.transcript = [otherEntry];
+    await api().send(F1, { kind: 'ferret', ferret: F2 }, { message: 'FIXTURE peer late', sendId: 's-peer-late' });
+    await advance(200_000, 5_000);
+    const lost = await stored('s-peer-late');
+    expect(lost).toMatchObject({ fate: 'timed_out', attempt: 2 });
+    const typedBefore = ferrets.typed.filter(text => text.includes('FIXTURE peer late')).length;
+
+    ferrets.transcript = [
+      otherEntry,
+      { id: 'late', role: 'user', at: lost?.attemptAt as Instant, text: lost?.matchText ?? lost?.message ?? '' },
+    ];
+    // A settled send has no timer of its own: the next look at this ferret (a read of its sends, a send to it, a boot) finds it.
+    await row('s-peer-late');
+    await row('s-peer-late');
+    await advance(3_000);
+
+    expect(await stored('s-peer-late')).toMatchObject({ fate: 'delivered' });
+    const told = ferrets.typed.filter(text => text.includes('did arrive'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('Your message to f1 (send s-peer-late) did arrive');
+    expect(told[0]).not.toContain('FIXTURE peer late');
+    expect(await stored('send-arrived:f1:s-peer-late', 'f2')).toMatchObject({ senderKind: 'daemon' });
+    expect(ferrets.typed.filter(text => text.includes('FIXTURE peer late'))).toHaveLength(typedBefore);
+    await host.stop();
+  });
+
   test('B13 returned words are masked after settlement while the original ledger words are kept', async () => {
     const secret = 'FIXTURE_RETURN_SECRET';
     const { host, ferrets, api, stored, advance } = await conversation(undefined, undefined, [secret]);
