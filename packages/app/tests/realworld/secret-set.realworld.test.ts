@@ -24,18 +24,18 @@ let world: World;
 let page: Page;
 
 /**
- * The talking ferret's own bearer, read from the credential file its launch wrote in the sandbox home (the daemon issued it at
- * the start; it is a made-up token of a throwaway home). It is the one credential the agent tools accept for a ferret, and it
+ * The talking ferret's own bearer, which its stand-in pane left in the sandbox home (the daemon issued it at the start; it is a
+ * made-up token of a throwaway home). It is the one credential the agent tools accept for a ferret, and it
  * is never printed.
  */
 const ferretBearer = async (): Promise<string> => {
-  for (const path of await filesUnder(join(world.daemon.home, 'state', 'ferrets'))) {
-    if (path.endsWith('tokens.json')) continue;
+  for (const path of await filesUnder(world.daemon.home)) {
+    if (!path.endsWith('talk-token')) continue;
     const found = /fys_[A-Za-z0-9_-]{43}/u.exec(await readFile(path, 'utf8').catch(() => ''));
     if (found !== null) return found[0];
   }
   const state = (await asAdmin('GET', `/v1/ferrets/${TALK_FERRET}`)).text.slice(0, 160);
-  throw new Error(`the talking ferret's launch left no credential under state/ferrets; its record says: ${state}`);
+  throw new Error(`the talking ferret's pane left no credential file; its record says: ${state}`);
 };
 /** A call AS the talking ferret, with its own bearer. */
 const asFerret = async (method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> => {
