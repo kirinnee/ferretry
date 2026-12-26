@@ -102,6 +102,7 @@ export interface KindTogether {
    * The logins a press of "Check now" reads: those of this kind that have no number only because nobody measured (or read) them AND
    * that a check can reach (`checkNow.available`; a key never). Empty where the kind has a number, or where what is missing is not
    * something a check can bring (signed out, switched off, a key).
+   */
   readonly checkIds: readonly string[];
   /** Who is missing from the count, in words: "1 signed out", "1 signed out, 1 not known yet". Empty when everyone counts. */
   readonly missing: string;

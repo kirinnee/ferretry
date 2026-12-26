@@ -10,7 +10,7 @@
  *   - `number`: at least one check brought a week; the caller reads the list once more and the number stands there.
  *   - `no-number`: every check answered but none brought a number; the words say why, as Settings › Logins says it.
  *   - `failed`: no check brought a number and one was refused or did not answer (a refusal about one login lets the press go on to the
- *     next; "must unlock", "may not" and "no answer" stop it at once) (this device may not, or must unlock first, or the computer is away); the words are
+ *     next; "must unlock", "may not" and "no answer" stop it at once); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
  */
 import { quotaTogether } from './quota-together.ts';
