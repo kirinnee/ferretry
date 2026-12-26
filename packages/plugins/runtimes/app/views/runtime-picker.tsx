@@ -12,6 +12,7 @@
  * bottom sheet instead (v4's shape): a floating popover over a phone's keyboard-sized composer has no room to be read or tapped.
  */
 
+import { useReadTickets, useReread, whenEvent } from '@ferretry/app';
 import { BottomSheet, Spinner, useLayoutMode } from '@ferretry/app/ui';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -25,7 +26,8 @@ import {
   RuntimeSpeedControls,
 } from '../components/runtime-controls.tsx';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
-import { modelDisplayName } from '../../contract/index.ts';
+import { LoginChanged } from '@ferretry/plugin-logins/contract';
+import { modelDisplayName, RuntimesChanged } from '../../contract/index.ts';
 import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
 import { callFailure, type LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
@@ -126,6 +128,8 @@ export const createRuntimePicker = (
     const chip = useRef<HTMLButtonElement | null>(null);
     const panel = useRef<HTMLDivElement | null>(null);
     const refreshNow = useRef<() => void>(() => undefined);
+    /** The name beside the chooser: the first roster read and every event read share one rule (a read counts when it LANDS WELL). */
+    const rosters = useReadTickets();
     const lists = {
       model: useRef<HTMLDivElement | null>(null),
       effort: useRef<HTMLDivElement | null>(null),
@@ -167,9 +171,10 @@ export const createRuntimePicker = (
           );
           const wrapper = read.config.runtime;
           if (wrapper === undefined) return;
+          const mine = rosters.start({ restart: true });
           readAccountPickerCatalog(client).then(
             roster => {
-              if (!live) return;
+              if (!live || !rosters.land(mine)) return;
               const found = roster.accounts.find(account => account.wrapper === wrapper);
               setRunsOn(
                 found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
@@ -186,6 +191,33 @@ export const createRuntimePicker = (
         live = false;
       };
     }, [subject, ask]);
+
+    // The runtime's name beside the chooser ("runs on Claude 2") is read once per ferret above; a runtime that appeared later, or one
+    // renamed, is said when the machine says so. Only the roster is read again, in the background: what is chosen stays, and a read
+    // that fails leaves the name as it is.
+    const wrapperNow = view?.config.runtime;
+    const wrapperRef = useRef(wrapperNow);
+    wrapperRef.current = wrapperNow;
+    // ONE read at a time however many events one added login brings (its runtime, the default, the login): useReread, not three reads
+    // side by side where the slowest would win. A background read: quiet, and ended when the chat goes to another computer.
+    useReread(
+      client,
+      [
+        whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0),
+        whenEvent(LoginChanged, changed => changed.change !== 'status'),
+      ],
+      async call => {
+        const wrapper = wrapperRef.current;
+        if (wrapper === undefined) return;
+        const mine = rosters.start();
+        const roster = await readAccountPickerCatalog(client, call);
+        if (call.signal.aborted || wrapperRef.current !== wrapper || !rosters.land(mine)) return;
+        const found = roster.accounts.find(account => account.wrapper === wrapper);
+        setRunsOn(
+          found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+        );
+      },
+    );
 
     // A chat opened while the machine was away must not keep that sentence once it is back: the first read is asked again
     // when the event feed goes live, when the daemon says the ferret changed, and, if nothing answered it, after a wait. No
@@ -419,10 +451,12 @@ export const createRuntimePicker = (
     const focusFor = (key: Section) => section === key;
     // The thinking level the effort list checks is the one the bar names, so the two always agree.
     const effortProps = parts.effort === undefined ? {} : { claudeEffort: parts.effort };
-    // The same three lists in both shells: the popover above the composer, or on a phone the app's bottom sheet.
+    // The list of the chip that was pressed, and only that one (T1: three chips, three menus), in both shells: the popover above the
+    // composer, or on a phone the app's bottom sheet. "Runs on" belongs to the model's menu.
+    const listName = section === 'effort' ? 'Thinking' : section === 'speed' ? 'Speed' : 'Model';
     const choices = (
       <>
-        {runsOn === null ? null : runsOn.kind === 'gone' ? (
+        {section !== 'model' || runsOn === null ? null : runsOn.kind === 'gone' ? (
           <p className="m-0 px-cell-x pb-2 text-meta leading-base text-warn" data-runtime-runs-on="gone">
             {goneRuntimeSentence(runsOn.runtime)}
           </p>
@@ -431,21 +465,25 @@ export const createRuntimePicker = (
             Runs on <span className="font-semibold text-fg">{runsOn.name}</span>
           </p>
         )}
-        <div data-runtime-list="model" ref={lists.model}>
-          <div className="kt-label px-cell-x pb-0.5">Model</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
-            <RuntimeModelControls {...common} open presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        <div data-runtime-list="effort" ref={lists.effort}>
-          <div className="kt-label mt-2 px-cell-x pb-0.5">Thinking</div>
-          <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
-            <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
-          </RuntimeMenuFocusContext.Provider>
-        </div>
-        {hasSpeed ? (
+        {section !== 'model' ? null : (
+          <div data-runtime-list="model" ref={lists.model}>
+            <div className="kt-label px-cell-x pb-0.5">Model</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('model')}>
+              <RuntimeModelControls {...common} open presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'effort' ? null : (
+          <div data-runtime-list="effort" ref={lists.effort}>
+            <div className="kt-label px-cell-x pb-0.5">Thinking</div>
+            <RuntimeMenuFocusContext.Provider value={focusFor('effort')}>
+              <RuntimeEffortControls {...common} {...effortProps} presentation="popover" view={current} />
+            </RuntimeMenuFocusContext.Provider>
+          </div>
+        )}
+        {section !== 'speed' || !hasSpeed ? null : (
           <div data-runtime-list="speed" ref={lists.speed}>
-            <div className="kt-label mt-2 px-cell-x pb-0.5">Speed</div>
+            <div className="kt-label px-cell-x pb-0.5">Speed</div>
             <RuntimeMenuFocusContext.Provider value={focusFor('speed')}>
               <RuntimeSpeedControls
                 {...common}
@@ -459,12 +497,12 @@ export const createRuntimePicker = (
               />
             </RuntimeMenuFocusContext.Provider>
           </div>
-        ) : null}
+        )}
       </>
     );
     const popover = (
       <div
-        aria-label="Model, thinking and speed"
+        aria-label={listName}
         className="kt-popover fixed z-50 overflow-y-auto p-2"
         data-runtime-popover=""
         ref={panel}
@@ -486,7 +524,7 @@ export const createRuntimePicker = (
     );
     const sheet = (
       <BottomSheet
-        ariaLabel="Model, thinking and speed"
+        ariaLabel={listName}
         closeLabel="Close"
         id="runtime-picker-sheet"
         maxHeight="min(90dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"

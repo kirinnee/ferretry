@@ -25,7 +25,7 @@ export type QuestionCount =
       readonly questions: number;
       /** Asks on the owner of any other kind but a notice (the cards of the Requests modal are among them). */
       readonly others: number;
-      /** The small agendas of one-off requests. Each request has a line of its own, so they are not among the `others`. */
+      /** Requests stored as a notice (an approval on the phone, a login that ended). Each has a line of its own, so they are not among the `others`. */
       readonly oneOffs: number;
       /**
        * The copy this device kept from last time, not yet confirmed by the machine: its counts may be drawn (a question that waited
