@@ -32,6 +32,7 @@ import {
   HandoffView,
   OwnMessageBody,
   useHandoffReading,
+  useOwnWords,
 } from './handoff-message.tsx';
 import { HypermediaProse } from '../hypermedia/hypermedia-prose.tsx';
 import { HarnessEventRow } from '../transcript/harness-event-row.tsx';
@@ -420,6 +421,7 @@ function OwnMessageRow({
   readonly receipt?: SendReceipt | undefined;
 }) {
   const [viaOpen, setViaOpen] = useState(false);
+  const copyText = useOwnWords(entry.text, record);
   return (
     <article
       className="fy-message fy-message-user"
@@ -454,7 +456,7 @@ function OwnMessageRow({
             <MessageMenu
               offsets={entry.offset === undefined ? [] : [entry.offset, ...(entry.alsoAt ?? [])]}
               sourceIdentity={entry.sourceIdentity}
-              text={stripFraming(entry.text).body}
+              text={stripFraming(copyText).body}
             />
           ))
         }

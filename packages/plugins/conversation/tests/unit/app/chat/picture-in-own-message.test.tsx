@@ -18,6 +18,7 @@ import { RowSlotProvider } from '../../../../app/chat/row-slots.tsx';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
+import { readOwnMessageFiles } from '../../../../app/chat/own-message-files.ts';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 
 ensureDom();
@@ -135,8 +136,9 @@ describe('a picture in my message is a picture', () => {
   });
 
   it('a message that is only a picture has no empty line above it', async () => {
-    const only = `${HEAD.trimStart()}${own('att_1', 'only.png')}`;
-    for (const [, entry] of ways(only, ['att_1'])) {
+    // The words are empty, so the text is the list alone: as the daemon wrote it, and as a log trims it.
+    const written = `${HEAD}${own('att_1', 'only.png')}`;
+    for (const [, entry] of [...ways(written, ['att_1']), ...ways(written.trimStart(), ['att_1'])]) {
       const view = await mount(row(entry));
       const bubble = must(view.container.querySelector('[data-transcript-kind="user"]'), 'the bubble');
       expect(bubble.querySelector('.fy-handoff p')).toBeNull();
@@ -214,7 +216,7 @@ describe('a picture in my message is a picture', () => {
     expect(twice.container.querySelector(PICTURES)).not.toBeNull();
     await twice.unmount();
     const alone = await mount(row({ ...landedWithout('A pasted screenshot'), images }));
-    expect(alone.container.querySelector(PICTURES)).not.toBeNull();
+    expect(alone.container.querySelector('.fy-transcript-images')).not.toBeNull();
     await alone.unmount();
   });
 
@@ -233,5 +235,31 @@ describe('a picture in my message is a picture', () => {
     const offered = (must(slots[0], 'the slot').props.props as { entry: { text: string } }).entry.text;
     expect(offered).toBe('The owner answered ^A2 (Pick a size): approve\nFine.');
     await runAsync(async () => view.unmount());
+  });
+});
+
+describe('readOwnMessageFiles', () => {
+  it('takes the list off and names each file by whose it is', () => {
+    expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: ['att_1'] })).toEqual({
+      message: 'The Continue button is hidden',
+      attachments: [{ filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' }],
+    });
+    expect(readOwnMessageFiles(ONE, { ferretId: 's1', attachmentIds: undefined })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png', attachmentId: 'att_1' },
+    ]);
+    expect(readOwnMessageFiles(ONE, { ferretId: 's2', attachmentIds: undefined })?.attachments).toEqual([
+      { filename: 'onboarding.png', mime: 'image/png' },
+    ]);
+  });
+
+  it('leaves the text whole for a path that is not a stored attachment, or when no ferret is known', () => {
+    expect(readOwnMessageFiles(ONE, { ferretId: undefined, attachmentIds: undefined })).toBeNull();
+    expect(readOwnMessageFiles('plain words', { ferretId: 's1', attachmentIds: undefined })).toBeNull();
+    expect(
+      readOwnMessageFiles(withFiles('x', own('att_1', 'a.png'), '- /tmp/b.png (image/png)'), {
+        ferretId: 's1',
+        attachmentIds: undefined,
+      }),
+    ).toBeNull();
   });
 });

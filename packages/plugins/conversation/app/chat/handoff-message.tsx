@@ -403,9 +403,7 @@ export function OwnMessageBody({
   readonly children: ReactNode;
 }) {
   const source = useHandoffSource();
-  const ferretId = source?.sessionId;
-  const attachmentIds = record?.attachmentIds;
-  const files = useMemo(() => readOwnMessageFiles(text, { ferretId, attachmentIds }), [text, ferretId, attachmentIds]);
+  const files = useOwnMessageFiles(text, record);
   if (files === null) return <>{children}</>;
   return (
     <div className="fy-handoff" data-handoff-state="read" data-own-files="">
@@ -413,4 +411,19 @@ export function OwnMessageBody({
       {source !== null && showsStoredPicture(files) ? null : logImages}
     </div>
   );
+}
+
+/** The files an own message names that are ours to draw (see {@link readOwnMessageFiles}), or null when it names none. */
+function useOwnMessageFiles(
+  text: string,
+  record: LedgerSendRecord | undefined,
+): ReturnType<typeof readOwnMessageFiles> {
+  const ferretId = useHandoffSource()?.sessionId;
+  const attachmentIds = record?.attachmentIds;
+  return useMemo(() => readOwnMessageFiles(text, { ferretId, attachmentIds }), [text, ferretId, attachmentIds]);
+}
+
+/** The words of an own message WITHOUT the file list: what is copied or quoted from it. */
+export function useOwnWords(text: string, record: LedgerSendRecord | undefined): string {
+  return useOwnMessageFiles(text, record)?.message ?? text;
 }

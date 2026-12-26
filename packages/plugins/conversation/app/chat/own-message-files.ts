@@ -29,6 +29,7 @@ export interface OwnMessageFiles {
 }
 
 const SEP = '[\\\\/]';
+const LIST_ALONE = /^\s*Attached files — open them from these paths:\n/u;
 const STORED_TAIL = new RegExp(
   `${SEP}sessions${SEP}([^\\\\/]+)${SEP}attachments${SEP}([^\\\\/]+)${SEP}([^\\\\/]+)$`,
   'u',
@@ -42,7 +43,9 @@ export function readOwnMessageFiles(
   text: string,
   whose: { readonly ferretId?: string | undefined; readonly attachmentIds?: readonly string[] | undefined },
 ): OwnMessageFiles | null {
-  const { message, files } = parseMessageAttachments(text);
+  // A message that is only a picture has no words, so the list is the whole text; a log may trim the blank lines before it.
+  const whole = LIST_ALONE.test(text) ? `\n\n${text.trimStart()}` : text;
+  const { message, files } = parseMessageAttachments(whole);
   if (files.length === 0) return null;
   const attachments: OwnMessageFile[] = [];
   for (const { path, mime } of files) {
