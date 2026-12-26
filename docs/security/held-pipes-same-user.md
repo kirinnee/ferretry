@@ -19,10 +19,12 @@ or mask.
   its names for that one client, the pane copies them at fork, the names the caller asked to scrub are removed from the
   SESSION, and the option is put back. That option belongs to the whole tmux server, so **every launch of the daemon goes
   through ONE launcher with ONE queue** (`daemon/adapters/tmux/server-launch.ts`): a Claude ferret and a held one starting at
-  the same moment never see each other's values. The agent is given no `TMUX` or `TMUX_PANE`.
+  the same moment never see each other's values. Every name of the launch is taken out of the tmux session again once the pane has copied it (nobody opens a terminal in it). The
+  agent is given none of `TMUX`, `TMUX_PANE`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` and `OLDPWD` (the `cd` into its working folder
+  would otherwise export the generation's folder).
 - **No words in a command line.** The whole holder script is written to a `0600` file `run` in the generation's folder and
   the pane is started INSIDE that folder as `sh ./run`: no process list shows the script, the agent's arguments before it
-  runs, or the folder. The script is ONE brace group, so the shell has parsed all of it before it runs the first command,
+  runs, or the folder (the shell itself is named by its full path, never looked up on the ferret's PATH). The script is ONE brace group, so the shell has parsed all of it before it runs the first command,
   which deletes the file; it is also deleted by the daemon after a refused start. The agent's working folder is entered
   with `cd` just before it runs. The folder's name is in no command line and in no variable the agent sees. (It is still
   what `/proc/<agent>/fd/1` and `/proc/<holder>/cwd` show, to the same user, as below.)
@@ -71,6 +73,9 @@ With no daemon at all, a holder ends its own agent, writes the reason into `ende
 
 - more than 256 MB of `out.jsonl` on DISK (blocks, not length: erased bytes do not count) = `too-much-unread`;
 - no daemon for 24 hours (the attached daemon touches `seen` every few minutes) AND no output for 1 hour = `nobody-came`.
+  The watcher COUNTS ITS OWN LOOKS and reads no clock: `seen` unchanged for 1,440 looks AND `out.jsonl` unchanged for 60 looks (at one
+  look a minute); any change of either file's full modification time or size sets its counter back to 0. A computer that slept for a
+  day, or a clock that jumps, ends nothing.
 
 One watcher beside the blocked holder looks every 60 s (it proves the holder is still its parent, writes the reason and
 sends HUP to the holder, whose trap ends the agent). The holder ends the watcher and its sleep when the agent ends, so a
@@ -82,8 +87,8 @@ resting ferret costs two extra processes and a normal exit is seen at once. All 
 `[0, upTo)` with `fallocate(2)` (`PUNCH_HOLE | KEEP_SIZE`, through `bun:ffi`: one call, never a process each): later places
 stay right and erased bytes read as zero. The caller decides when, after saving the records and their place. The `erased`
 file is written BEFORE the hole, so a crash in between loses nothing (the caller already holds those bytes) and the next
-erase covers the rest. A line that begins with erased bytes never reaches the caller. The launch finds out whether the disk
-can do this with a try in the same folder; a disk that cannot refuses the launch (`no-erase`) and the caller runs the agent
+erase covers the rest. A line that begins with erased bytes never reaches the caller. The mark never goes back (a handle begins with the mark on disk, and two calls at once go one after the other). The launch finds out whether the disk
+can do this with a try in the same folder (it asks for a hole of 4 KiB in 8 KiB, so a disk with larger blocks is refused too, on the safe side); a disk that cannot refuses the launch (`no-erase`) and the caller runs the agent
 the old way. Not tried: btrfs, ZFS, network and compressed volumes.
 
 ## The writer
@@ -92,8 +97,8 @@ The daemon writes the pipe itself. A second daemon on one home is refused (`run/
 whole life, `fy daemon adopt` stopping the other first), so no second process of ours writes it: there is no lock file and
 no helper process. The pipe is opened `O_WRONLY | O_NONBLOCK | O_NOFOLLOW` and must be a real FIFO; a full pipe never
 blocks anything (the writer looks again after 2 ms, doubling to 50 ms, back to 2 ms after any write; a turn hands the
-kernel at most 256 KB). A newline fence goes first, so half a line a killed daemon left becomes one bad line, not a glued
-next message. The outbox is bounded; only bytes the kernel took leave it. `detach()` FINISHES the line it has begun (at most
+kernel at most 256 KB). On a REATTACH a newline fence goes first, so half a line a killed daemon left becomes one bad line, not a glued
+next message; the first start has none (the pipe is new, and not every agent accepts an empty line). The outbox is bounded; only bytes the kernel took leave it. `detach()` FINISHES the line it has begun (at most
 2 s) and says whether a line stayed torn and how many accepted messages were never begun; handed over proves only that bytes
 entered the pipe, never that the agent processed them. If every pipe holder dies, buffered bytes are lost.
 

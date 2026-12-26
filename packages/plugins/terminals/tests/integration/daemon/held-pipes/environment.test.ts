@@ -55,7 +55,6 @@ test('two launches at the same moment, a tmux ferret and a held one, each see on
     w.pipes.launch(
       w.spec(probe('env'), {
         env: heldEnv({ ONLY_FOR_HELD_FERRET: 'held-secret-2' }),
-        scrub: ['ONLY_FOR_HELD_FERRET'],
       }),
     ),
   ]);
@@ -100,8 +99,12 @@ test('the agent gets no TMUX or TMUX_PANE and no word that names the folder; no 
   expect(everyCommandLine).not.toContain(w.root);
   expect(everyCommandLine).not.toContain(result.value.generation);
   expect(everyCommandLine).not.toContain('value-9f3a');
-  // The holder's own command line is exactly `sh ./run`.
-  expect(seen.parent).toEqual(['sh', './run']);
+  // The holder's own command line is exactly `<sh by its full path> ./run`: no word of the script, no folder.
+  expect(seen.parent).toEqual([Bun.which('sh'), './run']);
+  // `cd` exports the folder it left as OLDPWD, and tmux names itself: the agent sees none of that.
+  for (const name of ['OLDPWD', 'TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION']) {
+    expect(seen.env[name]).toBeUndefined();
+  }
 });
 
 test('the script file is gone after a good start and after a failed one', async () => {

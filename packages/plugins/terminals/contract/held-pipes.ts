@@ -34,8 +34,6 @@ export interface HeldPipeLaunch {
   readonly command: readonly [string, ...string[]];
   /** The ferret's environment as the Vault minted it: the values are never read here, only handed to tmux's launch client. */
   readonly env: ChildEnvironment;
-  /** Names (a subset of `env.names`) removed from the tmux session's environment right after the pane has copied them. */
-  readonly scrub?: readonly string[];
 }
 
 /** Whole-line output or an explicitly skipped oversize range, with the next unread byte beside it. */

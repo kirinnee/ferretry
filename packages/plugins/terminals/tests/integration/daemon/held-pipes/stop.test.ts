@@ -92,6 +92,21 @@ test('the holder is gone and the agent lives: stop proves the leader and ends it
   }
 });
 
+test('kill() begins the same way out as stop(): the holder is gone, the agent lives, and it ends', async () => {
+  const { w, pipe, done } = await launched('grandchild');
+  const tmux = new BunTmuxProcess('tmux', w.socket);
+  const holder = Number((await tmux.execute(['list-panes', '-a', '-F', '#{pane_pid}'])).stdout.trim());
+  try {
+    process.kill(holder, 'SIGKILL');
+    await waitFor(async () => (await hostProof.startOf(holder)) === undefined, 'holder gone');
+    expect(await hostProof.startOf(pipe.pid)).toBeGreaterThan(0);
+    pipe.kill();
+    await waitFor(async () => (await hostProof.startOf(pipe.pid)) === undefined, 'the agent ended by kill()');
+  } finally {
+    await writeFile(done, 'done');
+  }
+});
+
 test('an unproved stop is a typed refusal and cannot authorize a replacement', async () => {
   let unknown = false;
   const w = await heldWorld(

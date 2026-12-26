@@ -42,7 +42,7 @@ const CALL_BYTES = 64 * 1024;
 export class HeldWriter {
   readonly #outbox: Outbox;
   #fd: number | undefined;
-  #queue: Item[] = [{ bytes: new Uint8Array([10]), sent: 0, counted: false }];
+  #queue: Item[];
   #timer: (() => void) | undefined;
   #wait: number;
   #finishing = false;
@@ -53,19 +53,31 @@ export class HeldWriter {
     private readonly clock: Clock,
     private readonly timings: WriterTimings,
     limits: OutboxLimits,
+    fence: boolean,
   ) {
     this.#fd = fd;
+    this.#queue = fence ? [{ bytes: new Uint8Array([10]), sent: 0, counted: false }] : [];
     this.#outbox = new Outbox(limits);
     this.#wait = timings.retryMinMs;
   }
 
-  /** Opens the pipe, or answers undefined when nobody holds it (the agent and its holder are gone) or it is not a real pipe. */
-  static open(path: string, clock: Clock, timings: WriterTimings, limits: OutboxLimits): HeldWriter | undefined {
+  /**
+   * Opens the pipe, or answers undefined when nobody holds it (the agent and its holder are gone) or it is not a real pipe.
+   * `fence`: a newline goes first, on a REATTACH (a daemon that died mid-line left half a line). The pipe of a first start is new and
+   * clean, and an agent that dislikes an empty line never sees one.
+   */
+  static open(
+    path: string,
+    clock: Clock,
+    timings: WriterTimings,
+    limits: OutboxLimits,
+    fence: boolean,
+  ): HeldWriter | undefined {
     let fd: number | undefined;
     try {
       fd = openSync(path, constants.O_WRONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
       if (!fstatSync(fd).isFIFO()) throw new Error('not a pipe');
-      const writer = new HeldWriter(fd, clock, timings, limits);
+      const writer = new HeldWriter(fd, clock, timings, limits, fence);
       writer.#pump();
       return writer;
     } catch {

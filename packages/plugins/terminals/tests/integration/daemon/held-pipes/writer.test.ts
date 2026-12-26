@@ -54,22 +54,47 @@ test('it opens only a real pipe, and never follows a link', async () => {
   const plain = join(dir, 'plain');
   await writeFile(plain, '');
   await symlink(path, join(dir, 'link'));
-  expect(HeldWriter.open(plain, realClock, timings, limits)).toBeUndefined();
-  expect(HeldWriter.open(join(dir, 'link'), realClock, timings, limits)).toBeUndefined();
-  expect(HeldWriter.open(join(dir, 'missing'), realClock, timings, limits)).toBeUndefined();
-  const writer = HeldWriter.open(path, realClock, timings, limits);
+  expect(HeldWriter.open(plain, realClock, timings, limits, true)).toBeUndefined();
+  expect(HeldWriter.open(join(dir, 'link'), realClock, timings, limits, true)).toBeUndefined();
+  expect(HeldWriter.open(join(dir, 'missing'), realClock, timings, limits, true)).toBeUndefined();
+  const writer = HeldWriter.open(path, realClock, timings, limits, true);
   expect(writer).toBeDefined();
   writer?.close();
   await holder.close();
   // Nobody holds the pipe any more: a non-blocking open says so at once.
-  expect(HeldWriter.open(path, realClock, timings, limits)).toBeUndefined();
+  expect(HeldWriter.open(path, realClock, timings, limits, true)).toBeUndefined();
+});
+
+test('the first start sends no fence: the agent sees its first message and nothing before it; a reattach does fence', async () => {
+  const w = await heldWorld();
+  const log = join(w.root, 'read-by-agent.log');
+  try {
+    const result = await w.pipes.launch(w.spec([process.execPath, PROBE, 'log', log]));
+    if (!result.ok) throw new Error(result.error);
+    const first = result.value;
+    const lines = new Lines(first);
+    await waitFor(() => lines.lines.includes('{"ready":true}'), 'agent ready');
+    first.write('{"id":1}\n');
+    await waitFor(
+      async () => (await Bun.file(log).text()) === '{"id":1}\n',
+      'exactly the first message, no empty line before it',
+    );
+    await first.detach();
+    const again = await w.pipes.reattach(w.ferret, { generation: first.generation, offset: lines.offset });
+    if (!again.ok || again.value?.kind !== 'held') throw new Error('reattach failed');
+    again.value.write('{"id":2}\n');
+    await waitFor(async () => (await Bun.file(log).text()) === '{"id":1}\n\n{"id":2}\n', 'a reattach fences first');
+    await again.value.stop();
+  } finally {
+    await w.cleanup();
+  }
 });
 
 test('a newline fence goes first, then each message; a full pipe waits 2 ms, then longer, and a write brings it back to 2 ms', async () => {
   const { path } = await fifo();
   const holder = await open(path, 'r+');
   const { clock, waits, fire } = manualClock();
-  const writer = HeldWriter.open(path, clock, timings, limits);
+  const writer = HeldWriter.open(path, clock, timings, limits, true);
   if (writer === undefined) throw new Error('no writer');
   // 300 KB into a pipe nobody reads: the first turn fills it, then it waits 2, 4, 8 ... up to 50 ms.
   writer.send('x'.repeat(300_000));

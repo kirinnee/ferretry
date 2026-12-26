@@ -43,7 +43,7 @@ export interface HeldPipesDeps {
   readonly limits?: HeldPipeLimits;
   /** Where the agent's program is on the daemon's PATH. Absent: it must be a path. */
   readonly which?: (program: string) => Promise<string | undefined>;
-  /** Where the holder's helper programs are (setsid, sleep, du, stat, date, mv, rm). Absent: asked of `which`, and then the bare name. */
+  /** Where the holder's helper programs are (sh, setsid, sleep, du, stat, mv, rm). Absent: asked of `which`, and then the bare name. */
   readonly tool?: (program: string) => Promise<string | undefined>;
   /** Absent: `fallocate(2)` through bun:ffi, loaded on first use. */
   readonly punch?: PunchHole;
@@ -134,10 +134,11 @@ export class HeldPipes implements HeldPipesApi {
         session,
         cwd: launch.cwd,
         startDirectory: folder.value,
-        command: ['sh', './run'],
+        command: [tools.sh, './run'],
         env: launch.env,
         names,
-        scrub: (launch.scrub ?? []).filter(scrub => names.includes(scrub)),
+        // Nobody opens a terminal in a held session, so EVERY name of the launch leaves it once the pane has copied them.
+        scrub: names,
       })
       .catch(() => undefined);
     if (started?.ok !== true) {
@@ -149,7 +150,7 @@ export class HeldPipes implements HeldPipesApi {
       const start = await files.number(name, HELD_FILES.start);
       const pane = await files.pane(name, generation);
       if (pid !== undefined && start !== undefined && pane !== undefined) {
-        const child = await this.#child(launch.ferret, generation, pid, start, pane, 0);
+        const child = await this.#child(launch.ferret, generation, pid, start, pane, 0, false);
         return child === undefined ? err('not-started') : ok(child);
       }
       await clock.sleep(milliseconds(25));
@@ -182,7 +183,7 @@ export class HeldPipes implements HeldPipesApi {
         return ok(await this.#otherFormat(ferret, generation, pid, start, format));
       const erased = await files.erased(name);
       if (at !== 'start' && at.offset < erased) return ok<HeldReattached>({ kind: 'erased', generation, erased });
-      const child = await this.#child(ferret, generation, pid, start, pane, at === 'start' ? erased : at.offset);
+      const child = await this.#child(ferret, generation, pid, start, pane, at === 'start' ? erased : at.offset, true);
       return child === undefined ? err('unreadable') : ok(child);
     });
   }
@@ -271,6 +272,7 @@ export class HeldPipes implements HeldPipesApi {
     start: number,
     pane: string | undefined,
     offset: number,
+    reattached: boolean,
   ): Promise<HeldChild | undefined> {
     const { files, proof, clock } = this.deps;
     const name = `${ferret}/${generation}`;
@@ -286,6 +288,7 @@ export class HeldPipes implements HeldPipesApi {
             maxMessages: this.#limits.maxOutboxMessages,
             maxMessageBytes: this.#limits.maxMessageBytes,
           },
+          reattached,
         )
       : undefined;
     const output = await files.output(name).catch(() => undefined);

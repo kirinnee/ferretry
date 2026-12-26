@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, Lines, reattached, type Held } from '../support/held-fixture.ts';
@@ -86,4 +86,26 @@ test('the holder keeps at most one extra sleeping process per ferret', async () 
   // The agent, the one watcher; its own sleep is the watcher's child.
   expect(children).toHaveLength(2);
   expect(children).toContain(String(pipe.pid));
+});
+
+test('a clock that jumps does no harm: both files dated years back while the holder runs end nothing', async () => {
+  // Looks are counted, never dated: a computer that slept a day (or a clock that was set back) must not end a healthy agent.
+  const w = await world({ nobodyAfterMs: 60_000, quietAfterMs: 60_000, watcherEveryMs: 1_000 });
+  const pipe = await launch(w, [process.execPath, PROBE, 'log', join(w.root, 'silent.log')]);
+  await pipe.detach();
+  const long = new Date('2001-01-01T00:00:00Z');
+  for (const name of ['seen', 'out.jsonl']) await utimes(join(w.folder(pipe.generation), name), long, long);
+  // Three looks of the watcher (one second each) have passed: a date-comparing watcher would have ended it at the first.
+  await Bun.sleep(3_500);
+  expect(await endedFile(w, pipe.generation)).toBe('');
+  expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
+});
+
+test('looks are counted: seen and output unchanged for the number of looks the times ask for ends the agent', async () => {
+  const w = await world({ nobodyAfterMs: 3_000, quietAfterMs: 3_000, watcherEveryMs: 1_000 });
+  const pipe = await launch(w, [process.execPath, PROBE, 'log', join(w.root, 'silent.log')]);
+  await pipe.detach();
+  await waitFor(async () => (await endedFile(w, pipe.generation)) === 'nobody-came', 'nobody-came by counted looks', {
+    within: 20_000,
+  });
 });

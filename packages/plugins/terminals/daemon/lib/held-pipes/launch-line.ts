@@ -33,7 +33,7 @@ export function shellWord(word: string): string {
 }
 
 /** The programs the script runs by their own path, found by the daemon: the pane's PATH is the ferret's, which may hold none of them. */
-export const HELD_TOOLS = ['setsid', 'sleep', 'du', 'stat', 'date', 'mv', 'rm'] as const;
+export const HELD_TOOLS = ['sh', 'setsid', 'sleep', 'du', 'stat', 'mv', 'rm'] as const;
 export type HeldTool = (typeof HELD_TOOLS)[number];
 export type HeldTools = Readonly<Record<HeldTool, string>>;
 
@@ -52,8 +52,11 @@ function childScript(tools: HeldTools): string {
     '[ -n "$START" ] || exit 70',
     'printf "%s\\n" "$START" >./start',
     'printf "%s\\n" "$$" >./pid',
-    'unset TMUX TMUX_PANE',
+    // tmux names itself to the pane (TMUX, TMUX_PANE, TERM_PROGRAM, TERM_PROGRAM_VERSION), and `cd` exports the folder just left as OLDPWD:
+    // the agent gets none of them.
+    'unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION',
     'cd -- "$WORK" || exit 71',
+    'unset OLDPWD',
     'exec "$@"',
   ].join('; ');
 }
@@ -70,11 +73,12 @@ function stopBlock(tools: HeldTools): string {
     `write_atomic() { printf '%s\\n' "$2" >"$1.tmp" && ${shellWord(tools.mv)} "$1.tmp" "$1"; }`,
     'write_exit() { write_atomic ./exit "$STATUS"; }',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's last background pid closes the fork/assignment trap window.
-    `end_child() { CHILD=\${CHILD:-$!}; [ -n "$CHILD" ] || return 0; EXPECTED=; TERM_SENT=0; LEFT=$GRACE; while :; do if prove_child && [ "$TERM_SENT" -eq 0 ]; then kill -s TERM -- "-$CHILD" 2>/dev/null || kill -s TERM "$CHILD" 2>/dev/null; TERM_SENT=1; fi; [ "$LEFT" -gt 0 ] || break; prove_child || break; ${shellWord(tools.sleep)} 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -s KILL -- "-$CHILD" 2>/dev/null || kill -s KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; STATUS=$?; }`,
+    `end_child() { CHILD=\${CHILD:-$!}; [ -n "$CHILD" ] || return 0; EXPECTED=; TERM_SENT=0; LEFT=$GRACE; while :; do if prove_child && [ "$TERM_SENT" -eq 0 ]; then kill -s TERM -- "-$CHILD" 2>/dev/null || kill -s TERM "$CHILD" 2>/dev/null; TERM_SENT=1; fi; [ "$LEFT" -gt 0 ] || break; prove_child || break; ${shellWord(tools.sleep)} 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -s KILL -- "-$CHILD" 2>/dev/null || kill -s KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; S=$?; [ -n "$STATUS" ] || STATUS=$S; }`,
     'end_watcher() { [ -z "$WATCHER" ] || { kill -s TERM "$WATCHER" 2>/dev/null; wait "$WATCHER" 2>/dev/null; WATCHER=; }; }',
     'stop_child() { trap "" HUP TERM; end_watcher; end_child; write_exit; exit 0; }',
     'CHILD=',
     'WATCHER=',
+    'STATUS=',
     'trap stop_child HUP TERM',
   ].join('; ');
 }
@@ -83,18 +87,26 @@ function stopBlock(tools: HeldTools): string {
  * The ONE watcher beside the blocked holder (a subshell, with its own sleep): every `watcherEveryMs` it looks at the two limits the
  * holder keeps without any daemon. When one is reached it writes the reason, then HUPs its parent (after proving the holder is still
  * its parent) and the holder's trap ends the agent as always. The holder ends it (TERM, which also ends its sleep) when the agent ends.
+ *
+ * It counts its OWN LOOKS and never reads a clock: a computer that slept for a day, or a clock that jumps, changes nothing. "Nobody
+ * came" is `seen` unchanged for N looks AND `out.jsonl` unchanged for M looks (N = nobodyAfterMs / watcherEveryMs, M = quietAfterMs /
+ * watcherEveryMs); any change of either file (its full modification time, its size) sets that counter back to 0.
  */
 function watcherBlock(tools: HeldTools, limits: HeldPipeLimits): string {
   const seconds = (ms: number): number => Math.max(1, Math.ceil(ms / 1000));
+  const every = seconds(limits.watcherEveryMs);
+  const looks = (ms: number): number => Math.max(1, Math.ceil(seconds(ms) / every));
   return [
     `MAXKB=${Math.floor(limits.maxUnreadDiskBytes / 1024)}`,
-    `NOBODY=${seconds(limits.nobodyAfterMs)}`,
-    `QUIET=${seconds(limits.quietAfterMs)}`,
-    `EVERY=${seconds(limits.watcherEveryMs)}`,
+    `NOBODY=${looks(limits.nobodyAfterMs)}`,
+    `QUIET=${looks(limits.quietAfterMs)}`,
+    `EVERY=${every}`,
     'HOLDER=$$',
     [
       // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-      `watch() { trap 'kill "$SL" 2>/dev/null; exit 0' TERM; while :; do ${shellWord(tools.sleep)} "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=\${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(${shellWord(tools.du)} -k ./out.jsonl 2>/dev/null); if [ "\${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(${shellWord(tools.date)} +%s); set -- $(${shellWord(tools.stat)} -c %Y ./seen ./out.jsonl 2>/dev/null); if [ -n "\${2:-}" ] && [ $((NOW - $1)) -gt "$NOBODY" ] && [ $((NOW - $2)) -gt "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"; exit 0; }; done; }`,
+      `mark() { ${shellWord(tools.stat)} -c "%y %s" "$1" 2>/dev/null || echo none; }; `,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+      `watch() { trap 'kill "$SL" 2>/dev/null; exit 0' TERM; SEEN=$(mark ./seen); OUT=$(mark ./out.jsonl); NOSEEN=0; NOOUT=0; while :; do ${shellWord(tools.sleep)} "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=\${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(${shellWord(tools.du)} -k ./out.jsonl 2>/dev/null); if [ "\${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(mark ./seen); if [ "$NOW" = "$SEEN" ]; then NOSEEN=$((NOSEEN + 1)); else SEEN=$NOW; NOSEEN=0; fi; NOW=$(mark ./out.jsonl); if [ "$NOW" = "$OUT" ]; then NOOUT=$((NOOUT + 1)); else OUT=$NOW; NOOUT=0; fi; if [ "$NOSEEN" -ge "$NOBODY" ] && [ "$NOOUT" -ge "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"; exit 0; }; done; }`,
     ].join(''),
   ].join('; ');
 }
@@ -129,7 +141,7 @@ export function runScript(input: RunScriptInput): string {
     `[ -p ./in ] && [ ! -L ./in ] || exit ${PIPE_REFUSED_STATUS}`,
     `printf '%s %s\\n' ${shellWord(input.generation)} "$TMUX_PANE" >./identity.tmp && ${shellWord(tools.mv)} ./identity.tmp ./identity`,
     'exec 3<>./in',
-    `${shellWord(tools.setsid)} sh -c ${shellWord(childScript(tools))} held-child ${shellWord(input.work)} ${argv.map(shellWord).join(' ')} <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!`,
+    `${shellWord(tools.setsid)} ${shellWord(tools.sh)} -c ${shellWord(childScript(tools))} held-child ${shellWord(input.work)} ${argv.map(shellWord).join(' ')} <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!`,
     '( watch ) & WATCHER=$!',
     'wait "$CHILD"',
     'STATUS=$?',

@@ -136,3 +136,33 @@ test('a disk whose hole does not free a block is also refused', async () => {
   const w = await world({}, { punch: { punch: () => true } });
   expect(await w.pipes.launch(w.spec())).toEqual({ ok: false, error: 'no-erase' });
 });
+
+test('the erased mark never goes back: a reattached handle starts from the mark on disk, and calls at once go one after the other', async () => {
+  const w = await world();
+  const first = await launch(w);
+  const sink = new Lines(first);
+  first.write('{"burst":300}\n');
+  await waitFor(() => sink.lines.length === 300, 'lines');
+  const top = sink.offset;
+  const markOf = async () => Number((await readFile(join(w.folder(first.generation), 'erased'), 'utf8')).trim());
+  expect((await first.erase(top)).ok).toBe(true);
+  expect(await markOf()).toBe(top);
+  await first.detach();
+  // A new handle knows nothing of the first one: a smaller erase writes nothing.
+  const next = await reattached(w, first.generation, top);
+  handles.push(next);
+  expect((await next.erase(Math.floor(top / 2))).ok).toBe(true);
+  expect(await markOf()).toBe(top);
+  const lines = new Lines(next);
+  next.write('{"burst":300}\n');
+  await waitFor(() => lines.lines.length === 300, 'more lines');
+  const third = Math.floor((lines.offset - top) / 3) + top;
+  const all = lines.offset;
+  // The larger one is asked FIRST, the smaller one right behind it: the mark ends at the larger.
+  const [large, small] = await Promise.all([next.erase(all), next.erase(third)]);
+  expect(large.ok && small.ok).toBe(true);
+  expect(await markOf()).toBe(all);
+  await next.detach();
+  const found = await w.pipes.reattach(w.ferret, { generation: first.generation, offset: top });
+  expect(found.ok && found.value?.kind).toBe('erased');
+});

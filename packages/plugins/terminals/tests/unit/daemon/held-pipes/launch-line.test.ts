@@ -25,11 +25,11 @@ describe('shellWord', () => {
 });
 
 const TOOLS: HeldTools = {
+  sh: '/u/sh',
   setsid: '/u/setsid',
   sleep: '/u/sleep',
   du: '/u/du',
   stat: '/u/stat',
-  date: '/u/date',
   mv: '/u/mv',
   rm: '/u/rm',
 };
@@ -58,7 +58,7 @@ describe('runScript', () => {
 
     should(text).containEql(`[ -p ./in ] && [ ! -L ./in ] || exit ${PIPE_REFUSED_STATUS}`);
     should(text).containEql('exec 3<>./in');
-    should(text).containEql('/u/setsid sh -c ');
+    should(text).containEql('/u/setsid /u/sh -c ');
     should(text).containEql('held-child /work /usr/bin/agy acp <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!');
     should(text).not.containEql('err.log');
   });
@@ -69,8 +69,9 @@ describe('runScript', () => {
     should(text).containEql('/proc/$$/stat');
     should(text).containEql('>./start');
     should(text).containEql('>./pid');
-    should(text).containEql('unset TMUX TMUX_PANE');
-    should(text).containEql('cd -- "$WORK"');
+    should(text).containEql('unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION');
+    // `cd` exports the folder it left as OLDPWD: it is dropped right after.
+    should(text).containEql('cd -- "$WORK" || exit 71; unset OLDPWD; exec "$@"');
   });
 
   it('should signal the GROUP of a proved leader, then the pid when no group exists yet, and write the status atomically', () => {
@@ -82,6 +83,24 @@ describe('runScript', () => {
     should(text).containEql('write_atomic() {');
     should(text).containEql('/u/mv "$1.tmp" "$1"');
     should(text.trimEnd().endsWith('write_exit\n}')).equal(true);
+  });
+
+  it('should keep a status already known when a late signal makes the stop wait a second time', () => {
+    const text = script();
+
+    should(text).containEql('wait "$CHILD"; S=$?; [ -n "$STATUS" ] || STATUS=$S;');
+    should(text).containEql('STATUS=;');
+  });
+
+  it('should count the watcher looks and never read a clock, whatever the times', () => {
+    const text = script();
+
+    // 24 hours and 1 hour at one look a minute.
+    should(text).containEql('NOBODY=1440');
+    should(text).containEql('QUIET=60');
+    should(text).containEql('EVERY=60');
+    should(text).not.match(/\bdate\b/u);
+    should(text).not.containEql('%Y');
   });
 
   it('should keep one watcher with the limits as plain numbers, ended with the agent', () => {

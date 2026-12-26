@@ -47,7 +47,7 @@ export class HeldChild implements HeldPipe {
   readonly #cancelWatch: () => void;
   readonly #cancelSeen: () => void;
   #eraser: HeldEraser | undefined;
-  #erased = 0;
+  #erasing: Promise<unknown> = Promise.resolve();
   #done = false;
   #detached = false;
   #looking = false;
@@ -81,22 +81,30 @@ export class HeldChild implements HeldPipe {
     this.writer.send(chunk);
   }
   kill(_signal?: string): void {
-    if (!this.#done && !this.#detached) void this.deps.endPane();
+    // The same way out as `stop()`: ending the pane is not enough when the holder is gone and the agent lives on.
+    if (!this.#done && !this.#detached) void this.stop().catch(() => undefined);
   }
   closePipes(): void {
     /* No extra descriptors are exposed. */
   }
 
-  async erase(upTo: number): Promise<Result<void, 'beyond-read' | 'failed'>> {
-    if (!Number.isSafeInteger(upTo) || upTo < 0 || upTo > this.#follower.consumed) return err('beyond-read');
-    if (upTo <= this.#erased) return ok(undefined);
+  erase(upTo: number): Promise<Result<void, 'beyond-read' | 'failed'>> {
+    if (!Number.isSafeInteger(upTo) || upTo < 0 || upTo > this.#follower.consumed)
+      return Promise.resolve(err('beyond-read'));
+    // Two calls at once go one after the other: the mark and the hole of one are done before the next looks at the mark.
+    const run = this.#erasing.then(() => this.#erase(upTo));
+    this.#erasing = run;
+    return run;
+  }
+  async #erase(upTo: number): Promise<Result<void, 'beyond-read' | 'failed'>> {
     try {
+      // Begin with the mark ON DISK (a reattached handle starts knowing nothing) and never write a smaller one.
+      if (upTo <= (await this.deps.files.erased(this.name))) return ok(undefined);
       // The mark goes down BEFORE the hole: the caller saved these bytes already, so a crash in between loses nothing, and the
       // next erase covers the rest. A saved place below the mark is answered `erased`, never read as zeros.
       await this.deps.files.markErased(this.name, upTo);
       this.#eraser ??= await this.deps.files.eraser(this.name, this.deps.punch());
       if (!this.#eraser.punch(upTo)) return err('failed');
-      this.#erased = upTo;
       return ok(undefined);
     } catch {
       return err('failed');
@@ -109,6 +117,7 @@ export class HeldChild implements HeldPipe {
     this.#cancelWatch();
     this.#cancelSeen();
     this.#follower.stop();
+    await this.#erasing.catch(() => undefined);
     await this.#eraser?.close().catch(() => undefined);
     this.#eraser = undefined;
     return (await this.writer?.finish(this.deps.limits.detachFinishMs)) ?? { torn: false, unsent: 0 };
