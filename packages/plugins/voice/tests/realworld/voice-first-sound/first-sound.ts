@@ -325,6 +325,155 @@ async function trial(
   };
 }
 
+/* ---------------------------------------------------------------- hearing: what the reply voice costs a sentence heard at the same time */
+
+const HEARD_TEXT = 'Please fix the login redirect, run the whole test suite again, and tell me which tests still fail.';
+const OVER_TEXT =
+  'Here is a long answer that keeps the reply voice busy for a while. First I read the file. Then I changed the redirect. Then I ran the tests.';
+
+interface Clip {
+  readonly packets: Uint8Array[];
+  readonly lastLoudUnit: number;
+}
+
+/** A sentence the reply voice itself made (about 5 s), as the opus packets a phone would send, then 40 s of silence. */
+async function makeClip(reply: ReplyVoiceEngine): Promise<Clip> {
+  const spoken = await reply.speak(HEARD_TEXT);
+  const body = Int16Array.from(spoken.samples, x => Math.max(-32768, Math.min(32767, Math.round(x * 32767))));
+  const pcm = new Int16Array(Math.round(16_000 * 0.4) + body.length);
+  pcm.set(body, Math.round(16_000 * 0.4));
+  const codec = openRealCodec('clean');
+  const packets: Uint8Array[] = [];
+  let lastLoudUnit = 0;
+  for (let i = 0; i < Math.ceil(pcm.length / UNIT_SAMPLES); i += 1) {
+    const frame = new Int16Array(UNIT_SAMPLES);
+    frame.set(pcm.subarray(i * UNIT_SAMPLES, (i + 1) * UNIT_SAMPLES));
+    let e = 0;
+    for (const s of frame) e += (s / 32768) ** 2;
+    if (Math.sqrt(e / UNIT_SAMPLES) >= 0.02) lastLoudUnit = i;
+    packets.push(codec.encode(frame));
+  }
+  for (let i = 0; i < 1000; i += 1) packets.push(codec.encode(new Int16Array(UNIT_SAMPLES)));
+  codec.close();
+  return { packets, lastLoudUnit };
+}
+
+/**
+ * One sentence heard (`over`: while a long reply is being made, started 400 ms before the sentence). The stand-in agent only records
+ * the message. Parts as the stream logs them: the pause noticed, the words ready, the message to the ferret.
+ */
+async function hearTrial(
+  engines: { speech: SpeechEngine; reply: ReplyVoiceEngine },
+  clip: Clip,
+  over: boolean,
+  index: number,
+): Promise<Record<string, unknown>> {
+  const class_ = 'clean' as const;
+  const logs: { m: string; f: Record<string, unknown> }[] = [];
+  let echo: string | undefined;
+  let listeningAt = 0;
+  let replyReadyAt = 0;
+  let sentAt = 0;
+  let speakAt = 0;
+  let firstSoundAt = 0;
+  const downstream: SocketDownstream = {
+    send: frame => {
+      const at = epoch();
+      const bytes = frame as Uint8Array;
+      const { snapshot, packets } = decodeDownlinkUnit(class_, bytes);
+      const sn = snapshot as StreamSnapshot;
+      echo = sn.nonce;
+      if (sn.state === 'listening' && listeningAt === 0) listeningAt = at;
+      if (sn.reply === 'ready' && replyReadyAt === 0) replyReadyAt = at;
+      if (speakAt > 0 && firstSoundAt === 0 && packets.length > 0 && (sn.audio?.samples ?? 0) > 0) firstSoundAt = at;
+      return bytes.byteLength;
+    },
+    close: () => undefined,
+    bufferedBytes: () => 0,
+  };
+  const codecs: CodecPort = {
+    open: linkClass => codecOverThread(() => channel('opus') as unknown as OpusThread, linkClass),
+  };
+  const stream = new VoiceStream({
+    engine: engines.speech,
+    reply: engines.reply,
+    clock: realClock as never,
+    codecs,
+    downstream,
+    streamId: `hear-${over ? 'over' : 'alone'}-${index}`,
+    nonce: () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join(''),
+    send: async () => {
+      sentAt = epoch();
+      return { ok: true };
+    },
+    mayChat: () => true,
+    resolveFerret: async reference => reference,
+    recordSent: () => undefined,
+    claimFerret: () => () => undefined,
+    onEnd: () => undefined,
+    log: { info: (m, f) => logs.push({ m, f: (f ?? {}) as Record<string, unknown> }) },
+  });
+  await stream.open();
+  stream.fromClient(
+    JSON.stringify({
+      t: 'start',
+      v: 2,
+      codec: 'opus',
+      class: class_,
+      purpose: 'chat',
+      ferretId: 'rig-ferret',
+      reply: 'machine',
+      timeline: 1,
+      behind: 1,
+    }),
+  );
+  const silence = clip.packets[clip.packets.length - 1] as Uint8Array;
+  const t0 = epoch();
+  let n = 0;
+  let clipStart = -1;
+  let startAt = 0;
+  let lastLoudAt = 0;
+  const loadStart = loadavg()[0];
+  while (epoch() < t0 + 60_000) {
+    const now = epoch();
+    if (startAt === 0 && listeningAt > 0 && replyReadyAt > 0) startAt = now + 500;
+    if (clipStart < 0 && startAt > 0 && now >= startAt) {
+      if (over) {
+        speakAt = epoch();
+        stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 1, text: OVER_TEXT }));
+        clipStart = n + 10; // the reply voice is working for 400 ms before the sentence begins
+      } else clipStart = n;
+    }
+    const due = Math.floor((now - t0) / 40) + 1;
+    while (n < due) {
+      const k = clipStart < 0 ? -1 : n - clipStart;
+      const packet = k >= 0 && k < clip.packets.length ? (clip.packets[k] as Uint8Array) : silence;
+      stream.fromClient(encodeUplinkUnit(class_, { packet, control: 'none', echo }));
+      if (k === clip.lastLoudUnit) lastLoudAt = epoch();
+      n += 1;
+    }
+    if (sentAt > 0 && now - sentAt > (over ? 1500 : 300)) break;
+    await sleep(Math.max(1, t0 + n * 40 - epoch()));
+  }
+  stream.close();
+  const f = (logs.find(l => l.m === 'voice.stream.sent')?.f ?? {}) as Record<string, number>;
+  return {
+    kind: 'trial',
+    tag: TAG,
+    cpus: CPUS,
+    cell: over ? 'hear-over' : 'hear-alone',
+    index,
+    ok: sentAt > 0 && lastLoudAt > 0,
+    hearTotalMs: sentAt > 0 && lastLoudAt > 0 ? Math.round(sentAt - lastLoudAt) : undefined,
+    endNoticedMs: f.pauseLagMs === undefined ? undefined : Math.round(f.pauseLagMs + (f.behindMs ?? 0)),
+    wordsReadyMs: f.flushMs === undefined ? undefined : Math.round(f.flushMs),
+    messageMs: f.proofMs === undefined ? undefined : Math.round(f.proofMs + (f.sendMs ?? 0)),
+    replyFirstSoundMs: firstSoundAt > 0 && speakAt > 0 ? Math.round(firstSoundAt - speakAt) : undefined,
+    loadStart,
+    loadEnd: loadavg()[0],
+  };
+}
+
 async function main(): Promise<void> {
   mkdirSync(OUT, { recursive: true });
   const file = join(OUT, `first-sound-${TAG}-${CPUS}.jsonl`);
@@ -350,9 +499,14 @@ async function main(): Promise<void> {
     write({ kind: 'engines', when, speech: sv.runtime, reply: rv.runtime, replyLoaded: rv.loaded });
   };
   await kinds('after start');
+  let clip: Clip | undefined;
   for (const cell of CELL_NAMES) {
     for (let i = 0; i < N; i += 1) {
-      write(await trial(engines, cell, i));
+      if (cell === 'hear-alone' || cell === 'hear-over') {
+        clip ??= await makeClip(engines.reply);
+        write(await hearTrial(engines, clip, cell === 'hear-over', i));
+        await sleep(2500); // the reply of an overlap trial finishes
+      } else write(await trial(engines, cell, i));
       await sleep(600);
     }
   }

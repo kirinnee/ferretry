@@ -22,6 +22,10 @@ const cols = [
   'firstPieceWords',
   'gapMs',
   'ticksMissing',
+  'hearTotalMs',
+  'endNoticedMs',
+  'wordsReadyMs',
+  'replyFirstSoundMs',
 ] as const;
 const cells = [...new Set(rows.filter(r => r.kind === 'trial').map(r => `${r.tag}|${r.cpus}|${r.cell}`))];
 console.log(`SUMMARY|cell (tag|cpus|cell)|n ok|${cols.map(c => `${c} med/p90`).join('|')}`);
