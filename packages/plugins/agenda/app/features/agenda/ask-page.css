@@ -403,6 +403,13 @@
   min-width: 0;
   margin-top: auto;
 }
+/* The box alone: it says itself whom the reply goes to ("Reply to <ferret>…"), and the ferret's model, effort and use are the chat's. A file or
+   a quote put into it still shows its own small row. */
+.fy-ask-reply [data-about-ask='on'],
+.fy-ask-reply .fy-composer-status-chrome,
+.fy-ask-reply .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
+  display: none;
+}
 /* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
    options come up sooner. */
 .fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
@@ -437,14 +444,6 @@
   /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
   .fy-ask-reply .fy-composer[data-composer-layout='phone'] .fy-composer-row .fy-composer-dock[data-composer-dock] {
     flex-direction: row;
-  }
-  /* The ferret's model, effort and use are the chat's, one press away; what the message is about shows once there is a message to be. */
-  .fy-ask-reply .fy-composer-status-chrome,
-  .fy-ask-reply:not(:focus-within):has(.fy-composer[data-composer-empty]) [data-about-ask='on'] {
-    display: none;
-  }
-  .fy-ask-reply .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
-    display: none;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);
