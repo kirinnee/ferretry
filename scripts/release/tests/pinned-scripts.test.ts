@@ -43,5 +43,6 @@ test.skipIf(!whole)('each named commit is in the history of this branch and hold
 
 test('docs/updating.md gives exactly these lines', () => {
   const doc = readFileSync(join(root, 'docs/updating.md'), 'utf8').split('\n');
-  for (const line of [UPDATE_LINE, nixUpdateWithCopy('v5'), nixBackToCopy('v5')]) expect(doc).toContain(line);
+  for (const line of [UPDATE_LINE, `${UPDATE_LINE} back`, nixUpdateWithCopy('v5'), nixBackToCopy('v5')])
+    expect(doc).toContain(line);
 });

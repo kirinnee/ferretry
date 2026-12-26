@@ -14,6 +14,7 @@ import {
   TopicActivity,
   AgendaModes,
   TopicsLive,
+  TopicsModes,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
@@ -62,6 +63,7 @@ export default definePlugin({
       { hook: TopicActivity },
       { hook: TopicsLive },
       { hook: AgendaModes },
+      { hook: TopicsModes },
     ],
     takes: [{ hook: SyncObjects }],
   },
