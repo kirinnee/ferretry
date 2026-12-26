@@ -24,6 +24,8 @@ import {
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import { StopsFileSchema } from '../../contract/stops-state.ts';
+import { StateStops } from '../../daemon/adapters/stops-store.ts';
+import { wardenState } from '../support/kernel.ts';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-24T20:00:00.000Z');
@@ -705,7 +707,7 @@ interface Rig {
   };
 }
 
-function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
+function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE, stored?: StopLadderPorts['memory']): Rig {
   const asked: Rig['asked'] = [];
   const acked: unknown[] = [];
   const needs: Rig['needs'] = [];
@@ -764,7 +766,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
         needs.push(payload);
       },
     },
-    memory: {
+    memory: stored ?? {
       read: async () => store.memory,
       write: async memory => {
         if (state.fail.write === true) throw new Error('disk full');
@@ -1584,3 +1586,111 @@ describe('no login has room: everybody in the chain hears it once', () => {
     expect(r.listed.at(-1) ?? []).toEqual([]);
   });
 });
+
+describe('the chain facts live in their own file: stops.json keeps the shape of the build before', () => {
+  const chainStop = (extra: Partial<StopInput> = {}): StopInput =>
+    stopOf({ tellLeads: 'ended|login-a|3', ownerHasItem: true, ...extra });
+  const world = () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    return { state, notes, store: () => new StateStops(state, message => notes.push(message)) };
+  };
+  const fileOf = (state: ReturnType<typeof wardenState>, name: string): string | undefined =>
+    [...state.folder.files].find(([path]) => path.endsWith(name))?.[1];
+  const look = async (r: Rig, minute: number) => {
+    r.clock.now = T0 + minute * MIN;
+    await r.service.tick();
+  };
+
+  test('A: after a restart over the same files the facts are back: the same lines to the leads, and no second item for the owner', async () => {
+    const { state, store } = world();
+    const first = rig(LINE, store());
+    await first.service.report(chainStop());
+    await look(first, 1);
+    expect(first.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+
+    const again = rig(LINE, store());
+    await look(again, 2);
+    expect(again.told.map(each => each.sendId).sort()).toEqual(first.told.map(each => each.sendId).sort());
+    // the owner has an item of their own for it (ownerHasItem): the stop climbs, and the joint item holds no line for it
+    await look(again, 3 + 40);
+    expect(again.listed.flat()).toEqual([]);
+    expect(parseStopsMemory(await store().read()).points['warden:stuck:worker']?.stop).toMatchObject({
+      tellLeads: 'ended|login-a|3',
+      ownerHasItem: true,
+    });
+    expect(fileOf(state, 'stop-chains.json')).toContain('ended|login-a|3');
+  });
+
+  test('B: the stops.json that was written is accepted by the LIVE strict schema, with no chain fact in it', async () => {
+    const { state, store } = world();
+    const r = rig(LINE, store());
+    await r.service.report(chainStop());
+    await look(r, 1);
+
+    const raw = fileOf(state, 'stops.json') ?? '';
+    expect(raw).not.toContain('tellLeads');
+    expect(raw).not.toContain('ownerHasItem');
+    expect(StopsFileSchema.safeParse(JSON.parse(raw)).success).toBe(true);
+  });
+
+  test('C: a stop-chains.json that is rubbish never holds up a stop: it is opened, asked and climbs, with one line in the journal', async () => {
+    const { state, notes, store } = world();
+    await store().write(EMPTY_STOPS as never);
+    for (const [path] of state.folder.files) if (path.endsWith('stop-chains.json')) state.folder.files.set(path, 'rubbish');
+    state.folder.files.set([...state.folder.files.keys()][0]?.replace(/[^/]*$/u, 'stop-chains.json') ?? 'stop-chains.json', 'rubbish');
+    const r = rig(LINE, store());
+
+    await r.service.report(chainStop());
+    await look(r, 1);
+    await look(r, 12);
+
+    expect(r.asked.map(each => each.parent)).toEqual(['lead', 'boss']);
+    expect(notes.length).toBeGreaterThan(0);
+    expect(Object.keys(parseStopsMemory(await store().read()).points)).toEqual(['warden:stuck:worker']);
+  });
+
+  test('D: a cut between the two writes, a stop with no entry, an entry with no stop', async () => {
+    const { state, store } = world();
+    // an entry with no stop (the cut: the small file was written, stops.json was not)
+    const cut = new StateStops(state);
+    const memory = open(chainStop());
+    const realUpdate = state.update.bind(state);
+    (state as { update: unknown }).update = async (file: { path: string }, ...rest: unknown[]) => {
+      if (file.path === 'stops.json') throw new Error('cut');
+      return await (realUpdate as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+    };
+    await expect(cut.write(memory)).rejects.toThrow();
+    (state as { update: unknown }).update = realUpdate;
+    expect(fileOf(state, 'stop-chains.json')).toContain('warden:stuck:worker');
+    expect(parseStopsMemory(await store().read()).points).toEqual({});
+
+    // a stop with no entry (opened by the build before): reported again with the facts, the entry is written then
+    await store().write({ ...EMPTY_STOPS, next: 2, points: { 'warden:stuck:worker': open().points['warden:stuck:worker']! } } as never);
+    await new StateStops(state).write(EMPTY_STOPS as never);
+    await store().write({ ...EMPTY_STOPS, next: 2, points: { 'warden:stuck:worker': open().points['warden:stuck:worker']! } } as never);
+    expect(fileOf(state, 'stop-chains.json')).not.toContain('warden:stuck:worker');
+    const r = rig(LINE, store());
+    await r.service.report(chainStop());
+    expect(fileOf(state, 'stop-chains.json')).toContain('ended|login-a|3');
+    // ... and an entry whose stop is gone leaves at the next write
+    await store().write(EMPTY_STOPS as never);
+    expect(fileOf(state, 'stop-chains.json')).not.toContain('warden:stuck:worker');
+  });
+
+  test('E: a stops.json of the live build is read and written back with the same points and the same next', async () => {
+    const { state, store } = world();
+    const live = JSON.parse(JSON.stringify(open({}, EMPTY_STOPS, T0)));
+    live.next = 7;
+    expect(StopsFileSchema.safeParse(live).success).toBe(true);
+    const path = [...state.folder.files.keys()][0]?.replace(/[^/]*$/u, 'stops.json') ?? 'stops.json';
+    state.folder.files.set(path, JSON.stringify(live));
+
+    const read = parseStopsMemory(await store().read());
+    expect(read.next).toBe(7);
+    expect(Object.keys(read.points)).toEqual(['warden:stuck:worker']);
+    await store().write(read);
+    expect(JSON.parse(fileOf(state, 'stops.json') ?? '{}')).toEqual(live);
+  });
+});
+

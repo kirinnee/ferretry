@@ -13,6 +13,7 @@ import {
   StopOutcomeSchema,
   StopParentStateSchema,
   StopSchema,
+  StoredStopSchema,
   StopStateSchema,
   StopTakerSchema,
 } from './stops.ts';
@@ -66,12 +67,33 @@ export const StopPointSchema = z.strictObject({
 });
 export type StopPoint = z.infer<typeof StopPointSchema>;
 
-export const StopsFileSchema = z.strictObject({
+/** The open points as the ladder holds them in memory: each stop with its chain facts, which are read from `stop-chains.json`. */
+export const StopsMemorySchema = z.strictObject({
   format: z.literal(1),
   /** The number the next open point gets. */
   next: z.number().int().positive(),
   points: z.record(z.string(), StopPointSchema),
 });
-export type StopsFile = z.infer<typeof StopsFileSchema>;
+export type StopsFile = z.infer<typeof StopsMemorySchema>;
+
+/** `stops.json` as it is stored: exactly the shape of the build before the chain facts (its schema hash must not move). */
+export const StopsFileSchema = StopsMemorySchema.extend({
+  points: z.record(z.string(), StopPointSchema.extend({ stop: StoredStopSchema })),
+});
 
 export const EMPTY_STOPS: StopsFile = { format: 1, next: 1, points: {} };
+
+/**
+ * `state/warden/stop-chains.json`: the two facts of a stop that make the leads above it hear ONE line and make the owner's own item the
+ * only one (`tellLeads`, `ownerHasItem`), by stop key. A file of its own so that `stops.json` does not change: the build before reads it as
+ * ever. Written BEFORE `stops.json`; an entry whose stop is gone goes at the same write that prunes the points.
+ */
+export const StopChainsFileSchema = z.strictObject({
+  format: z.literal(1),
+  entries: z.record(
+    z.string(),
+    z.strictObject({ tellLeads: z.string().min(1).max(200).optional(), ownerHasItem: z.literal(true).optional() }),
+  ),
+});
+export type StopChainsFile = z.infer<typeof StopChainsFileSchema>;
+export const EMPTY_STOP_CHAINS: StopChainsFile = { format: 1, entries: {} };

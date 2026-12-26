@@ -172,8 +172,7 @@ export type StopFerret = z.infer<typeof StopFerretSchema>;
  * may be empty (a paused loop); then `lead` names whom to ask first, and with neither there is no parent: the owner at once.
  * A sentence that is too long is CLIPPED at a word, never refused: a report must not fail for ever over its length.
  */
-export const StopSchema = z
-  .strictObject({
+const StopShape = z.strictObject({
     key: StopKeySchema,
     kind: StopKindSchema,
     /** Which plugin reports it (its id). */
@@ -216,14 +215,24 @@ export const StopSchema = z
     tellLeads: exactLine(200).optional(),
     /** The owner already has an item of their own for this (Logins' "needs signing in again"): the ladder climbs but raises no second item. */
     ownerHasItem: z.boolean().optional(),
-  })
-  .transform(stop => ({
-    ...stop,
-    ferrets: stop.ferrets.slice(0, STOP_MAX_FERRETS),
-    ...(stop.ferrets.length > STOP_MAX_FERRETS || stop.moreFerrets !== undefined
-      ? { moreFerrets: Math.max(0, stop.ferrets.length - STOP_MAX_FERRETS) + (stop.moreFerrets ?? 0) }
-      : {}),
-  }));
+  });
+
+const keepFirstFerrets = <T extends { readonly ferrets: readonly unknown[]; readonly moreFerrets?: number | undefined }>(
+  stop: T,
+) => ({
+  ...stop,
+  ferrets: stop.ferrets.slice(0, STOP_MAX_FERRETS),
+  ...(stop.ferrets.length > STOP_MAX_FERRETS || stop.moreFerrets !== undefined
+    ? { moreFerrets: Math.max(0, stop.ferrets.length - STOP_MAX_FERRETS) + (stop.moreFerrets ?? 0) }
+    : {}),
+});
+
+export const StopSchema = StopShape.transform(keepFirstFerrets);
+/**
+ * A stop as it is STORED in `stops.json`: every field but the two chain facts (`tellLeads`, `ownerHasItem`), which are kept in their
+ * own small file (`stop-chains.json`) so that `stops.json` keeps exactly the shape the build before reads.
+ */
+export const StoredStopSchema = StopShape.omit({ tellLeads: true, ownerHasItem: true }).transform(keepFirstFerrets);
 export type Stop = z.infer<typeof StopSchema>;
 /** What a plugin hands to `report`: its own words as they are; the Warden makes them one line and keeps the first ones. */
 export type StopInput = z.input<typeof StopSchema>;

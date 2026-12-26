@@ -118,7 +118,7 @@ function register({
         kernel.events.publish(WardenStopNeedsOwner, { ...payload, at: payload.at as never });
       },
     },
-    memory: new StateStops(kernel.state),
+    memory: new StateStops(kernel.state, message => kernel.log.info('fleet.warden_stop_chains_unavailable', { message })),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     nowMs: () => kernel.clock.nowMs(),
   });
