@@ -309,6 +309,8 @@
 }
 .kt-btn.fy-request-row__act {
   min-height: 2rem;
+  /* The row's own gap is taken back: the button ends where an item's answer ends, in line with it. */
+  margin-inline-end: calc(-1 * var(--gap-xs));
 }
 /* What stands under a Request's row (the time to pick, what the machine said) takes the whole width. */
 :is(.fy-requests-group, .fy-requests-later) .fy-request-row > .fy-ask-row__below {
