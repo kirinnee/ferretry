@@ -99,7 +99,7 @@ describe('a picker row says its name, its login and its harness apart', () => {
     const fixture = clientFixture({ 'GET /v1/logins': new Error('down') });
     const { accounts } = await readAccountPickerCatalog(fixture.client);
     expect(accounts.every(account => account.unasked === undefined)).toBe(true);
-    expect(accounts.map(account => account.loginName)).toEqual(['Claude Code login', 'Codex login']);
+    expect(accounts.map(account => account.loginName)).toEqual(['Claude', 'ChatGPT']);
   });
 });
 
@@ -110,8 +110,8 @@ describe('a picker row’s name', () => {
     });
     const catalog = await readAccountPickerCatalog(fixture.client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude Code login'],
-      ['codex-you', 'Codex login'],
+      ['claude-you', 'Claude'],
+      ['codex-you', 'ChatGPT'],
     ]);
   });
 });
@@ -253,7 +253,7 @@ describe('pickerAccount', () => {
       name: 'Claude Atelier',
       wrapper: 'claude-auto-a',
       displayName: 'Claude Atelier',
-      loginName: 'Claude Code login',
+      loginName: 'Claude',
       toolName: 'Claude Code',
       kind: 'claude-code',
       credentialId: 'login-claude-auto-a',

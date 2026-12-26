@@ -18,6 +18,8 @@
  */
 import { type NameableLogin, chipNames, LoginStoreSchema } from '@ferretry/plugin-logins/contract';
 import { z } from 'zod';
+import { suffixedRuntimeName } from './derived-name.ts';
+import { harnessWords } from './harness-words.ts';
 import { type NamedRuntime, isMachineMadeRuntimeName, runtimeToolName } from './display-name-parts.ts';
 
 /** What the words read of a login: the fields `GET /v1/logins` carries for a name, and nothing else. Never a credential. */
@@ -66,7 +68,9 @@ export const loginsFrom = (answer: unknown): readonly WordsLogin[] => {
 /** The login a runtime spends, as far as the runtime itself says it: for a login the logins' own list does not hold (not read, refused, gone). */
 const standIn = (runtime: NamedRuntime, catalog: string | undefined): WordsLogin => ({
   id: runtime.credential.id,
-  harness: runtime.harness,
+  // A tool Runtimes has no words for is named by its own display name, as its runtime says it.
+  harness:
+    harnessWords(runtime.harness) === undefined ? (runtime.harnessDisplayName ?? runtime.harness) : runtime.harness,
   store: runtime.credential.store,
   ...(runtime.credential.label === undefined ? {} : { label: runtime.credential.label }),
   ...(catalog === undefined ? {} : { environment: { preset: { label: catalog } } }),
@@ -98,7 +102,10 @@ export const loginWords = (
     if (!known.has(runtime.credential.id) && !stood.has(runtime.credential.id))
       stood.set(runtime.credential.id, standIn(runtime, catalogs.get(runtime.credential.id)));
   // ONE pass over every login there is, so "Claude 2" is the same on every screen.
-  const pool = [...listed, ...stood.values()];
+  // In login-id order, as Logins' own list comes (sorted by id), so a list that is read and one that is not give the same numbers.
+  const pool = [...listed, ...stood.values()].sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
   const names = chipNames(pool);
   const plain = (name: string): string => name.replace(/ \d+$/u, '');
   const entries = pool.map((login, at) => ({ login, name: names[at] ?? login.id }));
@@ -116,6 +123,10 @@ export const loginWords = (
       ),
   );
 };
+
+/** A runtime Ferretry makes by itself for a login: its name is the login's id, or that id with the suffix made from it alone. */
+const madeByFerretry = (runtime: NamedRuntime): boolean =>
+  runtime.name === runtime.credential.id || runtime.name === suffixedRuntimeName(runtime.credential.id);
 
 const given = (runtime: NamedRuntime): string | undefined =>
   runtime.label ?? (isMachineMadeRuntimeName(runtime) ? undefined : runtime.name);
@@ -153,7 +164,10 @@ export const runtimeWords = (
     if (name !== undefined) call(runtime, name);
   }
   // A name nobody typed is its login's, and gives way to one that is taken: each login's first runtime before any login's second.
-  const unnamed = all.filter(runtime => !called.has(runtime.name));
+  // One Ferretry made by itself (it may be one nobody sees) gives way to another on the same login, so the one a person set up keeps the plain name.
+  const unnamed = all
+    .filter(runtime => !called.has(runtime.name))
+    .sort((left, right) => Number(madeByFerretry(left)) - Number(madeByFerretry(right)));
   for (const runtime of unnamed) if (!used.has(fold(loginOf(runtime)))) call(runtime, loginOf(runtime));
   for (const runtime of unnamed)
     if (!called.has(runtime.name))

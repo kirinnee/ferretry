@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { freshName, nameIn, nameTaken, runtimeWords } from '../../../contract/index.ts';
+import { freshName, loginsFrom, nameIn, nameTaken, runtimeWords } from '../../../contract/index.ts';
+import { suffixedRuntimeName } from '../../../contract/derived-name.ts';
 import { loginView, runtimeView } from '../app/support/picker.ts';
 
 const on = (wrapper: string, login: string, more: Record<string, unknown> = {}) =>
@@ -67,9 +68,63 @@ describe('runtimeWords: a runtime by its name, its one harness and the login tha
     expect(hidden?.login).toBe('Claude');
   });
 
-  it('reads a login the machine does not list by its stored id, never as nothing', () => {
+  it('names a login the machine does not list from the runtime itself: its account word, never "… login" and never the stored name', () => {
     const words = runtimeWords([on('claude-a', 'a')], []);
-    expect(words.get('claude-a')?.login).toBe('Claude Code login');
+    expect(words.get('claude-a')).toEqual({ name: 'Claude', harness: 'Claude Code', login: 'Claude' });
+    const unread = runtimeWords([on('claude-a', 'a')], undefined);
+    expect(unread.get('claude-a')?.name).toBe('Claude');
+    const keyed = runtimeWords(
+      [on('glm-a', 'glm', { credential: { id: 'glm', store: 'environment', status: 'ready', label: 'qa' } })],
+      undefined,
+    );
+    expect(keyed.get('glm-a')?.name).toBe('qa');
+  });
+
+  it('calls a runtime made from a Ferretry sign-in with no label by its account, never by how it signed in', () => {
+    const ferretry = on('claude-you', 'claude-you', {
+      credential: { id: 'claude-you', store: 'ferretry', status: 'ready' },
+    });
+    for (const logins of [undefined, [loginView('claude-you', 'ready', { store: 'ferretry' })]]) {
+      const name = runtimeWords([ferretry], logins).get('claude-you')?.name;
+      expect(name).toBe('Claude');
+      expect(name).not.toMatch(/sign-in|signed in|API key| · /u);
+    }
+  });
+
+  it('keeps the plain name for the runtime the person set up, when a runtime nobody sees is made by Ferretry on the same login', () => {
+    const hidden = on('claude', 'claude');
+    const person = on('claude-default', 'claude');
+    const logins = [loginView('claude', 'ready')];
+    for (const all of [
+      [hidden, person],
+      [person, hidden],
+    ]) {
+      for (const read of [logins, undefined]) {
+        const words = runtimeWords([person], read, all);
+        expect(words.get('claude-default')?.name).toBe('Claude');
+      }
+    }
+    // The hidden one made the default is shown, and is then the second.
+    expect(runtimeWords([hidden], logins, [hidden, person]).get('claude')?.name).toBe('Claude 2');
+    // The suffixed name Ferretry makes when the login's own is taken gives way as well.
+    const suffixed = on(suffixedRuntimeName('claude'), 'claude');
+    expect(runtimeWords([person], logins, [suffixed, person]).get('claude-default')?.name).toBe('Claude');
+  });
+
+  it('numbers two logins the same whether the logins’ list was read or not (the list comes by login id)', () => {
+    const rows = [on('claude-z', 'z'), on('claude-a', 'a')];
+    const read = runtimeWords(rows, [loginView('a', 'ready'), loginView('z', 'ready')]);
+    const unread = runtimeWords(rows, undefined);
+    for (const name of ['claude-a', 'claude-z']) expect(unread.get(name)?.name).toBe(read.get(name)?.name);
+    expect(read.get('claude-a')?.name).toBe('Claude');
+    expect(read.get('claude-z')?.name).toBe('Claude 2');
+  });
+
+  it('reads the logins out of an answer loosely: one odd row costs only itself', () => {
+    const answer = { logins: [{ id: 'a', harness: 'claude-code', store: 'host', extra: 1 }, { nonsense: true }, 5] };
+    expect(loginsFrom(answer).map(login => login.id)).toEqual(['a']);
+    expect(loginsFrom(null)).toEqual([]);
+    expect(loginsFrom({ logins: 'no' })).toEqual([]);
   });
 });
 

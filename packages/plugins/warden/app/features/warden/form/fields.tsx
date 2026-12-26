@@ -15,14 +15,11 @@ export const loginLabel = (agent: string, runtimes: readonly PickerAccount[]): s
   return runtime.displayName;
 };
 
-/** Whose account a login is, when two read alike: the extra line beside its name. */
-export const loginWho = (agent: string, runtimes: readonly PickerAccount[]): string | undefined =>
-  runtimes.find(candidate => candidate.wrapper === agent)?.who;
-
-/** The name with its account beside it, for a place that has one line (a drop-down). */
-export const loginLabelWithWho = (agent: string, runtimes: readonly PickerAccount[]): string => {
-  const who = loginWho(agent, runtimes);
-  return who === undefined ? loginLabel(agent, runtimes) : `${loginLabel(agent, runtimes)} (${who})`;
+/** The tool beside a login's name, and whose account when two read alike: the line under (or beside) the name. */
+export const loginDetail = (agent: string, runtimes: readonly PickerAccount[]): string | undefined => {
+  const runtime = runtimes.find(candidate => candidate.wrapper === agent);
+  if (runtime === undefined) return undefined;
+  return [runtime.toolName, runtime.who].filter(part => part !== undefined).join(' · ');
 };
 
 /** A cleared number field is `NaN` until fixed; the model reports it rather than a silent zero. */

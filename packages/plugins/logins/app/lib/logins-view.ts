@@ -12,7 +12,7 @@
  */
 
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
-import { harnessCommandWord, harnessName, harnessWords, supportedHarnessKeys } from '../../contract/harness-words.ts';
+import { harnessCommandWord, harnessName, supportedHarnessKeys } from '../../contract/harness-words.ts';
 import {
   chipNames,
   keyRefused,

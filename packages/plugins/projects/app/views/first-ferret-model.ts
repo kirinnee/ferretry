@@ -89,6 +89,8 @@ export interface ReadyRuntime {
   /** What `POST /v1/ferrets` names: the runtime's wrapper. */
   readonly wrapper: string;
   readonly label: string;
+  /** The tool beside the name, and whose account when two read alike: "Codex", "Claude Code · sam@example.test". */
+  readonly hint: string;
 }
 
 /** The runtimes that can launch now, each by the one name every screen gives it ("Claude", "Claude 2"), worked out over ALL runtimes. */
@@ -99,7 +101,14 @@ export const readyRuntimes = (answer: unknown, logins?: readonly WordsLogin[]): 
   const words = runtimeWords(catalog.runtimes, logins);
   return catalog.runtimes
     .filter(runtime => runtime.launch.available && runtime.disabled === undefined)
-    .map(runtime => ({ wrapper: runtime.wrapper, label: words.get(runtime.name)?.name ?? runtime.name }));
+    .map(runtime => {
+      const each = words.get(runtime.name);
+      return {
+        wrapper: runtime.wrapper,
+        label: each?.name ?? runtime.name,
+        hint: each === undefined ? '' : [each.harness, each.who].filter(part => part !== undefined).join(' · '),
+      };
+    });
 };
 
 /** What a person is told when nothing can start a ferret. */

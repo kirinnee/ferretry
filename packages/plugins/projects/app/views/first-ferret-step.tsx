@@ -290,7 +290,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
             options={runtimes.map(runtime => ({
               value: runtime.wrapper,
               label: runtime.label,
-              hint: 'Ready to start',
+              hint: runtime.hint,
             }))}
             value={chosenRuntime.wrapper}
             onChange={setWrapper}

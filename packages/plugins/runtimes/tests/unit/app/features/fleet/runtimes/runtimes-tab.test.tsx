@@ -171,7 +171,7 @@ describe('Runtimes tab list', () => {
     });
     const view = await open({ routes: reads([orphan]) });
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(1);
-    expect(text(view.container, '[data-runtime-card="orphan"]')).toContain('Claude Code login');
+    expect(text(view.container, '[data-runtime-card="orphan"]')).toContain('Claude');
     expect(view.container.textContent).not.toContain('Unknown login');
     expect(view.container.textContent).not.toContain('gone');
     await view.unmount();

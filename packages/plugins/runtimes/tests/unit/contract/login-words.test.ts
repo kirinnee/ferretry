@@ -94,11 +94,11 @@ describe('loginWords: a login by its own name, with no tool in it', () => {
       ],
       [],
     );
-    expect(words.get('gone-host')).toEqual({ name: 'Claude Code login' });
-    expect(words.get('gone-ferretry')).toEqual({ name: 'Codex login' });
+    expect(words.get('gone-host')).toEqual({ name: 'Claude' });
+    expect(words.get('gone-ferretry')).toEqual({ name: 'ChatGPT' });
     expect(words.get('gone-key')).toEqual({ name: 'DeepSeek' });
     expect(words.get('gone-bare-key')).toEqual({ name: 'API key' });
-    expect(words.get('gone-dsh')).toEqual({ name: 'DeepSeek dsh login' });
+    expect(words.get('gone-dsh')).toEqual({ name: 'DeepSeek dsh' });
   });
 
   it('has nothing for no runtimes, and names every login when asked', () => {

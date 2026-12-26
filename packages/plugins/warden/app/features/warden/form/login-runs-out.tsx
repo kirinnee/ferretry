@@ -10,7 +10,7 @@
 import type { WardenAutoMoveTrigger, WardenConfig } from '../../../wire.ts';
 import type { PickerAccount } from '../../../lib/account-picker.ts';
 import { toggledMoveTarget, WARDEN_FORM_LIMITS, type WardenFormErrors } from '../warden-settings-model.ts';
-import { Check, Fields, loginLabel, loginWho, NumberField, Rows, Section, Segmented, Switch } from './fields.tsx';
+import { Check, Fields, loginDetail, loginLabel, NumberField, Rows, Section, Segmented, Switch } from './fields.tsx';
 
 // `budget_exceeded` is not offered: Usage never asks the Warden to move a ferret at a hard limit yet (it stops it), so the
 // setting would promise a move nothing makes. A file that names it still reads (see `NOT_ACTIVE_TRIGGERS` in the contract).
@@ -104,9 +104,9 @@ export function MoveToAnotherLogin({
                   <Check
                     key={runtime.wrapper}
                     label={loginLabel(runtime.wrapper, runtimes)}
-                    {...(loginWho(runtime.wrapper, runtimes) === undefined
+                    {...(loginDetail(runtime.wrapper, runtimes) === undefined
                       ? {}
-                      : { detail: loginWho(runtime.wrapper, runtimes) })}
+                      : { detail: loginDetail(runtime.wrapper, runtimes) })}
                     checked={moving.targets.includes(runtime.wrapper)}
                     onChange={checked => onChange(toggledMoveTarget(value, runtime.wrapper, checked))}
                   />

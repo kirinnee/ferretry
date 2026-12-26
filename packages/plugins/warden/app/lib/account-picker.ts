@@ -26,6 +26,8 @@ export interface PickerAccount {
   /** The value the Warden's settings name as `agent`. */
   readonly wrapper: string;
   readonly displayName: string;
+  /** The tool it runs in, beside the name: "Claude Code", "Codex". */
+  readonly toolName: string;
   /** Whose account it is, only when another login reads alike: the line beside the name, never inside it. */
   readonly who?: string;
   readonly kind: string;
@@ -49,6 +51,7 @@ const pickerAccount = (runtime: RuntimeView, words: ReadonlyMap<string, RuntimeW
   id: runtime.id,
   wrapper: runtime.wrapper,
   displayName: words.get(runtime.name)?.name ?? runtime.name,
+  toolName: words.get(runtime.name)?.harness ?? runtime.harness,
   ...(words.get(runtime.name)?.who === undefined ? {} : { who: words.get(runtime.name)?.who }),
   kind: runtime.harness,
   credentialId: runtime.credential.id,
