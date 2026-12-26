@@ -850,6 +850,16 @@ describe('a spoken message that waits in Ferretry’s own queue for a busy ferre
         ),
       ),
     ).toEqual(order);
+    // The moment of delivery, before its echo is in the transcript: the first one is delivered, the second one still waits.
+    expect(
+      ids(
+        draw(
+          [old, ...work],
+          [{ ...delivered(), acceptedAt: iso(60_000) }, tombstone(short)],
+          [queued({ state: 'delivered' }), shortQueued(busy)],
+        ),
+      ),
+    ).toEqual(order);
     // The page loaded anew while the first one is tried again (typing): the same order, from no memory at all.
     expect(
       ids(
