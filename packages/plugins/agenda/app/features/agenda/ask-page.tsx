@@ -41,8 +41,9 @@ import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
+import { PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
-import { answeredNotice, noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
@@ -216,8 +217,6 @@ export function AskPage({
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
-  /** What the press that led here said. It stays as long as this page does: a line that went away would move the buttons under a thumb. */
-  const [pressedBefore] = useState(answeredNotice.snapshot);
   const wordsKey = `${runtime.connection.daemonId}/${id}/words`;
   const [text, setText] = useKept<string>(runtime.store, wordsKey, { persist: true });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -799,7 +798,13 @@ export function AskPage({
     try {
       const posted = await laterWith(until?.toISOString() ?? null);
       if (until !== null && go !== undefined && posted.kept) {
-        noteLater(plainTitle(subject.title), backAt(until, new Date()));
+        // The Undo goes after the Later, never before it: only one that arrived can be undone.
+        noteLater(plainTitle(subject.title), backAt(until, new Date()), () =>
+          posted.outcome
+            .catch(() => undefined)
+            .then(() => laterWith(null))
+            .then(undone => undone.outcome),
+        );
         if (here.current) go();
         return;
       }
@@ -1120,11 +1125,7 @@ export function AskPage({
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
-            {pressedBefore === null || deck !== undefined ? null : (
-              <p className="fy-ask-page__line" data-agenda-answered="" role="status">
-                {pressedBefore}
-              </p>
-            )}
+            {deck === undefined ? <PressedBefore /> : null}
             {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}

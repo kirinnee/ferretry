@@ -11,6 +11,7 @@ const NOTICE_MS = 8_000;
 type Listener = () => void;
 
 let line: string | null = null;
+let takeBack: (() => Promise<unknown>) | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<Listener>();
 
@@ -19,8 +20,9 @@ const changed = (): void => {
 };
 
 /** Says one line for a few seconds; the next one takes its place. */
-const say = (words: string): void => {
+const say = (words: string, undo?: () => Promise<unknown>): void => {
   line = words;
+  takeBack = undo;
   if (timer !== undefined) clearTimeout(timer);
   timer = setTimeout(clearAnswered, NOTICE_MS);
   changed();
@@ -30,7 +32,8 @@ const say = (words: string): void => {
 export const noteAnswered = (title: string, sent: Sent | undefined): void => say(answeredLine(title, sent));
 
 /** Says that an item was put off, and until when: the page left it at once, so this line is where the owner reads the time. */
-export const noteLater = (title: string, at: string): void => say(`Later: ${title}. Back at ${at}.`);
+export const noteLater = (title: string, at: string, undo: () => Promise<unknown>): void =>
+  say(`Later: ${title}. Back at ${at}.`, undo);
 
 /** Says that the owner's yes went through. */
 export const noteApproved = (title: string): void => say(`Approved: ${title}`);
@@ -49,4 +52,8 @@ export const answeredNotice = {
     return () => listeners.delete(listener);
   },
   snapshot: (): string | null => line,
+  /** It was read on the item it led to: the list after that does not say it again. */
+  clear: clearAnswered,
+  /** Takes back what the line says (a Later); absent for an answer. Read together with the line. */
+  undo: (): (() => Promise<unknown>) | undefined => takeBack,
 };

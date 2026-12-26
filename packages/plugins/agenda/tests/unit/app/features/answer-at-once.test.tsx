@@ -150,7 +150,16 @@ describe('a press while the machine has not answered', () => {
     await click(root, '[data-ask-later]');
     expect(shown(root)).toBe('A2');
     expect(root.querySelector('[data-agenda-answered]')?.textContent).toMatch(/^Later: Ask 1\. Back at 9:00 AM/u);
-    expect(slow.sent.map(each => (each.body as { action: string }).action)).toEqual(['snooze']);
+    const acts = () => slow.sent.map(each => (each.body as { action: string }).action);
+    expect(acts()).toEqual(['snooze']);
+    // Its Undo is in that line; it goes out only after the Later has arrived.
+    await click(root, '[data-answered-undo]');
+    expect(acts()).toEqual(['snooze']);
+    await slow.say(0);
+    expect(acts()).toEqual(['snooze', 'unsnooze']);
+    await slow.say(1);
+    expect(root.querySelector('[data-agenda-answered]')?.textContent).toBe('Undone. It is back in your list.');
+    expect(shown(root)).toBe('A2');
   });
 
   it('opened again meanwhile, the item says its answer is on its way and takes no second one', async () => {
@@ -177,6 +186,8 @@ describe('an answer the machine does not take', () => {
     await slow.say(0, CHANGED);
     // The page he is on by then stays his.
     expect(shown(root)).toBe('A3');
+    // The machine took the second: its next list is without it.
+    slow.table.world.daemon.pages[''] = page([row(1, { type: 'choice' }), row(3, { type: 'choice' })]);
     await slow.say(1);
     expect(slow.sent).toHaveLength(2);
     await click(root, '[data-ask-close]');

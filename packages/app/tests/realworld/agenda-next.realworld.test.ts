@@ -220,6 +220,7 @@ test('an item rewritten while the line was dead comes back first, and says why w
       JSON.stringify(document)
         .replaceAll('Apple juice', 'Lemonade')
         .replaceAll('first Saturday', 'second Saturday')
+        .replaceAll('Made-up words for a picture.', 'Other made-up words for a picture.')
         .replaceAll('Nothing else waits on it.', 'The shop closes at noon.'),
     ),
   );
