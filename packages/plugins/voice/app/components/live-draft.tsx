@@ -3,7 +3,7 @@
  * message will land (the bottom of the chat, just above the composer, so the composer's own draft is untouched).
  *
  * "…" while the machine hears speech and has no words yet; each new revision replaces the text (never appended); the final text
- * stays until the chat has the real message, the row whose send id is `<streamId>:<turn>`, and then the bubble is gone: to the
+ * stays until the chat has the real message, the row whose send id is `<streamId>-<turn>`, and then the bubble is gone: to the
  * person it was one message that corrected itself. It is never sent, never stored and never read aloud. Reduced motion: no fade.
  *
  * Words the machine HOLDS (an unfinished sentence, or a turn too short to tell) are ONE bubble marked "Not sent yet" that grows as
@@ -79,9 +79,9 @@ const landedTurns = (
         !taken.has(index) &&
         row.kind === 'user' &&
         row.peer === undefined &&
-        // A row tied to a send counts only for a line that never learned its own send id, and only when that send is this turn's (`<streamId>:<turn>`):
+        // A row tied to a send counts only for a line that never learned its own send id, and only when that send is this turn's (`<streamId>-<turn>`):
         // a line that knows its id is proved by the id, so an older stream's row with the same words (turns count from 0 again) is never taken for it.
-        (row.send === undefined || (draft.sendId === undefined && row.send.sendId.endsWith(`:${draft.turn}`))) &&
+        (row.send === undefined || (draft.sendId === undefined && row.send.sendId.endsWith(`-${draft.turn}`))) &&
         row.at !== undefined &&
         row.at >= from &&
         row.text !== undefined &&

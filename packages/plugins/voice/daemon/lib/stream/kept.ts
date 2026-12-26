@@ -178,7 +178,7 @@ const KEPT_CHANGED = (): ApiError =>
   new ApiError(409, 'Those words are not the ones that were offered; they were replaced.', 'kept_changed');
 
 /**
- * `POST /v1/voice/kept/:turn/send`. Delivers the kept words under the turn's ORIGINAL send id (`<streamId>:<turn>`), so the
+ * `POST /v1/voice/kept/:turn/send`. Delivers the kept words under the turn's ORIGINAL send id (`<streamId>-<turn>`), so the
  * Mailbox's ledger makes a double tap, or a retry after a lost answer, ONE message. The caller's `fleet.use` is asked again
  * HERE: a grant narrowed since the turn was kept refuses it. A person's call only (the manifest says so).
  */
@@ -205,7 +205,7 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
     let accepted = false;
     try {
       const message = formatSpokenTurn(entry.words, undefined, announce);
-      accepted = (await send(ferretId, message, `${entry.streamId}:${entry.turn}`)).ok;
+      accepted = (await send(ferretId, message, `${entry.streamId}-${entry.turn}`)).ok;
     } catch {
       accepted = false;
     }

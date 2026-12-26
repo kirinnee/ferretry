@@ -115,7 +115,7 @@ export class Deliverer {
       return false;
     }
     this.sentTurns.add(turn);
-    const sendId = `${parts.streamId}:${turn}`;
+    const sendId = `${parts.streamId}-${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
     const sending = host.out.said.carry();
     // A bare stop the page acted on (it cut the reply or stopped the work during this turn, or a cut of the reply waits to be told)
@@ -216,7 +216,7 @@ export class Deliverer {
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
       void parts
-        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`, this.stop.noteNow())
+        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}-heard-${n}`, this.stop.noteNow())
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {
