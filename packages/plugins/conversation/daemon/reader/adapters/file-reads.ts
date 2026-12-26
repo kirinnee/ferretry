@@ -137,6 +137,8 @@ type Located =
       readonly source: BytesTranscriptSource;
       readonly handle: HarnessTranscriptBytes;
       readonly size: number;
+      /** The mtime of the same stat as `size`: the read that follows uses it as its fingerprint instead of asking again. */
+      readonly mtimeMs: number;
     };
 
 /**
@@ -243,6 +245,7 @@ export class FileTranscriptReads
       source,
       handle: held,
       size: stat.size,
+      mtimeMs: stat.mtimeMs,
     };
   }
 
@@ -288,6 +291,7 @@ export class FileTranscriptReads
       source,
       handle: held,
       size: stat.size,
+      mtimeMs: stat.mtimeMs,
     };
   }
 
@@ -328,10 +332,10 @@ export class FileTranscriptReads
     // Read from the END: a tail of a capped read from byte zero described an old moment as now.
     const read = async (): Promise<ReturnType<typeof tailTranscriptEvents> | undefined> =>
       await tailTranscriptEvents(where.source, where.token, ferret, limit).catch(() => undefined);
-    const fingerprint = async () => {
-      const stat = await where.handle.stat().catch(() => undefined);
-      return stat === undefined ? undefined : { file: where.token, size: stat.size, mtimeMs: stat.mtimeMs };
-    };
+    // The stat `#located` took a moment before (same read): asking the file again would only repeat it. Safe only because the
+    // `TranscriptTailCache` is built WITHOUT a watch (see the constructor): a cache with a watch must take its stat AFTER it
+    // reads the watch's change counter, or an old tail could be served as the new one. Add no watch without moving this stat.
+    const fingerprint = async () => ({ file: where.token, size: where.size, mtimeMs: where.mtimeMs });
     const events = await this.#tails.tail(ferret, where.token, limit, fingerprint, async () => await read());
     if (events === undefined) return { kind: 'unreadable' };
     const conversation = await this.#conversation(ferret, where);

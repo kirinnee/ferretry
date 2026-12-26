@@ -1,4 +1,5 @@
 import { type ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
@@ -23,6 +24,7 @@ import {
 } from '../questions/adapters/index.ts';
 import { agendaAnswers, carriesFormWords } from '../questions/lib/agenda-answer.ts';
 import { ANSWER_FAILURES, SessionAnswerError, sessionAnswerRoutes } from '../questions/lib/mounts/session-answer.ts';
+import { tailWakes, versionKey } from '../questions/lib/tail-wake.ts';
 import { QUESTION_WATCH_MS, QuestionWatch } from '../questions/lib/watch.ts';
 import { nameOfFerret } from '../prompts/lib/prompt-wait.ts';
 import { routeTable } from '../seams/api.ts';
@@ -283,6 +285,21 @@ export default {
         await built(f.late.reading, 'reading half').questionEvents(ferret, limit),
       conversation: async ferret => await built(f.late.reading, 'reading half').questionConversation(ferret),
       paneForm: panePending(ferrets),
+      // Memory only (the Tail mirror's window): what lets a ferret with nothing stored be left alone between its state changes.
+      tail: (ferret, since) => {
+        const view = ferrets.tailView?.(ferret as FerretId);
+        if (view === undefined) return undefined;
+        const rows = view.all();
+        const newest = rows.at(-1)?.version;
+        const head = newest === undefined ? undefined : versionKey(newest);
+        const host = ferrets.tailHost;
+        return {
+          head,
+          wake: tailWakes(rows, since),
+          up: host !== undefined && !host.down() && !host.late(ferret as FerretId),
+        };
+      },
+      now: () => kernel.clock.nowMs(),
       writeProjected: async (ferret, pending, askedAt, conversation) =>
         await writeProjectedQuestion(
           kernel.state,
