@@ -329,6 +329,8 @@ export function AgentsPage({
   const [asked, setAsked] = useState<readonly string[]>([]);
   /** What the person asked for (Next, or Try again) that the daemon refused because somebody else's install runs: it is started again, once, when that one has ended. */
   const [waiting, setWaiting] = useState<readonly InstallTarget[]>([]);
+  /** The install this page started ended well (the daemon answered, nothing failed): with nothing left to install the page goes on by itself even when the daemon's progress lists nothing. */
+  const [ranOk, setRanOk] = useState(false);
   /** Every event goes through the one model (`install-watch.ts`); the page only feeds it and draws what it says. */
   const fire = useCallback((event: Event): void => {
     const out = advance(watchNow.current, event);
@@ -601,6 +603,7 @@ export function AgentsPage({
             const run = wanted.current;
             shown.current = true;
             setWentOn(false);
+            setRanOk(false);
             setAsked(run.map(target => target.harness.key));
             void runInstall(run).then(done => {
               // A failed tool says why in its own row, once: nothing is said above the page for it. Somebody else's install ran (busy):
@@ -608,6 +611,7 @@ export function AgentsPage({
               if (done.kind === 'error' && !cards(watchNow.current).some(item => item.stage === 'failed'))
                 setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
               else if (done.kind === 'busy') setWaiting(run);
+              else if (done.kind === 'done') setRanOk(true);
             });
             throw new SaidOnPage('Installing');
           };
@@ -637,6 +641,7 @@ export function AgentsPage({
         if (done.kind === 'error')
           setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
         else if (done.kind === 'busy') setWaiting([target]);
+        else if (done.kind === 'done') setRanOk(true);
       })
       // Every end lets Next go (a found install, if there is one, holds it by the foreign rule).
       .finally(() => setRetrying(false));
@@ -659,6 +664,7 @@ export function AgentsPage({
       if (run.length === 0) return;
       void runInstall(run).then(done => {
         if (done.kind === 'busy') setWaiting(run);
+        else if (done.kind === 'done') setRanOk(true);
         else if (done.kind === 'error' && !cards(watchNow.current).some(item => item.stage === 'failed'))
           setRetryWords(done.error instanceof Error ? done.error.message : 'The install could not be started.');
       });
@@ -729,16 +735,15 @@ export function AgentsPage({
   }, [showInstalling, words.title, words.line, words.pose]);
   // All ready, and the registry knows it: on to the next page by itself, once.
   const allReady =
-    showInstalling &&
+    shown.current &&
     !working &&
     !foreign(watch) &&
     waiting.length === 0 &&
     failedItems.length === 0 &&
-    rows.length > 0 &&
     rows.every(row => row.stage === 'done') &&
-    targetKey === '' &&
-    lookKey === '' &&
-    planKey === '';
+    // The daemon answered that the install this page started is over and nothing failed: that is the word, even while the registry's list is
+    // not yet read again. Otherwise the registry itself must say that nothing ticked is left to install.
+    (ranOk || (rows.length > 0 && targetKey === '' && lookKey === '' && planKey === ''));
   useEffect(() => {
     if (!allReady || wentOn) return;
     setWentOn(true);
