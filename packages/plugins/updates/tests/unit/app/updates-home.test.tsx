@@ -1,4 +1,5 @@
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
+import { type NeedsAnswer, useNeeds } from '@ferretry/app';
 import {
   deviceViewHarness,
   ensureDom,
@@ -209,7 +210,13 @@ describe('the places', () => {
   });
 });
 
-describe('the install line, below the update line', () => {
+/** Another place of "Needs you", saying what it says. */
+function Says({ id, answer }: { readonly id: string; readonly answer: NeedsAnswer }) {
+  useNeeds(id, answer);
+  return null;
+}
+
+describe('the install line, only when nothing else waits', () => {
   const KEY = 'fy-install-dismissed-v1';
   const widthOf = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   const setWidth = (width: number): void => {
@@ -243,7 +250,15 @@ describe('the install line, below the update line', () => {
   /** A computer's first page: this plugin's panels on a device with these paired computers and this browser. */
   const page = async (
     install: ReturnType<typeof held>['holder'],
-    options: { readonly daemon: string; readonly update?: boolean; readonly read?: () => unknown } = {
+    options: {
+      readonly daemon: string;
+      readonly update?: boolean;
+      readonly read?: () => unknown;
+      /** The other places of "Needs you", as they said it. */
+      readonly others?: Readonly<Record<string, NeedsAnswer>>;
+      /** Places the page waits for that have not spoken. */
+      readonly expected?: ReadonlyMap<string, NeedsAnswer>;
+    } = {
       daemon: 'fy_daemon_a',
     },
   ) => {
@@ -254,8 +269,11 @@ describe('the install line, below the update line', () => {
     const Needs = createNeedsPanel(client);
     return await mount(
       <Harness>
-        <NeedsBoard>
+        <NeedsBoard {...(options.expected === undefined ? {} : { expected: options.expected })}>
           <Count />
+          {Object.entries(options.others ?? {}).map(([id, answer]) => (
+            <Says key={id} id={id} answer={answer} />
+          ))}
           <Needs />
         </NeedsBoard>
       </Harness>,
@@ -284,38 +302,92 @@ describe('the install line, below the update line', () => {
     await v.unmount();
   });
 
-  test('below the update line where both, and both are counted', async () => {
+  test('an update line standing: no install line, the update is the one thing', async () => {
     setWidth(390);
     const v = await page(held('browser', true).holder, { daemon: 'fy_daemon_a', update: true });
     await settle();
-    expect(lines(v)).toEqual(['Update to 5.0.1 is ready', 'Install Ferretry as an app']);
-    expect(total(v)).toBe('2|');
+    expect(lines(v)).toEqual(['Update to 5.0.1 is ready']);
+    expect(total(v)).toBe('1|');
     await v.unmount();
   });
 
-  test('a failed updates read does not hide it, and the page does not say all clear under it', async () => {
+  test('a failed or a still-out update read: no line, and the page does not say all clear', async () => {
     setWidth(390);
-    const v = await page(held('browser', true).holder, {
+    let v = await page(held('browser', true).holder, {
       daemon: 'fy_daemon_a',
       read: () => {
         throw new Error('down');
       },
     });
     await settle();
-    expect(lines(v)).toEqual(['Install Ferretry as an app']);
-    expect(total(v)).toBe('1|updates');
+    expect(lines(v)).toEqual([]);
+    expect(total(v)).toBe('0|updates');
+    await v.unmount();
+    v = await page(held('browser', true).holder, { daemon: 'fy_daemon_a', read: () => new Promise(() => undefined) });
+    await settle();
+    expect(lines(v)).toEqual([]);
+    expect(total(v)).toBe('reading|');
     await v.unmount();
   });
 
-  test('while the update read is still out, the line is drawn and counted', async () => {
+  test('a question stands in another place: no line; the question answered: the line', async () => {
     setWidth(390);
-    const v = await page(held('browser', true).holder, {
-      daemon: 'fy_daemon_a',
-      read: () => new Promise(() => undefined),
-    });
+    const holder = held('browser', true).holder;
+    let v = await page(holder, { daemon: 'fy_daemon_a', others: { 'asks.home-needs': 1 } });
+    await settle();
+    expect(lines(v)).toEqual([]);
+    await v.unmount();
+    v = await page(holder, { daemon: 'fy_daemon_a', others: { 'asks.home-needs': 0, 'warden.warden': { drawn: 0 } } });
     await settle();
     expect(lines(v)).toEqual(['Install Ferretry as an app']);
-    expect(total(v)).toBe('reading|');
+    expect(total(v)).toBe('1|');
+    await v.unmount();
+  });
+
+  test('a place still reading, one that failed, one that is held, or one the page waits for and has not heard: no line', async () => {
+    setWidth(390);
+    const holder = held('browser', true).holder;
+    const cases: readonly Parameters<typeof page>[1][] = [
+      { daemon: 'fy_daemon_a', others: { 'asks.home-needs': undefined } },
+      { daemon: 'fy_daemon_a', others: { 'asks.home-needs': { reading: true } } },
+      { daemon: 'fy_daemon_a', others: { 'logins.logins-needs': { failed: 'sign-ins' } } },
+      { daemon: 'fy_daemon_a', others: { 'ferrets.home-parked': { reading: true, held: true } } },
+      { daemon: 'fy_daemon_a', others: { 'asks.home-needs': { asks: 2 } } },
+      { daemon: 'fy_daemon_a', expected: new Map<string, NeedsAnswer>([['warden.warden-needs', undefined]]) },
+    ];
+    for (const options of cases) {
+      const v = await page(holder, options);
+      await settle();
+      expect(lines(v), JSON.stringify(options.others ?? [...(options.expected ?? [])])).toEqual([]);
+      await v.unmount();
+    }
+  });
+
+  test('it goes away when something comes, and comes back when that is answered', async () => {
+    setWidth(390);
+    const holder = held('browser', true).holder;
+    const { Harness, setPaired } = deviceViewHarness({ plugin: 'updates', fragments: [], install: holder });
+    setPaired(['fy_daemon_a']);
+    const client = clientOf(() => current());
+    noteClientDaemon(client, 'fy_daemon_a');
+    const Needs = createNeedsPanel(client);
+    const tree = (answer: NeedsAnswer) => (
+      <Harness>
+        <NeedsBoard>
+          <Says id="asks.home-needs" answer={answer} />
+          <Needs />
+        </NeedsBoard>
+      </Harness>
+    );
+    const v = await mount(tree(0));
+    await settle();
+    expect(lines(v)).toEqual(['Install Ferretry as an app']);
+    await v.render(tree(1));
+    await settle();
+    expect(lines(v)).toEqual([]);
+    await v.render(tree(0));
+    await settle();
+    expect(lines(v)).toEqual(['Install Ferretry as an app']);
     await v.unmount();
   });
 
