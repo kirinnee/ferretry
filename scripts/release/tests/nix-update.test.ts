@@ -310,9 +310,7 @@ describe('update', () => {
     it.stopDaemon();
     const ran = it.run(['update']);
     expect([ran.code, it.running()]).toEqual([0, true]);
-    expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
-      /Nothing was changed\. Ferretry was off before and runs now$/u,
-    );
+    expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(/Nothing was changed\. Ferretry was off and runs now$/u);
   });
 
   // The first is nix's word for an entry installed from github:…, the second for one from git+https://….
@@ -401,9 +399,7 @@ describe('update', () => {
       it.stopDaemon();
       const ran = it.run(['update'], '', { FY_UPDATE_STAMP: String(STAMP) });
       expect([ran.code, it.running()]).toEqual([0, true]);
-      expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(
-        /Nothing was changed\. Ferretry was off before and runs now$/u,
-      );
+      expect(ran.out.trimEnd().split('\n').at(-1)).toMatch(/Nothing was changed\. Ferretry was off and runs now$/u);
     });
 
     for (const word of ['', 'abc', '12x', '-5', '1.5', '0123', '1234567890123', ' 5'])
@@ -488,7 +484,7 @@ describe('update', () => {
     it.stopDaemon();
     const ran = it.run(['update']);
     expect(ran.code).toBe(0);
-    expect(ran.out.trimEnd().split('\n').at(-1)).toEndWith('Ferretry was off before and runs now');
+    expect(ran.out.trimEnd().split('\n').at(-1)).toEndWith('Ferretry was off and runs now');
     expect(it.program()).toBe('new');
     expect(it.running()).toBe(true);
   });
@@ -499,7 +495,7 @@ describe('update', () => {
     const ran = it.run(['update']);
     expect([ran.code, it.program(), it.running()]).toEqual([1, 'old', true]);
     expect(ran.err.trimEnd().split('\n').at(-1)).toBe(
-      '❌ NOT done. Nothing was changed. Ferretry was off before and runs now',
+      '❌ NOT done. Nothing was changed. Ferretry was off and runs now',
     );
   });
 

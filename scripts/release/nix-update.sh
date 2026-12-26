@@ -174,7 +174,7 @@ finish() {
       said="${said%.}. But Ferretry does not run as it should yet${reason:+: ${reason%.}}. Wait a minute and run fy daemon status. If it is off or outside its service, close every other terminal that uses fy and run fy daemon restart"
       [ "${updated}" = no ] || said="${said}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"
     elif [ "${off}" = yes ]; then
-      said="${said%.}. Ferretry was off before and runs now"
+      said="${said%.}. Ferretry was off and runs now"
     fi
   fi
   rm -rf "${scratch}"

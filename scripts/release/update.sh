@@ -363,7 +363,7 @@ finish() {
   if [ -n "${keep}" ]; then
     if [ "${status}" = 0 ] || [ "${back}" = yes ]; then rm -rf "${keep}"; else said="${said%.}. The programs from before are at ${keep}. How to go back: https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#going-back-to-an-older-build"; fi
   fi
-  if [ "${off}" = yes ] && runs_well; then said="${said%.}. Ferretry was off before and runs now"; fi
+  if [ "${off}" = yes ] && runs_well; then said="${said%.}. Ferretry was off and runs now"; fi
   rm -rf "${scratch}" ${work:+"${work}"}
   echo
   if [ "${status}" = 0 ]; then echo "${verdict} ${said%.}."; else echo "${verdict} ${said%.}." >&2; fi

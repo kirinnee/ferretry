@@ -264,7 +264,7 @@ describe('installed with the install line', () => {
     const ran = it.run();
     expect(ran.code).toBe(0);
     expect(ran.last).toBe(
-      '✅ You already have the newest version. Nothing was changed. Ferretry was off before and runs now.',
+      '✅ You already have the newest version. Nothing was changed. Ferretry was off and runs now.',
     );
     expect(ran.calls).toEqual(['fy daemon restart']);
     expect(it.running()).toBe(true);
@@ -275,7 +275,7 @@ describe('installed with the install line', () => {
     const it = machine({ running: false });
     const ran = it.run({ FY_UPDATE_STAMP: String(STAMP + 1) });
     expect([ran.code, ran.calls, it.build(), it.running()]).toEqual([0, ['fy daemon restart'], 'fyd old', true]);
-    expect(ran.last).toEndWith('Nothing was changed. Ferretry was off before and runs now.');
+    expect(ran.last).toEndWith('Nothing was changed. Ferretry was off and runs now.');
   });
 
   test('the installer fails after the stop: Ferretry runs again, and the copy is named', () => {
@@ -372,7 +372,7 @@ describe('installed with the install line', () => {
     const ran = it.run();
     expect(ran.code).toBe(0);
     expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
-    expect(ran.last).toEndWith('Ferretry was off before and runs now.');
+    expect(ran.last).toEndWith('Ferretry was off and runs now.');
     expect(it.running()).toBe(true);
   });
 
@@ -380,14 +380,14 @@ describe('installed with the install line', () => {
     const it = machine({ running: false, installer: 'exit 1' });
     const ran = it.run();
     expect([ran.code, it.running(), it.build()]).toEqual([1, true, 'fyd old']);
-    expect(ran.last).toEndWith('Ferretry was off before and runs now.');
+    expect(ran.last).toEndWith('Ferretry was off and runs now.');
   });
 
   test('Ferretry was off before and nothing can be downloaded: nothing is changed, and it runs', () => {
     const it = machine({ running: false, missing: 'preview.txt' });
     const ran = it.run();
     expect([ran.code, ran.calls, it.running(), it.beside()]).toEqual([1, ['fy daemon restart'], true, []]);
-    expect(ran.last).toBe('❌ NOT done. Nothing was changed. Ferretry was off before and runs now.');
+    expect(ran.last).toBe('❌ NOT done. Nothing was changed. Ferretry was off and runs now.');
   });
 
   test('it does not start: the last line gives the reason that the start gave, without its colours', () => {

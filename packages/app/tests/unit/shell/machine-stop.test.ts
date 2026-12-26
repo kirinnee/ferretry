@@ -379,7 +379,7 @@ describe('the words of each page', () => {
     expect(`${older.headline} ${older.why}`).not.toMatch(/nix|installed|~\/|\?/iu);
     // The script finds the way itself; the line is one fixed commit of it and takes no word.
     expect(UPDATE_LINE).toMatch(
-      /^bash <\(curl [^)]*\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/update\.sh\)$/u,
+      /^bash <\(u=https:\/\/raw\.githubusercontent\.com\/kirinnee\/ferretry\/[0-9a-f]{40}\/scripts\/release\/update\.sh; [^)]*\)$/u,
     );
   });
 

@@ -92,9 +92,10 @@ export const UPDATE_SCRIPT_COMMIT = '950292dac82f4cd2d0bdeb3c5104699cbacf473f';
 
 /**
  * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the
- * data first and ends with Ferretry running. For a computer whose own `fy update` is too old to do it.
+ * data first and ends with Ferretry running. For a computer whose own `fy update` is too old to do it. It takes `wget` where there is no
+ * `curl`, by a look and not by trying: a download that breaks off half way must never be followed by a second one in the same script.
  */
-export const UPDATE_LINE = `bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/${UPDATE_SCRIPT_COMMIT}/scripts/release/update.sh)`;
+export const UPDATE_LINE = `bash <(u=https://raw.githubusercontent.com/kirinnee/ferretry/${UPDATE_SCRIPT_COMMIT}/scripts/release/update.sh; if command -v curl >/dev/null; then curl -fsSL --connect-timeout 30 --max-time 60 $u; else wget -nv -T 30 -O- $u; fi)`;
 
 /** The one-line installer for a computer that has `wget` and no `curl` (an Ubuntu desktop); `sh`, as INSTALLATION.md gives it. */
 export const wgetInstaller = (tag: string | undefined): string => {
