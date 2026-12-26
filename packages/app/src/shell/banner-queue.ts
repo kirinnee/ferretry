@@ -16,6 +16,7 @@ import { localKey } from '../storage/names.ts';
  * SETUP HOLDS THE PAGE. While first-run setup is open on a machine, the setup rail claims a hold (`useSetupHold`): the
  * machine's home then draws only the panel that holds it, and every banner waits. The hold is the rail's own mount, so it
  * lasts exactly as long as the rail is on screen and nothing has to be un-held by hand.
+ * One line passes it: with an overlay over that home the rail is not on screen, so the passkey line (`passkey-bar.tsx`) does not wait.
  */
 
 /** What a banner is, most important first. */
