@@ -140,7 +140,7 @@ beforeAll(async () => {
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
   await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  if (await offer.isVisible()) await page.locator('[data-step-quiet]').first().click({ timeout: 10_000 });
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
     timeout: 240_000,
     polling: 500,
