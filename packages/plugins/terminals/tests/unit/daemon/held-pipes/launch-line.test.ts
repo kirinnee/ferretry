@@ -161,7 +161,7 @@ describe('runScript', () => {
   it('should quote an argument that holds spaces and quotes, never splitting it', () => {
     const text = script({ argv: ['prog', 'x y', "it's"], work: '/a b' });
 
-    should(text).containEql(`held-child '/a b' prog 'x y' 'it'"'"'s' <&3`);
+    should(text).containEql(`held-child '/a b' "$__fy_held_OLDMASK" prog 'x y' 'it'"'"'s' <&3`);
   });
 
   it('should refuse an empty command', () => {

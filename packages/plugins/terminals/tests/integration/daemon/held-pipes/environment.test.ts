@@ -100,7 +100,7 @@ test('the agent gets no TMUX or TMUX_PANE and no word that names the folder; no 
   expect(everyCommandLine).not.toContain(result.value.generation);
   expect(everyCommandLine).not.toContain('value-9f3a');
   // The holder's own command line is exactly `<sh by its full path> ./run`: no word of the script, no folder.
-  expect(seen.parent).toEqual([Bun.which('sh'), './run']);
+  expect(seen.parent).toEqual([Bun.which('sh') as string, './run']);
   // `cd` exports the folder it left as OLDPWD, and tmux names itself: the agent sees none of that.
   for (const name of ['OLDPWD', 'TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION']) {
     expect(seen.env[name]).toBeUndefined();

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { readFile, stat, utimes } from 'node:fs/promises';
+import { readdir, readFile, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, Lines, reattached, type Held } from '../support/held-fixture.ts';
@@ -22,6 +22,30 @@ async function launch(w: Held, command = w.command()) {
   if (!result.ok) throw new Error(result.error);
   handles.push(result.value);
   return result.value;
+}
+/** What a failed wait should say: the folder's files, the holder tree with each process state, and the exit file. */
+async function diagnose(w: Held, generation: string): Promise<string> {
+  const lines: string[] = [];
+  const folder = w.folder(generation);
+  lines.push(`files: ${(await readdir(folder).catch(() => [])).sort().join(' ')}`);
+  lines.push(`exit: ${(await readFile(join(folder, 'exit'), 'utf8').catch(() => '(none)')).trim()}`);
+  const panes = (await Bun.$`tmux -S ${w.socket} list-panes -a -F ${'#{pane_pid}'}`.nothrow().text())
+    .trim()
+    .split('\n')
+    .filter(Boolean);
+  const walk = async (pid: string, depth: number): Promise<void> => {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '');
+    lines.push(
+      `${'  '.repeat(depth)}${pid} ${stat.slice(stat.indexOf('('), stat.indexOf('(') + 40).replace(/\n/gu, ' ')}`,
+    );
+    const children = (await readFile(`/proc/${pid}/task/${pid}/children`, 'utf8').catch(() => ''))
+      .trim()
+      .split(' ')
+      .filter(Boolean);
+    for (const child of children) await walk(child, depth + 1);
+  };
+  for (const pane of panes) await walk(pane, 0);
+  return lines.join('\n');
 }
 const endedFile = async (w: Held, generation: string) =>
   (await readFile(join(w.folder(generation), 'ended'), 'utf8').catch(() => '')).trim();
@@ -55,6 +79,11 @@ test('nobody coming for the (shortened) time ends the agent; output still coming
   });
   await waitFor(async () => (await hostProof.startOf(silent.pid)) === undefined, 'the silent agent ended', {
     within: 15_000,
+  }).catch(async error => {
+    console.log(
+      `DIAGNOSIS (the silent agent ${silent.pid} was not ended)\n${await diagnose(quiet, silent.generation)}`,
+    );
+    throw error;
   });
   const back = await reattached(quiet, silent.generation, 0);
   handles.push(back);
