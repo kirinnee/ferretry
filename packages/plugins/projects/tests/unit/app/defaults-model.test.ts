@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { RuntimeCatalogSchema, RuntimeLabelSchema, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { readRuntimes } from '../../../app/features/project-setup/read-defaults.ts';
-import { scripted } from './support/client.ts';
+import { type Call, scripted } from './support/client.ts';
 import {
   MACHINE_DEFAULT,
   permissionModeOf,
@@ -86,7 +86,7 @@ describe('runtimeChoices', () => {
       { ...runtime('claude-b'), credential: one },
     ];
     const client = scripted({
-      'GET /v1/runtimes': call =>
+      'GET /v1/runtimes': (call: Call) =>
         RuntimeCatalogSchema.parse({
           format: 'present',
           runtimes: rows.map(row => (call.query?.names === WITH_NAMES.names ? row : { ...row, label: undefined })),
