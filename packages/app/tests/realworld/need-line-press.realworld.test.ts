@@ -10,7 +10,7 @@ import { settled, visualScene } from '../support/browser/index.ts';
 setDefaultTimeout(120_000);
 
 const sceneHost = visualScene({
-  entry: new URL('./fixtures/need-line-scene.tsx', import.meta.url).pathname,
+  entry: new URL('../integration/fixtures/need-line-scene.tsx', import.meta.url).pathname,
   shots: 'LOOK_PAGES',
 });
 
