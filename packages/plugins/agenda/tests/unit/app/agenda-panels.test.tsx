@@ -135,6 +135,18 @@ describe('the agenda chip above the composer', () => {
     expect(sheet(root)?.textContent).not.toContain('The garden');
   });
 
+  it('counts a Got it like a question and lists it after the questions, however urgent', async () => {
+    const { root } = await chipOf([
+      row(1, { title: 'The bus goes', from: 'ferret-1', gotIt: 'again', urgency: 3 }),
+      row(2, { title: 'Pick a colour', from: 'ferret-1' }),
+    ]);
+    expect(line(root)?.getAttribute('aria-label')).toContain('2 need you');
+    await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('[data-ask]') ?? [])].map(each => each.getAttribute('data-ask'))).toEqual(
+      ['A2', 'A1'],
+    );
+  });
+
   it('is a button that counts the list’s groups, and a tap opens the ferret’s LIST over the chat, never another page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     table.modes['ferret-1'] = true;
