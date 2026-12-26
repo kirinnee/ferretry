@@ -15,7 +15,7 @@ import { type InstallPrompt, type InstallPromptState, useInstallPrompt } from '.
 /** `prompt`: an Install button opens the browser's dialog. `ios-hint`: where to tap, and a "Got it". */
 export type InstallOfferKind = 'prompt' | 'ios-hint';
 
-/** @public The offer to make, if any: nothing to an installed app, to a person who answered, or to anything but a phone. */
+/** @public docs/home-page.md: The offer to make, if any: nothing to an installed app, to a person who answered, or to anything but a phone. */
 export const installOfferKind = (
   facts: InstallPromptState,
   dismissed: boolean,
@@ -26,27 +26,27 @@ export const installOfferKind = (
   return facts.platform === 'ios' ? 'ios-hint' : null;
 };
 
-/** @public The browser-local key an answer lives under. One device, one answer (the key the old floating line used, so whoever closed it never sees this). */
+/** @public docs/home-page.md: The browser-local key an answer lives under. One device, one answer (the key the old floating line used, so whoever closed it never sees this). */
 export const INSTALL_DISMISSED_KEY = 'fy-install-dismissed-v1';
 
-/** @public The two storage calls this needs. Either may throw (private mode, blocked storage). */
+/** @public docs/home-page.md: The two storage calls this needs. Either may throw (private mode, blocked storage). */
 export interface InstallStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
 
-/** @public The slice of `window` the answer reads its storage from. */
+/** @public docs/home-page.md: The slice of `window` the answer reads its storage from. */
 export interface InstallStorageWindow {
   readonly localStorage: InstallStorage;
 }
 
-/** @public Storage through a getter, so a page whose `localStorage` accessor itself throws still starts. */
+/** @public docs/home-page.md: Storage through a getter, so a page whose `localStorage` accessor itself throws still starts. */
 export const browserInstallStorage = (win: InstallStorageWindow): InstallStorage => ({
   getItem: key => win.localStorage.getItem(key),
   setItem: (key, value) => win.localStorage.setItem(key, value),
 });
 
-/** @public Whether the person answered the offer on this device: observable, so every place that draws it agrees at once. */
+/** @public docs/home-page.md: Whether the person answered the offer on this device: observable, so every place that draws it agrees at once. */
 export class InstallDismissal {
   readonly #storage: InstallStorage;
   readonly #listeners = new Set<() => void>();
@@ -91,7 +91,7 @@ const sharedDismissal = (): InstallDismissal => {
   return shared;
 };
 
-/** @public For a suite: forget the held answer, so the next read starts from storage again. */
+/** @public docs/home-page.md: For a suite: forget the held answer, so the next read starts from storage again. */
 export const forgetInstallAnswer = (): void => {
   shared = undefined;
 };
