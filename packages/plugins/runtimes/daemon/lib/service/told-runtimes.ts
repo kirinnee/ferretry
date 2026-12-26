@@ -20,14 +20,19 @@ export interface ToldRuntimesDeps {
 }
 
 export interface ToldRuntimes {
-  /** Read after a publish and tell what moved; resolves when it is done (and any call that arrived meanwhile). Never rejects. */
-  after(): Promise<void>;
+  /**
+   * Read after a publish and tell what moved; resolves when it is done (and any call that arrived meanwhile). Never rejects.
+   * `already` names runtimes the caller has just told the views about itself (a timer that switched one back on): they are
+   * taken into what was told, and not told twice.
+   */
+  after(already?: readonly string[]): Promise<void>;
 }
 
 export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
   let told: ReadonlyMap<string, string> | undefined;
   let running: Promise<void> | undefined;
   let again = false;
+  const skip = new Set<string>();
 
   const once = async (): Promise<void> => {
     const rows = await deps.read();
@@ -37,7 +42,9 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
     if (before === undefined) return;
     const moved = [...new Set([...before.keys(), ...now.keys()])]
       .filter(name => before.get(name) !== now.get(name))
-      .toSorted();
+      .toSorted()
+      .filter(name => !skip.has(name));
+    skip.clear();
     if (moved.length > 0) deps.tell(moved);
   };
 
@@ -55,7 +62,8 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
   };
 
   return {
-    after: async () => {
+    after: async (already = []) => {
+      for (const name of already) skip.add(name);
       if (running !== undefined) {
         again = true;
         await running;

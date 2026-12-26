@@ -157,7 +157,7 @@ describe('AccountPickerStore', () => {
     expect(store.getSnapshot().health?.size).toBe(1);
   });
 
-  it('reread keeps the rows on screen until the new answers land, and a second saying behind a read on its way earns one more read', async () => {
+  it('reread keeps the rows on screen until the new answers land, and joins a read asked in the same turn', async () => {
     let roster = 'claude-auto-before';
     let reads = 0;
     const store = new AccountPickerStore(
@@ -174,10 +174,8 @@ describe('AccountPickerStore', () => {
     store.reread();
     expect(store.getSnapshot().catalog?.accounts[0]?.wrapper).toBe('claude-auto-before');
     await store.refresh();
-    await new Promise(resolve => setTimeout(resolve, 0));
     expect(store.getSnapshot().catalog?.accounts[0]?.wrapper).toBe('codex-auto-added');
-    // hydrate, the first reread, and ONE more behind it for the second saying.
-    expect(reads).toBe(3);
+    expect(reads).toBe(2);
   });
 
   it('reads again after a read that was already on its way, so a change said meanwhile is never lost', async () => {
