@@ -10,3 +10,19 @@
 export type { ToolModel } from './model.ts';
 export { forgetSetupScanAhead, readSetupScanAhead, useScan, useScanAhead } from './use-harness-scan.ts';
 export { InstalledDemo, StepActions, StepBody, StepCommand, StepLine } from './step-parts.tsx';
+export { InstallFailure, installFailureSentence } from './install-failure.ts';
+export { InstallProgressList } from './install-progress.tsx';
+export {
+  type Answer,
+  blind,
+  cards,
+  type Event,
+  foreign,
+  initial,
+  nextAction,
+  noteOf,
+  ownNote,
+  running,
+  step,
+  type Watch,
+} from './install-watch.ts';

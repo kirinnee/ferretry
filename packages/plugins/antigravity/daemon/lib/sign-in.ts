@@ -105,10 +105,7 @@ export class AntigravitySignInFlow {
     if (this.running) return this.view();
     const found = await this.#ports.program();
     if (found === undefined) {
-      this.#stage = FAILED(
-        'Antigravity is not installed on this machine yet',
-        'Tick Antigravity in the tools list to install it, then sign in.',
-      );
+      this.#stage = FAILED('Antigravity is not installed on this machine yet', 'Install it, then sign in.');
       return this.view();
     }
     if (found.version !== SIGN_IN_SCREEN_VERSION) {
