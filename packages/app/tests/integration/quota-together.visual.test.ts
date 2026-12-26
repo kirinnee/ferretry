@@ -90,7 +90,7 @@ describe('the busy computer: 12 logins of 3 kinds', () => {
             scrollWidth: document.documentElement.scrollWidth,
             clientWidth: document.documentElement.clientWidth,
             numTop: top('.fy-together__num'),
-            nextTop: top('.fy-together__next'),
+            nextTop: top('.fy-together__row[data-next]'),
             rowTop: top('.fy-hm__logins'),
             small,
             more,
