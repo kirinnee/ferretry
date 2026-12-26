@@ -27,6 +27,9 @@ import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
 import { ScreenView } from './views.tsx';
 
+/** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
+const MIN_OWN_CHAT_ROOM = 360;
+
 /**
  * An item opened over the chat of ITS OWN ferret (same computer): the sheet then covers only the chat's messages and box, below the chat's
  * own head and tabs (version 4's look), instead of the whole page. The chat marks its message area `data-chat-of="<computer>/<ferret>"`.
@@ -214,6 +217,13 @@ export function OverlayFrame({
       }
       // The sheet is as wide as the whole page column (the chat's lines may be narrower), from the top of the chat's own area.
       const box = chat.getBoundingClientRect();
+      // Too little height left under the chat's head (a phone's keyboard is open): the whole sheet again, so the item's X and its box stay in
+      // sight. (No layout at all, height 0, is not "too little".)
+      const room = columns.bottom - box.top;
+      if (room > 0 && room < MIN_OWN_CHAT_ROOM) {
+        setChatRect(null);
+        return;
+      }
       const column = (chat.closest('.fy-main') ?? chat).getBoundingClientRect();
       const next = {
         top: Math.max(0, Math.round(box.top - columns.top)),
