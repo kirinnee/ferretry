@@ -171,12 +171,19 @@ const cardOf = async (id: string): Promise<{ id: string } | undefined> => {
   return held ?? undefined;
 };
 
-/** How many times `marker` stands in the chat files the daemon wrote for any ferret. */
-async function inChat(marker: string): Promise<number> {
-  let found = 0;
-  for await (const file of new Bun.Glob('state/**/*.jsonl').scan({ cwd: daemon.home, absolute: true }))
-    found += ((await readFile(file, 'utf8')).match(new RegExp(marker, 'gu')) ?? []).length;
+/** Where `marker` stands in the files under the home, one entry per place (the folder it is in), so a count that is off says where. */
+async function hits(marker: string): Promise<string[]> {
+  const found: string[] = [];
+  for await (const file of new Bun.Glob('state/**/*.jsonl').scan({ cwd: daemon.home })) {
+    const text = await readFile(path.join(daemon.home, file), 'utf8');
+    for (let n = (text.match(new RegExp(marker, 'gu')) ?? []).length; n > 0; n -= 1) found.push(file);
+  }
   return found;
+}
+
+/** How many times `marker` stands in the ferret's CHAT file (the ACP transcripts). */
+async function inChat(marker: string): Promise<number> {
+  return (await hits(marker)).filter(file => file.includes('/acp/')).length;
 }
 
 /** The held agents the daemon's own tmux server holds (one session each): never more than one for one ferret. */
@@ -272,7 +279,7 @@ describe.each([
       state => state === 'idle',
     );
     expect(asked.length - before).toBe(1);
-    expect(await inChat(marker)).toBe(1);
+    expect(await inChat(marker), JSON.stringify(await hits(marker))).toBe(1);
     expect(await heldAgents()).toBe(agents + 1);
   });
 });
