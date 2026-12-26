@@ -6,6 +6,8 @@
  * Ferretry folder, puts the new programs in and starts the daemon again, and its last line says what is true. Here is only which
  * script, the question before it, and the report the app reads after it.
  */
+import { instantFromEpochMs } from '@ferretry/std';
+import { EXIT } from '../errors.ts';
 import {
   type InstallFacts,
   type InstallMethod,
@@ -13,9 +15,7 @@ import {
   type PreviewWay,
   previewWay,
   serializeUpdateReport,
-} from '@ferretry/plugin-updates/contract';
-import { instantFromEpochMs } from '@ferretry/std';
-import { EXIT } from '../errors.ts';
+} from './ports.ts';
 import { nixPreview } from './preview-nix.ts';
 import { isYes } from './profile-switch.ts';
 import type { DaemonUpdateOptions } from './updater.ts';

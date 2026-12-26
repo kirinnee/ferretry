@@ -3,7 +3,7 @@
  * The launch is the one command, detached and unreferenced in its own process group, so nothing that signals the
  * daemon's group reaches the update and it outlives the daemon's restart.
  */
-import { closeSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, openSync } from 'node:fs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -47,9 +47,13 @@ const PreviewRunSchema = z.object({
   at: z.string().min(1),
 });
 
+/** One line of `/proc`, or the file of a few fields this host wrote itself; `undefined` when it is not there. */
+const smallFile = async (path: string): Promise<string | undefined> =>
+  await readFile(path, 'utf8').catch(() => undefined);
+
 /** The start time of a process, field 22 of `/proc/<pid>/stat`: with the pid it names one process, also after the number is used again. */
 async function startTimeOf(pid: number): Promise<string | undefined> {
-  const stat = await readFile(`/proc/${String(pid)}/stat`, 'utf8').catch(() => undefined);
+  const stat = await smallFile(`/proc/${String(pid)}/stat`);
   // The program's name stands in brackets and may hold blanks: the fields are counted after the last bracket. A dead one that
   // nobody has collected yet (`Z`) does not run.
   const fields = stat?.slice(stat.lastIndexOf(')') + 2).split(' ');
@@ -60,14 +64,6 @@ async function startTimeOf(pid: number): Promise<string | undefined> {
 export function serviceOfCgroup(text: string): string | undefined {
   const last = /^0::(\/.*)$/mu.exec(text)?.[1]?.split('/').at(-1);
   return last?.endsWith('.service') === true ? last : undefined;
-}
-
-function ownService(): string | undefined {
-  try {
-    return serviceOfCgroup(readFileSync('/proc/self/cgroup', 'utf8'));
-  } catch {
-    return undefined;
-  }
 }
 
 function spawnDetached(
@@ -123,7 +119,6 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
     main: Bun.main,
     workingDirectory: process.cwd(),
     platform: process.platform,
-    ...unitOf(ownService()),
   };
   const spawn = options.spawn ?? spawnDetached;
   const resolveLink = options.resolveLink ?? (async (path: string) => await realpath(path));
@@ -164,6 +159,7 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
       checks: compiled && environment[UPDATE_CHECK_SWITCH] !== 'off',
       executable: async () => ({
         ...facts,
+        ...(options.process === undefined ? unitOf(serviceOfCgroup((await smallFile('/proc/self/cgroup')) ?? '')) : {}),
         resolvedExecPath: await resolveLink(facts.execPath).catch(() => facts.execPath),
       }),
       launchUpdate: async target => {
@@ -185,7 +181,7 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
         return { kind: 'started' };
       },
       previewRun: async (): Promise<PreviewRun | undefined> => {
-        const text = await readFile(runFile, 'utf8').catch(() => undefined);
+        const text = await smallFile(runFile);
         if (text === undefined) return undefined;
         const run = PreviewRunSchema.safeParse(parsed(text)).data;
         return run === undefined ? undefined : { at: run.at, alive: (await startTimeOf(run.pid)) === run.start };

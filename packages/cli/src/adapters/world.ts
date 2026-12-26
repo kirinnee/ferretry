@@ -155,7 +155,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
         import('../lib/update/updater.ts'),
         import('./update/preview.ts'),
         import('../lib/update/preview.ts'),
-        import('@ferretry/plugin-updates/contract'),
+        import('../lib/update/ports.ts'),
       ]);
       const machine = buildUpdateMachine(
         {

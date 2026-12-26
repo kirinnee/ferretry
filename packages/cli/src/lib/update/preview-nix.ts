@@ -1,4 +1,4 @@
-import type { PreviewWay } from '@ferretry/plugin-updates/contract';
+import type { PreviewWay } from './ports.ts';
 import type { PreviewJob } from './preview.ts';
 
 /** The update of a Nix profile entry that follows the preview's branch: `nix-update.sh update <entry>`. */

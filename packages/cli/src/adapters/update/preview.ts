@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { BUILD_TIME, previewUpdateEnvironment } from '@ferretry/kernel/contract';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { parsePreviewText, type PreviewBuild, previewTextUrl } from '@ferretry/plugin-updates/contract';
 import { PREVIEW_INSTALLER, readCappedText } from '@ferretry/std';
 import NIX_UPDATE from '../../../../../scripts/release/nix-update.sh' with { type: 'text' };
 import UPDATE from '../../../../../scripts/release/update.sh' with { type: 'text' };
 import type { Environment } from '../../lib/credential.ts';
+import { parsePreviewText, type PreviewBuild, previewTextUrl } from '../../lib/update/ports.ts';
 import type { PreviewJob, PreviewUpdateDeps } from '../../lib/update/preview.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import type { ReleaseFetch } from './latest-release.ts';
@@ -15,7 +15,7 @@ import type { ReleaseFetch } from './latest-release.ts';
 const SCRIPTS: Readonly<Record<PreviewJob['script'], string>> = { 'update.sh': UPDATE, 'nix-update.sh': NIX_UPDATE };
 
 /** The newest preview by its `preview.txt`, past every cache; `undefined` when it cannot be read. */
-export async function newestPreview(
+async function newestPreview(
   fetcher: ReleaseFetch = (input, init) => fetch(input, init),
 ): Promise<PreviewBuild | undefined> {
   try {

@@ -6,6 +6,19 @@ import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { FormsFile, LookResult } from './forms.ts';
 
+/** What the preview's update takes from the Updates plugin, by this one door (`scripts/validate/shell-plugin-allowlist.d/cli.txt`). */
+export {
+  classifyInstallMethod,
+  type InstallFacts,
+  type InstallMethod,
+  parsePreviewText,
+  type PreviewBuild,
+  previewTextUrl,
+  type PreviewWay,
+  previewWay,
+  serializeUpdateReport,
+} from '@ferretry/plugin-updates/contract';
+
 /** How the stored data is kept, as an update looks at it from outside, and where it keeps its looks while it runs. */
 export interface IFormsPort {
   /** Whether `home` is a Ferretry home with stored data (it carries its marker). A folder that is not is never written into. */
