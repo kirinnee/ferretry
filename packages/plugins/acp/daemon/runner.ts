@@ -37,7 +37,6 @@ import {
   CLOSE_GRACE_MS,
   MAX_QUEUED_PROMPTS,
   NewSessionResultSchema,
-  PermissionParamsSchema,
   PromptResultSchema,
   type RpcFailure as ExtensionFailure,
   type RunJournal,
@@ -77,7 +76,6 @@ import {
   ANSWER_TOO_LARGE,
   BAD_METHOD,
   clampDeadline,
-  EXTENSION_ASK_PREFIX,
   failureOf,
   isExtensionMethod,
   jsonText,
@@ -89,7 +87,8 @@ import {
 } from './lib/extension.ts';
 import { mcpRefusal, wireServers } from './lib/mcp.ts';
 import { metaOf, resumeMeta } from './lib/meta.ts';
-import { allowOnce, choiceOf, type HeldRequest, holdRequest, outcomeOf } from './lib/permission.ts';
+import { AskDesk, type AskDeskPorts } from './lib/ask-desk.ts';
+import { holdRequest } from './lib/permission.ts';
 import {
   FRESH_VIEW,
   interruptedIn,
@@ -132,6 +131,8 @@ export interface AcpDeps {
    * or where this host cannot hold pipes, an agent is a child of the daemon as it always was.
    */
   readonly held?: HeldDeps;
+  /** A yes nobody gave (the agent went on with a question Ferretry did not answer): one line in the security log, names and ids only. */
+  readonly audit?: (event: { readonly ferret: FerretId; readonly requestId: string }) => void;
 }
 
 /** One running agent. The map below holds it from a successful start until its stop. */
@@ -154,11 +155,10 @@ export interface Live {
   sessionId: string | undefined;
   transcript: string | undefined;
   view: SessionView;
-  held: HeldRequest | undefined;
+  /** The line of questions the agent asked and nobody has answered (one card at a time, 16 at most). */
+  readonly desk: AskDesk;
   /** How many extension requests (`request()`) to this agent are waiting for an answer now. */
   extensionsInFlight: number;
-  /** The card id of the held ask an extension request caused (an MCP App's call): it ends with that request, answered cancelled. */
-  extensionAsk: string | undefined;
   /** Masks the values this agent was handed (R5) in everything the runner writes from what the agent says. */
   readonly scrub: Scrubber;
   readonly correlateTool: (id: string) => string;
@@ -507,9 +507,8 @@ export class AcpRunner implements Runner, AcpApi {
       sessionId: undefined,
       transcript: undefined,
       view: FRESH_VIEW,
-      held: undefined,
+      desk: new AskDesk(this.#askPorts(() => live)),
       extensionsInFlight: 0,
-      extensionAsk: undefined,
       scrub: scrubber(secretValues(opened.value)),
       correlateTool: toolIds.correlate,
       queue: [],
@@ -695,7 +694,6 @@ export class AcpRunner implements Runner, AcpApi {
   async #stepEnd(live: Live, line: HeldLine): Promise<void> {
     const steps = live.steps;
     if (steps === undefined) return;
-    if (line.asked === 'session/request_permission') this.#record(live, { t: 'closed', at: this.deps.clock.now() });
     const merging = live.view.merging;
     if (merging === undefined) live.mergeFrom = undefined;
     else if (live.mergeFrom?.block !== merging.started) live.mergeFrom = { block: merging.started, at: line.start };
@@ -790,7 +788,18 @@ export class AcpRunner implements Runner, AcpApi {
     // The new life is on the disk before any number of it is used.
     steps.change(current => ({ ...current, life }));
     await steps.commit();
-    const live = liveOfRun(run, steps, secrets, toolIds.correlate, await this.deps.transcripts.highSeq(run.transcript));
+    let live!: Live;
+    live = liveOfRun(
+      run,
+      steps,
+      secrets,
+      toolIds.correlate,
+      await this.deps.transcripts.highSeq(run.transcript),
+      new AskDesk(
+        this.#askPorts(() => live),
+        run.asks,
+      ),
+    );
     const keeper = new HeldAgentChild(pipe, this.#events(live), clock, life, run.place);
     live.keeper = keeper;
     live.child = keeper;
@@ -799,6 +808,8 @@ export class AcpRunner implements Runner, AcpApi {
     this.#byHandle.set(live.handle, live);
     this.#byFerret.set(ferret, live);
     this.deps.log.info('a held ACP agent was joined', { ferret, life });
+    // A question whose answer was on its way when the daemon went: the card says so, and nothing is sent by itself.
+    live.desk.reopen();
     if (run.prompt !== undefined) {
       const running = this.#resumePrompt(live, keeper, run.prompt.id).finally(() => {
         if (live.prompting === running) live.prompting = undefined;
@@ -842,7 +853,7 @@ export class AcpRunner implements Runner, AcpApi {
         this.deps.log.warn('an ACP agent wrote a bad frame and was ended', { ferret: live.ferret, fault }),
       exit: (status: number | undefined, reason?: 'too-much-unread' | 'nobody-came') => {
         live.exit = status === undefined ? {} : { status };
-        live.held = undefined;
+        live.desk.closeAll();
         // A holder that ended its agent says so, in plain words: the end is never put down to a restart.
         if (reason !== undefined)
           this.#record(live, { t: 'error', at: this.deps.clock.now(), message: SAID.reasons[reason] });
@@ -863,55 +874,47 @@ export class AcpRunner implements Runner, AcpApi {
     };
   }
 
-  #onRequest(live: Live, id: string | number, method: string, params: unknown): void {
-    const child = live.child;
-    if (child === undefined) return;
-    if (method !== 'session/request_permission') {
-      child.respondError(id, -32601, 'method not found');
-      return;
-    }
-    const parsed = PermissionParamsSchema.safeParse(params);
-    // Not while the handshake is open: the session id is set early (so a resumed agent's re-sends are placed), but nothing can be
-    // asked of the person yet. The agent is told no, as before, and goes on to answer the handshake.
-    if (live.starting || !parsed.success || parsed.data.sessionId !== live.sessionId || live.held !== undefined) {
-      child.respondError(id, -32602, 'invalid params');
-      return;
-    }
-    const at = this.deps.clock.now();
-    const chosen = this.#modeOf(live) === 'allow-once' ? allowOnce(parsed.data) : undefined;
-    const toolTitle = parsed.data.toolCall.title ?? parsed.data.toolCall.kind ?? 'tool call';
-    if (chosen !== undefined) {
-      // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
-      const option = parsed.data.options.find(candidate => candidate.optionId === chosen);
-      child.respond(id, { outcome: { outcome: 'selected', optionId: chosen } });
-      this.#record(live, { t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true });
-      this.deps.log.info('an ACP request was allowed once by the launch mode', { ferret: live.ferret });
-      return;
-    }
-    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
-    const asksForExtension = parsed.data.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
-    void this.deps.redaction
-      .read(scope =>
-        holdRequest(id, randomBytes(8).toString('hex'), parsed.data, live.harness, text =>
-          scope.text(live.scrub.text(text)),
+  #onRequest(live: Live, id: string | number, method: string, params: unknown): Promise<void> {
+    return live.desk.request(id, method, params);
+  }
+
+  /** What the line of questions needs of this agent: its records, its answers, its masker and what is true of it now. */
+  #askPorts(live: () => Live): AskDeskPorts {
+    const { clock, log } = this.deps;
+    return {
+      // The old way keeps no run file: a step is its record.
+      // A held run: the records of the event and the new line of questions are ONE commit; a rejection means nothing was committed.
+      step: async (event, line) => {
+        const now = live();
+        if (event !== undefined) this.#record(now, event);
+        if (now.steps === undefined) return;
+        now.steps.change(run => ({ ...run, asks: line.all() }));
+        await now.steps.commit();
+      },
+      respond: (rpcId, result) => live().child?.respond(rpcId, result),
+      respondError: (rpcId, code, message) => live().child?.respondError(rpcId, code, message),
+      hold: async (rpcId, params) =>
+        await this.deps.redaction.read(scope =>
+          holdRequest(
+            rpcId,
+            randomBytes(8).toString('hex'),
+            params,
+            live().harness,
+            text => scope.text(live().scrub.text(text)),
+            live().correlateTool(params.toolCall.toolCallId),
+          ),
         ),
-      )
-      .then(held => {
-        if (live.view.phase === 'exited') return;
-        if (asksForExtension && live.extensionsInFlight === 0) {
-          // The request this ask belonged to already ended: nobody is waiting for the answer, so nobody is asked.
-          child.respond(id, { outcome: { outcome: 'cancelled' } });
-          return;
-        }
-        if (live.held !== undefined) {
-          // Another request settled first: this one gets the answer a malformed one does, never silence.
-          child.respondError(id, -32602, 'invalid params');
-          return;
-        }
-        live.held = held;
-        if (asksForExtension) live.extensionAsk = held.requestId;
-        this.#record(live, { t: 'asked', at, tool: held.toolTitle, labels: held.choices.map(choice => choice.label) });
-      });
+      now: () => ({
+        at: clock.now(),
+        starting: live().starting,
+        exited: live().view.phase === 'exited',
+        sessionId: live().sessionId,
+        permissions: this.#modeOf(live()),
+        extensionsInFlight: live().extensionsInFlight,
+      }),
+      audit: ({ requestId }) => this.deps.audit?.({ ferret: live().ferret, requestId }),
+      log,
+    };
   }
 
   #onNotification(live: Live, method: string, params: unknown): void {
@@ -947,6 +950,7 @@ export class AcpRunner implements Runner, AcpApi {
         'toolCallId' in update.data && typeof update.data.toolCallId === 'string'
           ? live.correlateTool(update.data.toolCallId)
           : undefined;
+      if (opaque !== undefined) live.desk.wentOn(opaque, (update.data as { status?: string }).status);
       this.#record(live, {
         t: 'update',
         update: {
@@ -1092,7 +1096,7 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.steps?.run !== undefined && live.steps.run.prompt === undefined) return;
     live.sign = true;
     const at = this.deps.clock.now();
-    live.held = undefined;
+    live.desk.closeAll();
     if (!answered.ok) {
       const exited = answered.error.kind === 'exited';
       if (!exited)
@@ -1132,7 +1136,7 @@ export class AcpRunner implements Runner, AcpApi {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'busy') throw notReady('busy');
-    if (live.held !== undefined) throw notReady('dialog');
+    if (live.desk.head !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
     await delivery.beforeWrite?.();
     this.#startPrompt(live, delivery.text);
@@ -1143,7 +1147,7 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#ready(handle);
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
-    if (live.view.phase === 'idle' && live.held === undefined) {
+    if (live.view.phase === 'idle' && live.desk.head === undefined) {
       this.#startPrompt(live, text);
       return 'left';
     }
@@ -1158,7 +1162,7 @@ export class AcpRunner implements Runner, AcpApi {
     await this.#ready(ferret);
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited') return 'unavailable';
-    if (live.view.phase === 'idle' && live.held === undefined) {
+    if (live.view.phase === 'idle' && live.desk.head === undefined) {
       this.#startPrompt(live, text);
       return 'handed';
     }
@@ -1191,7 +1195,7 @@ export class AcpRunner implements Runner, AcpApi {
     live.extensionsInFlight += 1;
     const answered = await child.call(method, params, milliseconds(clampDeadline(deadlineMs))).finally(() => {
       live.extensionsInFlight -= 1;
-      this.#endExtensionAsk(live);
+      live.desk.extensionEnded();
     });
     if (!answered.ok) return err(failureOf(answered.error));
     const received = jsonText(answered.value);
@@ -1201,19 +1205,6 @@ export class AcpRunner implements Runner, AcpApi {
       .catch(() => undefined);
     // A masker that fails drops the answer (fail closed), as it does for a record.
     return masked === undefined && answered.value !== undefined ? err(UNMASKABLE) : ok(masked);
-  }
-
-  /**
-   * An ask an extension request caused lives no longer than that request: when the last one settles (an answer, the deadline, the agent
-   * ending), a card still held for it is answered cancelled and dropped, so it cannot be allowed after the app was told the call failed and
-   * cannot keep the model's own asks out (one card is held at a time).
-   */
-  #endExtensionAsk(live: Live): void {
-    const held = live.held;
-    if (live.extensionsInFlight > 0 || held === undefined || held.requestId !== live.extensionAsk) return;
-    live.extensionAsk = undefined;
-    live.held = undefined;
-    live.child?.respond(held.rpcId, { outcome: { outcome: 'cancelled' } });
   }
 
   async session(ferret: string): Promise<string | undefined> {
@@ -1268,10 +1259,7 @@ export class AcpRunner implements Runner, AcpApi {
       void live.sending.then(() => this.#cancel(live));
       return;
     }
-    if (live.held !== undefined) {
-      live.child?.respond(live.held.rpcId, { outcome: { outcome: 'cancelled' } });
-      live.held = undefined;
-    }
+    live.desk.cancelAll();
     live.child?.notify('session/cancel', { sessionId: live.sessionId });
   }
 
@@ -1283,20 +1271,7 @@ export class AcpRunner implements Runner, AcpApi {
   ): Promise<RunnerRequestOutcome> {
     await this.#ready(handle);
     const live = this.#liveOf(handle, ferret);
-    const held = live?.held;
-    if (live === undefined || held === undefined || held.requestId !== requestId) return 'gone';
-    const choice = choiceOf(held, answer);
-    if (choice === 'invalid_choice') return 'invalid_choice';
-    live.held = undefined;
-    live.child?.respond(held.rpcId, outcomeOf(choice));
-    this.#record(live, {
-      t: 'chose',
-      at: this.deps.clock.now(),
-      tool: held.toolTitle,
-      label: choice.label,
-      auto: false,
-    });
-    return 'answered';
+    return live === undefined ? 'gone' : await live.desk.answer(requestId, answer);
   }
 
   async signal(handle: RunnerHandle, signal: 'interrupt' | 'terminate', ferret?: FerretId): Promise<void> {
@@ -1405,7 +1380,7 @@ export class AcpRunner implements Runner, AcpApi {
     return await this.deps.redaction.read(scope =>
       lookOf(
         live.view,
-        live.held,
+        live.desk.head,
         text => scope.text(live.scrub.text(text)),
         live.transcript === undefined ? undefined : this.deps.transcripts.failing(live.transcript),
       ),
@@ -1417,7 +1392,7 @@ export class AcpRunner implements Runner, AcpApi {
     const live = this.#byHandle.get(handle);
     if (live === undefined || (ferret !== undefined && live.ferret !== ferret)) return undefined;
     return await this.deps.redaction.read(scope => ({
-      ...observationOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
+      ...observationOf(live.view, live.desk.head, text => scope.text(live.scrub.text(text))),
       ...(!live.starting && !live.replaying
         ? { queueEmpty: live.queue.length === 0 && live.sending === undefined }
         : {}),

@@ -108,8 +108,6 @@ export class RunSteps {
 export interface HeldLine {
   readonly start: number;
   readonly end: number;
-  /** The method of a request the agent put to us (a question), when the line was one. */
-  readonly asked?: string;
 }
 
 /**
@@ -289,17 +287,21 @@ export class HeldAgentChild implements AgentPeer {
         if (this.#stopped) return;
         const start = record.offset - record.bytes.byteLength;
         const text = decoder.decode(record.bytes);
-        let asked: string | undefined;
+        let wait: void | Promise<void>;
         if (text.trim() !== '') {
           const frame = decodeFrame(text);
           if (!frame.ok) this.#fault(frame.error);
           else {
-            if (kindOf(frame.value) === 'request') asked = (frame.value as { method: string }).method;
-            if (!this.#dispatch(frame.value)) this.#fault('unknown_response');
+            const handled = this.#dispatch(frame.value);
+            if (!handled.known) this.#fault('unknown_response');
+            wait = handled.wait;
           }
         }
+        // A question of the agent is handled (and its card saved) BEFORE the place moves behind its line: a crash between the two
+        // finds the line again and the same card (never a second one), where the other order would lose the question.
+        await wait;
         this.#dispatchedEnd = record.offset;
-        await this.#after?.({ start, end: record.offset, ...(asked === undefined ? {} : { asked }) });
+        await this.#after?.({ start, end: record.offset });
       }
     } catch {
       // A reader that cannot go on (erased bytes, a refused commit) stops reading; the agent itself is not touched here.
@@ -311,8 +313,8 @@ export class HeldAgentChild implements AgentPeer {
     this.#end(end.status ?? undefined, end.reason);
   }
 
-  /** False for a number that is no answer to anything of THIS life. */
-  #dispatch(frame: AgentFrame): boolean {
+  /** `known` is false for a number that is no answer to anything of THIS life; `wait` is what a question of the agent still has to do. */
+  #dispatch(frame: AgentFrame): { readonly known: boolean; readonly wait?: void | Promise<void> } {
     const kind = kindOf(frame);
     if (kind === 'response') {
       const id = (frame as { id: string | number }).id;
@@ -323,19 +325,22 @@ export class HeldAgentChild implements AgentPeer {
           id as number,
           failed === undefined ? ok((frame as { result?: unknown }).result) : err({ kind: 'error', code: failed.code }),
         );
-        return true;
+        return { known: true };
       }
       // An earlier life's number: the question it answered is gone with that life, so the answer is dropped.
-      return typeof id === 'number' && id < this.life * LIFE_SIZE;
+      return { known: typeof id === 'number' && id < this.life * LIFE_SIZE };
     }
     if (kind === 'request')
-      this.events.request(
-        (frame as { id: string | number }).id,
-        (frame as { method: string }).method,
-        (frame as { params?: unknown }).params,
-      );
-    else this.events.notification((frame as { method: string }).method, (frame as { params?: unknown }).params);
-    return true;
+      return {
+        known: true,
+        wait: this.events.request(
+          (frame as { id: string | number }).id,
+          (frame as { method: string }).method,
+          (frame as { params?: unknown }).params,
+        ),
+      };
+    this.events.notification((frame as { method: string }).method, (frame as { params?: unknown }).params);
+    return { known: true };
   }
 
   #end(status: number | undefined, reason?: 'too-much-unread' | 'nobody-came'): void {

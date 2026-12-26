@@ -22,7 +22,7 @@ export type RpcFailure =
 /** What the child's lines turn into for the session that owns it. */
 export interface ChildEvents {
   /** The agent asks us something (a permission, or a method we do not offer: answered `-32601` by the child itself). */
-  request(id: string | number, method: string, params: unknown): void;
+  request(id: string | number, method: string, params: unknown): void | Promise<void>;
   notification(method: string, params: unknown): void;
   /** The child wrote something that is not a frame, or too much: it is ended and this says why, in fixed words. */
   fault(fault: FrameFault | 'unknown_response'): void;

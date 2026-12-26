@@ -6,6 +6,7 @@ import type { AcpRecord, AcpRun, RunJournal, RunJournals } from '../contract/ind
 import type { RunSteps } from './adapters/held-agent.ts';
 import type { TranscriptFiles } from './adapters/transcripts.ts';
 import { FRESH_VIEW } from './lib/session.ts';
+import type { AskDesk } from './lib/ask-desk.ts';
 import { scrubber } from './lib/scrub.ts';
 import type { Live } from './runner.ts';
 
@@ -126,6 +127,7 @@ export function liveOfRun(
   secrets: readonly string[],
   correlateTool: (id: string) => string,
   seen: number,
+  desk: AskDesk,
 ): Live {
   let end: () => void = () => undefined;
   return {
@@ -143,9 +145,8 @@ export function liveOfRun(
     sessionId: run.sessionId,
     transcript: run.transcript,
     view: run.prompt === undefined ? FRESH_VIEW : { ...FRESH_VIEW, phase: 'busy' },
-    held: run.asks[0]?.request,
     extensionsInFlight: 0,
-    extensionAsk: undefined,
+    desk,
     scrub: scrubber(secrets),
     correlateTool,
     queue: [...run.queue],

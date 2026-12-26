@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PermissionParams } from '../../contract/index.ts';
-import { askLine, type AskLine, MAX_ASKS, type SavedAsk } from '../../daemon/lib/ask-line.ts';
+import type { SavedAsk } from '../../contract/run.ts';
+import { askLine, type AskLine, MAX_ASKS } from '../../daemon/lib/ask-line.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 
 const params = (title: string): PermissionParams =>
@@ -113,8 +114,35 @@ describe('one card at a time: a yes never falls on the next one', () => {
     expect(typeof reopened.answering('card-1')).toBe('object');
     const plain = lineOf(1);
     expect(plain.reopen()).toBe(plain);
+    expect(plain.reopen('note')).toBe(plain);
     const empty = askLine();
     expect(empty.reopen()).toBe(empty);
+  });
+});
+
+describe('the card says it was not sure', () => {
+  const answered = (line: AskLine): AskLine => {
+    const next = line.answering('card-1');
+    if (next === 'gone') throw new Error('gone');
+    return next;
+  };
+  const questionOf = (line: AskLine): unknown =>
+    (line.head?.request.view as { question?: unknown } | undefined)?.question;
+
+  test('a note goes in front of the question, cut to what a card allows; without one the card is as it was', () => {
+    const line = answered(lineOf(1));
+    const before = questionOf(line) as string;
+    expect(questionOf(line.reopen())).toBe(before);
+    expect(questionOf(line.reopen('Not sure.'))).toBe(`Not sure. ${before}`.slice(0, 300));
+    expect((questionOf(line.reopen('x'.repeat(400))) as string).length).toBe(300);
+  });
+
+  test('a view with no question, or one that is no object, is left as it is', () => {
+    const base = ask(1);
+    for (const view of [{ id: 'card-1' }, 'text', null, ['list']]) {
+      const odd: SavedAsk = { ...base, answering: true, request: { ...base.request, view } as never };
+      expect(askLine([odd]).reopen('note').head?.request.view).toEqual(view as never);
+    }
   });
 });
 

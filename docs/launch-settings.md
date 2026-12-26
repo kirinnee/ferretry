@@ -422,6 +422,21 @@ so the next message queues nothing. The Instructions row then shows the new size
   on switches and on the routing prompt. The Settings row's "Running with older settings — Restart to apply"
   still covers every change, because the wrapper that carries all the sections is part of its digest.
 
+## Questions an ACP agent asks while one waits
+
+An ACP agent (Antigravity, OpenCode, Kiro, Copilot, dsh) may ask a second question before the first is answered. They **line up**, in
+the order they came: one card at a time, each its own card id, so a yes given to one can never fall on the next; sixteen wait at
+most, and the seventeenth is refused to the agent as invalid params, as every second one was before. **Stop** answers all of them
+cancelled; the end of the turn or of the agent clears them; a question an MCP App's call caused leaves with its request. A message
+still stays refused (not delivered) while a question waits. This is the same on the old way (a child of the daemon) and on a held
+agent that outlives a restart of Ferretry.
+
+On a held agent, the open questions and "an answer is on its way" (never WHICH answer) are in the run file. After a restart the card
+comes back with its old id, so the Agenda holds no second one and a question read twice makes no second line in the chat. A card
+whose answer was on its way and whose tool then said nothing comes back saying "Not sure your answer arrived: answer again."; Ferretry
+sends nothing by itself. Whether a question may be allowed is judged by the settings of that moment ("allow once", grants), never by
+what was saved.
+
 ## Restart only when it is needed
 
 Owner: "what's the restart for? restart should only be if we truly need to, like the underlying harness upgrade."

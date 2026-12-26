@@ -1,3 +1,5 @@
+import type { JsonValue } from '@ferretry/std';
+import { MAX_SAVED_ASKS, SavedRequestSchema, type SavedAsk } from '../../contract/run.ts';
 import type { HeldRequest } from './permission.ts';
 
 /**
@@ -15,20 +17,20 @@ import type { HeldRequest } from './permission.ts';
  * permission request it handles, so the place moves behind that line and a handled request is never read again.
  */
 
-/**
- * One open question as the run file keeps it. Shape as the contract between the hands names it (`SavedAsk`): the same three members,
- * so the stored form of the run file accepts it as it stands.
- */
-export interface SavedAsk {
-  readonly request: HeldRequest;
-  /** Asked for an extension request (an MCP App's call): it leaves the line when that request ends. */
-  readonly forExtension: boolean;
-  /** An answer is on its way to the agent. NOT which one. */
-  readonly answering: boolean;
-}
-
 /** Sixteen questions at most wait in one line: the seventeenth is refused, as a second one was before the line existed. */
-export const MAX_ASKS = 16;
+export const MAX_ASKS = MAX_SAVED_ASKS;
+/** The card's question is at most this long (`PermissionRequestSchema`). */
+const MAX_QUESTION = 300;
+
+/** One question as the run file stores it is at most this long: more would make the file refuse the whole run, so the question is refused instead. */
+export const MAX_SAVED_ASK_BYTES = 64 * 1024;
+
+/**
+ * Whether a question fits the run file's stored form (ids, labels and counts within its limits, and its whole size): one that does not
+ * is refused to the agent as invalid params, never held, so a run never holds what its file would refuse and the agent never waits for it.
+ */
+export const fitsRun = (request: HeldRequest): boolean =>
+  SavedRequestSchema.safeParse(request).success && JSON.stringify(request).length <= MAX_SAVED_ASK_BYTES;
 
 export interface AskLine {
   /** The question the person sees now. */
@@ -41,8 +43,11 @@ export interface AskLine {
   add(ask: SavedAsk): AskLine | 'full' | 'known';
   /** An answer to the card `requestId` is on its way. Only the head can be answered; any other card, or one already being answered, is `gone`. */
   answering(requestId: string): AskLine | 'gone';
-  /** After a join: the head's answer was not seen to arrive, and the person may answer again. Everything else is as it was. */
-  reopen(): AskLine;
+  /**
+   * After a join: the head's answer was not seen to arrive, and the person may answer again. With a `note`, the card says it in front of
+   * its question (the card's question is 300 characters at most, so the question's tail gives way). Everything else is as it was.
+   */
+  reopen(note?: string): AskLine;
   /** The question leaves the line, wherever it stands (the agent went on, an extension request ended). An unknown card changes nothing. */
   settle(requestId: string): AskLine;
   /** Every question leaves: Stop, the end of the prompt, the end of the agent. */
@@ -52,6 +57,13 @@ export interface AskLine {
 }
 
 const sameRequest = (a: HeldRequest, b: HeldRequest): boolean => a.rpcId === b.rpcId || a.requestId === b.requestId;
+
+/** A card's view with `note` in front of its question, the whole still within what the card allows. */
+function noted(view: JsonValue, note: string): JsonValue {
+  if (view === null || typeof view !== 'object' || Array.isArray(view)) return view;
+  const { question } = view as { readonly question?: JsonValue };
+  return typeof question === 'string' ? { ...view, question: `${note} ${question}`.slice(0, MAX_QUESTION) } : view;
+}
 
 const EMPTY: AskLine = {
   head: undefined,
@@ -78,9 +90,11 @@ function build(asks: readonly SavedAsk[]): AskLine {
       if (head === undefined || head.request.requestId !== requestId || head.answering) return 'gone';
       return build([{ ...head, answering: true }, ...asks.slice(1)]);
     },
-    reopen() {
+    reopen(note) {
       const head = asks[0];
-      return head === undefined || !head.answering ? line : build([{ ...head, answering: false }, ...asks.slice(1)]);
+      if (head === undefined || !head.answering) return line;
+      const request = note === undefined ? head.request : { ...head.request, view: noted(head.request.view, note) };
+      return build([{ ...head, request, answering: false }, ...asks.slice(1)]);
     },
     settle(requestId) {
       const gone = asks.find(open => open.request.requestId === requestId);

@@ -62,7 +62,7 @@ export type SessionEvent =
   | { readonly t: 'asked'; readonly at: string; readonly tool: string; readonly labels: readonly string[] }
   | { readonly t: 'chose'; readonly at: string; readonly tool: string; readonly label: string; readonly auto: boolean }
   | { readonly t: 'exited'; readonly at: string }
-  /** A question of the agent's came in: the message still merging is closed (its record committed) before anything else is read. */
+  /** A line of the agent that makes no record of its own (a request that was refused, cancelled or only joined a line) still ends the message being merged. */
   | { readonly t: 'closed'; readonly at: string }
   | { readonly t: 'error'; readonly at: string; readonly message: string };
 
@@ -245,7 +245,7 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
     case 'exited':
       return { view: bump(closed, { phase: 'exited' }), records: settled };
     case 'closed':
-      return { view: bump(closed, {}), records: settled };
+      return { view: closed, records: settled };
   }
 }
 
