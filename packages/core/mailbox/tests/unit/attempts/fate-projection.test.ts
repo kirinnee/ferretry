@@ -278,3 +278,30 @@ test('a different published canonical record or failed alias publication keeps p
   expect(w.row()?.evidenceAliases).toEqual(['invented-old-proof']);
   expect(w.trace.filter(line => line === 'received')).toHaveLength(1);
 });
+
+test('a member told by another look meanwhile is skipped, and a row that left its fate keeps the projection debt', async () => {
+  const w = world();
+  w.change({
+    batch: [
+      { from: 'invented-first', queueId: 'invented-q1' },
+      { from: 'invented-second', queueId: 'invented-q2' },
+    ],
+  });
+  await projectAttemptFate(entry('unconfirmed'), {
+    ...w.deps,
+    notify: async (from, sendId, row) => {
+      await w.deps.notify(from, sendId, row);
+      // Another look paid both while this one waited for the first.
+      w.change({ noticesOwed: undefined });
+    },
+  });
+  expect(w.trace.filter(line => line.startsWith('notice '))).toEqual(['notice invented-first invented-q1']);
+
+  const moved = world();
+  await expect(
+    projectAttemptFate(entry('unconfirmed'), {
+      ...moved.deps,
+      notify: async () => moved.change({ fate: 'cancelled' }),
+    }),
+  ).rejects.toThrow('lost its public row');
+});
