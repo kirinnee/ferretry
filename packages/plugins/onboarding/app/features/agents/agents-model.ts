@@ -338,6 +338,8 @@ export function statusLine(
     .filter(
       harness =>
         on.includes(harness.key) &&
+        // A tool that is not here does not sign in next: the install comes first (and an unread one is not known to be here).
+        isInstalled(harness) &&
         signsIn(harness) &&
         hosts[harness.key] !== undefined &&
         hosts[harness.key]?.stage !== 'ready',

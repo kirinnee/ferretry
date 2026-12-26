@@ -1141,6 +1141,28 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     expect(box('codex').checked).toBe(true);
   });
 
+  it('the status line never says a tool signs in next while it is not known to be here', async () => {
+    await mountPage({
+      list: async () => [CLAUDE, CHECKING],
+      recheckMs: 600_000,
+      hosts: hostToolsOf({ codex: { stage: 'needs-sign-in', install: null } } as never),
+    });
+    await interact(() => box('codex').click());
+    const line = view?.container.querySelector('[data-agent-status]')?.textContent ?? '';
+    expect(line).toContain('2 selected');
+    expect(line).not.toContain('signs in next');
+  });
+
+  it('is held by one registration while the pick changes: a press is never between two', async () => {
+    const { calls } = await mountPage({ list: async () => [CLAUDE, CHECKING], recheckMs: 600_000 });
+    await interact(() => box('codex').click());
+    const before = calls.filter(call => call === 'commit:hold').length;
+    await interact(() => box('codex').click());
+    await interact(() => box('codex').click());
+    expect(calls.filter(call => call === 'commit:hold').length).toBe(before);
+    expect(held.save).not.toBeNull();
+  });
+
   it('keeps asking, every few seconds, as long as a row has no fact', async () => {
     let asked = 0;
     await mountPage({

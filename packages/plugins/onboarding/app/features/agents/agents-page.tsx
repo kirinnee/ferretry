@@ -467,8 +467,11 @@ export function AgentsPage({
     [fire, readNow],
   );
   const holding = useRef(false);
-  useEffect(() => {
-    if (harnessRead.kind !== 'ready') return;
+  // WHAT Next does is read from the latest render at the moment it is pressed; WHETHER Next is held is the only thing registered with the frame. The
+  // frame's registration therefore changes only when the hold itself does, so a press can never land between two registrations and be lost.
+  const holdKind = empty ? 'empty' : targetKey === '' && lookKey === '' ? null : 'work';
+  const saveNow = useRef<(() => Promise<void>) | null>(null);
+  saveNow.current = (() => {
     const save = empty
       ? async () => {
           throw new Error(emptyWords);
@@ -543,10 +546,20 @@ export function AgentsPage({
               throw done.error;
             }
           };
-    if (save === null && !holding.current) return;
-    holding.current = save !== null;
-    host.current?.commit(save);
-  }, [harnessRead.kind, empty, emptyWords, targetKey, lookKey, lookMs, runInstall, fire, slowMs]);
+    return save;
+  })();
+  useEffect(() => {
+    if (harnessRead.kind !== 'ready') return;
+    if (holdKind === null && !holding.current) return;
+    holding.current = holdKind !== null;
+    host.current?.commit(
+      holdKind === null
+        ? null
+        : async () => {
+            await saveNow.current?.();
+          },
+    );
+  }, [harnessRead.kind, holdKind]);
   /** Retry one tool that failed: the same path as Next, for that tool only. */
   const retry = (key: string): void => {
     const target = wanted.current.find(candidate => candidate.harness.key === key);
