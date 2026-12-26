@@ -29,15 +29,13 @@ let page: Page;
  * is never printed.
  */
 const ferretBearer = async (): Promise<string> => {
-  const where = join(world.daemon.home, 'state', 'ferrets', 'sessions', TALK_FERRET);
-  const text = await readFile(join(where, 'environment.json'), 'utf8').catch(async () => {
-    throw new Error(
-      `no credential file in the session folder; it holds: ${(await readdir(where).catch(() => ['(missing)'])).join(', ')}`,
-    );
-  });
-  const found = /fys_[A-Za-z0-9_-]{43}/u.exec(text);
-  if (found === null) throw new Error("the talking ferret's launch left no credential in its session folder");
-  return found[0];
+  for (const path of await filesUnder(join(world.daemon.home, 'state', 'ferrets'))) {
+    if (path.endsWith('tokens.json')) continue;
+    const found = /fys_[A-Za-z0-9_-]{43}/u.exec(await readFile(path, 'utf8').catch(() => ''));
+    if (found !== null) return found[0];
+  }
+  const state = (await asAdmin('GET', `/v1/ferrets/${TALK_FERRET}`)).text.slice(0, 160);
+  throw new Error(`the talking ferret's launch left no credential under state/ferrets; its record says: ${state}`);
 };
 /** A call AS the talking ferret, with its own bearer. */
 const asFerret = async (method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> => {
@@ -53,6 +51,7 @@ const asFerret = async (method: string, path: string, body?: unknown): Promise<{
   });
   return { status: response.status, text: await response.text() };
 };
+const asAdmin = (method: string, path: string) => world.adminCall(method, path);
 const sleep = (ms: number) => page.waitForTimeout(ms);
 
 const VALUES = {
