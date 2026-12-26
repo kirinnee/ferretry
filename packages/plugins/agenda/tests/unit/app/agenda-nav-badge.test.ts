@@ -17,11 +17,15 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
-const scripted = (body: () => ReturnType<typeof page>, feed = true) => {
+const scripted = (body: (requests: string | undefined) => ReturnType<typeof page>, feed = true) => {
   const listeners = new Set<(payload: unknown) => void>();
   const client = {
     ...askWorld().client(),
-    conditional: async () => ({ status: 200, etag: `"${Math.random()}"`, body: body() }),
+    conditional: async (_route: string, init?: { readonly query?: Readonly<Record<string, string>> }) => ({
+      status: 200,
+      etag: `"${Math.random()}"`,
+      body: body(init?.query?.requests),
+    }),
     ...(feed
       ? {
           subscribe: ((_event: unknown, listener: (payload: unknown) => void) => {
@@ -46,6 +50,27 @@ describe('the Agenda door’s count', () => {
     const badge = inboxBadgeOf(daemon.client, immediate);
     expect(badge.count()).toBe(0);
     expect(daemon.listeners.size).toBe(0);
+  });
+
+  it('counts the Requests that wait too, each once, from a list of their own: a sign-in that ended is a notice and still counts', async () => {
+    const daemon = scripted(requests =>
+      requests === 'only'
+        ? page(
+            [
+              row(7, { type: 'notice', request: 'own', requestKey: 'k' }),
+              row(8, { request: 'twin', requestKey: 'k' }),
+              row(9, { type: 'input', request: 'own' }),
+            ],
+            'more',
+          )
+        : page([row(1)], null),
+    );
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect(badge.count()).toBe(3);
+    expect(badge.partial(), 'more Requests wait than were read').toBe(true);
+    stop();
   });
 
   it('counts the asks on the owner’s turn, not a notice or an ask resting on its ferret', async () => {

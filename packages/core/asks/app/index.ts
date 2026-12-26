@@ -3,7 +3,6 @@ import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferre
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import manifest from '../manifest.ts';
-import { asksCommands } from './command-bar.ts';
 import { askFromUrl } from './features/requests/requests-model.ts';
 import { requestsBadgeOf } from './features/requests/requests-badge.ts';
 import { tappedAsks } from './features/requests/requests-seat.ts';
@@ -28,10 +27,9 @@ const requestsHost = lazyComponent<BackgroundViewProps>(
 );
 
 /**
- * Asks' app half (§2.2): the Requests page, which is what a ferret or this machine stands still for, with its own entry and number, the Agenda on
- * or off. With the Agenda off it also draws where the owner answers an ask: the questions and asks across the machine's ferrets below the
- * Requests, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer through the core
- * routes, and with the Agenda on only the Requests are drawn (Agenda is then how the owner sees asks).
+ * Asks' app half (§2.2): the Inbox of a machine whose Agenda is off, with its number: the Requests, and the questions and asks across the machine's
+ * ferrets, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer through the core
+ * routes, and none draws when the Agenda is on (its page is then the Inbox).
  *
  * It also owns the one Requests modal (`shell.background`, once per paired machine): the queue, the seat, the tap that names an
  * ask (`notificationOpened`, `openRequest`) and the dialog. Plugins give it cards through the shell's request seam.
@@ -47,7 +45,10 @@ export default provideToShell(
         return surfaces;
       };
       return {
-        screens: { asks: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks) },
+        screens: {
+          asks: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks),
+          inbox: lazyComponent<ScreenProps>(async () => (await surfacesOf()).asks),
+        },
         panels: {
           'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']),
           'home-needs': lazyComponent<PanelProps>(async () => (await surfacesOf())['home-needs']),
@@ -57,9 +58,8 @@ export default provideToShell(
     },
   }),
   {
-    commands: asksCommands,
-    // The Requests entry's own number: the Requests that wait on the owner, each once, with the Agenda on or off.
-    navBadges: { asks: ({ client }) => requestsBadgeOf(client) },
+    // The number on the Inbox while the Agenda is off: the Requests, the questions and the asks that wait, each once (`waiting-count.ts`).
+    navBadges: { inbox: ({ client }) => requestsBadgeOf(client) },
     // The Requests modal (react) loads when first drawn, like the views above; the shell draws a view as nodes.
     background: {
       requests: props => requestsHost(props) as ReactNode,

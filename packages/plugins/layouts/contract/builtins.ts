@@ -14,7 +14,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
     side: 'left',
     style: 'dock',
     labels: 'icons',
-    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+    items: ['ferrets', 'agenda', 'projects', 'insights', 'settings'],
   },
   side: { show: 'wide-only', holds: 'ferrets', at: 'left' },
   top: ['daemon-picker', 'search'],
@@ -54,7 +54,7 @@ export const COMPACT_LAYOUT = LayoutSchema.parse({
   nav: {
     side: 'left',
     style: 'rail',
-    items: ['ferrets', 'agenda', 'asks', 'board', 'projects', 'insights', 'settings'],
+    items: ['ferrets', 'agenda', 'projects', 'insights', 'settings'],
   },
   side: { show: 'never', holds: 'panels' },
   top: ['daemon-picker', 'search'],

@@ -1,13 +1,19 @@
-/** What Asks puts in the app: the Requests screen (its own entry and number, the Agenda on or off), a ferret's own asks above its composer, and a task's on its page. */
+/** What Asks puts in the app: the Inbox page for a machine with no Agenda (the same entry, name and icon the Agenda's page wears), a ferret's own asks above its composer, and a task's on its page. */
 import { manifestFragment, panel, screen } from '@ferretry/kernel/manifest';
 
 export default manifestFragment({
   ui: {
     screens: [
-      screen('asks', {
-        path: 'asks',
-        title: 'Requests',
-        nav: { label: 'Requests', icon: 'inbox', order: 11 },
+      // The address notifications and old links name: always there; with the Agenda on it points at the Inbox that is the Agenda.
+      screen('asks', { path: 'asks', title: 'Inbox', layer: 'overlay' }),
+      // THE ONE INBOX with no Agenda: the same entry in the same place with the same name as the Agenda's page (`nav.insteadOf`: while the Agenda is
+      // on this is no place at all). Its own address: the router picks a screen by its path alone, so it may not share one with the Agenda's.
+      screen('inbox', {
+        path: 'inbox',
+        title: 'Inbox',
+        // An overlay like the Agenda's page it stands in for: the same frame, head and way back, with the Agenda on or off.
+        layer: 'overlay',
+        nav: { label: 'Inbox', icon: 'inbox', order: 11, insteadOf: 'agenda.agenda' },
       }),
     ],
     panels: [

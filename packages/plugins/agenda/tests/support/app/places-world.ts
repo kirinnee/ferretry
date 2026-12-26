@@ -15,7 +15,11 @@ export const placesWorld = (lists: PlacesLists = {}): AskWorld => {
   const world = askWorld();
   world.daemon.pagesFor = query => {
     if (query.type === 'topic') return page(query.state === 'archived' ? (lists.archived ?? []) : (lists.topics ?? []));
-    return page(query.state === 'answered,dismissed' ? (lists.closed ?? []) : (lists.open ?? []));
+    if (query.state === 'answered,dismissed') return page(lists.closed ?? []);
+    const open = lists.open ?? [];
+    // The machine's own mark says what a Request is; the items are its other rows.
+    if (query.requests === 'only') return page(open.filter(row => row.request !== undefined));
+    return page(query.requests === 'none' ? open.filter(row => row.request === undefined) : open);
   };
   return world;
 };

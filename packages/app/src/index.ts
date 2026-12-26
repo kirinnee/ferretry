@@ -116,11 +116,13 @@ export {
 export {
   type AskRef,
   openRequest,
+  publishRequestCards,
   type RequestCard,
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
   useRegisterRequestKind,
+  useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';
 

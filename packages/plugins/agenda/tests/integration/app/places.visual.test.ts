@@ -7,15 +7,15 @@ const scene = visualScene({ entry: 'fixtures/places-scene.tsx', from: import.met
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', () =>
     scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
-      await run.goto('/?theme=studio-light&place=inbox&cut=1&stale=1');
+      await run.goto('/?theme=studio-light&cut=1&stale=1');
       await page.waitForSelector('[data-ask="A6"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-answer]');
       expect(await page.textContent('[data-ask="A6"] [data-row-answer]')).toBe('Got it');
-      expect(await page.textContent('[data-ask="A7"] [data-row-answer]')).toBe('Use default');
+      expect(await page.textContent('[data-ask="A7"] [data-row-answer]')).toBe('Got it');
       expect(
-        await page.textContent('[data-place="inbox"] [data-place-count]'),
+        await page.textContent('[data-inbox-filter="needs"]'),
         'a cut read never shows an exact-looking number',
-      ).toMatch(/^\d+\+$/u);
+      ).toMatch(/Needs an answer \d+\+$/u);
       // The writer rewrote A7's round after it was drawn: the machine refuses the tap, and the row is back with the reason.
       await page.click('[data-ask="A7"] [data-row-answer]');
       await page.waitForSelector('[data-ask="A7"] [data-row-refused]');
