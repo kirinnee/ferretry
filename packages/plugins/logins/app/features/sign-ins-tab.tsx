@@ -11,7 +11,7 @@
 import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
@@ -663,7 +663,9 @@ export function SignInsTab(props: SignInsTabProps) {
 }
 
 function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browser }: SignInsTabProps) {
-  const [state, reload, settle] = useLoginReads(client);
+  // The logins whose page, or a box of whose card, is open now: a background read never takes one of them away.
+  const holding = useRef<ReadonlySet<string>>(new Set());
+  const [state, reload, settle] = useLoginReads(client, holding);
   const [adding, setAdding] = useState(false);
   // The page the address names, and the way the tab opens one: a link from another tab (Runtimes'
   // "Add a new login in Sign-ins", a runtime's login that needs sign-in) lands on the login's page.
@@ -675,6 +677,7 @@ function SignInsBody({ client, now = () => globalThis.Date.now(), pollMs, browse
   const cardChanges = useLoginChanges(client);
   // The ONE card act open on the list, by login: opening another card's act waits for this one to finish or be cancelled.
   const [cardAct, setCardAct] = useState<{ readonly id: string; readonly act: CardAct } | null>(null);
+  holding.current = new Set([detail, cardAct?.id].filter((id): id is string => id !== null && id !== undefined));
 
   /** The login last signed in from its card, said above the groups until another card's act starts. */
   const [signedIn, setSignedIn] = useState<string | null>(null);

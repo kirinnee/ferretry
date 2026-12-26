@@ -36,6 +36,7 @@ import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
 import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
 import { AnalyticsOverviewPage, type CostRequest } from './analytics-overview-page.tsx';
+import { checkLoginOn, fetchLogins, type LoginCheck, type LoginsRequest } from './analytics-quota-together.tsx';
 import { fetchRunningCost } from './running-now-api.ts';
 import { AnalyticsQueryPage, type AnalyticsQueryPageProps } from './analytics-query-page.tsx';
 import { SystemPage } from '../system/system-page.tsx';
@@ -69,6 +70,10 @@ export interface GlobalAnalyticsPageProps {
   readonly requestCommands?: CommandRequest;
   /** Injectable reader of one machine's running ferrets; defaults to this daemon's client. */
   readonly requestCost?: CostRequest;
+  /** Injectable reader of one machine's logins (what is left, all together); defaults to this daemon's client. */
+  readonly requestLogins?: LoginsRequest;
+  /** A person's "Check now" on one login; defaults to this daemon's own check route. */
+  readonly checkLogin?: LoginCheck;
   /** The clock the window ends on. */
   readonly now?: () => Date;
   /** A query handed in by a link; defaults to this page's own `?q=`. */
@@ -87,6 +92,8 @@ export function GlobalAnalyticsPage({
   requestAnalytics: injected,
   requestCommands: injectedCommands,
   requestCost: injectedCost,
+  requestLogins: injectedLogins,
+  checkLogin: injectedCheck,
   now,
   initialQuery,
   QueryPage = AnalyticsQueryPage,
@@ -106,6 +113,14 @@ export function GlobalAnalyticsPage({
   const requestCost = useMemo<CostRequest>(
     () => injectedCost ?? (() => fetchRunningCost(client)),
     [client, injectedCost],
+  );
+  const requestLogins = useMemo<LoginsRequest>(
+    () => injectedLogins ?? (() => fetchLogins(client)),
+    [client, injectedLogins],
+  );
+  const checkLogin = useMemo<LoginCheck>(
+    () => injectedCheck ?? ((_connection, loginId) => checkLoginOn(client, loginId)),
+    [client, injectedCheck],
   );
   const machines = useMemo<readonly AnalyticsMachine[]>(
     () => given ?? [{ connection, name: THIS_MACHINE_NAME }],
@@ -187,6 +202,8 @@ export function GlobalAnalyticsPage({
               requestAnalytics={requestAnalytics}
               requestCommands={requestCommands}
               requestCost={requestCost}
+              requestLogins={requestLogins}
+              checkLogin={checkLogin}
               now={now ?? browserClock.now}
               timeZone={zone}
             />

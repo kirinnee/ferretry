@@ -84,6 +84,7 @@ export function adoptIntoScopeCommand(input: {
   /** The user manager's bus ({@link busAddressOf}); `--user` would need environment a child is not given. */
   readonly busAddress: string;
 }): readonly string[] {
+  const pids = [input.pid];
   return [
     'busctl',
     `--address=${input.busAddress}`,
@@ -98,8 +99,8 @@ export function adoptIntoScopeCommand(input: {
     '3',
     'PIDs',
     'au',
-    '1',
-    String(input.pid),
+    String(pids.length),
+    ...pids.map(String),
     'CollectMode',
     's',
     'inactive-or-failed',
@@ -107,6 +108,31 @@ export function adoptIntoScopeCommand(input: {
     's',
     input.slice,
     '0',
+  ];
+}
+
+/**
+ * The user manager's own call that adds processes to a scope that ALREADY runs (`AttachProcessesToUnit`, systemd 244 and
+ * later): what a child that started after the scope was made needs. An accepted call proves nothing; only the cgroup file does.
+ */
+export function attachToScopeCommand(input: {
+  readonly scope: string;
+  readonly pids: readonly number[];
+  readonly busAddress: string;
+}): readonly string[] {
+  return [
+    'busctl',
+    `--address=${input.busAddress}`,
+    'call',
+    'org.freedesktop.systemd1',
+    '/org/freedesktop/systemd1',
+    'org.freedesktop.systemd1.Manager',
+    'AttachProcessesToUnit',
+    'ssau',
+    input.scope,
+    '',
+    String(input.pids.length),
+    ...input.pids.map(String),
   ];
 }
 

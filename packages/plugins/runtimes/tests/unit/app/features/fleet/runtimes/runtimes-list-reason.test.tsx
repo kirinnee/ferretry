@@ -200,7 +200,7 @@ describe('Runtimes list: why a runtime cannot start', () => {
     const row = card(view.container, 'cx');
     expect(reasonOf(view.container, 'cx')).toBe('Not installed');
     expect(row.querySelector('[data-runtime-help="look"]')).toBeNull();
-    expect(row.querySelector('[data-install-harness], [data-install]')).not.toBeNull();
+    expect(row.querySelector('[data-install-panel], [data-install]')).not.toBeNull();
     await view.unmount();
   });
 

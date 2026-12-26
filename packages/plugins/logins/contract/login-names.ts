@@ -9,8 +9,19 @@
 import { harnessWords } from './harness-words.ts';
 import type { LoginView } from './wire.ts';
 
+/**
+ * What a login's name is made of, and nothing else: so a caller that holds only a loose copy of a login (or a stand-in for one whose
+ * row was not read) names it the same way, with no second copy of the rule.
+ */
+export interface NameableLogin {
+  readonly harness: string;
+  readonly store: LoginView['store'];
+  readonly label?: string | undefined;
+  readonly environment?: { readonly preset?: { readonly label: string } | undefined } | undefined;
+}
+
 /** "Claude", "ChatGPT", "DeepSeek": the account or provider a login is for (an environment login says its preset). */
-const baseName = (login: LoginView): string =>
+const baseName = (login: NameableLogin): string =>
   login.store === 'environment'
     ? (login.environment?.preset?.label ?? 'API key')
     : (harnessWords(login.harness)?.account ?? login.harness);
@@ -19,7 +30,7 @@ const baseName = (login: LoginView): string =>
  * Short names for a list of logins, in the same order. Two logins that would read the same get a number, so one is never
  * mistaken for its neighbour.
  */
-export function chipNames(logins: readonly LoginView[]): readonly string[] {
+export function chipNames(logins: readonly NameableLogin[]): readonly string[] {
   const names = logins.map(login =>
     login.label === undefined
       ? baseName(login)
@@ -37,3 +48,7 @@ export function chipNames(logins: readonly LoginView[]): readonly string[] {
     return nth === 1 ? name : `${name} ${String(nth)}`;
   });
 }
+
+// What is left, all logins together: its functions and types reach the world through the contract this file already exports.
+export * from './quota-together.ts';
+export * from './quota-check.ts';
