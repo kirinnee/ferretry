@@ -173,6 +173,7 @@ export function HarnessSignInEmbed({
         client={client}
         autoStart={login.id === made || autoStart}
         setup={setup}
+        compact={setup}
         onSignedIn={() => {
           void reload();
           signedIn(login.id);

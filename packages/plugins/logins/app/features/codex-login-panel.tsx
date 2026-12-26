@@ -283,7 +283,7 @@ export function CodexLoginPanel({
                   </p>
                 </div>
               </div>
-              <SignInDemo kind="address" />
+              {setup ? null : <SignInDemo kind="address" />}
               <div className="fy-sd-form space-y-2">
                 <SignInCode
                   key={flow.flowId}

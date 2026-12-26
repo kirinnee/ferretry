@@ -23,6 +23,8 @@ interface FakeLogin {
 
 const NOW = '2026-11-23T09:00:00.000Z';
 const LATER = '2026-11-23T09:10:00.000Z';
+/** A sign-in flow runs out far from any test's clock: the real daemon says when, and a fixture must not be already past it. */
+const FLOW_ENDS = '2999-01-01T00:00:00.000Z';
 const TOOL: Record<Harness, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 export class FakeAccounts {
@@ -87,7 +89,7 @@ export class FakeAccounts {
       loginId: login.id,
       identity: `${login.harness}:${login.id}`,
       startedAt: NOW,
-      expiresAt: LATER,
+      expiresAt: FLOW_ENDS,
     };
     if (login.harness === 'claude-code')
       return state === 'complete'

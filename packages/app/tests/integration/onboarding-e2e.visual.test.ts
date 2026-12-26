@@ -22,7 +22,7 @@
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
  */
 import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { appendFile, mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
 import { settled, sharedChromium, visualScene, pageSettled as pageSettledInTime } from '../support/browser/index.ts';
@@ -44,6 +44,12 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
   const before = tab.viewportSize();
   if (variant.width >= 600) await tab.setViewportSize({ width: 1280, height: 720 });
   await new Promise(resolve => setTimeout(resolve, 400));
+  // How far the page's own scroll box is taller than its window (0 = it fits without scrolling), kept beside the pictures.
+  const over = await tab.evaluate(() => {
+    const box = document.querySelector<HTMLElement>('.fy-spf__main');
+    return box === null ? -1 : box.scrollHeight - box.clientHeight;
+  });
+  await appendFile(`${shotsDir}/fit.txt`, `${variant.width} ${name} over=${over}\n`);
   await tab.screenshot({ path: `${shotsDir}/sign-in-${variant.width}-${name}.png` });
   if (before !== null) await tab.setViewportSize(before);
 };

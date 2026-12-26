@@ -183,7 +183,7 @@ export function ClaudeLoginPanel({
                   </Button>
                 </div>
               </div>
-              <SignInDemo kind="code" />
+              {setup ? null : <SignInDemo kind="code" />}
             </div>
           </div>
         ) : null}
@@ -201,7 +201,7 @@ export function ClaudeLoginPanel({
                 />
                 <WayOut busy={busy} onStartOver={onStartOver} onCancel={setup ? undefined : onCancel} />
               </div>
-              <SignInDemo kind="code" />
+              {setup ? null : <SignInDemo kind="code" />}
             </div>
           </div>
         ) : null}
@@ -220,7 +220,7 @@ export function ClaudeLoginPanel({
                   />
                 </div>
               </div>
-              <SignInDemo kind="code" />
+              {setup ? null : <SignInDemo kind="code" />}
               <div className="fy-sd-form space-y-2">
                 <SignInCode
                   key={flow.flowId}
