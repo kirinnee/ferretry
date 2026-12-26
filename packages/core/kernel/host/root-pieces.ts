@@ -9,13 +9,13 @@ import { RootError, type RootRefusal } from './root-reads.ts';
 const HASH_WINDOW_BYTES = 1024 * 1024;
 
 /** The folder steps a write in pieces needs, as `roots.ts` has them for a publish (one spelling for both hosts). */
-export interface PieceWork {
+interface PieceWork {
   create(leaf: string, data: Uint8Array, mode: number): Promise<FileIdentity>;
   drop(leaf: string): Promise<void>;
 }
 
 /** What `roots.ts` lends this file: its checked places and its refusals, so no fence rule is spelled twice. */
-export interface PieceDeps<S extends { readonly fs: HostFs }> {
+interface PieceDeps<S extends { readonly fs: HostFs }> {
   /** The write gate, the project gate and the checked parent of `path`; the folders below may be made (`create`). */
   reach(path: FencedPath, create: boolean): Promise<{ readonly full: string; readonly scope: S }>;
   /** The checked, held folder at `full` (made with `0700` when `make`); the caller closes it. */

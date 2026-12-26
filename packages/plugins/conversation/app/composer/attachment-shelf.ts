@@ -41,7 +41,7 @@ export type ComposerAttachmentUploader = (file: File, hooks?: UploadHooks) => Pr
 export type RetryWait = (milliseconds: number) => Promise<void>;
 
 /** Said on a file above 20 MiB while the device has no connection: it is not copied anywhere, it waits here. */
-export const WAITING_FOR_CONNECTION_COPY = 'waiting for the connection';
+const WAITING_FOR_CONNECTION_COPY = 'waiting for the connection';
 
 /** Uploads in flight at once on one machine; the rest wait, in the order they were added. */
 export const MAX_CONCURRENT_UPLOADS = 3;

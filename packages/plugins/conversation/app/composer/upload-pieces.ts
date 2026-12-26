@@ -63,10 +63,10 @@ const BREAKS_BEFORE_FAILING = 8;
 const ASK_SLOWLY_MS = 60_000;
 const ASK_QUICKLY_MS = 1_000;
 /** Above this a file shows its size and the free room before it starts. */
-export const SIZE_AND_ROOM_BYTES = 1_000_000_000;
+const SIZE_AND_ROOM_BYTES = 1_000_000_000;
 /** Above this a file that goes over the relay says so, once, in one line. */
-export const RELAY_LINE_BYTES = 100_000_000;
-export const RELAY_LINE = 'This goes over the relay. Another connection can be faster.';
+const RELAY_LINE_BYTES = 100_000_000;
+const RELAY_LINE = 'This goes over the relay. Another connection can be faster.';
 
 const sleep = async (milliseconds: number): Promise<void> => await new Promise(done => setTimeout(done, milliseconds));
 

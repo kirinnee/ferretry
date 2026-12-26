@@ -27,7 +27,7 @@ import {
  */
 
 /** What the relay carries for a byte of file: base64 makes a third more, and a request carries a little of its own. */
-export const WIRE_FACTOR = 4 / 3;
+const WIRE_FACTOR = 4 / 3;
 /** How far ahead of the count the written mark stands. */
 export const MARK_STEP_BYTES = 256 * 1024 * 1024;
 const DAY_MS = 86_400_000;

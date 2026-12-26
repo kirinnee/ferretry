@@ -68,13 +68,13 @@ up and down, and says with every answer when the next piece may come.
 
 ## Looking at a file
 
-A sent file shows under its message as a card. For a **large** file (above 32 MiB) the card shows its name, its kind and its size,
-and **Open**; it loads nothing by itself (the old one-request route does not have a large file). The card learns "large" and the
+A sent file shows under its message in a small box. For a **large** file (above 32 MiB) the box shows its name, its kind and its size,
+and **Open**; it loads nothing by itself (the old one-request route does not have a large file). The box learns "large" and the
 size from the list of the chat's files (one read per chat, shared, quiet), never from a new field of the message, so an older app
 still reads the message. A file up to 32 MiB is drawn as it always was, and **a picture never waits for that list**: until the list
-answers, a message's files are drawn as they always were, and the card of a large file takes their place when the list says "large".
+answers, a message's files are drawn as they always were, and the box of a large file takes their place when the list says "large".
 
-A press on a file chip, on a card's **Open**, or on a row of "Files in this chat" opens it **beside the chat**:
+A press on a file chip, on a box's **Open**, or on a row of "Files in this chat" opens it **beside the chat**:
 
 - a picture, a clip, a song or a text file is shown;
 - a **PDF is not drawn**: it is offered to **open in a new tab** and to **download**. The app's own policy has no `blob:` frame
@@ -94,7 +94,7 @@ at the pace above. The service worker is not touched: a range request from a med
 A clip or a song the **browser cannot play** (an iPhone's HEVC in many browsers) says "This browser cannot show this file." with
 **Download**, never a black box; a picture the browser cannot draw says the same.
 
-Every stored file that is there has **Open** on its card, which shows it beside the chat, and its line says "Video · 4.7 KB"
+Every stored file that is there has **Open** on its box, which shows it beside the chat, and its line says "Video · 4.7 KB"
 (every video is Video, every audio Audio recording; the raw kind only when nothing better is known, never twice).
 
 **A break** asks for the same piece again after a wait (five times in a row on one piece), then the panel says why and offers
@@ -119,7 +119,7 @@ writes the first 10 digits of the id; ONE rule reads a token (`fileOfToken`, sha
 not, at least 8 digits, and they must be the start of the id of exactly one of this ferret's files with that name. A token that fits
 none or two stays plain text and refuses nothing. **The list of the ferret's files is read once** per send, and only when the words
 hold a token (at most 500 different tokens are looked at): never one read of the disk per token. The app draws such a path as a
-card when it is the ferret's own stored file.
+box when it is the ferret's own stored file.
 
 ## Declared gaps
 
@@ -135,7 +135,7 @@ card when it is the ferret's own stored file.
   finds the chat's files at the top of its menu, beside the folder's files; inside a folder it adds nothing.
 - A **fork** copies no large file: its notice says "2 large files (6.4 GB) stay with the first chat." The Agenda's own page
   proves `%attachment:` for the ferret an item is from. In the gallery's picture viewer, swiping through a message's pictures can
-  still reach a large picture, which only its card opens.
+  still reach a large picture, which only its box opens.
 - Moving a ferret to another computer **leaves the large files where they are**: the move says "2 large files (6.4 GB)
   stay on this computer. The moved ferret cannot open them." Nothing is deleted. Taking them along in pieces is later work.
 - A file above 32 MiB is read back whole by nothing: a ferret's own tools read it from its path.

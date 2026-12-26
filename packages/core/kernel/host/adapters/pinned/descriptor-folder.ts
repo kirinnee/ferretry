@@ -92,7 +92,7 @@ export interface HeldFile {
 }
 
 /** A file opened below a held folder to write in pieces, held in its own right (see {@link FolderSteps.openPiece}). */
-export interface HeldPiece {
+interface HeldPiece {
   readonly identity: HeldIdentity;
   /** Writes `bytes` at `position` (`pwrite`, through this descriptor, all of them) and syncs. */
   writeAt(position: number, bytes: Uint8Array): Promise<void>;

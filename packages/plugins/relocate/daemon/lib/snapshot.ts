@@ -60,7 +60,7 @@ const diskWords = (bytes: number): string => {
 };
 
 /** The row of "Stays on this machine" that names the large files that do not move. */
-export const staysLargeRow = (stay: {
+const staysLargeRow = (stay: {
   readonly count: number;
   readonly bytes: number;
 }): { id: string; label: string; why: string } => ({
@@ -69,7 +69,7 @@ export const staysLargeRow = (stay: {
   why: `The moved ferret cannot open ${stay.count === 1 ? 'it' : 'them'}.`,
 });
 
-/** Where files above 32 MiB lie below a ferret's `attachments` (Conversation's `LARGE_FOLDER`, spelt whole). */
+/** Where files above 32 MiB lie below a ferret's `attachments` (Ferrets' `LARGE_FILES_FOLDER`, spelt whole). */
 const LARGE_FOLDER = 'attachments/large';
 
 const refuse = (error: unknown): string =>

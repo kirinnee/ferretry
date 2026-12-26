@@ -143,7 +143,7 @@ export const readRoute =
   };
 
 /** The most a one-request answer is held for the pace: the bytes have crossed already, so the wait only spaces what comes next. */
-export const HOLD_ANSWER_MAX_MS = 5_000;
+const HOLD_ANSWER_MAX_MS = 5_000;
 
 /**
  * Counts `bytes` that crossed the relay in one request (a small upload, or an old one-request download) and holds the answer for

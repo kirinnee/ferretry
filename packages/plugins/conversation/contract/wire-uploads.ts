@@ -17,10 +17,6 @@ export const UPLOAD_PIECE_BYTES = 1024 * 1024;
 export const SMALL_FILE_BYTES = 32 * 1024 * 1024;
 /** The most one range read answers (the media route's chunk, `MEDIA_CHUNK_BYTES`). */
 export const READ_RANGE_BYTES = 4 * 1024 * 1024;
-/** The folder of a ferret's `attachments/` where files above {@link SMALL_FILE_BYTES} lie: nothing else ever does. */
-export const LARGE_FOLDER = 'large';
-/** Where unfinished uploads wait (beside, never inside, `large`). */
-export const UPLOAD_PARTS_FOLDER = '.uploads';
 /** An upload with no piece for this long is removed. */
 export const UPLOAD_IDLE_MS = 24 * 60 * 60 * 1000;
 /** The disk keeps this much free: no upload may take the last of it. */
@@ -152,6 +148,7 @@ export const ATTACHMENT_LARGE_STATE = defineState({
   store: 'json',
   format: 1,
   schema: LargeFileNoteSchema,
+  maxBytes: 16 * 1024, // one file's name, kind and size
   onDamaged: {
     narrower: 'a note that does not parse lists no file: the file stays where it is, and nothing is granted',
   },
@@ -162,6 +159,7 @@ export const ATTACHMENT_UPLOAD_STATE = defineState({
   store: 'json',
   format: 1,
   schema: UploadRecordSchema,
+  maxBytes: 16 * 1024, // one upload: its name, where it stands and at most one sentence
   onDamaged: { narrower: 'an upload record that does not parse is a upload that never began: the person sends again' },
 });
 
@@ -177,6 +175,7 @@ export const RELAY_DAY_STATE = defineState({
   store: 'json',
   format: 1,
   schema: RelayDaySchema,
+  maxBytes: 1024, // three numbers
   onDamaged: {
     narrower: 'a mark that does not parse counts the day as nearly full, so files wait and the chats are safe',
   },

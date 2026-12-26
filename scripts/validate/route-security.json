@@ -351,6 +351,14 @@
     },
     {
       "table": "route",
+      "key": "DELETE /v1/ferrets/:ferretId/attachments/uploads/:uploadId",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
       "key": "DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId",
       "minimum": "operator",
       "caller": "any",
@@ -2269,6 +2277,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/attachments",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/ferrets/:ferretId/attachments/:attachmentId",
       "minimum": "operator",
       "caller": "any",
@@ -2282,6 +2306,30 @@
         "capability": "fleet",
         "axis": "use"
       }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/attachments/:attachmentId/bytes",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/attachments/uploads/:uploadId",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
     },
     {
       "table": "route",
@@ -7798,6 +7846,30 @@
     {
       "table": "route",
       "key": "POST /v1/ferrets/:ferretId/attachments/:attachmentId/unlock",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/attachments/uploads",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/finish",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "secrets"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,

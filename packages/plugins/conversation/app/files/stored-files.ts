@@ -35,7 +35,7 @@ export const listStoredFiles = async (
  * box, where a whole id takes five lines; it is read back by ONE rule (`fileOfToken`, shared with the send): the digits must fit
  * exactly one file of this chat.
  */
-export const SHORT_ID_DIGITS = 10;
+const SHORT_ID_DIGITS = 10;
 export const fileKey = (file: Pick<StoredFile, 'id' | 'filename'>): string =>
   `${file.id.replace(/^att_/u, '').slice(0, SHORT_ID_DIGITS)}/${deliveredFilename(file.filename)}`;
 

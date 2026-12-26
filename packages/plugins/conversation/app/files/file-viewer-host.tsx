@@ -31,7 +31,7 @@ type Phase =
   | { readonly kind: 'failed'; readonly sentence: string };
 
 /** The texts shown whole are cut here; a bigger text file is offered for download instead. */
-export const TEXT_SHOWN_BYTES = 1024 * 1024;
+const TEXT_SHOWN_BYTES = 1024 * 1024;
 
 /** The bytes as text when they are valid UTF-8 with no zero byte; otherwise `undefined` (a file of bytes is not text). */
 export async function plainText(blob: Blob): Promise<string | undefined> {

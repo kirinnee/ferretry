@@ -35,7 +35,6 @@ export {
   type RetryWait,
   UPLOAD_ATTEMPTS,
   UPLOAD_RETRY_DELAYS_MS,
-  WAITING_FOR_CONNECTION_COPY,
 } from './attachment-shelf.ts';
 
 /** Whether the browser itself says there is no network; a renderer with no `navigator` is taken at its word as online. */
