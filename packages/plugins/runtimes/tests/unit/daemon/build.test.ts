@@ -563,4 +563,54 @@ describe('the runtimes daemon', () => {
     // Assert: no timer survived the stop, and the late change set none.
     should(changed()).deepEqual([]);
   });
+  describe('a login added or signed in tells the views, though no file moved', () => {
+    const signedOut = (id: string) =>
+      login(id, {
+        store: 'ferretry',
+        status: {
+          word: 'needs_sign_in',
+          label: 'Needs sign-in',
+          reason: 'access_current',
+          explanation: 'x',
+          lastCheckInconclusive: false,
+        },
+      });
+
+    it('names the runtime a new login makes by itself', async () => {
+      // Arrange: no runtime files at all, one ready login; the views have read the list.
+      const { host, logins } = await build({ config: {}, logins: [login('claude-you')] });
+      await quiet(host);
+      const changed = changesSince(host);
+
+      // Act: a second login is added (Logins says so; no runtime file is written).
+      logins.setLogins([login('claude-you'), login('claude-two', { store: 'ferretry' })]);
+      host.emit(LoginChanged, { loginId: 'claude-two' as LoginView['id'], change: 'added' });
+      await quiet(host);
+
+      // Assert
+      should(changed()).deepEqual(named('claude-two'));
+    });
+
+    it('names a runtime whose login signs in, or out, and says nothing when nothing moved', async () => {
+      // Arrange
+      const { host, logins } = await build({ config: {}, logins: [login('claude-you'), signedOut('claude-two')] });
+      await quiet(host);
+      const changed = changesSince(host);
+
+      // Act 1: the second login signs in.
+      logins.setLogins([login('claude-you'), login('claude-two', { store: 'ferretry' })]);
+      host.emit(LoginChanged, { loginId: 'claude-two' as LoginView['id'], change: 'status' });
+      await quiet(host);
+      // Act 2: the same news again, nothing moved.
+      host.emit(LoginChanged, { loginId: 'claude-two' as LoginView['id'], change: 'status' });
+      await quiet(host);
+      // Act 3: it signs out again.
+      logins.setLogins([login('claude-you'), signedOut('claude-two')]);
+      host.emit(LoginChanged, { loginId: 'claude-two' as LoginView['id'], change: 'signed-out' });
+      await quiet(host);
+
+      // Assert: one telling for each move, none for the repeat.
+      should(changed()).deepEqual([...named('claude-two'), ...named('claude-two')]);
+    });
+  });
 });
