@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'bun:test';
+import type { NixLook, ToolRow, ToolsView } from '../../../contract/index.ts';
+import { installLine, installRows, planOf } from '../../../app/features/express/express-tools.ts';
+import {
+  fromWords,
+  nixBox,
+  nixRow,
+  noBoxLine,
+  offeredWords,
+  offLine,
+  passwordFromLine,
+} from '../../../app/features/host-tools/nix-words.ts';
+import { initialTicks, needsPassword, whatRuns } from '../../../app/features/host-tools/tools-model.ts';
+
+const look = (more: Partial<NixLook> = {}): NixLook => ({
+  there: false,
+  ours: false,
+  fits: true,
+  install: { version: '2.36.1', sizeMb: 400 },
+  way: 'nix',
+  ...more,
+});
+const row = (id: string, more: Partial<ToolRow> = {}): ToolRow =>
+  ({
+    id,
+    label: id === 'chrome' ? 'Google Chrome' : id,
+    use: 'for',
+    need: 'recommended',
+    state: 'missing',
+    get: { command: 'x', from: [] },
+    ...more,
+  }) as ToolRow;
+const view = (nix: NixLook | undefined, tools: ToolRow[], more: Partial<ToolsView> = {}): ToolsView =>
+  ({ platform: 'linux', manager: 'apt', tools, prelude: [], end: [], ...(nix ? { nix } : {}), ...more }) as ToolsView;
+const rows = [row('tmux'), row('git'), row('chrome')];
+
+describe('nix words, Custom', () => {
+  it('has a ticked box where Nix is the way, an unticked one where the read says system (a Mac), none where it does not fit', () => {
+    expect(nixBox(look())?.ticked).toBe(true);
+    expect(nixBox(look({ way: 'system' }))?.ticked).toBe(false);
+    expect(nixBox(look({ fits: false, reason: 'No room.', way: 'system' }))).toBeUndefined();
+    expect(nixBox(look({ there: true, fits: false }))?.title).toBe('Use the Nix on this computer');
+    expect(nixBox(look({ chosen: 'system' }))?.ticked).toBe(false);
+  });
+  it('says the lines under and beside the box', () => {
+    expect(noBoxLine('apt', 'Nix needs systemd, which this computer does not run.')).toBe(
+      'Uses apt. Nix does not fit here: nix needs systemd, which this computer does not run.',
+    );
+    expect(offLine('apt')).toBe('Off: everything but Chrome comes from apt, this computer’s own packages.');
+  });
+  it('says where a row comes from, for the way chosen', () => {
+    const git = row('git', { from: { nix: 'nix', system: 'apt' } });
+    expect(fromWords(git, 'nix')).toBe('from Nix');
+    expect(fromWords(git, 'system')).toBe('from apt');
+    expect(fromWords(row('chrome', { from: { nix: 'google', system: 'google' } }), 'nix')).toBe('from Google');
+    expect(fromWords(row('git'), 'nix')).toBeUndefined();
+  });
+  it('never ticks an offered row (Chromium from Nix)', () => {
+    expect(initialTicks(view(look(), [row('tmux'), row('chrome', { offered: true })]))).toEqual(['tmux']);
+  });
+});
+
+describe('nix words, Express', () => {
+  it('names Nix first when Nix is the way and is not there', () => {
+    expect(installLine(planOf(view(look(), rows)))).toBe('Installs Nix, tmux, git and Chrome. A few minutes, 1.5 GB.');
+  });
+  it('uses the Nix of this computer, never apt, when it was there before', () => {
+    expect(installLine(planOf(view(look({ there: true }), [row('tmux'), row('git')])))).toBe(
+      'Installs tmux and git with the Nix on this computer.',
+    );
+  });
+  it('follows the read’s way: a Mac says system and Express names Homebrew', () => {
+    expect(installLine(planOf(view(look({ way: 'system' }), [row('tmux')], { manager: 'brew' })))).toBe(
+      'Installs tmux with Homebrew. A minute or two.',
+    );
+    expect(planOf(view(look({ way: 'system' }), [row('tmux')]))?.via).toBe('system');
+  });
+  it('does not promise Nix from a kept choice where Nix fits no more', () => {
+    expect(planOf(view(look({ chosen: 'nix', fits: false, reason: 'No room.' }), [row('tmux')]))?.via).toBe('system');
+  });
+  it('draws the Nix rows of the working list, left out with its reason as a neutral dash', () => {
+    const job = (nix: NonNullable<ToolsView['job']>['nix']): ToolsView['job'] =>
+      ({ id: 'j', state: 'running', tools: [{ id: 'tmux', state: 'installing' }], nix }) as ToolsView['job'];
+    expect(installRows(view(look(), rows, { job: job({ state: 'ready' }) })).map(r => [r.words, r.state])).toEqual([
+      ['Nix is ready', 'done'],
+      ['Installing tmux', 'now'],
+    ]);
+    const left = installRows(
+      view(look(), rows, { job: job({ state: 'left-out', why: 'The Nix installer stopped.' }) }),
+    )[0];
+    expect(left).toEqual({
+      id: 'nix',
+      words: 'Nix was left out, so we use apt',
+      state: 'left-out',
+      reason: 'The Nix installer stopped.',
+    });
+  });
+});
+
+describe('nix words, a row that is only offered', () => {
+  const chrome = row('chrome', { offered: true, from: { nix: 'google', system: 'google' }, sizeMb: { nix: 2000 } });
+  it('says why Chrome was left out where Nix was there before us, a Mac with Homebrew included', () => {
+    expect(offeredWords(chrome, 'apt', true)).toBe(
+      'Google’s Chrome needs apt, so we left it out. Tick it to install it.',
+    );
+    expect(offeredWords(chrome, 'dnf', true)).toContain('needs dnf');
+    expect(offeredWords(chrome, 'brew', true)).toContain('needs Homebrew');
+  });
+  it('offers Chromium with its size where Google has no Chrome', () => {
+    const none = row('chrome', { offered: true, from: { nix: 'nix' }, sizeMb: { nix: 2000 } });
+    expect(offeredWords(none, 'none', false)).toBe(
+      'Google has no Chrome for this system. Chromium from Nix: about 2 GB.',
+    );
+  });
+  it('builds the password line from what really installs, and the dash row has no "so we use" without a manager', () => {
+    const git = row('git', { from: { nix: 'nix', system: 'apt' } });
+    const tmux = row('tmux', { from: { nix: 'nix', system: 'apt' } });
+    expect(passwordFromLine([tmux, git, row('chrome', { from: { nix: 'google', system: 'google' } })], 'nix')).toBe(
+      'From Nix: tmux, git. From Google: Chrome.',
+    );
+    expect(passwordFromLine([row('git')], 'nix')).toBeUndefined();
+    expect(nixRow('left-out', undefined).words).toBe('Nix was left out');
+    expect(nixRow('left-out', 'apt').words).toBe('Nix was left out, so we use apt');
+  });
+});
+
+describe('the password is asked only where something runs as root', () => {
+  const pw = { computer: 'studio', user: 'anna' };
+  const nixRow = (id: string, root: boolean): ToolRow =>
+    row(id, { nixGet: { command: `nix ${id}`, from: [id], root } });
+  const v = (more: Partial<NixLook>, tools: ToolRow[]): ToolsView =>
+    view(look({ prelude: [], end: [], ...more } as Partial<NixLook>), tools, { password: pw } as Partial<ToolsView>);
+  it('asks for the system way, for Nix not there, and for a root row; not for Nix there with nothing as root', () => {
+    expect(needsPassword(v({}, [nixRow('git', false)]), ['git'], 'system')).toBe(true);
+    expect(needsPassword(v({ prelude: ['flock'] }, [nixRow('git', false)]), ['git'], 'nix')).toBe(true);
+    expect(needsPassword(v({ there: true }, [nixRow('git', false)]), ['git'], 'nix')).toBe(false);
+    expect(needsPassword(v({ there: true }, [nixRow('chrome', true)]), ['chrome'], 'nix')).toBe(true);
+    expect(needsPassword(view(look(), [row('git')]), ['git'], 'system')).toBe(false);
+  });
+  it('shows the Nix lines in What runs, empty before and after where Nix is there', () => {
+    const lines = whatRuns(v({ prelude: ['A'], end: ['Z'] }, [nixRow('git', false)]), ['git'], 'nix');
+    expect(lines?.lines).toBe('A\nnix git\nZ');
+    expect(whatRuns(v({ there: true }, [nixRow('git', false)]), ['git'], 'nix')?.lines).toBe('nix git');
+  });
+});

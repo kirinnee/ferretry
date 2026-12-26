@@ -62,13 +62,15 @@ import {
 import {
   didNotInstall,
   footNote,
-  installingRow,
+  installRows,
   installLine,
   planOf,
   stillInstalling,
   tmuxOf,
+  viaOf,
   workingIds,
 } from './express-tools.ts';
+import { needsPassword } from '../host-tools/tools-model.ts';
 import { AskPage, LinePage } from './tools-pages.tsx';
 import { type ExpressTools, useExpressTools } from './use-express-tools.ts';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
@@ -235,7 +237,7 @@ function Pages({
     choose(daemon, 'pressed');
     // A second press while this one is on its way sends nothing.
     pressing.current = true;
-    void tools.press(plan.ids).then(pressed => {
+    void tools.press(plan.ids, undefined, plan.via).then(pressed => {
       pressing.current = false;
       if (pressed.ok) {
         go({ at: 'have' });
@@ -423,7 +425,7 @@ function Ask({
         setPressed(undefined);
         setSaid(undefined);
         setAsking(true);
-        void tools.press(plan.ids, password).then(result => {
+        void tools.press(plan.ids, password, plan.via).then(result => {
           if (result.ok) {
             setPressed(result.job.id);
             return;
@@ -853,7 +855,7 @@ function Ready({
         }
         const job = read?.job;
         const refusedBy = job?.state === 'finished' ? job.refused : undefined;
-        const canAsk = read?.password !== undefined;
+        const canAsk = read !== undefined && needsPassword(read, ['tmux'], viaOf(read));
         const chosen = chosenOf(daemon);
         // Where a password would do, the person is asked for it (also after a late no or a restart, and in another tab):
         // the one line stands only after "Go on without it", a failure, a pause that still stands, or where no command exists.
@@ -955,7 +957,7 @@ function Ready({
   return (
     <ReadyPage
       have={have}
-      tasks={tasksOf(have, place.tool, step, problem !== undefined, installingRow(tools.view))}
+      tasks={tasksOf(have, place.tool, step, problem !== undefined, installRows(tools.view))}
       notes={
         ferret === undefined
           ? []

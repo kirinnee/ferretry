@@ -10,6 +10,7 @@ import {
   type ToolId,
   type ToolRow,
   type ToolsView,
+  type ToolWay,
 } from '../../../contract/index.ts';
 
 export type ToolsRead = { readonly kind: 'view'; readonly view: ToolsView } | { readonly kind: 'unreadable' };
@@ -23,7 +24,7 @@ const isTickable = (row: ToolRow): boolean => row.state === 'missing' && row.get
 
 /** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
 export const initialTicks = (view: ToolsView): readonly ToolId[] =>
-  view.tools.filter(row => isTickable(row) && row.need !== 'extra').map(row => row.id);
+  view.tools.filter(row => isTickable(row) && row.need !== 'extra' && row.offered !== true).map(row => row.id);
 
 /** The ids a press sends: ticked AND still missing and tickable (a tool that arrived meanwhile is not sent). */
 export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly ToolId[] =>
@@ -156,12 +157,32 @@ export function byHandPlan(view: ToolsView): {
 export function whatRuns(
   view: ToolsView,
   ticked: readonly ToolId[],
+  way?: ToolWay,
 ): { readonly from: readonly string[]; readonly lines: string } | undefined {
   const rows = view.tools.filter(row => isTickable(row) && ticked.includes(row.id));
   if (rows.length === 0) return undefined;
+  // The way `nix` runs the daemon's Nix text (fixed lines before and after, empty where Nix is there already) and each row's own Nix line.
+  if (way === 'nix' && view.nix !== undefined) {
+    const nix = view.nix;
+    const own = rows.flatMap(row => (row.nixGet === undefined ? [] : [row.nixGet]));
+    return {
+      from: own.flatMap(get => get.from),
+      lines: [...nix.prelude, ...own.map(get => get.command), ...nix.end].join('\n'),
+    };
+  }
   const commands = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? [row.get.command] : []));
   const from = rows.flatMap(row => (row.get !== undefined && 'command' in row.get ? row.get.from : []));
   return { from, lines: [...view.prelude, ...commands, ...view.end].join('\n') };
+}
+
+/**
+ * Whether this press needs the computer's password: sudo asks AND (the way is the system's, or the Nix part runs something as root, or a
+ * chosen program needs root). Nix there before us with nothing needing root = no password page and no word about a password.
+ */
+export function needsPassword(view: ToolsView, ids: readonly ToolId[], way: ToolWay | undefined): boolean {
+  if (view.password === undefined) return false;
+  if (way !== 'nix' || view.nix === undefined) return true;
+  return view.nix.prelude.length > 0 || view.tools.some(row => ids.includes(row.id) && row.nixGet?.root === true);
 }
 
 /** Whether a job is still going: the page reads the machine every second while it is. */
