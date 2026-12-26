@@ -509,6 +509,15 @@
   color: inherit;
   text-decoration: none;
 }
+/* A card's link is never underlined as a whole; with a mouse on it only the title is. */
+.fy-board-card__main:hover {
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .fy-board-card__main:hover .fy-board-card__title {
+    text-decoration: underline;
+  }
+}
 .fy-board-card__title {
   display: -webkit-box;
   overflow: hidden;

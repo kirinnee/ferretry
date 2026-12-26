@@ -192,8 +192,11 @@ a {
   color: var(--accent);
   text-decoration: none;
 }
-a:hover {
-  text-decoration: underline;
+/* Only where there is a mouse: a phone can keep a hover after a tap, and a whole card (a link) stood underlined. */
+@media (hover: hover) {
+  a:hover {
+    text-decoration: underline;
+  }
 }
 
 button,
