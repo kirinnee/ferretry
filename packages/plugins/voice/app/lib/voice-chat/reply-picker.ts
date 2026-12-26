@@ -20,6 +20,8 @@
  * (a turn only watched, and the live reader).
  */
 
+import { isPersonsRow as isPersonsRowOf } from '../../../contract/not-the-person.ts';
+
 /** The part of a transcript row this module reads: `TranscriptEntry` satisfies it as it is. */
 export interface PickerRow {
   readonly id: string;
@@ -78,7 +80,8 @@ export interface TurnStart {
   readonly knownIds?: readonly string[] | undefined;
 }
 
-const isPersonsRow = (row: PickerRow): boolean => row.kind === 'user' && row.peer === undefined;
+// The person's own row only: Ferretry's notices, hand-off pointers, another ferret's message and a bare cut note are not (`contract/not-the-person.ts`).
+const isPersonsRow = isPersonsRowOf;
 
 /** The index of the row that begins the turn (-1: the whole conversation is the turn). */
 const boundaryOf = (rows: readonly PickerRow[], start: TurnStart, startedAt: number | null): number => {
