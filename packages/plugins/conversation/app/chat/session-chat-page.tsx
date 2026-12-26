@@ -29,7 +29,10 @@ import {
   statusMark,
   useAppHook,
   useReferenceProofs,
+  replyHostKey,
   useLiveActivity,
+  useReplyHostClaim,
+  useReplyHostSeat,
 } from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
 import { cn } from '@ferretry/app/ui';
@@ -49,6 +52,7 @@ import {
 } from '../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { AttachmentGalleryProvider } from '../composer/attachment-gallery.tsx';
 import { composerApi } from '../composer/composer-api.ts';
 import { Composer, type ComposerSent } from '../composer/composer.tsx';
@@ -128,6 +132,23 @@ export interface AskReply {
    * plugin that raised the item. Absent: it has no button to press.
    */
   readonly answersGoTo?: 'ferret' | 'plugin' | undefined;
+}
+
+/**
+ * Where the box under a chat is drawn: in the chat's own place, in the chat's reply host while an item of this ferret has claimed it (the
+ * item's box, portalled into the chat), or hidden (still mounted) while another stands in the chat's place.
+ */
+function ReplyPlace({
+  node,
+  hidden,
+  children,
+}: {
+  readonly node: HTMLElement | null;
+  readonly hidden: boolean;
+  readonly children: ReactNode;
+}) {
+  if (node !== null) return createPortal(children, node);
+  return hidden ? <div style={{ display: 'none' }}>{children}</div> : <>{children}</>;
 }
 
 export interface SessionChatPageProps {
@@ -318,6 +339,11 @@ export function SessionChatPage({
   // follows again even if they had scrolled up to re-read while composing.
   const [pinSignal, setPinSignal] = useState(0);
   const askId = ask?.id;
+  // THE REPLY HOST: an item of THIS ferret open over this chat draws its reply box in this chat's own place (the box under the item is
+  // free, as in version 4), and this chat's own box stays mounted and hidden meanwhile. The item's page claims the node, the chat seats it.
+  const hostKey = replyHostKey(daemonId, ferretId);
+  const { seat: seatReplyHost, claimed: replyHostClaimed } = useReplyHostSeat(hostKey);
+  const replyNode = useReplyHostClaim(askId === undefined ? undefined : hostKey);
   const askReplied = ask?.onReplied;
   const answerForm = ask?.answerForm;
   // The chip on the box says a message is about the item; taken off, the next message is plain chat, and the chip is back after it.
@@ -641,7 +667,7 @@ export function SessionChatPage({
             </QuestionDrawer>
           ) : null}
           {showComposer ? (
-            <>
+            <ReplyPlace hidden={askId === undefined && replyHostClaimed} node={replyNode}>
               {isUnread(session) && !opening ? (
                 <p className="m-0 px-3 py-1 text-meta text-warn" data-composer-unread="" role="status">
                   This ferret could not be read, so nothing can be sent to it until it can.
@@ -695,8 +721,9 @@ export function SessionChatPage({
                   onSent={onSent}
                 />,
               )}
-            </>
+            </ReplyPlace>
           ) : null}
+          {askId === undefined && !embedded ? <div data-reply-host="" ref={seatReplyHost} /> : null}
         </div>
       </div>
     </div>

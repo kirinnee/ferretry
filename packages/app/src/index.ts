@@ -107,6 +107,7 @@ export {
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
 export { useCloseOverlay, useOwnOverlayHead, usePageCovered } from './shell/overlay-layers.tsx';
+export { replyHostKey, useReplyHostClaim, useReplyHostSeat } from './shell/reply-host.tsx';
 export {
   type OpenedBy,
   type TabMenuGesture,

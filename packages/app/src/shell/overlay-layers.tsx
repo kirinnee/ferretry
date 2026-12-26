@@ -24,6 +24,7 @@ import { daemonHomeHref } from '../router/routes.ts';
 import type { Route } from '../router/routes.ts';
 import { HeldRoute, useRouter } from '../router/router.tsx';
 import { useDialogFocus } from '../ui/hooks/use-dialog-focus.ts';
+import { useClaimedReplyHost } from './reply-host.tsx';
 import { ScreenView } from './views.tsx';
 
 /** The screen routes that are drawn over a page. */
@@ -123,16 +124,43 @@ export function OverlayFrame({
     else navigate(under.href, { replace: true });
   }, [go, index, navigate, under.href, under.index]);
   const { onKeyDown } = useDialogFocus(true, panel, close);
+  // An item's reply box drawn in the chat's own place (the reply host): the sheet stops above it, so the box under the item is free.
+  const host = useRef<HTMLDivElement | null>(null);
+  const replyHost = useClaimedReplyHost();
+  useLayoutEffect(() => {
+    const sheet = host.current;
+    if (sheet === null) return undefined;
+    if (replyHost === null) {
+      sheet.style.removeProperty('bottom');
+      return undefined;
+    }
+    const place = (): void => {
+      const columns = sheet.parentElement?.getBoundingClientRect();
+      const box = replyHost.getBoundingClientRect();
+      if (columns === undefined) return;
+      sheet.style.setProperty('bottom', `${Math.max(0, Math.round(columns.bottom - box.top))}px`);
+    };
+    place();
+    window.addEventListener('resize', place);
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', place);
+    const watch = new ResizeObserver(place);
+    watch.observe(replyHost);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', place);
+      sheet.style.removeProperty('bottom');
+    };
+  }, [replyHost]);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
-        <div className="fy-overlay" data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}>
+        <div className="fy-overlay" ref={host} data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}>
           <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
           <div
             aria-label={title}
-            aria-modal="true"
+            aria-modal={replyHost === null ? 'true' : 'false'}
             className="fy-overlay__panel"
             onKeyDown={onKeyDown}
             ref={panel}
