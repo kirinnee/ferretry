@@ -263,6 +263,8 @@ if (root !== null)
         </div>
       </RouterProvider>
     ) : (
-      <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
+      <RouterProvider>
+        <PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />
+      </RouterProvider>
     ),
   );

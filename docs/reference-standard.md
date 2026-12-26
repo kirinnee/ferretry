@@ -151,7 +151,7 @@ something, a topic never does, and one sign for both made every topic read as a 
   - **A shell** drops an unquoted `#T12` and everything behind it. A command takes `T12`, without the sign, and prints commands so; a
     `fy topic` verb that was given no topic is an error that says this, and never picks one.
   - **YAML** reads ` #T12 …` outside quotes and `|` text as a comment. Where `fy` reads a document a ferret wrote (an item, a topic, a
-    task's patch) such a line is refused and named, and nothing is stored (`@ferretry/std/yaml-lost-words`). `# a real note` is fine, and
+    task's patch) such a line is refused and named, and nothing is stored (`lostWordsIn` in `packages/std/src/lost-words.ts`). `# a real note` is fine, and
     a machine's own configuration files are not read through this rule.
 
 ### The loop sigil is `~`

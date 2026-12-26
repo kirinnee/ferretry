@@ -131,7 +131,7 @@ export const showTopicHere = (at: {
   });
 
 /** The topic an address asks for beside a ferret's chat (`?topic=A12`). */
-export const topicOfAddress = (search: string): string | undefined => {
+const topicOfAddress = (search: string): string | undefined => {
   const named = new URLSearchParams(search).get('topic') ?? '';
   return /^A[1-9]\d{0,14}$/u.test(named) ? named : undefined;
 };

@@ -7,7 +7,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./yaml": "./src/yaml-text.ts",
-    "./yaml-lost-words": "./src/yaml-lost-words.ts",
     "./secret-reference": "./src/secret-reference.ts",
     "./compaction-line": "./src/compaction-line.ts",
     "./credential-words": "./src/credential-words/index.ts",

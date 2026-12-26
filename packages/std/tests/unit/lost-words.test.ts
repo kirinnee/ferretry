@@ -1,6 +1,6 @@
 /** Words YAML drops without a word (`#T3 …` outside quotes): named with their line; everything a person means as a comment, and every quoted or block text, stands. */
 import { describe, expect, test } from 'bun:test';
-import { lostWordsIn } from '../../src/yaml-lost-words.ts';
+import { lostWordsIn } from '../../src/lost-words.ts';
 import { readConfigText } from '../../src/yaml-text.ts';
 
 const lost = (text: string): string | undefined => lostWordsIn(text);

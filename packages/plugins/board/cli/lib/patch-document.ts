@@ -5,8 +5,7 @@
  * Read with YAML 1.2's core schema, as the configuration files are: `no`, `off`
  * and `yes` stay words, which matters when the document is mostly prose. Pure: text in, value or text out.
  */
-import { readConfigText } from '@ferretry/std/yaml';
-import { lostWordsIn } from '@ferretry/std/yaml-lost-words';
+import { lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { stringify } from 'yaml';
 import type { z } from 'zod';
 

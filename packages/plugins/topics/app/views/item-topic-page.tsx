@@ -32,7 +32,13 @@ export function createItemTopicPage(client: PluginClient) {
       <>
         <TopicTabBody docKey={props.docKey} tab={props.tab} tabs={props.tabs} />
         {daemon === undefined || topic === undefined ? null : (
-          <Button className="fy-topic__open" data-open-topic={topic} onClick={open} type="button" variant="quiet">
+          <Button
+            className="kt-btn--flush-start fy-topic__open"
+            data-open-topic={topic}
+            onClick={open}
+            type="button"
+            variant="quiet"
+          >
             <TopicMark /> Open topic
           </Button>
         )}

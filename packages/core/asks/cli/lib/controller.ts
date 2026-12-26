@@ -7,8 +7,7 @@ import {
   AskDocumentSchema,
   MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
-import { lostWordsIn } from '@ferretry/std/yaml-lost-words';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
 import { type BriefFile, composeAddRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
 import { resolveCardFlag } from './card-flag.ts';

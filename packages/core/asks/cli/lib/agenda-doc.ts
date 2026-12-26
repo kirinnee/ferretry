@@ -15,8 +15,7 @@ import {
   stripAskReferenceSigil,
   topicReference,
 } from '@ferretry/core-asks/contract/v2';
-import { documentYaml, readConfigText } from '@ferretry/std/yaml';
-import { lostWordsIn } from '@ferretry/std/yaml-lost-words';
+import { documentYaml, lostWordsIn, readConfigText } from '@ferretry/std/yaml';
 import { z } from 'zod';
 
 const ChangeReadSchema = z.object({
