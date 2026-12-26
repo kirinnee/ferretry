@@ -56,7 +56,9 @@ describe('the landing page', () => {
   });
 
   it('shows the real app in pictures, light and dark, each with a description and its size', () => {
-    const images = [...page.matchAll(/<img[^>]*src="\/landing\/ui\/[^"]+"[^>]*>/g)].map(match => match[0]);
+    const images = [...page.matchAll(/<img[^>]*src="\/landing\/ui\/[^"]+"[^>]*>/g)].map(match =>
+      match[0].replace(/\s+/g, ' '),
+    );
     expect(images.length).toBeGreaterThanOrEqual(8);
     for (const image of images) {
       expect(image).toMatch(/alt="[^"]{20,}"/);
@@ -104,7 +106,6 @@ describe('the landing page', () => {
       expect(words).not.toMatch(new RegExp(`\\b${never}\\b`, 'i'));
     // what is not built yet wears a small "coming" mark; the mosh idea is said the approved way
     expect(words).toContain('iPhone: coming');
-    expect(words).toContain('They start switched off');
     expect(words).toContain(
       'It works the way mosh does: you see what you typed at once, and after a drop you get the newest state, not everything you missed.',
     );

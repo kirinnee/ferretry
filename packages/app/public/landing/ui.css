@@ -86,11 +86,11 @@
     Roboto,
     sans-serif;
 }
-.logos .big li,
-.logos .big .tile {
+.logos .first li,
+.logos .first .tile {
   width: 164px;
 }
-.logos .big .tile {
+.logos .first .tile {
   height: 88px;
 }
 .logos .note,
@@ -187,9 +187,6 @@
   border-top: 13px solid var(--ink);
   border-bottom: 0;
 }
-.u-lane .u-cap.after {
-  margin: 12px 4px 0;
-}
 .u-feats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
@@ -283,8 +280,8 @@
   .logos .tile {
     height: 64px;
   }
-  .logos .big li,
-  .logos .big .tile {
+  .logos .first li,
+  .logos .first .tile {
     width: 140px;
   }
 }
@@ -352,24 +349,94 @@
   object-fit: cover;
   object-position: top;
 }
-/* Features of different heights sit in columns, each whole */
-@media (min-width: 761px) {
-  .u-feats {
-    display: block;
-    columns: 3;
-    column-gap: 26px;
-  }
-  .u-feat {
-    break-inside: avoid;
-    margin-bottom: 38px;
+
+/* Features: two columns on a laptop, each picture cut at a clean place and faded out beneath */
+:root {
+  --appbg: #fafafa;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --appbg: #0b0b0c;
   }
 }
+.logos ul {
+  align-items: flex-start;
+}
+.u-win.crop {
+  position: relative;
+}
+.u-win.crop::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 56px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--appbg));
+}
+.u-win.crop.mid::after {
+  display: none;
+}
+.u-win.crop.mid img {
+  object-position: center;
+}
 @media (min-width: 761px) {
-  .u-feats.c2 {
-    columns: 2;
-    column-gap: 40px;
+  .u-feats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 46px 44px;
+    align-items: start;
   }
-  .u-feats.c2 .u-win {
-    max-width: 460px;
+}
+.u-feat .u-win {
+  max-width: 520px;
+}
+.u-pack > .u-cap {
+  margin: 0 4px 14px;
+}
+.u-pack .u-lane .u-cap {
+  margin: 0 4px 14px;
+}
+.u-flow .u-cap {
+  margin: 0 4px 14px;
+}
+.u-flow .u-down {
+  margin: 14px 0 20px;
+}
+
+@media (max-width: 760px) {
+  /* a phone shows the pictures as wide as the screen allows: the app's own text stays readable */
+  .u-stage {
+    margin-inline: -20px;
+    padding: 16px 8px 22px;
+    border-radius: 0;
   }
+  .u-feat .u-win {
+    margin-inline: -12px;
+    max-width: none;
+  }
+  .u-win.crop.mid {
+    aspect-ratio: auto;
+  }
+  .u-win.crop.mid img {
+    height: auto;
+  }
+  .u-win.crop.mid::after {
+    display: none;
+  }
+}
+.u-two .u-lane {
+  display: flex;
+  flex-direction: column;
+}
+.u-two .u-win {
+  flex: 1;
+  background: var(--appbg);
+}
+.u-flow .u-chat {
+  aspect-ratio: 390 / 392;
+}
+.u-flow .u-chat img {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
 }
