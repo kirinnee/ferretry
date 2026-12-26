@@ -133,15 +133,18 @@ describe('create a project', () => {
       await tab.waitForSelector('[role="option"]');
       expect(await tab.locator('[role="option"]').count()).toBe(5);
       expect(await tab.innerText('[role="listbox"]')).toContain('Not installed');
-      // The third row (the machine's default is the second): its name is worked out from the runtimes and logins, so it is
-      // taken by place, and the page below records the runtime's wrapper, which the scene fixes.
+      // The third row (the machine's default is the second): taken by place, its name read off the row.
+      const chosen = ((await tab.locator('[role="option"]').nth(2).innerText()).split('\n')[0] ?? '').trim();
+      expect(chosen, 'the choice has a name').not.toBe('');
       await tab.locator('[role="option"]').nth(2).click();
       await tab.getByRole('button', { name: 'Adopt 2 worktrees' }).click();
       await tab.waitForSelector('[data-stray="done"]');
       await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="done"]');
-      expect(await tab.innerText('[data-done-runtime]')).toContain('claude-zai-glm');
+      expect(await tab.innerText('[data-done-runtime]')).toContain(chosen);
+      // The page says the name the person picked by, never the stored one.
+      expect(await tab.innerText('[data-done-runtime]')).not.toContain('claude-zai-glm');
       expect(await tab.innerText('[data-done-worktrees]')).toContain('2 adopted');
 
       await noSideways(tab);

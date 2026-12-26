@@ -41,6 +41,8 @@ export interface DefaultsSectionProps {
   /** The runtime picked (`''` is the machine's default). */
   readonly value: string;
   readonly onChange: (runtime: string) => void;
+  /** The name the picked choice shows, once the choices are read (`''` before): a page after this one says the same name. */
+  readonly onChosenName?: (name: string) => void;
   /** The runtime the project already names, once read: the page saves only what differs from it. */
   readonly onLoaded: (saved: string) => void;
   /** How many worktrees were adopted in all, after each one. */
@@ -80,6 +82,7 @@ export function DefaultsSection({
   daemon,
   value,
   onChange,
+  onChosenName,
   onLoaded,
   onAdopted,
   onBusy,
@@ -97,8 +100,8 @@ export function DefaultsSection({
   const ticket = useRef(0);
 
   // The page's callbacks are read when an answer arrives, so a new function from the page never starts a new read.
-  const latest = useRef({ onChange, onLoaded });
-  latest.current = { onChange, onLoaded };
+  const latest = useRef({ onChange, onLoaded, onChosenName });
+  latest.current = { onChange, onLoaded, onChosenName };
 
   const readAll = useCallback(() => {
     const mine = ++ticket.current;
@@ -182,6 +185,11 @@ export function DefaultsSection({
         : [],
     [runtimes, value],
   );
+  const chosenName = choices.find(choice => choice.value === value)?.label ?? '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the page's callback is read when the name changes, never a trigger
+  useEffect(() => {
+    latest.current.onChosenName?.(chosenName);
+  }, [chosenName]);
   const permission = harness === undefined ? undefined : mode[harness];
   const worktreeRoot = root !== null && 'path' in root ? worktreeRootOf(root.path, project) : undefined;
 

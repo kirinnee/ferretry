@@ -153,6 +153,10 @@ describe('Runtimes tab list', () => {
     expect(rowNames(view.container)).toEqual(['claude-default', 'codex-work']);
     const row = must(view.container.querySelector<HTMLElement>('[data-runtime-card="codex-work"]'), 'the row');
     expect(text(row, '[data-runtime-reason]')).toBe('Signed out');
+    // The ONE short name of the login, its tool as the badge, and the state beside them: never a composed "tool · source".
+    expect(text(row, '[data-runtime-row] .sr-only')).toBe('ChatGPT, Codex');
+    expect(text(row, '[data-runtime-harness]')).toBe('Codex');
+    expect(row.textContent).not.toContain('·');
     expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
     expect(row.querySelector('[data-runtime-help="sign-in"]')?.getAttribute('href')).toBe(
       '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins/codex-work',
@@ -160,6 +164,7 @@ describe('Runtimes tab list', () => {
     expect(row.querySelector('[data-disable-toggle]'), 'a switch is for what can start').toBeNull();
     const ready = must(view.container.querySelector<HTMLElement>('[data-runtime-card="claude-default"]'), 'ready');
     expect(ready.querySelector('[data-runtime-reason]')).toBeNull();
+    expect(text(ready, '[data-runtime-row] .sr-only')).toBe('Claude, Claude Code');
     expect(ready.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
   });
