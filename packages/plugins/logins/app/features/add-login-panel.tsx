@@ -30,7 +30,7 @@ import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
 import type { ActSink } from './step-act.ts';
-import { MachineSignIns, OtherTools, providersOfTool } from './other-tools.tsx';
+import { ToolTiles, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
@@ -483,20 +483,10 @@ function AddAnyLogin({
     );
   }
 
-  // The other tools (those that sign in with a login) and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
-  // so the two big buttons are not followed by a wall of 25 providers.
+  // The provider list: shown straight away inside a tool's own panel, and behind one fold on the full page, so the tools are not followed by
+  // a wall of 25 providers. The tools themselves stand on the page, never in the fold.
   const providers = (
     <>
-      {lock === undefined && catalog !== null && only === null ? (
-        <OtherTools
-          catalog={catalog}
-          onPick={key => {
-            const list = providersOfTool(catalog, key);
-            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
-            else setOnly(key);
-          }}
-        />
-      ) : null}
       {catalog === null ? (
         failure === null && <Loading kind="bar" label="Reading the providers…" />
       ) : (
@@ -523,8 +513,17 @@ function AddAnyLogin({
         </p>
       ) : null}
       {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
-      {/* Google Antigravity is a first-class tool: its own Sign in with Google sits here with Claude Code and Codex, not behind the fold. */}
-      {lock === undefined && catalog !== null ? <MachineSignIns catalog={catalog} /> : null}
+      {/* Every other tool stands here under Claude Code and Codex, in the one tool order, not behind the fold. */}
+      {lock === undefined && catalog !== null && only === null ? (
+        <ToolTiles
+          catalog={catalog}
+          onPick={key => {
+            const list = providersOfTool(catalog, key);
+            if (list.length === 1 && list[0] !== undefined) setChoosing(list[0].id);
+            else setOnly(key);
+          }}
+        />
+      ) : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}
@@ -537,7 +536,7 @@ function AddAnyLogin({
           open={moreOpen || only !== null}
           onToggle={event => setMoreOpen(event.currentTarget.open)}
         >
-          <summary className="cursor-pointer text-row font-semibold text-fg">Other tools and API keys</summary>
+          <summary className="cursor-pointer text-row font-semibold text-fg">API keys and providers</summary>
           <div className="fy-lg-groups mt-3">{providers}</div>
         </details>
       ) : (

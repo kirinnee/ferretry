@@ -5,8 +5,6 @@
  */
 import { describe, expect, test } from 'bun:test';
 import {
-  BUILTIN_ROW,
-  builtinRowOf,
   defaultPick,
   type Harness,
   hostToolsOf,
@@ -22,11 +20,10 @@ import {
   rowFacts,
   segmentsOf,
   statusLine,
-  tickedRows,
   withHarness,
   withProvider,
   withTicked,
-  withTickedRows,
+  withTickedKeys,
 } from '../../../app/features/agents/agents-model.ts';
 import { signsInHere } from '../../../app/features/sign-in/sign-in-model.ts';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
@@ -514,6 +511,33 @@ describe('the harnesses the page lists come from the registry', () => {
     ]);
   });
 
+  test('the seven stand in the one order whatever the registry gave, installed or not, and the rest follow', () => {
+    const keys = [
+      'dsh',
+      'ferretry-strict',
+      'copilot',
+      'fake-third',
+      'opencode',
+      'kiro',
+      'ferretry-free',
+      'antigravity',
+      'codex',
+      'claude-code',
+    ];
+    expect(listedHarnesses(keys.map(key => ({ key, label: key }))).map(harness => harness.key)).toEqual([
+      'claude-code',
+      'codex',
+      'antigravity',
+      'kiro',
+      'opencode',
+      'ferretry-free',
+      'ferretry-strict',
+      'copilot',
+      'dsh',
+      'fake-third',
+    ]);
+  });
+
   test('only an installed tool is ticked at first', () => {
     expect(defaultPick([HARNESSES[1]!, third, HARNESSES[0]!]).ticked).toEqual(['claude-code']);
     expect(defaultPick([HARNESSES[1]!, third]).ticked).toEqual([]);
@@ -615,15 +639,24 @@ describe('the built-in Ferretry harness: one row for both keys', () => {
     expect(defaultPick(FERRETRY).ticked).toEqual(['ferretry-free', 'ferretry-strict']);
   });
 
-  test('the row says "Nothing to install" and "Built in", whatever the install fact, and carries no plan', () => {
+  test('each row says how it differs, and "Nothing to install", and carries no plan', () => {
+    const [free, strict] = FERRETRY as readonly [Harness, Harness];
     for (const harness of FERRETRY) {
       const facts = rowFacts(harness, undefined, false);
-      expect(facts.value).toBe('Nothing to install');
       expect(facts.statusLabel).toBe('Built in');
       expect(facts.disabled).toBe(false);
       expect(facts.plan).toBeUndefined();
     }
-    expect(rowFacts({ key: 'ferretry-free', label: 'Ferretry' }, undefined, false).value).toBe('Nothing to install');
+    expect(rowFacts(free, undefined, false).value).toBe(
+      'Short instructions and one tool, the terminal. Nothing to install.',
+    );
+    expect(rowFacts(strict, undefined, false).value).toBe(
+      'Full instructions and a fixed set of tools. Nothing to install.',
+    );
+    // Before the install fact has arrived, they are still tickable and need nothing.
+    const unknown = rowFacts({ key: 'ferretry-free', label: 'Ferretry Free' }, undefined, false);
+    expect(unknown.disabled).toBe(false);
+    expect(unknown.value).toContain('Nothing to install');
   });
 
   test('ticking Ferretry installs nothing, even when a scan wrongly offered a plan', () => {
@@ -633,19 +666,16 @@ describe('the built-in Ferretry harness: one row for both keys', () => {
     expect(installTargets(defaultPick(NONE_FOUND), NONE_FOUND, hosts)).toEqual([]);
   });
 
-  test('one row covers both keys: ticking or unticking it moves both, and the run walks both', () => {
-    expect(builtinRowOf(NONE_FOUND)).toEqual({ id: BUILTIN_ROW, keys: ['ferretry-free', 'ferretry-strict'] });
-    expect(tickedRows(defaultPick(NONE_FOUND), NONE_FOUND)).toEqual([BUILTIN_ROW]);
-    const off = withTickedRows(defaultPick(NONE_FOUND), [], NONE_FOUND);
+  test('Free and Strict are two rows, each ticked on its own, and the run walks the ones ticked', () => {
+    expect(defaultPick(NONE_FOUND).ticked).toEqual(['ferretry-free', 'ferretry-strict']);
+    const off = withTickedKeys(defaultPick(NONE_FOUND), []);
     expect(off.ticked).toEqual([]);
     expect(off.decided).toBe(true);
-    const on = withTickedRows(off, [BUILTIN_ROW, 'claude-code'], NONE_FOUND);
-    expect(on.ticked).toEqual(['claude-code', 'ferretry-free', 'ferretry-strict']);
-    expect(segmentsOf(on, [], NONE_FOUND).on).toEqual(['claude-code', 'ferretry-free', 'ferretry-strict']);
-  });
-
-  test('a machine whose registry lists neither key has no built-in row', () => {
-    expect(builtinRowOf(HARNESSES)).toBeUndefined();
+    const strictOnly = withTickedKeys(off, ['ferretry-strict']);
+    expect(segmentsOf(strictOnly, [], NONE_FOUND).on).toEqual(['ferretry-strict']);
+    const on = withTickedKeys(off, ['claude-code', 'ferretry-free']);
+    expect(segmentsOf(on, [], NONE_FOUND).on).toEqual(['claude-code', 'ferretry-free']);
+    expect(statusLine(on, [], NONE_FOUND, {}, () => false)).toBe('2 selected');
   });
 
   describe('while the harness has not been built (the stub answers found: false)', () => {
@@ -667,9 +697,14 @@ describe('the built-in Ferretry harness: one row for both keys', () => {
       ...STUB,
     ];
 
-    test('no built-in row is offered', () => {
-      expect(builtinRowOf(FRESH)).toBeUndefined();
-      expect(tickedRows(defaultPick(FRESH), FRESH)).toEqual([]);
+    test('each row is listed, cannot be ticked, and says why', () => {
+      for (const key of ['ferretry-free', 'ferretry-strict']) {
+        const harness = FRESH.find(each => each.key === key) as Harness;
+        const facts = rowFacts(harness, undefined, false);
+        expect(facts.disabled).toBe(true);
+        expect(facts.value).toBe('The Ferretry harness is not built yet.');
+      }
+      expect(defaultPick(FRESH).ticked).toEqual([]);
     });
 
     test('it is never ticked: a fresh machine ticks nothing, so Next stays held as before', () => {
@@ -677,15 +712,14 @@ describe('the built-in Ferretry harness: one row for both keys', () => {
       expect(defaultPick(STUB).ticked).toEqual([]);
     });
 
-    test('a harness that has not answered yet is not offered either', () => {
+    test('a harness that has not answered yet is listed and not ticked while another tool is being checked', () => {
       const unknown: readonly Harness[] = [{ key: 'ferretry-free', label: 'Ferretry (free)' }, ...FRESH.slice(0, 2)];
-      expect(builtinRowOf(unknown)).toBeUndefined();
       expect(defaultPick(unknown).ticked).toEqual([]);
     });
 
-    test('only the key that reports found is offered', () => {
+    test('only the key that reports found is ticked', () => {
       const half: readonly Harness[] = [FERRETRY[0] as Harness, STUB[1] as Harness];
-      expect(builtinRowOf(half)).toEqual({ id: BUILTIN_ROW, keys: ['ferretry-free'] });
+      expect(defaultPick(half).ticked).toEqual(['ferretry-free']);
     });
   });
 });

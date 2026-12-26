@@ -14,7 +14,6 @@ import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { LOGIN_ACTION_LABEL, type LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
-import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import type { BuiltinRuntimesAnswer } from './builtin-runtimes.ts';
 import { MachineSignIn, programOf } from './machine-sign-in.tsx';
 import {
@@ -27,6 +26,7 @@ import {
   offersKey,
   offersSignIn,
   rowsOf,
+  BUILTIN_ROW,
 } from './sign-in-model.ts';
 
 type Read =

@@ -1,6 +1,7 @@
 /**
  * "WHICH AI TOOLS SHOULD YOUR FERRETS USE?" (the first page of setup): one ChoiceList (choose-many) of every harness the daemon's
- * registry lists, in two groups: "On this computer" (installed, and ticked) and "More tools" (not installed, or still being checked).
+ * registry lists, in ONE list with no group words, in the one tool order (logins/contract/tool-order.ts): installed or not changes only
+ * what a row says, never its place. Ferretry Free and Ferretry Strict are two rows, each ticked on its own.
  * Each row carries ONE value line that is a fact: its version, or how it gets here. A tool whose install fact has not arrived says
  * "Checking…" and the page asks the registry once more shortly after (never a loop). A ticked tool that is not installed and that
  * Ferretry can install is installed when Next is pressed; a tool Ferretry has no install step for says how to get it and is left
@@ -13,8 +14,6 @@ import { ChoiceList, type ChoiceListGroup, type ChoiceListOption } from '@ferret
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  BUILTIN_ROW,
-  BUILTIN_TITLE,
   type Harness,
   type HostTool,
   type Pick,
@@ -24,7 +23,6 @@ import {
   isChecking,
   isEmptyPick,
   isInstalled,
-  isOffered,
   isRecommended,
   listedHarnesses,
   memoryOfPick,
@@ -33,10 +31,9 @@ import {
   withTicked,
   rowFacts,
   statusLine,
-  tickedRows,
   withHarness,
   withProvider,
-  withTickedRows,
+  withTickedKeys,
 } from './agents-model.ts';
 import { signsInHere } from '../sign-in/sign-in-model.ts';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
@@ -121,7 +118,7 @@ function HarnessChoice({
   );
 }
 
-/** The two groups of tools. Only a group with a row is drawn, so a machine with nothing found shows one plain list. */
+/** The ONE list of tools, in tool order: no group words, an installed tool and one that is not standing side by side. */
 function toolGroups(
   installed: readonly Harness[],
   hosts: Readonly<Record<string, HostTool>>,
@@ -142,19 +139,8 @@ function toolGroups(
           : { status: facts.status, ...(facts.statusLabel === undefined ? {} : { statusLabel: facts.statusLabel }) }),
     };
   };
-  const listed = listedHarnesses(installed);
-  const tools = listed.filter(harness => !isBuiltin(harness));
-  // ONE row covers both built-in keys; its words are the first key's (both say the same thing).
-  const builtin = listed.find(isOffered);
-  return [
-    { id: 'here', label: 'On this computer', options: tools.filter(isInstalled).map(option) },
-    { id: 'more', label: 'More tools', options: tools.filter(harness => !isInstalled(harness)).map(option) },
-    {
-      id: 'builtin',
-      label: 'Built in',
-      options: builtin === undefined ? [] : [{ ...option(builtin), id: BUILTIN_ROW, title: BUILTIN_TITLE }],
-    },
-  ].filter(group => group.options.length > 0);
+  const options = listedHarnesses(installed).map(option);
+  return options.length === 0 ? [] : [{ id: 'tools', label: 'AI tools', options }];
 }
 
 /** The page over the pick and the catalog read it is handed (the real page hands the run's). */
@@ -184,8 +170,8 @@ function AgentsChoices({
         mode="many"
         label="Which AI tools should your ferrets use?"
         groups={groups}
-        value={tickedRows(pick, installed)}
-        onChange={ids => onPick(withTickedRows(pick, ids, installed))}
+        value={pick.ticked}
+        onChange={ids => onPick(withTickedKeys(pick, ids))}
         disabled={busy}
         {...(othersOpen
           ? {}

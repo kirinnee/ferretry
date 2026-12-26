@@ -14,8 +14,8 @@ import {
 import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { OnboardingEndpoints } from '../../../contract/index.ts';
-import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
+import { BUILTIN_ROW } from './sign-in-model.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */

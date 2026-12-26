@@ -7,6 +7,7 @@
  * offers) and comes back picked; a login that needs sign-in is signed in under it the same way.
  */
 
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { ChevronLeft } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { harnessName } from '../../../../contract/harness-words.ts';
@@ -125,7 +126,10 @@ export function AddRuntimeForm({
   const ordered = HARNESSES.flatMap(harness => logins.filter(item => item.harness === harness));
   const credentials: readonly PickableLogin[] = [
     ...ordered,
-    ...logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
+    ...inToolOrder(
+      logins.filter(login => !ordered.includes(login) && login.harnesses.some(key => registered.has(key))),
+      login => login.harness,
+    ),
     // A tool whose own CLI holds the machine's sign-in has no login record: it is picked here by what the machine says of it.
     ...machineSignInLogins(machine),
   ];
@@ -139,7 +143,8 @@ export function AddRuntimeForm({
   const installed = (key: HarnessKind): boolean => harnessInstalled(machine, key);
   const usable = credential === undefined ? [] : credentialHarnesses(credential).filter(key => registered.has(key));
   const here = usable.filter(installed);
-  const harnesses = here.length === 0 ? usable : here;
+  // The one tool order (Logins' tool-order.ts), whether the tool is here or not.
+  const harnesses = inToolOrder(here.length === 0 ? usable : here, key => key);
   const onLogin = (key: HarnessKind, all: readonly RuntimeView[]) =>
     all.find(item => item.credential.id === credential?.id && item.harness === key);
   const harness = harnesses.length === 1 ? harnesses[0] : harnesses.find(key => key === draft.harness);

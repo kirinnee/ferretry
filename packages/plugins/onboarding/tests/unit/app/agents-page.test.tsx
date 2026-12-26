@@ -124,14 +124,34 @@ const settle = (ms = 30): Promise<void> =>
   });
 
 describe('Which AI tools should your ferrets use?', () => {
-  it('lists the registry in two groups: installed on this computer first, then the rest', async () => {
+  it('lists the registry in ONE list with no group words: installed or not changes only what a row says', async () => {
     await mountPage();
     expect(rows()).toEqual(['claude-code', 'codex']);
     expect(
       [...(view?.container.querySelectorAll('[data-group]') ?? [])].map(group => group.getAttribute('data-group')),
-    ).toEqual(['here', 'more']);
-    expect(view?.container.textContent).toContain('On this computer');
-    expect(view?.container.textContent).toContain('More tools');
+    ).toEqual(['tools']);
+    expect(view?.container.textContent).not.toContain('On this computer');
+    expect(view?.container.textContent).not.toContain('More tools');
+    expect(view?.container.textContent).not.toContain('Built in');
+  });
+
+  it('keeps every tool in the one tool order, an uninstalled one between installed ones', async () => {
+    const missing = (key: string, label: string): Harness => ({
+      key,
+      label,
+      install: { found: false, reason: `${label} is not installed` },
+    });
+    await mountPage({
+      list: async () => [
+        missing('opencode', 'OpenCode'),
+        missing('antigravity', 'Google Antigravity'),
+        INSTALLED[0] as Harness,
+        missing('kiro', 'Kiro'),
+        { key: 'ferretry-strict', label: 'Ferretry Strict', install: { found: true, version: '5' } },
+        { key: 'ferretry-free', label: 'Ferretry Free', install: { found: true, version: '5' } },
+      ],
+    });
+    expect(rows()).toEqual(['claude-code', 'antigravity', 'kiro', 'opencode', 'ferretry-free', 'ferretry-strict']);
   });
 
   it('ticks a tool iff it is installed: Claude Code is, Codex (not installed) is not', async () => {
@@ -954,22 +974,36 @@ describe('the built-in Ferretry row', () => {
     ...FERRETRY,
   ];
 
-  it('shows ONE row "Ferretry (built in)" with "Nothing to install" for both keys', async () => {
+  it('shows TWO rows, Free and Strict, each saying how it differs and that nothing is to be installed', async () => {
     await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
-    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry']);
-    expect(rowText('ferretry')).toContain('Ferretry (built in)');
-    expect(rowText('ferretry').toLowerCase()).toContain('nothing to install');
+    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry-free', 'ferretry-strict']);
+    expect(rowText('ferretry-free')).toContain('Short instructions and one tool, the terminal.');
+    expect(rowText('ferretry-strict')).toContain('Full instructions and a fixed set of tools.');
+    for (const key of ['ferretry-free', 'ferretry-strict'])
+      expect(rowText(key).toLowerCase()).toContain('nothing to install');
+  });
+
+  it('ticks and unticks each on its own', async () => {
+    const { memory } = await mountPage({ list: async () => NONE_FOUND });
+    expect(box('ferretry-free').checked).toBe(true);
+    expect(box('ferretry-strict').checked).toBe(true);
+    await interact(() => box('ferretry-free').click());
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'ferretry-strict' });
   });
 
   it('is ticked when neither Claude Code nor Codex is found, and walks both Ferretry keys', async () => {
     const { memory } = await mountPage({ list: async () => NONE_FOUND });
-    expect(box('ferretry').checked).toBe(true);
+    expect(box('ferretry-free').checked).toBe(true);
+    expect(box('ferretry-strict').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'ferretry-free,ferretry-strict', agentsOff: 'claude-code,codex' });
   });
 
   it('is not ticked when one of them is found', async () => {
     const { memory } = await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
-    expect(box('ferretry').checked).toBe(false);
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(false);
     expect(box('claude-code').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'claude-code' });
   });
@@ -980,7 +1014,7 @@ describe('the built-in Ferretry row', () => {
       list: async () => NONE_FOUND,
       install: async targets => void installs.push(targets),
     });
-    expect(box('ferretry').checked).toBe(true);
+    expect(box('ferretry-free').checked).toBe(true);
     await held.save?.();
     expect(installs).toEqual([]);
     expect(pageText()).not.toContain('Installing…');
@@ -988,8 +1022,10 @@ describe('the built-in Ferretry row', () => {
 
   it('unticking it, with nothing else ticked, holds Next like any empty pick', async () => {
     await mountPage({ list: async () => NONE_FOUND });
-    await interact(() => box('ferretry').click());
-    expect(box('ferretry').checked).toBe(false);
+    await interact(() => box('ferretry-free').click());
+    await interact(() => box('ferretry-strict').click());
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(false);
     await expect(held.save?.()).rejects.toThrow();
   });
 
@@ -1016,10 +1052,11 @@ describe('the built-in Ferretry row', () => {
       ...STUB,
     ];
 
-    it('shows no built-in row and ticks nothing on a fresh machine', async () => {
+    it('lists both rows, cannot tick them and says why, and ticks nothing on a fresh machine', async () => {
       const { memory } = await mountPage({ list: async () => FRESH });
-      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
-      expect(pageText()).not.toContain('Ferretry (built in)');
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry-free', 'ferretry-strict']);
+      expect(box('ferretry-free').disabled).toBe(true);
+      expect(rowText('ferretry-free')).toContain('The Ferretry harness is not built yet.');
       expect(box('claude-code').checked).toBe(false);
       expect(memory).not.toMatchObject({ agentsOn: expect.stringContaining('ferretry') });
     });
@@ -1030,9 +1067,9 @@ describe('the built-in Ferretry row', () => {
       await expect(held.save?.()).rejects.toThrow();
     });
 
-    it('does not offer the row beside an installed tool either', async () => {
+    it('says the same beside an installed tool', async () => {
       await mountPage({ list: async () => [...INSTALLED, ...STUB] });
-      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(box('ferretry-strict').disabled).toBe(true);
       expect(box('claude-code').checked).toBe(true);
     });
   });

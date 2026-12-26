@@ -16,9 +16,24 @@
  * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
  * sign in, and Next is refused while any ticked tool has no login that works (Skip for now is the frame's and never asks).
  */
-import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView, loginWayOf } from '@ferretry/plugin-logins/contract';
+import {
+  HARNESS_SIGN_IN_SLOTS,
+  inToolOrder,
+  type LoginList,
+  type LoginView,
+  loginWayOf,
+} from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
-import { BUILTIN_ROW, BUILTIN_TITLE, isBuiltin, isOffered } from '../agents/agents-model.ts';
+import { isBuiltin, isOffered } from '../agents/agents-model.ts';
+
+/**
+ * The id of the ONE sign-in row for Ferretry's own agent. The setup's tool list has two rows (Free and Strict), but both take the same
+ * login (a key or an endpoint), so this page asks for it once, standing where Ferretry Free stands in the tool order.
+ */
+export const BUILTIN_ROW = 'ferretry';
+
+/** The sign-in row's title: the product's own agent, which takes a key and nothing else. */
+export const BUILTIN_TITLE = 'Ferretry (built in)';
 
 /** The login kinds that are a subscription sign-in (a Claude / ChatGPT account), as opposed to a key, proxy or endpoint. */
 const SUBSCRIPTION_KINDS: readonly string[] = ['anthropic', 'openai'];
@@ -154,19 +169,22 @@ export function tickedKeys(
   return tools.filter(tool => keys.includes(tool.key) && hasRow(tool)).map(tool => tool.key);
 }
 
-/** The rows of the page, in the order the registry lists the tools. */
+/** The rows of the page, in the one tool order (the built-in agent's one row where Ferretry Free stands). */
 export function rowsOf(
   tools: readonly HarnessView[],
   memory: Readonly<Record<string, unknown>>,
   list: LoginList,
 ): readonly SignInRow[] {
   const ticked = tickedKeys(memory, tools);
-  const shown = tools.filter(tool => ticked.includes(tool.key));
+  const shown = inToolOrder(
+    tools.filter(tool => ticked.includes(tool.key)),
+    tool => tool.key,
+  );
   const builtin = shown.filter(isBuiltin);
-  return [
-    ...shown.filter(tool => !isBuiltin(tool)).map(tool => rowOf(tool, list)),
-    ...(builtin.length === 0 ? [] : [builtinRowOf(builtin, list)]),
-  ];
+  return shown.flatMap((tool, place) => {
+    if (!isBuiltin(tool)) return [rowOf(tool, list)];
+    return shown.findIndex(isBuiltin) === place ? [builtinRowOf(builtin, list)] : [];
+  });
 }
 
 /** A row that needs the person: anything but a login that works. */

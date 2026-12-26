@@ -236,6 +236,15 @@ describe('the built-in Ferretry row', () => {
     expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
   });
 
+  it('stands where Ferretry Free stands in the one tool order, whatever order the registry gave', () => {
+    const rows = rowsOf(
+      [...BOTH, { key: 'claude-code', label: 'Claude Code' }],
+      { agentsOn: 'claude-code,ferretry-free,ferretry-strict' },
+      list(),
+    );
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+  });
+
   it('a not-offered row (the stub) has no row at all', () => {
     expect(rowsOf([STUB], { agentsOn: 'ferretry-free' }, list())).toEqual([]);
   });
