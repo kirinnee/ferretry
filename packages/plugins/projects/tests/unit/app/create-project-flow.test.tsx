@@ -159,7 +159,7 @@ describe('Create a project', () => {
     const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: () => new Promise(() => {}) })));
     await createAt(mounted);
     expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
-    expect(button(mounted, 'Next').disabled).toBe(true);
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('a failed read of the accounts never leaves a dead page: Next is lit and goes on', async () => {
@@ -169,7 +169,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-create-accounts-error]') !== null, 'the read failure');
     expect(mounted.container.querySelector('[data-github-missing]')).toBeNull();
-    expect(button(mounted, 'Next').disabled).toBe(false);
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
     await press(button(mounted, 'Next'));
     await step(mounted, 'defaults');
   });
@@ -179,7 +179,7 @@ describe('Create a project', () => {
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
     expect(mounted.container.querySelector('[data-github-missing]')?.textContent).toBe('Link an account first.');
-    expect(button(mounted, 'Next').disabled).toBe(true);
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('says there is nothing to set when the repos are not on GitHub, and Next is just Next', async () => {
