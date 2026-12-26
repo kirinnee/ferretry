@@ -95,6 +95,7 @@ describe('the layout settings', () => {
       'ferrets',
       'agenda',
       'projects',
+      'status',
       'insights',
       'settings',
     ]);

@@ -1152,7 +1152,7 @@ describe('describeClone', () => {
       'Copies 8 components, 1 model set, 2 profiles and 3 runtimes from studio-mac.',
       '1 component from studio-mac can make work-linux run something: MCP servers, hooks and settings start programs when an agent launches, and instructions and skills are text an agent follows. Everything each one carries is listed here; leave out any you don’t trust.',
       'Runs: settings/flags — Launch flag: --verbose',
-      "Doesn't copy 2 logins: each becomes an empty slot on work-linux that needs sign-in, and its runtimes keep pointing at it — person@example.test (used by 1 runtime), work (used by 2 runtimes).",
+      "Doesn't copy 2 logins: each becomes an empty slot on work-linux that needs sign-in, and its runtimes keep pointing at it — claude-you (used by 1 runtime), work (used by 2 runtimes).",
       "Doesn't copy history: past sessions stay on studio-mac.",
     ]);
   });
@@ -1860,7 +1860,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
         outcome: 'ask',
         harness: 'claude',
         target: 'claude-you',
-        name: 'sam@example.test',
+        name: 'claude-you',
         candidates: ['claude-a', 'claude-b'],
         runtimes: ['claude-default'],
       },

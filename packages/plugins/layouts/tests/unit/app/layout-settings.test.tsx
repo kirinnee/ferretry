@@ -188,7 +188,7 @@ describe('the Layout tab', () => {
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Move Ferrets later').click());
     await settle();
-    expect(script.calls).toEqual(['set nav.items agenda,ferrets,projects,insights,settings + set nav.hidden ']);
+    expect(script.calls).toEqual(['set nav.items agenda,ferrets,projects,status,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -206,7 +206,7 @@ describe('the Layout tab', () => {
     expect(script.calls).toEqual([]);
     await key('Enter');
     await settle();
-    expect(script.calls).toEqual(['set nav.items ferrets,projects,agenda,insights,settings + set nav.hidden ']);
+    expect(script.calls).toEqual(['set nav.items ferrets,projects,agenda,status,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -216,7 +216,9 @@ describe('the Layout tab', () => {
     await settle();
     await interact(() => press(list(view.container, 'nav.items'), 'Hide Projects').click());
     await settle();
-    expect(script.calls).toEqual(['set nav.items ferrets,agenda,projects,insights,settings + set nav.hidden projects']);
+    expect(script.calls).toEqual([
+      'set nav.items ferrets,agenda,projects,status,insights,settings + set nav.hidden projects',
+    ]);
     const nav = list(view.container, 'nav.items');
     expect(
       [...nav.querySelectorAll('button')].some(
@@ -257,7 +259,7 @@ describe('the Layout tab', () => {
     expect(row.textContent).toContain('Projects');
     await interact(() => press(list(view.container, 'nav.items'), 'Show Projects').click());
     await settle();
-    expect(script.calls).toEqual(['set nav.items ferrets,agenda,projects,insights,settings + set nav.hidden ']);
+    expect(script.calls).toEqual(['set nav.items ferrets,agenda,projects,status,insights,settings + set nav.hidden ']);
     await view.unmount();
   });
 
@@ -288,7 +290,7 @@ describe('the Layout tab', () => {
     await interact(() => press(list(bare.container, 'phone.nav.items'), 'Hide Projects').click());
     await settle();
     expect(alone.calls).toEqual([
-      'set phone.nav.items ferrets,agenda,projects,insights,settings + set phone.nav.hidden projects',
+      'set phone.nav.items ferrets,agenda,projects,status,insights,settings + set phone.nav.hidden projects',
     ]);
     await bare.unmount();
   });
@@ -630,7 +632,7 @@ describe('the Layout tab', () => {
     await interact(() => document.dispatchEvent(point('pointerup', 130)));
     await settle();
     expect(script.calls).toHaveLength(1);
-    expect(script.calls[0]).toContain('set nav.items agenda,projects,ferrets,insights');
+    expect(script.calls[0]).toContain('set nav.items agenda,projects,ferrets,status,insights');
     await view.unmount();
   });
 

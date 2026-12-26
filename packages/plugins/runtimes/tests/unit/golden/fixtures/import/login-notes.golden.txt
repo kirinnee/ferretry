@@ -7,7 +7,7 @@
       "login":
         "email": "person@example.test"
         "state": "signed-in"
-      "note": "Login · person@example.test. Ferretry and your own `claude` share this login: signing out in one signs out both."
+      "note": "Login · your login Ferretry and your own `claude` share this login: signing out in one signs out both."
     }
     {
       "credential":
@@ -23,7 +23,7 @@
       "login":
         "email": "person@example.test"
         "state": "refresh-due"
-      "note": "Login · person@example.test · Refresh due. Ferretry renews it the first time you launch."
+      "note": "Login · your login · Refresh due. Ferretry renews it the first time you launch."
     }
     {
       "credential":
@@ -90,7 +90,7 @@
       "login":
         "email": "person@example.test"
         "state": "signed-in"
-      "note": "Login · person@example.test. Ferretry and your own `codex` share this login: signing out in one signs out both."
+      "note": "Login · your login Ferretry and your own `codex` share this login: signing out in one signs out both."
     }
     {
       "credential":
@@ -106,7 +106,7 @@
       "login":
         "email": "person@example.test"
         "state": "refresh-due"
-      "note": "Login · person@example.test · Refresh due. Ferretry renews it the first time you launch."
+      "note": "Login · your login · Refresh due. Ferretry renews it the first time you launch."
     }
     {
       "credential":
