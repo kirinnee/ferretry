@@ -75,10 +75,10 @@ const OPEN_ALL = [
 ];
 // `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
 const MORE = [
-  row(8, { type: 'agenda', title: 'Rename the Inbox filter to Needs you?' }),
+  row(8, { type: 'agenda', title: 'The Inbox filter was renamed to Needs you: read the note' }),
   row(9, { type: 'review', title: 'Read the three-line summary of last night’s run' }),
-  row(10, { type: 'agenda', title: 'Use the shorter list at 390 as the default?' }),
-  row(11, { type: 'agenda', title: 'Keep the swipe pill on the first row?' }),
+  row(10, { type: 'agenda', title: 'The shorter list at 390 is the default now: read the note' }),
+  row(11, { type: 'agenda', title: 'The swipe pill stays on the first row: read the note' }),
 ];
 const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
 const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;

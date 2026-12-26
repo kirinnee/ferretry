@@ -90,6 +90,22 @@ describe('the Inbox filters', () => {
     row(9),
   ];
 
+  it('count Needs you by the ONE rule the nav badge and the chip above the message box use, over a mix of every kind of row', () => {
+    const mix = [
+      row(1, { urgency: 3 }), // a Request
+      row(2, { type: 'input' }), // a Request
+      row(3, { type: 'choice' }), // a question
+      row(4, { type: 'agenda', gotIt: 'first' }), // a Got it
+      row(5, { type: 'notice' }), // a notice: updates, never needs you
+      row(6, { type: 'topic' }), // a topic asks nothing
+      row(7, { waiting: 'snoozed' }), // put off
+      row(8, { waiting: 'ferret' }), // resting with the ferret
+      row(9, { state: 'answered' }), // closed
+    ];
+    expect(inboxCounts(mix).needs).toBe(needsYouCount(mix));
+    expect(needsYouCount(mix)).toBe(4);
+  });
+
   it('put the Got its after the questions under Needs you, and count them', () => {
     const mixed = [row(1, { gotIt: 'first' }), row(2), row(3, { gotIt: 'again' })];
     expect(ids(inboxRows(mixed, 'needs'))).toEqual(['A2', 'A1', 'A3']);
