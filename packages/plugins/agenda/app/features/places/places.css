@@ -94,6 +94,10 @@
   content: none;
 }
 .fy-topic-text {
+  /* A word in the quiet line, not a tall touch button: the whole row is the big target. */
+  min-height: 0;
+  height: auto;
+  line-height: inherit;
   background: none;
   border: 0;
   padding: 0;
