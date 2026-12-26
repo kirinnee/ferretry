@@ -1,17 +1,17 @@
-import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectLanesPath, projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectsPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
 import type { FolderPresence } from '../move-folder/use-folder-present.ts';
 import { isArchived } from '../archive/archive-model.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
-import { HeaderFacts } from './header-facts.tsx';
+import { ProjectMore } from './project-more.tsx';
 
 /**
- * THE HEAD OF A PROJECT'S PAGE: the way back, the name (with the pin and the switch sheet), the facts under it and the
- * three things you do from here: Settings, Edit lanes, Start a ferret. Pure drawing over what the page read.
+ * THE HEAD OF A PROJECT'S PAGE, ONE LINE (J1): the way back, the name (with the pin and the switch sheet), Start a ferret here and the
+ * three dots, where the handle, the facts, Settings and Edit lanes went (`project-more.tsx`). A warning about the folder shows
+ * under the line only when there is one. Pure drawing over what the page read.
  */
 export function ProjectHeader({
   client,
@@ -37,94 +37,67 @@ export function ProjectHeader({
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
 }) {
+  const archived = isArchived(project);
+  // The sentence under the button is said only when it has something to warn about: "Starts in this project's folder" was every day's news.
+  const note = archived
+    ? 'Unarchive it to start a ferret'
+    : folder === 'missing'
+      ? 'The folder is missing: point the project at it first'
+      : folder === 'checking'
+        ? 'Checking that the folder is there…'
+        : folder === 'failed'
+          ? 'Could not check the folder, so a ferret cannot start yet.'
+          : undefined;
   return (
-    <div className="flex flex-wrap items-start justify-between gap-md border-b border-border-strong pb-panel">
-      <div className="grid min-w-0 gap-xs">
+    <div className="grid min-w-0 gap-xs border-b border-border-strong pb-xs" data-project-head="">
+      <div className="flex min-w-0 items-center gap-sm">
         <button
-          className="w-fit text-meta text-muted hover:text-fg"
+          aria-label="Back to Projects"
+          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-muted hover:text-fg sm:min-h-0 sm:min-w-0"
           type="button"
           onClick={() => onBack(projectsPath(daemon))}
         >
-          <ArrowLeft size={14} aria-hidden="true" /> Back to Projects
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span className="sr-only">Back to Projects</span>
         </button>
-        <ProjectSwitchHeading
-          client={client}
-          daemon={daemon}
-          project={project}
-          target={id => projectPath(daemon, id)}
-          onNavigate={onNavigate}
-          className="m-0 font-display text-display font-bold tracking-display"
-        />
-        {project.handle === undefined ? null : (
-          // The mark to paste into any message, written out and with a copy right beside it: copying needs no chat to be open.
-          <div className="flex min-w-0 items-center gap-xs text-meta text-muted">
-            <span className="min-w-0 font-mono [overflow-wrap:anywhere]" data-project-handle={project.handle}>
-              +{project.handle}
-            </span>
-            <CopyButton
-              label={`Copy +${project.handle}`}
-              text={`+${project.handle}`}
-              touch
-              write={browserClipboardWriter()}
-            />
-          </div>
-        )}
-        <HeaderFacts project={project} />
-      </div>
-      <div className="flex min-w-0 max-w-full flex-wrap items-start gap-md">
-        <button
-          className="kt-btn kt-btn--sm"
-          type="button"
-          data-project-settings-link={project.id}
-          onClick={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
-        >
-          Settings
-        </button>
-        {boardOffered && (
-          <button
-            className="kt-btn kt-btn--sm"
-            type="button"
-            data-project-lanes-link={project.id}
-            onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
-          >
-            Edit lanes
-          </button>
-        )}
-        <div className="grid min-w-0 max-w-full justify-items-start gap-1">
-          <button
-            className="kt-btn min-h-[44px] max-w-full justify-center"
-            style={{ height: 'auto' }}
-            data-project-start=""
-            data-variant="primary"
-            disabled={isArchived(project) || folder !== 'present'}
-            type="button"
-            onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
-          >
-            Start a ferret here
-          </button>
-          <p className="m-0 text-meta text-muted" data-project-start-note={folder}>
-            {isArchived(project)
-              ? 'Unarchive it to start a ferret'
-              : folder === 'missing'
-                ? 'The folder is missing: point the project at it first'
-                : folder === 'checking'
-                  ? 'Checking that the folder is there…'
-                  : folder === 'failed'
-                    ? 'Could not check the folder, so a ferret cannot start yet.'
-                    : 'Starts in this project’s folder'}
-          </p>
-          {folder === 'failed' && !isArchived(project) && (
-            <button
-              className="kt-btn kt-btn--sm"
-              type="button"
-              data-project-folder-recheck=""
-              onClick={onCheckFolderAgain}
-            >
-              Check again
-            </button>
-          )}
+        <div className="min-w-0 flex-1">
+          <ProjectSwitchHeading
+            client={client}
+            daemon={daemon}
+            project={project}
+            target={id => projectPath(daemon, id)}
+            onNavigate={onNavigate}
+            className="m-0 truncate font-display text-title font-bold tracking-display"
+          />
         </div>
+        <button
+          className="kt-btn kt-btn--sm min-h-[44px] shrink-0 sm:min-h-0"
+          style={{ height: 'auto' }}
+          data-project-start=""
+          data-variant="primary"
+          disabled={archived || folder !== 'present'}
+          type="button"
+          onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
+        >
+          Start a ferret here
+        </button>
+        <ProjectMore daemon={daemon} project={project} boardOffered={boardOffered} onNavigate={onNavigate} />
       </div>
+      {note === undefined ? null : (
+        <p className="m-0 text-meta text-muted" data-project-start-note={folder}>
+          {note}
+        </p>
+      )}
+      {folder === 'failed' && !archived && (
+        <button
+          className="kt-btn kt-btn--sm w-fit"
+          type="button"
+          data-project-folder-recheck=""
+          onClick={onCheckFolderAgain}
+        >
+          Check again
+        </button>
+      )}
     </div>
   );
 }
