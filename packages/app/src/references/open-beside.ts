@@ -19,6 +19,7 @@
 import { useCallback } from 'react';
 import { useOptionalRouter } from '../router/router.tsx';
 import { daemonHomeHref } from '../router/routes.ts';
+import { useFerretWorkspace } from '../shell/ferret-workspace-actions.tsx';
 import { useCloseOverlay, useOverlayOwnChat } from '../shell/overlay-layers.tsx';
 import { hasSidePanelListener } from '../shell/side-panel-request.ts';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
@@ -111,13 +112,16 @@ export function askWhenListening(
 export function useOpenBeside(daemon: string | undefined, ferret: string | undefined): (ask: () => void) => void {
   const close = useCloseOverlay();
   const own = useOverlayOwnChat();
+  const workspace = useFerretWorkspace();
+  const insideWorkspace = workspace !== null && workspace.ferret === ferret && workspace.daemon === daemon;
   const roomBeside = useLayoutMode() !== 'drawer';
   const navigate = useOptionalRouter()?.navigate;
   return useCallback(
     ask => {
       // Decided AT THE PRESS, not from a context: the chat builds its readers above the workspace it draws, so a context read there is always empty.
-      // A workspace of this ferret that listens now IS the page (outside a sheet).
-      const workspaceHere = daemon !== undefined && ferret !== undefined && hasSidePanelListener(daemon, ferret);
+      // A panel drawn inside this ferret's workspace is in it; the chat is not (it is built above its workspace), so a workspace that listens now counts too.
+      const workspaceHere =
+        insideWorkspace || (daemon !== undefined && ferret !== undefined && hasSidePanelListener(daemon, ferret));
       const way = besideWay({ inSheet: close !== undefined, workspaceHere, roomBeside, own, daemon, ferret });
       if (way === 'go-then-ask' && daemon !== undefined && ferret !== undefined && navigate !== undefined) {
         const path = chatAddress(daemon, ferret);
@@ -125,6 +129,6 @@ export function useOpenBeside(daemon: string | undefined, ferret: string | undef
         askWhenListening({ daemon, ferret, path }, ask);
       } else ask();
     },
-    [close, own, roomBeside, daemon, ferret, navigate],
+    [close, own, insideWorkspace, roomBeside, daemon, ferret, navigate],
   );
 }
