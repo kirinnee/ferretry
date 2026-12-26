@@ -23,6 +23,7 @@
  * (`runtime-tiles.tsx`); the roster, the draft and what the page is told are the same code either way.
  */
 
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { daemonSettingsHref, viewerClock, viewerTime } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -50,9 +51,9 @@ import {
 } from '../lib/daemon-picker-model.ts';
 
 /** The harnesses a runtime can drive, in the order their groups are drawn; a harness it has no behaviour for follows, unusable. */
-const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] => [
-  ...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)]),
-];
+const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] =>
+  // The one tool order (Logins' tool-order.ts); a harness it does not name follows, in the order it arrived.
+  inToolOrder([...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)])], kind => kind);
 
 const HEALTH_TONE = {
   ok: 'text-ok',
