@@ -76,7 +76,7 @@ export interface BargeEffects {
    * The reply is over for good because a turn was SENT over it (its message is already with the ferret): a plain hush of every voice, with no cut
    * and no note to the ferret, and nothing that falls on the new turn's answer.
    */
-  readonly retire: () => void;
+  readonly retire: () => unknown;
   readonly interruptWork: (turn: number) => void;
   /**
    * A turn's FINAL words, said over a playing reply, decided nothing, and why (a code, never a word): the reply's own words heard
@@ -172,7 +172,14 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** The playback delay the clock does not hold, as of the newest unit (ms). */
   let lateMs = UNKNOWN_LATE_MS;
   const act = (action: BargeAction | undefined, turn?: number): void => {
-    if (action === 'stop' || action === 'retire') replies.cut();
+    if (action === 'retire') {
+      // The page says whether there was an OLD answer to end: with the sent turn's own row already on the page, what is being said is the
+      // new answer, nothing is ended, and the reply may still be talked over.
+      if (effects.retire() === false) confirm.rearm();
+      else replies.cut();
+      return;
+    }
+    if (action === 'stop') replies.cut();
     if (action === 'stop') effects.stop(turn);
     else if (action !== undefined) effects[action]();
   };

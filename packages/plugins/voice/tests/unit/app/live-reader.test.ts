@@ -919,3 +919,126 @@ describe('Speak progress off: an answer that arrives with a later tool call is s
     expect(done.newer).toBe(true);
   });
 });
+
+describe('how long a stop lasts: to the next user row of ANY kind (castiel 2026-12-26, second round)', () => {
+  const ask = person('u1');
+  const pointer: LiveRow = {
+    id: 'p1',
+    kind: 'user',
+    text: 'Read the queued message file at /home/x/.ferretry/state/sessions/s1/channel/queued-aaa.md completely now, then follow every instruction inside it.',
+  };
+  const check: LiveRow = { id: 'n1', kind: 'user', text: '[attention check] Close the card.' };
+  const two = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>');
+  const start = (): ReturnType<typeof createLiveReader> => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], LIVE);
+    return reader;
+  };
+
+  test('row 1: a cut, then a pointer row (his long message by file), then an answer: the answer is spoken', () => {
+    const reader = start();
+    reader.cut();
+    const rows = [person('u0'), ask, ferret('<voice>On it.</voice>'), pointer];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    const looked = reader.observe([...rows, ferret('<voice>Here is the answer.</voice>', 'a2')], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a2#0', text: 'Here is the answer.', kind: 'line' }]);
+    expect(looked.newTurn).toBeUndefined();
+  });
+
+  test('row 2: a cut, then an attention check, and a late block of the OLD message is silent, also at the turn’s end; a new message after the check is spoken', () => {
+    const reader = start();
+    reader.cut();
+    const rows = [person('u0'), ask, two, check];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: two.text, rows: [{ id: 'a1', text: two.text }] })).toBe('');
+    const looked = reader.observe([...rows, ferret('<voice>New answer.</voice>', 'a2')], LIVE);
+    expect(looked.lines.map(line => line.text)).toEqual(['New answer.']);
+    // The old message stays barred even if its text grows again.
+    const grown = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>\n\n<voice>Done.</voice>');
+    expect(
+      reader.observe([person('u0'), ask, grown, check, ferret('<voice>New answer.</voice>', 'a2')], LIVE).lines,
+    ).toEqual([]);
+  });
+
+  test('row 3: two blocks in one message, `sent` after the first, the second closes: silent, also at the end; then his row and a new answer are spoken', () => {
+    const reader = start();
+    reader.retire();
+    expect(reader.observe([person('u0'), ask, two], LIVE).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: two.text, rows: [{ id: 'a1', text: two.text }] })).toBe('');
+    const rows = [person('u0'), ask, two, person('u2', 'Yes.'), ferret('<voice>New answer.</voice>', 'a2')];
+    const looked = reader.observe(rows, LIVE);
+    expect(looked.newTurn).toBe(true);
+    expect(looked.lines.map(line => line.text)).toEqual(['New answer.']);
+  });
+
+  test('row 4: his row first, `sent` after it, then the answer: spoken (no speaker in the new turn yet, so nothing is marked)', () => {
+    const reader = start();
+    const rows = [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2', 'Yes.')];
+    expect(reader.observe(rows, LIVE).newTurn).toBe(true);
+    reader.retire();
+    const looked = reader.observe([...rows, ferret('<voice>New answer.</voice>', 'a2')], LIVE);
+    expect(looked.lines.map(line => line.text)).toEqual(['New answer.']);
+  });
+
+  test('a cut with nothing after it silences the rest of the turn, and the next turn (his row) starts clean as before', () => {
+    const reader = start();
+    reader.cut();
+    expect(reader.observe([person('u0'), ask, two], LIVE).lines).toEqual([]);
+    const rows = [person('u0'), ask, two, person('u2', 'Yes.'), ferret('<voice>Next.</voice>', 'a2')];
+    expect(reader.observe(rows, LIVE).lines.map(line => line.text)).toEqual(['Next.']);
+  });
+});
+
+describe('a turn that ends as sent, sound or no sound (jazmyn 2026-12-26, rows 5 and 6)', () => {
+  const ask = person('u1');
+  const two = ferret('<voice>On it.</voice>\n\n<voice>Checking.</voice>');
+  const at = (now: number) => ({ ...LIVE, now }) as const;
+
+  test('row 5: a line handed over, no sound yet, sent: the old answer is marked (nothing more of it is ever said); then his row and a new answer are spoken', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], at(1_000));
+    expect(reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], at(2_000)).lines).toHaveLength(1);
+    // The row of an older, typed message is long past: it is nobody's pair.
+    expect(reader.retire(60_000)).toBe(true);
+    expect(reader.observe([person('u0'), ask, two], at(60_100)).lines).toEqual([]);
+    const rows = [person('u0'), ask, two, person('u2', 'Yes.'), ferret('<voice>New answer.</voice>', 'a2')];
+    const looked = reader.observe(rows, at(61_000));
+    expect(looked.newTurn).toBe(true);
+    expect(looked.lines.map(line => line.text)).toEqual(['New answer.']);
+  });
+
+  test('row 6: his row and the first line of the new answer are there, then sent arrives: nothing is marked and the new line is spoken', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], at(1_000));
+    reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], at(2_000));
+    const rows = [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2', 'Yes.')];
+    reader.observe(rows, at(60_000));
+    const looked = reader.observe([...rows, ferret('<voice>New answer.</voice>', 'a2')], at(60_500));
+    expect(looked.lines.map(line => line.text)).toEqual(['New answer.']);
+    expect(reader.retire(61_000)).toBe(false);
+    // Its second block is still said.
+    const grown = ferret('<voice>New answer.</voice>\n\n<voice>And more.</voice>', 'a2');
+    expect(reader.observe([...rows, grown], at(61_500)).lines.map(line => line.text)).toEqual(['And more.']);
+  });
+
+  test('a sent turn whose row arrives AFTER it is not counted twice: the next sent turn (row first) is still told apart', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], at(1_000));
+    reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], at(2_000));
+    expect(reader.retire(60_000)).toBe(true);
+    const rows1 = [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2', 'Yes.')];
+    reader.observe(rows1, at(60_800));
+    // The second sent turn: its row comes first this time.
+    const rows2 = [...rows1, ferret('<voice>Answer.</voice>', 'a2'), person('u3', 'Thanks.')];
+    reader.observe(rows2, at(90_000));
+    expect(reader.retire(90_300)).toBe(false);
+  });
+
+  test('a typed message long ago pairs with nothing: a later sent turn still ends the answer', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], at(1_000));
+    reader.observe([person('u0'), ask, ferret('<voice>On it.</voice>')], at(2_000));
+    expect(reader.retire(1_000_000)).toBe(true);
+  });
+});

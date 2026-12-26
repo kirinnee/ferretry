@@ -325,8 +325,10 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const stopsBefore = r.player.stops;
     // The live voice reader is told of a cut by this: a cut that falls on the NEW turn would silence its whole answer.
     let cuts = 0;
-    r.store.onCut('ferret-1', () => {
-      cuts += 1;
+    const kinds: (string | undefined)[] = [];
+    r.store.onCut('ferret-1', kind => {
+      kinds.push(kind);
+      if (kind !== 'retire') cuts += 1;
     });
     await talk(r, SPEECH, 10);
     expect(r.player.pauses).toBe(1);
@@ -344,6 +346,30 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const hushes = r.lineFrames().filter(frame => frame.t === 'hush');
     expect(hushes).toEqual([{ t: 'hush' }]);
     expect(cuts).toBe(0);
+    // The live reader hears it as a plain retire, once.
+    expect(kinds).toEqual(['retire']);
+  });
+
+  test('a sent turn whose own row is already on the page ends nothing: no hush, no cut, and the pause the voice made is given back (jazmyn 2026-12-26, row 6)', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.controller.read('k', REPLY));
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
+    const spoke = r.uplinks().length;
+    const stopsBefore = r.player.stops;
+    // The page's live reader says the sent turn's row is already there (the answer in hand is the new one's).
+    r.store.onCut('ferret-1', () => false);
+    await talk(r, SPEECH, 10);
+    await interact(() => r.listeners().onFrame?.(unit(heard('Yes.', 1, spoke))));
+    await interact(() =>
+      r
+        .listeners()
+        .onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's:1' } })),
+    );
+    expect(r.player.stops).toBe(stopsBefore);
+    expect(r.player.resumes).toBe(1);
+    expect(r.lineFrames().filter(frame => frame.t === 'hush')).toEqual([]);
+    expect(r.controller.getState().status).toBe('reading');
   });
 
   test('late words of a turn that opened before the reply was heard never cut it (review 3358 fix1, 1)', async () => {
