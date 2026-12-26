@@ -56,8 +56,10 @@ interface ComposerAttachments {
   readonly add: (files: Iterable<File>) => void;
   readonly remove: (entry: PendingAttachment) => void;
   readonly retry: (entry: PendingAttachment) => void;
-  /** Forget this chat's files — after a send that was taken. Leaving the chat forgets nothing. */
+  /** Forget this chat's files — the machine is not paired any more. Leaving the chat forgets nothing. */
   readonly clear: () => void;
+  /** A send was taken from the chat `key`, shown or not: its files, and only those, leave that chat's shelf. */
+  readonly release: (key: string, sent: readonly PendingAttachment[]) => void;
 }
 
 export function useComposerAttachments(
@@ -86,6 +88,7 @@ export function useComposerAttachments(
         remove: shelf.remove,
         retry: shelf.retry,
         clear: shelf.clear,
+        release: (key: string, sent: readonly PendingAttachment[]) => shelfFor(key).release(sent),
       }) satisfies ComposerAttachments,
     [entries, shelf],
   );

@@ -123,7 +123,7 @@ card when it is the ferret's own stored file.
 
 ## Declared gaps
 
-- The copy before an update takes the large files too: 20 GB of video need 20 GB more room for each update (a later cure: hard links for `attachments/large`).
+- The copy before an update leaves large files out: they stay in the Ferretry folder, and going back moves them over.
 - A message that only NAMES many small files by tokens reads up to 20 of them into memory to hand them over (at most 640 MB at once).
 - The same bytes sent under a second name are stored twice (the note of a large file points at the one name on the disk).
 - **macOS** writes a part by the held folder's own `openat` (the second way `openFile` has), tested on Linux with the

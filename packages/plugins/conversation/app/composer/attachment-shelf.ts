@@ -280,6 +280,13 @@ export class AttachmentShelf {
     this.start(entry);
   };
 
+  /** A send was taken: exactly the files that went with it leave the shelf (a file added since stays). Nothing is cancelled. */
+  readonly release = (sent: readonly PendingAttachment[]): void => {
+    const gone = new Set(sent.map(entry => entry.localId));
+    for (const entry of this.entries) if (gone.has(entry.localId)) revoke(entry);
+    this.change(current => current.filter(entry => !gone.has(entry.localId)));
+  };
+
   /** Forgets every file of this chat: a send that was taken, or the machine's unpairing. A running upload stops; the computer keeps it. */
   readonly clear = (): void => {
     for (const entry of this.entries) revoke(entry);

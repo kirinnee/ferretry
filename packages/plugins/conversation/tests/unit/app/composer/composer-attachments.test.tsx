@@ -829,6 +829,31 @@ describe('the shelf: leaving a chat keeps its files', () => {
     stop();
   });
 
+  test('a send that was taken releases exactly its files from the chat it was sent from, shown or not; a file added since stays', async () => {
+    const a = mountAt('["d1","F1"]', async file => view(`att_${file.name}`, file));
+    const b = mountAt('["d1","F2"]', async file => view(`att_b${file.name}`, file));
+    run(() => a.state().add([photo(1), photo(2)]));
+    await settleUntil(() => a.state().readyIds.length === 2, 'ready', runAsync);
+    // The send is taken with these two files; the person goes to the other chat before the answer.
+    const sent = a.state().entries;
+    run(() => a.rendered.unmount());
+    // …and while away, the answer arrives: released through the OTHER chat's hook, for chat A's key.
+    run(() => b.state().release('["d1","F1"]', sent));
+    // Coming back: nothing of the sent files is on the shelf, so nothing goes with the next message.
+    const back = mountAt('["d1","F1"]', async file => view(`att_${file.name}`, file));
+    expect(back.state().entries).toEqual([]);
+    // A file added after the send was taken is not one of those: it stays.
+    run(() => back.state().add([photo(3)]));
+    await settleUntil(() => back.state().readyIds.length === 1, 'ready', runAsync);
+    const later = back.state().entries;
+    run(() => back.state().add([photo(4)]));
+    await settleUntil(() => back.state().readyIds.length === 2, 'ready', runAsync);
+    run(() => back.state().release('["d1","F1"]', later));
+    expect(back.state().readyIds).toEqual(['att_4.jpg']);
+    run(() => back.rendered.unmount());
+    run(() => b.rendered.unmount());
+  });
+
   test('an empty shelf nobody watches leaves the map', () => {
     forgetAttachmentShelves();
     const one = mountAt('["d1","F9"]', async file => view('att_z', file));

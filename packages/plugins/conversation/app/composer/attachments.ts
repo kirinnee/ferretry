@@ -375,6 +375,10 @@ export const isTransientUploadFailure = (error: unknown): boolean => {
   // The connection to the machine was lost (a restart of the daemon, a line cut while a request was on its way): it carries status 0,
   // which is no answer of the daemon at all. Waiting for the connection is exactly what to do.
   if (isCarrierOutage(error)) return true;
+  // A refusal the daemon wrote in words (`upload_*`, a full disk is a 507 `upload_no_room`) is final and shows its sentence; only the
+  // pause for the relay day is waited out.
+  const refused = error !== null && typeof error === 'object' ? (error as { readonly code?: unknown }).code : undefined;
+  if (typeof refused === 'string' && refused.startsWith('upload_')) return refused === 'upload_paused';
   const status = httpStatus(error);
   if (status !== undefined) return status === 408 || status === 429 || status >= 500;
   return error instanceof Error;

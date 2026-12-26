@@ -888,13 +888,13 @@ export function Composer({
    */
   const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
+    attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
       return;
     }
     setRecalled(false);
     for (const provider of autocompleteProviders) provider.reset?.();
-    attachments.clear();
     sharedItems.sent();
     locating.current += 1;
     setLocation(null);

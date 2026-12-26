@@ -158,6 +158,23 @@ describe('why an upload failed, when the daemon said nothing', () => {
     expect(isTransientUploadFailure(new DaemonCallError(0, 'x', 'odd'))).toBe(false);
   });
 
+  test('a refusal the daemon wrote in words is final: a full disk (507 upload_no_room) is not "try again"; the relay pause is waited out', () => {
+    const noRoom = new DaemonCallError(
+      507,
+      'upload_no_room',
+      'This file needs 12 GB. Only 9 GB are free, and Ferretry keeps 5 GB free.',
+    );
+    expect(isTransientUploadFailure(noRoom)).toBe(false);
+    expect(attachmentErrorMessage(noRoom)).toBe(
+      'This file needs 12 GB. Only 9 GB are free, and Ferretry keeps 5 GB free.',
+    );
+    expect(
+      isTransientUploadFailure(new DaemonCallError(429, 'upload_paused', 'The relay is nearly full for today.')),
+    ).toBe(true);
+    // A plain 503 with no words of ours is still a busy machine.
+    expect(isTransientUploadFailure(new DaemonCallError(503, 'busy', 'busy'))).toBe(true);
+  });
+
   test('retries only what a moment can change', () => {
     expect(isTransientUploadFailure(new Error('the relay socket closed'))).toBe(true);
     expect(isTransientUploadFailure({ status: 502 })).toBe(true);
