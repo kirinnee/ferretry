@@ -10,13 +10,13 @@
  */
 import { useRouter } from '@ferretry/app';
 import { RouterProvider, WithViewPlace } from '@ferretry/app/testing/router';
-import type { AppComponent, PluginClient } from '@ferretry/kernel/manifest';
-import type { ComponentProps, ReactNode } from 'react';
-import type { TopicTask } from '../../../../contract/index.ts';
-import { projectHooks } from '../../../../app/views/project-hooks.tsx';
-import { boardRuntimeOf } from '../../../../app/views/runtime.ts';
-import { createSurfaces } from '../../../../app/views/surfaces.tsx';
-import { boardTask, COUNTS, PROJECT } from '../../../unit/app/board-support.ts';
+import type { PanelProps, PluginClient, RendererProps, ScreenProps } from '@ferretry/kernel/manifest';
+import type { ComponentProps, FunctionComponent, ReactNode } from 'react';
+import type { TopicTask } from '../../../contract/index.ts';
+import { projectHooks } from '../../../app/views/project-hooks.tsx';
+import { boardRuntimeOf } from '../../../app/views/runtime.ts';
+import { createSurfaces } from '../../../app/views/surfaces.tsx';
+import { boardTask, COUNTS, PROJECT } from '../../unit/app/board-support.ts';
 
 const FERRET = 'ferret-1';
 const cards = ['F1', 'F2'].map(id =>
@@ -89,9 +89,9 @@ const client = {
 
 const surfaces = createSurfaces(client);
 const ProjectBoard = projectHooks(boardRuntimeOf(client)).board.panel;
-const Tasks = surfaces.panels['cards-of-ferret'];
-const TopicTasks = surfaces.panels['topic-tasks'];
-const Reference = surfaces.renderers['reference:&'];
+const Tasks = surfaces.panels['cards-of-ferret'] as FunctionComponent<PanelProps>;
+const TopicTasks = surfaces.panels['topic-tasks'] as FunctionComponent<PanelProps>;
+const Reference = surfaces.renderers['reference:&'] as FunctionComponent<RendererProps>;
 
 const PAGES: Readonly<Record<string, (params: Readonly<Record<string, string>>) => ReactNode>> = {
   project: ({ project = '' }) => <ProjectBoard daemon="garden" project={project} />,
@@ -118,7 +118,9 @@ function Page(): ReactNode {
   const { route } = useRouter();
   if (route.kind !== 'screen') return <p data-scene-page="none">{route.kind}</p>;
   const { id } = route.screen;
-  const Screen = (surfaces.screens as Readonly<Record<string, AppComponent<{ params: typeof route.params }>>>)[id];
+  const Screen = (surfaces.screens as Readonly<Record<string, unknown>>)[id] as
+    | FunctionComponent<ScreenProps>
+    | undefined;
   return (
     <main data-scene-page={id}>
       {Screen === undefined ? PAGES[id]?.(route.params) : <Screen params={route.params} />}

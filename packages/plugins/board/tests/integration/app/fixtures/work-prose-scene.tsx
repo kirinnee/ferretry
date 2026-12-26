@@ -7,7 +7,6 @@
  *   ?scene=task|agenda      what to draw
  *   ?brief=newlines         the task's brief is a line and 25 blank lines before a table: the plain stand-in is far taller than the document
  *   ?brief=wrap             the brief is one long paragraph whose last line holds a term: it wraps to another height on another width
- *   /d/<machine>/…          a card's way back, on the pages a card is opened from (`way-back-scene.tsx`)
  *   ?term=long              the glossary also holds a valid 70-character term (a hash), used in the brief and in the Terms table
  */
 
@@ -18,7 +17,6 @@ import { DaemonBoardStore } from '../../../../app/lib/board-store.ts';
 import { BoardDetail } from '../../../../app/views/detail/board-detail.tsx';
 import { ferretNamer } from '../../../../app/lib/board-present.ts';
 import { boardTask, fakeEnvironment, fakePort, laptop } from '../../../unit/app/board-support.ts';
-import { WayBackScene } from './way-back-scene.tsx';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -99,38 +97,35 @@ const store = new DaemonBoardStore(
 const phone = window.innerWidth < 700;
 const scene = params.get('scene') ?? 'task';
 
-const root = createRoot(document.getElementById('root') as HTMLElement);
-if (window.location.pathname.startsWith('/d/')) root.render(<WayBackScene />);
-else
-  root.render(
-    <WithRegisteredSurfaces>
-      {scene === 'task' ? (
-        <BoardDetail
-          inline
-          machine={{ connection: laptop, name: 'Laptop' }}
-          names={ferretNamer(new Map())}
-          now={Date.parse('2026-08-01T12:00:00.000Z')}
-          onClose={() => undefined}
-          onNavigate={() => undefined}
-          phone={phone}
-          projectName={id => id}
-          siblings={[]}
-          store={store}
-          taskId="F3"
-        />
-      ) : (
-        <main className="mx-auto max-w-prose p-4">
-          {/* The chat's door is lent here on purpose: Work text must draw the fence as code whatever surface it sits in. */}
-          <ReferenceSurfaceProvider
-            surface={{
-              fences: { draw: () => <div data-door-drawn="">a chat illustration</div> },
-              taskReferenceResolver: id => id === 'F4',
-              onTaskOpen: () => undefined,
-            }}
-          >
-            <WorkProse docKey="agenda:A1:why" text={TAB} />
-          </ReferenceSurfaceProvider>
-        </main>
-      )}
-    </WithRegisteredSurfaces>,
-  );
+createRoot(document.getElementById('root') as HTMLElement).render(
+  <WithRegisteredSurfaces>
+    {scene === 'task' ? (
+      <BoardDetail
+        inline
+        machine={{ connection: laptop, name: 'Laptop' }}
+        names={ferretNamer(new Map())}
+        now={Date.parse('2026-08-01T12:00:00.000Z')}
+        onClose={() => undefined}
+        onNavigate={() => undefined}
+        phone={phone}
+        projectName={id => id}
+        siblings={[]}
+        store={store}
+        taskId="F3"
+      />
+    ) : (
+      <main className="mx-auto max-w-prose p-4">
+        {/* The chat's door is lent here on purpose: Work text must draw the fence as code whatever surface it sits in. */}
+        <ReferenceSurfaceProvider
+          surface={{
+            fences: { draw: () => <div data-door-drawn="">a chat illustration</div> },
+            taskReferenceResolver: id => id === 'F4',
+            onTaskOpen: () => undefined,
+          }}
+        >
+          <WorkProse docKey="agenda:A1:why" text={TAB} />
+        </ReferenceSurfaceProvider>
+      </main>
+    )}
+  </WithRegisteredSurfaces>,
+);
