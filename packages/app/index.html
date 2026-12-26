@@ -617,12 +617,12 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/f12-login-short-390-dark.webp"
+                  srcset="/landing/ui/f12-login-short-r5-390-dark.webp"
                   width="390"
                   height="361"
                 />
                 <img
-                  src="/landing/ui/f12-login-short-390-light.webp"
+                  src="/landing/ui/f12-login-short-r5-390-light.webp"
                   alt="The settings for moving a ferret to another login when it hits a usage limit: when it moves, where to, and the logins Kai’s Claude and Nova’s Claude ticked in order."
                   width="390"
                   height="361"
@@ -721,51 +721,51 @@
         </div>
         <ul class="u-feats c2" aria-label="More about reaching your computer">
           <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 416">
+            <figure class="u-win fixh" style="--ar: 390 / 442">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s3-x-connection-direct-r2-390-dark.webp"
+                  srcset="/landing/ui/s3-feat3-connection-r5-390-dark.webp"
                   width="390"
-                  height="401"
+                  height="432"
                 />
                 <img
-                  src="/landing/ui/s3-x-connection-direct-r2-390-light.webp"
-                  alt="The Connection card at home: the carrier is Direct, with live numbers, and it says your browser connects straight to the daemon."
+                  src="/landing/ui/s3-feat3-connection-r5-390-light.webp"
+                  alt="The Connection card: the route in use, via a hosted relay, with live numbers: ping, missed pings, drops, and what is sent and received."
                   width="390"
-                  height="401"
+                  height="432"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
-            <h3>When it is direct</h3>
-            <p>
-              The card names the route in use. Direct: your browser talks straight to the computer, and no third party
-              carries the traffic.
-            </p>
+            <h3>It says which way it is connected</h3>
+            <p>The card names the route in use. The relay carries your data and cannot read it.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win crop" style="--ar: 390 / 416">
+            <figure class="u-win fixh" style="--ar: 390 / 442">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s3-feat3-connection-r2-390-dark.webp"
+                  srcset="/landing/ui/s3-offline-waiting-r5-390-dark.webp"
                   width="390"
-                  height="509"
+                  height="442"
                 />
                 <img
-                  src="/landing/ui/s3-feat3-connection-r2-390-light.webp"
-                  alt="The Connection card away from home: via a hosted relay, with live numbers: ping, missed pings, drops, and what is sent and received."
+                  src="/landing/ui/s3-offline-waiting-r5-390-light.webp"
+                  alt="The chat with a message written without signal: one tick and the words waiting for connection under it."
                   width="390"
-                  height="509"
+                  height="442"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
-            <h3>When it goes through a relay</h3>
-            <p>The relay carries your data and cannot read it.</p>
+            <h3>On a bad connection</h3>
+            <p>
+              A message written without signal waits, then goes out once by itself. It works the way mosh does: you see
+              what you typed at once, and after a drop you get the newest state, not everything you missed.
+            </p>
           </li>
         </ul>
         <p class="go">
@@ -788,7 +788,7 @@
           >
             <div class="u-mcol">
               <p class="u-cap">A code and a QR, made on your computer.</p>
-              <figure class="u-win">
+              <figure class="u-win fixh" style="--ar: 390 / 345">
                 <picture>
                   <source
                     media="(prefers-color-scheme: dark)"
@@ -808,20 +808,20 @@
               </figure>
             </div>
             <div class="u-mcol">
-              <p class="u-cap">Adding a device asks for your passkey, and that confirmation covers this one change.</p>
-              <figure class="u-win">
+              <p class="u-cap">Your passkey confirms the change.</p>
+              <figure class="u-win fixh" style="--ar: 390 / 345">
                 <picture>
                   <source
                     media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s4-feat1-passkey-r2-390-dark.webp"
-                    width="374"
-                    height="279"
+                    srcset="/landing/ui/s4-feat1-passkey-r5-390-dark.webp"
+                    width="390"
+                    height="345"
                   />
                   <img
-                    src="/landing/ui/s4-feat1-passkey-r2-390-light.webp"
+                    src="/landing/ui/s4-feat1-passkey-r5-390-light.webp"
                     alt="A passkey prompt: it asks you to confirm adding a device with your face, finger or PIN."
-                    width="374"
-                    height="279"
+                    width="390"
+                    height="345"
                     loading="lazy"
                     decoding="async"
                   />
@@ -829,6 +829,7 @@
               </figure>
             </div>
           </div>
+          <p class="u-note">Adding a device asks for your passkey, and that confirmation covers this one change.</p>
         </div>
         <ul class="u-feats c2" aria-label="More about keeping it safe">
           <li class="u-feat">
@@ -971,50 +972,30 @@
             <p>One ferret’s hour: tests, builds and git, how often, how long, and how many failed.</p>
           </li>
         </ul>
-        <ul class="u-feats c2" aria-label="More about time and cost, part two">
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 230">
+        <ul class="u-feats c1" aria-label="More about time and cost, part two">
+          <li class="u-feat full">
+            <figure class="u-win">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-feat2-figures-r2-390-dark.webp"
+                  srcset="/landing/ui/s5-feat4-plans-r5-390-dark.webp"
                   width="390"
-                  height="230"
+                  height="458"
                 />
                 <img
-                  src="/landing/ui/s5-feat2-figures-r2-390-light.webp"
-                  alt="Four figures for 14 days: equivalent API cost, tokens, turns and active time."
+                  src="/landing/ui/s5-feat4-plans-r5-390-light.webp"
+                  alt="What is left across all logins: the percent left this week for Claude and for ChatGPT, the next refresh times and each login."
                   width="390"
-                  height="230"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </figure>
-            <h3>Tokens and cost</h3>
-            <p>Cost at API prices, tokens, turns and active time over 14 days.</p>
-          </li>
-          <li class="u-feat">
-            <figure class="u-win fixh" style="--ar: 390 / 230">
-              <picture>
-                <source
-                  media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s5-feat4-plans-r3-390-dark.webp"
-                  width="384"
-                  height="226"
-                />
-                <img
-                  src="/landing/ui/s5-feat4-plans-r3-390-light.webp"
-                  alt="What is left on each sign-in: the five-hour and weekly windows with when they refill."
-                  width="384"
-                  height="226"
+                  height="458"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>How full are my plans</h3>
-            <p>How much of each plan is left, and when it refills.</p>
+            <p>
+              All your logins together: how much is left this week, when each one refills, and each login on its own.
+            </p>
           </li>
         </ul>
         <p class="go">
@@ -1119,15 +1100,15 @@
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s6-feat4-approve-r3-390-dark.webp"
+                  srcset="/landing/ui/s6-feat4-approve-r5-390-dark.webp"
                   width="390"
-                  height="454"
+                  height="190"
                 />
                 <img
-                  src="/landing/ui/s6-feat4-approve-r3-390-light.webp"
+                  src="/landing/ui/s6-feat4-approve-r5-390-light.webp"
                   alt="An agenda row: Approve the plugin tic-tac-toe?, with its buttons."
                   width="390"
-                  height="454"
+                  height="190"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1250,23 +1231,23 @@
           <div
             class="u-main two"
             role="group"
-            aria-label="The agenda inbox with one-tap answers, and a task page that keeps its plan first."
+            aria-label="The agenda inbox with its requests, and one opened item with a message box."
           >
             <div class="u-mcol">
-              <p class="u-cap">What waits for you, with a one-tap answer.</p>
-              <figure class="u-win">
+              <p class="u-cap">What waits for you, in one list.</p>
+              <figure class="u-win fixh" style="--ar: 390 / 502">
                 <picture>
                   <source
                     media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s8-main-agenda-r3-390-dark.webp"
+                    srcset="/landing/ui/s8-main-agenda-r5-390-dark.webp"
                     width="390"
-                    height="779"
+                    height="501"
                   />
                   <img
-                    src="/landing/ui/s8-main-agenda-r3-390-light.webp"
-                    alt="The agenda inbox: three questions waiting, each with its topic and its answer button, such as Approve and Use default."
+                    src="/landing/ui/s8-main-agenda-r5-390-light.webp"
+                    alt="The agenda inbox: Needs you, Updates, Later and Done on one line, the requests on top, and three questions waiting under them."
                     width="390"
-                    height="779"
+                    height="501"
                     loading="lazy"
                     decoding="async"
                   />
@@ -1274,20 +1255,20 @@
               </figure>
             </div>
             <div class="u-mcol">
-              <p class="u-cap">The plan comes first.</p>
-              <figure class="u-win">
+              <p class="u-cap">Open one: the ask, your answer, a message box.</p>
+              <figure class="u-win fixh" style="--ar: 390 / 502">
                 <picture>
                   <source
                     media="(prefers-color-scheme: dark)"
-                    srcset="/landing/ui/s8-feat-plan-first-r4-390-dark.webp"
+                    srcset="/landing/ui/s8-main-opened-r5-390-dark.webp"
                     width="390"
-                    height="778"
+                    height="502"
                   />
                   <img
-                    src="/landing/ui/s8-feat-plan-first-r4-390-light.webp"
-                    alt="A task page in the Spec lane: the ask, then the plan with its steps."
+                    src="/landing/ui/s8-main-opened-r5-390-light.webp"
+                    alt="One opened item: what it is about, what the ferret needs from you with Approve and Reject, and a box to reply."
                     width="390"
-                    height="778"
+                    height="502"
                     loading="lazy"
                     decoding="async"
                   />
@@ -1297,32 +1278,32 @@
           </div>
         </div>
         <ul class="u-feats c1" aria-label="More about long work">
-          <li class="u-feat full" style="--fw: 1096px">
+          <li class="u-feat full" style="--fw: 919px">
             <figure class="u-win">
               <picture>
                 <source
                   media="(max-width: 700px) and (prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-board-r3-390-dark.webp"
+                  srcset="/landing/ui/s8-board-r5-390-dark.webp"
                   width="390"
                   height="222"
                 />
                 <source
                   media="(max-width: 700px)"
-                  srcset="/landing/ui/s8-board-r3-390-light.webp"
+                  srcset="/landing/ui/s8-board-r5-390-light.webp"
                   width="390"
                   height="222"
                 />
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-board-r3-1280-dark.webp"
-                  width="1096"
-                  height="284"
+                  srcset="/landing/ui/s8-board-r5-1280-dark.webp"
+                  width="919"
+                  height="179"
                 />
                 <img
-                  src="/landing/ui/s8-board-r3-1280-light.webp"
-                  alt="The board: tasks in their lanes, New, Discovery, Spec and Ready, each with who owns it. On a phone, one lane at a time."
-                  width="1096"
-                  height="284"
+                  src="/landing/ui/s8-board-r5-1280-light.webp"
+                  alt="The board: tasks in their lanes, Spec, Ready and Doing, each with who owns it. On a phone, one lane at a time."
+                  width="919"
+                  height="179"
                   loading="lazy"
                   decoding="async"
                 />
@@ -1331,27 +1312,51 @@
             <h3>Every task, in its lane</h3>
             <p>Every task sits in a lane, with who owns it. On a phone you see one lane at a time.</p>
           </li>
-          <li class="u-feat full">
-            <figure class="u-win">
+        </ul>
+        <ul class="u-feats c2" aria-label="More about long work, part two">
+          <li class="u-feat">
+            <figure class="u-win fixh" style="--ar: 390 / 504">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
-                  srcset="/landing/ui/s8-feat-topics-r3-390-dark.webp"
+                  srcset="/landing/ui/s8-feat-topics-r5-390-dark.webp"
                   width="390"
-                  height="467"
+                  height="442"
                 />
                 <img
-                  src="/landing/ui/s8-feat-topics-r3-390-light.webp"
-                  alt="The topics list: each long job with how many open agendas it has."
+                  src="/landing/ui/s8-feat-topics-r5-390-light.webp"
+                  alt="The chat of a ferret with its Topic tab open: the topics of a long job."
                   width="390"
-                  height="467"
+                  height="442"
                   loading="lazy"
                   decoding="async"
                 />
               </picture>
             </figure>
             <h3>Long jobs keep their place</h3>
-            <p>A topic is the record of a long job, with how many agendas are open on it.</p>
+            <p>A topic is the record of a long job. It is a tab beside the chat of a ferret.</p>
+          </li>
+          <li class="u-feat">
+            <figure class="u-win fixh" style="--ar: 390 / 504">
+              <picture>
+                <source
+                  media="(prefers-color-scheme: dark)"
+                  srcset="/landing/ui/s8-feat-plan-first-r3-390-dark.webp"
+                  width="390"
+                  height="504"
+                />
+                <img
+                  src="/landing/ui/s8-feat-plan-first-r3-390-light.webp"
+                  alt="A task page in the Spec lane: the ask, then the plan with its steps."
+                  width="390"
+                  height="504"
+                  loading="lazy"
+                  decoding="async"
+                />
+              </picture>
+            </figure>
+            <h3>The plan comes first</h3>
+            <p>A task keeps its own plan on its page, before anything is built.</p>
           </li>
         </ul>
         <p class="go">
