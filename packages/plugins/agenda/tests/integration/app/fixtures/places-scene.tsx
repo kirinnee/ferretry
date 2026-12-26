@@ -136,7 +136,9 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     };
   if (empty) return pageOf([]);
   if (query?.type === 'topic') return pageOf(query.state === 'archived' ? ARCHIVED : TOPICS);
-  return pageOf(query?.state === 'answered,dismissed' ? CLOSED : OPEN);
+  if (query?.state === 'answered,dismissed') return pageOf(CLOSED);
+  // Two lists, as the machine keeps them: the Requests, and the items without them.
+  return pageOf(OPEN.filter(each => (each.request !== undefined) === (query?.requests === 'only')));
 };
 
 const client = {
