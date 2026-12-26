@@ -34,7 +34,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
 - `about`: whose wish, one short line in their own newest words ("You asked: how does the bus go?"), or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
 - `where` is the answer or the state, `need` what they do now (its first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
 - `about`, `where`, `need`, `tabs` every time: not useful now is `not-needed`, never left out.
-- Independent things: separate items; dependent ones: one `form`. An answered item sleeps, a result never wakes it. A new question goes on that same item (`put`), not beside it.
+- Independent things: separate items; dependent ones: one `form`. An answered item sleeps, a result never wakes it. Ask anew on that same item (`put`), not beside it.
 - A step keeps id and words: its tick stays.
-- The work behind an item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it. Name what is still weak.
+- The work behind an item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it. What is still weak stands on it too.
 - After a compaction, and before you stop: `fy agenda all`, and read every item.

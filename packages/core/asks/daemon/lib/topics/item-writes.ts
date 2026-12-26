@@ -21,6 +21,7 @@ import {
   AskForbiddenError,
   AskNotFoundError,
   AskRefusedError,
+  type AnswerInput,
   type AskRef,
   type RequestMeta,
   RequestMetaSchema,
@@ -64,7 +65,15 @@ import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './wri
 import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
-import { asksTheOwner, lastAnswered, planWordsAtRound, sleepsWithWords, turnAfter } from './new-need.ts';
+import {
+  asksTheOwner,
+  inOwnWords,
+  lastAnswered,
+  planWordsAtRound,
+  questionOf,
+  sleepsWithWords,
+  turnAfter,
+} from './new-need.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 import {
   NAME_THE_ITEMS_TOPIC,
@@ -333,8 +342,12 @@ export async function finishAgenda(
 }
 
 /** What a ferret does with an item the owner answered: the same words wherever the same question is refused. */
-const WHAT_CAME_OF_IT = (ref: AskRef): string =>
-  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it goes on sleeping), or put something NEW you need on this same item`;
+const WHAT_CAME_OF_IT = (ref: AskRef, answer: AnswerInput | undefined): string =>
+  `Tell what came of it with \`fy agenda done ${ref} --result "<what came out>"\` (it goes on sleeping), or put something NEW you need on this same item${
+    inOwnWords(answer)
+      ? '. If their words asked you something back, answer it in `where` and say in `need` what is still open'
+      : ''
+  }`;
 
 /**
  * Whether a sleeping item now asks what the owner already answered BEFORE the results written since: compared with the words that stood when
@@ -345,21 +358,24 @@ async function askedBefore(
   id: number,
   stored: StoredAgenda,
   action: AgendaRound['action'],
-  question: string,
-  questionOf: (title: string, need: string | undefined) => string,
+  now: Parameters<typeof questionOf>[1],
 ): Promise<boolean> {
   const at = lastAnswered(stored.rounds);
   const was = await ctx.deps.store.one<{ content_json: string }>(planWordsAtRound(id, at));
   if (was === undefined) return false;
-  const words = JSON.parse(was.content_json) as { title: string; document: { page?: { need?: string } } };
-  const answered = (stored.rounds[at - 1] as AgendaRound).action;
+  const words = JSON.parse(was.content_json) as {
+    title: string;
+    document: { whereWeAre: string; page?: { need?: string } };
+  };
+  const then = { title: words.title, where: words.document.whereWeAre, need: words.document.page?.need };
+  const { action: answered, reply } = stored.rounds[at - 1] as AgendaRound;
   return askedAgain(
     {
       type: answered.type,
-      question: answered.type === 'choice' ? questionOf(words.title, words.document.page?.need) : undefined,
+      question: questionOf(answered.type, then, reply?.answer),
       options: optionsOf(answered),
     },
-    { type: action.type, question: action.type === 'choice' ? question : undefined, options: optionsOf(action) },
+    { type: action.type, question: questionOf(action.type, now, reply?.answer), options: optionsOf(action) },
   );
 }
 
@@ -435,10 +451,17 @@ export async function replaceItem(
       if (merged.problems.length > 0) throw new AskRefusedError(merged.problems.join('; '), 'invalid');
       // His order: the status of the list stays across rewrites. The same list may come back while a step of it is still open; all ticked and sent, it is asked again.
       const stepsOpen = (projection.page.steps ?? []).some(step => !Object.hasOwn(merged.ticks.done, step.id));
-      // A choice's question is its title and its need ("Paint the door?", then "Paint the window?", with the same Yes / No: two questions); a to-do is its steps and a form its fields.
-      const questionOf = (title: string, need: string | undefined): string => `${title}\n${need ?? ''}`;
-      const wasQuestion = questionOf(row.title, stored.page?.need);
-      const nowQuestion = questionOf(item.title, item.need === NOT_NEEDED ? undefined : item.need);
+      // The answer that stands on the last answered round: the row's while it is answered, else the one filed with its round.
+      const theirs =
+        answered && row.answer_json !== null
+          ? (JSON.parse(row.answer_json) as AnswerInput)
+          : stored.rounds[lastAnswered(stored.rounds) - 1]?.reply?.answer;
+      const then = { title: row.title, where: stored.whereWeAre, need: stored.page?.need };
+      const now = {
+        title: item.title,
+        where: projection.whereWeAre,
+        need: item.need === NOT_NEEDED ? undefined : item.need,
+      };
       if (
         answered &&
         !stepsOpen &&
@@ -447,25 +470,25 @@ export async function replaceItem(
           askedAgain(
             {
               type: last.action.type,
-              question: last.action.type === 'choice' ? wasQuestion : undefined,
+              question: questionOf(last.action.type, then, theirs),
               options: optionsOf(last.action),
             },
             {
               type: current.action.type,
-              question: current.action.type === 'choice' ? nowQuestion : undefined,
+              question: questionOf(current.action.type, now, theirs),
               options: optionsOf(current.action),
             },
           ))
       )
         throw new AskRefusedError(
           (projection.page.steps?.length ?? 0) > 0
-            ? `the owner already answered this list, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}. If it is the same job a second time, give each step a new id`
-            : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}`,
+            ? `the owner already answered this list, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}. If it is the same job a second time, give each step a new id`
+            : `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
         );
-      if (sleepsWithWords(row) && (await askedBefore(ctx, row.id, stored, current.action, nowQuestion, questionOf)))
+      if (sleepsWithWords(row) && (await askedBefore(ctx, row.id, stored, current.action, now)))
         throw new AskRefusedError(
-          `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref)}`,
+          `the owner already answered this, and the item sleeps. ${WHAT_CAME_OF_IT(ref, theirs)}`,
           'invalid',
         );
       const written: readonly AgendaRoundWrite[] = [

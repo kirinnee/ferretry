@@ -276,6 +276,55 @@ describe('the owner’s own words instead of a press', () => {
     expect(await turn(id)).toEqual(ASLEEP);
   });
 
+  const FORM = {
+    type: 'form',
+    fields: [{ id: 'size', type: 'text', label: 'How big?' }],
+  };
+  const form = (title: string, where: string) => ({ ...got(title, where), need: 'Fill it in.', ...FORM });
+
+  test('leave a form unfilled: it may be put again once it is explained, also after a Got it; unexplained it is refused', async () => {
+    const id = await raise(form('The new shelf', 'I need its size.'));
+    await answer(id, words('What do you mean by big?'));
+    const same = await put(id, form('The new shelf', 'I need its size.'));
+    expect(same.status).toBe(400);
+    expect(String((jsonBody(same) as { error?: string }).error)).toContain(
+      'If their words asked you something back, answer it in `where` and say in `need` what is still open',
+    );
+    await ok(put(id, form('The new shelf', 'Big is how wide it is, in centimetres.')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+    await answer(id, words('I measure it tonight.'));
+    await ok(put(id, got('The new shelf', 'I wait for the size.')));
+    const old = await put(id, form('The new shelf', 'Big is how wide it is, in centimetres.'));
+    expect([old.status, String((jsonBody(old) as { error?: string }).error)]).toEqual([
+      400,
+      expect.stringContaining('already answered this'),
+    ]);
+    await ok(put(id, form('The new shelf', 'The wood is here: I need the width now.')));
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
+  test('are not a filled form: one that was filled in is refused as before, whatever `where` says', async () => {
+    const id = await raise(form('The old shelf', 'I need its size.'));
+    await answer(id, { type: 'form', values: { size: '80' } });
+    const again = await put(id, form('The old shelf', 'It is 80 wide.'));
+    expect(again.status).toBe(400);
+    expect(String((jsonBody(again) as { error?: string }).error)).not.toContain('asked you something back');
+    await ok(put(id, got('The old shelf', 'It stands.')));
+    expect((await put(id, form('The old shelf', 'It stands, 80 wide.'))).status).toBe(400);
+  });
+
+  test('on a choice: the same question is refused with the way out, and another need asks it', async () => {
+    const id = await raise(pick('Paint the fence?'));
+    await answer(id, words('Which side do you mean?'));
+    const same = await put(id, pick('Paint the fence?', { where: 'I mean the street side.' }));
+    expect(same.status).toBe(400);
+    expect(String((jsonBody(same) as { error?: string }).error)).toContain('asked you something back');
+    await ok(
+      put(id, pick('Paint the fence?', { where: 'I mean the street side.', need: 'Say yes for the street side.' })),
+    );
+    expect(await turn(id)).toEqual(NEEDS_THE_OWNER);
+  });
+
   test('leave the steps of a list as they were ticked: words finish no step', async () => {
     const id = await raise({ ...got('One job on the bench', 'Dirty.'), type: 'todo', steps: STEPS.slice(0, 1) });
     await answer(id, words('I do it tomorrow.'));
