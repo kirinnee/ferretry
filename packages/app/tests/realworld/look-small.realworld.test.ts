@@ -36,4 +36,23 @@ describe('three small looks', () => {
       ).toBeLessThanOrEqual(1);
       expect(run.errors).toEqual([]);
     }));
+
+  it('the phone title bar uses the heading font (390)', () =>
+    sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+      await run.goto(`/d/ws/projects?${LOOK}`);
+      await page.waitForSelector('.fy-phone-title__text', { timeout: 60_000 });
+      await settled(page, { within: 30_000 });
+      const read = await page.evaluate(() => {
+        const probe = document.createElement('h1');
+        probe.style.fontFamily = 'var(--font-display)';
+        document.body.append(probe);
+        const wanted = getComputedStyle(probe).fontFamily;
+        probe.remove();
+        const bar = document.querySelector('.fy-phone-title__text');
+        return { wanted, bar: bar === null ? '' : getComputedStyle(bar).fontFamily };
+      });
+      process.stdout.write(`LS font ${JSON.stringify(read)}\n`);
+      expect(read.bar, 'the bar draws in the heading font').toBe(read.wanted);
+      expect(run.errors).toEqual([]);
+    }));
 });
