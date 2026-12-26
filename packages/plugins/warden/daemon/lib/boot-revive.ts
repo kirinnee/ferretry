@@ -107,7 +107,9 @@ export class BootRevive {
         dying: 'was running when the machine restarted',
         outcome: { status: 'left', why: { code: 'refused', reason: SWITCH_UNREADABLE } },
       },
-      // For the lead alone: a ferret with no live lead (after a restart nearly all) must not become an owner item for a thing that goes on by itself.
+      // For the lead alone: a ferret with no live lead (after a restart nearly all) must not become an owner item for a thing that goes on
+      // by itself. BOTH flags: ownerFallback false is what keeps diedNeedsDecision (the stop ladder's check) from opening a stop for it.
+      ownerFallback: false,
       leadOnly: true,
     });
   }

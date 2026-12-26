@@ -10,6 +10,7 @@ import {
   type LeadToldMemory,
   type WardenLeadTellerPorts,
 } from '../../daemon/lib/lead-teller.ts';
+import { diedNeedsDecision } from '../../daemon/lib/stop-acts.ts';
 import { session } from './sweep-harness.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
 import { EMPTY_REVIVE_STATE, type ReviveState } from '../../daemon/lib/revive.ts';
@@ -158,6 +159,7 @@ test('BOOT: a ferret that waits after a restart because the internet is down is 
   expect(words).toHaveLength(1);
   expect(JSON.stringify(words[0]?.cause)).toContain('internet_down');
   expect(words[0]?.leadOnly).toBe(true);
+  expect(diedNeedsDecision(words[0]!)).toBe(false);
   expect(rows.filter(row => row.includes('waits because'))).toHaveLength(1);
   expect(rows.join('\n')).toContain('Ended when the computer restarted at');
   expect(rows.join('\n')).not.toContain('Crashed');
@@ -169,6 +171,7 @@ test('BOOT: a ferret that waits after a restart because the computer is busy is 
   expect(words).toHaveLength(1);
   expect(JSON.stringify(words[0]?.cause)).toContain('machine_busy');
   expect(words[0]?.leadOnly).toBe(true);
+  expect(diedNeedsDecision(words[0]!)).toBe(false);
   expect(rows.join('\n')).toContain('waits because the computer is busy');
 });
 
@@ -191,6 +194,7 @@ test('BOOT: when the Auto-resume switch cannot be read the owed ferret is told o
   expect(said).toHaveLength(1);
   expect(JSON.stringify(said[0]?.[1].cause)).toContain('Auto-resume switch could not be read');
   expect(said[0]?.[1].leadOnly).toBe(true);
+  expect(diedNeedsDecision(said[0]![1])).toBe(false);
   expect(w.starts).toEqual([]);
   expect((await w.rows()).map(row => row.phase)).toEqual(['owed']);
   readable = true;
