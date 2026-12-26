@@ -144,12 +144,7 @@ export const startWorld = async (options: {
         );
       }
       await plantFerrets(home);
-      if (harness !== undefined) {
-        await plantTalk(home);
-        // The daemon finds its harness command by the harness file (docs/harness-paths.md): the stand-in `claude`, so a runtime can start.
-        await mkdir(join(home, 'config'), { recursive: true });
-        await writeFile(join(home, 'config', 'harness-claude-code.yaml'), `binary: ${join(harness.dir, 'claude')}\n`);
-      }
+      if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
         await cp(options.voiceModels, join(home, 'state', 'voice', 'models'), {
