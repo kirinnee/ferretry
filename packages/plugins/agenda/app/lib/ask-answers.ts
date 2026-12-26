@@ -252,7 +252,7 @@ const inWords = async (client: AgendaCall, id: string, failure: unknown): Promis
   if (failure.code !== 'closed') return failure;
   // This very answer cannot be the one that closed it: the machine answers a repeat of it from its first result.
   const now = await readAgendaRound(client, id).catch(() => undefined);
-  return new DaemonResponseError(failure.status, closedSentence(now, false), failure.code);
+  return new DaemonResponseError(failure.status, closedSentence(now), failure.code);
 };
 
 const isRow = (ask: Partial<AskRow>): ask is AskRow => ask.title !== undefined && ask.type !== undefined;

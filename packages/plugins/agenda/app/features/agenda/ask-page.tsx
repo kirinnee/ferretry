@@ -436,8 +436,9 @@ export function AskPage({
       return;
     }
     noteApproved(shown.title);
-    onBack();
-  }, [shown, deck, onBack, composer, drawsComposer, usable]);
+    // A card another plugin draws answers by its own route and waits for it; from then on it goes the way of every answer.
+    (onAnswering?.() ?? onBack)();
+  }, [shown, deck, onBack, onAnswering, composer, drawsComposer, usable]);
   /**
    * What goes along with an answer, by the key it is kept under on this device: a refusal puts it back, only a yes lets it go
    * (`ask-answers.ts`). The words of the message box are kept too, for that box is emptied when the page leaves.
@@ -490,7 +491,13 @@ export function AskPage({
         emptyBox(said);
         leave();
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
-        posted.outcome.then(outcome => here.current && landed(outcome)).catch(() => undefined);
+        posted.outcome
+          .then(outcome => {
+            if (!here.current) return;
+            landed(outcome);
+            setText(typed => (typed.trim() === said ? '' : typed));
+          })
+          .catch(() => undefined);
         return;
       }
       const outcome = await posted.outcome;
@@ -810,9 +817,14 @@ export function AskPage({
     }
   };
   /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
-  const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
-  /** Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. */
-  const deckLater: LaterAct | null = deck === undefined || !open || !canLater ? null : laterWith;
+  const takesLater = putOff && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
+  const canLater = takesLater && sendable;
+  /**
+   * Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. The deck holds its own
+   * lock, so an act on its way does not take it away: the Undo and the Change of that very Later go through it.
+   */
+  const deckLater: LaterAct | null =
+    deck === undefined || !open || !takesLater || tabs.state === 'reading' ? null : laterWith;
   const sure = shown !== undefined && sureOf === shown.version && sendable;
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;

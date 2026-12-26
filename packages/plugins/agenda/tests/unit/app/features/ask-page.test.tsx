@@ -411,19 +411,14 @@ describe('answering an ask', () => {
     expect(posts(table)).toHaveLength(4);
   });
 
-  it('says "Back at" only after a definite yes: a Later nobody knows about keeps the page, with its sentence', async () => {
+  it('says "Back at" only after a definite yes: a Later nobody knows about says so, and so does an answer', async () => {
     const table = setup({ from: 'ferret-1' });
     table.world.daemon.answer = { status: 409, code: 'outcome_unknown', message: 'maybe' };
-    let left = 0;
-    const root = await open(table, 'A1', () => {
-      left += 1;
-    });
+    const root = await open(table, 'A1');
     await click(root, '[data-ask-later]');
     expect(root.querySelector('[data-ask-later-bar]')).toBeNull();
     expect(root.querySelector('[data-ask-later-note]')?.textContent).toContain('Not sure');
-    // An answer nobody knows about does not take the owner away either.
     await click(root, { text: 'Done' });
-    expect(left).toBe(0);
     expect(root.querySelector('[data-ask-sent]')?.textContent).toContain('may already have had it');
   });
 
@@ -984,7 +979,9 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
     await click(root, '[data-answer="ask"]');
 
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('This question is already closed.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe(
+      'This question was closed before your answer arrived.',
+    );
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
 
@@ -1006,13 +1003,13 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
   });
 
-  it('lets the owner press the same button again after a refused answer: busy is in flight only', async () => {
+  it('lets the owner press the same button again after a refused answer: held is in flight only', async () => {
     const table = setup();
-    table.world.daemon.answer = { status: 503, code: 'unavailable', message: 'The machine is busy.' };
+    table.world.daemon.answer = { status: 403, code: 'refused', message: 'Not from this device.' };
     const root = await open(table, 'A9');
 
     await click(root, '[data-answer="approve"]');
-    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine is busy.');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('Not from this device.');
     expect(answers(table)).toHaveLength(1);
 
     table.world.daemon.answer = { status: 200 };

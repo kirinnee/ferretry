@@ -286,7 +286,7 @@ describe('the deck', () => {
     expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('Answered: Blue');
   });
 
-  it('ONE ACT AT A TIME: while a pressed answer is on its way Skip and the arrows do nothing, and the card stays', async () => {
+  it('ONE ACT AT A TIME where nothing is kept here: while a pressed answer is on its way Skip and the arrows do nothing, and the card stays', async () => {
     const restore = wide();
     try {
       const table = worldOf(choice(1), choice(2));
@@ -304,6 +304,34 @@ describe('the deck', () => {
     } finally {
       restore();
     }
+  });
+
+  it('does not wait for the machine: the card leaves on the press, and a refused one comes again at the end with the reason', async () => {
+    const table = worldOf(choice(1), choice(2));
+    const call = table.runtime.client.call;
+    const gate: { refuse: () => void } = { refuse: () => undefined };
+    table.runtime.client.call = (async (route: string, init: never) =>
+      route.startsWith('POST ')
+        ? await new Promise((_resolve, reject) => {
+            gate.refuse = () => reject(Object.assign(new Error('It moved.'), { status: 409, code: 'ask_changed' }));
+          })
+        : await call.call(table.runtime.client, route, init)) as never;
+    const root = await open(table);
+    await settle();
+    await click(root, '[data-answer="choice-0"]');
+    expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A2');
+    expect(root.querySelector('[data-deck-sent]')?.textContent).toBe('Answered: Blue');
+    await interact(() => gate.refuse());
+    await spin();
+    // The card under the thumb stays; the refused one is behind it.
+    expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A2');
+    expect(root.querySelector('[data-deck-notice]')?.textContent).toBe(
+      '“Ask 1” was not taken. This changed after you answered. Look at it again. It comes again at the end.',
+    );
+    await settle();
+    await skipFrom(root);
+    expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toContain('This changed after you answered');
   });
 
   it('while a Later is on its way a pressed answer sends nothing (one act at a time)', async () => {
@@ -325,9 +353,9 @@ describe('the deck', () => {
     }
   });
 
-  it('a refused pressed answer keeps the card, and Skip works once the lock is open', async () => {
+  it('where this device keeps nothing a refused answer keeps the card, and Skip works once the lock is open', async () => {
     const table = worldOf(choice(1), choice(2));
-    table.world.daemon.answer = { status: 409, message: 'It moved.' };
+    table.runtime.answers.post = async () => ({ kept: false, outcome: Promise.reject(new Error('It moved.')) });
     const root = await open(table);
     await settle();
     await click(root, '[data-answer="choice-0"]');
@@ -492,7 +520,7 @@ describe('the deck', () => {
     }
   });
 
-  it('→ is Later: the card leaves only after the yes, then the bar says "Back at … · Change · Undo"; Undo brings the card back', async () => {
+  it('→ is Later: where nothing is kept here the card leaves only after the yes, then the bar says "Back at … · Change · Undo"; Undo brings the card back', async () => {
     const restore = wide();
     try {
       const table = worldOf(choice(1), choice(2));
@@ -592,18 +620,19 @@ describe('the deck', () => {
     }
   });
 
-  it("a refused Later keeps the card with the machine's words, shows no bar, and opens the lock", async () => {
+  it("a refused Later comes again at the end with the machine's words, and leaves no bar", async () => {
     const restore = wide();
     try {
       const table = worldOf(choice(1), choice(2));
       table.world.daemon.answer = { status: 409, message: 'It moved.' };
       const root = await open(table);
       await key(root, 'ArrowRight');
-      expect(count(root)).toBe('1 of 2');
+      expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A2');
       expect(root.querySelector('[data-deck-later]')).toBeNull();
-      expect(root.querySelector('[data-deck-notice]')).not.toBeNull();
+      expect(root.querySelector('[data-deck-notice]')?.textContent).toContain('“Ask 1” was not taken. It moved.');
+      await settle();
       await skipFrom(root);
-      expect(count(root)).toBe('2 of 2');
+      expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
     } finally {
       restore();
     }

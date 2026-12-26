@@ -305,11 +305,13 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   await sleep(1_500);
   expect(await stateOf('b')).toEqual({ applied: 0, open: true, snoozed: true });
 
-  // A pressed answer goes out at once and the card leaves by itself: "With your ferret: …", the next card, no page between.
+  // A pressed answer goes out at once and the card leaves by itself: "Answered: …", the next card, no page between.
   expect(await title()).toBe('Who brings the lemonade');
   await page.locator('[data-deck] [data-answer="choice-1"]').click();
   await page.locator('[data-deck-sent]').waitFor({ timeout: 20_000 });
-  expect(await page.locator('[data-deck-sent]').innerText()).toBe('With your ferret: Ravi');
+  expect(await page.locator('[data-deck-sent]').innerText()).toBe('Answered: Ravi');
+  // The card does not wait for the machine: the answer arrives behind it.
+  await sleep(1_500);
   expect((await stateOf('c')).applied).toBe(1);
   expect(await title()).toBe('Let the ferret install the photo tool');
 
