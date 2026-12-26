@@ -14,6 +14,7 @@ import { SessionRuntimeError } from '../lib/session/runtime-control/types.ts';
 import { parseSessionId } from '../lib/session-id.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
+import { restartWords } from '../lib/session/runtime-control/restart-words.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The CLI a quarantined session tells a human to type. */
@@ -117,7 +118,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         );
       const view = await directory.get(parseSessionId(ferret));
       // A change of effort alone keeps the model the ferret is on.
-      const model = change.model ?? view?.state.observedModel ?? view?.config.model;
+      const model = change.model ?? view?.config.model;
       const origin: LaunchOrigin = caller === undefined ? PERSON_ORIGIN : { kind: 'agent', ferret: caller };
       try {
         await moves.move.move(ferret, {
@@ -132,8 +133,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         });
       } catch (error) {
         if (!(error instanceof SessionMoveError)) throw error;
-        const words = error.message.replace(/\s*Re-run with --allow-context-downgrade to accept that\./u, '');
-        throw new SessionRuntimeError(error.failure === 'failed' ? 'failed' : 'refused', words);
+        throw new SessionRuntimeError(error.failure === 'failed' ? 'failed' : 'refused', restartWords(error, model));
       }
     },
     clock: { now: () => kernel.clock.now() },

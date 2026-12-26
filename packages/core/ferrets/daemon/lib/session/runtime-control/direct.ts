@@ -59,13 +59,17 @@ export interface DirectRuntimeControlPorts {
   readonly currentHandle?: () => string | undefined;
 }
 
-/** What the ferret runs now: the harness's own report, else what it was started with. */
-function runningModel(view: FerretView): string | undefined {
-  return view.state.observedModel ?? view.config.model;
+/**
+ * What the ferret runs now: what its AGENT last said it runs, else what was recorded (the model and level it was started or last
+ * changed to). An observation read from a transcript is never used here: an agent on this control writes none, and a stale one
+ * would make a change to B and straight back to A read as "already A" while the agent still ran B.
+ */
+function recordedModel(view: FerretView): string | undefined {
+  return view.config.model;
 }
 
-function runningEffort(view: FerretView): string | undefined {
-  return view.state.observedReasoningEffort ?? view.config.launchReasoningEffort;
+function recordedEffort(view: FerretView): string | undefined {
+  return view.config.launchReasoningEffort;
 }
 
 const choiceOf = (catalog: RuntimeModelCatalog, model: string): RuntimeModelChoice | undefined =>
@@ -144,7 +148,7 @@ export class DirectRuntimeControlService {
     if (idle === 'busy')
       throw new SessionRuntimeError(
         'busy',
-        'a model change is taken only while the agent is waiting between turns; it will apply when this turn ends',
+        'The agent is in the middle of a turn. Try again when this turn has ended.',
       );
     // THE LIVE AGENT cannot be told (no way, or it is not running as an ACP agent): not live, so a restart.
     if (harness === undefined || idle === 'gone') return await this.#restartInstead(requestId, fingerprint, change);
@@ -175,17 +179,19 @@ export class DirectRuntimeControlService {
     }
     if (outcome.kind === 'restart') return await this.#restartInstead(requestId, fingerprint, change, true);
     const reported = outcome.confirmed;
+    const taken = {
+      ...(reported.model === undefined ? {} : { model: reported.model }),
+      ...(reported.effort === undefined ? {} : { effort: reported.effort }),
+    };
+    // What the agent confirmed is recorded BEFORE anything else is tried (a model taken and a level refused: if the restart that
+    // follows is then refused, the agent runs B and the record says B).
+    if (Object.keys(taken).length > 0) await ports.record(taken);
     // An option asked for and not reported is not claimed: the restart makes the change without needing the agent's word.
     if (
       (change.model !== undefined && reported.model === undefined) ||
       (change.effort !== undefined && reported.effort === undefined)
     )
       return await this.#restartInstead(requestId, fingerprint, change, true);
-    const taken = {
-      ...(reported.model === undefined ? {} : { model: reported.model }),
-      ...(reported.effort === undefined ? {} : { effort: reported.effort }),
-    };
-    await ports.record(taken);
     await ports.journal('control.runtime_model', {
       via: 'live',
       ...(change.model === undefined ? {} : { requestedModel: change.model }),
@@ -248,7 +254,7 @@ export class DirectRuntimeControlService {
         `this ferret's runtime does not serve ${model}. It serves: ${served.choices.map(choice => choice.value).join(', ')}`,
       );
     if (effort !== undefined) {
-      const target = choiceOf(served, model ?? runningModel(view) ?? '');
+      const target = choiceOf(served, model ?? this.#running(view) ?? '');
       const levels = target?.reasoningEfforts.map(level => level.value);
       if (levels !== undefined && !levels.includes(effort))
         throw new SessionRuntimeError(
@@ -258,11 +264,16 @@ export class DirectRuntimeControlService {
             : `${target?.label ?? 'this model'} takes these thinking levels: ${levels.join(', ')}`,
         );
     }
-    const sameModel = model === undefined || model === runningModel(view);
-    const sameEffort = effort === undefined || effort === runningEffort(view);
+    const sameModel = model === undefined || model === this.#running(view);
+    const sameEffort = effort === undefined || effort === recordedEffort(view);
     if (sameModel && sameEffort) return undefined;
     // Only what differs: a model the ferret already runs is not told again (that would reset an agent's own level for it).
     return { ...(sameModel ? {} : { model }), ...(sameEffort ? {} : { effort }) };
+  }
+
+  /** The model the ferret runs: what the agent reports, else the record. */
+  #running(view: FerretView): string | undefined {
+    return this.ports.harness?.reported?.(this.ports.ferret)?.model ?? recordedModel(view);
   }
 
   async #view(): Promise<FerretView> {
@@ -303,10 +314,13 @@ export class DirectRuntimeControlService {
       );
     const view = await this.#view();
     // A settled id whose change never reached the ferret (a restart the gate refused) must not read as done.
-    if (request.action === 'model' && request.model !== undefined && runningModel(view) !== request.model)
+    if (
+      (request.action === 'model' && request.model !== undefined && this.#running(view) !== request.model) ||
+      (request.effort !== undefined && recordedEffort(view) !== request.effort)
+    )
       throw new SessionRuntimeError(
         'refused',
-        'this request was already tried and the model was not changed; choose it again',
+        'this request was already tried and the change was not made; choose it again',
       );
     return view;
   }

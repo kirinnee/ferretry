@@ -57,6 +57,10 @@ interface World {
   running: { model: string; effort?: string };
   status: string;
   restartRefuses: string | undefined;
+  /** What the agent itself reports it runs (it follows every change the agent took). */
+  agentModel: string | undefined;
+  /** A model an old observation still names, as a transcript reader would leave it. */
+  observed: string | undefined;
 }
 
 function world(options: { readonly harness?: 'none' | 'present'; readonly served?: RuntimeModelCatalog } = {}): World {
@@ -71,12 +75,17 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
     running: { model: 'alpha' },
     status: 'running',
     restartRefuses: undefined,
+    agentModel: undefined,
+    observed: undefined,
     control: undefined as never,
   };
   const harness: HarnessDirectSwitch = {
     idle: async () => state.idle,
+    reported: () => (state.agentModel === undefined ? undefined : { model: state.agentModel }),
     apply: async (_ferret, request) => {
       state.told.push(request);
+      if (state.answer.kind === 'set' && state.answer.confirmed.model !== undefined)
+        state.agentModel = state.answer.confirmed.model;
       return state.answer;
     },
   };
@@ -105,12 +114,17 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
         model: change.model ?? state.running.model,
         ...(change.effort ? { effort: change.effort } : {}),
       };
+      // The relaunched agent is a new process: it reports what it was started with.
+      state.agentModel = state.running.model;
     },
     view: async () =>
       viewOf(
         state.status,
-        { model: state.running.model },
-        state.running.effort === undefined ? {} : { observedReasoningEffort: state.running.effort },
+        {
+          model: state.running.model,
+          ...(state.running.effort === undefined ? {} : { launchReasoningEffort: state.running.effort }),
+        },
+        state.observed === undefined ? {} : { observedModel: state.observed },
       ),
     journal: async (_id, event, data) => {
       state.journal.push({ event, data });
@@ -161,6 +175,7 @@ describe('a live change on an agent with no pane', () => {
     w.idle = 'busy';
     const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
     expect(refused.failure).toBe('busy');
+    expect(refused.message).toBe('The agent is in the middle of a turn. Try again when this turn has ended.');
     expect(w.told).toEqual([]);
     expect(await w.control.requestUsed(undefined, 's1', 'r1')).toBe(false);
     w.idle = 'idle';
@@ -252,6 +267,28 @@ describe('what the ferret may be changed to', () => {
   });
 });
 
+describe('a change and straight back', () => {
+  it('A to B and back to A tells the agent both times, however old an observation of A is', async () => {
+    const w = world();
+    w.observed = 'alpha';
+    w.agentModel = 'alpha';
+    w.answer = { kind: 'set', confirmed: { model: 'beta' } };
+    await w.control.control(undefined, 's1', model('beta'), 'r1');
+    w.answer = { kind: 'set', confirmed: { model: 'alpha' } };
+    await w.control.control(undefined, 's1', model('alpha'), 'r2');
+    expect(w.told).toEqual([{ model: 'beta' }, { model: 'alpha' }]);
+    expect(w.agentModel).toBe('alpha');
+    expect(w.recorded).toEqual([{ model: 'beta' }, { model: 'alpha' }]);
+  });
+
+  it('is judged against what the agent reports, not what was recorded', async () => {
+    const w = world();
+    w.agentModel = 'beta';
+    await w.control.control(undefined, 's1', model('alpha'), 'r1');
+    expect(w.told).toEqual([{ model: 'alpha' }]);
+  });
+});
+
 describe('who may change whose', () => {
   it('lets a ferret change itself, and refuses another ferret before anything is read', async () => {
     const w = world();
@@ -326,6 +363,26 @@ describe('when it cannot be done live, the ferret is restarted on its own conver
     w.answer = { kind: 'restart' };
     await w.control.control(FERRET, 's1', model('beta'), 'r1');
     expect(w.restarted[0]?.caller).toBe(FERRET);
+  });
+});
+
+describe('a model taken and a level refused', () => {
+  it('records the model before the restart, and keeps it when the restart is refused', async () => {
+    const w = world();
+    w.answer = { kind: 'set', confirmed: { model: 'beta' } };
+    w.restartRefuses = 'work that would be lost is running';
+    const refused = await refusal(w.control.control(undefined, 's1', model('beta', 'low'), 'r1'));
+    expect(refused.failure).toBe('refused');
+    expect(w.recorded).toEqual([{ model: 'beta' }]);
+    expect(w.running.model).toBe('beta');
+  });
+
+  it('restarts for the level and the answer is the ferret as it now is', async () => {
+    const w = world();
+    w.answer = { kind: 'set', confirmed: { model: 'beta' } };
+    await w.control.control(undefined, 's1', model('beta', 'low'), 'r1');
+    expect(w.recorded).toEqual([{ model: 'beta' }]);
+    expect(w.restarted.map(row => row.change)).toEqual([{ model: 'beta', effort: 'low' }]);
   });
 });
 

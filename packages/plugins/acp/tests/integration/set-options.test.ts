@@ -71,6 +71,32 @@ describe('setOptions when it must not be sent', () => {
     expect((await w.runner.setOptions(FERRET, { model: 'm2' })).kind).toBe('set');
   });
 
+  test('a delivery that waited while the change began is refused, and a held message is not lost', async () => {
+    const { w, handle } = await started({
+      setAnswer: 'echo',
+      setDelayMs: 300,
+      prompts: [[{ end: 'end_turn' }], [{ end: 'end_turn' }]],
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The delivery has passed its idle look and waits in its `beforeWrite`; the change then begins.
+    const waiting = w.runner.deliver(handle, { text: 'first', beforeWrite: async () => await gate }).then(
+      () => 'went',
+      (error: unknown) => String(error),
+    );
+    const change = w.runner.setOptions(FERRET, { model: 'm2' });
+    expect(await w.runner.send(FERRET, 'held')).toBe('handed');
+    release();
+    expect(await waiting).toContain('busy');
+    expect((await change).kind).toBe('set');
+    await until(async () => (await w.records()).some(record => record.kind === 'user' && record.text === 'held'));
+    expect(
+      (await w.records()).filter(record => record.kind === 'user').map(record => (record as { text: string }).text),
+    ).toEqual(['held']);
+  });
+
   test('a ferret with no live agent: unavailable', async () => {
     const made = await world();
     worlds.push(made);

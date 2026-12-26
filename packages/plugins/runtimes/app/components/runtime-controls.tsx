@@ -715,7 +715,7 @@ export function RuntimeModelChoices({
             ? 'Live choices from this account’s Codex model catalog. Choose a model, then one of its advertised reasoning levels.'
             : picker === 'allowlist'
               ? 'Only this account’s advertised Claude choices are shown. The model chip updates when Claude confirms a switch.'
-              : 'The models this runtime serves. If the agent cannot change model while it runs, Ferretry restarts it and the chat goes on.'}
+              : 'The models this agent offers. If it cannot change model while it runs, Ferretry restarts it and the chat goes on.'}
         </p>
       )}
       <RuntimeChoiceMenu
@@ -1168,7 +1168,7 @@ export function RuntimeEffortControls({
               role="alert"
             >
               {picker === 'direct'
-                ? `This runtime's list does not name the running model (${runningModel ?? 'unknown'}), so its thinking level cannot be changed here.`
+                ? `This agent's list does not name the model it runs (${runningModel ?? 'unknown'}), so its thinking level cannot be changed here.`
                 : `The running model (${runningModel ?? 'unknown'}) is not in this account’s current Codex catalog. Refresh the session or use the native Terminal picker.`}
             </p>
           )}

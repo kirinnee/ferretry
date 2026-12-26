@@ -40,6 +40,8 @@ interface Script {
   models?: { currentModelId?: string; availableModels?: unknown[] };
   /** How `session/set_config_option` answers: `echo` the options now current, `empty` an empty result, `other` keep a different model, `error` an error (the default is an empty result). */
   setAnswer?: 'echo' | 'empty' | 'other' | 'error';
+  /** Milliseconds the agent takes to answer `session/set_config_option`. */
+  setDelayMs?: number;
   prompts: Record<string, unknown>[][];
 }
 const script = JSON.parse(readFileSync(join(process.cwd(), 'script.json'), 'utf8')) as Script;
@@ -183,14 +185,20 @@ function handle(message: {
     case 'session/set_config_option': {
       const configId = params?.configId as string;
       const value = params?.value as string;
-      if (script.setAnswer === 'error') send({ id, error: { code: -32601, message: 'method not found' } });
-      else if (script.setAnswer === 'echo' || script.setAnswer === 'other') {
-        current[configId] = script.setAnswer === 'other' && configId === 'model' ? 'kept-model' : value;
-        send({
-          id,
-          result: { configOptions: Object.entries(current).map(([name, held]) => ({ id: name, currentValue: held })) },
-        });
-      } else send({ id, result: {} });
+      const answer = (): void => {
+        if (script.setAnswer === 'error') send({ id, error: { code: -32601, message: 'method not found' } });
+        else if (script.setAnswer === 'echo' || script.setAnswer === 'other') {
+          current[configId] = script.setAnswer === 'other' && configId === 'model' ? 'kept-model' : value;
+          send({
+            id,
+            result: {
+              configOptions: Object.entries(current).map(([name, held]) => ({ id: name, currentValue: held })),
+            },
+          });
+        } else send({ id, result: {} });
+      };
+      if (script.setDelayMs === undefined) answer();
+      else setTimeout(answer, script.setDelayMs);
       break;
     }
     case 'session/prompt':

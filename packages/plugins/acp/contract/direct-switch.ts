@@ -27,6 +27,10 @@ export function acpDirectSwitch(acp: () => AcpApi | undefined, names: AcpOptionN
       if (probe === undefined) return 'idle';
       return probe.kind === 'busy' ? 'busy' : probe.kind === 'unavailable' ? 'gone' : 'idle';
     },
+    reported(ferret: FerretId) {
+      const model = acp()?.agentModels?.(ferret)?.current;
+      return model === undefined ? undefined : { model };
+    },
     async apply(ferret: FerretId, request: DirectSwitchRequest) {
       const config = names.to(request);
       const runner = acp();

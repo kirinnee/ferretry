@@ -35,6 +35,12 @@ export interface HarnessDirectSwitch {
    * message is held (the caller waits and asks again with the same id), `gone` when the agent is not running.
    */
   idle(ferret: FerretId): Promise<'idle' | 'busy' | 'gone'>;
+  /**
+   * What the agent ITSELF last said it runs (the model, and the effort where it names one), or nothing it has said. The control
+   * compares a request with this first, so a change to B and straight back to A is judged against what the agent got, never
+   * against a record or an observation that may lag it.
+   */
+  reported?(ferret: FerretId): DirectSwitchConfirmed | undefined;
   /** Applies the change to the ferret's live agent, between turns, and answers what the agent confirms. Never throws for a refusal. */
   apply(ferret: FerretId, request: DirectSwitchRequest): Promise<DirectSwitchOutcome>;
 }

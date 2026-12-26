@@ -24,6 +24,23 @@ The model, effort and fast switches go through `POST /v1/ferrets/:id/runtime` (R
 ferret's own harness). **A person may switch any ferret; a ferret may switch only itself and its helpers (its descendants), never its lead** — anyone else
 is refused `403 forbidden`. A harness that cannot be switched while it runs answers `422 runtime_control_unsupported`.
 
+**Agents with no pane (Antigravity, Kiro, Ferretry Free and Strict, dsh, OpenCode, Copilot).** Their model and thinking level are
+changed through the same route, by a service of its own (`DirectRuntimeControlService`), and the picker shows the list their
+runtime serves, the same one New ferret shows. The change goes in this order, and what counts is what the agent CONFIRMS:
+
+1. **Live**, when the harness has a `directSwitch` and the agent is idle between turns: the agent is told with
+   `session/set_config_option` (only the option names of the launch's own closed list). A busy ferret is refused `busy`
+   **before** the request id is spent, so it waits as a Claude or Codex ferret does. The agent's answer decides: the value
+   it reports is recorded (start options, session document, launch basis: a resume, a Restart and a daemon restart start with
+   it, and nothing is then marked "restart needed"); a different model than asked is recorded as reported and said plainly as
+   "did not take"; an answer that reports nothing is **never claimed**, it falls to the restart.
+2. **Restart**, when it cannot be live (the agent refuses or does not know the method, reports nothing, is not running as an
+   ACP agent, or the harness has no `directSwitch`, as OpenCode and Copilot today): Ferretry relaunches the ferret on its own
+   runtime, with the same conversation and the new model, through the move onto its own runtime. It is the Restart's own gate:
+   work that would be lost refuses, in words, and nothing is changed. A ferret cannot restart itself this way; a person or its lead can.
+
+Speed (fast) is not offered for these agents, and the app shows no control for it. Claude and Codex keep their pane switch unchanged.
+
 Which models a ferret may be switched to is what **the runtime it was started on** serves, read from the ferret's own record
 (never from the request). Claude Code switches by typed command, so a request names a model **or** an effort **or** fast mode,
 not two of them; a model the runtime does not serve is refused unless its catalog takes custom ids. A ferret with no recorded

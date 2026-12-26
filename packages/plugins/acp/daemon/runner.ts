@@ -788,6 +788,8 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.held !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
     await delivery.beforeWrite?.();
+    // A change of options may have begun while the delivery waited: it is refused, not typed into a session being configured.
+    if (live.configuring) throw notReady('busy');
     this.#startPrompt(live, delivery.text);
     return 'turn-started';
   }
@@ -897,6 +899,8 @@ export class AcpRunner implements Runner, AcpApi {
         );
         if (!answered.ok) {
           this.deps.log.warn('an ACP agent did not take a live config option', { ferret, configId });
+          // What it did take before this one still counts (a model taken, a level refused): the caller records it, never loses it.
+          if (Object.keys(confirmed).length > 0) break;
           return { kind: 'refused' };
         }
         Object.assign(confirmed, confirmedOf(answered.value, [configId]));
@@ -907,8 +911,17 @@ export class AcpRunner implements Runner, AcpApi {
     } finally {
       live.configuring = false;
       // A message that was held while the options went through goes now, so a change never costs a message its turn.
-      const next = live.queue.shift();
-      if (next !== undefined && live.view.phase === 'idle' && live.held === undefined) this.#startPrompt(live, next);
+      // Look first, take after: a prompt that began meanwhile (a delivery waiting in its `beforeWrite` when the change started)
+      // leaves the held message where it is, for that prompt's own end to send.
+      if (
+        live.queue.length > 0 &&
+        live.view.phase === 'idle' &&
+        live.held === undefined &&
+        live.prompting === undefined
+      ) {
+        const next = live.queue.shift();
+        if (next !== undefined) this.#startPrompt(live, next);
+      }
     }
   }
 

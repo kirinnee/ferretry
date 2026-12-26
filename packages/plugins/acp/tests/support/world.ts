@@ -43,6 +43,7 @@ export interface Script {
   readonly cgroup?: string;
   readonly models?: { readonly currentModelId?: string; readonly availableModels?: readonly unknown[] };
   readonly setAnswer?: 'echo' | 'empty' | 'other' | 'error';
+  readonly setDelayMs?: number;
 }
 
 /** A real child on the fake agent: a `ChildHandle` over `Bun.spawn`, the way the real kernel's spawn port hands one back. */
