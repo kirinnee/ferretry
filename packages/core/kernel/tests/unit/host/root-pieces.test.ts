@@ -88,7 +88,7 @@ describe('a file written in pieces', () => {
     expect(await pieces(root).write(part, 6, bytes('world'))).toEqual({ size: 11 });
     const whole = bytes('hello world');
     expect(await pieces(root).finish(part, to, { size: 11, sha256: sha(whole) })).toEqual({ outcome: 'published' });
-    expect(new Uint8Array(await readFile(`${folder}/large/att_x/clip.mov`))).toEqual(whole);
+    expect(await readFile(`${folder}/large/att_x/clip.mov`, 'utf8')).toBe('hello world');
     expect(await readdir(`${folder}/.uploads`)).toEqual([]);
     expect(await pieces(root).held(part)).toBeUndefined();
   });
