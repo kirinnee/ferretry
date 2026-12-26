@@ -88,8 +88,9 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26). */
-@media (max-width: 767.98px) {
+/* A phone's line holds half as many words, so there it is three lines (natalie, 2026-12-26); on a very low screen (a folded phone's cover) the
+   room belongs to the words under it. */
+@media (max-width: 767.98px) and (min-height: 400px) {
   .fy-ask-head__words {
     -webkit-line-clamp: 3;
   }
