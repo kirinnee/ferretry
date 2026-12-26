@@ -441,7 +441,7 @@
   object-position: top;
 }
 .u-win.crop img {
-  object-position: 0 calc(0px - var(--skip, 0px));
+  margin-top: calc(var(--skip, 0) / 390 * -100%);
 }
 .u-win.pad {
   padding: 16px;
@@ -449,4 +449,12 @@
 }
 .u-win.pad img {
   border-radius: 8px;
+}
+.u-win.crop[style*='--skip'] img {
+  height: auto;
+  width: 100%;
+  object-fit: fill;
+}
+.u-win.crop[style*='--skip'] picture {
+  height: auto;
 }
