@@ -113,8 +113,9 @@ export const countLabel = (count: number, cut: boolean): string =>
 
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
+/** "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26). */
 export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({
-  needs: inboxRows(rows, 'needs').length,
+  needs: inboxRows(rows, 'needs').length + requestsOf(rows).length,
   updates: inboxRows(rows, 'updates').length,
   later: inboxRows(rows, 'later').length,
 });

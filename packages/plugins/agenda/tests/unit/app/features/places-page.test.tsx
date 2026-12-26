@@ -106,7 +106,7 @@ describe('the one list', () => {
     const { root } = await draw({ open: OPEN });
     const line = root.querySelector('.fy-inbox-head');
     expect([...(line?.querySelectorAll('[data-inbox-filter]') ?? [])].map(each => each.textContent)).toEqual([
-      'Needs you 2',
+      'Needs you 3',
       'Updates 2',
       'Later 1',
       'Done',
@@ -216,7 +216,7 @@ describe('the Inbox', () => {
     expect(titles(root, 'inbox')).toEqual(['Build is running', 'Release went out']);
     await click(root, '[data-inbox-filter="later"]');
     expect(titles(root, 'inbox')).toEqual(['Look at it later']);
-    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 2');
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs you 3');
   });
 
   it('reads Done from the closed list, newest first, with no answer on a row', async () => {

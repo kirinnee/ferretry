@@ -62,10 +62,14 @@ const OPEN_ALL = [
   row(3, { urgency: 3, title: 'The release login is full and no other login has the same model' }),
   row(4, { type: 'notice', urgency: 0, title: 'CI was red once; fixed by itself' }),
   row(5, { type: 'review', title: 'Look at the new Inbox and tell me if it works' }),
-  row(6, { type: 'agenda', title: 'Ship the phone file listing this week?', summary: 'It is built and proven.' }),
+  row(6, {
+    type: 'agenda',
+    title: 'The phone file listing shipped: read the note',
+    summary: 'It is built and proven.',
+  }),
   row(7, {
     type: 'agenda',
-    title: 'Which login should the release use?',
+    title: 'The release login was switched: read the note',
     summary: 'The first has the most room left.',
   }),
 ];

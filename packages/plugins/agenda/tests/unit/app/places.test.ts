@@ -99,7 +99,8 @@ describe('the Inbox filters', () => {
     expect(ids(inboxRows(rows, 'needs'))).toEqual(['A1', 'A9']);
     expect(ids(inboxRows(rows, 'updates'))).toEqual(['A2', 'A3']);
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
-    expect(inboxCounts(rows)).toEqual({ needs: 2, updates: 2, later: 1 });
+    // Needs you counts the items under it AND the Requests above it.
+    expect(inboxCounts(rows)).toEqual({ needs: 2 + requestsOf(rows).length, updates: 2, later: 1 });
   });
 
   it('read Done from closed rows, newest first, and never a topic', () => {
