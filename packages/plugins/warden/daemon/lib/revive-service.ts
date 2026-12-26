@@ -308,14 +308,16 @@ export class WardenReviveService {
       state = { ...state, refused: { ...state.refused, [mark]: at } };
       const verdict = classifyEnd(view.state.status, events);
       if (verdict.kind !== 'revive') continue;
-      const evidence = owed.has(id) ? ({ kind: 'previous_boot' } as const) : await this.rebootOf(id, bootNow);
-      if (evidence.kind === 'held') continue;
+      // A ferret in the boot ledger is brought back by the boot pass. Any other only when its cause record shows no restart (the
+      // ordinary pass does not start a death of a previous boot) and no stop.
+      const judged = await this.rebootOf(id, bootNow);
+      if (judged.kind === 'held' || (!owed.has(id) && judged.kind !== 'ordinary')) continue;
       // Only a ferret the revive would really start by itself: the plan refuses a death too old, an open breaker, a stopped parent
       // and a used-up hour (its attempts are spent), and the words say "goes on by itself".
       const subject: ReviveSubject = {
         id,
         mode: view.config.mode,
-        cause: evidence.kind === 'previous_boot' ? { kind: 'reboot' } : verdict.cause,
+        cause: owed.has(id) ? { kind: 'reboot' } : verdict.cause,
         diedAt: verdict.diedAt,
         ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
