@@ -4,7 +4,7 @@
  * Each is its own call so one that fails says so on its own and never hides the others.
  */
 import { z } from 'zod';
-import { loginsFrom } from '@ferretry/plugin-runtimes/contract';
+import { loginsFrom, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { WorktreeListResponseSchema } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
@@ -19,7 +19,8 @@ const MachineSchema = z.looseObject({ defaultRuntime: z.string().nullable().opti
 /** The runtimes catalog and the name of the machine's default runtime (`undefined` when it names none). */
 export const readRuntimes = async (client: ProjectsClient) => {
   const [catalog, machine, logins] = await Promise.all([
-    client.call<unknown>('GET /v1/runtimes', { quiet: true }).then(readCatalog),
+    // The names the owner gave are sent only to a reader that asks, and this one names the runtimes.
+    client.call<unknown>('GET /v1/runtimes', { quiet: true, query: WITH_NAMES }).then(readCatalog),
     client.call<unknown>('GET /v1/runtimes/machine', { quiet: true }).then(
       answer => MachineSchema.safeParse(answer).data?.defaultRuntime ?? undefined,
       () => undefined,

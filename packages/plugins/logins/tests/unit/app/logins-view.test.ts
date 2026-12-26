@@ -8,6 +8,7 @@ import {
   loginUsedBy,
   signedInSentence,
   signInCoverage,
+  signInTitle,
   slotBadge,
   usageBars,
   usageBarText,
@@ -15,6 +16,23 @@ import {
 import { login, loginList } from '../cli/fakes.ts';
 
 const NOW = Date.parse('2026-11-01T10:00:00.000Z');
+
+describe('what a sign-in panel calls the login', () => {
+  const two = loginList(
+    login({ id: 'claude-a', email: 'a@example.test' }),
+    login({ id: 'claude-b', email: 'b@example.test' }),
+    login({ id: 'codex-a', harness: 'codex', harnesses: ['codex'], email: 'c@example.test' }),
+  );
+
+  it('says the second of two alike by its number with its email beside it, never as the first', () => {
+    expect(signInTitle(two, two.logins[1] as never)).toBe('Claude 2 (b@example.test)');
+    expect(signInTitle(two, two.logins[0] as never)).toBe('Claude (a@example.test)');
+  });
+
+  it('says only the name when no other login reads alike', () => {
+    expect(signInTitle(two, two.logins[2] as never)).toBe('ChatGPT');
+  });
+});
 
 describe('how a login is worded', () => {
   it('says which runtime was made automatically: none, one made, one by hand, and a mix', () => {

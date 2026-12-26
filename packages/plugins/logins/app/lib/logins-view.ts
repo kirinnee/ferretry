@@ -218,6 +218,20 @@ export const loginTitles = (list: LoginList): ReadonlyMap<string, string> => {
   return new Map(list.logins.map((login, at) => [login.id as string, names[at] ?? login.id]));
 };
 
+/**
+ * What a sign-in panel calls the login it signs in: its name in the list, and the email beside it when another login reads
+ * alike ("Claude 2 (b@example.test)"), so signing in the second is never worded as signing in the first.
+ */
+export const signInTitle = (list: LoginList, login: LoginView): string => {
+  const titles = loginTitles(list);
+  const name = titles.get(login.id) ?? login.id;
+  const base = (words: string): string => words.replace(/ \d+$/u, '');
+  const alike = list.logins.some(
+    other => other.id !== login.id && base(titles.get(other.id) ?? other.id) === base(name),
+  );
+  return alike && login.email !== undefined ? `${name} (${login.email})` : name;
+};
+
 /** Whether two logins of one harness share an email, so the tab explains the labels. */
 export const hasSharedEmails = (list: LoginList): boolean =>
   list.logins.some(login => login.needsLabel) ||

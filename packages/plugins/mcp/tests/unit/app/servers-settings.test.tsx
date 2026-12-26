@@ -1,6 +1,7 @@
 /** Settings › MCP servers: the machine's inventory with Check and Sign in, and a component server's sign-in section. */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type Mounted, must } from '@ferretry/app/testing';
+import { RuntimeCatalogSchema, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
 import {
   type Answers,
@@ -91,6 +92,19 @@ describe('DOM tests — Settings › MCP servers', () => {
     const { root: unread } = await settings({ 'GET /v1/runtimes': new Error('off') });
     expect(text(unread, '[data-mcp-details="notion"]')).toContain('Seen byClaude runtime (approved)');
     expect(unread.textContent).not.toContain('claude-work');
+  });
+
+  it('says the name the owner gave a runtime, which the daemon sends only to a reader that asks for names', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer.
+    const named = (call: Call) =>
+      RuntimeCatalogSchema.parse({
+        ...RUNTIMES,
+        runtimes: RUNTIMES.runtimes.map(runtime =>
+          call.query?.names === WITH_NAMES.names ? { ...runtime, label: 'Work' } : runtime,
+        ),
+      });
+    const { root } = await settings({ 'GET /v1/runtimes': named });
+    expect(text(root, '[data-mcp-details="notion"]')).toContain('Seen byWork (approved)');
   });
 
   it('checks a server as the machine, with no ferret named', async () => {

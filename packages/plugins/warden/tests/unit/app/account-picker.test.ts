@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
-import { RuntimeCatalogSchema, type RuntimeView } from '@ferretry/plugin-runtimes/contract';
+import {
+  RuntimeCatalogSchema,
+  RuntimeLabelSchema,
+  type RuntimeView,
+  WITH_NAMES,
+} from '@ferretry/plugin-runtimes/contract';
 import { readAccountPickerCatalog } from '../../../app/lib/account-picker.ts';
 
 /** One runtime as `GET /v1/runtimes` publishes it, to the wire schema so a contract change fails here. */
@@ -90,6 +95,35 @@ describe('the account picker names (one name on every screen)', () => {
     expect(accounts.map(account => [account.wrapper, account.displayName])).toEqual([
       ['claude-a', 'Claude'],
       ['claude-b', 'Claude 2'],
+    ]);
+  });
+});
+
+describe('the account picker asks for the names the owner gave', () => {
+  it('names a runtime the owner renamed by that name, and numbers the other as Settings does', async () => {
+    // Two runtimes on one login, the first renamed "Work". The daemon sends a label only to a reader that asks for names.
+    const one = { id: 'login-one', store: 'host', status: 'ready' } as const;
+    const rows = [
+      runtime('claude-a', { credential: one, label: RuntimeLabelSchema.parse('Work') }),
+      runtime('claude-b', { credential: one }),
+    ];
+    const asked: unknown[] = [];
+    const daemon = {
+      call: async <Answer = unknown>(route: string, init?: { query?: Record<string, string> }): Promise<Answer> => {
+        if (route !== 'GET /v1/runtimes') throw new Error('refused');
+        asked.push(init?.query);
+        const withNames = init?.query?.names === WITH_NAMES.names;
+        return RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (withNames ? row : { ...row, label: undefined })),
+        }) as Answer;
+      },
+    };
+    const accounts = await readRouted(daemon as never);
+    expect(asked).toEqual([WITH_NAMES]);
+    expect(accounts.map(account => [account.wrapper, account.displayName])).toEqual([
+      ['claude-a', 'Work'],
+      ['claude-b', 'Claude'],
     ]);
   });
 });

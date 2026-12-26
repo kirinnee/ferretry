@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { RuntimeCatalogSchema, RuntimeLabelSchema, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
+import { readRuntimes } from '../../../app/features/project-setup/read-defaults.ts';
+import { scripted } from './support/client.ts';
 import {
   MACHINE_DEFAULT,
   permissionModeOf,
@@ -74,6 +76,27 @@ describe('runtimeChoices', () => {
       ['Claude 2', 'Claude Code · b@example.test'],
       ['Claude', 'Sign in first.'],
     ]);
+  });
+
+  it('asks the daemon for the names the owner gave, so a renamed runtime is "Work" and the other is "Claude" as in Settings', async () => {
+    // The daemon as the real one answers: no names asked, no label in the answer. Two runtimes on one login.
+    const one = { id: 'login-one', store: 'host', status: 'ready' };
+    const rows = [
+      { ...runtime('claude-a'), credential: one, label: RuntimeLabelSchema.parse('Work') },
+      { ...runtime('claude-b'), credential: one },
+    ];
+    const client = scripted({
+      'GET /v1/runtimes': call =>
+        RuntimeCatalogSchema.parse({
+          format: 'present',
+          runtimes: rows.map(row => (call.query?.names === WITH_NAMES.names ? row : { ...row, label: undefined })),
+        }),
+      'GET /v1/runtimes/machine': { defaultRuntime: 'claude-a' },
+      'GET /v1/logins': new Error('off'),
+    });
+    const read = await readRuntimes(client);
+    const choices = runtimeChoices(read.catalog, read.machineDefault, MACHINE_DEFAULT, read.logins);
+    expect(choices.map(choice => choice.label).slice(1)).toEqual(['Work', 'Claude']);
   });
 
   it('keeps a saved runtime that no longer exists, greyed, so the box never claims a choice it does not show', () => {

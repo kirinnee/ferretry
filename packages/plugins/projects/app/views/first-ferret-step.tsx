@@ -11,7 +11,7 @@
  * - Start is REFUSED in one sentence (no tool ready, a refused folder, a refused start); the page stays and the same press
  *   tries again. The start carries one request id kept in this browser, so a repeat or a reload answers the SAME ferret.
  */
-import { loginsFrom } from '@ferretry/plugin-runtimes/contract';
+import { loginsFrom, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
 import { ChoiceList, type ChoiceListOption, daemonOfClient, daemonHomeHref, useScreenHref } from '@ferretry/app';
 import { SelectBox, Spinner, Textarea } from '@ferretry/app/ui';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
@@ -103,7 +103,8 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
     // project is still offered); a runtimes read that fails is said, with Try again, because "no tool ready" would be untrue.
     Promise.all([
       client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined),
-      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true }),
+      // The owner's own names come only to a reader that asks for them.
+      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true, query: WITH_NAMES }),
       client.call<unknown>('GET /v1/logins', { quiet: true }).then(loginsFrom, () => undefined),
     ]).then(
       ([scan, runtimesAnswer, logins]) => {

@@ -6,7 +6,13 @@
  * in the answer, is named by its tool ("Claude runtime"), never by its stored name.
  */
 import { useEffect, useState } from 'react';
-import { RuntimeCatalogSchema, harnessWord, loginsFrom, runtimeWords } from '@ferretry/plugin-runtimes/contract';
+import {
+  RuntimeCatalogSchema,
+  WITH_NAMES,
+  harnessWord,
+  loginsFrom,
+  runtimeWords,
+} from '@ferretry/plugin-runtimes/contract';
 import type { McpInventoryServer } from '../../contract/index.ts';
 import type { McpClient } from './client.ts';
 
@@ -18,7 +24,9 @@ const NONE: RuntimeNames = new Map();
 /** Every runtime's words, by stored name; empty when Runtimes cannot be read (it may be off on this machine). */
 const readRuntimeNames = async (client: McpClient): Promise<RuntimeNames> => {
   try {
-    const runtimes = RuntimeCatalogSchema.parse(await client.call<unknown>('GET /v1/runtimes')).runtimes;
+    const runtimes = RuntimeCatalogSchema.parse(
+      await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES }),
+    ).runtimes;
     // Logins' list is read here as a plain route and loosely; a read that fails names every runtime from the runtime itself.
     const logins = await client.call<unknown>('GET /v1/logins').then(loginsFrom, () => loginsFrom(null));
     const words = runtimeWords(runtimes, logins);

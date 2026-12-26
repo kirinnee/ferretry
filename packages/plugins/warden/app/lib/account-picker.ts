@@ -14,6 +14,7 @@ import {
   type RuntimeWords,
   loginsFrom,
   runtimeWords,
+  WITH_NAMES,
 } from '@ferretry/plugin-runtimes/contract';
 import { isPluginOff } from './plugin-off.ts';
 
@@ -89,7 +90,9 @@ export const readAccountPickerCatalog = async (
   client: Pick<PluginClient, 'call'>,
 ): Promise<{ readonly accounts: readonly PickerAccount[] } | 'off'> => {
   try {
-    const runtimes = RuntimeCatalogSchema.parse(await client.call<unknown>('GET /v1/runtimes')).runtimes;
+    const runtimes = RuntimeCatalogSchema.parse(
+      await client.call<unknown>('GET /v1/runtimes', { query: WITH_NAMES }),
+    ).runtimes;
     // The one name of every runtime; a logins read that fails or is refused names them from the runtime itself, never hides one.
     const logins = loginsFrom(await client.call<unknown>('GET /v1/logins').catch(() => undefined));
     const words = runtimeWords(runtimes, logins);

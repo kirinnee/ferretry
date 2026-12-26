@@ -115,6 +115,7 @@ export interface Call {
   readonly route: string;
   readonly params: Readonly<Record<string, string>> | undefined;
   readonly body: unknown;
+  readonly query?: Readonly<Record<string, string>> | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   /** `false` when the read was a person's press (Try again); absent for the page's own. */
   readonly quiet?: boolean | undefined;
@@ -131,12 +132,20 @@ export const scriptedClient = (answers: Answers, calls: Call[] = []): ScriptedCl
     route: string,
     init?: {
       readonly params?: Readonly<Record<string, string>>;
+      readonly query?: Readonly<Record<string, string>>;
       readonly body?: unknown;
       readonly headers?: Readonly<Record<string, string>>;
       readonly quiet?: boolean;
     },
   ): Promise<Answer> => {
-    const call: Call = { route, params: init?.params, body: init?.body, headers: init?.headers, quiet: init?.quiet };
+    const call: Call = {
+      route,
+      params: init?.params,
+      query: init?.query,
+      body: init?.body,
+      headers: init?.headers,
+      quiet: init?.quiet,
+    };
     calls.push(call);
     if (!(route in answers)) throw new Error(`no route ${route}`);
     const answer = answers[route];

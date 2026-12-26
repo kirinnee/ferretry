@@ -1,7 +1,7 @@
 /**
  * THE SMALL WORDS A RUNTIME'S SCREENS SHARE: a harness as a person says it, a profile, a model, a sign-in that is the person's own terminal
  * one. The name of a RUNTIME and of its LOGIN is `runtime-words.ts`, the one set: nothing here composes a name from the tool and the way
- * of signing in, and `scripts/validate/no-composed-runtime-names.ts` fails when something does.
+ * of signing in, and `tests/unit/contract/no-composed-names.test.ts` fails when something does.
  *
  * Pure: no filesystem, no clock.
  */
