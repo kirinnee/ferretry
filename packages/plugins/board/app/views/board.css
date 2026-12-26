@@ -19,6 +19,11 @@
 .fy-board > * {
   flex-shrink: 0;
 }
+/* Inside a project the project's own page has the gutter: the board adds none (the bottom keeps its room to scroll past the bar). */
+:root .fy-board[data-pinned] {
+  padding-inline: 0;
+  padding-top: 0;
+}
 
 /* The card's padding and the gap between cards in a list: one value each, so an inline card (`fy-render.css`) takes
    the Board's own instead of a copy. */
@@ -824,6 +829,15 @@
 }
 .fy-board__phone-bar::-webkit-scrollbar {
   display: none;
+}
+/* The view choice, the scope and the counts stand at the left; Filters is pushed to the right edge. */
+.fy-board__phone-bar .fy-board__view-select {
+  flex: none;
+  min-height: 44px;
+  width: auto;
+}
+.fy-board__phone-bar .fy-board-filters {
+  margin-inline-start: auto;
 }
 .fy-board__phone-bar .fy-board-filters,
 .fy-board__phone-bar .fy-board-filters__bar {
@@ -1681,20 +1695,4 @@
   .fy-board__phone-bar {
     flex-wrap: wrap;
   }
-}
-
-/* ---- The four pages, part A -------------------------------------------------------------------------------------- */
-/* Inside a project the project's own page has the gutter: the board adds none (the bottom keeps its room to scroll past the bar). */
-:root .fy-board[data-pinned] {
-  padding-inline: 0;
-  padding-top: 0;
-}
-/* The phone's one line: the view choice, the scope, the counts that are not 0, Filters at the right. */
-.fy-board__phone-bar .fy-board__view-select {
-  flex: none;
-  min-height: 44px;
-  width: auto;
-}
-.fy-board__phone-bar .fy-board-filters {
-  margin-inline-start: auto;
 }

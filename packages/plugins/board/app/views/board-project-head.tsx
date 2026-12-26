@@ -57,7 +57,7 @@ export function BoardProject({
       </button>
     ) : several ? (
       <button
-        aria-label={`Only ${name}`}
+        aria-label={`Only this project: ${name}`}
         className="fy-board-project__focus"
         data-project-focus="only"
         onClick={() => focus.onFocus(projectId)}

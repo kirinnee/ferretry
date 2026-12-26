@@ -58,8 +58,12 @@ const cleared = (filters: BoardFilters, pinned: BoardProjectId | null): BoardFil
  * themselves), so it is drawn pressed and locked then. It absorbs the older "Ferret cards" filter; its field and
  * URL parameter stay `agents`, so a saved link keeps working.
  */
+/** Whether a ferret or an activity is chosen, which shows private tasks by itself. */
+const privateForced = (filters: BoardFilters): boolean =>
+  !filters.agents && (filters.ferret !== null || filters.activity !== null);
+
 export function InternalToggle({ filters, onChange }: Pick<BoardFiltersProps, 'filters' | 'onChange'>) {
-  const forced = !filters.agents && (filters.ferret !== null || filters.activity !== null);
+  const forced = privateForced(filters);
   return (
     <label
       className="fy-board-filters__agents"
@@ -122,6 +126,14 @@ const countedFilters = (filters: BoardFilters, quietFerret: string | null, pinne
     ...(filters.ferret !== null && filters.ferret === quietFerret ? { ferret: null } : {}),
     ...(pinned !== null && filters.project === pinned ? { project: null } : {}),
   });
+
+/**
+ * The number on the Filters button: the filters that narrow the board, and one more while private tasks are shown (switched on, or
+ * forced on by a ferret or an activity) where the daemon has any. Show private is behind the button, and private tasks standing on
+ * the board would otherwise have nothing saying why. "Clear" is for the filters only: it keeps that view choice.
+ */
+const shownCount = (counted: number, filters: BoardFilters, splitsAgents: boolean): number =>
+  counted + (splitsAgents && (filters.agents || privateForced(filters)) ? 1 : 0);
 
 interface SelectProps {
   readonly name: string;
@@ -330,7 +342,7 @@ function BoardFilterFields({ filters, onChange, choices, archive, pinned }: Fiel
 }
 
 /** What the big screen's Filters button needs: its own state is the page's, because the fields open under the page's toolbar line, not under the button. */
-export interface BoardFilterToggleProps extends Omit<BoardFiltersProps, 'choices' | 'archive' | 'splitsAgents'> {
+export interface BoardFilterToggleProps extends Omit<BoardFiltersProps, 'choices' | 'archive'> {
   readonly open: boolean;
   readonly onToggle: () => void;
 }
@@ -342,9 +354,11 @@ export function BoardFilterToggle({
   open,
   onToggle,
   quietFerret = null,
+  splitsAgents = false,
   pinnedProject = null,
 }: BoardFilterToggleProps) {
   const count = countedFilters(filters, quietFerret, pinnedProject);
+  const shown = shownCount(count, filters, splitsAgents);
   return (
     <span className="fy-board-filters__bar">
       {count > 0 ? (
@@ -366,7 +380,7 @@ export function BoardFilterToggle({
       >
         <ListFilter aria-hidden="true" size={12} />
         Filters
-        {count > 0 ? <span className="fy-board-filters__n">{count}</span> : null}
+        {shown > 0 ? <span className="fy-board-filters__n">{shown}</span> : null}
       </button>
     </span>
   );
@@ -411,6 +425,7 @@ export function BoardFilterSheet({
 }: BoardFiltersProps) {
   const [open, setOpen] = useState(false);
   const count = countedFilters(filters, quietFerret, pinnedProject);
+  const shown = shownCount(count, filters, splitsAgents);
   const titleId = useId();
   return (
     <div className="fy-board-filters" data-sheet="">
@@ -425,7 +440,7 @@ export function BoardFilterSheet({
         >
           <ListFilter aria-hidden="true" size={14} />
           <span className="fy-board-filters__label">Filters</span>
-          {count > 0 ? <span className="fy-board-filters__n">{count}</span> : null}
+          {shown > 0 ? <span className="fy-board-filters__n">{shown}</span> : null}
         </button>
         {count > 0 ? (
           <button

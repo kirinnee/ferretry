@@ -122,9 +122,34 @@ describe('the Filters', () => {
   });
 });
 
+describe('the number on the closed Filters button', () => {
+  const toggle = (filters: typeof NO_BOARD_FILTERS, splitsAgents: boolean) => (
+    <BoardFilterToggle
+      filters={filters}
+      onChange={() => undefined}
+      onToggle={() => undefined}
+      open={false}
+      splitsAgents={splitsAgents}
+    />
+  );
+  it('counts private tasks that are shown (on, or forced on by a chosen ferret), and says nothing where there are none', async () => {
+    view = await mount(toggle(NO_BOARD_FILTERS, true));
+    expect(view.container.querySelector('.fy-board-filters__n')).toBeNull();
+    await view.unmount();
+    view = await mount(toggle({ ...NO_BOARD_FILTERS, agents: true }, true));
+    expect(view.container.querySelector('.fy-board-filters__n')?.textContent).toBe('1');
+    await view.unmount();
+    view = await mount(toggle({ ...NO_BOARD_FILTERS, ferret: 'someone' }, true));
+    expect(view.container.querySelector('.fy-board-filters__n')?.textContent).toBe('2');
+    await view.unmount();
+    view = await mount(toggle({ ...NO_BOARD_FILTERS, agents: true }, false));
+    expect(view.container.querySelector('.fy-board-filters__n')).toBeNull();
+  });
+});
+
 describe('an empty lane', () => {
   it('is only its name and its 0: no fold, no "Nothing here", still read as "Ready, 0 tasks"', async () => {
-    view = await mount(<BoardLane category="open" count={0} density="page" empty name="Ready" />);
+    view = await mount(<BoardLane category="active" count={0} density="page" empty name="Ready" />);
     const lane = must(view.container.querySelector('.fy-board-lane'), 'the lane');
     expect(lane.getAttribute('aria-label')).toBe('Ready, 0 tasks');
     expect(lane.hasAttribute('data-empty')).toBe(true);
@@ -172,6 +197,6 @@ describe('the board page', () => {
   it('draws "Only this project" as a quiet word whose spoken name says the project', async () => {
     const root = await draw({});
     const only = root.querySelector('[data-project-focus="only"]');
-    if (only !== null) expect(only.getAttribute('aria-label')).toMatch(/^Only /);
+    if (only !== null) expect(only.getAttribute('aria-label')).toMatch(/^Only this project: \S/);
   });
 });

@@ -505,6 +505,7 @@ export function BoardPage({
                 open={filtersOpen}
                 pinnedProject={pinProject}
                 quietFerret={scopeFerret}
+                splitsAgents={model.splitsAgents}
               />
             </div>
           </header>
