@@ -27,6 +27,7 @@
 }
 .fy-deck > :not(.fy-deck__stage, .fy-deck__done),
 .fy-places.fy-page-fill:has(> .fy-deck) > :not(.fy-deck) {
+  margin-inline: max(var(--pad-panel), 1rem);
   flex: none;
 }
 .fy-deck__bar {
