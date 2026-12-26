@@ -26,11 +26,8 @@ function useHeldTitles(runtime: AgendaRuntime, ferret: string): ReadonlyMap<stri
   const { store, connection } = runtime;
   const daemon = connection.daemonId;
   const query = useMemo(() => ferretQuery(ferret), [ferret]);
-  const list = useSyncExternalStore(
-    store.subscribe,
-    () => store.list(daemon, query),
-    () => store.list(daemon, query),
-  );
+  const held = () => store.list(daemon, query);
+  const list = useSyncExternalStore(store.subscribe, held, held);
   return useMemo(() => new Map(list.rows.map(row => [row.ref.slice(1), row.title] as const)), [list]);
 }
 
