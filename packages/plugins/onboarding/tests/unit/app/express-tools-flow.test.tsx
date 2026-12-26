@@ -1,0 +1,381 @@
+/** Express installs the missing programs: the first question's line, the password page, the foot line, the working page's row, tmux first, one line for you. */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount, RouterProvider } from '@ferretry/app/testing';
+import type { InstallJob, ToolsView } from '../../../contract/index.ts';
+import { ToolsViewSchema } from '../../../contract/index.ts';
+import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
+import { helloMachine } from '../../fixtures/express-machine.ts';
+
+ensureDom();
+
+const PLACE = 'fy:onboarding:express:';
+const READY = { at: 'ready', have: 'deepseek', tool: 'claude-code', login: 'deepseek', secret: 'DEEPSEEK_API_KEY' };
+let view: Mounted | undefined;
+let clock: ManualClock | null = null;
+beforeEach(() => {
+  sessionStorage.clear();
+  clock = installManualClock();
+});
+afterEach(async () => {
+  clock?.restore();
+  clock = null;
+  await view?.unmount();
+  view = undefined;
+});
+
+const find = (selector: string): HTMLElement | null => view?.container.querySelector<HTMLElement>(selector) ?? null;
+const text = (): string => view?.container.textContent ?? '';
+/** Real turns of the loop with the page's clock moving a little each time. */
+const wait = (ms = 60): Promise<void> =>
+  interact(async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 10) {
+      clock?.advance(Math.min(10, left));
+      for (let turn = 0; turn < 3; turn += 1) await new Promise<void>(resolve => setImmediate(resolve));
+    }
+  });
+const press = async (selector: string): Promise<void> => {
+  await interact(() => {
+    const target = find(selector);
+    if (target === null) throw new Error(`nothing at ${selector}: ${text()}`);
+    target.click();
+  });
+  await wait();
+};
+const pressLabel = async (label: string): Promise<void> => {
+  await interact(() => {
+    const button = [...(view?.container.querySelectorAll('button') ?? [])].find(item => item.textContent?.trim() === label);
+    if (button === undefined) throw new Error(`no button ${label}: ${text()}`);
+    button.click();
+  });
+  await wait();
+};
+const field = (): HTMLInputElement | null => view?.container.querySelector('input[type="password"]') ?? null;
+const typeInto = async (value: string): Promise<void> => {
+  await interact(() => {
+    const input = field();
+    if (input === null) throw new Error('no field');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+const row = (id: string, label: string, need: 'required' | 'recommended', state: 'missing' | 'present') => ({
+  id,
+  label,
+  use: `what ${id} is for`,
+  need,
+  state,
+  ...(state === 'present'
+    ? {}
+    : { get: { command: `one ${id} install ${id}`, from: [`${id} from apt`] }, hand: `sudo apt-get install -y ${id}` }),
+});
+const MISSING = [
+  row('tmux', 'tmux', 'required', 'missing'),
+  row('git', 'git', 'recommended', 'missing'),
+  row('chrome', 'Google Chrome', 'recommended', 'missing'),
+  row('x11', 'Sign-in window', 'recommended', 'missing'),
+  row('fonts', 'Fonts', 'recommended', 'missing'),
+];
+const viewOf = (
+  tools: readonly object[],
+  more: { job?: InstallJob; password?: object } = {},
+): ToolsView =>
+  ToolsViewSchema.parse({
+    platform: 'linux',
+    manager: 'apt',
+    handFirst: 'sudo apt-get update',
+    tools,
+    prelude: [],
+    end: [],
+    ...more,
+  });
+const PASSWORD = { computer: 'studio', user: 'anna' };
+const job = (state: InstallJob['state'], tools: InstallJob['tools'], more: Partial<InstallJob> = {}): InstallJob => ({
+  id: 'tools-1',
+  state,
+  tools,
+  ...more,
+});
+
+type Call = ReturnType<typeof helloMachine>['client'];
+/** The made-up machine plus the programs routes: what the read says, what a press does. */
+function machineWithTools(first: ToolsView | undefined) {
+  const machine = helloMachine();
+  const state: { view: ToolsView | undefined; presses: { tools: unknown; password: unknown }[]; onPress?: (body: { tools: string[] }) => InstallJob } = {
+    view: first,
+    presses: [],
+  };
+  const client: Call = {
+    ...machine.client,
+    call: (async (route: string, init: { params?: object; body?: unknown } = {}) => {
+      if (route === 'GET /v1/onboarding/tools') {
+        if (state.view === undefined) throw new Error('not served');
+        return state.view;
+      }
+      if (route === 'POST /v1/onboarding/tools/install') {
+        const body = init.body as { tools: string[]; password?: string };
+        state.presses.push({ tools: body.tools, password: body.password });
+        const started = state.onPress?.(body) ?? job('running', body.tools.map(id => ({ id, state: 'waiting' }) as never));
+        if (state.view !== undefined) state.view = { ...state.view, job: started };
+        return started;
+      }
+      return machine.client.call(route as never, init as never);
+    }) as unknown as Call['call'],
+  };
+  return { machine, client, state };
+}
+
+async function draw(client: Call, onAdvanced = () => {}): Promise<void> {
+  view = await mount(
+    <RouterProvider>
+      <ExpressFlow
+        client={{ ...client, subscribe: client.subscribe ?? (() => () => undefined) }}
+        machine="Studio"
+        onAdvanced={onAdvanced}
+        onSkip={() => {}}
+        onDone={() => {}}
+      />
+    </RouterProvider>,
+  );
+  await wait();
+}
+
+describe('the first question says what Express installs (E1)', () => {
+  it('names the really missing programs, the time and the password; the sign-in window and the fonts are left for the password page', async () => {
+    const { client } = machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+    await draw(client);
+    expect(find('[data-express-tools-line]')?.textContent).toBe(
+      'Installs tmux, git and Chrome. A few minutes, 1.5 GB, your computer’s password once.',
+    );
+  });
+
+  it('no words about the password when sudo asks nothing; no Chrome, no size', async () => {
+    const { client } = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'missing'), row('chrome', 'Google Chrome', 'recommended', 'present')]));
+    await draw(client);
+    expect(find('[data-express-tools-line]')?.textContent).toBe('Installs tmux. A minute or two.');
+  });
+
+  it('no line when nothing is missing, and none when the machine did not answer: Express goes on as it always did', async () => {
+    const here = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'present')]));
+    await draw(here.client);
+    expect(find('[data-express-tools-line]')).toBeNull();
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('What do you have?');
+    await view?.unmount();
+    view = undefined;
+    const silent = machineWithTools(undefined);
+    await draw(silent.client);
+    expect(find('[data-express-tools-line]')).toBeNull();
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('What do you have?');
+  });
+
+  it('no password asked: the press installs at once, goes on, and the next pages say it in their foot line', async () => {
+    const { client, state } = machineWithTools(viewOf(MISSING));
+    state.onPress = body =>
+      job('running', body.tools.map(id => ({ id, state: id === 'tmux' ? 'installing' : 'waiting' }) as never));
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(state.presses).toHaveLength(1);
+    expect(text()).toContain('What do you have?');
+    expect(find('[data-express-installing]')?.textContent).toBe(
+      'tmux, git, Chrome, sign-in window and fonts are installing. You can go on.',
+    );
+  });
+
+  it('a press that is refused comes back to the first question with the sentence', async () => {
+    const { client, state } = machineWithTools(viewOf(MISSING));
+    state.onPress = () => {
+      throw new Error('A passkey is needed for this.');
+    };
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('Express or Advanced?');
+    expect(find('[data-express-refused]')?.textContent).toBe('A passkey is needed for this.');
+  });
+});
+
+describe('the computer’s password (E2)', () => {
+  const asks = () => machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+
+  it('comes right after the press, names the computer and every program, and goes on only after sudo said yes', async () => {
+    const { client, state } = asks();
+    state.onPress = body => job('running', body.tools.map(id => ({ id, state: 'waiting' }) as never));
+    await draw(client);
+    await press('[data-express-go="express"]');
+    expect(text()).toContain('Your computer’s password');
+    expect(text()).toContain('To install on studio: tmux, git, Google Chrome, sign-in window, fonts.');
+    expect(find('label[for="tools-password-field"]')?.textContent).toBe('Password of anna');
+    expect(text()).toContain('Goes to sudo once. Not kept.');
+    await typeInto('MARKER-pw');
+    await pressLabel('Install');
+    expect(state.presses).toEqual([{ tools: ['tmux', 'git', 'chrome', 'x11', 'fonts'], password: 'MARKER-pw' }]);
+    expect(field()?.value ?? '').toBe('');
+    // sudo has not answered yet: the page stays (the button works)
+    expect(text()).toContain('Your computer’s password');
+    // sudo says yes: a tool installs
+    state.view = viewOf(MISSING, {
+      password: PASSWORD,
+      job: job('running', [{ id: 'tmux', state: 'installing' }, { id: 'git', state: 'waiting' }]),
+    });
+    await wait(1_100);
+    expect(text()).toContain('What do you have?');
+    expect(find('[data-express-installing]')?.textContent).toBe('tmux and git are installing. You can go on.');
+  });
+
+  it('a wrong password is said at the field, with the tries left, and the page stays', async () => {
+    const { client, state } = asks();
+    state.onPress = body =>
+      job(
+        'finished',
+        body.tools.map(id => ({ id, state: 'failed', why: 'That password was not accepted. Nothing was changed.' }) as never),
+        { refused: 'wrong-password', triesLeft: 2 },
+      );
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('nope');
+    await pressLabel('Install');
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-tools-wrong-password]')?.textContent).toContain('2 tries left');
+    expect(field()?.value ?? '').toBe('');
+  });
+
+  it('"Go on without it": straight on, nothing installed', async () => {
+    const { client, state } = asks();
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await pressLabel('Go on without it');
+    expect(state.presses).toEqual([]);
+    expect(text()).toContain('What do you have?');
+  });
+
+  it('the five ways to empty the field hold here too: the press, Back, two minutes, the background, leaving the step', async () => {
+    const { client, state } = asks();
+    state.onPress = body => job('running', body.tools.map(id => ({ id, state: 'waiting' }) as never));
+    await draw(client);
+    // 1. the press
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-1');
+    await pressLabel('Install');
+    expect(field()?.value ?? '').toBe('');
+    // 2. Back (the press went out and the page is still waiting: leave it with a fresh start)
+    sessionStorage.clear();
+    await view?.unmount();
+    view = undefined;
+    state.view = viewOf(MISSING, { password: PASSWORD });
+    await draw(client);
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-2');
+    const back = [...(view?.container.querySelectorAll('button') ?? [])].find(item => item.textContent?.trim() === 'Back');
+    await interact(() => back?.click());
+    await wait();
+    expect(text()).toContain('Express or Advanced?');
+    // 3. two minutes
+    await press('[data-express-go="express"]');
+    await typeInto('MARKER-3');
+    await wait(125_000);
+    expect(field()).toBeNull();
+    expect(text()).toContain('Ended after two minutes without an answer.');
+    // 4. the background
+    await pressLabel('Try again');
+    await typeInto('MARKER-4');
+    await interact(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(field()?.value).toBe('');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    // 5. leaving the step
+    await typeInto('MARKER-5');
+    const input = field();
+    await view?.unmount();
+    view = undefined;
+    expect(input?.value).toBe('');
+  });
+});
+
+describe('the working page (E4) and one line for you (E6)', () => {
+  it('waits for tmux only: the row says "Installing tmux and git", the first ferret is asked after tmux is here, and Chrome goes on behind', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+    const { client, state, machine } = machineWithTools(
+      viewOf(MISSING, {
+        job: job('running', [
+          { id: 'tmux', state: 'installing' },
+          { id: 'git', state: 'waiting' },
+          { id: 'chrome', state: 'waiting' },
+        ]),
+      }),
+    );
+    await draw(client);
+    await wait(500);
+    expect(find('[data-express-tasks]')?.textContent).toContain('Installing tmux and git');
+    expect(machine.starts).toHaveLength(0);
+    // tmux is here; Chrome still installs behind
+    state.view = viewOf([row('tmux', 'tmux', 'required', 'present'), ...MISSING.slice(1)], {
+      job: job('running', [
+        { id: 'tmux', state: 'here' },
+        { id: 'git', state: 'here' },
+        { id: 'chrome', state: 'installing' },
+      ]),
+    });
+    await wait(5_000);
+    expect(machine.starts).toHaveLength(1);
+    expect(find('[data-express-answer]')).not.toBeNull();
+    expect(text()).toContain('Google Chrome is still installing.');
+  });
+
+  it('a tool other than tmux that did not install is one quiet line on the end page, never a stop', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    const { client } = machineWithTools(
+      viewOf([row('tmux', 'tmux', 'required', 'present'), row('chrome', 'Google Chrome', 'recommended', 'missing')], {
+        job: job('finished', [
+          { id: 'tmux', state: 'here' },
+          { id: 'chrome', state: 'failed', why: 'It did not install.' },
+        ]),
+      }),
+    );
+    await draw(client);
+    await wait(5_000);
+    expect(find('[data-express-answer]')).not.toBeNull();
+    expect(text()).toContain('Google Chrome did not install. Settings, Computer tools has the way to try again.');
+  });
+
+  it('tmux is missing and nothing brings it (went on without the password): "One line for you" BEFORE any ferret is asked, and Check again goes on when tmux is here', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    sessionStorage.setItem(`${PLACE}:tools`, 'declined');
+    const { client, state, machine } = machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('One line for you');
+    expect(text()).toContain('No ferret can start without tmux. Run this in a terminal on studio:');
+    expect(text()).toContain('sudo apt-get update ; sudo apt-get install -y tmux');
+    expect(machine.starts).toHaveLength(0);
+    state.view = viewOf([row('tmux', 'tmux', 'required', 'present')], { password: PASSWORD });
+    await press('[data-express-check]');
+    await wait(5_000);
+    expect(machine.starts).toHaveLength(1);
+    expect(find('[data-express-answer]')).not.toBeNull();
+  });
+
+  it('the daemon was restarted in the middle (a press went out, there is no job now, tmux is missing): the password page again, with the "restarted" sentence', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    sessionStorage.setItem(`${PLACE}:tools`, 'pressed');
+    const { client } = machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-restarted]')?.textContent).toContain('Ferretry was restarted while it installed.');
+  });
+
+  it('Express with nothing missing behaves as it always did: no row, no note, and no call of its own for the programs after the first read', async () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    const { client, state, machine } = machineWithTools(viewOf([row('tmux', 'tmux', 'required', 'present')]));
+    await draw(client);
+    await wait(5_000);
+    expect(find('[data-express-tasks]')?.textContent ?? '').not.toContain('Installing');
+    expect(state.presses).toEqual([]);
+    expect(machine.starts).toHaveLength(1);
+  });
+});
