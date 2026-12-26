@@ -237,14 +237,13 @@ export class ToolsInstaller {
       if (carried.length === 0) {
         // Nothing Nix carries is missing: no Nix at all.
       } else if (nixGear === undefined || look === undefined) nixState = { state: 'left-out', why: NO_WAY };
+      else if (!isPlainPath(await nixGear.fyHome().catch(() => ''))) nixState = { state: 'left-out', why: ODD_HOME };
       else if (look.there) {
         // Nix was there before us: nothing says "Nix is installing", so the job has no Nix part.
         useNix = true;
       } else if (!look.fits || look.half !== undefined) {
         nixState = { state: 'left-out', why: look.reason ?? LEFT_OUT.half };
-      } else if (view.manager !== 'apt' && view.manager !== 'dnf' && look.there !== true)
-        nixState = { state: 'left-out', why: MAC_NIX };
-      else if (!isPlainPath(await nixGear.fyHome().catch(() => ''))) nixState = { state: 'left-out', why: ODD_HOME };
+      } else if (view.manager !== 'apt' && view.manager !== 'dnf') nixState = { state: 'left-out', why: MAC_NIX };
       else {
         useNix = true;
         nixState = { state: 'waiting' };

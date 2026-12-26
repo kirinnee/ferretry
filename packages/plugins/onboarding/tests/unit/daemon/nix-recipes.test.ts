@@ -141,7 +141,7 @@ describe('the root text', () => {
   });
 
   test('nothing to run as root = no text', () => {
-    expect(rootScriptFor({ manager: 'apt', ids: [], nix: true, downloaded: FILE })).toBeUndefined();
+    expect(rootScriptFor({ manager: 'apt', ids: [], nix: true, downloaded: FILE, installer })).toBeUndefined();
   });
 });
 
@@ -165,7 +165,7 @@ describe('the person text', () => {
     expect(text.indexOf('one tmux')).toBeLessThan(text.indexOf('one git'));
     expect(text).toContain('#gitMinimal');
     expect(text).not.toContain("#git'");
-    expect(text).not.toMatch(/profile upgrade|profile install/u);
+    expect(text).not.toMatch(/profile upgrade|profile add/u);
   });
 
   test('each program is asked before the link is switched; the first call is tried once more', () => {

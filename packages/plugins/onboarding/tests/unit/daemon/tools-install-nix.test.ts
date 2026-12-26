@@ -255,14 +255,14 @@ describe('the press by way of Nix', () => {
 describe('a home whose name our text cannot hold', () => {
   const odd = '/home/sam@work/.ferretry';
   test('the read does not fail: Nix does not fit, one fixed sentence, the way is the system one', async () => {
-    const probe = {
+    const probe: HostProbe = {
       platform: 'linux',
       which: async () => undefined,
       cloudflared: async () => 'absent',
       isDirectory: async () => false,
       home: () => '/home/sam',
       commandLineTools: async () => 'installed',
-    } as const;
+    };
     const view = await readTools({
       probe,
       privilege: async () => 'free',
