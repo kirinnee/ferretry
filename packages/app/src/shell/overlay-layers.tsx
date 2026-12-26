@@ -303,13 +303,13 @@ export function OverlayFrame({
                   </button>
                 </div>
               )}
+              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
+              <PageStripPlace />
               {/* A row of the panel BEFORE the body (never in it: the item is the body's whole height, so a bar inside would push its message
       box below the edge). Only for ANOTHER computer than the page under: for the same one the status strip says it already. */}
               {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
                 <DeadComputerBar daemon={over.daemon} />
               ) : null}
-              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
-              <PageStripPlace />
               <div className="fy-overlay__body" onScroll={remember} ref={body}>
                 {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
                 {stop === undefined ? (

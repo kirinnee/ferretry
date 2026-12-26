@@ -32,7 +32,9 @@ const world = () => {
     visibilityState: () => 'visible',
     now: () => 0,
   };
+  // On the page, as the item's message box is: the shortcut listens to nothing else.
   const box = document.createElement('textarea');
+  document.body.appendChild(box);
   const page = (open: boolean, place = true) => (
     <>
       <PageCoveredProvider value={open}>
@@ -74,6 +76,7 @@ const world = () => {
     chat,
     item,
     page,
+    leave: () => box.remove(),
     shortcut: () => {
       const event = new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true });
       Object.defineProperty(event, 'target', { value: box });
@@ -126,12 +129,13 @@ describe('a dictation of the chat while an item is open over it', () => {
 
   it('is stopped by the microphone of the item and by the shortcut, and neither begins a second one', async () => {
     for (const by of ['mic', 'shortcut'] as const) {
-      const { item, page, shortcut, view } = await begun();
+      const { item, leave, page, shortcut, view } = await begun();
       await view.render(page(true));
       await interact(() => (by === 'mic' ? mic(view.container, '[data-item]').click() : shortcut()));
       expect(mic(view.container, '[data-chat]').getAttribute('aria-pressed'), by).toBe('false');
       expect(mic(view.container, '[data-item]').getAttribute('aria-pressed'), by).toBe('false');
       expect(item.created, by).toBe(0);
+      leave();
       await view.unmount();
     }
   });
