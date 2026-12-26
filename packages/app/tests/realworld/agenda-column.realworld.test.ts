@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import type { BrowserContext, Page } from 'playwright-core';
+import { pageSettled } from '../support/browser/index.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+setDefaultTimeout(900_000);
+const shots = process.env.FY_AGENDA_SHOTS_DIR;
+let world: World;
+let page: Page;
+let context: BrowserContext;
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+const asTalk = (method: string, path: string, body?: unknown) =>
+  (world.adminCall as unknown as Call)(method, path, body, TALK_FERRET);
+const sleep = (ms: number) => page.waitForTimeout(ms);
+const itemUrl = (id: string) =>
+  `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda/${encodeURIComponent(TALK_FERRET)}/${encodeURIComponent(id)}`;
+beforeAll(async () => {
+  if (shots !== undefined) await mkdir(shots, { recursive: true });
+  world = await startWorld({ seed: 11, talk: true, board: false });
+  const hostFile = JSON.parse((await world.adminCall('GET', '/v1/config/file?path=host.yaml')).text) as {
+    etag: string;
+  };
+  await world.adminCall('PUT', '/v1/config/file', {
+    path: 'host.yaml',
+    text: 'name: Garden computer\n',
+    etag: hostFile.etag,
+  });
+  const target = await world.pairTarget();
+  ({ context, page } = await world.phone());
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+});
+afterAll(async () => {
+  await world?.stop();
+});
+
+
+const ok = async (method: string, path: string, body?: unknown) => {
+  const got = await asTalk(method, path, body);
+  if (got.status !== 200) throw new Error(method + ' ' + path + ' ' + got.status + ' ' + got.text.slice(0, 400));
+  return JSON.parse(got.text) as Record<string, any>;
+};
+/** A speech engine by hand: Chrome in the test has none that hears. */
+const speech = () => {
+  type Hand = { onstart?: () => void; onend?: () => void; onresult?: (e: unknown) => void };
+  const w = window as unknown as Record<string, unknown>;
+  const live = new Set<Hand>();
+  w.__opened = 0;
+  w.__live = () => live.size;
+  w.__say = (text: string) => { for (const each of live) each.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: text, confidence: 1 }], { isFinal: true })] }); };
+  class Fake {
+    continuous = false; interimResults = false; lang = ''; maxAlternatives = 1;
+    onstart?: () => void; onend?: () => void; onresult?: (e: unknown) => void;
+    start() { w.__opened = (w.__opened as number) + 1; live.add(this); setTimeout(() => this.onstart?.(), 20); }
+    stop() { live.delete(this); setTimeout(() => this.onend?.(), 20); }
+    abort() { live.delete(this); setTimeout(() => this.onend?.(), 20); }
+  }
+  w.SpeechRecognition = Fake; w.webkitSpeechRecognition = Fake;
+};
+const say = (text: string) => page.evaluate(t => (window as unknown as { __say: (t: string) => void }).__say(t), text);
+const mics = () => page.evaluate(() => { const w = window as unknown as { __live: () => number; __opened: number }; return { live: w.__live(), opened: w.__opened }; });
+const CHAT = '[data-chat-of] [data-session-input]';
+const ITEM = '[data-ask-reply]';
+const words = (where: string) => page.evaluate(w => { const e = document.querySelector(w + ' .fy-composer [data-placeholder], ' + w + ' .fy-composer textarea') as HTMLElement | null; return e === null ? null : ((e as HTMLTextAreaElement).value ?? e.innerText).trim(); }, where);
+/** A link pressed inside the app: the page under stays. */
+const press = async (path: string) => { await page.evaluate(p => { const a = document.createElement('a'); a.href = p; document.body.append(a); a.click(); a.remove(); }, path); };
+const rects = () => page.evaluate(([chat, item]) => {
+  const at = (s: string) => { const e = document.querySelector(s); if (e === null) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) }; };
+  const strip = document.querySelector('[data-dictation-panel]'); const sb = strip?.getBoundingClientRect();
+  const hit = sb === undefined ? null : document.elementFromPoint(sb.left + 30, sb.top + sb.height / 2);
+  return { chatBox: at(chat + ' .fy-composer'), itemBox: at(item + ' .fy-composer'), chatInput: at(chat!), itemReply: at(item!), sheet: at('.fy-overlay__panel'), over: document.querySelector('.fy-overlay--over-chat') !== null,
+    answers: at('[data-dock-place="answers"]'), answer: at('[data-dock-place="answers"] button'), strip: at('[data-dictation-panel]'), stripInFront: strip === null ? null : strip.contains(hit), inert: document.querySelector(chat!)?.hasAttribute('inert'), active: document.activeElement?.closest(chat!) !== null, side: document.documentElement.scrollWidth <= innerWidth };
+}, [CHAT, ITEM] as const);
+const shot = async (name: string) => { if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 85 }); };
+
+for (const size of [{ name: '390', width: 390, height: 844 }, { name: '1440', width: 1440, height: 900 }])
+  test(`an item over its own chat at ${size.name}: what runs in the chat goes on, is seen, can be stopped, and nothing is lost`, async () => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    await context.addInitScript(speech);
+    const topic = (await ok('POST', '/v1/topics', { topic: { title: size.name === '390' ? 'Group prices of the harbour' : 'Paint for the old boats', premise: 'p', context: '', tabs: [] } })).id;
+    const make = async (title: string, options: unknown[]) => (await ok('POST', '/v1/agendas', { agenda: { title, topic, premise: 'Schools book for summer in February. The prices are ready, only the month is open.', context: '', whereWeAre: 'The price list is written and checked.',
+      rounds: [{ after: 'I put the month on the price list.', action: { type: 'choice', recommended: 'a', why: 'They see the prices in time.', options } }], links: { tasks: [], artifacts: [] } } })).id as string;
+    const months = [{ id: 'a', label: 'January', detail: 'Before the schools plan.' }, { id: 'b', label: 'February', detail: 'Together with the summer plan.' }, { id: 'c', label: 'March', detail: 'Too late for most classes.' }];
+    const first = await make('Pick the month for the first group prices', months);
+    const long = await make('Where do we print the lists', [{ id: 'a', label: 'At the print shop by the old harbour bridge', detail: 'Two days.' }, { id: 'b', label: 'At home', detail: 'Today.' }]);
+    const base = '/d/' + encodeURIComponent(world.daemonId);
+    const agenda = (id: string) => base + '/agenda/' + encodeURIComponent(TALK_FERRET) + '/' + encodeURIComponent(id);
+    await page.evaluate(() => {
+      localStorage.setItem('fy:app:theme', JSON.stringify({ format: 1, value: { style: 'paint', palette: 'watercolour', mode: 'dark' } }));
+      localStorage.setItem('fy:voice:stt-settings', JSON.stringify({ format: 1, enabled: true, enhancement: false, engine: 'browser' }));
+    });
+    await page.goto(world.siteOrigin + base + '/ferrets/' + encodeURIComponent(TALK_FERRET) + '/chat');
+    await page.locator(CHAT + ' .fy-composer').waitFor({ timeout: 90_000 }); await sleep(3_000);
+    const box = page.locator(CHAT + ' .fy-composer').locator('[data-placeholder], textarea').first();
+    await box.click(); await page.keyboard.type('Half a sentence');
+    await sleep(600);
+    await page.evaluate(([chat]) => { (document.querySelector(chat!) as unknown as Record<string, unknown>).__same = true; }, [CHAT] as const);
+    const rest = await rects(); await shot('chat-' + size.name);
+    await press(agenda(first)); await page.locator(ITEM + ' .fy-composer').waitFor({ timeout: 60_000 }); await sleep(1_500);
+    const over = await rects(); console.log('PRESS ' + size.name + ' REST ' + JSON.stringify(rest) + ' OVER ' + JSON.stringify(over)); await shot('item-' + size.name);
+    // Tab never reaches the box under the item, and its words are not in the item's.
+    for (let i = 0; i < 40; i += 1) { await page.keyboard.press('Tab'); expect((await rects()).active).toBe(false); }
+    console.log('PRESS WORDS ' + JSON.stringify({ chat: await words(CHAT), item: await words(ITEM) }));
+    await page.keyboard.press('Escape'); await sleep(800);
+    expect(await words(CHAT)).toBe('Half a sentence');
+    // A dictation begun in the chat.
+    const mic = page.locator(CHAT + ' button[aria-label="Dictate a message"]');
+    console.log('PRESS MIC ' + await mic.count());
+    await mic.click(); await sleep(400); await say('and the rest of it'); await sleep(400);
+    console.log('PRESS LIVE ' + JSON.stringify(await mics()));
+    await press(agenda(first)); await page.locator(ITEM + ' .fy-composer').waitFor({ timeout: 60_000 }); await sleep(1_200);
+    const take = await rects(); console.log('PRESS TAKE ' + JSON.stringify(take)); await shot('dictation-' + size.name);
+    expect(take.strip).not.toBeNull(); expect(take.stripInFront).toBe(true);
+    // The item's own microphone stops it and opens no second one.
+    await page.locator(ITEM + ' button[aria-label="Dictate a message"]').click(); await sleep(900);
+    expect(await mics()).toEqual({ live: 0, opened: 1 }); await shot('review-' + size.name);
+    const insert = page.locator('.fy-overlay [data-dictation-panel] button', { hasText: 'Insert' });
+    if (await insert.count()) await insert.click();
+    await sleep(500);
+    console.log('PRESS AFTER ' + JSON.stringify({ chat: await words(CHAT), item: await words(ITEM) }));
+    expect(await words(ITEM)).toBe('');
+    await press(agenda(long)); await sleep(1_500); console.log('PRESS LONG ' + JSON.stringify(await rects())); await shot('long-' + size.name);
+    // The item is answered; the next thing on screen gets no Enter of it.
+    await press(agenda(first)); await sleep(1_500);
+    await page.locator('[data-ask-page] [data-answer="b"]').click(); await sleep(2_500); await shot('answered-' + size.name);
+    for (let i = 0; i < 3 && await page.locator('.fy-overlay').count(); i += 1) { await page.keyboard.press('Escape'); await sleep(700); }
+    expect(await words(CHAT)).toContain('Half a sentence'); expect(await words(CHAT)).toContain('and the rest of it');
+    expect(await page.evaluate(([chat]) => (document.querySelector(chat!) as unknown as Record<string, unknown>).__same, [CHAT] as const)).toBe(true);
+    await shot('back-' + size.name);
+    await page.locator(CHAT + ' .fy-composer').locator('[data-placeholder], textarea').first().click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
+  });
