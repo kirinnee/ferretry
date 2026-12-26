@@ -5,7 +5,8 @@ import { answeredNotice } from '../../../../app/lib/answered-notice.ts';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
-import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { openChanges } from '../../../support/app/item-changes.ts';
 
 ensureDom();
 let mounted: Mounted | null = null;
@@ -30,7 +31,6 @@ const documentOf = (id: string, premise: string, kind: 'topic' | 'agenda') => ({
       }),
 });
 const previousAt = '2026-12-18T10:00:00.000Z';
-const control = (root: ParentNode) => root.querySelector<HTMLButtonElement>('[data-what-changed] button');
 
 describe('one whole ask read per route', () => {
   for (const kind of ['topic', 'agenda'] as const) {
@@ -73,7 +73,7 @@ describe('one whole ask read per route', () => {
         );
         mounted = await mountShell(view(`A${from}`));
         const root = mounted.container;
-        await click(root, '[data-what-changed] button');
+        await openChanges(root);
         expect(root.textContent).toContain(`A${from} private body`);
         expect(root.textContent).toContain(`A${from} before`);
 
@@ -81,8 +81,8 @@ describe('one whole ask read per route', () => {
         await mounted.render(view(pending));
         await spin();
         expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe(pending);
-        expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
-        await click(root, '[data-what-changed] button');
+        expect(root.querySelector('[data-what-changed]')).toBeNull();
+        await openChanges(root);
         expect(root.textContent).not.toContain(`Ask ${from}`);
         expect(root.textContent).not.toContain(`A${from} private body`);
         expect(root.textContent).not.toContain(`A${from} before`);
