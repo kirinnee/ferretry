@@ -76,6 +76,9 @@ const half = provideToShell(
           return (
             <div>
               <p data-testid="item">item {params.ask}</p>
+              <a data-testid="open-card" href="/d/d1/ferrets/f1/chat">
+                card
+              </a>
               <a data-testid="next-item-other-ferret" href="/d/d1/agenda/f2/A9">
                 next
               </a>
@@ -169,6 +172,26 @@ describe('an overlay screen', () => {
     expect(window.location.pathname).toBe('/d/d1/page');
     expect(overlay()).toBeNull();
     expect(q('draft')).toBe(draft);
+  });
+
+  test('item, card, Back, then X: closing shows what stood there BEFORE the Inbox, never the card', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    await interact(() => must(q('open-item'), 'the item link').click());
+    await settle();
+    // A card is an ordinary page (here a chat stands for it): for a moment it is the page last on screen.
+    await interact(() => must(q('open-card'), 'the card link').click());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/ferrets/f1/chat');
+    await interact(() => window.history.back());
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/agenda/f1/A3');
+    await interact(() => pressKey(must(document.querySelector('[role="dialog"]'), 'the overlay'), 'Escape'));
+    await settle();
+    expect(window.location.pathname).toBe('/d/d1/page');
+    expect(q('chat'), 'the card is not what closing gives back').toBeNull();
+    expect(overlay()).toBeNull();
   });
 
   test("Escape closes it by taking its steps out, so the next Back is the page's own", async () => {
