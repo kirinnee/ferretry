@@ -6,7 +6,8 @@
  * from which nothing goes on, and the one Claude reads. Claude shows one; so does the chat.
  *
  * The log carries no parent, so the proof is the send's own record: it was pressed again within its FIRST attempt, after the
- * dropped row was written (`attemptAt`). Everything else must say the same thing: the same words and as many pictures, both
+ * dropped row was written (`attemptAt`), and its evidence says that this was a take-back ({@link provenDropped}), because the
+ * daemon also writes `attemptAt` late for an Enter that did not take at once. Everything else must say the same thing: the same words and as many pictures, both
  * rows written since the send was accepted, nothing at all between them (an answer, another message, a hole in the log), and
  * no other send that could be either row. Words a person really sent twice are two sends, so both stay; without a proof nothing is hidden.
  */
@@ -22,6 +23,16 @@ const pressedAgain = (record: LedgerSendRecord): number | undefined => {
   const accepted = Date.parse(record.acceptedAt);
   const pressed = Date.parse(record.attemptAt ?? '');
   return pressed > accepted ? pressed : undefined;
+};
+
+/**
+ * Whether the send's own evidence says this row is not its message any more. OPEN with evidence is a repaired take-back and
+ * nothing else. Once SETTLED, the evidence of a take-back names the new row; without one it names the earliest, so nothing
+ * is older than it. No evidence, or none with a time, proves nothing.
+ */
+const provenDropped = (record: LedgerSendRecord, writtenAt: number): boolean => {
+  if (record.fate === 'accepted' || record.fate === 'queued') return record.evidence !== undefined;
+  return Date.parse(record.evidence?.observedAt ?? '') > writtenAt;
 };
 
 const pictures = (entry: TranscriptEntry): number => entry.images?.length ?? 0;
@@ -45,6 +56,7 @@ export const withoutTakenBackRows = (
       const next = rows[place + 1];
       const entry = entries[index];
       if (next !== index + 1 || entry?.at === undefined || entry.at >= pressed) continue;
+      if (!provenDropped(record, entry.at)) continue;
       const later = stays.get(next) ?? entries[next];
       if (later === undefined || pictures(later) !== pictures(entry)) continue;
       if (records.some(other => other !== record && (carries(entry, other) || carries(later, other)))) continue;

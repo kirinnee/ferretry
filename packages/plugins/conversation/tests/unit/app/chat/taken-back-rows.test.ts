@@ -104,6 +104,17 @@ describe('both rows stay when nothing proves the first one was dropped', () => {
     ],
     ['the send was pressed once', [DROPPED, LIVE], [send({ attemptAt: iso(0) })]],
     ['the record says nothing of a second press', [DROPPED, LIVE], [send({ attemptAt: undefined })]],
+    [
+      'Enter took late and the person typed the same words again: the proof names the first row',
+      [DROPPED, LIVE],
+      [send({ evidence: { key: 'first', observedAt: iso(52) } })],
+    ],
+    [
+      'it is still open and nothing has proved it yet',
+      [DROPPED, LIVE],
+      [send({ fate: 'accepted', fateAt: undefined, evidence: undefined })],
+    ],
+    ['the proof carries no time', [DROPPED, LIVE], [send({ evidence: { key: 'second' } })]],
     ['it was sent again as a new attempt', [DROPPED, LIVE], [send({ attempt: 2 })]],
     ['the agent answered between', [DROPPED, row('answer', 900, { kind: 'assistant', text: 'Done.' }), LIVE], [send()]],
     ['another message stands between', [DROPPED, row('other', 900, { text: 'wait' }), LIVE], [send()]],
