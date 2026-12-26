@@ -171,7 +171,14 @@ describe('the Layout tab', () => {
     for (const path of ['nav.items', 'top', 'panels.ferret.side', 'phone.nav.items', 'phone.top']) {
       expect(list(view.container, path).querySelector('[data-sortable-grip]')).not.toBeNull();
     }
-    expect(names(view.container, 'nav.items')).toEqual(['ferrets', 'agenda', 'projects', 'insights', 'settings']);
+    expect(names(view.container, 'nav.items')).toEqual([
+      'ferrets',
+      'agenda',
+      'projects',
+      'status',
+      'insights',
+      'settings',
+    ]);
     await view.unmount();
   });
 
