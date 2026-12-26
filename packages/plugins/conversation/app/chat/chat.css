@@ -1458,47 +1458,31 @@ button.fy-receipt {
 .fy-composer-dock {
   display: contents;
 }
-/* THE PHONE COMPOSER (Composer.tsx `compact`, i.e. the drawer-width layout — the same instance
-   `.kt-composer--compact` scopes, never a media query, so a coarse tablet on the desktop layout keeps
-   the desktop composer).
-     - ITS BUTTONS ARE LAID OUT AS THE READER CHOSE (Settings › Composer › Button layout,
-       `lib/composer-dock-layout.ts`, stamped as `data-composer-dock-layout`): attach and the mic on the
-       left, Interrupt & send and Send on the right, the field between —
-         stacked (the default, owner 2026-11-02, !A237): each side a column in every state, so nothing moves
-           on focus or as typing starts, and the field keeps its width;
-         row: each side a row in every state, on the bottom line, so nothing moves either;
-         auto: a row while empty (one line), stacked once there is a draft — the old switch, jump and all;
-     - the interrupt's place is ALWAYS held: while the agent is idle it is an empty slot
-       (`.fy-composer-slot`), so the field is the same size whether a turn is running or not (#539);
-     - the field grows to the JS ceiling while typing (ten lines, six with the keyboard up);
-     - its text is the phone body size, 17px, never below the 16px iOS focus-zoom floor. */
+/* THE MESSAGE BOX HAS TWO SIZES (Settings › Composer › Size of the box, `composer-size.ts`, stamped as `data-composer-size`; a phone is
+   `data-composer-layout='phone'`, the drawer-width layout Composer.tsx calls `compact`, never a media query):
+     - COMPACT is one row: attach and the mic at the left, the text between, Interrupt & send and Send at the right, all on the bottom line.
+       A computer draws its own one inline row; a phone with TWO LINES of text (`data-composer-tall`, kept until the box is empty again) takes
+       the Large shape, so the text keeps its width.
+     - LARGE is the text over the whole width and EVERY key in one row under it, also while the box is empty, on a phone and on a computer.
+   The interrupt's place is not held in either: an idle box has no empty slot, the text keeps the room beside Send, and the field gives it
+   back while a turn runs. The field grows to the JS ceiling while typing (ten lines, six with the keyboard up); its text is the phone body
+   size, 17px, never below the 16px iOS focus-zoom floor. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
-  align-items: stretch;
+  align-items: flex-end;
   gap: 2px;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock {
+  align-items: flex-end;
   display: flex;
   flex: 0 0 auto;
-  flex-direction: column;
+  flex-direction: row;
   gap: 1px;
   justify-content: flex-end;
 }
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock[data-composer-dock='start'] {
   justify-content: flex-start;
 }
-/* One row: always, or (auto) while the box is empty. */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-row,
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty] .fy-composer-row {
-  align-items: flex-end;
-}
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-dock,
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty] .fy-composer-dock {
-  align-items: flex-end;
-  flex-direction: row;
-}
-/* ONE CLEAN ROW HOLDS NO EMPTY PLACE: with the buttons in one row (the default) the idle interrupt slot is not kept, so
-   the text keeps the room beside Send instead of a 44px blank; the field gives that room back while a turn runs. */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-slot {
+.fy-composer[data-composer-layout='phone'] .fy-composer-slot {
   display: none;
 }
 .fy-composer-slot {
@@ -1507,32 +1491,31 @@ button.fy-receipt {
   height: 36px;
   width: 36px;
 }
-/* THE ROW IS A CONTAINER: its own width (never the screen's) decides when a Fold's cover stacks it (next rule). A running turn keeps
-   the ONE row an idle composer has (attach, the mic, Talk, Interrupt & send, Send, each a real 44 x 44), so the composer does not
-   grow when a turn starts and shrink when it ends; the field gives way, never a control (a running turn's placeholder is the shorter "Add to the queue", so it still reads whole). */
+/* THE ROW IS A CONTAINER: its own width (never the screen's) decides what the keys do. A running turn keeps the ONE row an idle composer has
+   (attach, the mic, Talk, Interrupt & send, Send, each a real 44 x 44), so the composer does not grow when a turn starts and shrink when it
+   ends; the field gives way, never a control (a running turn's placeholder is the shorter "Add to the queue", so it still reads whole). */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row {
   container: fy-composer-row / inline-size;
 }
-/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE (owner, batch 5: "stack up, else it takes too much of the box"). Idle, one row holds
-   attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this ferret" (156px)
-   is cut off. When the ROW's content is <= 340px (its own width, a container query, never the screen's; a container query reads the
-   content box, which is the screen less the composer's 32px of padding: a 344px cover is 312, a 390px phone is 358) each side is a column instead —
-   attach over the mic on the start, Talk over Send on the end (Talk, Interrupt & send, Send while a turn runs) — which hands the
-   field about 90px back. A 390px phone or wider keeps its one clean row, and so does the Button layout sample in Settings (a small
-   picture of a row, which must show a row whatever size its picture box is). */
+/* A FOLDED FOLD'S COVER SCREEN STACKS EACH SIDE OF A COMPACT ONE-LINE BOX (owner, batch 5: "stack up, else it takes too much of the box").
+   Idle, one row holds attach, the mic, Talk and Send: four 44px targets that leave a 344px phone's field about 100px, and "Message this
+   ferret" (156px) is cut off. When the ROW's content is <= 340px (a container query reads the content box, which is the screen less the
+   composer's 32px of padding: a 344px cover is 312, a 390px phone is 358) each side is a column instead — attach over the mic at the start,
+   Talk over Send at the end — which hands the field about 90px back. A Large box does not stack: its keys have a row of their own. The
+   size samples in Settings are small pictures of a row and must show a row whatever size their box is. */
 @container fy-composer-row (max-width: 340px) {
-  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:not(.fy-dls__composer) .fy-composer-dock {
+  .fy-composer[data-composer-layout='phone']:not([data-composer-size='large'], [data-composer-tall], .fy-dls__composer)
+    .fy-composer-dock {
     align-items: center;
     flex-direction: column;
   }
 }
-/* J11 (owner, "compsoer size ... big composer on phone (to stack button) is worth it"): ON A PHONE THE BUTTONS STAND UNDER THE TEXT, ALWAYS,
-   also while the box is empty: the text takes the whole width on top and ALL the buttons stand in ONE row under it, the tools at the left and
-   Interrupt & send and Send at the right. Nothing switches while typing (no measuring, no state): it is a grid over the same three children,
-   so the text element, the keyboard order, the cursor and focus are exactly what they were. This is the "One row" Button layout, the default;
-   Stacked and Auto keep their own looks (the setting is still the reader's). Five 44px targets are 220px, so a folded cover's 312px holds
-   them in one line too: the old rule that stacked each side at 340px and less does not apply here. The big screen is not touched. An opened item's own message box is the same composer and wears the same layout (D16). */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-row {
+/* LARGE (and a compact phone box with two lines, J11): the text takes the whole width on top and ALL the buttons stand in ONE row under it,
+   the tools at the left and Interrupt & send and Send at the right. Nothing switches while typing (no measuring, no state): it is a grid over
+   the same three children, so the text element, the keyboard order, the cursor and focus are exactly what they were. Five 44px targets are
+   220px, so a folded cover's 312px holds them in one line too. An opened item's own message box is the same composer and wears the same size. */
+.fy-composer[data-composer-size='large'] .fy-composer-row,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row {
   align-items: end;
   display: grid;
   gap: 0 2px;
@@ -1541,34 +1524,39 @@ button.fy-receipt {
     'start . end';
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
-  .fy-composer-row
-  > .fy-composer-input-layer {
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-input-layer,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row > .fy-composer-input-layer {
   align-self: stretch;
   grid-area: field;
+  min-height: 38px;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'][data-composer-dock-layout]
-  .fy-composer-row
-  > .fy-composer-dock {
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-composer-row > .fy-composer-dock {
   align-items: flex-end;
+  display: flex;
   flex-direction: row;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock[data-composer-dock='start'],
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock='start'] {
   grid-area: start;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-size='large'] .fy-composer-row > .fy-composer-dock[data-composer-dock=''],
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock=''] {
   grid-area: end;
 }
-/* J11 WITH A CALL (voice-mode.css makes the end dock `display: contents` and gives the call's group `order: 2`, which would let the grid place the
-   group and Send by themselves: with an empty box the group fell into the wide middle cell, and the first typed word put Send there and sent the
-   group to the right end). In One row the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end dock
-   (the call's group, then Send) is the row's middle and end cells, the group stands at the LEFT of the middle cell, and Send is the end cell
+/* LARGE WITH A CALL (voice-mode.css makes the end dock `display: contents` and gives the call's group `order: 2`, which would let the grid place
+   the group and Send by themselves: with an empty box the group fell into the wide middle cell, and the first typed word put Send there and sent
+   the group to the right end). In Large the places are FIXED and nothing moves when a word is typed: the start dock is the start cell, the end
+   dock (the call's group, then Send) is the row's middle and end cells, the group stands at the LEFT of the middle cell, and Send is the end cell
    (it is not drawn while the box is empty, and its cell then stays empty). The group keeps its four parts whole (voice-mode.css). */
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-size='large']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='']:has(.fy-voice-talk-group),
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
   .fy-composer-row
   > .fy-composer-dock[data-composer-dock='']:has(.fy-voice-talk-group) {
   display: flex;
@@ -1577,7 +1565,8 @@ button.fy-receipt {
   justify-content: flex-start;
   min-width: 0;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group {
+.fy-composer[data-composer-size='large'] .fy-voice-talk-group,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-voice-talk-group {
   /* The WAVE gives way, never a key: the group may shrink when the lock's mark is in it too, the keys stay 44 px (they do not shrink) and the
      wave goes from 72 px down to its own 36 px floor. */
   flex: 0 1 auto;
@@ -1585,13 +1574,15 @@ button.fy-receipt {
   min-width: 0;
   order: 0;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-voice-talk-group .fy-voice-wave {
+.fy-composer[data-composer-size='large'] .fy-voice-talk-group .fy-voice-wave,
+.fy-composer[data-composer-layout='phone'][data-composer-tall] .fy-voice-talk-group .fy-voice-wave {
   flex: 0 1 72px;
   margin-inline-end: 0;
   min-width: 36px;
   width: 72px;
 }
-.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+.fy-composer[data-composer-size='large'] .fy-composer-dock:has(.fy-voice-talk-group) > [data-composer-send],
+.fy-composer[data-composer-layout='phone'][data-composer-tall]
   .fy-composer-dock:has(.fy-voice-talk-group)
   > [data-composer-send] {
   order: 1;

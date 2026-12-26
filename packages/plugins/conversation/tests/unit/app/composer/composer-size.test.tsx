@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { interact, type Mounted, mount } from '@ferretry/app/testing';
+import { useRef } from 'react';
+import { startingComposerSize, useBoxTall } from '../../../../app/composer/composer-size.ts';
+
+describe('the size of the message box', () => {
+  test('a device that never chose starts Large on a phone and Compact on a computer', () => {
+    expect(startingComposerSize(true)).toBe('large');
+    expect(startingComposerSize(false)).toBe('compact');
+  });
+});
+
+describe('a compact phone box with two lines', () => {
+  let mounted: Mounted | null = null;
+  afterEach(async () => {
+    await mounted?.unmount();
+    mounted = null;
+    Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  });
+
+  /** A field whose height the test sets, and a ResizeObserver that reports it when told. */
+  const harness = () => {
+    const state = { height: 36, notify: () => {} };
+    class FakeObserver {
+      constructor(callback: () => void) {
+        state.notify = callback;
+      }
+      observe(): void {}
+      disconnect(): void {}
+    }
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: FakeObserver });
+    function Probe({ active, empty }: { readonly active: boolean; readonly empty: boolean }) {
+      const form = useRef<HTMLFormElement | null>(null);
+      const tall = useBoxTall(form, active, empty);
+      return (
+        <form data-tall={tall ? '' : undefined} ref={form}>
+          <div
+            className="fy-composer-input-layer"
+            ref={node => {
+              if (node !== null) node.getBoundingClientRect = () => ({ height: state.height }) as DOMRect;
+            }}
+          />
+        </form>
+      );
+    }
+    return { state, Probe };
+  };
+  const tall = (mountedNow: Mounted): boolean =>
+    mountedNow.container.querySelector('form')?.hasAttribute('data-tall') === true;
+
+  test('takes the Large shape at two lines and keeps it until the draft is empty again', async () => {
+    const { state, Probe } = harness();
+    mounted = await mount(<Probe active empty={false} />);
+    state.notify();
+    expect(tall(mounted)).toBe(false);
+    state.height = 60;
+    await interact(() => state.notify());
+    expect(tall(mounted)).toBe(true);
+    // The wider field makes the text one line again: the box does not flip back under the thumb.
+    state.height = 36;
+    await interact(() => state.notify());
+    expect(tall(mounted)).toBe(true);
+    await mounted.render(<Probe active empty />);
+    expect(tall(mounted)).toBe(false);
+  });
+
+  test('a Large box, or a computer, is never "tall"', async () => {
+    const { state, Probe } = harness();
+    state.height = 90;
+    mounted = await mount(<Probe active={false} empty={false} />);
+    state.notify();
+    expect(tall(mounted)).toBe(false);
+  });
+});
