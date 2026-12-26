@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { StopSchema, type StopInput } from '../../contract/stops.ts';
+import { needsOwnerWords, StopSchema, type StopInput } from '../../contract/stops.ts';
 import { StopLadderService, StopQuestionKept, type StopLadderPorts } from '../../daemon/lib/stop-ladder-service.ts';
 import { ferretNameOf, ferretsNow, isAncestorOf, parentLine, parentStateOf } from '../../daemon/lib/stop-line.ts';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../../daemon/lib/stop-points.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
-import { StopsFileSchema } from '../../contract/stops-state.ts';
+import { StopPointSchema, StopsFileSchema } from '../../contract/stops-state.ts';
 import { StateStops } from '../../daemon/adapters/stops-store.ts';
 import { wardenState } from '../support/kernel.ts';
 import { WARDEN_STOP_CHAINS, WARDEN_STOPS } from '../../contract/index.ts';
@@ -1698,5 +1698,74 @@ describe('the chain facts live in their own file: stops.json keeps the shape of 
     expect(Object.keys(read.points)).toEqual(['warden:stuck:worker']);
     await store().write(read);
     expect(JSON.parse(fileOf(state, 'stops.json') ?? '{}')).toEqual(live);
+  });
+});
+
+describe('A6: the ladder after a long pause, a stop that joins an older one, a late "the owner is needed", a parent nobody could reach', () => {
+  const RUNNING = fleetOf({ id: 'worker', parent: 'lead' }, { id: 'lead', parent: 'boss', teammate: 'Lead' }, { id: 'boss', teammate: 'Boss' });
+  const stored = (r: Rig, key = 'warden:stuck:worker') => parseStopsMemory(r.store.memory).points[key];
+  const tickAt = async (r: Rig, minutes: number) => {
+    r.clock.now = T0 + minutes * MIN;
+    await r.service.tick();
+  };
+
+  test('1: after a long pause a ferret that runs is not shown to the owner at the first look, and is settled at the second; one still stopped is', async () => {
+    const running = rig(RUNNING);
+    await running.service.report(stopOf());
+    await tickAt(running, 5 * 60);
+    expect(stored(running)?.state).toBe('open');
+    expect(running.listed.flat()).toEqual([]);
+    await tickAt(running, 5 * 60 + 0.5);
+    expect(stored(running)).toMatchObject({ state: 'settled', settled: 'it runs again' });
+    expect(running.listed.flat()).toEqual([]);
+
+    const stopped = rig();
+    await stopped.service.report(stopOf());
+    await tickAt(stopped, 5 * 60);
+    expect(stored(stopped)?.state).toBe('needs-owner');
+  });
+
+  test('2: a stop that joins an older one a lead cannot be asked about gets its own ten minutes', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.fail.ask = true;
+    await tickAt(r, 1);
+    r.clock.now = T0 + 8 * MIN;
+    await r.service.report(stopOf({ key: 'second', at: iso(T0 + 8 * MIN) }));
+    await tickAt(r, 9);
+    await tickAt(r, 11.5);
+    expect(stored(r)?.asked.map(each => each.name)).toEqual(['Lead']);
+    expect(stored(r, 'second')?.asked).toEqual([]);
+    await tickAt(r, 12.5);
+    await tickAt(r, 23);
+    expect(stored(r, 'second')?.asked.map(each => each.name)).toEqual(['Lead']);
+  });
+
+  test('3: a late "the owner is needed" with three asked is kept, and the point is one the store accepts', () => {
+    let memory = open({ lead: 'boss' });
+    for (const [id, name] of [['p1', 'One'], ['p2', 'Two'], ['p3', 'Three']] as const)
+      memory = markAsked(memory, { parent: { id, name, state: 'ready' }, numbers: [1] }, T0 + MIN);
+    const who = { kind: 'ferret', id: 'boss', name: 'Boss', isAbove: () => false } as never;
+
+    const late = ackStops(memory, { numbers: [1], outcome: 'needs-owner', words: 'cannot decide' }, who, T0 + 2 * MIN);
+
+    const kept = late.memory.points['warden:stuck:worker']!;
+    expect(StopPointSchema.safeParse(kept).success).toBe(true);
+    expect(kept.asked.length).toBeLessThanOrEqual(3);
+    expect(kept.asked.some(each => each.passedUp?.words === 'cannot decide')).toBe(true);
+    expect(late.taken).toEqual([1]);
+  });
+
+  test('4: a parent nobody could write to is "could not be reached", not "no answer"', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.fail.ask = true;
+    for (let minute = 1; minute <= 31; minute += 1) await tickAt(r, minute);
+    const why = r.needs.at(0)?.why;
+    expect(why).toBeDefined();
+    expect(needsOwnerWords(why as never)).toContain('could not be reached');
+    expect(needsOwnerWords({ by: 'nobody-can', passedOver: [{ name: 'Lead', state: 'ended' }] })).toBe(
+      'nobody could be asked (Lead: ended)',
+    );
   });
 });

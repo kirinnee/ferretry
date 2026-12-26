@@ -338,6 +338,11 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     const finished = point.stop.finished === true;
     // The hard end: 30 minutes after the stop, whatever the steps did. Finished work has none: it never climbs.
     if (!finished && stopIsLate(stopAt, nowMs)) {
+      // After a long pause of the Warden every point is past its hard end at the first look. A ferret that reads running only once so far may
+      // be a blink: the next look decides (it settles the point as "it runs again" when it still runs), so the owner is not shown it for a moment.
+      // One that is stopped, or mixed, has no such doubt and goes to the owner now.
+      if (point.stop.kind === 'stopped' && look.ferretsNow(point) === 'running' && look.runningSteady?.(point) === false)
+        continue;
       next = withPoint(next, needsOwner(point, passedUpWhy(point) ?? whyNobody(point, line), nowMs));
       continue;
     }
@@ -405,8 +410,10 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
 
 /** Why nobody took it: the parents that were passed over and could not be asked, the ones asked who did not answer, or no parent at all. */
 function whyNobody(point: StopPoint, line: ParentLine | undefined): NeedsOwnerWhy {
-  if (point.asked.length > 0) return { by: 'nobody-acked', asked: point.asked.map(each => each.name) };
   const passed = point.passedOver ?? [];
+  // One that could not be written to for a whole step stands in both lists (it was never reached): it is not "asked: no answer".
+  const reached = point.asked.filter(each => !passed.some(gone => gone.name === each.name));
+  if (reached.length > 0) return { by: 'nobody-acked', asked: reached.map(each => each.name) };
   if (passed.length > 0) return { by: 'nobody-can', passedOver: passed };
   if (line === undefined || line.parents.length === 0) return { by: 'no-parent' };
   const cannot = line.parents.reduce<PassedOver>(
@@ -450,7 +457,13 @@ export function markAsked(memory: StopsMemory, question: StopQuestion, nowMs: nu
     const point = pointOf(next, number);
     if (point === undefined || point.state !== 'open') continue;
     if (point.asked.some(each => each.ferret === asked.ferret && each.at === asked.at)) continue;
-    next = withPoint(next, { ...point, asked: [...point.asked, asked] });
+    // Asked now: it is no longer one that was passed over unreached.
+    const passed = (point.passedOver ?? []).filter(each => each.name !== asked.name);
+    next = withPoint(next, {
+      ...point,
+      asked: [...point.asked, asked],
+      ...(point.passedOver === undefined ? {} : { passedOver: passed }),
+    });
   }
   return next;
 }
@@ -570,8 +583,11 @@ export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, n
       const aside = mine < 0 && last !== undefined && !who.isAbove(last.ferret);
       const index = mine >= 0 ? mine : point.asked.length - 1;
       const own = { ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp };
+      // With every step used (the store holds at most STOP_MAX_STEPS) it takes the place of the OLDEST one, whose step is long over.
       const asked = aside
-        ? [...point.asked.slice(0, -1), own, last]
+        ? point.asked.length >= STOP_MAX_STEPS
+          ? [own, ...point.asked.slice(1, -1), last]
+          : [...point.asked.slice(0, -1), own, last]
         : index >= 0
           ? point.asked.map((each, at) => (at === index ? { ...each, passedUp } : each))
           : [own];
