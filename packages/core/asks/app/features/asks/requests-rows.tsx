@@ -18,7 +18,7 @@ import { QuestionCard } from './question-card.tsx';
 import type { AsksView } from './use-asks.ts';
 import type { QuestionsView } from './use-questions.ts';
 import { RequestAbout, RequestFolds } from '../requests/request-parts.tsx';
-import { whoAsks } from '../requests/requests-who.ts';
+import { callsignWords, whoAsks } from '../requests/requests-who.ts';
 import type { RequestRowsView } from '../requests/use-request-rows.ts';
 
 const CONFIRM_LINE = 'This machine asks for your passkey before it shows what is waiting on you.';
@@ -314,7 +314,7 @@ export function RequestRows({ asks, questions, requests, cards, daemon, ferretLi
         at: ask.item.waitingSince,
         kind: control.kind === 'reply' ? 'secret' : control.kind === 'permission' ? 'permission' : 'question',
         title: headingOf(ask.item),
-        who: ask.ferret.name,
+        who: callsignWords(ask.ferret.name),
         card: <AskCard answer={asks.answer} ask={ask} ferretLink={ferretLink(ask)} />,
         onCard: onCard(ask.item.id),
       };
