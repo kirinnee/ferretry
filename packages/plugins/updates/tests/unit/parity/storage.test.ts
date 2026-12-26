@@ -1,10 +1,11 @@
 /** Parity rows F-0017, F-0087, F-0352, F-0353, F-0369, F-0400, F-0418 (docs/design/rebuild-parity.tsv). */
 import { describe, expect, test } from 'bun:test';
 import type { Log, StatePort } from '@ferretry/kernel/contract';
-import { StateUpdateDocuments } from '../../../daemon/adapters/documents.ts';
+import { StateUpdateDocuments, StateUpdatePresses } from '../../../daemon/adapters/documents.ts';
 import {
   UPDATES_CONFIG,
   UPDATES_LATEST,
+  UPDATES_PRESSES,
   UPDATES_LOG,
   UPDATES_REPORT,
   UpdatesConfigSchema,
@@ -45,6 +46,7 @@ describe('the update files', () => {
     expect(manifest.data.state.map(file => [file.name, file.path])).toEqual([
       ['latest', 'update/latest.json'],
       ['report', 'update/report.json'],
+      ['presses', 'update/presses.json'],
       ['log', 'update.log'],
     ]);
     expect(manifest.data.state.every(file => file.format === 1)).toBe(true);
@@ -73,6 +75,17 @@ describe('the update files', () => {
     expect(await documents.readReport()).toEqual(report as never);
     await documents.removeReport();
     expect(await documents.readReport()).toBeUndefined();
+  });
+
+  test('the starts of the press are kept as times, none is an empty list, and a damaged file is said to the caller', async () => {
+    const state = memoryState();
+    const presses = new StateUpdatePresses(state.port);
+    expect(await presses.read()).toEqual([]);
+    await presses.write([Date.parse('2026-12-26T20:00:00.000Z')]);
+    expect(state.files.get(UPDATES_PRESSES.path)).toEqual({ starts: ['2026-12-26T20:00:00.000Z'] });
+    expect(await presses.read()).toEqual([Date.parse('2026-12-26T20:00:00.000Z')]);
+    const damaged = { ...state.port, read: async () => ({ ok: false, error: { file: 'x' } }) } as never;
+    expect(await new StateUpdatePresses(damaged).read()).toBeUndefined();
   });
 
   test('F-0017 F-0418 the update process writes its output to update.log', () => {

@@ -173,7 +173,7 @@ describe('the runtime picker in the composer row', () => {
     expect(speed.textContent).toBe('Fast');
   });
 
-  it('opens one popover with the model, thinking and speed lists on a tap, outside the row, and closes on Escape', async () => {
+  it('opens one popover with the pressed chip’s list on a tap, outside the row, and closes on Escape', async () => {
     const { client, asked } = daemon(true, { model: 'claude-opus-5' });
     const root = await draw(client);
     const chip = must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the chip');
@@ -183,7 +183,8 @@ describe('the runtime picker in the composer row', () => {
     const open = must(popover(), 'the popover');
     expect(root.contains(open)).toBe(false);
     expect(chip.getAttribute('aria-expanded')).toBe('true');
-    expect(open.querySelectorAll('[role="menu"]')).toHaveLength(3);
+    // T1: the model chip's own menu, not all three.
+    expect(open.querySelectorAll('[role="menu"]')).toHaveLength(1);
     expect(open.textContent).toContain('Opus 5');
     expect(asked.map(call => call.route)).toContain('GET /v1/ferrets/:id/runtime-models');
 
@@ -252,8 +253,33 @@ describe('the runtime picker in the composer row', () => {
     expect(open.querySelector('[role="alert"]')).toBeNull();
     const said = open.textContent?.match(/not connected to Ferrets yet/g) ?? [];
     expect(said).toHaveLength(1);
-    // The reasoning levels do not need the catalog: they are still offered.
-    expect(open.textContent).toContain('Low');
+    // The reasoning levels do not need the catalog: they are still offered, in the thinking chip's own menu.
+    expect(open.textContent).not.toContain('Low');
+    await interact(() =>
+      must(root.querySelector<HTMLElement>('[data-runtime-chip="effort"]'), 'the thinking chip').click(),
+    );
+    await settle();
+    expect(must(popover(), 'the popover').textContent).toContain('Low');
+  });
+
+  it('T1: each of the three chips opens only its own menu, and the dialog is named for it', async () => {
+    const root = await draw(daemon(true, { model: 'claude-opus-5' }).client);
+    const lists = (): string[] =>
+      [...document.querySelectorAll('[data-runtime-popover] [data-runtime-list]')].map(
+        list => list.getAttribute('data-runtime-list') ?? '',
+      );
+    for (const [chip, name] of [
+      ['model', 'Model'],
+      ['effort', 'Thinking'],
+      ['speed', 'Speed'],
+    ] as const) {
+      await interact(() =>
+        must(root.querySelector<HTMLElement>(`[data-runtime-chip="${chip}"]`), `the ${chip} chip`).click(),
+      );
+      await settle();
+      expect(lists(), `${chip} chip`).toEqual([chip]);
+      expect(must(popover(), 'the popover').getAttribute('aria-label')).toBe(name);
+    }
   });
 
   it('opens on the list of the chip that was tapped: that list holds focus, and another chip moves it', async () => {
@@ -347,7 +373,11 @@ describe('the runtime picker reads the ferret as it stands NOW', () => {
       effort: 'xhigh',
     });
 
-    // Now only the thinking level: the model in force is the one just chosen.
+    // Now only the thinking level (its own chip, its own menu): the model in force is the one just chosen.
+    await interact(() =>
+      must(root.querySelector<HTMLElement>('[data-runtime-chip="effort"]'), 'the thinking chip').click(),
+    );
+    await settle();
     await interact(() => choiceOf('effort', 'Medium').click());
     await settle();
     const posts = asked.filter(call => call.route === 'POST /v1/ferrets/:id/runtime');

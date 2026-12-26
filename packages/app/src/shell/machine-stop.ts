@@ -1,4 +1,4 @@
-import { nixUpdateWithCopy, PREVIEW_INSTALLER } from '@ferretry/std';
+import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import {
   compareVersions,
@@ -73,16 +73,14 @@ export interface StopFacts {
   readonly empty?: true;
 }
 
-/** One way to update: a question the reader answers by knowing how they installed, what it does, and the one line. */
-export interface StopWay {
+/** Another way to update, under "It did not work": when it is the right one, what it does, and its line. */
+interface StopWay {
   readonly id: 'installer' | 'nix' | 'here';
-  /** When this way is the right one, e.g. "You installed with Nix". */
+  /** When this way is the right one. */
   readonly heading: string;
   /** What the line does, in plain words (and nothing the line does not do). */
   readonly note: string;
-  /** Small words UNDER the line (what to do once it has run), when there are any. */
-  readonly after?: string;
-  /** The line; `undefined` only when it cannot be written (the note then gives the steps in words). */
+  /** The line; `undefined` when the note gives the steps in words. */
   readonly command?: string;
 }
 
@@ -96,95 +94,45 @@ export interface MachineStop {
   readonly next?: string;
   /** The command a person runs on the machine, when the repair is one. */
   readonly command?: string;
-  /** In front of `ways`: how a person sees which way their copy was installed (one short line). */
-  readonly check?: string;
-  /** The ways to update, one per kind of install, each with its OWN line and copy button. */
-  readonly ways?: readonly StopWay[];
+  /** Everything a person needs only when the one line or the button did not do it: closed, under "It did not work". */
+  readonly trouble?: { readonly note?: string; readonly ways: readonly StopWay[] };
   readonly primary: { readonly action: StopAction; readonly label: string };
   /** A small line for a person helping: the code or the piece, never in the headline. */
   readonly reference: string;
 }
 
 /**
- * The repair for a machine on the same version number but an older build. `fy update` cannot do it: with equal versions
- * it answers "already up to date" (`updater.ts` `#refreshDefinition`). A real machine installs as the nix profile entry `v5`
- * (`nix profile install …#v5`), which a refreshed upgrade moves to the newest build; then the daemon restarts. The name is `v5`,
- * not `preview`: `#preview` is only the TEST build, and `upgrade preview` on a machine with no such entry finds nothing, restarts the
- * old daemon and brings this page back (a dead end). The hint below says what to do when the entry has another name.
- *
- * THE LINE IS ALWAYS THE ONE WITH A COPY: `nixUpdateWithCopy` (`@ferretry/std`, `install-lines.ts`, the one spelling) is a short call of
- * the update script at one fixed commit; the script stops the daemon, copies the Ferretry folder and only then upgrades, so a newer
- * build that changes stored files can be undone. No page shows a bare `nix profile upgrade` for this entry, and a test holds that
- * over the sources.
+ * The repair for a machine on the same version number but an older build is `UPDATE_LINE` (`@ferretry/std`, the one spelling): it runs a
+ * script that finds out itself how Ferretry was installed, copies the data, updates and starts Ferretry. That machine's own `fy update` may
+ * be too old to do it. The page asks no question: everything else, a Mac above all, is under "It did not work".
  */
-const REAL_ENTRY = 'v5';
+const oneLine = (name: string): string =>
+  `Run this in a terminal on ${name}: it keeps a copy of your data, then updates and starts Ferretry.`;
 
-/** In front of the line: what it does first, in one plain sentence. */
-const COPY_FIRST = 'This keeps a copy of your data first.';
-
-/**
- * The Nix way of the update page: the question, what it does first, and the one line (which the page gives its own copy
- * button that copies ALL of it). `nixUpdateWithCopy` throws on a name it cannot put into a pasted line; the way then holds the steps in words with no
- * ready line, never a broken page. "Keeps a copy of your data first" is said here and nowhere else: only THIS line does it.
- */
-export function nixWay(name: string, entry: string): StopWay {
-  try {
-    return {
-      id: 'nix',
-      heading: 'You installed with Nix',
-      note: `${COPY_FIRST} ${runOn(name)}`,
-      command: nixUpdateWithCopy(entry),
-    };
-  } catch {
-    return nixSteps(name);
-  }
-}
-
-/** The Nix way in words, where no ready line fits. */
-function nixSteps(name: string): StopWay {
-  return {
-    id: 'nix',
-    heading: 'You installed with Nix',
-    note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
-  };
-}
-
-/**
- * The installer way: the preview installer of `@ferretry/std` (`install-lines.ts`, the one spelling; never written a second time here). The installer
- * restarts the daemon and makes NO copy of the data first, and the note says so beside the line. It needs `curl`, which the installer itself puts on a
- * computer that lacks it, so every computer it installed has it.
- */
-function installerWay(name: string): StopWay {
-  return {
-    id: 'installer',
-    heading: 'You installed with the install line (curl or wget)',
-    // "Not for a Nix install" first (an installer line on a Nix copy moves the service to ~/.local/bin and leaves Nix behind); the copy comes before anything the line does: once the line has run it is too late for it. Three small sentences in all (the last is under the line).
-    note: `Not for a Nix install: it would put a second Ferretry beside it, and the Nix line would stop working. This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The line restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
-    after: 'If this page is still here afterwards, wait two minutes and run the line again.',
-    command: PREVIEW_INSTALLER,
-  };
-}
-
-/**
- * One short line: how to see which way a copy was installed. The two paths are the ones the installer and Nix really use
- * (`scripts/release/install.sh` `BIN_DIR` defaults to `~/.local/bin`; a Nix profile puts `fy` under `~/.nix-profile`).
- */
-const CHECK_LINE =
-  'Not sure? Run command -v fy there. A path with nix in it means Nix, one with .local/bin means the install line.';
-
-/** What the update page shows when the version numbers are equal (so `fy update` would say "up to date"): the check line and both ways. */
-const bothWays = (name: string): { readonly check: string; readonly ways: readonly StopWay[] } => ({
-  check: CHECK_LINE,
-  ways: [nixWay(name, REAL_ENTRY), installerWay(name)],
+/** A Mac with the install line: the installer itself (`install-lines.ts`). It makes no copy, and says so before the line. */
+const macInstaller = (name: string): StopWay => ({
+  id: 'installer',
+  heading: 'On a Mac, installed with the install line',
+  note: `This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
+  command: PREVIEW_INSTALLER,
 });
 
-/**
- * Small, in front of the reference line, and only beside the nix command: the entry's name can differ; the line copies `~/.ferretry` unless
- * `FY_HOME` is set in THAT terminal (a service can have it while the terminal has not), so a person with data elsewhere exports it first (a plain assignment is not passed on to `fy`); and
- * a machine that was not set up with Nix has no such entry, so it copies the folder and updates the way it was installed.
- */
-const ENTRY_NAME_HINT =
-  'Is the Nix entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, update it the way you installed it, then run fy daemon restart.';
+/** A Mac with Nix, in words: the script of the one line is for Linux. */
+const macNix = (name: string): StopWay => ({
+  id: 'nix',
+  heading: 'On a Mac, installed with Nix',
+  note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+});
+
+/** The first words under "It did not work". */
+const LINE_SAYS_WHY =
+  'The last row the line prints says what is wrong and what to do. If it says that Ferretry is updated, wait two minutes, then press Reload. Your data is in another folder than ~/.ferretry? Run export FY_HOME=<that folder> in that terminal first.';
+
+/** What the page of a machine that is, or may be, behind shows when the version numbers are equal. */
+const updateByLine = (name: string): Pick<MachineStop, 'command' | 'trouble'> => ({
+  command: UPDATE_LINE,
+  trouble: { note: LINE_SAYS_WHY, ways: [macInstaller(name), macNix(name)] },
+});
 
 /**
  * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
@@ -302,15 +250,17 @@ export function describeStop(facts: StopFacts): MachineStop {
       return {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
-        why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
-        // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
+        // On one version number the build stamp is what showed it is older.
         // Bare `fy update` (versions differ) makes no copy: it stays until the updater with the copy inside has landed, before 5.0.1.
-        ...(facts.sameVersion === undefined ? { next: runOn(name), command: UPDATE_DAEMON_COMMAND } : bothWays(name)),
+        ...(facts.sameVersion === undefined
+          ? {
+              why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
+              next: runOn(name),
+              command: UPDATE_DAEMON_COMMAND,
+            }
+          : { why: oneLine(name), ...updateByLine(name) }),
         primary: { action: 'reload', label: 'Reload' },
-        reference:
-          facts.sameVersion === undefined
-            ? buildReference(facts.detail)
-            : `${ENTRY_NAME_HINT} ${buildReference(facts.detail)}`,
+        reference: buildReference(facts.detail),
       };
     case 'needs-reload':
       if (facts.sameBuild === true)
@@ -326,9 +276,10 @@ export function describeStop(facts: StopFacts): MachineStop {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
           why: `Both say version ${facts.sameVersion}, so the app cannot tell which is older. Reload once. If this page comes back, update ${name}.`,
-          ...bothWays(name),
+          next: oneLine(name),
+          ...updateByLine(name),
           primary: { action: 'reload', label: 'Reload' },
-          reference: `${ENTRY_NAME_HINT} ${buildReference(facts.detail)}`,
+          reference: buildReference(facts.detail),
         };
       if (facts.newerApp !== undefined)
         return {
@@ -370,35 +321,40 @@ export const mayBeBehind = (facts: StopFacts): boolean =>
   facts.kind === 'needs-update' && facts.sameVersion !== undefined;
 
 /**
- * The ways to show once the machine's update door has said how it was installed: the one that fits, instead of a question. A machine that
- * can be updated by a press (and so has `fy update`) shows that command under the button. Without a door, or one that names no way the
- * page knows, both ways stay as they were.
+ * The page once the machine's update door has said how it was installed. A machine that can be updated by a press shows only the button; its
+ * command goes under "It did not work". A Mac gets its own way in place of the line, which is for Linux. Without a door the page stays.
  */
 export function waysOfDoor(
   stop: MachineStop,
   name: string | undefined,
   door: { readonly can: string; readonly way: string } | undefined,
 ): MachineStop {
-  if (door === undefined || stop.ways === undefined) return stop;
-  const { check: _check, ...known } = stop;
-  const rest = { ...known, reference: stop.reference.replace(`${ENTRY_NAME_HINT} `, '') };
+  if (door === undefined || stop.trouble === undefined) return stop;
+  const { command: _command, next: _next, ...rest } = stop;
   if (door.can === 'press')
     return {
       ...rest,
       why: `This app is newer than ${the(name)}. One press updates it.`,
-      ways: [
-        {
-          id: 'here',
-          heading: 'Or in a terminal',
-          note: `The same on ${the(name)} itself:`,
-          command: UPDATE_DAEMON_COMMAND,
-        },
-      ],
+      trouble: {
+        ways: [
+          {
+            id: 'here',
+            heading: 'Update in a terminal',
+            note: `The same on ${the(name)} itself:`,
+            command: UPDATE_DAEMON_COMMAND,
+          },
+        ],
+      },
     };
-  if (door.way === 'mac') return { ...rest, ways: stop.ways.filter(way => way.id === 'installer') };
-  // The Nix line is for Linux: a Mac gets the steps in words.
-  if (door.way === 'mac-nix') return { ...rest, ways: [nixSteps(the(name))] };
-  return stop;
+  const own = door.way === 'mac' ? macInstaller(the(name)) : door.way === 'mac-nix' ? macNix(the(name)) : undefined;
+  if (own === undefined) return stop;
+  return {
+    ...rest,
+    why: `This app is newer than ${the(name)}. Update it, then press Reload.`,
+    next: own.note,
+    ...(own.command === undefined ? {} : { command: own.command }),
+    trouble: { ways: [] },
+  };
 }
 
 /**
