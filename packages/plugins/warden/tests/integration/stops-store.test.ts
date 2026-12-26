@@ -1,0 +1,87 @@
+import { describe, expect, test } from 'bun:test';
+import { WARDEN_STOP_CHAINS, WARDEN_STOPS } from '../../contract/index.ts';
+import { StopsFileSchema } from '../../contract/stops-state.ts';
+import { StateStops } from '../../daemon/adapters/stops-store.ts';
+import { parseStopsMemory, reportStop } from '../../daemon/lib/stop-points.ts';
+import { StopSchema } from '../../contract/stops.ts';
+import { wardenState } from '../support/kernel.ts';
+
+const T0 = Date.parse('2026-12-25T10:00:00.000Z');
+const stop = (extra: object = {}) =>
+  StopSchema.parse({
+    key: 'warden:ended:made-up',
+    kind: 'pause',
+    by: 'warden',
+    at: '2026-12-25T10:00:00.000Z',
+    ferrets: [],
+    summary: 'one made-up stop',
+    tellLeads: 'ended|login-a|3',
+    ownerHasItem: true,
+    ...extra,
+  });
+const memoryOf = (...stops: ReturnType<typeof stop>[]) =>
+  stops.reduce((memory, each) => reportStop(memory, each, T0).memory, parseStopsMemory(undefined));
+
+describe('the stop store over the real state port: stops.json keeps its shape, the chain facts have a file of their own', () => {
+  test('writes stops.json without the two facts and stop-chains.json with them, and reads them back together', async () => {
+    const state = wardenState();
+    const store = new StateStops(state);
+
+    await store.write(memoryOf(stop(), stop({ key: 'warden:plain', tellLeads: undefined, ownerHasItem: undefined })));
+
+    const stored = state.folder.raw(WARDEN_STOPS) ?? '';
+    expect(stored).not.toContain('tellLeads');
+    expect(stored).not.toContain('ownerHasItem');
+    expect(StopsFileSchema.safeParse(JSON.parse(stored)).success).toBe(true);
+    const chains = JSON.parse(state.folder.raw(WARDEN_STOP_CHAINS) ?? '{}') as { entries: Record<string, unknown> };
+    expect(Object.keys(chains.entries)).toEqual(['warden:ended:made-up']);
+    const back = parseStopsMemory(await store.read());
+    expect(back.points['warden:ended:made-up']?.stop).toMatchObject({ tellLeads: 'ended|login-a|3', ownerHasItem: true });
+    expect(back.points['warden:plain']?.stop.tellLeads).toBeUndefined();
+  });
+
+  test('a stop-chains.json that is rubbish is one line in the journal and the stops are still read and written', async () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    const store = new StateStops(state, message => notes.push(message));
+    await store.write(memoryOf(stop()));
+    state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
+
+    const back = parseStopsMemory(await store.read());
+    await store.write(back);
+
+    expect(Object.keys(back.points)).toEqual(['warden:ended:made-up']);
+    expect(back.points['warden:ended:made-up']?.stop.tellLeads).toBeUndefined();
+    expect(notes.length).toBeGreaterThan(0);
+  });
+
+  test('a small file that cannot be written never holds up stops.json', async () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    const real = state.update.bind(state);
+    (state as { update: unknown }).update = async (file: { path: string }, ...rest: unknown[]) => {
+      if (file.path === 'stop-chains.json') throw new Error('disk full');
+      return await (real as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+    };
+    const store = new StateStops(state, message => notes.push(message));
+
+    await store.write(memoryOf(stop()));
+
+    expect(Object.keys(parseStopsMemory(await store.read()).points)).toEqual(['warden:ended:made-up']);
+    expect(notes).toEqual(['disk full']);
+  });
+
+  test('an entry whose stop is gone leaves at the next write; a stops.json of the build before reads with no facts', async () => {
+    const state = wardenState();
+    const store = new StateStops(state);
+    await store.write(memoryOf(stop()));
+    expect(state.folder.raw(WARDEN_STOP_CHAINS)).toContain('warden:ended:made-up');
+
+    await store.write(parseStopsMemory(undefined));
+
+    expect(state.folder.raw(WARDEN_STOP_CHAINS)).not.toContain('warden:ended:made-up');
+    state.folder.plant(WARDEN_STOP_CHAINS, JSON.stringify({ format: 1, entries: {} }));
+    const live = state.folder.raw(WARDEN_STOPS) ?? '';
+    expect(parseStopsMemory(await store.read())).toEqual(parseStopsMemory(JSON.parse(live)));
+  });
+});
