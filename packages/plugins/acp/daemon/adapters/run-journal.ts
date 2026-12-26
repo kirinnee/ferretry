@@ -62,27 +62,55 @@ const writeRun = async (state: StatePort, ferret: FerretId, file: Stored): Promi
  */
 export class StateRunJournals implements RunJournals {
   readonly #open = new Map<FerretId, StateRunJournal>();
+  /** Runs being made right now: their sealed values stand before their run file does, and the sweep must not take them. */
+  readonly #creating = new Set<FerretId>();
 
   constructor(private readonly deps: RunJournalDeps) {}
 
   async create(run: AcpRun, secrets: readonly string[]): Promise<RunJournal | 'unavailable'> {
     const ferret = ferretOf(run);
     if (!AcpRunSchema.safeParse(run).success) return 'unavailable';
-    this.#open.get(ferret)?.close();
-    // The values go in the Vault's sealed document BEFORE the run exists: a run file without them reads as closed.
-    if (!(await this.deps.secrets.keep(ferret, secrets))) return 'unavailable';
+    // The old journal is let go and its step on its way is over BEFORE anything of the new run is written: it can no longer write the
+    // old run file over the new one, or put one back.
+    await this.#open.get(ferret)?.retire();
+    this.#creating.add(ferret);
     try {
-      const end = (await this.deps.state.appendAll(ACP_TRANSCRIPTS, [], run.transcript)).end;
-      await writeRun(this.deps.state, ferret, stored(run, end));
-      return this.#journal(ferret, run, end, secrets, false);
-    } catch {
-      await this.deps.state.remove(ACP_RUNS, ferret).catch(() => undefined);
-      await this.deps.secrets.forget(ferret);
-      return 'unavailable';
+      // Records the transcripts still hold for this name (a retry on its timer) land first, or they would land beside the journal.
+      await this.#drained(run.transcript);
+      // The old run goes BEFORE the new values are sealed over its values: cut in between, the old run file never stands with new values.
+      try {
+        await this.deps.state.remove(ACP_RUNS, ferret);
+      } catch {
+        return 'unavailable';
+      }
+      // The values go in the Vault's sealed document BEFORE the run exists: a run file without them reads as closed.
+      if (!(await this.deps.secrets.keep(ferret, secrets))) return 'unavailable';
+      try {
+        const end = (await this.deps.state.appendAll(ACP_TRANSCRIPTS, [], run.transcript)).end;
+        await writeRun(this.deps.state, ferret, stored(run, end));
+        return this.#journal(ferret, run, end, secrets, false);
+      } catch {
+        await this.deps.state.remove(ACP_RUNS, ferret).catch(() => undefined);
+        await this.deps.secrets.forget(ferret);
+        return 'unavailable';
+      }
+    } finally {
+      this.#creating.delete(ferret);
     }
   }
 
+  /** The transcripts' own pending records for a name are in, or a bounded wait has passed (a file that cannot be written holds them for ever). */
+  async #drained(name: string): Promise<void> {
+    let cancel: Cancel | undefined;
+    const bound = new Promise<void>(resolve => {
+      cancel = this.deps.clock.after(milliseconds(2_000), resolve);
+    });
+    await Promise.race([this.deps.transcripts.settled(name), bound]);
+    cancel?.();
+  }
+
   async open(ferret: FerretId): Promise<RunOpening> {
+    await this.#open.get(ferret)?.retire();
     const read = await this.deps.state.read(ACP_RUNS, ferret).catch(() => undefined);
     if (read === undefined || !read.ok) return { kind: 'unreadable' };
     const file = read.value;
@@ -105,7 +133,6 @@ export class StateRunJournals implements RunJournals {
       current = intent.after;
       end = size;
     } else return { kind: 'torn' };
-    this.#open.get(ferret)?.close();
     const journal = this.#journal(ferret, current, end, values, intent !== undefined);
     // The step the crash left is settled now, so the next one starts from a file that says only what is true.
     if (
@@ -120,24 +147,36 @@ export class StateRunJournals implements RunJournals {
   }
 
   async list(): Promise<readonly FerretId[]> {
-    const runs = (await this.deps.state.list(ACP_RUNS).catch(() => [] as readonly string[])) as readonly FerretId[];
-    // No sealed value without its run file: an entry left by a crash (or by a run that ended while no daemon was there) goes.
+    // The names are read FIRST: a value sealed after this look is not in the sweep. A folder that cannot be read sweeps nothing (and
+    // is not "no runs": the caller is told).
     const sealed = await this.deps.secrets.names();
+    const runs = (await this.deps.state.list(ACP_RUNS)) as readonly FerretId[];
+    // No sealed value without its run file: an entry left by a crash (or by a run that ended while no daemon was there) goes; one
+    // whose run is being made right now stays.
     if (sealed !== undefined)
-      for (const name of sealed) if (!runs.includes(name as FerretId)) await this.deps.secrets.forget(name as FerretId);
+      for (const name of sealed)
+        if (!runs.includes(name as FerretId) && !this.#creating.has(name as FerretId))
+          await this.deps.secrets.forget(name as FerretId);
     return runs;
   }
 
   async forget(ferret: FerretId): Promise<void> {
-    this.#open.get(ferret)?.close();
+    await this.#open.get(ferret)?.retire();
     await this.deps.state.remove(ACP_RUNS, ferret).catch(() => undefined);
     await this.deps.secrets.forget(ferret);
   }
 
   #journal(ferret: FerretId, run: AcpRun, end: number, values: readonly string[], dirty: boolean): StateRunJournal {
-    const journal = new StateRunJournal(this.deps, ferret, run, end, values, dirty, () => {
-      if (this.#open.get(ferret) === journal) this.#open.delete(ferret);
-    });
+    const journal = new StateRunJournal(
+      this.deps,
+      ferret,
+      run,
+      end,
+      values,
+      dirty,
+      () => this.#open.get(ferret) === journal,
+      () => this.#open.delete(ferret),
+    );
     this.#open.set(ferret, journal);
     this.deps.transcripts.route(run.transcript, records => journal.commit(records, same));
     return journal;
@@ -161,6 +200,8 @@ class StateRunJournal implements RunJournal {
   #scrub: Scrubber;
   #values: readonly string[];
   #queue: Promise<unknown> = Promise.resolve();
+  /** The sealing of renewed values, one after the other: two read-then-write would drop the first one's values. */
+  #sealing: Promise<unknown> = Promise.resolve();
   #over = false;
   #torn = false;
   #waiting: Cancel | undefined;
@@ -173,6 +214,8 @@ class StateRunJournal implements RunJournal {
     end: number,
     values: readonly string[],
     dirty: boolean,
+    /** Whether this is still THE journal of its ferret: one that was replaced touches nothing of the new run. */
+    private readonly owns: () => boolean,
     private readonly onClose: () => void,
   ) {
     this.#run = run;
@@ -191,9 +234,16 @@ class StateRunJournal implements RunJournal {
     this.#over = true;
     this.#waiting?.();
     this.#wake?.();
+    if (!this.owns()) return;
     this.deps.transcripts.route(this.#run.transcript, undefined);
     this.deps.transcripts.setFailure(this.#run.transcript, undefined);
     this.onClose();
+  }
+
+  /** Closed, and the step that was on its way is over (it can write nothing more): what the next run of this ferret waits for. */
+  async retire(): Promise<void> {
+    this.close();
+    await this.#queue;
   }
 
   commit(records: readonly AcpRecord[], change: (run: AcpRun) => AcpRun): Promise<void> {
@@ -206,7 +256,11 @@ class StateRunJournal implements RunJournal {
     // Masked from this moment, whether or not they could be sealed.
     this.#values = longestFirst([...this.#values, ...values]);
     this.#scrub = scrubber(this.#values);
-    return (await this.deps.secrets.add(this.ferret, values)) !== undefined;
+    const sealed = this.#sealing.then(async () =>
+      this.#over ? false : (await this.deps.secrets.add(this.ferret, values)) !== undefined,
+    );
+    this.#sealing = sealed;
+    return await sealed;
   }
 
   async settled(): Promise<number> {
@@ -219,8 +273,10 @@ class StateRunJournal implements RunJournal {
   }
 
   async end(): Promise<void> {
-    this.close();
-    await this.#queue;
+    // A journal that was replaced is not the run any more: it removes nothing of the new one.
+    const mine = this.owns();
+    await this.retire();
+    if (!mine) return;
     // The run file goes first: a value without its run is swept, a run without its value would only end and resume.
     await this.deps.state.remove(ACP_RUNS, this.ferret).catch(() => undefined);
     await this.deps.secrets.forget(this.ferret);
@@ -249,6 +305,7 @@ class StateRunJournal implements RunJournal {
     const name = this.#run.transcript;
     if (records.length === 0) {
       if (next === this.#run) return undefined;
+      this.#alive();
       return await this.#writeRun(stored(next, this.#end), () => {
         this.#run = next;
         this.#dirty = false;
@@ -261,6 +318,7 @@ class StateRunJournal implements RunJournal {
     const prepared = await transcripts.prepare(wanted);
     if (prepared === undefined) return 'masks unavailable';
     const lines = fitted(state, prepared);
+    this.#alive();
     let start: number;
     try {
       // Closes or cuts a last line a failed try left, and says where the file ends: that is where this step starts.
@@ -271,8 +329,10 @@ class StateRunJournal implements RunJournal {
     if (start !== this.#end) return this.#tear();
     const bytes = state.encodedBytes(ACP_TRANSCRIPTS, lines);
     const intent = { at: start, bytes, after: next };
+    this.#alive();
     const wrote = await this.#writeRun(stored(this.#run, start, intent), () => undefined);
     if (wrote !== undefined) return wrote;
+    this.#alive();
     try {
       const placed = await state.appendAll(ACP_TRANSCRIPTS, lines, name);
       if (placed.offset !== start || placed.end !== start + bytes) return this.#tear();
@@ -294,6 +354,11 @@ class StateRunJournal implements RunJournal {
     }
     done();
     return undefined;
+  }
+
+  /** Nothing is written for a journal that was let go, whatever step it was in the middle of. */
+  #alive(): void {
+    if (this.#over) throw new Error('the run is over');
   }
 
   /** A refusal by the disk is tried again; one that is not a disk's is our own value not fitting, and never will. */

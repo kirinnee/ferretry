@@ -50,13 +50,24 @@ const placed =
 /** The Vault's sealed document, in memory: names to text. */
 function sealedFake() {
   const map = new Map<string, string>();
-  const control = { closed: false };
+  const control = {
+    closed: false,
+    /** Seen at every put: what the run file was when the values were sealed. */
+    onPut: undefined as ((name: string) => void) | undefined,
+    /** A put waits for this after its entry is in. */
+    hold: undefined as Promise<void> | undefined,
+  };
   const gate = (): void => {
     if (control.closed) throw new Error('the Vault is closed');
   };
   const handle = {
     names: async () => (gate(), [...map.keys()]),
-    put: async (name: string, value: string | Uint8Array) => (gate(), void map.set(name, String(value))),
+    put: async (name: string, value: string | Uint8Array) => {
+      gate();
+      control.onPut?.(name);
+      map.set(name, String(value));
+      await control.hold;
+    },
     get: async (name: string) => (gate(), map.get(name)),
     getBytes: async (name: string) => (gate(), undefined),
     delete: async (name: string) => (gate(), map.delete(name)),
@@ -75,13 +86,28 @@ interface Faults {
   runFile: number;
   /** Makes the Vault's masker fail. */
   masker: number;
+  /** The next write of the run file waits for this after it is asked for (a step in the middle of a write). */
+  hold: Promise<void> | undefined;
+  /** Set when that write is waiting. */
+  holding: boolean;
+  /** The run folder cannot be listed. */
+  list: boolean;
 }
 
 function world() {
   const folder = new MemoryStateFolder();
   const base = folder.port([ACP_TRANSCRIPTS, ACP_RUNS, ACP_HIGH_SEQ, ACP_TOOL_IDS]);
   const sealed = sealedFake();
-  const faults: Faults = { count: 0, killAt: undefined, full: 0, runFile: 0, masker: 0 };
+  const faults: Faults = {
+    count: 0,
+    killAt: undefined,
+    full: 0,
+    runFile: 0,
+    masker: 0,
+    hold: undefined,
+    holding: false,
+    list: false,
+  };
   const vault = { closed: false };
   const redaction: Redaction = {
     read: async fn => {
@@ -102,6 +128,12 @@ function world() {
     write: (async (file: never, value: never, name?: string) => {
       if ((file as unknown) === ACP_RUNS) {
         die();
+        const held = faults.hold;
+        if (held !== undefined) {
+          faults.hold = undefined;
+          faults.holding = true;
+          await held;
+        }
         if (faults.runFile > 0) {
           faults.runFile -= 1;
           throw Object.assign(new Error('no space'), { code: 'EIO' });
@@ -109,6 +141,10 @@ function world() {
       }
       return await (base.write as (...args: unknown[]) => Promise<unknown>)(file, value, name);
     }) as StatePort['write'],
+    list: (async (file: never) => {
+      if (faults.list) throw new Error('the folder cannot be read');
+      return await (base.list as (...args: unknown[]) => Promise<unknown>)(file);
+    }) as StatePort['list'],
     appendAll: (async (file: never, entries: readonly unknown[], name?: string) => {
       if (entries.length > 0) {
         die();
@@ -627,5 +663,136 @@ describe('a run that does not fit its stored form never hangs the agent', () => 
     expect(await quickly(journal.commit([said('c')], placed(3)))).toBe('resolved');
     expect(await w.boot().journals.create({ ...run0, sessionId: 's'.repeat(600) }, [])).toBe('unavailable');
     expect(await w.boot().journals.create({ ...run0, life: 0 }, [])).toBe('unavailable');
+  });
+});
+
+describe('a journal that was replaced writes nothing, and a sweep takes nothing that is in use', () => {
+  type Made = Exclude<Awaited<ReturnType<StateRunJournals['create']>>, 'unavailable'>;
+  const NEW = { ...run0, life: 2, handle: 'handle-2', pid: 9999 };
+
+  test("U a step held at the masker, then a new create, then let go: the run file and the values are the new run's", async () => {
+    const w = world();
+    const booted = w.boot();
+    const old = (await booted.journals.create(run0, [VALUE])) as Made;
+    w.faults.masker = 1_000_000;
+    const step = old.commit([said('old step')], placed(50));
+    await until(() => booted.transcripts.failing(NAME) === 'masks unavailable');
+    const second = booted.journals.create(NEW, [RENEWED]);
+    w.faults.masker = 0;
+    await expect(step).rejects.toThrow('the run is over');
+    expect(await second).not.toBe('unavailable');
+    const opened = await w.boot().journals.open(FERRET);
+    if (opened.kind !== 'open') throw new Error('not open');
+    expect(opened.journal.run.handle).toBe('handle-2');
+    expect(opened.secrets).toEqual([RENEWED]);
+    expect(await w.texts()).toEqual([]);
+  });
+
+  test('U a step in the middle of its run file write when a new create comes writes no bytes after it, and the new run stands', async () => {
+    const w = world();
+    const booted = w.boot();
+    const old = (await booted.journals.create(run0, [VALUE])) as Made;
+    let release: () => void = () => undefined;
+    w.faults.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const step = old.commit([said('old step')], placed(50));
+    await until(() => w.faults.holding);
+    const second = booted.journals.create(NEW, [RENEWED]);
+    release();
+    await expect(step).rejects.toThrow('the run is over');
+    expect(await second).not.toBe('unavailable');
+    expect(await w.texts()).toEqual([]);
+    const opened = await w.boot().journals.open(FERRET);
+    if (opened.kind !== 'open') throw new Error('not open');
+    expect(opened.journal.run.life).toBe(2);
+  });
+
+  test('U end of a journal that was replaced takes away nothing of the new run', async () => {
+    const w = world();
+    const booted = w.boot();
+    const old = (await booted.journals.create(run0, [VALUE])) as Made;
+    const second = (await booted.journals.create(NEW, [RENEWED])) as Made;
+    await old.end();
+    await old.settled();
+    const opened = await w.boot().journals.open(FERRET);
+    if (opened.kind !== 'open') throw new Error('not open');
+    expect(opened.journal.run.life).toBe(2);
+    await second.commit([said('still routed')], placed(1));
+    await booted.transcripts.append(NAME, [said('also routed')]);
+    expect(await w.texts()).toEqual(['still routed', 'also routed']);
+  });
+
+  test('U the old run file is gone before the new values are sealed: a cut right after keep never leaves the old run with new values', async () => {
+    const w = world();
+    const booted = w.boot();
+    await booted.journals.create(run0, [VALUE]);
+    const seen: (string | undefined)[] = [];
+    w.sealed.control.onPut = () => seen.push(w.folder.raw(ACP_RUNS, FERRET));
+    await booted.journals.create(NEW, [RENEWED]);
+    expect(seen).toEqual([undefined]);
+  });
+
+  test('U a folder of runs that cannot be listed sweeps nothing and is not "no runs"', async () => {
+    const w = world();
+    const booted = w.boot();
+    await booted.journals.create(run0, [VALUE]);
+    w.faults.list = true;
+    await expect(booted.journals.list()).rejects.toThrow('cannot be read');
+    expect(w.sealed.map.has(FERRET)).toBe(true);
+    w.faults.list = false;
+    expect(await booted.journals.list()).toEqual([FERRET]);
+  });
+
+  test('U a run being made keeps its values through a sweep that runs while its run file is not there yet', async () => {
+    const w = world();
+    const booted = w.boot();
+    let release: () => void = () => undefined;
+    w.sealed.control.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const making = booted.journals.create(run0, [VALUE]);
+    await until(() => w.sealed.map.has(FERRET));
+    expect(await booted.journals.list()).toEqual([]);
+    expect(w.sealed.map.has(FERRET)).toBe(true);
+    release();
+    expect(await making).not.toBe('unavailable');
+    expect((await w.boot().journals.open(FERRET)).kind).toBe('open');
+  });
+
+  test('U renewed values added at the same time are all kept and all masked', async () => {
+    const w = world();
+    const journal = (await w.boot().journals.create(run0, [VALUE])) as Made;
+    const results = await Promise.all([
+      journal.addSecrets(['first-added-value']),
+      journal.addSecrets(['second-added-value']),
+    ]);
+    expect(results).toEqual([true, true]);
+    expect(JSON.parse(w.sealed.map.get(FERRET) as string).sort()).toEqual(
+      [VALUE, 'first-added-value', 'second-added-value'].sort(),
+    );
+    await journal.end();
+    expect(await journal.addSecrets(['after the end'])).toBe(false);
+  });
+
+  test('U a run file that cannot be removed leaves the old run as it was, and no new one', async () => {
+    const w = world();
+    const booted = w.boot();
+    await booted.journals.create(run0, [VALUE]);
+    const failing = {
+      ...w.state,
+      remove: async () => {
+        throw new Error('no');
+      },
+    } as unknown as StatePort;
+    const other = new StateRunJournals({
+      state: failing,
+      transcripts: booted.transcripts,
+      secrets: new RunSecrets(w.sealed.handle),
+      redaction: { read: async fn => await fn({ text: (t: string) => t } as never) },
+      clock: realClock,
+    });
+    expect(await other.create(NEW, [RENEWED])).toBe('unavailable');
+    expect(w.sealed.map.get(FERRET)).toBe(JSON.stringify([VALUE]));
   });
 });
