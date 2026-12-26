@@ -31,7 +31,7 @@ export interface Epoch {
 }
 
 /** What is told, as it is stored: a line for the task's note and the lead's inbox, or the pass (told after the board move). */
-/** The messages the round outbox stores in `round_outbox.message` (named by `scripts/validate/stored-columns.ts`). */
+/** @public The messages the round outbox stores in `round_outbox.message` (named by `scripts/validate/stored-columns.ts`). */
 export const OutboxMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('text'), text: z.string().min(1), note: z.boolean(), wake: z.boolean() }),
   z.strictObject({
