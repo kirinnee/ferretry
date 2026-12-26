@@ -12,7 +12,6 @@
  *     encoded project folder), and the daemon's reader renders, masks and serves them as it serves any transcript.
  * No harness hook is involved; the daemon reads the file as it does for any ferret.
  */
-import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,8 +19,6 @@ import { join } from 'node:path';
 
 /** The talking ferret's id: the shape `fy` mints (`<time>-<random>`). */
 export const TALK_FERRET = 'mwbn0003-5e55c4ee';
-/** The talking ferret's own bearer (made up; only its digest is written), for a test that calls the agent tools AS the ferret. */
-export const TALK_TOKEN = 'fys_made-up-talking-ferret-bearer-0000000000000';
 /** The synthetic secret name the talking ferret's login names (its value is invented and goes nowhere). */
 const TALK_SECRET = 'BN_TALK_TOKEN';
 const AT = '2026-12-02T10:00:00.000Z';
@@ -78,10 +75,7 @@ export const plantTalk = async (home: string): Promise<void> => {
       stateAt: AT,
     })}\n`,
   );
-  await put(
-    'state/ferrets/tokens.json',
-    `${JSON.stringify({ format: 1, tokens: [{ ferret: TALK_FERRET, digest: createHash('sha256').update(TALK_TOKEN).digest('hex'), issuedAt: AT }] })}\n`,
-  );
+  await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
   await put(
     'config/plugins.yaml',
     'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',

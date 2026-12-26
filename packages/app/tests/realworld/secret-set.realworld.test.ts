@@ -15,7 +15,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
-import { TALK_FERRET, TALK_TOKEN } from './bad-network/talk.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(600_000);
@@ -23,12 +23,28 @@ const shots = process.env.FY_SECRET_SET_SHOTS_DIR;
 let world: World;
 let page: Page;
 
-/** A call AS the talking ferret: its own bearer, which is the one credential the agent tools accept for a ferret. */
+/**
+ * The talking ferret's own bearer, read from the credential file its launch wrote in the sandbox home (the daemon issued it at
+ * the start; it is a made-up token of a throwaway home). It is the one credential the agent tools accept for a ferret, and it
+ * is never printed.
+ */
+const ferretBearer = async (): Promise<string> => {
+  const where = join(world.daemon.home, 'state', 'sessions', TALK_FERRET);
+  const text = await readFile(join(where, 'environment.json'), 'utf8').catch(async () => {
+    throw new Error(
+      `no credential file in the session folder; it holds: ${(await readdir(where).catch(() => ['(missing)'])).join(', ')}`,
+    );
+  });
+  const found = /fys_[A-Za-z0-9_-]{43}/u.exec(text);
+  if (found === null) throw new Error("the talking ferret's launch left no credential in its session folder");
+  return found[0];
+};
+/** A call AS the talking ferret, with its own bearer. */
 const asFerret = async (method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> => {
   const response = await fetch(`${world.daemon.url}${path}`, {
     method,
     headers: {
-      authorization: `Bearer ${TALK_TOKEN}`,
+      authorization: `Bearer ${await ferretBearer()}`,
       'content-type': 'application/json',
       'x-ferretry-client': 'cli',
       'x-fy-request-id': crypto.randomUUID(),
