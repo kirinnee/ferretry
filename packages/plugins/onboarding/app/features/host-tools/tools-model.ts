@@ -166,7 +166,7 @@ export const failedIds = (job: InstallJob): readonly ToolId[] =>
   job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
 
 /** Fixed words of the password part (the daemon never writes them, no ferret can). */
-export const PASSWORD_WORDS = 'Your password goes to sudo on this computer once and is not kept.';
+export const PASSWORD_WORDS = 'Goes to sudo once. Not kept.';
 export const PASSWORD_LABEL = 'Password';
 export const OWN_TERMINAL_WORDS = 'Or paste this into your own terminal';
 export const PAUSED_WORDS = 'Too many wrong passwords. Try again a little later, or use your own terminal.';
