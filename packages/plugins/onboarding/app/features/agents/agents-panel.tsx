@@ -91,6 +91,10 @@ export function createAgentsPanel(
           readHarnesses={readInstalled}
           readProviders={read}
           hosts={hosts}
+          onRecheck={() => {
+            readSetupScanAhead(client);
+            setRescan(count => count + 1);
+          }}
           install={install}
           readProgress={progress}
           {...timing}

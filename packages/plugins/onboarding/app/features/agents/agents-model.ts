@@ -58,8 +58,12 @@ export const isInstalled = (harness: Harness): boolean => harness.install?.found
 /** A built-in harness the machine can run: offered and ticked only when its own install fact says found (the stub says not built yet). */
 export const isOffered = (harness: Harness): boolean => isBuiltin(harness) && isInstalled(harness);
 
-/** Whether the daemon has not yet said (its own cached check is still running). */
-export const isChecking = (harness: Harness): boolean => harness.install === undefined;
+/** The daemon's own reason when its look at a tool failed: it is not an answer, so the page asks again. */
+const COULD_NOT_CHECK = /could not be checked/iu;
+
+/** Whether the page does not yet KNOW if the tool is here: no fact yet, or the fact says the look failed. It keeps asking while any row is so. */
+export const isUnchecked = (harness: Harness): boolean =>
+  harness.install === undefined || (!harness.install.found && COULD_NOT_CHECK.test(harness.install.reason));
 
 /** Whether a harness is the recommended one. */
 export const isRecommended = (harness: Harness): boolean => harness.key === LEADING_HARNESS;
@@ -119,7 +123,7 @@ export function defaultPick(installed: readonly Harness[]): Pick {
   const found = others.filter(isInstalled).map(harness => harness.key);
   // Ferretry is ticked only when no other tool is installed AND none is still being checked.
   const builtIn =
-    found.length === 0 && !others.some(isChecking) ? listed.filter(isOffered).map(harness => harness.key) : [];
+    found.length === 0 && !others.some(isUnchecked) ? listed.filter(isOffered).map(harness => harness.key) : [];
   return { ticked: [...found, ...builtIn], others: {} };
 }
 
@@ -262,6 +266,7 @@ export interface RowFacts {
 /** What one registry harness says, from the daemon's own install fact and the scan's plan. */
 export function rowFacts(harness: Harness, host: HostTool | undefined, installing: boolean): RowFacts {
   const fact = harness.install;
+  if (isUnchecked(harness) && !isBuiltin(harness)) return { value: 'Checking…', disabled: false };
   // Built in: no download, no package manager, nothing to plan. Each of the two says how it differs from the other (docs/ferretry-harness.md),
   // and a build that says it is not there says why instead.
   if (isBuiltin(harness) && fact?.found !== false)

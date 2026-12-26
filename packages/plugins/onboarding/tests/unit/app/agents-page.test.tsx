@@ -78,6 +78,7 @@ interface Options {
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
   readonly recheckMs?: number;
+  readonly lookMs?: number;
   readonly readProgress?: () => Promise<ToolInstallProgress>;
   readonly slowMs?: number;
 }
@@ -92,6 +93,7 @@ const mountPage = async (options: Options = {}) => {
       hosts={options.hosts ?? HOSTS}
       {...(options.install === undefined ? {} : { install: options.install })}
       {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
+      {...(options.lookMs === undefined ? {} : { lookMs: options.lookMs })}
       {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
       {...(options.slowMs === undefined ? {} : { slowMs: options.slowMs })}
     />,
@@ -1072,5 +1074,84 @@ describe('the built-in Ferretry row', () => {
       expect(box('ferretry-strict').disabled).toBe(true);
       expect(box('claude-code').checked).toBe(true);
     });
+  });
+});
+
+describe('a tool the page knows nothing about yet is never passed over in silence', () => {
+  const CHECKING: Harness = { key: 'codex', label: 'Codex' };
+  const COULD_NOT: Harness = {
+    key: 'codex',
+    label: 'Codex',
+    install: { found: false, reason: 'Codex could not be checked' },
+  };
+
+  it('ticked while Checking, the fact comes after 3 s: Next looks (with words), then installs it', async () => {
+    let arrived = false;
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => [CLAUDE, arrived ? CODEX_MISSING : CHECKING],
+      recheckMs: 600_000,
+      install: async targets => void installs.push(targets),
+    });
+    await interact(() => box('codex').click());
+    expect(box('codex').checked).toBe(true);
+    const saving = held.save?.();
+    expect(saving).toBeDefined();
+    await settle(1500);
+    expect(pageText()).toContain('Looking at whether Codex is on this computer…');
+    expect(installs).toEqual([]);
+    arrived = true;
+    await settle(1500);
+    await saving;
+    expect(installs.map(run => run.map(target => target.harness.key))).toEqual([['codex']]);
+    expect(pageText()).not.toContain('Looking at whether');
+  });
+
+  it('still unknown after the look: Next says so by name, and the second press goes on', async () => {
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => [CLAUDE, CHECKING],
+      recheckMs: 600_000,
+      lookMs: 800,
+      install: async targets => void installs.push(targets),
+    });
+    await interact(() => box('codex').click());
+    const first = held.save?.();
+    const said = first?.catch((error: Error) => error.message);
+    await settle(2500);
+    expect(await said).toContain('Could not check whether Codex is on this computer');
+    const second = held.save?.();
+    await settle(2500);
+    await second;
+    expect(installs).toEqual([]);
+  });
+
+  it('could not be checked, then found missing: the row can be ticked without a reload', async () => {
+    let looked = false;
+    await mountPage({
+      list: async () => [CLAUDE, looked ? CODEX_MISSING : COULD_NOT],
+      recheckMs: 500,
+    });
+    expect(rowText('codex')).toContain('Checking…');
+    looked = true;
+    await settle(2000);
+    expect(rowText('codex')).not.toContain('Checking…');
+    expect(rowText('codex')).toContain('Installs with install codex');
+    expect(box('codex').disabled).toBe(false);
+    await interact(() => box('codex').click());
+    expect(box('codex').checked).toBe(true);
+  });
+
+  it('keeps asking, every few seconds, as long as a row has no fact', async () => {
+    let asked = 0;
+    await mountPage({
+      list: async () => {
+        asked += 1;
+        return [CLAUDE, CHECKING];
+      },
+      recheckMs: 500,
+    });
+    await settle(500 + 1500 * 3);
+    expect(asked).toBeGreaterThanOrEqual(4);
   });
 });
