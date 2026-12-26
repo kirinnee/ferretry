@@ -45,19 +45,19 @@ interface ToolInfo {
 
 /** What the page says about each tool: the name, what it is for and how much it matters. */
 export const TOOL_INFO: Readonly<Record<ToolId, ToolInfo>> = {
-  tmux: { label: 'tmux', use: 'runs every Claude Code and Codex ferret', need: 'required' },
-  git: { label: 'git', use: 'branches, worktrees and pull requests', need: 'recommended' },
+  tmux: { label: 'tmux', use: 'needed to start ferrets', need: 'required' },
+  git: { label: 'git', use: 'branches and pull requests', need: 'recommended' },
   chrome: { label: 'Google Chrome', use: 'browser pages', need: 'recommended' },
   x11: {
     label: 'Sign-in window',
-    use: 'for websites that need a real window (Xvfb, x11vnc)',
+    use: 'websites that need a window',
     need: 'recommended',
     linuxOnly: true,
   },
   // A server often has no font at all: Chrome then draws every page empty, without a word.
-  fonts: { label: 'Fonts', use: 'so browser pages are not empty', need: 'recommended', linuxOnly: true },
-  gh: { label: 'gh', use: 'GitHub from the command line', need: 'extra' },
-  jq: { label: 'jq', use: 'reading JSON in scripts', need: 'extra' },
+  fonts: { label: 'Fonts', use: 'text in browser pages', need: 'recommended', linuxOnly: true },
+  gh: { label: 'gh', use: 'GitHub from the terminal', need: 'extra' },
+  jq: { label: 'jq', use: 'reading JSON', need: 'extra' },
   cloudflared: { label: 'cloudflared', use: 'the tunnel carrier', need: 'extra', darwinOnly: true },
 };
 

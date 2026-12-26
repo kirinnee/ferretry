@@ -131,6 +131,8 @@ export const KEYS = HAVES.filter(have => have.plan === undefined);
 export type Place =
   | { readonly at: 'start' }
   | { readonly at: 'have' }
+  /** The computer's password, asked right after the press on Express, only where sudo asks (and only when programs are missing). */
+  | { readonly at: 'ask'; readonly restarted?: boolean; readonly from?: Place }
   | { readonly at: 'plan'; readonly have: string }
   | { readonly at: 'key'; readonly have: string; readonly tool: ExpressTool }
   | {
@@ -153,6 +155,8 @@ export function backFrom(place: Place): Place | undefined {
   switch (place.at) {
     case 'start':
       return undefined;
+    case 'ask':
+      return place.from === undefined ? START : { at: 'have' };
     case 'have':
       return START;
     case 'plan':
@@ -174,6 +178,16 @@ export function readPlace(raw: string | null): Place {
     const value = JSON.parse(raw) as Partial<Record<'at' | 'have' | 'tool' | 'login' | 'secret', unknown>> | null;
     if (value === null || typeof value !== 'object') return START;
     if (value.at === 'have') return { at: 'have' };
+    if (value.at === 'ask') {
+      const more = value as { restarted?: unknown; from?: unknown };
+      const from = more.from === undefined ? START : readPlace(JSON.stringify(more.from));
+      return {
+        at: 'ask',
+        ...(more.restarted === true ? { restarted: true } : {}),
+        // Only a page Express can come back to: never another "ask", never the start.
+        ...(from.at === 'have' || from.at === 'plan' || from.at === 'key' || from.at === 'ready' ? { from } : {}),
+      };
+    }
     const have = typeof value.have === 'string' ? haveOf(value.have) : undefined;
     if (have === undefined) return START;
     if (value.at === 'plan') return have.plan === undefined ? START : { at: 'plan', have: have.id };
@@ -259,7 +273,7 @@ export const refusedWords = (have: Have): string =>
 
 /** One line of the getting-ready list. */
 export interface Task {
-  readonly id: 'login' | 'tool' | 'answer';
+  readonly id: 'login' | 'tools' | 'tool' | 'answer';
   readonly words: string;
   readonly state: 'waiting' | 'now' | 'done' | 'failed';
 }
@@ -270,6 +284,8 @@ export function tasksOf(
   tool: ExpressTool,
   step: 'tool' | 'answer' | 'done',
   failed: boolean,
+  /** The programs installing beside: "Installing tmux and git" (a row of its own, only while they install). */
+  installing?: string,
 ): readonly Task[] {
   const order = ['tool', 'answer', 'done'] as const;
   const here = order.indexOf(step);
@@ -281,6 +297,7 @@ export function tasksOf(
       words: have.plan === undefined ? `${have.name} key saved` : `${have.name} is connected`,
       state: 'done',
     },
+    ...(installing === undefined ? [] : [{ id: 'tools' as const, words: installing, state: 'now' as const }]),
     {
       id: 'tool',
       words: stateOf(0) === 'done' ? `${toolName(tool)} is ready` : `Getting ${toolName(tool)} ready`,
