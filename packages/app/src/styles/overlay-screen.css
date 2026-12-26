@@ -29,6 +29,9 @@
   bottom: 0;
   left: var(--fy-chat-left);
   width: var(--fy-chat-width);
+  /* One sees that it lies OVER the chat: a fine line and a soft shadow at its upper edge (the owner's side, 2026-12-26). */
+  border-top: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-panel);
 }
 .fy-overlay__scrim {
   position: absolute;
@@ -56,6 +59,18 @@
   flex: none;
   padding: 8px 12px;
   border-bottom: var(--border-width) solid var(--border);
+}
+/* Where a running dictation of the covered page shows its strip (shell/page-strip.tsx): no height, so nothing moves when it comes or goes. */
+.fy-page-strip {
+  position: relative;
+  z-index: 40;
+  flex: none;
+  height: 0;
+}
+.fy-overlay__panel > .fy-page-strip {
+  position: absolute;
+  inset-inline: 0.5rem;
+  bottom: var(--safe-bottom, 0px);
 }
 .fy-overlay__title {
   margin: 0;

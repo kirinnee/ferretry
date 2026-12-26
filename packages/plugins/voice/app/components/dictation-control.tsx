@@ -42,7 +42,7 @@
 
 import type { IFyApiClient } from '../shell-voice.ts';
 import { Mic } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMachineVoiceEngine } from '../features/fleet/setup/voice-default.ts';
 import {
   type DictationShortcutBinding,
@@ -59,7 +59,8 @@ import {
   useMachineVoice,
 } from '../hooks/use-dictation.ts';
 import { browserShortcutHost, type ShortcutHost, useDictationShortcut } from '../hooks/use-dictation-shortcut.ts';
-import { cn } from '../shell-voice.ts';
+import { MovingHost } from './moving-host.tsx';
+import { cn, usePageCovered, usePageStripPlace } from '../shell-voice.ts';
 import type { DaemonConnection } from '../shell-voice.ts';
 import { useDictationDebugSnapshot, useSttSettingsStore } from '../lib/voice-store.tsx';
 import type { BrowserRecognitionProvider } from '../lib/stt/browser-recognition.ts';
@@ -72,6 +73,7 @@ import {
   effectiveEngine,
 } from '../lib/stt/engine-defaults.ts';
 import { onDeviceModel } from '../lib/stt/model-catalog.ts';
+import { holdTake, stopOtherTake } from '../lib/stt/one-take.ts';
 import type { RemoteEnhancementFetch } from '../lib/stt/remote-enhancement.ts';
 import { isOnDeviceEngine, isRemoteEnhancementProvider, type SttSettings } from '../lib/stt/stt-settings.ts';
 import { Button } from '../shell-voice.ts';
@@ -319,11 +321,20 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     sttStore.update({ engine: DEFAULT_ENGINE });
   }, [sttStore]);
 
+  // While its microphone is open, or its words are being written, this control says so, so another box on the page stops this take instead of beginning a second.
+  const owner = useRef({}).current;
+  const stopTake = useRef(dictation.stop);
+  stopTake.current = dictation.stop;
+  const listening = phase === 'requesting' || phase === 'recording' || phase === 'transcribing';
+  useLayoutEffect(
+    () => (listening ? holdTake({ owner, stop: () => stopTake.current() }) : undefined),
+    [listening, owner],
+  );
   const openAndRecord = useCallback(() => {
-    if (effectiveDisabled) return;
+    if (effectiveDisabled || stopOtherTake(owner)) return;
     setOpen(true);
     if (dictationTriggerStartsFresh({ phase, hasError, wasCapturing })) beginRecording();
-  }, [beginRecording, effectiveDisabled, hasError, phase, wasCapturing]);
+  }, [beginRecording, effectiveDisabled, hasError, owner, phase, wasCapturing]);
 
   const dismissPanel = useCallback(() => {
     // Hiding is intentionally not cancellation. The recorder and the elapsed
@@ -334,6 +345,11 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const stage = dictationStage({ phase, hasError, wasCapturing });
   const flowActive = !dictationTriggerStartsFresh({ phase, hasError, wasCapturing });
   const enabled = settings.enabled;
+  // The page of this box lies under an overlay: the box is out of sight and out of reach, so a flow that goes on is drawn over the overlay,
+  // also when its panel was hidden before. The microphone never runs unseen.
+  const covered = usePageCovered();
+  const stripPlace = usePageStripPlace();
+  const away = covered && stripPlace !== null;
 
   // Wrap `start()` so a push-to-talk chord opens the panel before delegating to
   // the real capture start; the rest of the handle contract is preserved.
@@ -397,7 +413,8 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const sheet = enabled ? (
     <>
       <DictationSheet
-        open={open}
+        open={open || (away && flowActive)}
+        {...(away ? { elsewhere: true } : {})}
         stage={stage}
         elapsedMs={elapsedMs}
         liveText={dictation.liveText}
@@ -434,7 +451,15 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     </>
   ) : null;
 
-  return { supported: enabled && dictation.supported, control, sheet, handle, shortcut: settings.shortcut, stage };
+  const shownSheet = sheet === null ? null : <MovingHost to={away ? stripPlace : null}>{sheet}</MovingHost>;
+  return {
+    supported: enabled && dictation.supported,
+    control,
+    sheet: shownSheet,
+    handle,
+    shortcut: settings.shortcut,
+    stage,
+  };
 }
 
 /** The simple mounting form: mic button and its non-modal panel together. */

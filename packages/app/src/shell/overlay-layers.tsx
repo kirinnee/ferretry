@@ -30,6 +30,7 @@ import { DeadComputerBar } from './dead-computer.tsx';
 import { stopOf } from './machine-stop.ts';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { routeDaemon } from './nav-targets.ts';
+import { PageStripPlace } from './page-strip.tsx';
 import { ScreenView } from './views.tsx';
 
 /** The least height (px) the sheet needs under the chat's head to stand over its messages only. */
@@ -307,6 +308,8 @@ export function OverlayFrame({
               {stop === undefined && routeDaemon(under.route) !== over.daemon ? (
                 <DeadComputerBar daemon={over.daemon} />
               ) : null}
+              {/* Drawn BEFORE the body, so a place the item offers itself is the later one; the style puts it at the foot. */}
+              <PageStripPlace />
               <div className="fy-overlay__body" onScroll={remember} ref={body}>
                 {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
                 {stop === undefined ? (

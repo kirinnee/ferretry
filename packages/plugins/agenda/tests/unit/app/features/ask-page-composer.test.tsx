@@ -166,6 +166,24 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('textarea')).toBeNull();
   });
 
+  it('the Enter that opened the item is not heard in its box; the place for a dictation of the chat stands right above the box', async () => {
+    const { root } = await open(CHOICE);
+    const composer = root.querySelector('[data-stand-in-composer]') as HTMLElement;
+    expect(composer.closest('[data-ask-reply]')?.querySelector('[data-page-strip]')).not.toBeNull();
+    let heard = 0;
+    composer.addEventListener('keydown', () => {
+      heard += 1;
+    });
+    const press = (key: string) =>
+      interact(() => {
+        composer.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+    await press('a');
+    expect(heard).toBe(1);
+    await press('Enter');
+    expect(heard).toBe(1);
+  });
+
   it('tells the composer who gets an answer pressed on the item: its ferret, the plugin that raised it, or nobody', async () => {
     const goTo = async (over: Parameters<typeof full>[1]): Promise<unknown> => {
       const { box } = await open(over);

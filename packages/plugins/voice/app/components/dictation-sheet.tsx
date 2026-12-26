@@ -205,6 +205,8 @@ export interface DictationSheetProps {
   onRetry(): void;
   /** Offered beside a browser-voice take that heard speech but returned no words: change engine and record again. */
   onSwitchEngine?(): void;
+  /** The box the take was begun in lies under an overlay (an agenda item): the strip stands over that, and says whom the words are for. */
+  readonly elsewhere?: boolean;
 }
 
 /** Every strip action is a 44px square: this panel is used one-handed. */
@@ -330,6 +332,7 @@ export function DictationSheet({
   onCancel,
   onRetry,
   onSwitchEngine,
+  elsewhere = false,
 }: DictationSheetProps) {
   const baseId = useId();
   const titleId = `${baseId}-title`;
@@ -384,6 +387,11 @@ export function DictationSheet({
           <span id={titleId} className="sr-only">
             {title}
           </span>
+          {elsewhere ? (
+            <p className="m-0 px-2 pt-1.5 text-meta text-fg-soft" data-dictation-for="chat">
+              For the chat
+            </p>
+          ) : null}
           <DictationReviewBox
             key={review.id}
             review={review}
@@ -412,6 +420,11 @@ export function DictationSheet({
               {formatElapsed(elapsedMs)}
             </span>
           )}
+          {elsewhere ? (
+            <span className="shrink-0 text-meta text-fg-soft" data-dictation-for="chat">
+              For the chat
+            </span>
+          ) : null}
           <p
             data-live-transcript={liveText.trim() ? 'preview' : 'waiting'}
             title={status}
@@ -460,17 +473,20 @@ export function DictationSheet({
           >
             <X size={15} aria-hidden="true" />
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={ACTION_CLASS}
-            aria-label="Hide dictation panel; recording continues"
-            title="Hide this panel — recording continues"
-            onClick={onDismiss}
-          >
-            <EyeOff size={15} aria-hidden="true" />
-          </Button>
+          {/* Not over an item: the box it would be brought back from is out of reach. */}
+          {elsewhere ? null : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={ACTION_CLASS}
+              aria-label="Hide dictation panel; recording continues"
+              title="Hide this panel — recording continues"
+              onClick={onDismiss}
+            >
+              <EyeOff size={15} aria-hidden="true" />
+            </Button>
+          )}
         </div>
       )}
 

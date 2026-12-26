@@ -54,6 +54,7 @@ export {
   SettingSwitch,
   type Reference,
   usePageCovered,
+  usePageStripPlace,
 } from '@ferretry/app';
 
 // ─── the daemon this half talks to ────────────────────────────────────────────────────────────────────────────────

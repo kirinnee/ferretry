@@ -81,8 +81,10 @@ import {
   composeQuotedDraft,
   composerQuoteTarget,
   daemonFerretScope,
+  PageStripPlace,
   PanelSlot,
   ReferenceSurfaceProvider,
+  useEnterPause,
   useFerretWorkspace,
   useOverlayOwnChat,
   useProjectReferences,
@@ -232,6 +234,8 @@ export function AskPage({
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
   const overOwnChat = useOverlayOwnChat();
+  // The Enter that opened this item, or answered the one before it, sends nothing here.
+  const pauseEnter = useEnterPause(id, true);
   const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -1546,7 +1550,9 @@ export function AskPage({
       </article>
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
-        <div className="fy-ask-reply" data-ask-reply="" inert={still}>
+        <div className="fy-ask-reply" data-ask-reply="" inert={still} onKeyDownCapture={pauseEnter}>
+          {/* A dictation of the chat under this item goes on: its strip stands here, over the item's words. */}
+          <PageStripPlace />
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
       ) : null}
