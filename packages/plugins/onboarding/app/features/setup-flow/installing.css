@@ -1,0 +1,130 @@
+/*
+ * THE INSTALLING PAGE (installing-view.tsx). Low rows, so every agent we offer stands on one screen with one failed row and its reason:
+ * 1280 x 720 and 390 x 844, nothing scrolls. A row is one line (mark, label, one word); two columns where the frame is wide.
+ */
+.fy-iv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-iv__other {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.fy-iv__rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-iv__row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-block-size: 30px;
+  padding: 3px 10px;
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface-2, transparent);
+  font-size: 0.875rem;
+  line-height: 1.25;
+  position: relative;
+}
+.fy-iv__mark {
+  display: inline-flex;
+  inline-size: 20px;
+  justify-content: center;
+  color: var(--muted);
+}
+.fy-iv__row[data-installing-stage='done'] .fy-iv__mark {
+  color: var(--accent);
+}
+.fy-iv__row[data-installing-stage='failed'] .fy-iv__mark {
+  color: var(--warn);
+}
+.fy-iv__dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.fy-iv__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--fg);
+}
+.fy-iv__word {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fy-iv__row[data-installing-stage='failed'] .fy-iv__word {
+  color: var(--warn);
+}
+/* The thin bar sits on the row's own bottom edge: it adds no height. */
+.fy-iv__bar {
+  position: absolute;
+  inset-inline: 10px;
+  inset-block-end: 2px;
+  block-size: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  overflow: hidden;
+}
+.fy-iv__fill {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+}
+/* A failed row says why, in the width of the row, under its label. */
+.fy-iv__why {
+  grid-column: 2 / -1;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+.fy-iv__acts {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.fy-iv__row[data-installing-stage='failed'] {
+  grid-column: 1 / -1;
+  padding-block: 6px;
+}
+.fy-iv__runs {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.fy-iv__runs summary {
+  cursor: pointer;
+  min-block-size: 24px;
+}
+.fy-iv__runs ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+@container fy-spf (min-width: 600px) {
+  .fy-iv__rows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* A failed row is wide here: its two buttons stand on the label's own line, at the end of it, and the reason under. */
+  .fy-iv__row[data-installing-stage='failed'] {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    grid-template-areas: 'mark label acts' '. why why';
+  }
+  .fy-iv__row[data-installing-stage='failed'] .fy-iv__mark { grid-area: mark; }
+  .fy-iv__row[data-installing-stage='failed'] .fy-iv__label { grid-area: label; }
+  .fy-iv__row[data-installing-stage='failed'] .fy-iv__word { display: none; }
+  .fy-iv__row[data-installing-stage='failed'] .fy-iv__why { grid-area: why; }
+  .fy-iv__row[data-installing-stage='failed'] .fy-iv__acts { grid-area: acts; }
+}
