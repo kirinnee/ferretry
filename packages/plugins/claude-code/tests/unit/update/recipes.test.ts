@@ -193,12 +193,20 @@ describe('updateRecipe', () => {
     const recipe = updateRecipe({ kind: 'nix-profile', element: 'claude-code' }, undefined);
     if (recipe.kind !== 'self') throw new Error('expected self');
     should(recipe.run.map(commandLine)).eql([
-      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features nix-command flakes profile upgrade --impure --refresh claude-code',
+      'NIXPKGS_ALLOW_UNFREE=1 nix --extra-experimental-features "nix-command flakes" profile upgrade --impure --refresh claude-code',
     ]);
     should(recipe.pinsVersion).be.false();
     should(recipe.rollback?.('2.1.200').map(commandLine)).eql([
-      'nix --extra-experimental-features nix-command flakes profile rollback',
+      'nix --extra-experimental-features "nix-command flakes" profile rollback',
     ]);
+  });
+
+  it('shows a nix line that a shell reads back as exactly the arguments that are run', () => {
+    const recipe = updateRecipe({ kind: 'nix-profile', element: 'claude-code' }, undefined);
+    if (recipe.kind !== 'self') throw new Error('expected self');
+    const command = recipe.run[0] as (typeof recipe.run)[number];
+    const out = Bun.spawnSync(['sh', '-c', `printf '%s\\0' ${commandLine(command)}`]).stdout.toString();
+    should(out.split('\0').slice(0, -1)).eql(['NIXPKGS_ALLOW_UNFREE=1', command.program, ...command.args]);
   });
 
   it('installs the named version with the native installer, and rolls back to the previous one', () => {

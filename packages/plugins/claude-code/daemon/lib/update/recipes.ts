@@ -8,7 +8,7 @@
  * this plugin needs no other. The contract and its reasons are `docs/updating.md` › "Updating Claude Code
  * and Codex".
  */
-import { NIX_FEATURE_ARGS, nixUnfreeInstallLine } from '@ferretry/std';
+import { NIX_FEATURE_ARGS, nixUnfreeInstallLine, shellWord } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type HarnessInstallMethod,
@@ -289,7 +289,9 @@ export interface UpdateCommand {
 /** A command as a person types it. */
 export function commandLine(command: UpdateCommand): string {
   const assigned = Object.entries(command.env ?? {}).map(([name, value]) => `${name}=${value}`);
-  return [...assigned, command.program === 'harness' ? 'claude' : command.program, ...command.args].join(' ');
+  return [...assigned, command.program === 'harness' ? 'claude' : command.program, ...command.args.map(shellWord)].join(
+    ' ',
+  );
 }
 
 /** What updating takes for one install method. */

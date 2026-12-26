@@ -16,6 +16,11 @@ export function nixLine(subcommand: string): string {
   return `nix --extra-experimental-features "nix-command flakes" ${subcommand}`;
 }
 
+/** One word of a line shown to a person: double-quoted when it holds a blank or a quote, so a shell reads the line back as the same arguments. */
+export function shellWord(word: string): string {
+  return /[\s"'\\$`]/u.test(word) ? `"${word.replace(/(["\\$`])/gu, '\\$1')}"` : word;
+}
+
 /**
  * THE ONE LINE THAT INSTALLS nixpkgs PACKAGES WITH NIX, for a person to run. A fresh Nix (the official installer, no `nix.conf`) has
  * `nix-command` and flakes switched off, and a bare `nix profile install` then fails with "experimental Nix feature 'nix-command' is
