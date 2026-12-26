@@ -422,6 +422,13 @@
     animation: fyhm-table-more linear both;
     animation-timeline: scroll(self inline);
   }
+
+  /* Less motion shortens every animation to an instant; this one follows the finger and moves nothing, so it keeps the slide's length. */
+  @media (prefers-reduced-motion: reduce) {
+    .fy-hm .dh-doc .table-wrap {
+      animation-duration: auto !important;
+    }
+  }
 }
 
 /* A style that draws outlines (fill alpha near 0) has only the edge to say where a callout is, so the edge is the tone's own
