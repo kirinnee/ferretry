@@ -22,6 +22,10 @@ or mask.
   the same moment never see each other's values. Every name of the launch is taken out of the tmux session again once the pane has copied it (nobody opens a terminal in it). The
   agent is given none of `TMUX`, `TMUX_PANE`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` and `OLDPWD` (the `cd` into its working folder
   would otherwise export the generation's folder).
+- **Nothing of the script reaches the agent.** The holder tightens its mask to 077 for its own files and gives the pane's old one
+  back just before the agent runs, so what the agent makes in a person's project has the mode it always had. Every name of the
+  script carries the prefix `__fy_held_`, and the agent's own shell assigns none: a ferret with `WORK`, `STATUS` or `GRACE` in its
+  environment hands its agent its own values, not ours.
 - **No words in a command line.** The whole holder script is written to a `0600` file `run` in the generation's folder and
   the pane is started INSIDE that folder as `sh ./run`: no process list shows the script, the agent's arguments before it
   runs, or the folder (the shell itself is named by its full path, never looked up on the ferret's PATH). The script is ONE brace group, so the shell has parsed all of it before it runs the first command,
@@ -54,6 +58,9 @@ TERM, the grace, prove again, KILL. So an agent's own children go with it. A lea
 a signal to the group number: what is left of that group belongs to the ferret's slice, as for any grandchild. One small
 race stays: a leader could exit between the proof and the signal and its number be reused as a group leader; there is no
 pidfd binding.
+
+A launch that is slow past its deadline first proves its agent gone (the same stop as below) and only then says `not-started`; an agent
+that cannot be proved gone is `already-running`, and nothing starts beside it.
 
 Two things end an agent:
 

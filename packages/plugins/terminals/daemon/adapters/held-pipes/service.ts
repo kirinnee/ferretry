@@ -155,9 +155,29 @@ export class HeldPipes implements HeldPipesApi {
       }
       await clock.sleep(milliseconds(25));
     }
+    // Slow is not the same as not started: the agent may still come up beside whatever the caller does next. "Not started" is answered
+    // only when the agent is PROVED gone (or never was, with its pane proved absent); otherwise it stays, and nothing else starts.
     await this.#endPane(launch.ferret, generation, await this.#pane(launch.ferret, generation));
+    const known = async () => ({
+      pid: await files.number(name, HELD_FILES.pid),
+      start: await files.number(name, HELD_FILES.start),
+    });
+    const absent = async () => (await this.#sessionState(launch.ferret, generation)) === 'absent';
+    const gone = await endGeneration({
+      clock,
+      limits: this.#limits,
+      gone: async () => {
+        const { pid, start } = await known();
+        return pid !== undefined && start !== undefined ? await this.deps.proof.gone(pid, start) : await absent();
+      },
+      paneAbsent: absent,
+      endLeader: async () => {
+        const { pid, start } = await known();
+        if (pid !== undefined && start !== undefined) await this.#endLeader(pid, start);
+      },
+    });
     await files.removeRun(name);
-    return err('not-started');
+    return err(gone ? 'not-started' : 'already-running');
   }
 
   reattach(

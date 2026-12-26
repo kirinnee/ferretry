@@ -127,7 +127,11 @@ export interface HeldPipesApi {
    * 512 bytes, so it stays off until that brief is re-run. A caller that wants a held child and finds this false runs a plain one.
    */
   readonly supported: boolean;
-  /** Starts the child. Refused when this ferret holds a live one. Drain the earlier run first: launch deletes its files. */
+  /**
+   * Starts the child. Refused when this ferret holds a live one. Drain the earlier run first: launch deletes its files.
+   * `not-started` is answered only once the agent is PROVED gone; a slow start whose agent cannot be proved gone stays `already-running`,
+   * so a caller never runs a second agent beside it.
+   */
   launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>>;
   /**
    * Resume a saved generation/offset strictly; a missing or different generation is ok(undefined).

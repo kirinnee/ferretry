@@ -1,10 +1,11 @@
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 /**
  * A stand-in agent for the held-pipe readiness tests, by its first argument.
  * `env`: one line with its argv, its environment, its own command line and its parent's (the holder shell's); then holds stdin.
  * `log <file>`: says `{"ready":true}`, then appends every byte it reads on stdin to the file.
  * `slow <ms>`: does not read for that long, then answers each line it reads with `{"len":N}` (N = bytes of the line).
  * `tick`: one line every 200 ms, whatever is said to it.
+ * `umask <file>`: makes the file the way any program does (mode 0666 less its mask), says `{"umask":N,"mode":M}`, then holds stdin.
  */
 const [mode, argument] = process.argv.slice(2);
 const out = (text: string): void => {
@@ -37,6 +38,10 @@ if (mode === 'env') {
       }
     }
   }
+} else if (mode === 'umask') {
+  writeFileSync(argument as string, 'made', { mode: 0o666 });
+  out(`${JSON.stringify({ umask: process.umask(), mode: statSync(argument as string).mode & 0o777 })}\n`);
+  setInterval(() => undefined, 1_000);
 } else if (mode === 'tick') {
   setInterval(() => out('{"tick":true}\n'), 200);
   for await (const _chunk of Bun.stdin.stream()) {

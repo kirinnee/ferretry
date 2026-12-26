@@ -129,3 +129,68 @@ test('the script file is gone after a good start and after a failed one', async 
     expect(await w.files.hasRun(`${w.ferret}/${missing.value.generation}`)).toBe(false);
   }
 });
+
+test('the agent makes files the way the pane always did: the holder keeps its 077 for itself', async () => {
+  const w = await world();
+  const tmux = new BunTmuxProcess('tmux', w.socket);
+  // What a plain pane of this server has for a mask (the same tmux server, the same ferret environment as the held one).
+  const file = `${w.root}/pane-umask.txt`;
+  const plain = await w.deps.launcher.launch({
+    ferret: 'umask-ferret' as never,
+    session: 'fy-umask-ferret',
+    cwd: fenced(w.root),
+    startDirectory: w.root,
+    command: ['sh', '-c', `umask > ${file}; sleep 30`],
+    env: heldEnv(),
+    names: [],
+    scrub: [],
+  });
+  expect(plain.ok).toBe(true);
+  await waitFor(
+    async () => (await Bun.file(file).exists()) && (await Bun.file(file).text()).trim() !== '',
+    'pane umask',
+  );
+  const paneMask = Number.parseInt((await Bun.file(file).text()).trim(), 8);
+  await tmux.execute(['kill-session', '-t', '=fy-umask-ferret']);
+  const made = `${w.root}/made-by-agent.txt`;
+  const result = await w.pipes.launch(w.spec(probe('umask', made)));
+  if (!result.ok) throw new Error(result.error);
+  handles.push(result.value);
+  const lines = new Lines(result.value);
+  await waitFor(() => lines.lines.length === 1, 'the agent made its file');
+  const seen = JSON.parse(lines.lines[0] as string) as { umask: number; mode: number };
+  expect(seen.umask).toBe(paneMask);
+  expect(seen.mode).toBe(0o666 & ~paneMask);
+  expect(seen.mode).not.toBe(0o600);
+});
+
+test('names the script itself uses reach the agent unchanged when the ferret has them', async () => {
+  const w = await world();
+  const names = [
+    'WORK',
+    'STATUS',
+    'GRACE',
+    'START',
+    'STAT',
+    'REST',
+    'CHILD',
+    'WATCHER',
+    'HOLDER',
+    'QUIET',
+    'EVERY',
+    'NOBODY',
+    'MAXKB',
+    'REASON',
+    'SEEN',
+    'OUT',
+    'NOW',
+    'LEFT',
+    'OLDMASK',
+  ];
+  const own = Object.fromEntries(names.map(name => [name, `ferret-value-of-${name}`]));
+  const result = await w.pipes.launch(w.spec(probe('env'), { env: heldEnv(own) }));
+  if (!result.ok) throw new Error(result.error);
+  handles.push(result.value);
+  const seen = await envLine(result.value);
+  for (const name of names) expect(seen.env[name]).toBe(`ferret-value-of-${name}`);
+});

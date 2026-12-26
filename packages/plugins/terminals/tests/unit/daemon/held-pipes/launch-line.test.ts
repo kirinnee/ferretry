@@ -47,7 +47,7 @@ describe('runScript', () => {
   it('should be one brace group that deletes its own file first and names no folder', () => {
     const text = script();
 
-    should(text.startsWith('{\n/u/rm -f ./run\numask 077\n')).equal(true);
+    should(text.startsWith('{\n/u/rm -f ./run\n__fy_held_OLDMASK=$(umask)\numask 077\n')).equal(true);
     should(text.endsWith('\n}\n')).equal(true);
     should(text).not.containEql('/state/');
     should(text).not.containEql('$DIR');
@@ -59,7 +59,9 @@ describe('runScript', () => {
     should(text).containEql(`[ -p ./in ] && [ ! -L ./in ] || exit ${PIPE_REFUSED_STATUS}`);
     should(text).containEql('exec 3<>./in');
     should(text).containEql('/u/setsid /u/sh -c ');
-    should(text).containEql('held-child /work /usr/bin/agy acp <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!');
+    should(text).containEql(
+      'held-child /work "$__fy_held_OLDMASK" /usr/bin/agy acp <&3 3<&- >>./out.jsonl 2>/dev/null & __fy_held_CHILD=$!',
+    );
     should(text).not.containEql('err.log');
   });
 
@@ -70,16 +72,17 @@ describe('runScript', () => {
     should(text).containEql('>./start');
     should(text).containEql('>./pid');
     should(text).containEql('unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION');
-    // `cd` exports the folder it left as OLDPWD: it is dropped right after.
-    should(text).containEql('cd -- "$WORK" || exit 71; unset OLDPWD; exec "$@"');
+    // `cd` exports the folder it left as OLDPWD: it is dropped right after; the mask the pane had comes back just before the agent runs.
+    should(text).containEql('cd -- "$1" || exit 71; umask "$2"; unset OLDPWD; shift 2; exec "$@"');
+    should(text).containEql('__fy_held_OLDMASK=$(umask)\numask 077\n');
   });
 
   it('should signal the GROUP of a proved leader, then the pid when no group exists yet, and write the status atomically', () => {
     const text = script();
 
-    should(text).containEql('kill -s TERM -- "-$CHILD"');
-    should(text).containEql('kill -s KILL -- "-$CHILD"');
-    should(text).containEql('wait "$CHILD"');
+    should(text).containEql('kill -s TERM -- "-$__fy_held_CHILD"');
+    should(text).containEql('kill -s KILL -- "-$__fy_held_CHILD"');
+    should(text).containEql('wait "$__fy_held_CHILD"');
     should(text).containEql('write_atomic() {');
     should(text).containEql('/u/mv "$1.tmp" "$1"');
     should(text.trimEnd().endsWith('write_exit\n}')).equal(true);
@@ -88,17 +91,19 @@ describe('runScript', () => {
   it('should keep a status already known when a late signal makes the stop wait a second time', () => {
     const text = script();
 
-    should(text).containEql('wait "$CHILD"; S=$?; [ -n "$STATUS" ] || STATUS=$S;');
-    should(text).containEql('STATUS=;');
+    should(text).containEql(
+      'wait "$__fy_held_CHILD"; __fy_held_CODE=$?; [ -n "$__fy_held_STATUS" ] || __fy_held_STATUS=$__fy_held_CODE;',
+    );
+    should(text).containEql('__fy_held_STATUS=;');
   });
 
   it('should count the watcher looks and never read a clock, whatever the times', () => {
     const text = script();
 
     // 24 hours and 1 hour at one look a minute.
-    should(text).containEql('NOBODY=1440');
-    should(text).containEql('QUIET=60');
-    should(text).containEql('EVERY=60');
+    should(text).containEql('__fy_held_NOBODY=1440');
+    should(text).containEql('__fy_held_QUIET=60');
+    should(text).containEql('__fy_held_EVERY=60');
     should(text).not.match(/\bdate\b/u);
     should(text).not.containEql('%Y');
   });
@@ -114,13 +119,43 @@ describe('runScript', () => {
       },
     });
 
-    should(text).containEql('MAXKB=3072');
-    should(text).containEql('NOBODY=5');
-    should(text).containEql('QUIET=3');
-    should(text).containEql('EVERY=1');
-    should(text).containEql('( watch ) & WATCHER=$!');
-    should(text).containEql('write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"');
+    should(text).containEql('__fy_held_MAXKB=3072');
+    should(text).containEql('__fy_held_NOBODY=5');
+    should(text).containEql('__fy_held_QUIET=3');
+    should(text).containEql('__fy_held_EVERY=1');
+    should(text).containEql('( watch ) & __fy_held_WATCHER=$!');
+    should(text).containEql('write_atomic ./ended "$__fy_held_REASON"; kill -s HUP "$__fy_held_HOLDER"');
     should(text).containEql('end_watcher');
+  });
+
+  it('should name nothing of its own without the prefix, and give the agent shell no assignment', () => {
+    const text = script();
+    // Every assignment of the holder own carries the prefix (a ferret may have WORK, STATUS or GRACE in its environment).
+    for (const name of [
+      'GRACE',
+      'STATUS',
+      'CHILD',
+      'WATCHER',
+      'HOLDER',
+      'QUIET',
+      'EVERY',
+      'NOBODY',
+      'MAXKB',
+      'OLDMASK',
+    ]) {
+      should(text).not.match(new RegExp(`(^|[^_A-Za-z0-9])${name}=`, 'mu'));
+    }
+    // The agent own shell: no assignment at the top (what it computes lives in a subshell that ends before the agent runs).
+    const child = / -c '((?:[^']|'"'"')*)' held-child/u.exec(text)?.[1] ?? '';
+    should(child.length).be.above(0);
+    should(child.replace(/^\(.*?\) >\.\/start/u, '')).not.match(/(^|[;\s])[A-Za-z_][A-Za-z_0-9]*=/u);
+  });
+
+  it('should prove the watcher is still the holder own child before it gets its TERM', () => {
+    const text = script();
+
+    should(text).containEql('/proc/$__fy_held_WATCHER/stat');
+    should(text).containEql('[ "$2" = "$$" ] ); then kill -s TERM "$__fy_held_WATCHER"');
   });
 
   it('should quote an argument that holds spaces and quotes, never splitting it', () => {
