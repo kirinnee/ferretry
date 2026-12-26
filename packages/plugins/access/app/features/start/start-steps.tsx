@@ -189,7 +189,7 @@ export interface InstallStepProps extends StepProps {
 }
 
 /** What a phone's Share is handed: a link, or plain text, never both. */
-export type SharePayload = { readonly url: string } | { readonly text: string };
+type SharePayload = { readonly url: string } | { readonly text: string };
 export type ShareHandOver = (payload: SharePayload) => void;
 
 interface HandOverProps {

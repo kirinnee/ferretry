@@ -2,11 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { rememberWalkedSteps, WALKED_STEPS_KEY, type WalkedStorage } from '@ferretry/std';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
 import { pagesOf, progressOf } from '../../../app/features/setup-flow/flow-model.ts';
-import {
-  keepWalkedStepsFresh,
-  walkedStepsNow,
-  withWalkedSteps,
-} from '../../../app/features/setup-flow/walked-steps.ts';
+import { walkedStepsNow, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const memory = (): WalkedStorage & { readonly held: Map<string, string> } => {
