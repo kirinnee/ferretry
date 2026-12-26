@@ -172,11 +172,12 @@ test('at the real daemon only the owner at the computer gets past the door witho
   expect({
     connector: await press({ kind: 'delegated', by: 'connector', grant: 'cg_abcdefghij' }),
     'admin by relay': await press({ kind: 'carried', carrier: 'relay' }, token),
-    // Past the door: a source run says that it cannot update itself.
+    // Past the door: a source run has no build to update.
     'admin on the host': await press({ kind: 'local', privileged: false }, token),
   }).toEqual({
-    connector: [403, 'forbidden'],
+    // The kernel hands a connector a short list of routes, and this is none of them; the door itself refuses it as well (`preview.test.ts`).
+    connector: [500, 'delegate_refused'],
     'admin by relay': [403, 'forbidden'],
-    'admin on the host': [409, 'update_not_self_updatable'],
+    'admin on the host': [503, 'update_host_unavailable'],
   });
 });

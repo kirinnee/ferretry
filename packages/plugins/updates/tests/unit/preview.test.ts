@@ -367,14 +367,18 @@ describe('who may use the door', () => {
   test('who presses is read from the credential and the arrival, for the Gate tells such a door nothing of the grants', async () => {
     const one = updates();
     const press = previewRoutes(one.it, async () => true)['POST /v1/update-door'];
-    const from = (arrival: object, credential: object): CallContext =>
-      ({ request: { arrival } as unknown as ApiRequest, params: new Map(), credential }) as unknown as CallContext;
-    const admin = { kind: 'authenticated', tokenClass: 'admin' };
+    const from = (arrival: object, standing: object): CallContext =>
+      ({ request: { arrival } as unknown as ApiRequest, params: new Map(), ...standing }) as unknown as CallContext;
+    const grant = 'cg_abcdefghij';
+    const connector = {
+      actor: `connector:${grant}`,
+      credential: { kind: 'authenticated', tokenClass: 'connector', grant },
+    };
     const outside = { status: 403, message: 'only a paired device or the computer itself can press this' };
-    await expect(press(from({ kind: 'carried', carrier: 'relay' }, admin))).rejects.toMatchObject(outside);
-    await expect(press(from({ kind: 'local' }, { kind: 'none' }))).rejects.toMatchObject(outside);
+    await expect(press(from({ kind: 'carried', carrier: 'relay' }, ownerStanding()))).rejects.toMatchObject(outside);
+    await expect(press(from({ kind: 'delegated', by: 'connector', grant }, connector))).rejects.toMatchObject(outside);
     expect(one.world.launched).toBe(0);
-    expect((await press(from({ kind: 'local' }, admin))).status).toBe(202);
+    expect((await press(from({ kind: 'local' }, ownerStanding()))).status).toBe(202);
   });
 
   test('the body is never read, so no press can name a build, an address or a time', async () => {
