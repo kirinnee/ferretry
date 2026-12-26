@@ -30,6 +30,7 @@ import {
   HandoffViaDetail,
   HandoffPart,
   HandoffView,
+  OwnMessageBody,
   useHandoffReading,
 } from './handoff-message.tsx';
 import { HypermediaProse } from '../hypermedia/hypermedia-prose.tsx';
@@ -266,7 +267,14 @@ function OwnSendRow({
               source={source}
             />
           ) : (
-            <OwnWords id={entry.id} onItsWay={travelling} text={travelling ? record.message : entry.text} />
+            <OwnMessageBody
+              id={entry.id}
+              onItsWay={travelling}
+              record={record}
+              text={travelling ? record.message : entry.text}
+            >
+              <OwnWords id={entry.id} onItsWay={travelling} text={travelling ? record.message : entry.text} />
+            </OwnMessageBody>
           )}
           <OutboxFiles record={record} />
           {boundary === undefined ? null : (
@@ -421,7 +429,17 @@ function OwnMessageRow({
       {...rhythm}
     >
       <span className="sr-only">You said:</span>
-      {children ?? <EntryBody entry={entry} prose={<OwnWords id={entry.id} text={entry.text} />} speaker="user" />}
+      {children ?? (
+        <OwnMessageBody
+          id={entry.id}
+          logImages={<EntryImages entry={entry} speaker="user" />}
+          onItsWay={false}
+          record={record}
+          text={entry.text}
+        >
+          <EntryBody entry={entry} prose={<OwnWords id={entry.id} text={entry.text} />} speaker="user" />
+        </OwnMessageBody>
+      )}
       <MessageFooter
         answered={answered}
         clock={clockOfInstant(record?.acceptedAt, { now: Date.now() }) ?? clockOfInstant(entry.at, { now: Date.now() })}
@@ -532,6 +550,13 @@ function TranscriptTextRow({
  * What a message says: its words, and the pictures its log named under them. A row that is only a picture
  * has no empty paragraph above it — the picture is the message.
  */
+function EntryImages({ entry, speaker }: { readonly entry: TranscriptEntry; readonly speaker: 'user' | 'assistant' }) {
+  const images = entry.images;
+  if (images === undefined || images.length === 0) return null;
+  const alt = messageImageAlt(speaker, entry.label);
+  return <TranscriptImages images={images.map(marker => ({ marker, alt }))} />;
+}
+
 function EntryBody({
   entry,
   prose,
