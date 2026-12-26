@@ -62,6 +62,7 @@ export interface ReplyWords {
 }
 
 export { isPersonsRow } from './not-the-person.ts';
+import { parseHandoffPointer } from './cleanup/plumbing.ts';
 import { isPersonsRow, notThePersonsWords } from './not-the-person.ts';
 
 export interface LiveRow {
@@ -203,6 +204,13 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   /** When (page clock) each person's row that began a turn was seen, while a sent turn may still come for it; and when the last early sent turn was told. */
   let rowStamps: number[] = [];
   let lastRetire: number | undefined;
+  /** The hand-off pointers already seen: one that is new since the last look is a message that went by file, and is paired like the person's row. */
+  const pointers = new Set<string>();
+  /** A row of a sent turn comes: it takes the early sent turn that waits for it, else it waits for one. */
+  const pairRow = (now: number): void => {
+    if (lastRetire !== undefined && now - lastRetire <= SENT_PAIR_MS) lastRetire = undefined;
+    else rowStamps.push(now);
+  };
   /** What became of each line handed to the voice this turn, by id. A line not here was not said. */
   let said = new Map<string, Said>();
   /** The reading that is waiting on lines still being said: told once when one of them fails. */
@@ -219,6 +227,14 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       const lastPerson = held.findLastIndex(isPerson);
       const lastAnyUser = held.findLastIndex(row => row.kind === 'user');
       lastUserId = lastAnyUser === -1 ? '' : (held[lastAnyUser]?.id ?? '');
+      // A long message goes by file: its row is a pointer, which is no turn and hushes nothing, but it IS the row of a sent turn (the Mailbox's send
+      // came back before `sent` was settled, so the pointer can stand on the page first). It pairs exactly like the person's row, whoever's it is:
+      // another ferret's costs at most one short word within the pairing window that does not end the answer.
+      for (const row of held) {
+        if (row.kind !== 'user' || pointers.has(row.id) || parseHandoffPointer(row.text) === null) continue;
+        pointers.add(row.id);
+        if (marked && live && now !== undefined) pairRow(now);
+      }
       // A user row of any kind after the stop ends it: the messages before that row never speak again, the ones after it may.
       if (stopped && lastUserId !== stopAfter && (!marked || live)) {
         stopped = false;
@@ -238,11 +254,8 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       // A new turn is noticed on the daemon's word: a copy it has not confirmed waits, so what closed before it is still this turn's.
       if (key !== turnKey && (first || live)) {
         newTurn = !first && turnKey !== undefined;
-        if (newTurn && now !== undefined) {
-          // An early sent turn is this row's own: they are paired, and the row waits for nothing.
-          if (lastRetire !== undefined && now - lastRetire <= SENT_PAIR_MS) lastRetire = undefined;
-          else rowStamps.push(now);
-        }
+        // An early sent turn is this row's own: they are paired, and the row waits for nothing.
+        if (newTurn && now !== undefined) pairRow(now);
         // A turn the person's bare stop began (its message is the instruction to wait) is shown and never spoken.
         stopped = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
         stopAfter = lastUserId;
@@ -396,6 +409,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       barred = new Set();
       rowStamps = [];
       lastRetire = undefined;
+      pointers.clear();
       said = new Map();
       reported = new Map();
       waiting = undefined;
