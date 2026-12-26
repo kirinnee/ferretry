@@ -31,7 +31,7 @@ import {
 import {
   EMPTY_STOPS,
   StopPointSchema,
-  StopsFileSchema,
+  StopsMemorySchema,
   type StopAsked,
   type StopPoint,
   type StopsFile,
@@ -48,7 +48,7 @@ export const STOP_POINTS_MAX = 500;
 
 /** The stored memory, or the empty one when it is missing or damaged: a damaged file is the narrower reading, no point is open. */
 export function parseStopsMemory(raw: unknown): StopsMemory {
-  const parsed = StopsFileSchema.safeParse(raw);
+  const parsed = StopsMemorySchema.safeParse(raw);
   if (parsed.success) return parsed.data;
   // One point the schema refuses must not erase the others: each is read on its own, and a bad one goes to the owner alone.
   const file = raw as { next?: unknown; points?: unknown } | null | undefined;
@@ -79,7 +79,7 @@ export function parseStopsMemory(raw: unknown): StopsMemory {
     });
     if (cut.success) points[key] = cut.data;
   }
-  const salvaged = StopsFileSchema.safeParse({ format: 1, next: file.next, points });
+  const salvaged = StopsMemorySchema.safeParse({ format: 1, next: file.next, points });
   return salvaged.success ? salvaged.data : EMPTY_STOPS;
 }
 
@@ -97,7 +97,18 @@ export function reportStop(
   nowMs: number,
 ): { readonly memory: StopsMemory; readonly number: number; readonly created: boolean } {
   const kept = memory.points[stop.key];
-  if (kept !== undefined) return { memory, number: kept.number, created: false };
+  if (kept !== undefined) {
+    // A stop opened by the build before has no chain facts: a report that brings them gives the point its facts (written to their file).
+    const brings =
+      (kept.stop.tellLeads === undefined && stop.tellLeads !== undefined) ||
+      (kept.stop.ownerHasItem === undefined && stop.ownerHasItem !== undefined);
+    if (!brings) return { memory, number: kept.number, created: false };
+    const facts = {
+      ...(stop.tellLeads === undefined ? {} : { tellLeads: stop.tellLeads }),
+      ...(stop.ownerHasItem === undefined ? {} : { ownerHasItem: stop.ownerHasItem }),
+    };
+    return { memory: withPoint(memory, { ...kept, stop: { ...kept.stop, ...facts } }), number: kept.number, created: true };
+  }
   const point: StopPoint = { number: memory.next, stop, openedAt: nowIso(nowMs), state: 'open', asked: [] };
   return {
     memory: { ...memory, next: memory.next + 1, points: { ...memory.points, [stop.key]: point } },

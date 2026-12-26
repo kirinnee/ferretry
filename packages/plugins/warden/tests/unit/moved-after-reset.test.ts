@@ -1,8 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { TranscriptEventTailSchema } from '@ferretry/plugin-conversation/contract';
-import { ClaudeTranscriptParser } from '../../../conversation/daemon/reader/lib/transcript/claude.ts';
-import { movedAfterReset } from '../../daemon/lib/moved-after-reset.ts';
+import { movedAfterReset, type TranscriptNote } from '../../daemon/lib/moved-after-reset.ts';
 import { movedSinceReset } from '../../daemon/request-coach.ts';
 
 const RESET = Date.parse('2026-12-25T10:00:00.000Z');
@@ -81,57 +80,33 @@ describe('movedSinceReset, over the port the Warden reads', () => {
   });
 });
 
-/** The records a real Claude 2.1.353 writes at a 5-hour limit, read by Conversation's own Claude reader (no hand-made event). */
-describe('the cancel of the automatic continue, over records through the real Claude reader', () => {
+/** The events Conversation hands over for the records a real Claude 2.1.353 writes at a 5-hour limit (fixed events, no reader of another plugin). */
+describe('the cancel of the automatic continue, over the events of a 5-hour limit', () => {
   const RESET_AT = Date.parse('2026-12-25T16:27:17.000Z');
   const at = (hms: string): string => `2026-12-25T${hms}Z`;
-  const user = (text: string, timestamp: string) => ({
-    type: 'user',
-    message: { role: 'user', content: text },
-    timestamp,
-    uuid: `u-${timestamp}`,
-  });
+  const user = (text: string, timestamp: string) => ({ kind: 'message', role: 'user', text, timestamp });
+  /** Claude's own limit message: a line the harness wrote, not something the model said. */
   const limited = (timestamp: string) => ({
-    type: 'assistant',
-    message: {
-      role: 'assistant',
-      model: '<synthetic>',
-      content: [{ type: 'text', text: 'You have hit your 5-hour limit · resets 4:27pm (UTC)' }],
-    },
-    apiError: 'usage_limit_reached',
-    isApiErrorMessage: true,
+    kind: 'message',
+    role: 'assistant',
+    inputSource: 'harness',
+    text: 'You have hit your 5-hour limit · resets 4:27pm (UTC)',
     timestamp,
-    uuid: `a-${timestamp}`,
   });
-  const note = (content: string, timestamp: string) => ({
-    type: 'system',
-    subtype: 'informational',
-    content,
-    isMeta: false,
-    level: 'notice',
-    timestamp,
-    uuid: `s-${timestamp}`,
-  });
+  /** The harness's note about the automatic continue: a system message with its words. */
+  const note = (content: string, timestamp: string) => ({ kind: 'message', role: 'system', text: content, timestamp });
   /** A real line of the model (not the harness's limit message). */
-  const worked = (timestamp: string) => ({
-    type: 'assistant',
-    message: { role: 'assistant', model: 'made-up-model', content: [{ type: 'text', text: 'Done with that part.' }] },
-    timestamp,
-    uuid: `w-${timestamp}`,
-  });
+  const worked = (timestamp: string) => ({ kind: 'message', role: 'assistant', text: 'Done with that part.', timestamp });
   /** A slash command the person types: Claude writes its name as a user record. */
   const command = (name: string, timestamp: string) =>
     user(`<command-name>${name}</command-name>\n<command-message>${name.slice(1)}</command-message>`, timestamp);
   const WAITING = 'Usage limit reached · set to continue automatically at 4:27pm';
   const CANCELLED = 'Automatic continue cancelled · /rate-limit-options to wait again';
-  /** What Warden's port hands over: the events the real reader makes of these records, oldest first. */
-  const read = (records: readonly object[]) => {
-    const parser = new ClaudeTranscriptParser();
-    return records.flatMap(record => parser.parseRecord(record).events);
-  };
+  /** What Warden's port hands over: the events, oldest first. */
+  const read = (records: readonly object[]) => records as readonly TranscriptNote[];
   const first = [user('go', at('16:22:19.939')), limited(at('16:22:19.980')), note(WAITING, at('16:22:19.981'))];
 
-  it('should keep the notes the real reader reads: a system message with its words and its time', () => {
+  it('should keep the notes as events: a system message with its words and its time', () => {
     // Act
     const events = read([...first, note(CANCELLED, at('16:23:03.002'))]);
 
