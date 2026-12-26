@@ -115,7 +115,7 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     await w.clock.advance(NO_CHROME_LOOK_MS, async () => await w.question.idle());
     expect(await w.rows()).toHaveLength(0);
     const closed = (await w.rows(['answered', 'dismissed', 'archived']))[0];
-    expect((await w.asks.show(closed!.id))?.closeReason).toBe('approved');
+    expect((await w.asks.show(closed!.id))?.closeReason).toBe('source-gone');
     expect(NO_CHROME_CLOSED).toBe('Chrome is installed.');
     expect(w.clock.live()).toBe(0);
   });
@@ -254,6 +254,12 @@ describe('which failures the question answers', () => {
       NO_CHROME_SENTENCE,
     );
     expect(asked).toEqual(['f1', 'f1']);
+  });
+
+  test('a launch on ANOTHER computer (a remote identity) says nothing about this one’s Chrome', () => {
+    asked.length = 0;
+    expect(chromeSentence(new BrowserSessionError('launch_failed', 'x', true), agent, question)).toBeUndefined();
+    expect(asked).toEqual([]);
   });
 
   test('a person’s own call never raises the item, nor does any other failure', () => {

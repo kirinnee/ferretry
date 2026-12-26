@@ -154,7 +154,7 @@ export class ChromeQuestion {
     if (!this.deps.chromeHere()) return;
     await asks.close(
       open.id,
-      { reason: 'approved', note: NO_CHROME_CLOSED },
+      { reason: 'source-gone', note: NO_CHROME_CLOSED },
       { requestId: `browsers.no-chrome-close:${open.id}` },
     );
     this.stop();
@@ -176,6 +176,7 @@ export function chromeSentence(
   question: ChromeAsked | undefined,
 ): string | undefined {
   const launch =
-    (error instanceof BrowserSessionError || error instanceof BrowserTransportError) && error.code === 'launch_failed';
+    (error instanceof BrowserSessionError ? !error.remote : error instanceof BrowserTransportError) &&
+    error.code === 'launch_failed';
   return launch && scope?.agent === true ? question?.asked(scope.ferret) : undefined;
 }

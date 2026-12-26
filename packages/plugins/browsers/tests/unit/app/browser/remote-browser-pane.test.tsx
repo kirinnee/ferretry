@@ -1799,6 +1799,45 @@ describe('RemoteBrowserPane errors', () => {
       expect(buttons(renderer)).toHaveLength(0);
     });
 
+    it('title and button stand across the next poll (the reads answer stopped); a good Start removes both', async () => {
+      const daemon = computer('daemon-poll', true);
+      let refusing = true;
+      const transport: RemoteBrowserTransport = {
+        readStatus: async () => stoppedStatus(),
+        runAction: async () => {
+          if (refusing) throw refusedWith('no_chrome');
+          return { status: runningStatus() };
+        },
+      };
+      const poll = pollSeam();
+      const renderer = await mountPane(
+        <RemoteBrowserPane
+          daemon={daemon}
+          scope={daemonSessionScope(daemon, 'same-session')}
+          transport={transport}
+          schedule={poll.schedule}
+        />,
+      );
+      await runAsync(async () => undefined);
+      expect(json(renderer)).toContain('Browser is stopped');
+      await runAsync(async () => control(renderer, 'Start browser').props.onClick());
+      await runAsync(async () => undefined);
+      expect(json(renderer)).toContain('There is no Chrome on this computer');
+      expect(buttons(renderer).length).toBeGreaterThan(0);
+      // the next poll is a good read of a stopped browser: the words and the button do not turn back into the raw sentence
+      await runAsync(async () => poll.tick());
+      await runAsync(async () => undefined);
+      expect(json(renderer)).toContain('There is no Chrome on this computer');
+      expect(json(renderer)).not.toContain('Browser unavailable');
+      expect(buttons(renderer).length).toBeGreaterThan(0);
+      // a Start that works (Chrome was installed meanwhile) removes both
+      refusing = false;
+      await runAsync(async () => control(renderer, 'Start browser').props.onClick());
+      await runAsync(async () => undefined);
+      expect(json(renderer)).not.toContain('There is no Chrome on this computer');
+      expect(buttons(renderer)).toHaveLength(0);
+    });
+
     it('a launch_failed (an older daemon, a crash) shows the message as it always did, with no button', async () => {
       const renderer = await mountOn(computer('daemon-old', true), refusedWith('launch_failed'));
       expect(json(renderer)).toContain('Browser unavailable');

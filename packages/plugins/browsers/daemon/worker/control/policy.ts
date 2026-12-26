@@ -24,6 +24,14 @@ export class BrowserControlError extends Error {
   }
 }
 
+/** A launch refused on ANOTHER computer (a remote identity's worker): a Chrome missing HERE says nothing about it. */
+export class RemoteLaunchFailed extends BrowserControlError {
+  constructor(cause: unknown) {
+    super('launch_failed', cause instanceof Error ? cause.message : 'the remote browser could not be started');
+    this.name = 'RemoteLaunchFailed';
+  }
+}
+
 /**
  * Keeps browser process environments narrow and makes display ownership explicit.
  *

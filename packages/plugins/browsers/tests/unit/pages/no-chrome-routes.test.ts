@@ -5,7 +5,7 @@ import { BROWSER_NO_CHROME_CODE } from '../../../contract/index.ts';
 import { type FerretBrowserGuard, pageRoutes } from '../../../daemon/pages/routes.ts';
 import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { protectionWindows } from '../../../daemon/protection/windows.ts';
-import { BrowserControlError } from '../../../daemon/worker/control/index.ts';
+import { BrowserControlError, RemoteLaunchFailed } from '../../../daemon/worker/control/index.ts';
 import { callOf, type CallerKind } from '../../support/call.ts';
 import { browserKernel } from '../../support/kernel.ts';
 
@@ -73,6 +73,11 @@ describe('a person’s browser that could not be started', () => {
     const failure = new BrowserControlError('launch_failed', 'Chrome exited with status 1 before it was ready');
     expect(await answer(failure, () => false)).toMatchObject({ status: 503, code: 'launch_failed' });
     expect(await answer(failure, undefined)).toMatchObject({ status: 503, code: 'launch_failed' });
+  });
+
+  it('keeps launch_failed for a launch on ANOTHER computer, whatever this computer’s Chrome', async () => {
+    const remote = new RemoteLaunchFailed(new BrowserControlError('launch_failed', SENTENCE));
+    expect(await answer(remote, () => true)).toEqual({ status: 503, error: SENTENCE, code: 'launch_failed' });
   });
 
   it('asks the look at the moment of the failure, not once', async () => {

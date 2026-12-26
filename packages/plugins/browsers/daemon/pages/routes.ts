@@ -330,7 +330,7 @@ export function guarded<Call, Answer>(
     try {
       return await handler(call);
     } catch (error) {
-      throw await maskedRefusal(redaction, asNoChrome(refusalOf(error), noChrome));
+      throw await maskedRefusal(redaction, asNoChrome(error, refusalOf(error), noChrome));
     }
   };
 }
@@ -339,8 +339,9 @@ export function guarded<Call, Answer>(
  * A launch refused for want of a browser, when the look made right now (`noChrome`: the launch's own look, no program named) finds no
  * Chrome here, carries its own code: the same words and status, so only a panel that knows the code does more.
  */
-function asNoChrome(refused: unknown, noChrome: (() => boolean) | undefined): unknown {
-  return refused instanceof ApiError && refused.code === 'launch_failed' && noChrome?.() === true
+function asNoChrome(failure: unknown, refused: unknown, noChrome: (() => boolean) | undefined): unknown {
+  const remote = failure instanceof BrowserSessionError && failure.remote;
+  return refused instanceof ApiError && refused.code === 'launch_failed' && !remote && noChrome?.() === true
     ? new ApiError(refused.status, refused.message, BROWSER_NO_CHROME_CODE)
     : refused;
 }

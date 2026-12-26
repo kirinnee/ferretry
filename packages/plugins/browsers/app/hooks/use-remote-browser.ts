@@ -110,10 +110,11 @@ export function useRemoteBrowser({
 }: UseRemoteBrowserOptions): RemoteBrowserModel {
   const transport = injectedTransport ?? DEFAULT_TRANSPORT;
   const [status, setStatus] = useState<BrowserStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What went wrong, and the daemon's own code for it when it gave one: the two live and die together. */
+  const [failure, setFailure] = useState<{ readonly message: string; readonly code?: string } | null>(null);
+  const error = failure?.message ?? null;
   const [busy, setBusy] = useState(false);
   const [needsPasskey, setNeedsPasskey] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const generationRef = useRef(0);
   const mutationsRef = useRef(0);
   const pairingRef = useRef<{ readonly connection: BrowserDaemon; readonly scope: BrowserSessionScope } | null>(null);
@@ -139,24 +140,22 @@ export function useRemoteBrowser({
     generationRef.current += 1;
     mutationsRef.current = 0;
     if (status !== null) setStatus(null);
-    if (error !== null) setError(null);
+    if (failure !== null) setFailure(null);
     if (busy) setBusy(false);
     if (needsPasskey) setNeedsPasskey(false);
-    if (errorCode !== undefined) setErrorCode(undefined);
   }
 
   const commit = useCallback((generation: number, next: BrowserStatus): void => {
     if (generation !== generationRef.current) return;
     setStatus(next);
     setNeedsPasskey(false);
-    setErrorCode(undefined);
-    if (next.state === 'error') setError(next.error);
+    if (next.state === 'error') setFailure({ message: next.error });
   }, []);
 
   const fail = useCallback((generation: number, caught: unknown): void => {
     if (generation !== generationRef.current) return;
-    setError(failureMessage(caught));
-    setErrorCode(failureCode(caught));
+    const code = failureCode(caught);
+    setFailure({ message: failureMessage(caught), ...(code === undefined ? {} : { code }) });
     setNeedsPasskey(wantsPasskey(caught));
   }, []);
 
@@ -183,7 +182,7 @@ export function useRemoteBrowser({
       const scopeEpochAtLaunch = scopeEpochRef.current;
       mutationsRef.current += 1;
       setBusy(true);
-      setError(null);
+      setFailure(null);
       return transport
         .runAction(daemon, scope, action)
         .then(result => {
@@ -231,15 +230,9 @@ export function useRemoteBrowser({
     };
   }, [isActive, pollIntervalMs, refresh, schedule]);
 
-  const reportError = useCallback((message: string) => {
-    setError(message);
-    setErrorCode(undefined);
-  }, []);
-  const clearError = useCallback(() => {
-    setError(null);
-    setErrorCode(undefined);
-  }, []);
+  const reportError = useCallback((message: string) => setFailure({ message }), []);
+  const clearError = useCallback(() => setFailure(null), []);
 
-  const noChrome = error !== null && errorCode === BROWSER_NO_CHROME_CODE;
+  const noChrome = failure?.code === BROWSER_NO_CHROME_CODE;
   return { status, error, busy, needsPasskey, noChrome, runAction, reloadPicture, refresh, reportError, clearError };
 }

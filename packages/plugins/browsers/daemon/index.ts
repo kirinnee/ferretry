@@ -604,7 +604,6 @@ export function buildBrowsers(
         reason: error instanceof Error ? error.message : 'unknown',
       }),
   });
-  chromeQuestion.start();
   // A person's refused launch says so when this computer has no Chrome right now: no program named, and the launch's own look finds none.
   const noChromeNow = (): boolean =>
     (host.environment.FY_CHROME_BIN ?? '').trim() === '' && !chromeIsHere(host, host.environment);
@@ -715,6 +714,8 @@ export function buildBrowsers(
 
   return {
     beforeListen: async () => {
+      // Asks may bind only after the build: an item still open from before a restart is looked for now, and never awaited here.
+      chromeQuestion.start();
       stopProxyWatch = ctx.uses.proxies.current()?.onWorkerProxyChange?.(() => remoteLaunches.changed());
     },
     routes: {
