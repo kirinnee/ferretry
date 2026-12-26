@@ -162,4 +162,19 @@
       watcher.observe(scene);
     });
   }
+  // One program at a time on a phone (segment 1): a press switches the terminal; the chat below stays the same. No timer.
+  document.querySelectorAll('.u-switch').forEach(function (bar) {
+    var flow = bar.parentNode.querySelector('.u-flow');
+    if (!flow) return;
+    flow.setAttribute('data-show', 'claude');
+    bar.removeAttribute('hidden');
+    bar.querySelectorAll('button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        flow.setAttribute('data-show', button.getAttribute('data-show'));
+        bar.querySelectorAll('button').forEach(function (other) {
+          other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
+        });
+      });
+    });
+  });
 })();

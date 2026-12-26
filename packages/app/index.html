@@ -49,14 +49,14 @@
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <a class="btn sm persistent-start" href="/get-started/">Get started ↗</a>
+    <a class="btn sm persistent-start" href="/start">Get started ↗</a>
     <header>
       <a class="brand" href="/?stay" aria-label="Ferretry home"
         ><img src="/landing/mark.svg" alt="" width="40" height="40" />Ferretry</a
       >
       <nav aria-label="Primary">
         <a href="/app" title="Already set up? Go to your machines.">Open the app</a>
-        <a class="btn sm" href="/get-started/" data-hides-start>Get started</a>
+        <a class="btn sm" href="/start" data-hides-start>Get started</a>
       </nav>
     </header>
     <main id="main">
@@ -68,7 +68,7 @@
             lead it from your phone.
           </p>
           <div class="cta" data-hides-start>
-            <a class="btn" href="/get-started/">Get started</a>
+            <a class="btn" href="/start">Get started</a>
             <a class="btn alt" href="/app">Open the app</a>
           </div>
         </div>
@@ -198,18 +198,20 @@
         </div>
       </section>
 
-      <section class="logos" aria-labelledby="works-title">
+      <section class="logos" data-marks="on" aria-labelledby="works-title">
         <h2 id="works-title" class="vh">What it works with</h2>
         <div class="grp first">
           <b>Works with</b>
           <ul>
             <li class="wide">
-              <span class="tile"><img src="/landing/logos/claude-code.svg" alt="" height="40" /></span
-              ><span class="nm">Claude Code</span>
+              <span class="tile"><img src="/landing/logos/claude-code.svg" alt="Claude Code" height="40" /></span>
             </li>
-            <li>
-              <span class="tile"><img src="/landing/logos/codex.svg" alt="" height="40" /></span
-              ><span class="nm">Codex</span>
+            <li class="ask">
+              <span class="tile"
+                ><img class="mk" src="/landing/logos/codex.svg" alt="Codex" height="40" /><span class="nm tx pl"
+                  >Codex</span
+                ></span
+              >
             </li>
             <li>
               <span class="tile"><img src="/icons/favicon.svg" alt="" height="40" /></span
@@ -227,13 +229,17 @@
             <li>
               <span class="tile"><span class="nm tx">GitHub Copilot</span></span>
             </li>
-            <li>
-              <span class="tile"><img src="/landing/logos/kiro.svg" alt="" height="40" /></span
-              ><span class="nm">Kiro</span>
+            <li class="ask">
+              <span class="tile"
+                ><img class="mk" src="/landing/logos/kiro.svg" alt="" height="40" /><span class="nm tx pl"
+                  >Kiro</span
+                ></span
+              ><span class="nm under">Kiro</span>
             </li>
             <li class="wide">
-              <span class="tile"><img src="/landing/logos/antigravity.svg" alt="" height="40" /></span
-              ><span class="nm">Google Antigravity</span>
+              <span class="tile"
+                ><img src="/landing/logos/antigravity.svg" alt="Google Antigravity" height="40"
+              /></span>
             </li>
             <li class="wide">
               <span class="tile"><img src="/landing/logos/deepseek.svg" alt="" height="40" /></span
@@ -250,12 +256,10 @@
               ><span class="nm">GLM</span>
             </li>
             <li>
-              <span class="tile"><img src="/landing/logos/minimax.png" alt="" height="40" /></span
-              ><span class="nm">MiniMax</span>
+              <span class="tile"><img src="/landing/logos/minimax.png" alt="MiniMax" height="40" /></span>
             </li>
             <li class="wide">
-              <span class="tile"><img src="/landing/logos/openrouter.svg" alt="" height="40" /></span
-              ><span class="nm">OpenRouter</span>
+              <span class="tile"><img src="/landing/logos/openrouter.svg" alt="OpenRouter" height="40" /></span>
             </li>
             <li>
               <span class="tile"><img src="/landing/logos/vertex-ai.svg" alt="" height="40" /></span
@@ -276,12 +280,13 @@
         <div class="u-head">
           <blockquote class="pain">“Every agent shows its work in its own way.”</blockquote>
           <h2 id="agents-title">One beautiful app for every terminal coding agent.</h2>
-          <p class="lead">
-            Claude Code and Codex fill a terminal in different ways. In Ferretry the same work looks the same: your
-            message, the tool card, the change.
-          </p>
+          <p class="lead">Two programs, one task, the same chat.</p>
         </div>
         <div class="u-stage">
+          <div class="u-switch" role="group" aria-label="Show one program" hidden>
+            <button type="button" data-show="claude" aria-pressed="true">Claude Code</button>
+            <button type="button" data-show="codex" aria-pressed="false">Codex</button>
+          </div>
           <div
             class="u-flow"
             role="group"
@@ -462,7 +467,7 @@
           </li>
         </ul>
         <p class="go">
-          <a class="btn" href="/get-started/">Connect your first agent</a>
+          <a class="btn" href="/start">Connect your first agent</a>
           <a class="btn alt" href="/app">Open the app</a>
         </p>
       </section>
@@ -472,9 +477,8 @@
           <blockquote class="pain">“One agent does one thing at a time, and nobody checks it.”</blockquote>
           <h2 id="pack-title">Not subagents. Sub-ferrets.</h2>
           <p class="lead">
-            A Claude can start a Codex, or another Claude. Each one is a <b>ferret</b>: a full agent with its own chat,
-            model and job. A group of ferrets on one order is a <b>pack</b>. They message each other, and you can read
-            every word.
+            A Claude starts a Codex or another Claude. Each is a <b>ferret</b> with its own chat, and they talk to each
+            other.
           </p>
         </div>
         <div class="u-stage">
@@ -628,7 +632,7 @@
             <p>It looks for stuck ferrets, answers safe questions and restarts the dead ones. You see what it did.</p>
           </li>
           <li class="u-feat">
-            <figure class="u-win pad">
+            <figure class="u-win crop" style="--ar: 358 / 292">
               <picture>
                 <source
                   media="(prefers-color-scheme: dark)"
@@ -651,7 +655,7 @@
           </li>
         </ul>
         <p class="go">
-          <a class="btn" href="/get-started/">Connect your first agent</a>
+          <a class="btn" href="/start">Connect your first agent</a>
           <a class="btn alt" href="/app">Open the app</a>
         </p>
       </section>
@@ -670,7 +674,7 @@
                 drop you get the newest state, not everything you missed.
               </li>
             </ul>
-            <p class="go"><a class="btn" href="/get-started/">Pair your phone</a></p>
+            <p class="go"><a class="btn" href="/start">Pair your phone</a></p>
           </div>
           <div class="sc share">
             <figure class="dev laptop">
@@ -995,7 +999,7 @@
           <li><b>Topics:</b> long projects keep their history.</li>
           <li><b>The plan comes first.</b> It lives outside the chat, so a long chat cannot wipe it.</li>
         </ul>
-        <p class="go"><a class="btn" href="/get-started/">Plan your first project</a></p>
+        <p class="go"><a class="btn" href="/start">Plan your first project</a></p>
       </section>
 
       <section class="end" aria-labelledby="end-title">
@@ -1003,7 +1007,7 @@
           <h2 id="end-title">Put your agents to work</h2>
           <p>One line to install. Then pair your phone.</p>
           <div class="cta" data-hides-start>
-            <a class="btn" href="/get-started/">Get started</a>
+            <a class="btn" href="/start">Get started</a>
             <a class="btn alt" href="/app">Open the app</a>
           </div>
           <p class="more">
@@ -1053,7 +1057,7 @@
     </script>
     <noscript
       ><p style="margin: 0; padding: 12px; background: #15151a; color: white; font-family: sans-serif">
-        JavaScript is optional here. <a href="/get-started/" style="color: white">Get started</a>
+        JavaScript is optional here. <a href="/start" style="color: white">Get started</a>
       </p></noscript
     >
   </body>

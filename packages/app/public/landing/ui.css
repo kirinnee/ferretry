@@ -458,3 +458,58 @@
 .u-win.crop[style*='--skip'] picture {
   height: auto;
 }
+
+/* Codex and Kiro ask first: the plain name is the default; ONE switch (data-marks="on" on .logos) shows their marks */
+.logos .ask .mk,
+.logos .ask .under {
+  display: none;
+}
+.logos .ask .pl {
+  display: inline;
+}
+.logos[data-marks='on'] .ask .mk {
+  display: inline;
+}
+.logos[data-marks='on'] .ask .under {
+  display: block;
+}
+.logos[data-marks='on'] .ask .pl {
+  display: none;
+}
+
+/* One program at a time on a phone: a press, no timer */
+.u-switch {
+  display: none;
+}
+.u-switch button {
+  min-height: 44px;
+  padding: 0 18px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: transparent;
+  border: 2px solid var(--ink);
+  cursor: pointer;
+}
+.u-switch button:first-child {
+  border-radius: 999px 0 0 999px;
+}
+.u-switch button:last-child {
+  border-radius: 0 999px 999px 0;
+  margin-left: -2px;
+}
+.u-switch button[aria-pressed='true'] {
+  color: var(--paper, #fff);
+  background: var(--ink);
+}
+@media (max-width: 760px) {
+  .u-switch:not([hidden]) {
+    display: flex;
+    justify-content: center;
+    margin: 4px 0 16px;
+  }
+  .u-flow[data-show='claude'] .u-lane:nth-child(2),
+  .u-flow[data-show='codex'] .u-lane:nth-child(1) {
+    display: none;
+  }
+}
