@@ -531,4 +531,84 @@ describe('composer uploads over a connection that drops', () => {
     expect(calls).toBe(1);
     run(() => rendered.unmount());
   });
+
+  const bigFile = () => {
+    const file = new File([new Uint8Array([1])], 'clip.mov', { type: 'video/quicktime' });
+    Object.defineProperty(file, 'size', { value: 30 * 1024 * 1024 });
+    return file;
+  };
+
+  test('removing a file that is still sending is Cancel: the upload is told to stop', async () => {
+    let signal: AbortSignal | undefined;
+    const { rendered, state } = mountHook(async (file, hooks) => {
+      signal = hooks?.signal;
+      await new Promise<never>((_resolve, reject) =>
+        hooks?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+      );
+      return view('att_x', file);
+    });
+    run(() => state().add([bigFile()]));
+    await settleUntil(() => signal !== undefined, 'the upload to start', runAsync);
+    expect(signal?.aborted).toBe(false);
+    run(() => state().remove(state().entries[0] as never));
+    expect(signal?.aborted).toBe(true);
+    expect(state().entries).toEqual([]);
+    run(() => rendered.unmount());
+  });
+
+  test('the chip says how far a big file is, as the uploader reports it', async () => {
+    let release: () => void = () => undefined;
+    const { rendered, state } = mountHook(async (file, hooks) => {
+      hooks?.progress?.({ state: 'receiving', sent: 5 * 1024 * 1024, total: 30 * 1024 * 1024 });
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return view('att_big', file);
+    });
+    run(() => state().add([bigFile()]));
+    await settleUntil(() => state().entries[0]?.note === '5.0 MB of 30 MB', 'the progress', runAsync);
+    run(() => release());
+    await settleUntil(() => state().entries[0]?.status === 'ready', 'the file to be ready', runAsync);
+    run(() => rendered.unmount());
+  });
+
+  test('a file above 20 MiB with no connection waits for it and says so; it is never handed to the device outbox', async () => {
+    let offline = true;
+    let started = 0;
+    const waits: number[] = [];
+    const { rendered, state } = mountHook(
+      async file => {
+        started += 1;
+        return view('att_big', file);
+      },
+      async ms => {
+        waits.push(ms);
+        offline = false;
+      },
+      { offline: () => offline },
+    );
+    run(() => state().add([bigFile()]));
+    await settleUntil(
+      () => state().entries[0]?.status === 'ready',
+      'the file to go once the connection is back',
+      runAsync,
+    );
+    expect(waits).toEqual([3_000]);
+    expect(started).toBe(1);
+    expect(state().deferred).toEqual([]);
+    run(() => rendered.unmount());
+  });
+
+  test('a small file with no connection still waits on the device, as before', async () => {
+    const { rendered, state } = mountHook(
+      async file => view('att_s', file),
+      async () => undefined,
+      {
+        offline: () => true,
+      },
+    );
+    run(() => state().add([photo(1)]));
+    expect(state().entries[0]?.status).toBe('deferred');
+    run(() => rendered.unmount());
+  });
 });

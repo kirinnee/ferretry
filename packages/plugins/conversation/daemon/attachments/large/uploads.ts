@@ -319,7 +319,11 @@ export class Uploads {
     await this.save(ferret, record);
     this.known.set(record.uploadId, 0);
     this.hashing.set(record.uploadId, { hash: createHash('sha256'), at: 0 });
-    return await this.progress(ferret, record, 0);
+    const free = await door.freeBytes();
+    return {
+      ...(await this.progress(ferret, record, 0)),
+      ...(free === undefined ? {} : { freeBytes: Math.max(0, free) }),
+    };
   }
 
   private async touch(ferret: string, record: UploadRecord, force = false): Promise<void> {
@@ -367,12 +371,14 @@ export class Uploads {
     });
   }
 
-  async how(ferret: string, uploadId: string): Promise<UploadProgress> {
-    return await this.serial(uploadId, async () => await this.howNow(ferret, uploadId));
+  /** "How far": over the relay it also says whether files wait for the day (the app then asks only this, small, until it may go on). */
+  async how(ferret: string, uploadId: string, carrier: Carrier = 'free'): Promise<UploadProgress> {
+    const verdict = carrier === 'free' ? undefined : await this.needs.pace.status();
+    return await this.serial(uploadId, async () => await this.howNow(ferret, uploadId, verdict));
   }
 
   /** "How far" inside the line of its upload. */
-  private async howNow(ferret: string, uploadId: string): Promise<UploadProgress> {
+  private async howNow(ferret: string, uploadId: string, verdict?: PaceVerdict): Promise<UploadProgress> {
     const door = await this.door(ferret);
     const record = await this.record(ferret, uploadId);
     if (record.phase === 'done' || record.phase === 'failed') return await this.progress(ferret, record, record.size);
@@ -384,7 +390,7 @@ export class Uploads {
     if (held === undefined) throw refusal(404, GONE, 'upload_not_found');
     this.known.set(uploadId, held.size);
     this.hashReady(ferret, uploadId, held.size);
-    return await this.progress(ferret, record, held.size);
+    return await this.progress(ferret, record, held.size, verdict);
   }
 
   /** All bytes are here: answers at once with `checking`; the check goes on in the daemon. */

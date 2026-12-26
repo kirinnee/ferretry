@@ -478,7 +478,7 @@ export function Composer({
   const canAttach = detached?.attachable ?? true;
   const scope = useMemo(() => daemonFerretScope(daemon, ferretId, draftSlot), [daemon, ferretId, draftSlot]);
   const uploader = useMemo<ComposerAttachmentUploader>(
-    () => uploadAttachment ?? (file => uploadFerretAttachment(client, scope, file)),
+    () => uploadAttachment ?? ((file, hooks) => uploadFerretAttachment(client, scope, file, hooks)),
     [client, scope, uploadAttachment],
   );
   const deviceOutbox = useSendOutbox();

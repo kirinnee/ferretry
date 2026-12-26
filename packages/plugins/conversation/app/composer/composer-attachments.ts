@@ -24,9 +24,11 @@
 
 import type { AttachmentView } from '../../contract/index.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { type UploadHooks, uploadNote } from './upload-pieces.ts';
 import {
   attachmentErrorCopy,
   attachmentErrorMessage,
+  DEVICE_WAIT_BYTES,
   isImageMime,
   isTransientUploadFailure,
   UPLOAD_DEFERRED_COPY,
@@ -36,8 +38,14 @@ import {
 } from './attachments.ts';
 import type { PendingAttachment } from './pending-attachments.tsx';
 
-/** Uploads one file to the ferret this composer belongs to. */
-export type ComposerAttachmentUploader = (file: File) => Promise<AttachmentView>;
+/**
+ * Uploads one file to the ferret this composer belongs to. A file above 20 MiB goes in pieces and tells the chip how far it is
+ * (`hooks.progress`); `hooks.signal` ends it and removes what the computer kept (Cancel).
+ */
+export type ComposerAttachmentUploader = (file: File, hooks?: UploadHooks) => Promise<AttachmentView>;
+
+/** Said on a file above 20 MiB while the device has no connection: it is not copied anywhere, it waits here. */
+export const WAITING_FOR_CONNECTION_COPY = 'waiting for the connection';
 
 /** Uploads in flight at once; the rest wait, in the order they were added. */
 export const MAX_CONCURRENT_UPLOADS = 3;
@@ -102,6 +110,8 @@ export function useComposerAttachments(
   const generation = useRef(0);
   /** Files removed or reset away; an upload still running for one is not retried and not reported. */
   const gone = useRef(new Set<string>());
+  /** One per running upload: Remove on a chip that is still sending is Cancel, and the computer forgets the file. */
+  const cancels = useRef(new Map<string, AbortController>());
 
   const patch = useCallback((localId: string, next: Partial<PendingAttachment>) => {
     setEntries(current => current.map(entry => (entry.localId === localId ? { ...entry, ...next } : entry)));
@@ -126,18 +136,34 @@ export function useComposerAttachments(
         if (!current()) return;
         // A file that waited for a slot stops saying so the moment it starts.
         if (tried === 1) settle(entry.localId, {});
-        if (defer && offline()) {
+        // A file above 20 MiB is never copied into the device's storage: without a connection it waits here, and says so.
+        const large = entry.file.size > DEVICE_WAIT_BYTES;
+        if (large && offline()) {
+          patch(entry.localId, { note: WAITING_FOR_CONNECTION_COPY });
+          while (offline() && current()) await wait(3_000);
+          if (!current()) return;
+          settle(entry.localId, {});
+        }
+        if (defer && !large && offline()) {
           settle(entry.localId, { status: 'deferred', note: UPLOAD_DEFERRED_COPY });
           return;
         }
+        const cancel = new AbortController();
+        cancels.current.set(entry.localId, cancel);
         try {
-          const view = await uploader(entry.file);
+          const view = await uploader(entry.file, {
+            signal: cancel.signal,
+            wait,
+            progress: report => {
+              if (current()) patch(entry.localId, { note: uploadNote(report) });
+            },
+          });
           if (current()) settle(entry.localId, { status: 'ready', view });
           return;
         } catch (error) {
           if (!current()) return;
           const transient = isTransientUploadFailure(error);
-          if (defer && transient && (tried >= UPLOAD_ATTEMPTS || offline())) {
+          if (defer && !large && transient && (tried >= UPLOAD_ATTEMPTS || offline())) {
             settle(entry.localId, { status: 'deferred', note: UPLOAD_DEFERRED_COPY });
             return;
           }
@@ -147,6 +173,8 @@ export function useComposerAttachments(
           }
           patch(entry.localId, { note: uploadRetryingCopy(tried + 1, UPLOAD_ATTEMPTS) });
           await wait(UPLOAD_RETRY_DELAYS_MS[tried - 1] ?? UPLOAD_RETRY_DELAYS_MS.at(-1) ?? 0);
+        } finally {
+          cancels.current.delete(entry.localId);
         }
       }
     },
@@ -206,6 +234,7 @@ export function useComposerAttachments(
   const remove = useCallback((entry: PendingAttachment) => {
     revoke(entry);
     gone.current.add(entry.localId);
+    cancels.current.get(entry.localId)?.abort();
     setEntries(current => current.filter(candidate => candidate.localId !== entry.localId));
   }, []);
 
@@ -225,6 +254,8 @@ export function useComposerAttachments(
 
   const clear = useCallback(() => {
     for (const entry of live.current) revoke(entry);
+    for (const cancel of cancels.current.values()) cancel.abort();
+    cancels.current = new Map();
     generation.current += 1;
     queue.current = [];
     running.current = 0;

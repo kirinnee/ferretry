@@ -87,7 +87,9 @@ export const pieceRoute =
 export const howRoute =
   (uploads: Uploads): RouteHandler =>
   async (call): Promise<ApiResponse> =>
-    jsonResponse(await uploads.how(param(call, 'ferretId'), uploadId(call)).catch(reraise));
+    jsonResponse(
+      await uploads.how(param(call, 'ferretId'), uploadId(call), carrierOf(call.request.arrival)).catch(reraise),
+    );
 
 export const finishRoute =
   (uploads: Uploads): RouteHandler =>

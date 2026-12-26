@@ -12,7 +12,7 @@ import {
   isTextExtraction,
   isTextExtractionFailure,
   isTransientUploadFailure,
-  MAX_ATTACHMENT_BYTES,
+  DEVICE_WAIT_BYTES,
   normalizeAttachmentMime,
   SIGNED_OUT_COPY,
   textExtractionFailureCopy,
@@ -43,10 +43,13 @@ describe('attachments', () => {
       false,
     );
     expect(validateAttachmentFile({ size: 0, type: 'image/png' })).toBe('empty_attachment');
-    expect(validateAttachmentFile({ size: MAX_ATTACHMENT_BYTES + 1, type: 'image/png' })).toBe('attachment_too_large');
+    // No size limit and no list of kinds: only an empty file is refused.
+    expect(validateAttachmentFile({ size: DEVICE_WAIT_BYTES + 1, type: 'image/png' })).toBeNull();
+    expect(validateAttachmentFile({ size: 40 * 1024 ** 3, type: 'video/quicktime' })).toBeNull();
     expect(validateAttachmentFile({ size: 4, type: 'application/octet-stream' })).toBeNull();
     expect(validateAttachmentFile({ size: 4, type: ' image/jpg ' })).toBeNull();
-    expect(validateAttachmentFile({ size: 4, type: 'application/zip' })).toBe('unsupported_mime');
+    expect(validateAttachmentFile({ size: 4, type: 'application/zip' })).toBeNull();
+    expect(validateAttachmentFile({ size: 4, type: 'application/x-nobody-knows' })).toBeNull();
   });
 
   test('accepts only well-formed extraction and encryption metadata', () => {

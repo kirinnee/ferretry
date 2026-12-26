@@ -151,6 +151,14 @@ export class RelayPace {
     return { waitMs };
   }
 
+  /** What a piece would be told now, counting nothing: how long to wait, and whether files wait for the day. */
+  async status(): Promise<PaceVerdict> {
+    await this.ready;
+    const now = this.nowMs();
+    this.tick(now);
+    return this.verdict(now);
+  }
+
   /** What files sent over the relay today (UTC), encoded, for a test and for the docs' numbers. */
   async sentToday(): Promise<number> {
     await this.ready;
