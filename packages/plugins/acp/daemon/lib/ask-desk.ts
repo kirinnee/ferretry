@@ -14,7 +14,8 @@ import type { SessionEvent } from './session.ts';
  *
  *  - the line changes in memory at once (so a second answer can never be taken for the first);
  *  - what must outlive a restart goes through `step` (the records of the event AND the new line, as ONE step; the runner's journal);
- *  - only then is the agent told, so a crash between the two is found again at the join and never answered twice.
+ *  - only then is the agent told, and only if what was decided still stands: while a step waits, a Stop, the end of the prompt or of
+ *    the agent may have taken the question away, and then NOTHING more goes out for it (never a yes after a cancel).
  *
  * EVERY request line closes the message still merging (the event of its step flushes it), whether it is answered, refused,
  * cancelled, allowed by the launch mode or only joins the line: so the place moves behind the line and a request once handled is never
@@ -52,14 +53,22 @@ export const WENT_ON_WITHOUT_YES = 'The agent went on without a yes from Ferretr
 /** Said on a card whose answer was on its way when the daemon was away: nothing is sent again by itself. */
 export const NOT_SURE_ARRIVED = 'Not sure your answer arrived: answer again.';
 
-/** The tool states that mean a tool is running or done: the agent has gone on with it. `pending` is it still waiting. */
-const GONE_ON: ReadonlySet<string> = new Set(['in_progress', 'completed', 'failed']);
+/** How many running tools the desk remembers: a bound, never one a real turn comes near. */
+const MAX_TOOLS_SEEN = 256;
 
 const CANCELLED: JsonValue = { outcome: { outcome: 'cancelled' } };
 
 export class AskDesk {
   #line: AskLine;
   #tail: Promise<void> = Promise.resolve();
+  /** Bumped by every Stop and every end of a prompt or agent: an act that began before it must not go out after it. */
+  #epoch = 0;
+  /** The tools (the ferret's opaque ids) the agent has said are running: a second word of the same state is no news. */
+  readonly #running = new Set<string>();
+  /** The tools whose first `in_progress` came while a question about them was open: the agent may have gone on without a yes. */
+  readonly #noted = new Set<string>();
+  /** The tools whose card had an answer on its way when the daemon came back (this life only). */
+  readonly #unsure = new Set<string>();
 
   constructor(
     private readonly ports: AskDeskPorts,
@@ -78,9 +87,14 @@ export class AskDesk {
     return this.#line.all();
   }
 
-  /** After a join: whether the head's answer was on its way (the card says "not sure your answer arrived"), then answerable again. */
+  /**
+   * After a join: whether the head's answer was on its way (the card says "not sure your answer arrived"), then answerable again.
+   * The tool of that card is remembered: when it goes on, that is the agent going on after OUR answer, never a yes nobody gave.
+   */
   reopen(): boolean {
-    const unsure = this.#line.head?.answering === true;
+    const head = this.#line.head;
+    const unsure = head?.answering === true;
+    if (unsure && head !== undefined) this.#unsure.add(head.request.toolKey);
     this.#line = this.#line.reopen(NOT_SURE_ARRIVED);
     return unsure;
   }
@@ -96,6 +110,11 @@ export class AskDesk {
     return done;
   }
 
+  /** A step nobody waits for: a failure is the journal's to say, never the agent's. */
+  #later(event: SessionEvent | undefined, line: AskLine): void {
+    void this.#commit(event, line).catch(() => undefined);
+  }
+
   /** One request of the agent to its client. The sync part decides nothing on the disk; everything after it is chained in order. */
   request(id: string | number, method: string, params: unknown): void {
     if (method !== 'session/request_permission') {
@@ -108,7 +127,7 @@ export class AskDesk {
     // of the person yet. The agent is told no and goes on to answer the handshake.
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
       this.ports.respondError(id, -32602, 'invalid params');
-      void this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
+      this.#later({ t: 'closed', at: state.at }, this.#line);
       return;
     }
     void this.#handle(id, parsed.data).catch(error => {
@@ -119,6 +138,7 @@ export class AskDesk {
   }
 
   async #handle(id: string | number, params: PermissionParams): Promise<void> {
+    const epoch = this.#epoch;
     const { at, permissions } = this.ports.now();
     const toolTitle = params.toolCall.title ?? params.toolCall.kind ?? 'tool call';
     const chosen = permissions === 'allow-once' ? allowOnce(params) : undefined;
@@ -126,6 +146,11 @@ export class AskDesk {
       // The agent's one-time allow, taken because the launch said so: never an `always`, and written down that it was.
       const option = params.options.find(candidate => candidate.optionId === chosen);
       await this.#commit({ t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true }, this.#line);
+      // A Stop that came while this was being saved has cancelled the turn: no allow goes out after it.
+      if (this.#epoch !== epoch) {
+        this.ports.respond(id, CANCELLED);
+        return;
+      }
       this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } });
       this.ports.log.info('an ACP request was allowed once by the launch mode');
       return;
@@ -135,8 +160,8 @@ export class AskDesk {
     const held = await this.ports.hold(id, params);
     const now = this.ports.now();
     if (now.exited) return;
-    if (forExtension && now.extensionsInFlight === 0) {
-      // The request this ask belonged to already ended: nobody is waiting for the answer, so nobody is asked.
+    if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
+      // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
       await this.#commit({ t: 'closed', at: now.at }, this.#line);
       this.ports.respond(id, CANCELLED);
       return;
@@ -166,23 +191,29 @@ export class AskDesk {
     );
   }
 
-  /** A person's answer to the card `requestId`. Only the head can be answered, once; the answer goes out only after "an answer is on its way" is saved. */
+  /**
+   * A person's answer to the card `requestId`. Only the head can be answered, once; the answer goes out only after "an answer is on its
+   * way" is saved, and only if the card is still there and still marked after the save: a Stop, the end of the extension request that
+   * caused it, the end of the prompt or of the agent, or a word of the tool may have taken it away meanwhile, and then nothing is sent
+   * and nothing is recorded (`gone`).
+   */
   async answer(requestId: string, answer: RunnerRequestAnswer): Promise<RunnerRequestOutcome> {
     const head = this.#line.head?.request;
     if (head === undefined || head.requestId !== requestId) return 'gone';
     const choice = choiceOf(head, answer);
     if (choice === 'invalid_choice') return 'invalid_choice';
-    const before = this.#line;
-    const marked = before.answering(requestId);
+    const marked = this.#line.answering(requestId);
     if (marked === 'gone') return 'gone';
     this.#line = marked;
     try {
       await this.#commit(undefined, marked);
     } catch (error) {
-      // Nothing is saved, so nothing is sent: the card stays and can be answered again.
-      if (this.#line === marked) this.#line = before;
+      // Nothing is saved, so nothing is sent: the card stays and can be answered again, whatever joined the line meanwhile.
+      this.#line = this.#line.reopen();
       throw error;
     }
+    const still = this.#line.head;
+    if (still === undefined || still.request.requestId !== requestId || !still.answering) return 'gone';
     this.ports.respond(head.rpcId, outcomeOf(choice));
     const after = this.#line.settle(requestId);
     this.#line = after;
@@ -195,18 +226,22 @@ export class AskDesk {
 
   /** Stop and interrupt: every open question is answered cancelled, in order, and the line is empty. The answers go out now. */
   cancelAll(): void {
+    this.#epoch += 1;
     const open = this.#line.all();
     if (open.length === 0) return;
     for (const ask of open) this.ports.respond(ask.request.rpcId, CANCELLED);
     this.#line = this.#line.clear();
-    void this.#commit({ t: 'closed', at: this.ports.now().at }, this.#line).catch(() => undefined);
+    this.#later({ t: 'closed', at: this.ports.now().at }, this.#line);
   }
 
   /** The end of the prompt or of the agent: nobody is left to answer, so every question leaves the line, unanswered. */
   closeAll(): void {
+    this.#epoch += 1;
+    this.#running.clear();
+    this.#noted.clear();
     if (this.#line.length === 0) return;
     this.#line = this.#line.clear();
-    void this.#commit(undefined, this.#line).catch(() => undefined);
+    this.#later(undefined, this.#line);
   }
 
   /** The last extension request ended: the questions it caused are answered cancelled and leave the line. */
@@ -217,28 +252,41 @@ export class AskDesk {
       this.ports.respond(ask.request.rpcId, CANCELLED);
       this.#line = this.#line.settle(ask.request.requestId);
     }
-    void this.#commit(undefined, this.#line).catch(() => undefined);
+    this.#later(undefined, this.#line);
   }
 
   /**
-   * A word of a tool (`toolKey`, the ferret's own opaque id) with its state. When a question about that tool is still open and no answer
-   * of ours is on its way, the agent went on without a yes from Ferretry (a yes written into its input by something else): one line in
-   * the security log, one in the chat, and the card closes. When our answer WAS on its way (this life or the one before), this is the
-   * agent going on after it, and nothing is said.
+   * A word of a tool (`toolKey`, the ferret's own opaque id) with its state.
+   *
+   *  - `in_progress` closes NOTHING: an agent may say it before it asks and again while it waits. Only the first one that comes while a
+   *    question about the tool is open is noted (the agent may have gone on without a yes).
+   *  - `completed` with the question still open: the agent went on without a yes from Ferretry (a yes written into its input by
+   *    something else): one line in the security log, one in the chat, the card closes.
+   *  - `failed`: the card closes; the alarm only when `in_progress` was noted first, else the agent gave up by itself and nothing is said.
+   *  - When OUR answer was on its way before a restart (`reopen`), the tool going on is the agent going on after it: the card closes
+   *    quietly and nothing is sent. Any other card that closes this way is answered cancelled, never a yes, so nobody waits for ever.
    */
   wentOn(toolKey: string, status: string | undefined): void {
-    if (status === undefined || !GONE_ON.has(status)) return;
     const ask = this.#line.all().find(open => open.request.toolKey === toolKey);
-    if (ask === undefined) return;
+    if (status === 'in_progress') {
+      if (ask !== undefined && !this.#running.has(toolKey)) this.#noted.add(toolKey);
+      if (this.#running.size < MAX_TOOLS_SEEN) this.#running.add(toolKey);
+      return;
+    }
+    if (ask === undefined || (status !== 'completed' && status !== 'failed')) return;
     this.#line = this.#line.settle(ask.request.requestId);
-    if (ask.answering) {
-      void this.#commit(undefined, this.#line).catch(() => undefined);
+    // An answer that is only SAVED has not gone out yet (it goes after the save, and only if the card is still there): a tool that goes
+    // on meanwhile was not given our yes. Only a card whose answer was on its way when the daemon came back may have had it.
+    const ours = this.#unsure.has(toolKey);
+    if (!ours) this.ports.respond(ask.request.rpcId, CANCELLED);
+    const forged = !ours && (status === 'completed' || this.#noted.has(toolKey));
+    this.#noted.delete(toolKey);
+    if (!forged) {
+      this.#later(undefined, this.#line);
       return;
     }
     this.ports.audit({ requestId: ask.request.requestId });
     this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
-    void this.#commit({ t: 'error', at: this.ports.now().at, message: WENT_ON_WITHOUT_YES }, this.#line).catch(
-      () => undefined,
-    );
+    this.#later({ t: 'error', at: this.ports.now().at, message: WENT_ON_WITHOUT_YES }, this.#line);
   }
 }

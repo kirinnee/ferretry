@@ -129,7 +129,7 @@ describe('the agent goes on without a yes', () => {
       prompts: [
         [
           { permission: asking('forged'), proceed: true },
-          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'forged', status: 'in_progress' } },
+          { update: { sessionUpdate: 'tool_call_update', toolCallId: 'forged', status: 'completed' } },
           { wait: 1_500 },
           { end: 'end_turn' },
         ],
