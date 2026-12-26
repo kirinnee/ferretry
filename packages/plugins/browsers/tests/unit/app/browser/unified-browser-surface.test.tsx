@@ -616,6 +616,43 @@ describe('the unified browser surface', () => {
       await view.unmount();
     });
 
+    it('lets the narrow bar strip only the status dot, never the card opened under it (Take over and Hand back keep their fill)', async () => {
+      const css = await Bun.file(new URL('../../../../app/features/browser/browser.css', import.meta.url)).text();
+      const start = css.indexOf('@container fy-browser-bar (max-width: 440px) {');
+      expect(start).toBeGreaterThan(-1);
+      // The rules of that block, by brace depth: one selector list per rule.
+      const block: string[] = [];
+      let depth = 0;
+      let from = css.indexOf('{', start) + 1;
+      let head = '';
+      for (let i = from; i < css.length; i++) {
+        const ch = css[i];
+        if (ch === '{') {
+          if (depth === 0) head = css.slice(from, i).trim();
+          depth++;
+        } else if (ch === '}') {
+          if (depth === 0) break;
+          depth--;
+          if (depth === 0) {
+            block.push(head);
+            from = i + 1;
+          }
+        }
+      }
+      expect(block.length).toBeGreaterThan(2);
+      const { view } = await hosted(control({ takenOver: true }));
+      const dot = chipOf(view.container);
+      const detail = await openDetail(view.container);
+      const inCard = [...detail.querySelectorAll<HTMLElement>('button, span[aria-hidden="true"]')];
+      expect(inCard.length).toBeGreaterThan(0);
+      const reach = (el: Element): string[] =>
+        block.flatMap(list => list.split(',').map(s => s.trim())).filter(selector => el.matches(selector));
+      // Control: the bar's own rules do reach the dot's button, so the check can see them.
+      expect(reach(dot).some(selector => selector.includes("[data-browser-bar-part='chip']"))).toBe(true);
+      for (const el of inCard) expect(reach(el)).toEqual([]);
+      await view.unmount();
+    });
+
     it('holds a page the owner took over until it is handed back', async () => {
       const handed: string[] = [];
       const { view } = await hosted(control({ takenOver: true, onHandBack: () => handed.push('back') }));
