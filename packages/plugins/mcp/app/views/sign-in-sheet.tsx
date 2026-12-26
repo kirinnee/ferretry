@@ -184,6 +184,7 @@ export function McpSignInSheet({
       setPasteOpen(false);
       setRefusal(null);
       setFlow(next);
+      setLinkOpened(false);
       setPhase('waiting');
     } catch (error) {
       if (!live.current) return;
