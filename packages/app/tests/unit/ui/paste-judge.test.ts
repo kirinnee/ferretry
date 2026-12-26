@@ -48,3 +48,11 @@ describe('judgePaste', () => {
     );
   });
 });
+
+describe('judgePaste, a code with nothing to compare', () => {
+  it('takes one long whole word and refuses a short or spaced one', () => {
+    expect(judgePaste('token', ' 4/0-made-up-1 ', 'https://accounts.example.test/o?state=x').kind).toBe('whole');
+    expect(judgePaste('token', '4/0A', undefined).kind).toBe('not-whole');
+    expect(judgePaste('token', '4/0-made up-1', undefined).kind).toBe('not-whole');
+  });
+});

@@ -7,7 +7,7 @@
  * judges "whole" by shape alone. The words never contain the pasted text: nothing pasted is ever put in a sentence.
  */
 
-export type PasteKind = 'code' | 'address';
+export type PasteKind = 'code' | 'address' | 'token';
 
 export type PasteJudgement =
   | { readonly kind: 'whole' }
@@ -30,6 +30,12 @@ const OLD = 'That belongs to an earlier link. Use the link above, then copy the 
 export function judgePaste(kind: PasteKind, pasted: string, link: string | undefined): PasteJudgement {
   const text = pasted.trim();
   const mine = stateOfLink(link);
+  if (kind === 'token') {
+    // A code that carries nothing to compare (Google's): one whole word, long enough to be a code. What it belongs to is not asked.
+    return /^\S{10,}$/.test(text)
+      ? { kind: 'whole' }
+      : { kind: 'not-whole', words: 'That does not look like the whole code. Copy all of it, up to the end.' };
+  }
   if (kind === 'code') {
     const parts = text.split('#');
     const whole = parts.length === 2 && parts.every(part => part !== '' && !/\s/.test(part));

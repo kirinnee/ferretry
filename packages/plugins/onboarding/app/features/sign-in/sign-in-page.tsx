@@ -9,7 +9,7 @@
  * `notNeeded()` before anything is drawn. A page that was shown stays: signing in flips its rows to Ready, it never hides itself.
  * Next is REFUSED while a ticked tool has no login that works; Later is the shell's and never runs the save.
  */
-import type { StepAct, StepHost } from '@ferretry/kernel/contract';
+import type { StepHost } from '@ferretry/kernel/contract';
 import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { LOGIN_ACTION_LABEL, type LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -38,7 +38,6 @@ type Read =
 export type FlowOf = (
   row: SignInRow,
   way: Way,
-  onAct: (spec: StepAct | null) => void,
   /** Reads the tools and logins again, quietly: the row's tool was installed (or found here), so the row moves on. */
   refresh: () => void,
 ) => ReactNode;
@@ -204,7 +203,12 @@ export function SignInPage({
     );
   }, [blocked, passed, words, builtinLogin, makeRuntimes]);
 
-  const onAct = useCallback((spec: StepAct | null) => host.current?.act?.(spec), []);
+  // The footer is only Next, and it is DARK until every ticked tool has a login that works; the line near it says what is missing.
+  // A sign-in below draws its own buttons in its own lines; none of them is handed to the footer.
+  useEffect(() => {
+    host.current?.act?.(blocked ? { label: 'Next', disabled: true, onClick: () => undefined } : null);
+  }, [blocked]);
+  useEffect(() => () => host.current?.act?.(null), []);
 
   if (read.kind === 'reading' || passed) return null;
   if (read.kind === 'failed')
@@ -244,7 +248,7 @@ export function SignInPage({
                   </p>
                 )}
                 {state.kind === 'missing' ? (
-                  flowOf(row, 'sign-in', onAct, checkUntilKnown)
+                  flowOf(row, 'sign-in', checkUntilKnown)
                 ) : way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn
@@ -252,11 +256,11 @@ export function SignInPage({
                       program={programOf(row.key)}
                       command={commands[row.key] ?? undefined}
                       onCheck={check}
-                      driven={flowOf(row, way, onAct, check) ?? undefined}
+                      driven={flowOf(row, way, check) ?? undefined}
                     />
                   )
                 ) : (
-                  flowOf(row, way, onAct, check)
+                  flowOf(row, way, check)
                 )}
                 <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
                   {idle && offersSignIn(row) && way !== 'sign-in' ? (
@@ -290,6 +294,11 @@ export function SignInPage({
         value={current}
         onChange={setChosen}
       />
+      {blocked ? (
+        <p className="m-0 text-cell leading-base text-muted" data-sign-in-missing="">
+          {words}
+        </p>
+      ) : null}
     </div>
   );
 }
