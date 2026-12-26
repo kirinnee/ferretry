@@ -95,6 +95,29 @@ describe('the phone title bar', () => {
     expect(heading?.hasAttribute('data-phone-title-duplicate')).toBe(true);
   });
 
+  test('J12: with no title to compare (a wide screen) nothing watches the page; on a phone the page is watched', async () => {
+    const watched: Node[] = [];
+    const Real = globalThis.MutationObserver;
+    globalThis.MutationObserver = class extends Real {
+      override observe(target: Node, options?: MutationObserverInit): void {
+        watched.push(target);
+        super.observe(target, options);
+      }
+    } as typeof MutationObserver;
+    const mains = (): number => watched.filter(node => (node as Element).getAttribute?.('data-slot') === 'main').length;
+    try {
+      const wide = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'wide' });
+      view = wide.view;
+      expect(mains(), 'wide: no observer on the page').toBe(0);
+      await view.unmount();
+      const phone = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'phone' });
+      view = phone.view;
+      expect(mains(), 'phone: the page is watched').toBeGreaterThan(0);
+    } finally {
+      globalThis.MutationObserver = Real;
+    }
+  });
+
   test('J12: a wide screen marks nothing', async () => {
     const app = await bootApp({ surfaces: [inbox], machines: ['d1'], path: '/d/d1/projects', viewport: 'wide' });
     view = app.view;
