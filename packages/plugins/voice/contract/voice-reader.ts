@@ -102,7 +102,12 @@ interface LiveObservation {
    * becomes the one that speaks.
    */
   readonly quiet?: boolean;
+  /** The page's clock (ms): what pairs a sent turn with its row (`retire`). */
+  readonly now?: number;
 }
+
+/** A sent turn and the person's row that comes with it reach the page within this of each other (ms). */
+export const SENT_PAIR_MS = 5_000;
 
 interface LiveLooked {
   /** A new turn began with this look (the person's message came, after the first look): whatever the voice was still saying is that of an earlier turn, and stops. */
@@ -130,8 +135,17 @@ export interface LiveReader {
    * only because some lines were still being said and one of them then failed: ask `unsaid` again then.
    */
   unsaid(pick: ReplyWords, again?: () => void): string;
-  /** The person cut in (talked over the voice, typed, muted it): the rest of this turn is never said. The next turn starts clean. */
+  /** The person cut the voice off (talked over the voice, typed, muted it): what stands before the next user row of any kind is never said. */
   cut(): void;
+  /**
+   * A turn the person SENT ended the answer being said (no cut note goes to the ferret): the same stop as {@link cut}, for the answer that came
+   * before the person's message. Each sent turn is told apart from the person's row that comes with it, in either order: with the row already on the
+   * page (a new turn began since the last sent turn) the answer in hand is the NEW one's, and nothing is marked (`false`), so the new answer is
+   * never touched. Early (the row is not there yet), the old answer is marked (`true`) and the row, when it comes, is not counted again. The two
+   * come together or not at all (the machine sends the turn at the moment the ferret is handed it), so a row older than {@link SENT_PAIR_MS} is nobody's
+   * (a typed message): `now` is the page's clock, and without it every sent turn is early.
+   */
+  retire(now?: number): boolean;
   /** Starts over (voice mode went off): the next look is a first look. */
   reset(): void;
 }
@@ -174,8 +188,21 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   let speaker: string | undefined;
   /** The row keys of the last look, oldest first: what tells an older message's pick from a newer one's. */
   let order: string[] = [];
-  /** The person cut in on this turn: nothing more of it is said. */
-  let cutTurn = false;
+  /**
+   * A STOP is on (the person cut in, or a sent turn ended the answer): what stands before the next user row of ANY kind (the person's, a
+   * pointer, a notice, a ferret's) is never said. `stopAfter` is the id of the last user row of any kind when it began; a user row after
+   * it ends the stop, and every message that stood before that row is then `barred` for good. What stands after it may speak again.
+   * Who HUSHES what is being said is another question (only the person's own row, and a newer message).
+   */
+  let stopped = false;
+  let stopAfter = '';
+  /** The messages (row keys) an ended stop covered: their lines are never said, now or at the end of the turn. */
+  let barred = new Set<string>();
+  /** The id of the last user row of any kind, as of the last look. */
+  let lastUserId = '';
+  /** When (page clock) each person's row that began a turn was seen, while a sent turn may still come for it; and when the last early sent turn was told. */
+  let rowStamps: number[] = [];
+  let lastRetire: number | undefined;
   /** What became of each line handed to the voice this turn, by id. A line not here was not said. */
   let said = new Map<string, Said>();
   /** The reading that is waiting on lines still being said: told once when one of them fails. */
@@ -186,10 +213,19 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   let epoch = 0;
 
   return {
-    observe(rows, { live, visible, ended, quiet }) {
+    observe(rows, { live, visible, ended, quiet, now }) {
       const held = Array.isArray(rows) ? rows : [];
       order = held.map(rowKey);
       const lastPerson = held.findLastIndex(isPerson);
+      const lastAnyUser = held.findLastIndex(row => row.kind === 'user');
+      lastUserId = lastAnyUser === -1 ? '' : (held[lastAnyUser]?.id ?? '');
+      // A user row of any kind after the stop ends it: the messages before that row never speak again, the ones after it may.
+      if (stopped && lastUserId !== stopAfter && (!marked || live)) {
+        stopped = false;
+        held.forEach((row, index) => {
+          if (index < lastAnyUser && row.kind === 'assistant') barred.add(rowKey(row));
+        });
+      }
       const key = lastPerson === -1 ? '' : (held[lastPerson]?.id ?? '');
       const out: { id: string; text: string; kind: LineKind }[] = [];
       const progress: string[] = [];
@@ -202,8 +238,14 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       // A new turn is noticed on the daemon's word: a copy it has not confirmed waits, so what closed before it is still this turn's.
       if (key !== turnKey && (first || live)) {
         newTurn = !first && turnKey !== undefined;
+        if (newTurn && now !== undefined) {
+          // An early sent turn is this row's own: they are paired, and the row waits for nothing.
+          if (lastRetire !== undefined && now - lastRetire <= SENT_PAIR_MS) lastRetire = undefined;
+          else rowStamps.push(now);
+        }
         // A turn the person's bare stop began (its message is the instruction to wait) is shown and never spoken.
-        cutTurn = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
+        stopped = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
+        stopAfter = lastUserId;
         turnKey = key;
         linesThisTurn = 0;
         speaker = undefined;
@@ -229,7 +271,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
         const from = consumed.get(followed) ?? 0;
         if (first || live) consumed.set(followed, Math.max(from, lines.length));
         if (first) past.set(followed, Math.max(past.get(followed) ?? 0, lines.length));
-        if (silent || !visible || cutTurn) return;
+        if (silent || !visible || stopped || barred.has(followed)) return;
         // A row from before the person's last message is an earlier turn's: its lines are never said (the person's message stopped them).
         const carried = index < lastPerson;
         if (!carried)
@@ -281,8 +323,22 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       };
     },
     cut() {
-      cutTurn = true;
+      stopped = true;
+      stopAfter = lastUserId;
       waiting = undefined;
+    },
+    retire(now) {
+      // A sent turn ends the answer being said, unless its own row is already on the page: then what is being said is the NEW answer.
+      if (now !== undefined) rowStamps = rowStamps.filter(at => now - at <= SENT_PAIR_MS);
+      if (rowStamps.length > 0) {
+        rowStamps.shift();
+        return false;
+      }
+      lastRetire = now;
+      stopped = true;
+      stopAfter = lastUserId;
+      waiting = undefined;
+      return true;
     },
     accepted(id) {
       said.set(id, 'pending');
@@ -301,11 +357,11 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       };
     },
     unsaid(pick, again) {
-      if (cutTurn) return '';
+      if (stopped) return '';
       // Only the NEWEST message with a voice line is read: a message older than it was never to be said once the newer one spoke.
       const picked = (pick.rows ?? []).filter(row => closedLines(row.text, true).length > 0);
       const row = picked.at(-1);
-      if (row === undefined) return '';
+      if (row === undefined || barred.has(rowKey(row))) return '';
       const at = order.indexOf(rowKey(row));
       if (speaker !== undefined && at !== -1 && at < order.indexOf(speaker)) return '';
       const lines = closedLines(row.text, true).map((text, index) => ({ id: lineId(rowKey(row), index), text }));
@@ -334,7 +390,12 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       linesThisTurn = 0;
       speaker = undefined;
       order = [];
-      cutTurn = false;
+      stopped = false;
+      stopAfter = '';
+      lastUserId = '';
+      barred = new Set();
+      rowStamps = [];
+      lastRetire = undefined;
       said = new Map();
       reported = new Map();
       waiting = undefined;
