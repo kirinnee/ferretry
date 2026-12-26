@@ -59,7 +59,7 @@ describe('a held agent: every step one commit', () => {
     expect(kinds(journals)).toEqual(['user', 'turn', 'assistant', 'usage', 'turn']);
     expect(runOf(journals).prompt).toBeUndefined();
     const moved = runOf(journals).place;
-    expect([typeof placeAtStart, typeof moved]).toEqual(['number', 'number']);
+    expect([typeof placeAtStart, typeof moved, Object.prototype.toString.call(placeAtStart), String(placeAtStart)]).toEqual(['number', 'number', '', '']);
     expect(moved > placeAtStart).toBe(true);
     // No streaming word wrote anything on its own: only whole steps went in.
     expect(
