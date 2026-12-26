@@ -2579,6 +2579,15 @@ button.fy-context-ring::after {
   .fy-composer-actions .fy-runtime-picker {
     min-width: min-content;
   }
+  /* The picker's width is the sum of its chips, so the model's name must be capped to what the rest of the row leaves (a container query unit
+     on the row itself, never the screen): thinking, speed (its icon), the rings or the quota and the number take about 262 px; the name gets the
+     rest, never less than the chip's own 44 px, and ends in an ellipsis. */
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions {
+    container: fy-composer-actions / inline-size;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='model'] {
+    max-width: max(44px, calc(100cqw - 262px));
+  }
   .fy-composer-actions .fy-runtime-chip.kt-btn[data-runtime-chip='speed'] > span {
     display: none;
   }
