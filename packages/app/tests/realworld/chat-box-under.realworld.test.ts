@@ -345,4 +345,64 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
       const r = await read(page);
       expect(r.buttons.every(b => b.y + b.h > r.field.y && b.y < r.field.y + r.field.h)).toBe(true);
     }));
+
+  // D16: THE SIZE OF THE BOX. A phone starts Large (the tests above); a device that chose Compact has ONE row until its text takes two lines.
+  const SIZE_KEY = 'fy:conversation:composer-size';
+  const tallOf = (page: Page): Promise<{ size: string | null; tall: boolean }> =>
+    page.evaluate(() => {
+      const form = document.querySelector('.fy-composer');
+      return {
+        size: form?.getAttribute('data-composer-size') ?? null,
+        tall: form?.hasAttribute('data-composer-tall') === true,
+      };
+    });
+  for (const width of [390, 344])
+    it(`${width}, Compact: an empty box is never tall (also with the keys in a column); two lines make it Large until it is empty again`, () =>
+      scene.open({ width, height: 800, scheme: 'dark' }, async (page, run) => {
+        await page.addInitScript(key => localStorage.setItem(key, 'compact'), SIZE_KEY);
+        await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+        await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+        await settled(page);
+        expect(await tallOf(page), 'empty, Compact').toEqual({ size: 'compact', tall: false });
+        const empty = await read(page);
+        // One row: the text is NOT over every button.
+        expect(
+          empty.buttons.some(b => b.y < empty.field.y + empty.field.h - 2),
+          'Compact: a button stands beside the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-1-empty`);
+        const field = page.locator('.fy-composer-input-layer :is(textarea, .fy-live-editor)');
+        await field.click();
+        await page.keyboard.type('Hi, one line', { delay: 3 });
+        expect((await tallOf(page)).tall, 'one line stays one row').toBe(false);
+        await page.keyboard.type(THREE_LINES, { delay: 0 });
+        await settled(page);
+        expect((await tallOf(page)).tall, 'three lines take the Large shape').toBe(true);
+        const three = await read(page);
+        expect(
+          three.buttons.every(b => b.y >= three.field.y + three.field.h - 2),
+          'the keys stand under the text',
+        ).toBe(true);
+        await run.shot(page, `size-compact-${width}-2-three-lines`);
+        await page.keyboard.press('Control+A');
+        await page.keyboard.press('Backspace');
+        await settled(page);
+        expect(await tallOf(page), 'empty again').toEqual({ size: 'compact', tall: false });
+      }));
+
+  it('the big screen chooses Large: the text over the whole width and every key in one row under it, also while empty', () =>
+    scene.open({ width: 1_440, height: 900, scheme: 'dark' }, async (page, run) => {
+      await page.addInitScript(key => localStorage.setItem(key, 'large'), SIZE_KEY);
+      await run.goto('/d/ws/ferrets/zoe/chat?theme=studio-dark&style=paint&palette=watercolour&mode=dark');
+      await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
+      await settled(page);
+      const r = await read(page);
+      expect(
+        r.buttons.every(b => b.y >= r.field.y + r.field.h - 2),
+        'the keys stand under the text',
+      ).toBe(true);
+      expect(r.field.w, 'the text has the whole width').toBeGreaterThan(r.row.w * 0.85);
+      expect(r.field.h, 'at least 38 px high').toBeGreaterThanOrEqual(38);
+      await run.shot(page, 'size-large-1440');
+    }));
 });
