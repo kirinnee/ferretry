@@ -639,3 +639,11 @@
     max-width: none;
   }
 }
+
+/* round 4: a one-line note under a main scene */
+.u-note {
+  margin: 18px 0 0;
+  max-width: 62ch;
+  font-size: clamp(17px, 1.4vw, 19px);
+  line-height: 1.6;
+}
