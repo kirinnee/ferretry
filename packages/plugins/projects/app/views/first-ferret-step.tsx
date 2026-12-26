@@ -108,11 +108,17 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const lists = useReadTickets();
   /** What an event read drew while the first read was still on its way: the first read then takes this list, never the older one. */
   const heard = useRef<readonly ReadyRuntime[] | undefined>(undefined);
+  /** What the page shows RIGHT NOW (set with every draw, so an answer that lands later sees the state of that moment). */
+  const shown = useRef<Read['kind']>('reading');
+  const show = useCallback((next: Read): void => {
+    shown.current = next.kind;
+    setRead(next);
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     let live = true;
-    setRead({ kind: 'reading' });
+    show({ kind: 'reading' });
     heard.current = undefined;
     const mine = lists.start({ restart: true });
     // A read nobody asked for is quiet: it never raises a passkey prompt. A scan that fails is "nothing found" (a new empty
@@ -132,16 +138,16 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
       const runtimes = drawn ? list.runtimes : (heard.current ?? list?.runtimes);
       if (runtimes === undefined) {
         // Failed, and no event read has a list either: say so (Try again).
-        setRead({ kind: 'failed' });
+        show({ kind: 'failed' });
       } else {
-        setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
+        show({ kind: 'read', folders: suggestedFolders(scan), runtimes });
       }
       host.current?.ready();
     });
     return () => {
       live = false;
     };
-  }, [client, attempt, lists]);
+  }, [client, attempt, lists, show]);
 
   // A tool that became ready while this page is open (a login added, a sign-in finished) is offered at once. Only the runtimes are read
   // again, in the background; the folders found, the prompt and the tool already chosen stay. A read that fails leaves the list.
@@ -157,6 +163,13 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
     if (call.signal.aborted || !lists.land(mine)) return;
     // Kept for the first read, when it lands after this: it takes this list, and its own folders.
     heard.current = runtimes;
+    // The page that already says it FAILED (a dropped link): the tools are there now, so ask again as Try again does, folders and
+    // tools both. Looked at when this read LANDS, not when it started: the first read may have failed while this one was on its way.
+    // A read that fails changes nothing, so this cannot loop.
+    if (shown.current === 'failed') {
+      setAttempt(count => count + 1);
+      return;
+    }
     setRead(previous => (previous.kind === 'read' ? { ...previous, runtimes } : previous));
   });
 
