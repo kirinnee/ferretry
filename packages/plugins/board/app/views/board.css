@@ -437,7 +437,8 @@
 .fy-board-lane[data-empty] {
   min-width: 0;
   flex: 0 0 auto;
-  padding: 0 var(--gap-xs);
+  /* The same padding and head height as a full lane, so the words of every lane stand on one line. */
+  padding: var(--gap-xs);
 }
 .fy-board-lane[data-empty] .fy-board-lane__toggle {
   width: auto;
