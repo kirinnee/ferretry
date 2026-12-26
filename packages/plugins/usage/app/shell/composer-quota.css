@@ -12,11 +12,163 @@
   align-items: center;
   display: inline-flex;
   flex: 0 0 auto;
-  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   gap: 5px;
   white-space: nowrap;
 }
-.fy-composer[data-composer-layout='phone'] .fy-composer-quota {
+
+/* THE THREE RINGS (app/src/compose/rings.tsx): 16px, stroke 2.4, track --border-strong, arc --accent, amber from 70 %, red from 90 %.
+   Big screen: ring, word, number ("5 h 34%"). Phone: ring and the short word (5h, wk, ctx). */
+.fy-rings {
+  align-items: center;
+  display: inline-flex;
   flex: 0 0 auto;
+  gap: 8px;
+  position: relative;
+}
+.fy-ring {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--fy-muted);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  padding: 0;
+  position: relative;
+  white-space: nowrap;
+}
+.fy-ring::after {
+  content: '';
+  height: var(--target-floor, 44px);
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  /* Wide enough to be a finger area but never over a neighbour: 3px a side, the rings stand 8px apart and the chips' own areas reach 4px. */
+  width: calc(100% + 6px);
+}
+.fy-ring__track {
+  stroke: var(--border-strong);
+}
+.fy-ring__fill {
+  stroke: var(--accent);
+  stroke-linecap: butt;
+}
+.fy-ring[data-tone='warn'] .fy-ring__fill {
+  stroke: var(--warn);
+}
+.fy-ring[data-tone='err'] .fy-ring__fill {
+  stroke: var(--err);
+}
+.fy-ring__word--short {
+  display: none;
+}
+.fy-composer[data-composer-layout='phone'] .fy-ring__word--long,
+.fy-composer[data-composer-layout='phone'] .fy-ring__number {
+  display: none;
+}
+.fy-composer[data-composer-layout='phone'] .fy-ring__word--short {
+  display: inline;
+}
+.fy-ring__alert {
+  color: var(--warn);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.fy-rings-sheet {
+  background: var(--fy-surface, var(--bg));
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  bottom: calc(100% + 6px);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  gap: 6px;
+  left: 0;
+  min-width: 220px;
+  padding: 10px 12px;
+  position: absolute;
+  z-index: 20;
+}
+.fy-rings-sheet__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-rings-sheet__line {
+  align-items: baseline;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 4.5rem 1fr auto;
+}
+.fy-rings-sheet__free,
+.fy-rings-sheet__note {
+  color: var(--fy-muted);
+}
+.fy-rings-sheet__note {
+  font-size: 12px;
+  margin: 0;
+}
+.fy-rings-sheet__number {
+  font-variant-numeric: tabular-nums;
+}
+.fy-rings-sheet__number[data-tone='warn'] {
+  color: var(--warn);
+}
+.fy-rings-sheet__number[data-tone='err'] {
+  color: var(--err);
+}
+.fy-rings-sheet__more {
+  align-self: flex-start;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  min-height: var(--target-floor, 44px);
+  padding: 0;
+}
+
+/* The phone's keyboard is up: the readouts step aside (display none, never an unmount, so an open sheet keeps its state). */
+@media (pointer: coarse), (max-width: 767px) {
+  html[data-keyboard='open'] .fy-composer-status-chrome .fy-composer-quota {
+    display: none;
+  }
+}
+
+.fy-ring__quiet {
+  color: var(--fy-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* The harness is compacting: the ring turns instead of reporting a size that is about to be wrong (same motion rule as the old context ring). */
+.fy-ring__mark[data-compacting] {
+  animation: fy-ring-spin 1.1s linear infinite;
+}
+@keyframes fy-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-ring__mark[data-compacting] {
+    animation: none;
+  }
+}
+.fy-rings-sheet {
+  max-width: calc(100vw - 16px);
+}
+
+/* The rings carry their own finger area (::after): the phone's 44 px button height is not for them, the row stays 32. */
+.fy-composer-actions .fy-ring {
+  min-height: 0;
 }
