@@ -61,6 +61,7 @@ import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/ind
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useClassSwitch } from '../hooks/use-class-switch.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { FastVoiceNotice } from '../features/settings/fast-voice.tsx';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { echoSession } from '../lib/stream/echo-reference.ts';
@@ -211,6 +212,10 @@ export function VoiceModeSlot({
           </button>
         </p>
       )}
+      {state.active && client.call !== undefined ? (
+        // The first Talk with the slow voice: ONE notice with ONE press for both parts (nothing is downloaded without it).
+        <FastVoiceNotice client={{ call: client.call, socket: client.socket }} />
+      ) : null}
       {hosted && call !== undefined ? (
         // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
         state.active || state.notice !== null ? (
