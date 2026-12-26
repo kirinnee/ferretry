@@ -23,8 +23,8 @@ set -eu
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
 #   - packages, in ONE question ("Install tmux, git, Google Chrome now? [Y/n]"): a missing curl or tmux (the install cannot go on
-#     without them) and, on a FIRST install only, the recommended ones too: git, Google Chrome, a sign-in window (Xvfb and x11vnc) and,
-#     on Linux, fonts. One line before the question says where they come from (the computer's own packages; Google Chrome from Google's
+#     without them) and, on a FIRST install only, the recommended ones too: git, Google Chrome and, on Linux only, a sign-in
+#     window (Xvfb and x11vnc) and fonts. One line before the question says where they come from (the computer's own packages; Google Chrome from Google's
 #     signed source, dl.google.com). The commands are printed in full, before anything asks for a password, and are the same text the
 #     app's Computer tools page runs (scripts/release/tests/tools-script.test.ts holds the two equal); they run in plain view and sudo
 #     asks for its password itself, on its own terminal, so a password never passes through this script. Homebrew is never run with
@@ -657,6 +657,8 @@ preflight() {
       [ -z "${missing_names}" ] || stop_with_lines 2
       extras_ok=0
     fi
+    # Right after the yes, BEFORE anything asks sudo for a password (tmux's own sudo -v comes next): the whole text for the rest.
+    [ "${extras_ok}" != 1 ] || extras_show
   fi
   if [ -n "${missing_names}" ]; then
     # Ask sudo ONCE, on its own terminal, whether this account may use it at all: a refusal ends here, with no second
@@ -694,8 +696,6 @@ preflight() {
   fi
   if [ "${extras_ok}" = 1 ]; then
     extras_go=1
-    # The whole text is on the screen BEFORE sudo asks for anything.
-    extras_show
     if [ "${extras_elevate}" = "sudo" ] && open_terminal; then
       echo '   $ sudo -v'
       if ! sudo -v </dev/null; then

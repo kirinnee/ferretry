@@ -572,6 +572,21 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
     expect(result.out).toContain('Install tmux, git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
   });
 
+  test('tmux missing too: the commands for the recommended ones stand on the screen BEFORE the first sudo asks for anything (tmux’s own included)', async () => {
+    const result = await run({
+      stubs: { ...root, tmux: null, id: 'echo 1000', sudo: 'exit 0' },
+      answers: 'y\n',
+      env: EXTRAS,
+    });
+    const shown = result.out.indexOf('| one git $apt install -y git');
+    const asked = result.out.indexOf('$ sudo -v');
+    expect(shown).toBeGreaterThan(-1);
+    expect(asked).toBeGreaterThan(-1);
+    expect(shown).toBeLessThan(asked);
+    // shown ONCE, not a second time later
+    expect(result.out.split('| one git $apt install -y git').length - 1).toBe(1);
+  });
+
   test('"n" with only the recommended ones missing: nothing is installed, the install goes on, the closing lines say what is missing', async () => {
     const result = await run({ stubs: { ...root }, answers: 'n\n', env: EXTRAS });
     expect(result.code).toBe(0);

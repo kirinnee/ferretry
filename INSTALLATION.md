@@ -312,7 +312,7 @@ Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the
 What it may change on your machine, and only after a yes:
 
 - **Packages, in ONE question.** `curl` and `tmux` when missing (the install cannot go on without them) and, on a first
-  install only, the recommended ones: `git`, Google Chrome, a sign-in window (Xvfb and x11vnc) and, on Linux, fonts. For
+  install only, the recommended ones: `git`, Google Chrome, and, on Linux only, a sign-in window (Xvfb and x11vnc) and fonts. For
   example `Install tmux, git, Google Chrome now? [Y/n]` (only the names that are missing). One line before it says where they
   come from (this computer's own packages; Chrome from Google's signed source, dl.google.com), and the commands are printed in
   full before anything asks for a password: they are the same text the app's Computer tools page runs. The
