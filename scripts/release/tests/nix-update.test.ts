@@ -493,6 +493,24 @@ describe('update', () => {
     expect(it.running()).toBe(true);
   });
 
+  test('Ferretry was off before and the new version cannot be built: nothing is changed, and it runs', () => {
+    const it = machine({ before: { 'nix build': 'exit 1' } });
+    it.stopDaemon();
+    const ran = it.run(['update']);
+    expect([ran.code, it.program(), it.running()]).toEqual([1, 'old', true]);
+    expect(ran.err.trimEnd().split('\n').at(-1)).toBe(
+      '❌ NOT done. Nothing was changed. Ferretry was off before and runs now',
+    );
+  });
+
+  test('back, left at its question while Ferretry is off: it stays off, as everything stays as it is', () => {
+    const it = machine();
+    expect(it.run(['update']).code).toBe(0);
+    it.stopDaemon();
+    expect(it.run(['back']).code).toBe(1);
+    expect(it.running()).toBe(false);
+  });
+
   test('Ferretry was off and somebody starts it during the update: it is started again on the new version', () => {
     const it = machine({ before: { 'nix profile upgrade': ': >"$HOME/../running"' } });
     it.stopDaemon();

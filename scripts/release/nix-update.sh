@@ -195,7 +195,7 @@ stop_ferretry() {
   touch "${scratch}/stopped"
 }
 
-# Nothing to update, but it does not run: `finish` starts it.
+# An update ends with Ferretry on, whatever comes of it, also after a run that was cut off (power, a closed window) before the start.
 start_if_off() {
   is_running || {
     off=yes
@@ -261,6 +261,7 @@ update() {
   echo "📝 3. It starts Ferretry again on the new version. Your ferrets go on running."
   echo "📝 4. It deletes nothing. To go back later, run this line again with back at its end instead of update."
 
+  start_if_off
   # Built BEFORE anything stops: a failing build costs nothing, and the pause is short.
   flake="$(entry_fact e.originalUrl)#$(entry_fact e.attrPath)"
   # Never backwards: asked to move on from programs of a known time, it takes only a version made AFTER it, and looks before the build.
@@ -268,7 +269,6 @@ update() {
     newest="$(newest_made "${flake%%#*}")"
     [ -n "${newest}" ] || fail "could not read when the newest version was made, so nobody knows whether it is newer than yours"
     if [ "${newest}" -le "${FY_UPDATE_STAMP}" ]; then
-      start_if_off
       said="You already have the newest version of ${flake}. Nothing was changed."
       return 0
     fi
@@ -276,8 +276,6 @@ update() {
   # Nix says why on its own; the line after it says what that means, before the verdict.
   built="$(nix build --no-link --print-out-paths --refresh "${flake}")" || fail "the new version could not be built"
   if [ "${built}" = "${held}" ]; then
-    # So it is after a run that was cut off (power, a closed window) between the upgrade and the start.
-    start_if_off
     # GitHub answers a computer only so often in an hour. Nix then takes what it knew before, and says so in passing.
     if nix flake metadata --refresh "${flake%%#*}" 2>&1 >/dev/null | grep -E 'using cached version|continuing with the most recent version' >/dev/null; then
       fail "GitHub did not answer just now, so nobody knows whether there is a newer version. Try again in an hour"

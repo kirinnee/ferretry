@@ -383,6 +383,13 @@ describe('installed with the install line', () => {
     expect(ran.last).toEndWith('Ferretry was off before and runs now.');
   });
 
+  test('Ferretry was off before and nothing can be downloaded: nothing is changed, and it runs', () => {
+    const it = machine({ running: false, missing: 'preview.txt' });
+    const ran = it.run();
+    expect([ran.code, ran.calls, it.running(), it.beside()]).toEqual([1, ['fy daemon restart'], true, []]);
+    expect(ran.last).toBe('❌ NOT done. Nothing was changed. Ferretry was off before and runs now.');
+  });
+
   test('it does not start: the last line gives the reason that the start gave, without its colours', () => {
     const it = machine({
       running: false,

@@ -122,10 +122,10 @@ by_installer() {
   echo "📝 2. It stops Ferretry for a moment and copies ${home} to ${copy}."
   echo "📝 3. It installs the new version and starts Ferretry again. Your ferrets go on running."
   echo "📝 4. It deletes nothing of yours."
+  start_if_off
   need_space
   get_names
   if is_older; then
-    start_if_off
     said="There is no newer version than the one you have. Nothing was changed"
     return 0
   fi
@@ -139,7 +139,6 @@ by_installer() {
     return 0
   fi
   if same_programs && is_off; then
-    start_if_off
     said="You already have the newest version. Nothing was changed"
     return 0
   fi
@@ -250,7 +249,7 @@ is_off() {
   ! is_running && [ ! -e "${home}/run/daemon.json" ] && ! is_starting
 }
 
-# Nothing to update, but it does not run: `finish` starts it.
+# An update ends with Ferretry on, whatever comes of it.
 start_if_off() {
   is_running || stopped=yes
   if is_off; then off=yes; fi
