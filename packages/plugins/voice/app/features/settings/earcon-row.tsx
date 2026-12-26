@@ -38,8 +38,8 @@ function SpeakProgressRow() {
     <SettingRow
       settingId="voice-mode-speak-progress"
       name="Speak progress"
-      hint="Also say narration that a tool call already followed"
-      explanation="Off (the default): each spoken line is said as soon as it is written, and only narration that a tool call already followed when it arrived is skipped. On: that narration is said too. This is this device's choice only."
+      hint="Say every short update while the ferret works"
+      explanation="Off (the default): an update the ferret has already worked past is skipped. On: every update is said. A newer message always stops an older one. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
           checked={settings.speakProgress}

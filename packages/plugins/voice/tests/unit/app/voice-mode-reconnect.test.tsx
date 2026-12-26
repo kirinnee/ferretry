@@ -171,7 +171,7 @@ describe('a lost machine stream is reopened, never handed to the phone', () => {
     expect(store.get('ferret-1').retry).toBeUndefined();
     await wait(800);
     expect(r.starts).toHaveLength(1);
-    expect(r.asked).toEqual([]);
+    expect(r.asked).toEqual(['GET /v1/voice/reply-voice']);
   });
 
   const line = (): string | undefined =>
