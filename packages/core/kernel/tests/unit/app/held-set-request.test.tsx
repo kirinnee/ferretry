@@ -71,15 +71,37 @@ function card(
 }
 
 describe('the card of a list of held changes', () => {
+  it('puts a raised limit or a right on top under its own head, the rest under Other changes, and hides nothing', async () => {
+    const quiet = file('models/quiet.yaml', ['a new model may be listed']);
+    const money = file('limits.yaml', ['the daily spend cap was raised from 50 to 200']);
+    const rights = file('profiles/p.yaml', ['a profile may run tools without asking']);
+    const w = card(() => ({}), { files: [quiet, money, rights] });
+    const view = await mount(w.element);
+    const groups = [...view.container.querySelectorAll('[data-held-set-group]')];
+    expect(groups.map(group => group.getAttribute('data-held-set-group'))).toEqual(['top', 'rest']);
+    expect(groups[0]?.textContent).toContain('Raises a limit or a right');
+    expect(groups[0]?.textContent).toContain('limits.yaml');
+    expect(groups[0]?.textContent).toContain('profiles/p.yaml');
+    expect(groups[1]?.textContent).toContain('Other changes');
+    expect(groups[1]?.textContent).toContain('models/quiet.yaml');
+    expect(view.container.querySelectorAll('[data-held-set-file]')).toHaveLength(3);
+    expect(view.container.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+    expect(view.container.querySelector('input[type="checkbox"]')?.className).toContain('accent-accent');
+    await view.unmount();
+  });
+
   it('draws every sentence of every file open, with the maker, and sends nothing by itself', async () => {
     const w = card(() => ({}));
     const view = await mount(w.element);
     const text = view.container.textContent ?? '';
     for (const each of FILES) {
       expect(text).toContain(each.path);
-      for (const change of each.changes) expect(text).toContain(change);
+      for (const change of each.changes) expect(text).toContain(change.charAt(0).toUpperCase() + change.slice(1));
     }
-    expect(text).toContain('Made by the ferret :wren');
+    expect(text).toContain('wren wants to change 3 things. Nothing changes until you say yes.');
+    expect(text).toContain('One touch approves what is ticked. The rest keeps waiting.');
+    expect(text).not.toContain('session credential');
+    expect(text).not.toContain('loosen what this machine allows');
     expect(text).toContain('Approve 3 changes');
     expect(view.container.querySelectorAll('details')).toHaveLength(0);
     expect(w.calls).toEqual([]);

@@ -13,13 +13,14 @@
  * - ONE REFUSAL NEVER STOPS THE OTHERS: the answer says per file what became of it; what is left stays on the page.
  * The page belongs to the set, not to one file's item: a file that joins changes this list, never the key of the card.
  */
-import { type RequestCard, useOptionalRouter } from '@ferretry/app';
+import { NavIcon, type RequestCard, useOptionalRouter } from '@ferretry/app';
 import { Button, RouteLink } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmSetHeld, discardSetHeld, type SetFileResult } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
+import { asSentence, fileRaisesLimitOrRight } from './held-set-weight.ts';
 
 /** Asks the passkey for a list: proved for the subject the daemon named (it made it from the list). `true` once confirmed. */
 export type AskSetPasskey = (subject: string, files: number) => Promise<boolean>;
@@ -28,10 +29,10 @@ export type AskSetPasskey = (subject: string, files: number) => Promise<boolean>
 export const SET_NOT_CONFIRMED = 'No passkey was confirmed, so these changes still wait.';
 
 /** What a file of the list says of itself when it moved after the owner opened the page. */
-export const SET_EDITED_WORDS = 'Edited since you opened it. Look at it again: it is not ticked until you have.';
+export const SET_EDITED_WORDS = 'Changed since you opened it.';
 
 /** What a file that joined while the owner was reading says. */
-export const SET_JOINED_WORDS = 'Added while you were reading. Look at it: it is not ticked until you have.';
+export const SET_JOINED_WORDS = 'Added while you were reading.';
 
 const OUTCOME_WORDS: Readonly<Record<string, string>> = {
   changed: 'changed since this page was drawn, so it still waits. Look at it again.',
@@ -47,6 +48,12 @@ const leftOverWords = (results: readonly SetFileResult[]): readonly string[] =>
     const words = OUTCOME_WORDS[result.outcome];
     return words === undefined ? [] : [`${result.path} ${words}`];
   });
+
+/** The ferret's name as the card's head says it: read from the line the daemon wrote ("the ferret :wren"), never invented. */
+const makerName = (line: string | undefined): string => {
+  const found = line === undefined ? undefined : /ferret :([\w.-]+)/u.exec(line)?.[1];
+  return found ?? 'A ferret';
+};
 
 type Doing =
   | { readonly status: 'idle' }
@@ -91,7 +98,9 @@ export function HeldSetCard({
     markOf(file) !== undefined && !looked.has(`${file.path}@${file.etag}`);
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
-  const author = files.find(file => file.madeByLine !== undefined)?.madeByLine;
+  const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
+  const onTop = files.filter(file => fileRaisesLimitOrRight(file.changes));
+  const rest = files.filter(file => !fileRaisesLimitOrRight(file.changes));
 
   const run = (act: 'allow' | 'refuse'): void => {
     if (ticked.length === 0) return;
@@ -132,94 +141,88 @@ export function HeldSetCard({
           : `${String(doing.decided)} ${doing.decided === 1 ? 'change is' : 'changes are'} saved; what they name takes hold when the daemon or a ferret next reads them.`}
       </p>
     );
+  const row = (file: ConfigPending) => {
+    const mark = markOf(file);
+    const needsLook = blocked(file);
+    const key = `${file.path}@${file.etag}`;
+    return (
+      <li key={key} className="flex min-w-0 flex-col" data-held-set-file={file.path}>
+        <label className="flex min-h-[52px] min-w-0 cursor-pointer items-start gap-3 py-1.5">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-5 shrink-0 accent-accent"
+            checked={!cannot(file) && !needsLook && !unticked.has(file.path)}
+            disabled={cannot(file) || needsLook || busy}
+            onChange={event =>
+              setUnticked(before => {
+                const next = new Set(before);
+                if (event.target.checked) next.delete(file.path);
+                else next.add(file.path);
+                return next;
+              })
+            }
+          />
+          <span className="flex min-w-0 flex-col">
+            {file.changes.map(change => (
+              <span key={change} className="break-words text-ui leading-snug text-fg">
+                {asSentence(change)}
+              </span>
+            ))}
+            <span className="break-all text-cell leading-snug text-fg-muted">
+              {file.path}
+              {file.removal === true ? ' · removes the file' : ''}
+            </span>
+          </span>
+        </label>
+        {mark === undefined ? null : (
+          <span className="flex min-w-0 flex-wrap items-center gap-2 pb-1 pl-8" data-held-set-mark={mark} role="alert">
+            <span className="break-words text-cell leading-snug text-err">
+              {mark === 'edited' ? SET_EDITED_WORDS : SET_JOINED_WORDS}
+            </span>
+            {needsLook ? (
+              <Button
+                type="button"
+                className="min-h-[44px] w-fit"
+                aria-label={`I have looked at ${file.path}`}
+                data-held-set-looked={file.path}
+                onClick={() => {
+                  setLooked(before => new Set(before).add(key));
+                  onLooked?.(file);
+                }}
+              >
+                I have looked
+              </Button>
+            ) : null}
+          </span>
+        )}
+        {cannot(file) ? (
+          <p className="m-0 break-words pb-1 pl-8 text-cell leading-snug text-fg-muted">
+            This one cannot be allowed here: open the file and add it yourself, or refuse it from Settings › Files.
+          </p>
+        ) : null}
+      </li>
+    );
+  };
+  const group = (title: string | undefined, list: readonly ConfigPending[], shield: boolean) =>
+    list.length === 0 ? null : (
+      <div className="flex min-w-0 flex-col gap-1" data-held-set-group={shield ? 'top' : 'rest'}>
+        {title === undefined ? null : (
+          <h3 className="m-0 flex items-center gap-1.5 text-cell font-semibold leading-snug text-fg">
+            {shield ? <NavIcon name="shield" className="size-4 shrink-0 text-err" /> : null}
+            {title}
+          </h3>
+        )}
+        <ul className="m-0 flex list-none flex-col gap-0 p-0">{list.map(row)}</ul>
+      </div>
+    );
   return (
     <section className="flex min-w-0 flex-col gap-3" data-held-set={String(files.length)}>
-      <p className="m-0 break-words text-ui leading-base text-fg">
-        {String(files.length)} files loosen what this machine allows, so they are held. The earlier versions stay in
-        effect until you decide.
+      <p className="m-0 break-words text-ui font-semibold leading-base text-fg" data-held-set-head="">
+        {maker} wants to change {String(files.length)} {files.length === 1 ? 'thing' : 'things'}. Nothing changes until
+        you say yes.
       </p>
-      {author === undefined ? null : (
-        <p className="m-0 break-words text-cell leading-base text-fg-muted" data-held-set-author="">
-          {author}
-        </p>
-      )}
-      <ul className="m-0 flex list-none flex-col gap-3 p-0">
-        {files.map(file => {
-          const mark = markOf(file);
-          const needsLook = blocked(file);
-          const key = `${file.path}@${file.etag}`;
-          return (
-            <li key={key} className="flex min-w-0 flex-col gap-1" data-held-set-file={file.path}>
-              <label className="flex min-h-[44px] min-w-0 items-center gap-2 text-ui">
-                <input
-                  type="checkbox"
-                  checked={!cannot(file) && !needsLook && !unticked.has(file.path)}
-                  disabled={cannot(file) || needsLook || busy}
-                  onChange={event =>
-                    setUnticked(before => {
-                      const next = new Set(before);
-                      if (event.target.checked) next.delete(file.path);
-                      else next.add(file.path);
-                      return next;
-                    })
-                  }
-                />
-                <strong className="min-w-0 break-words">{file.path}</strong>
-                {file.removal === true ? <span className="text-cell text-fg-muted">removes the file</span> : null}
-              </label>
-              <ul className="m-0 flex list-disc flex-col gap-0.5 pl-10">
-                {file.changes.map(change => (
-                  <li key={change} className="break-words text-ui leading-base text-fg">
-                    {change}
-                  </li>
-                ))}
-              </ul>
-              {mark === undefined ? null : (
-                <p
-                  className="m-0 break-words pl-10 text-ui leading-base text-err"
-                  role="alert"
-                  data-held-set-mark={mark}
-                >
-                  {mark === 'edited' ? SET_EDITED_WORDS : SET_JOINED_WORDS}
-                </p>
-              )}
-              {needsLook ? (
-                <Button
-                  type="button"
-                  className="ml-10 min-h-[44px] w-fit"
-                  data-held-set-looked={file.path}
-                  onClick={() => {
-                    setLooked(before => new Set(before).add(key));
-                    onLooked?.(file);
-                  }}
-                >
-                  I have looked at {file.path} as it is now
-                </Button>
-              ) : null}
-              {cannot(file) ? (
-                <p className="m-0 break-words pl-10 text-cell leading-base text-fg-muted">
-                  This one cannot be allowed here: open the file and add it yourself, or refuse it from Settings ›
-                  Files.
-                </p>
-              ) : null}
-              {reviewTo === undefined ? null : (
-                <RouteLink
-                  to={reviewTo}
-                  className="w-fit pl-10 text-cell text-accent"
-                  data-held-set-review={file.path}
-                  onNavigate={to => {
-                    setLooked(before => new Set(before).add(key));
-                    onLooked?.(file);
-                    router?.navigate(to);
-                  }}
-                >
-                  Review {file.path} in Settings › Files
-                </RouteLink>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {group('Raises a limit or a right', onTop, true)}
+      {group(onTop.length === 0 ? undefined : 'Other changes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
       <span className="flex min-w-0 flex-wrap items-center gap-2">
         <Button
@@ -244,8 +247,27 @@ export function HeldSetCard({
           {doing.status === 'busy' && doing.act === 'refuse' ? 'Refusing…' : `Refuse ${String(ticked.length)}`}
         </Button>
       </span>
-      <p className="m-0 break-words text-cell leading-base text-fg-muted">
-        One passkey touch covers exactly the files ticked above, as they are now. A file left unticked keeps waiting.
+      <p className="m-0 break-words text-cell leading-snug text-fg-muted">
+        One touch approves what is ticked. The rest keeps waiting.
+        {reviewTo === undefined ? null : (
+          <>
+            {' '}
+            <RouteLink
+              to={reviewTo}
+              className="text-accent"
+              data-held-set-review=""
+              onNavigate={to => {
+                for (const file of files) {
+                  setLooked(before => new Set(before).add(`${file.path}@${file.etag}`));
+                  onLooked?.(file);
+                }
+                router?.navigate(to);
+              }}
+            >
+              Review in Settings › Files
+            </RouteLink>
+          </>
+        )}
       </p>
       {doing.status === 'left' ? (
         <ul className="m-0 flex list-disc flex-col gap-0.5 pl-6" role="alert" data-held-set-left="">
