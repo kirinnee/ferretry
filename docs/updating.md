@@ -133,7 +133,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
   ([The standalone binary](#the-standalone-binary)).
 - **The look** is at start, then once an hour, and when a person opens the page. `FY_UPDATE_CHECK=off` switches it off. It never installs by itself.
 - **The press and `fy update`** run one of two scripts that are compiled into `fy`: `scripts/release/update.sh` for the installer's copy in `~/.local/bin`,
-  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder, the new programs, start. Ferretry runs when it ends, also when it was off before. Never
+  `scripts/release/nix-update.sh` for a Nix entry. Download and checksums (for Nix: the build) first, then stop, a copy of the Ferretry folder (large files and unfinished uploads stay out of it, see [Going back](#going-back-to-an-older-build)), the new programs, start. Ferretry runs when it ends, also when it was off before. Never
   an older build than the one that asks. The script gets only the variables in `PREVIEW_UPDATE_ENVIRONMENT`.
 - **An installer that breaks off** half way gets the programs from before put back, and they run. When all the new ones are in and do not run, the last
   line says why, and names the folder the old ones are in (`~/.ferretry-before-<date>.programs`).
@@ -243,6 +243,8 @@ bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubuserconte
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them. All these folders hold your logins and secrets, so Ferretry's file views refuse them like the Ferretry folder itself.
+
+**Large files stay out of the copy.** A file you sent to a ferret that is bigger than 32 MiB, and an upload that is not finished, are not copied: the copy would take as long as the file is big, and ask for twice its room. They stay in your Ferretry folder, and the update says how many there are before it copies. When you go back, they move over to the older data by a rename (no second copy, no second name), before anything starts: from every folder called …-newer-… of this folder, the newest first. A ferret that was made after the copy keeps its files in the …-newer-… folder, and a name that is there already stays as it is. If one move fails, going back goes on, and the last line names the folder and how many files still lie there. If you make a …-newer-… folder your home again by hand, move the large files over the same way: `mv -T <that folder>/state/ferrets/sessions/<ferret>/attachments/large/<id> <your folder>/state/ferrets/sessions/<ferret>/attachments/large/<id>`, for each id, with Ferretry off. A copy made by an older line holds them still, and goes back as it was.
 
 The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.
 

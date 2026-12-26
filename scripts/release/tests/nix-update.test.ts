@@ -23,6 +23,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
+import { largeFileRows, type Ran } from './large-files.ts';
 
 // The script refuses every other system before it does anything.
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
@@ -209,6 +210,12 @@ const machine = (made: Machine = {}) => {
       symlinkSync('profile-9-link', join(profiles, 'profile'));
     },
     cleanOldGenerations: (): void => rmSync(join(profiles, 'profile-7-link')),
+    failMove: (word: string): void =>
+      stub('mv', `case "$*" in *${word}*) exit 1 ;; esac; exec '${Bun.which('mv') ?? '/bin/mv'}' "$@"`),
+    restoreMove: (): void => {
+      rmSync(join(bin, 'mv'), { force: true });
+      symlinkSync(Bun.which('mv') ?? '/usr/bin/mv', join(bin, 'mv'));
+    },
   };
 };
 
@@ -931,4 +938,20 @@ test('a download cut at any line does nothing and says so', () => {
     expect(ran.exitCode).not.toBe(0);
     expect(it.calls()).toEqual([]);
   }
+});
+
+const ranOf = (ran: { readonly code: number; readonly out: string; readonly err: string }): Ran => {
+  const text = `${ran.out}${ran.err}`;
+  return { code: ran.code, text, last: text.trim().split('\n').at(-1) ?? '' };
+};
+largeFileRows(describe, test, options => {
+  const it = machine(options?.freeKb === undefined ? {} : { freeKb: options.freeKb });
+  return {
+    home: it.home,
+    roomBase: 0,
+    update: () => ranOf(it.run(['update'])),
+    back: () => ranOf(it.run(['back'], '\n')),
+    failMove: it.failMove,
+    restoreMove: it.restoreMove,
+  };
 });
