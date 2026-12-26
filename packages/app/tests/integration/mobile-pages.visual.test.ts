@@ -32,6 +32,97 @@ let origin = '';
 /** The scene: the real app built once (cached by its inputs) and served by the shared helper. */
 const sceneHost = visualScene({ entry: scene });
 
+/**
+ * THE ONE INBOX WITHOUT AN AGENDA, and the Agenda switch thrown while the page is open, over the same scene: with the Agenda off the Inbox is the
+ * core's plain list under the same name; switched off and on again with no reload the page changes by itself, the menu keeps ONE Inbox entry and
+ * it leads to the page that is there. These checks run as steps INSIDE the places case below (the browser tests stay as many as the cap allows).
+ * With `FY_INBOXOFF_SHOTS_DIR` set the pictures are kept.
+ */
+const offScene = visualScene({ entry: scene, shots: 'INBOXOFF' });
+const WITH_AGENDA = '[data-asks-page]';
+const WITHOUT_AGENDA = '[data-waiting-on-you]';
+const offChecks: Array<() => Promise<unknown>> = [];
+const check = (_name: string, run: () => Promise<unknown>): void => {
+  offChecks.push(run);
+};
+
+for (const [width, look, mode, query] of [
+  [390, 'studio', 'light', 'theme=studio-light'],
+  [390, 'paint', 'light', 'theme=watercolour-light&style=paint'],
+  [390, 'paint', 'dark', 'theme=watercolour-dark&style=paint'],
+  [1280, 'paint', 'light', 'theme=watercolour-light&style=paint'],
+] as const)
+  check(`is the plain list under the name Inbox, at ${width} ${look} ${mode}`, () =>
+    offScene.open({ width, scheme: mode }, async (page, run) => {
+      await run.goto(`/d/ws/agenda?agenda=off&${query}`);
+      await page.waitForSelector(WITHOUT_AGENDA, { timeout: 60_000 });
+      expect(await page.locator(WITH_AGENDA).count()).toBe(0);
+      expect((await page.locator(`${WITHOUT_AGENDA} h1`).first().innerText()).trim()).toBe('Inbox');
+      expect(await page.locator(WITHOUT_AGENDA).innerText(), 'nothing on it speaks of an agenda').not.toContain(
+        'Agenda',
+      );
+      await settled(page);
+      await run.shot(page, `off-${look}-${width}-${mode}`);
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
+check('follows the switch on -> off -> on with no reload: the page changes, the menu keeps one Inbox entry', () =>
+  offScene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+    const goInApp = async (path: string) => {
+      await page.evaluate(target => {
+        window.history.pushState({}, '', target);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, path);
+      await page.waitForTimeout(800);
+    };
+    /** Where the menu's one Inbox entry leads, read from the ferret list with the drawer open. */
+    const entry = async (): Promise<string | null> => {
+      await goInApp('/d/ws/ferrets');
+      await page.click('button[aria-label="Menu"]');
+      await page.waitForSelector('nav[data-nav="dock"] .fy-nav__item');
+      const items = page.locator('nav[data-nav="dock"] .fy-nav__item', { hasText: 'Inbox' });
+      expect(await items.count(), 'one Inbox entry, never two').toBe(1);
+      const href = await items.first().evaluate(node => (node.closest('a') ?? node).getAttribute('href'));
+      await page.keyboard.press('Escape');
+      return href;
+    };
+    const waitEntry = async (ending: RegExp): Promise<string | null> => {
+      let href = await entry();
+      for (let tries = 0; tries < 10 && !ending.test(href ?? ''); tries += 1) {
+        await page.waitForTimeout(500);
+        href = await entry();
+      }
+      return href;
+    };
+    await run.goto('/d/ws/agenda?theme=studio-light');
+    await page.waitForSelector(WITH_AGENDA, { timeout: 60_000 });
+    await settled(page);
+    await run.shot(page, 'switch-1-on-390');
+    await page.evaluate(() => {
+      (window as unknown as { __noReload: boolean }).__noReload = true;
+    });
+
+    // The Inbox page is OPEN when the Agenda is switched off: it becomes the plain list by itself.
+    await page.evaluate(() => (window as unknown as { __switchAgenda: (on: boolean) => void }).__switchAgenda(false));
+    await page.waitForSelector(WITHOUT_AGENDA, { timeout: 30_000 });
+    expect(await page.locator(WITH_AGENDA).count()).toBe(0);
+    await settled(page);
+    await run.shot(page, 'switch-2-off-390');
+    expect(await waitEntry(/\/inbox$/u), 'the one entry leads to the page without an Agenda').toMatch(/\/inbox$/u);
+
+    await page.evaluate(() => (window as unknown as { __switchAgenda: (on: boolean) => void }).__switchAgenda(true));
+    expect(await waitEntry(/\/agenda$/u), "the one entry leads to the Agenda's Inbox again").toMatch(/\/agenda$/u);
+    await goInApp('/d/ws/agenda');
+    await page.waitForSelector(WITH_AGENDA, { timeout: 30_000 });
+    expect(await page.locator(WITHOUT_AGENDA).count()).toBe(0);
+    await settled(page);
+    await run.shot(page, 'switch-3-on-again-390');
+    expect(await page.evaluate(() => (window as unknown as { __noReload?: boolean }).__noReload)).toBe(true);
+    expect(run.errors).toEqual([]);
+  }),
+);
+
 beforeAll(async () => {
   browser = await sharedChromium();
   origin = sceneHost.origin();
@@ -188,15 +279,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
             }),
           };
         });
-        expect(seen.cells.map(cell => cell.text)).toEqual([
-          'Ferrets',
-          'Agenda',
-          'Waiting on you',
-          'Board',
-          'Projects',
-          'Insights',
-          'Settings',
-        ]);
+        expect(seen.cells.map(cell => cell.text)).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'Settings']);
         for (const cell of seen.cells) {
           expect(cell.height, `${cell.text} is a finger tall`).toBeGreaterThanOrEqual(44);
           expect(cell.width, `${cell.text} is a finger wide`).toBeGreaterThanOrEqual(40);
@@ -207,6 +290,7 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
       } finally {
         await close();
       }
+      await Promise.all(offChecks.map(run => run()));
     });
 });
 

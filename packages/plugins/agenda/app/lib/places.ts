@@ -13,10 +13,10 @@ import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
 import { actsOnAnswer } from './answer-acts.ts';
-import { questionsFirst } from './group-asks.ts';
+import { needsYouCount, questionsFirst } from './group-asks.ts';
 import { isHeldChange } from './held-change.ts';
 
-export const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
+const PLACES = ['requests', 'inbox', 'topics', 'log'] as const;
 export type Place = (typeof PLACES)[number];
 
 export const PLACE_LABELS: Readonly<Record<Place, string>> = {
@@ -47,15 +47,8 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
 /** The topics you follow. */
 export const TOPICS_QUERY: AskQuery = { state: ['open'], type: ['topic'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
+/** Closed agendas, newest first: the Inbox's Done filter. */
 export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Archived topics, newest first: the Log's second source. */
-export const ARCHIVED_QUERY: AskQuery = {
-  state: ['archived'],
-  type: ['topic'],
-  sort: '-at',
-  limit: AGENDA_FIRST_PAGE,
-};
 
 // ─── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -84,7 +77,7 @@ export const INBOX_FILTERS = ['needs', 'updates', 'later', 'done'] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 export const INBOX_FILTER_LABELS: Readonly<Record<InboxFilter, string>> = {
-  needs: 'Needs an answer',
+  needs: 'Needs you',
   updates: 'Updates',
   later: 'Later',
   done: 'Done',
@@ -96,7 +89,7 @@ const openFilterOf = (row: AskRow): Exclude<InboxFilter, 'done'> =>
 
 const isInboxRow = (row: AskRow): boolean => row.state === 'open' && row.type !== 'topic' && !isRequest(row);
 
-/** The rows under one open filter, in the order the page gave them; under Needs an answer the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
+/** The rows under one open filter, in the order the page gave them; under Needs you the Got its stand after the questions. `done` reads the closed list instead: see {@link doneOf}. */
 export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 'done'>): readonly AskRow[] =>
   questionsFirst(rows.filter(row => isInboxRow(row) && openFilterOf(row) === filter));
 
@@ -120,8 +113,12 @@ export const countLabel = (count: number, cut: boolean): string =>
 
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
+/**
+ * "Needs you" counts EVERYTHING that needs an action: the items under it AND the Requests above it (the owner, 2026-12-26). It is
+ * {@link needsYouCount}, the ONE rule the nav badge and the chip above the message box count by, so the three never differ.
+ */
 export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({
-  needs: inboxRows(rows, 'needs').length,
+  needs: needsYouCount(rows),
   updates: inboxRows(rows, 'updates').length,
   later: inboxRows(rows, 'later').length,
 });

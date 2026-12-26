@@ -1,6 +1,6 @@
 /**
- * WHO TESTS THE WORDS OF EVERY RAISER. `notice-raisers.test.ts` finds each production file that raises something for the owner (by
- * what a raise looks like, `notice-raisers.ts`) and refuses one that is in no row below, with the sentence of what to do.
+ * WHO TESTS THE WORDS OF EVERY RAISER, over the whole house: it names files of many plugins, so it stands in no package's tests.
+ * `notice-raisers.test.ts` finds each production file that raises something for the owner (by what a raise looks like, `raisers.ts`) and refuses one that is in no row below, with the sentence of what to do.
  *
  * A row is TRUE only while its test file exists, runs words through the checker (`StubAsksV2`, which checks every raise a daemon part
  * makes, or `checkNoticeWords` / `noticeWordFaults`) and says which raiser it is about (it imports the raiser, or names the `via`
@@ -31,6 +31,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     via: 'stopBuzzWords',
   },
   [`${P}plugins/agenda/daemon/lib/buzz-service.ts`]: { tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`] },
+  [`${P}plugins/browsers/daemon/chrome-question/service.ts`]: {
+    tests: [`${P}plugins/browsers/tests/unit/chrome-question/service.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
     tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
   },
@@ -264,5 +267,5 @@ export const NOT_RAISERS: Readonly<Record<string, string>> = {
 /** Raisers with no test of their words. EMPTY, and it stays so: a new raiser gets a row of {@link COVERED} with its test instead. */
 export const PENDING: Readonly<Record<string, string>> = {};
 
-/** Raisers that cut a text the owner reads with slice or clipText (the scan in `contract-text.test.ts`). EMPTY, and it stays so: use `clipAtWord` or `clipLines`. */
+/** Raisers that cut a text the owner reads with slice or clipText (the scan in `notice-raisers.test.ts`). EMPTY, and it stays so: use `clipAtWord` or `clipLines`. */
 export const CUT_PENDING: Readonly<Record<string, string>> = {};

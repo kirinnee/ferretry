@@ -298,13 +298,14 @@ describe('S47 the held root answers a name verdict for output the walk never see
           '.ferretry/state/vault/vault.key',
           '.ferretry/never-made.txt',
           '.ferretry-before-2026-01-01-0000/x',
+          '.ferretry-newer-20260102-030405/state/vault/vault.key',
           'sibling.txt',
           'project/a.ts',
           'project/deleted.ts',
           'gone/deeper/still.ts',
           '',
         ]),
-      ).toEqual([true, true, true, true, false, false, false, false, false]);
+      ).toEqual([true, true, true, true, true, false, false, false, false, false]);
     } finally {
       await pinned.close();
     }

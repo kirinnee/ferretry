@@ -26,4 +26,4 @@ export function RouterProvider({
 
 /** Also here so a browser scene, which cannot import the whole testing index, can set a view's place (grants) by hand. */
 export { WithViewPlace } from '../shell/view-place.tsx';
-export { CloseOverlayProvider, PageCoveredProvider } from '../shell/overlay-layers.tsx';
+export { CloseOverlayProvider, OpenOverProvider, PageCoveredProvider } from '../shell/overlay-layers.tsx';

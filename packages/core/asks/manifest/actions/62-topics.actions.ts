@@ -72,64 +72,8 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
 
 export default manifestFragment({
   cli: [
-    verb('topic new', {
-      withPlugin: 'topics',
-      summary: 'create a topic: premise, context and free-form tabs, from a file (refused when an open topic is near)',
-      args: [],
-      options: [
-        FILE,
-        { flag: '--new', help: 'it is a different topic from the near open one that refused it (needs --reason)' },
-        { flag: '--reason <why>', help: 'with --new: why it is a different topic' },
-      ],
-    }),
-    verb('topic show <id>', {
-      withPlugin: 'topics',
-      summary: 'print a topic and the agendas open on it (--changes: what its last rewrite changed)',
-      args: [ID],
-      options: [AS_FILE, CHANGES],
-    }),
-    verb('topic put <id>', {
-      withPlugin: 'topics',
-      summary:
-        'replace the whole topic with the edited file `topic show <id> --yaml` printed (refused if it changed since)',
-      args: [ID],
-      options: [FILE],
-    }),
-    verb('topic autonomy <id> <value>', {
-      withPlugin: 'topics',
-      summary: 'owner: set own (including merge grant) or ask for this topic',
-      args: [ID, { name: 'value', help: 'own or ask' }],
-      options: [],
-    }),
-    verb('topic pin <id> <text>', {
-      withPlugin: 'topics',
-      summary: 'owner: pin a suggestion on the topic',
-      args: [ID, { name: 'text', help: 'one line, at most 200 characters' }],
-      options: [],
-    }),
-    verb('topic unpin <id> <pin-id>', {
-      withPlugin: 'topics',
-      summary: 'owner: remove a pinned suggestion',
-      args: [ID, { name: 'pin-id', help: 'the pinned suggestion id from topic show' }],
-      options: [],
-    }),
-    verb('topic ls', {
-      withPlugin: 'topics',
-      summary: 'list the open topics (inside a ferret: yours first with their open items, then how many are others)',
-      args: [],
-      options: [],
-    }),
+    // The topic's own verbs (`fy topic new|show|put|ls|items|autonomy|pin|unpin`) are Topics' (`plugins/topics/manifest.ts`).
     ...agendaVerbs('topic agenda'),
-    verb('topic agenda ls', {
-      withPlugin: 'agenda',
-      summary: 'list the agendas on a topic, newest first',
-      args: [],
-      options: [
-        { flag: '--topic <id>', help: 'the topic, like A12' },
-        { flag: '--state <state>', help: 'only this state, like open or closed' },
-        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
-      ],
-    }),
     ...agendaVerbs('agenda doc'),
     // Requests (Work wiring E24b): the owner's stack, and the end of one whose cause ended.
     verb('request ls', { summary: 'list the open Requests, soonest expiry first (owner)', args: [], options: [] }),

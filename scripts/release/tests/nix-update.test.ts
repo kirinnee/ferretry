@@ -22,6 +22,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
 
 // The script refuses every other system before it does anything.
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
@@ -657,6 +658,8 @@ describe('back', () => {
     const newer = it.beside().find(name => name.includes('-newer-')) ?? '';
     expect(it.data(newer)).toBe('new data');
     expect(it.beside().filter(name => /-before-.*\d$/u.test(name))).toHaveLength(1);
+    // Each of them holds logins and secrets, so Ferretry's file tools must refuse them as they refuse the home.
+    for (const name of it.beside()) expect(insideFence(it.home, join(it.home, '..', name)), name).toBe(true);
   });
 
   test('another change to the nix profile since the update: it still finds the build of the copy', () => {

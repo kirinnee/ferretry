@@ -68,6 +68,8 @@ export const ASKS_SCHEMA: readonly string[] = [
   // finished (a mark: the instant it was archived or last touched, then a random suffix; NULL once the reader of that mark finished): only
   // these rows are re-checked after a crash. They are columns of the ONE CREATE (never an ALTER): an existing file builds only an appended
   // tail of CREATE TABLE / INDEX / VIEW / TRIGGER statements, so an ALTER here would leave every existing asks.sqlite unopened.
+  // One read asks the documents themselves: which OPEN agendas name a ferret's tasks (`links.tasks`, `find/plans.ts`). The database looks into
+  // them and hands out rows, so it is still a list that reads no document.
   `CREATE TABLE ask_objects (
      ask_id INTEGER PRIMARY KEY, topic_id INTEGER,
      body_json TEXT NOT NULL, updated_at TEXT NOT NULL,

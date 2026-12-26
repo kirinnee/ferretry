@@ -8,8 +8,8 @@
  * installed, its launcher is one a start can run, its login is signed in with every secret it names, and its
  * quota is not used up.
  *
- * Also the order `fy new --auto` tries in the agent's mode: the ready models the routing prompt NAMES, in the
- * order it names them, then the ready model with the most headroom.
+ * Also the order `fy new --auto` starts in (`automaticOrder`): only the ready models the routing prompt NAMES and does not forbid, in the
+ * order it names them. Nothing the prompt does not name is started on its own.
  *
  * Pure: the fleet's facts and the routing prompt in, the list out.
  */
@@ -223,11 +223,15 @@ export function availableModels(
   prompt: string,
   bin: string,
 ): readonly PackModelOption[] {
-  const named = new Map<string, { readonly position: number; readonly effort?: string }>();
+  const named = new Map<string, { readonly position: number; readonly effort?: string; readonly forbidden?: true }>();
   for (const entry of namedModels(prompt, modelVocabulary(vocabulary))) {
     for (const key of [rowKey(entry.model.label), rowKey(entry.model.id)])
-      if (!named.has(key))
-        named.set(key, { position: entry.position, ...(entry.effort === undefined ? {} : { effort: entry.effort }) });
+      if (!named.has(key) || (entry.forbidden === true && named.get(key)?.forbidden !== true))
+        named.set(key, {
+          position: entry.position,
+          ...(entry.effort === undefined ? {} : { effort: entry.effort }),
+          ...(entry.forbidden === true ? { forbidden: true as const } : {}),
+        });
   }
   const groups = new Map<string, Offer[]>();
   for (const offer of facts.runtimes.flatMap(offersOf)) {
@@ -259,7 +263,8 @@ export function availableModels(
       ...(offer.runtime.label === undefined ? {} : { runtimeLabel: offer.runtime.label }),
       runtimes: new Set(group.map(entry => entry.runtime.name)).size,
       quota: chosen.quota,
-      ...(mention === undefined ? {} : { named: mention.position }),
+      ...(mention === undefined || mention.forbidden === true ? {} : { named: mention.position }),
+      ...(mention?.forbidden === true ? { forbidden: true as const } : {}),
       ...(effort === undefined ? {} : { effort }),
     };
     return chosen.refusal === undefined
@@ -277,14 +282,12 @@ export function availableModels(
 }
 
 /**
- * The order `fy new --auto` tries when the agent decides: the ready models the routing prompt names, in the
- * order it names them, then the ready model with the most headroom it does not name.
+ * The order `fy new --auto` starts in: the ready models the routing prompt NAMES and does not forbid, in the order it
+ * names them. Nothing else is ever started on its own: a model the prompt never names (or says "never" about, for its
+ * cost) is at most listed by `fy recommend` with its command. An empty order is a refusal, not a fallback.
  */
 export function automaticOrder(available: readonly PackModelOption[]): readonly PackModelOption[] {
-  const ready = available.filter(option => option.ready);
-  const named = ready
-    .filter(option => option.named !== undefined)
+  return available
+    .filter(option => option.ready && option.forbidden !== true && option.named !== undefined)
     .toSorted((left, right) => (left.named ?? 0) - (right.named ?? 0));
-  const fallback = ready.find(option => option.named === undefined);
-  return fallback === undefined ? named : [...named, fallback];
 }

@@ -26,6 +26,11 @@
  *     did not move), and a scroll that holds it without a wheel / touch / scroll
  *     key / outside press just before it carries the menu along with its trigger
  *     (decideScroll, pure + tested). With no known trigger, any scroll dismisses.
+ *   - ABOVE EVERYTHING. The menu and its outside-tap surface are drawn in the browser's TOP LAYER (a manual popover) where the
+ *     browser has one, so nothing the page draws over its chat or list (the bar under the list, the message box, a header) can
+ *     cover a row: the last waiting message's menu used to open with Cancel under the Agenda button and Copy text under the
+ *     box. The element stays where it is in the page (theme, swatches, Escape layers and dialogs read it from there). Without a
+ *     popover (an older browser) it is drawn as it always was.
  *   - THE NATIVE MENU IS NOT GLOBALLY SUPPRESSED. The trigger sites decide when
  *     to preventDefault the browser's own contextmenu; this component only draws
  *     the replacement once they ask for it.
@@ -82,6 +87,8 @@ export interface ContextMenuItem {
 export interface MenuAnchor {
   readonly x: number;
   readonly y: number;
+  /** The trigger's right edge: a menu with no room to open rightwards ends there, under its button, and not at `x`. */
+  readonly end?: number;
 }
 
 export interface MenuSize {
@@ -117,7 +124,7 @@ export function clampMenuPosition(
 ): MenuPosition {
   let left = anchor.x;
   let top = anchor.y;
-  if (left + size.width + margin > viewport.width) left = anchor.x - size.width;
+  if (left + size.width + margin > viewport.width) left = (anchor.end ?? anchor.x) - size.width;
   if (top + size.height + margin > viewport.height) top = anchor.y - size.height;
   const maxLeft = Math.max(margin, viewport.width - size.width - margin);
   const maxTop = Math.max(margin, viewport.height - size.height - margin);
@@ -211,6 +218,46 @@ export function filterMenuItems(items: readonly ContextMenuItem[], query: string
   }
   return kept;
 }
+
+/** Whether this browser has the top layer for a popover: the layer is shown by hand (`showPopover`) and never dismisses itself. */
+const hasTopLayer = (): boolean =>
+  typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
+
+/** Whether the browser has this layer in its top layer now (a browser that cannot say has it not). */
+function inTopLayer(node: HTMLElement): boolean {
+  try {
+    return node.matches(':popover-open');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Put the layer of an open menu into the top layer; a layer that is shown already is left alone. A browser that refuses loses the
+ * popover mark: a holder with the mark that is not shown is hidden by the browser, without it the menu is drawn in the page, as before.
+ */
+function showInTopLayer(node: HTMLElement | null): void {
+  if (node === null || !hasTopLayer() || !node.hasAttribute('popover') || inTopLayer(node)) return;
+  try {
+    node.showPopover();
+  } catch {
+    node.removeAttribute('popover');
+  }
+}
+
+/** What the top layer's own box looks like: no box at all (the browser gives a popover a margin, an edge, a fill and a size). */
+const TOP_LAYER_BOX = {
+  position: 'fixed',
+  inset: 0,
+  width: '100vw',
+  height: '100vh',
+  margin: 0,
+  padding: 0,
+  border: 0,
+  background: 'transparent',
+  overflow: 'visible',
+  pointerEvents: 'none',
+} as const;
 
 /** The size of what is visible now: the visual viewport when there is one (a keyboard shortens it), else the window. */
 function readViewport(): { readonly width: number; readonly height: number } {
@@ -427,6 +474,19 @@ export function ContextMenu({
     if (target && typeof target.focus === 'function' && document.contains(target)) target.focus();
   }, [open]);
 
+  // Open, the layer goes into the top layer in the same commit that draws it, so it is never seen below the page.
+  const topLayer = hasTopLayer();
+  const layerNode = useRef<HTMLDivElement | null>(null);
+  const layerRef = useCallback((node: HTMLDivElement | null) => {
+    layerNode.current = node;
+    showInTopLayer(node);
+  }, []);
+  // The ref runs once. If React moves the holder while the menu is open (a waiting line changes its place) the browser takes the
+  // layer out of the top layer by itself; after every render it is put back. A layer that is shown is not touched.
+  useLayoutEffect(() => {
+    if (open) showInTopLayer(layerNode.current);
+  });
+
   if (!open) return null;
 
   const activate = (item: ContextMenuItem) => {
@@ -495,7 +555,11 @@ export function ContextMenu({
   };
 
   return (
-    <>
+    <div
+      ref={layerRef}
+      data-context-menu-layer=""
+      {...(topLayer ? { popover: 'manual' as const, style: TOP_LAYER_BOX } : { className: 'contents' })}
+    >
       {/*
         Outside-dismiss surface. A real button so a tap or a keyboard activation
         both close, and a reader meets something named. It does NOT restore
@@ -516,7 +580,7 @@ export function ContextMenu({
             ? undefined
             : { left: -frame.x, top: -frame.y, right: 'auto', bottom: 'auto', width: '100vw', height: '100vh' }
         }
-        className="fixed inset-0 z-50 cursor-default"
+        className="pointer-events-auto fixed inset-0 z-50 cursor-default"
       />
       <div
         ref={menuRef}
@@ -533,7 +597,7 @@ export function ContextMenu({
           // below its trigger (never less than half the screen) instead of flipping up over the button that opened it.
           maxHeight: `min(calc(100dvh - 16px), max(50dvh, calc(100dvh - ${Math.round(anchorY)}px - 16px)))`,
         }}
-        className="kt-popover fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
+        className="kt-popover pointer-events-auto fixed z-50 min-w-[196px] max-w-[min(280px,calc(100vw-16px))] overflow-y-auto overflow-x-hidden p-1 font-ui"
       >
         {filterLabel === undefined ? null : (
           <div className="sticky top-0 z-10 -mx-1 -mt-1 mb-1 flex items-center gap-1 border-b border-border-soft bg-surface px-2">
@@ -617,6 +681,6 @@ export function ContextMenu({
           </Fragment>
         ))}
       </div>
-    </>
+    </div>
   );
 }

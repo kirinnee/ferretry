@@ -1,5 +1,51 @@
-import { implementCli } from '@ferretry/kernel/manifest';
+import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { TopicsController } from './lib/topics.ts';
 
-/** Topics' CLI half: no verb of its own yet (`fy topic …` is still declared and run by Asks; it moves in the next piece). */
-export default implementCli(manifest, { build: () => ({}) });
+const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+
+/**
+ * Topics' CLI half: `fy topic new|show|put|ls|autonomy|pin|unpin|items`. Each is a few calls on the topic's own routes (`/v1/topics…`) and,
+ * for the items on a topic, Asks' list of items. A failure is its sentence with exit 1. The verbs of an item written as a whole document
+ * (`fy topic agenda …`, `fy agenda doc …`) are the Agenda's and stay with it.
+ */
+export default implementCli(manifest, {
+  build(ctx) {
+    const { client, io } = ctx;
+    const terminal = {
+      success: (message: string) => io.out(`${message}\n`),
+      readFile: async (path: string) => {
+        if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
+        return await ctx.readText(path);
+      },
+    };
+    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
+    const ferret = text(ctx.env?.FY_SESSION_ID);
+    const run =
+      (act: (c: TopicsController, invocation: VerbInvocation) => Promise<void>) =>
+      async (invocation: VerbInvocation): Promise<number> => {
+        try {
+          await act(new TopicsController(client as never, terminal, ferret === undefined, ferret), invocation);
+          return 0;
+        } catch (error) {
+          io.err(`${error instanceof Error ? error.message : String(error)}\n`);
+          return 1;
+        }
+      };
+    const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
+    const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
+    return {
+      verbs: {
+        'topic new': run((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
+        'topic show <id>': run((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
+        'topic put <id>': run((c, v) => c.putTopic(id(v), word(v, 'file'))),
+        'topic ls': run(c => c.listTopics()),
+        'topic items <id>': run((c, v) => c.listItems(id(v), word(v, 'state'), word(v, 'before'))),
+        'topic autonomy <id> <value>': run((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
+        'topic pin <id> <text>': run((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
+        'topic unpin <id> <pin-id>': run((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
+      },
+    };
+  },
+});

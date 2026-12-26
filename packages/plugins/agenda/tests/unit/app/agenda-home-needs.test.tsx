@@ -124,7 +124,7 @@ describe('the lines Agenda draws', () => {
     const rows = Array.from({ length: 6 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` }));
     const lines = homeNeedLines(rows, ferret => ferret);
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
-    expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Agenda', to: { kind: 'agenda' } });
+    expect(lines.at(-1)).toMatchObject({ title: '2 more ferrets ask you', act: 'Open Inbox', to: { kind: 'agenda' } });
   });
 
   it('says "1 more ferret asks you" for a single one over the cap', () => {
@@ -135,6 +135,18 @@ describe('the lines Agenda draws', () => {
   it('says "1 more notice waits for you" for a single one over the cap', () => {
     const own = (n: number) => row(n, { from: undefined, type: 'notice' });
     expect(homeNeedLines([1, 2, 3, 4, 5].map(own), name).at(-1)?.title).toBe('1 more notice waits for you');
+  });
+
+  it('gives no exact number, and never ends in silence, when more pages wait behind the rows', () => {
+    const last = (rows: Parameters<typeof homeNeedLines>[0]) =>
+      homeNeedLines(rows, name, { loginsDraws: false, wardenDraws: true, cut: true }).at(-1)?.title;
+    const ferret = (n: number) => row(n, { from: `ferret-${String(n)}` });
+    const notice = (n: number) => row(n, { from: undefined, type: 'notice' });
+    expect(last([1, 2, 3, 4, 5].map(ferret))).toBe('1+ more ferrets ask you');
+    expect(last([1, 2, 3, 4, 5].map(notice))).toBe('1+ more notices wait for you');
+    expect(last([ferret(1)])).toBe('More waits in the Inbox');
+    // Nothing drawn: the panel looks further by itself before anyone says anything.
+    expect(last([])).toBeUndefined();
   });
 
   it('draws the machine’s own notices, never Warden’s, cut on the same cap', () => {
@@ -285,7 +297,7 @@ describe('the panel', () => {
     const view = await draw(Array.from({ length: 6 }, (_, at) => row(at + 1, { from: `ferret-${String(at + 1)}` })));
     expect(view.titles()).toHaveLength(HOME_NEEDS_CAP + 1);
     expect(view.total()).toBe(`${String(HOME_NEEDS_CAP + 1)}|read|`);
-    await click(view.root, { text: 'Open Agenda' });
+    await click(view.root, { text: 'Open Inbox' });
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });
 
@@ -438,7 +450,7 @@ describe('what Warden draws and what it does not (round 4)', () => {
       name,
     );
     expect(lines).toHaveLength(HOME_NEEDS_CAP + 1);
-    expect(lines.at(-1)).toMatchObject({ title: '2 more approvals wait for you', act: 'Open Agenda' });
+    expect(lines.at(-1)).toMatchObject({ title: '2 more approvals wait for you', act: 'Open Inbox' });
   });
 
   it('counts an approval of Warden’s on the page, and answers it from the line', async () => {
