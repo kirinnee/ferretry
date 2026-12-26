@@ -530,6 +530,7 @@ export function buildReading(deps: {
       cancelWarm();
       cancelIndexWarm();
       cancelTitleSweep();
+      attachments.stop();
       // Every transcript handle the reader opened is closed with the daemon (a harness would close an idle one in a
       // minute; the one consumer does not wait for that).
       void reader.close();

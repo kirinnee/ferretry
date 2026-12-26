@@ -82,6 +82,7 @@ import type {
   FerretTurnAuthor,
   FerretTurnDocument,
   FerretTurnWritten,
+  FerretAttachmentsRoot,
   FerretTurns,
   FerretPrompt,
   MoveFailure,
@@ -497,6 +498,8 @@ export interface FerretSessionPort extends SessionLaunchReads {
   assign?(ferret: FerretId, prompt: string): Promise<string>;
   /** This ferret's `attachments/` folder, named before the planner writes it. Unbound: attached starts refuse. */
   attachmentsFolder?(ferret: FerretId): Promise<string>;
+  /** Additive: the ferret's attachments folder as a scoped root, and the room left on its disk. Unbound: no large file. */
+  attachmentsRoot?(ferret: FerretId): Promise<FerretAttachmentsRoot>;
   /** A delivered attachment proved through its own scope's no-follow descriptors; no path from message text. */
   attachmentFile?(ferret: FerretId, attachmentId: string, filename: string): Promise<string | undefined>;
   /**

@@ -5,14 +5,15 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { decryptPdfInMemory } from './adapters/decrypt-pdf.ts';
 import { StateAttachmentOriginals } from './adapters/originals.ts';
 import { AttachmentStore, ferretScopedAttachments } from './lib/ferret-attachments.ts';
+import { buildLargeFiles } from './large/index.ts';
 import { downloadRoute, lockRoute, unlockRoute, uploadRoute } from './routes.ts';
 export * from './lib/index.ts';
 
 export interface AttachmentsNeeds {
   readonly state: Pick<StatePort, 'read' | 'write' | 'list' | 'remove'>;
   readonly workers: Pick<WorkersPort, 'start'>;
-  readonly clock: Pick<Clock, 'now' | 'nowMs' | 'after'>;
-  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly clock: Pick<Clock, 'now' | 'nowMs' | 'after' | 'every'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'turns'>;
 }
 
 /** The attachments: the store (durable originals, process-local plaintext), its four routes and the release of a ferret's plaintext. */
@@ -29,10 +30,12 @@ export function buildAttachments(needs: AttachmentsNeeds) {
     store,
     async ferret => (await needs.ferrets.get(ferret as FerretId)) !== undefined,
   );
+  const large = buildLargeFiles({ state: needs.state, clock: needs.clock, ferrets: needs.ferrets, store });
   return {
     store,
     scoped,
     routes: {
+      ...large.routes,
       'POST /v1/ferrets/:ferretId/attachments': uploadRoute(scoped),
       'GET /v1/ferrets/:ferretId/attachments/:attachmentId': downloadRoute(scoped),
       'POST /v1/ferrets/:ferretId/attachments/:attachmentId/unlock': unlockRoute(scoped),
@@ -40,5 +43,6 @@ export function buildAttachments(needs: AttachmentsNeeds) {
     },
     /** Zeroes and forgets every plaintext a ferret holds: called when it stops or is gone. */
     release: (ferret: string): void => store.releaseFerret(ferret),
+    stop: large.stop,
   } as const;
 }

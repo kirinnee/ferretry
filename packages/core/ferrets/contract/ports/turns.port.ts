@@ -1,4 +1,4 @@
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 
 /**
@@ -50,10 +50,23 @@ export interface FerretTurns {
    * stored attachments. Any file named outside it is not this ferret's, whatever the document says.
    */
   attachmentsFolder?(): Promise<string>;
+  /**
+   * Additive (files of any size): THIS ferret's `attachments/` folder as a root handle scoped to that folder alone, where a
+   * large file is written in pieces and read in ranges, and the room its disk still has (`undefined` when it cannot be read).
+   */
+  attachmentsRoot?(): Promise<FerretAttachmentsRoot>;
   /** A delivered copy proved through the no-link attachment scope, or none. Only bare, unencoded components. */
   attachmentFile?(attachmentId: string, filename: string): Promise<string | undefined>;
   /** Additive (#45 BG-051, today's `clearMarkers`): clears the completion markers a previous turn left. */
   clearMarkers?(): Promise<void>;
+}
+
+/** A ferret's own `attachments/` folder, as {@link FerretTurns.attachmentsRoot} hands it over. */
+export interface FerretAttachmentsRoot {
+  readonly root: RootHandle;
+  /** The absolute folder, for the agent's path only. */
+  readonly folder: string;
+  readonly freeBytes: () => Promise<number | undefined>;
 }
 
 /** A turn document Ferrets wrote: its number and the absolute file the agent is pointed at. */

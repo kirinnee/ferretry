@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Log, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { FERRET_READABLE_FOLDERS, FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
@@ -88,6 +89,8 @@ export interface SessionFilesDeps {
    */
   readonly seed?: (ferret: SessionId) => Omit<SessionDocumentSeed, 'turn'> | undefined;
   readonly log: Pick<Log, 'warn'>;
+  /** The bytes a writer could still put on the disk of this absolute folder (the kernel's host fact), or `undefined`. */
+  readonly diskFreeBytes?: (folder: string) => Promise<number | undefined>;
 }
 
 /** The folder of a ferret's own session folder its opening attachments are written to (one of `FERRET_READABLE_FOLDERS`). */
@@ -312,6 +315,17 @@ export class SessionFiles {
         const named = this.root(parseSessionId(ferret)).resolve(ATTACHMENTS_FOLDER);
         if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
         return named.value;
+      },
+      attachmentsRoot: async ferret => {
+        const id = parseSessionId(ferret);
+        const named = this.root(id).resolve(ATTACHMENTS_FOLDER);
+        if (!named.ok) throw new Error('the attachments folder of this ferret could not be named');
+        // The room is read on the ferret's own session folder, which exists while the ferret does (the attachments folder is made by its first file).
+        return {
+          root: this.attachmentsRoot(id),
+          folder: named.value,
+          freeBytes: async () => await this.deps.diskFreeBytes?.(dirname(named.value)),
+        };
       },
       attachmentFile: async (ferret, attachmentId, filename) => {
         if (!/^[\w-]+$/u.test(attachmentId) || !/^[\w.-]+$/u.test(filename) || filename === '.' || filename === '..')

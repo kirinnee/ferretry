@@ -5,6 +5,7 @@ import { FinderFileSchema, LinksFileSchema } from './wire-link.ts';
 import { QuestionSchema } from './wire-question.ts';
 import { PromptWaitRecordSchema } from './wire-prompt.ts';
 import { SegmentMessageSchema } from '@ferretry/core-mailbox/contract';
+import { ATTACHMENT_LARGE_STATE, ATTACHMENT_UPLOAD_STATE } from './wire-uploads.ts';
 
 /** An opaque or secret file is bytes the kernel never parses: the schema types the port, it checks nothing. */
 const BYTES = z.instanceof(Uint8Array);
@@ -271,6 +272,8 @@ export const CONVERSATION_STATE = [
   DRAFTS_STATE,
   ATTACHMENT_ORIGINAL_STATE,
   ATTACHMENT_MANIFEST_STATE,
+  ATTACHMENT_LARGE_STATE,
+  ATTACHMENT_UPLOAD_STATE,
   RENDER_META_STATE,
   RENDER_PAYLOAD_STATE,
   LINKS_STATE,
