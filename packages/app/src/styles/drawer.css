@@ -299,6 +299,28 @@
   right: 4px;
   margin-left: 0;
 }
+/* J5 (UI pass, 26 Dec 2026): the count over a bottom icon (the Inbox's "10") sits on the icon's top right CORNER, outside its tray: 16px high, its
+   left edge at the icon's right third (the icon is centred in its cell), a 2px ring in the colour of the ground it stands on so it reads
+   against the icon under it. It used to sit 4px from the cell's right edge and covered the icon's right half. */
+.fy-nav--dock-icons {
+  --badge-ring: var(--bar-bg);
+}
+.fy-drawer--overlay .fy-nav--dock-icons {
+  --badge-ring: var(--surface);
+}
+.fy-nav--dock-icons .fy-nav__badge {
+  top: 2px;
+  right: auto;
+  left: calc(50% + 3px);
+  box-sizing: border-box;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  box-shadow: 0 0 0 2px var(--badge-ring);
+  font-size: calc(var(--fy-text-scale, 1) * 0.6875rem);
+  font-weight: 600;
+  line-height: 16px;
+}
 /* A finger needs a 44px cell (design-system.css floors every link under a coarse pointer). The icons STAY ONE ROW: a fifth place
    wrapped onto a second row at 390px when this was a grid of four. The row runs to the drawer's edges (its side padding is
    given back, and there is no gap), so five places are 56px cells and even seven stay 44px or more in a 320px drawer. */

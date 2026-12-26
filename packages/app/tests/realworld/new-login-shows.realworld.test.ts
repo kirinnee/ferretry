@@ -168,3 +168,52 @@ for (const [index, phase] of phases.entries()) {
     expect(seen.logins).toBeLessThanOrEqual(6);
   });
 }
+
+/** A change to a login that is ALREADY listed, the way `fy login` makes one: staged, then applied. */
+const changeLogin = async (change: Record<string, unknown>): Promise<void> => {
+  const staged = await world.adminCall('POST', '/v1/logins/changes', change);
+  if (staged.status !== 200)
+    throw new Error(`staging ${String(change.kind)} answered ${staged.status}: ${staged.text.slice(0, 300)}`);
+  const changeId = (JSON.parse(staged.text) as { id: string }).id;
+  const applied = await world.adminCall('POST', `/v1/logins/changes/${changeId}/apply`, {});
+  if (applied.status !== 200)
+    throw new Error(`applying ${String(change.kind)} answered ${applied.status}: ${applied.text.slice(0, 300)}`);
+};
+
+// A login that is ALREADY listed (with its runtime) changes elsewhere, signed out and then signed in again: the pages that were open
+// read again with no reload and no timer, a few reads and never a storm. This world has no tool a runtime can launch with, so what is
+// proved is that each page HEARD it and the runtime's card stayed; the tile itself is proved by the unit rows of each screen.
+for (const [index, phase] of [phases[0], phases[1]].entries()) {
+  if (phase === undefined) continue;
+  test(`${phase.name}: a listed login signed out and in again elsewhere is heard, no reload`, async () => {
+    const id = `again-${String.fromCharCode(97 + index)}`;
+    await addLogin(id);
+    await addRuntime(id, id);
+    await page.goto(at(phase.path));
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(6_000);
+    await page.evaluate(() => {
+      (window as unknown as { __stay: number }).__stay = 1;
+    });
+    world.resetCounters();
+
+    await changeLogin({ kind: 'login.signout', id }).catch(() => undefined);
+    await changeLogin({
+      kind: 'login.env',
+      id,
+      env: { ANTHROPIC_BASE_URL: 'https://another-gateway.example.test' },
+    });
+
+    const until = Date.now() + 20_000;
+    while (reads().runtimes === 0 && Date.now() < until) await page.waitForTimeout(250);
+    const seen = reads();
+    console.log(
+      `${phase.name}: ${id} changed; the page read /v1/runtimes ${seen.runtimes} time(s), /v1/logins ${seen.logins}`,
+    );
+    expect(seen.runtimes).toBeGreaterThan(0);
+    expect(seen.runtimes).toBeLessThanOrEqual(6);
+    expect(seen.logins).toBeLessThanOrEqual(8);
+    expect(await page.evaluate(() => (window as unknown as { __stay?: number }).__stay)).toBe(1);
+    if (phase.row !== undefined) expect(await page.locator(phase.row(id)).count()).toBeGreaterThan(0);
+  });
+}

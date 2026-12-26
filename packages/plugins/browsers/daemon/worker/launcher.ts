@@ -19,6 +19,7 @@ import {
   type StealthLaunch,
   BrowserControlError,
   type BrowserProfilePort,
+  RemoteLaunchFailed,
   browserEnvironment,
   type CdpEndpoint,
   type CdpTransport,
@@ -219,7 +220,12 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
   ): Promise<BrowserAutomation> {
     // Where the profile lives comes first: a remote identity needs nothing from this machine, and is never launched on it.
     const machine = this.modes.machine?.(identity);
-    if (isRemoteBrowserMachine(machine)) return await this.launchRemote(machine, identity, viewport);
+    if (isRemoteBrowserMachine(machine))
+      return await this.launchRemote(machine, identity, viewport).catch((error: unknown) => {
+        throw error instanceof BrowserControlError && error.code !== 'launch_failed'
+          ? error
+          : new RemoteLaunchFailed(error);
+      });
     // Both preconditions are checked BEFORE the profile is leased: a machine with no worker or no browser has
     // nothing to clean up, and the refusal is the one plain sentence that names the fix.
     const noWorker = this.modes.workerRefusal?.();

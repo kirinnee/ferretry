@@ -303,6 +303,14 @@
 :root .fy-browser-bar .kt-btn {
   height: var(--control-h-desktop);
 }
+/* The status card opens INSIDE the bar's row, but it is a card, not the row: its buttons (Take over, Hand back, Dismiss) keep the style's
+   own control height (the 44px floor on a phone), not the slim bar's. */
+:root .fy-browser-bar [data-browser-chip-detail] :is(button, a) {
+  min-height: var(--control-h);
+}
+:root .fy-browser-bar [data-browser-chip-detail] .kt-btn {
+  height: var(--control-h);
+}
 @container fy-browser-bar (max-width: 440px) {
   .fy-browser-bar {
     flex-wrap: nowrap;
@@ -312,8 +320,9 @@
     max-width: 5rem;
   }
   /* The status is JUST its dot: no box, border or fill (its tone is the dot's colour, the word its accessible name and its detail
-     popover); the button keeps its 28px hit area from the bar's floor above. */
-  .fy-browser-bar [data-browser-bar-part='chip'] button {
+     popover); the button keeps its 28px hit area from the bar's floor above. Only the dot's OWN button (a direct child of the chip
+     part): the detail card is drawn inside that same part, and its buttons keep their fill. */
+  .fy-browser-bar [data-browser-bar-part='chip'] > button {
     padding-inline: 0;
     border-color: transparent;
     background: transparent;
@@ -328,7 +337,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .fy-browser-bar [data-browser-bar-part='chip'] button > span[aria-hidden='true'] {
+  .fy-browser-bar [data-browser-bar-part='chip'] > button > span[aria-hidden='true'] {
     display: inline-block;
     width: calc(var(--gap-xs) * 2);
     height: calc(var(--gap-xs) * 2);
