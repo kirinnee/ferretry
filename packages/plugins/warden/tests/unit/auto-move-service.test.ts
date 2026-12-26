@@ -1,7 +1,7 @@
 import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
 import { OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
 import { describe, it } from 'bun:test';
-import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import { DEFAULT_WARDEN_CONFIG, type WardenAction, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import type { AgentJob } from '../../daemon/lib/foreign.ts';
 import {
@@ -9,6 +9,7 @@ import {
   type AutoMoveSessionMemory,
   type AutoMoveSubject,
   EMPTY_AUTO_MOVE_MEMORY,
+  loginYesKey,
   pruneAutoMoveMemory,
   recordMove,
   waitingFerrets,
@@ -23,6 +24,7 @@ import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { stopJobsNotBuilt } from '../../daemon/lib/auto-move-ports.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
 const NOW = Date.parse('2026-11-01T12:00:00.000Z');
 const MINUTE = 60_000;
@@ -161,7 +163,15 @@ interface Recorded {
   ledger: unknown;
   /** The login each ferret is on now: a move changes it, as the real move restamps the session. */
   readonly agents: Map<string, string>;
+  /** The file of the owner's Yes that wait for jobs, as the port last wrote it. */
+  waits: ApprovedWaitsFile;
+  /** Every row the mover wrote to Recent actions, in order. */
+  readonly actions: WardenAction[];
+  /** Every extra line of the question: the third thing each `propose` was handed. */
+  readonly ranOut: (string | undefined)[];
 }
+
+const NO_WAITS: ApprovedWaitsFile = { format: 1, waits: {}, ranOut: {} };
 
 function subject(
   options: {
@@ -185,6 +195,14 @@ function subject(
       standing?: number,
     ) => Promise<'raised'> | 'raised' | { readonly refused: string };
     readonly readLedger?: () => unknown;
+    /** The time (epoch ms) of an owner No, once there is one: the approvals read it as a closed rejected ask. */
+    readonly rejectedAt?: () => number | undefined;
+    /** The login the answered Yes is recorded as asked for: left out, the one that was proposed (a different one is a Yes about another move). */
+    readonly answeredTo?: string;
+    /** Wires the file of waiting Yes (in memory); the number is how many calls of `update` fail before it works. */
+    readonly waits?:
+      | true
+      | { readonly start?: ApprovedWaitsFile; readonly writesFail?: boolean; readonly readFails?: boolean };
     readonly facts?: () => Promise<typeof fleetFacts>;
     /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
     readonly refresh?: (loginIds: readonly string[]) => Promise<void> | void;
@@ -243,7 +261,13 @@ function subject(
     journal: [],
     ledger: options.ledger,
     agents: new Map([['s1', 'claude-a-wrapper']]),
+    waits: (options.waits !== undefined && options.waits !== true ? options.waits.start : undefined) ?? NO_WAITS,
+    ranOut: [],
+    actions: [],
   };
+  const waitsOptions = options.waits === undefined || options.waits === true ? {} : options.waits;
+  /** The asks the owner said Yes to: closed, with their proposal. */
+  const answered = new Map<string, { askId: string; proposal: MoveProposal; at: string }>();
   const service = new WardenAutoMoveService({
     lead: async request => {
       recorded.leads.push(request);
@@ -282,7 +306,23 @@ function subject(
       recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
     },
-    propose: async (proposal, because, reading, standing) => {
+    ...(options.waits === undefined
+      ? {}
+      : {
+          waits: {
+            read: async () => {
+              if (waitsOptions.readFails === true) throw new Error('the file is damaged');
+              return recorded.waits;
+            },
+            update: async (change: (file: ApprovedWaitsFile) => ApprovedWaitsFile) => {
+              if (waitsOptions.writesFail === true) throw new Error('the disk is full');
+              recorded.waits = change(recorded.waits);
+              return recorded.waits;
+            },
+          },
+        }),
+    propose: async (proposal, because, reading, standing, ranOut) => {
+      recorded.ranOut.push(ranOut);
       recorded.proposed.push({ ...proposal, because, ...(reading === undefined ? {} : { reading }) });
       recorded.standings.push(standing);
       const outcome = (await options.propose?.(proposal, because, reading, standing)) ?? 'raised';
@@ -322,8 +362,9 @@ function subject(
     },
     ledger: {
       read: async () => (options.readLedger === undefined ? recorded.ledger : options.readLedger()),
-      write: async memory => {
+      write: async (memory, actions) => {
         recorded.ledger = memory;
+        recorded.actions.push(...(actions ?? []));
       },
     },
     notifyOwner: async notice => {
@@ -349,6 +390,26 @@ function subject(
     approvals: async (...args) => {
       if (approvals !== undefined) return await approvals(...args);
       const [, from, , askId] = args;
+      const no = askId === undefined ? options.rejectedAt?.() : undefined;
+      if (no !== undefined)
+        return {
+          open: 0,
+          rejected: true,
+          approval: {
+            askId: 'A1',
+            at: new Date(NOW).toISOString(),
+            rejectedAt: new Date(no).toISOString(),
+            from,
+            trigger: 'rate_limited',
+          },
+        };
+      const yes = askId === undefined ? undefined : answered.get(askId);
+      if (yes !== undefined)
+        return {
+          open: 0,
+          rejected: false,
+          answeredYes: { askId: yes.askId, raiseKey: proposalKey(yes.proposal) ?? '', at: yes.at },
+        };
       const rows = raised.filter(row => row.from === from && (askId === undefined || row.askId === askId));
       return { open: rows.length, rejected: false, ...(rows[0] === undefined ? {} : { approval: rows[0] }) };
     },
@@ -369,7 +430,14 @@ function subject(
     const { because: _because, reading: _reading, ...asked } = proposal;
     const row = raised.find(entry => entry.from === asked.from);
     const result = await service.approve(asked, settings, nowMs, row?.askId ?? 'A1');
-    if (result === 'moved' && row !== undefined) raised.splice(raised.indexOf(row), 1);
+    if ((result === 'moved' || result === 'waiting') && row !== undefined) raised.splice(raised.indexOf(row), 1);
+    // The ask is closed with the owner's one Yes: a later look reads it as answered, never as open.
+    if (result === 'waiting' && row !== undefined)
+      answered.set(row.askId ?? 'A1', {
+        askId: row.askId ?? 'A1',
+        proposal: options.answeredTo === undefined ? asked : { ...asked, to: options.answeredTo },
+        at: new Date(nowMs).toISOString(),
+      });
     return result;
   };
   /** The login the move in flight was asked to go to. */
@@ -4990,5 +5058,612 @@ describe('the question at a full login says how many other ferrets wait behind i
     const r = subject();
     await r.sweep();
     should(r.recorded.standings).deepEqual([0]);
+  });
+});
+
+/**
+ * The owner's Yes that meets a running background job: it is taken, written to its own file BEFORE it is answered, and carried out by a
+ * later look once the jobs are gone, with no second Yes. Fixed at 60 minutes from the click (never the Warden's own `waitMinutes`).
+ */
+describe('WardenAutoMoveService: the owner’s Yes that waits for background jobs', () => {
+  const FROM = 'claude-a-wrapper';
+  const TO = 'claude-b-wrapper';
+  /** One ferret at its limit, a Yes at `NOW` that met a job (the wiring cannot stop jobs); the test ends the job by `end()`. */
+  async function yesWithAJob(options: Parameters<typeof subject>[0] = {}, resetAt?: number) {
+    let running: readonly AgentJob[] = [job];
+    const r = subject({ waits: true, jobs: () => running, stopsJobs: false, ...options });
+    await r.sweepAt(resetAt);
+    const outcome = await r.approve();
+    return {
+      r,
+      outcome,
+      end: () => {
+        running = [];
+      },
+      start: () => {
+        running = [job];
+      },
+    };
+  }
+
+  it('should take the Yes, write the entry first and say in one sentence when it moves, and move nothing yet', async () => {
+    // Arrange / Act
+    const { r, outcome } = await yesWithAJob();
+
+    // Assert
+    should(outcome).equal('waiting');
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.waits.waits.s1).containEql({ at: NOW, askId: 'A1', from: FROM, to: TO, trigger: 'rate_limited' });
+    should(r.recorded.waits.waits.s1?.episode).equal(EPISODE);
+    should(r.recorded.actions.at(-1)?.detail).containEql(
+      `It moves to ${TO} as soon as its background jobs end (at most 60 minutes)`,
+    );
+    should(r.recorded.actions.at(-1)?.detail).containEql('4242');
+  });
+
+  it('should refuse the click, and write no entry, when the entry cannot be written', async () => {
+    // Arrange / Act
+    const { r, outcome } = await yesWithAJob({ waits: { writesFail: true } });
+
+    // Assert: the Yes is refused as ever, so its ask stays open
+    should(outcome).have.property('refused');
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should keep refusing the click at once when the file of waiting Yes is not wired', async () => {
+    // Arrange / Act
+    const { r, outcome } = await yesWithAJob({ waits: undefined });
+
+    // Assert
+    should((outcome as { refused: string }).refused).containEql('its background jobs are still running');
+    should(r.recorded.waits.waits).deepEqual({});
+  });
+
+  it('should refuse a second click while the first still waits, and write one entry only', async () => {
+    // Arrange
+    const { r } = await yesWithAJob();
+
+    // Act
+    const again = await r.service.approve(
+      { sessionId: 's1', from: FROM, to: TO, trigger: 'rate_limited', episode: EPISODE },
+      config(),
+      NOW + MINUTE,
+      'A1',
+    );
+
+    // Assert: refused, and the first entry is as it was
+    should(again).have.property('refused');
+    should(Object.keys(r.recorded.waits.waits)).deepEqual(['s1']);
+    should(r.recorded.waits.waits.s1?.at).equal(NOW);
+  });
+
+  it('should move it once when its jobs are gone, though its ask is CLOSED, and never twice', async () => {
+    // Arrange
+    const { r, end } = await yesWithAJob();
+    end();
+
+    // Act
+    const first = await r.sweep(NOW + 5 * MINUTE);
+    const second = await r.sweep(NOW + 6 * MINUTE);
+
+    // Assert
+    should(first.moved.has('s1')).be.true();
+    should(r.recorded.moves).have.length(1);
+    should(r.recorded.moves[0]).containEql({ sessionId: 's1', agent: TO });
+    should(r.recorded.waits.waits).deepEqual({});
+    should(second.moved.has('s1')).be.false();
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should keep waiting without a word while a job runs, however late a job starts, and the 60 minutes do not restart', async () => {
+    // Arrange
+    const { r, end, start } = await yesWithAJob();
+    const rows = r.recorded.actions.length;
+    const told = [r.recorded.leads.length, r.recorded.notices.length];
+
+    // Act
+    await r.sweep(NOW + 10 * MINUTE);
+    end();
+    start();
+    await r.sweep(NOW + 30 * MINUTE);
+
+    // Assert: still the same entry, no new question, no row, no word to the lead or the owner
+    should(r.recorded.waits.waits.s1?.at).equal(NOW);
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.actions).have.length(rows);
+    should([r.recorded.leads.length, r.recorded.notices.length]).deepEqual(told);
+  });
+
+  it('should wait 60 minutes from the click, whatever waitMinutes says, and then move when the jobs end', async () => {
+    // Arrange: the Warden’s own patience is one minute
+    const settings = config({ waitMinutes: 1 });
+    const { r, end } = await yesWithAJob();
+    await r.sweep(NOW + 59 * MINUTE, settings);
+    end();
+
+    // Act
+    await r.sweep(NOW + 59 * MINUTE + 30_000, settings);
+
+    // Assert
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should leave a waiting ferret alone for the ordinary sweep: no move, no question, no "no login has room"', async () => {
+    // Arrange: a ferret that a sweep would otherwise ask about again, with every other login gone since the Yes
+    let alone = false;
+    const onlyA = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login')],
+      tools: [tool('claude', true)],
+    });
+    const { r } = await yesWithAJob({ facts: async () => (alone ? onlyA : fleetFacts) });
+    alone = true;
+    const told = [r.recorded.leads.length, r.recorded.notices.length];
+
+    // Act
+    await r.sweep(NOW + 2 * MINUTE);
+
+    // Assert
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.moves).deepEqual([]);
+    should([r.recorded.leads.length, r.recorded.notices.length]).deepEqual(told);
+  });
+
+  it('should leave a waiting ferret alone for the inbox fix (relocate), and for a verdict’s move (failover)', async () => {
+    // Arrange
+    const { r } = await yesWithAJob();
+    const proposals = r.recorded.proposed.length;
+
+    // Act
+    const relocated = await r.service.relocate(overBudget, config(), NOW + MINUTE);
+    const failed = await r.service
+      .failover({ sessionId: 's1', source: { agent: FROM, harness: 'claude' }, named: '' }, config(), NOW + MINUTE)
+      .then(
+        () => 'moved',
+        (error: Error) => error.message,
+      );
+
+    // Assert
+    should(relocated).deepEqual({ away: false });
+    should(failed).containEql('you already said Yes');
+    should(r.recorded.proposed).have.length(proposals);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should leave a waiting ferret alone for the near-limit road, and move it once when its jobs are gone', async () => {
+    // Arrange: the ferret is not at its limit, its login is at 96 percent; a question was asked while no job ran, a job started, the owner said Yes
+    let running: readonly AgentJob[] = [];
+    const nearFacts = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', {
+          usage: { fiveHour: { usedPercent: 96, resetsAt: new Date(NOW + 3 * HOUR).toISOString() }, weekly: {} },
+        }),
+        credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+        credential('claude-c-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const quiet = [
+      {
+        config: { id: 's1', mode: 'auto', agent: FROM, harness: 'claude', model: 'exact-model' },
+        state: { status: 'running', turnState: 'your-turn' },
+        hasLiveMonitor: true,
+      } as WardenSessionView,
+    ];
+    const r = subject({ waits: true, jobs: () => running, stopsJobs: false, facts: async () => nearFacts });
+    await r.sweep(NOW, config(), quiet);
+    running = [job];
+    should(await r.approve()).equal('waiting');
+
+    // Act
+    await r.sweep(NOW + 2 * MINUTE, config(), quiet);
+    running = [];
+    await r.sweep(NOW + 4 * MINUTE, config(), quiet);
+    await r.sweep(NOW + 5 * MINUTE, config(), quiet);
+
+    // Assert: one question, one move
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should move nothing while the Warden is switched off, end the Yes by its time all the same, and move first thing when it is on again', async () => {
+    // Arrange
+    const off = { ...config(), enabled: false };
+    const { r, end } = await yesWithAJob();
+    end();
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE, off);
+    const stillThere = r.recorded.waits.waits.s1;
+    await r.sweep(NOW + 4 * MINUTE, config());
+
+    // Assert
+    should(stillThere?.at).equal(NOW);
+    should(r.recorded.moves).have.length(1);
+    const late = await yesWithAJob();
+    await late.r.sweep(NOW + 61 * MINUTE, off);
+    should(late.r.recorded.waits.waits).deepEqual({});
+    should(late.r.recorded.moves).deepEqual([]);
+  });
+
+  it('should leave a waiting ferret alone when its login ended, and take the Yes for the whole login at the click', async () => {
+    // Arrange: the login of the ferret ended; the owner said Yes to the one question for the login, and its ferret waits for a job
+    const ended = config({ when: ['login_ended'] });
+    const endedFacts = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials: [
+        credential('claude-a-login', {
+          ended: { signIn: 1, reason: 'time_limit', since: new Date(NOW - HOUR).toISOString() } as never,
+        }),
+        credential('claude-b-login', { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      ],
+      tools: [tool('claude', true)],
+    });
+    const quiet = [limited('s1', 'running', FROM)];
+    const r = subject({ waits: true, jobs: () => [job], stopsJobs: false, facts: async () => endedFacts });
+    await r.sweep(NOW, ended, quiet);
+    const proposals = r.recorded.proposed.length;
+    should(await r.approve(ended)).equal('waiting');
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE, ended, quiet);
+
+    // Assert: the Yes is kept for the login, no new question, no move while its Yes waits
+    should(proposals).equal(1);
+    should(r.recorded.proposed).have.length(1);
+    should(r.recorded.moves).deepEqual([]);
+    should(Object.keys(r.ledger().loginYes ?? {})).deepEqual(['claude-a-wrapper|e1']);
+  });
+
+  it('should key the Yes of a login without the counter of a later question', () => {
+    should(loginYesKey('claude-a-wrapper', 'e3-s5-w2')).equal('claude-a-wrapper|e3');
+    should(loginYesKey('claude-a-wrapper', 'e3-w1')).equal('claude-a-wrapper|e3');
+    should(loginYesKey('claude-a-wrapper', 'e3-s5')).equal('claude-a-wrapper|e3');
+  });
+
+  it('should forget a Yes that ran out for a ferret that is gone, and keep the one of a ferret that is here', async () => {
+    // Arrange
+    const ranOut = { episode: 'h1', at: NOW - HOUR, count: 1 };
+    const r = subject({ waits: { start: { format: 1, waits: {}, ranOut: { s1: ranOut, s9: ranOut } } } });
+
+    // Act
+    await r.sweep(NOW);
+
+    // Assert
+    should(Object.keys(r.recorded.waits.ranOut)).deepEqual(['s1']);
+  });
+
+  it('should say an earlier Yes ran out for a day, whatever the episode, and the key only counts a Yes of the same one', async () => {
+    // Arrange: one Yes ran out an hour ago for another episode, one more than a day ago
+    const recent = subject({
+      waits: {
+        start: {
+          format: 1,
+          waits: {},
+          ranOut: { s1: { episode: 'old', at: NOW - HOUR, count: 3, jobs: 'pid 7 (bun)' } },
+        },
+      },
+    });
+    const old = subject({
+      waits: { start: { format: 1, waits: {}, ranOut: { s1: { episode: 'old', at: NOW - 25 * HOUR, count: 3 } } } },
+    });
+
+    // Act
+    await recent.sweep(NOW);
+    await old.sweep(NOW);
+
+    // Assert
+    should(recent.recorded.proposed[0]?.episode).equal(EPISODE);
+    should(recent.recorded.ranOut[0]).containEql(
+      'ran out after 60 minutes: its background jobs still ran (pid 7 (bun))',
+    );
+    should(old.recorded.ranOut[0]).be.undefined();
+  });
+
+  it('should end the Yes after 60 minutes with ONE row, and raise a NEW question that says why, in the same look', async () => {
+    // Arrange: a limit that shows its reset, so the episode stays the same for hours
+    const reset = NOW + 5 * HOUR;
+    const { r } = await yesWithAJob({}, reset);
+    const episode = r.recorded.proposed[0]?.episode;
+
+    // Act
+    await r.sweepAt(reset, NOW + 60 * MINUTE);
+    await r.sweepAt(reset, NOW + 61 * MINUTE);
+
+    // Assert: the entry is gone, one row says it ran out, nothing was moved
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.moves).deepEqual([]);
+    const ended = r.recorded.actions.filter(action => action.detail?.includes('ran out after 60 minutes'));
+    should(ended).have.length(1);
+    // The question comes again under a key of its own, with the reason first, and once
+    should(r.recorded.proposed).have.length(2);
+    should(r.recorded.proposed[1]?.episode).equal(`${String(episode)}-w1`);
+    should(r.recorded.ranOut[1]).containEql('Your earlier Yes ran out after 60 minutes');
+    should(r.recorded.ranOut[1]).containEql('4242');
+    should(proposalKey(r.recorded.proposed[1] as MoveProposal)).not.equal(
+      proposalKey(r.recorded.proposed[0] as MoveProposal),
+    );
+  });
+
+  it('should count the next Yes that runs out under a key of its own again', async () => {
+    // Arrange: a first Yes ran out and was asked about again; the owner said Yes to that one too
+    const reset = NOW + 5 * HOUR;
+    const { r } = await yesWithAJob({}, reset);
+    const episode = r.recorded.proposed[0]?.episode;
+    await r.sweepAt(reset, NOW + 60 * MINUTE);
+    await r.approve(config(), NOW + 62 * MINUTE);
+
+    // Act
+    await r.sweepAt(reset, NOW + 123 * MINUTE);
+
+    // Assert
+    should(r.recorded.proposed.map(each => each.episode)).deepEqual([
+      String(episode),
+      `${String(episode)}-w1`,
+      `${String(episode)}-w2`,
+    ]);
+  });
+
+  it('should ask nothing afterwards when the limit is over, the ferret is gone, a person moved it or a No came since', async () => {
+    const endings: [string, (r: ReturnType<typeof subject>) => void, string, WardenSessionView[]][] = [
+      ['the limit is over', () => undefined, 'its limit is over', [limited('s1', 'running', FROM)]],
+      ['the ferret is gone', () => undefined, 'the ferret is gone', []],
+      [
+        'a person moved it',
+        r => r.recorded.agents.set('s1', 'claude-c-wrapper'),
+        'a person moved it',
+        [limited('s1', 'running', 'claude-c-wrapper')],
+      ],
+    ];
+    for (const [name, change, said, fleet] of endings) {
+      // Arrange
+      const { r } = await yesWithAJob();
+      change(r);
+
+      // Act
+      await r.sweep(NOW + 5 * MINUTE, config(), fleet);
+      await r.sweep(NOW + 6 * MINUTE, config(), fleet);
+
+      // Assert
+      should(r.recorded.waits.waits).deepEqual({});
+      should(r.recorded.actions.some(action => action.detail?.includes(said))).be.true(name);
+      should(r.recorded.proposed).have.length(1);
+      should(r.recorded.moves).deepEqual([]);
+    }
+  });
+
+  it('should end the Yes, and move nothing, when a No came after it', async () => {
+    // Arrange
+    let no: number | undefined;
+    const { r } = await yesWithAJob({ rejectedAt: () => no });
+    no = NOW + MINUTE;
+
+    // Act
+    await r.sweep(NOW + 5 * MINUTE);
+
+    // Assert
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.actions.some(action => action.detail?.includes('you said No after your Yes'))).be.true();
+  });
+
+  it('should move nothing and keep waiting when the file of waiting Yes cannot be read, and say it once', async () => {
+    // Arrange
+    const unread = subject({ waits: { readFails: true } });
+
+    // Act
+    await unread.sweep();
+    await unread.sweep(NOW + MINUTE);
+
+    // Assert: the ordinary sweep goes on (nothing waits that it knows of); the fault is one line per fault
+    should(unread.recorded.journal.filter(line => line === 'fleet.warden_approved_waits_unread')).have.length(1);
+  });
+
+  it('should find a move that was being made and look where the ferret is, never make it again blind', async () => {
+    // Arrange: a Yes whose move was marked as being made when the daemon went away
+    const base = {
+      at: NOW,
+      askId: 'A1',
+      from: FROM,
+      to: TO,
+      trigger: 'rate_limited' as const,
+      episode: EPISODE,
+      because: 'it hit its limit',
+      making: NOW + MINUTE,
+    };
+    const done = subject({ waits: { start: { format: 1, waits: { s1: base }, ranOut: {} } } });
+    done.recorded.agents.set('s1', 'claude-b-wrapper');
+    const stayed = subject({ waits: { start: { format: 1, waits: { s1: base }, ranOut: {} } } });
+
+    // Act: Ferrets has had its five minutes to take the move up again
+    await done.sweep(NOW + 10 * MINUTE, config(), [limited('s1', 'running', 'claude-b-wrapper')]);
+    await stayed.sweep(NOW + 10 * MINUTE);
+
+    // Assert: on `to` it is done; on `from` the wait ends, tells the owner what they can do, and moves nothing
+    should(done.recorded.waits.waits).deepEqual({});
+    should(done.recorded.moves).deepEqual([]);
+    should(stayed.recorded.waits.waits).deepEqual({});
+    should(stayed.recorded.moves).deepEqual([]);
+    should(
+      stayed.recorded.actions.some(action => action.detail?.includes('fy ferret move s1 -a claude-b-wrapper')),
+    ).be.true();
+  });
+
+  it('should decide nothing about a move marked as being made until Ferrets has had five minutes to take it up again', async () => {
+    // Arrange
+    const base = {
+      at: NOW,
+      askId: 'A1',
+      from: FROM,
+      to: TO,
+      trigger: 'rate_limited' as const,
+      episode: EPISODE,
+      because: 'it hit its limit',
+      making: NOW + MINUTE,
+    };
+    const r = subject({ waits: { start: { format: 1, waits: { s1: base }, ranOut: {} } } });
+    const proposals = r.recorded.proposed.length;
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert: still there, nothing asked, nothing moved
+    should(r.recorded.waits.waits.s1?.making).equal(NOW + MINUTE);
+    should(r.recorded.proposed).have.length(proposals);
+    should(r.recorded.moves).deepEqual([]);
+  });
+
+  it('should treat a ferret Ferrets no longer knows as gone, and a move found half made while a person moved it as theirs', async () => {
+    // Arrange
+    const { r } = await yesWithAJob();
+    r.recorded.agents.delete('s1');
+    const base = {
+      at: NOW,
+      askId: 'A1',
+      from: FROM,
+      to: TO,
+      trigger: 'rate_limited' as const,
+      episode: EPISODE,
+      because: 'it hit its limit',
+      making: NOW,
+    };
+    const moved = subject({ waits: { start: { format: 1, waits: { s1: base }, ranOut: {} } } });
+    moved.recorded.agents.set('s1', 'claude-c-wrapper');
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+    await moved.sweep(NOW + 10 * MINUTE, config(), [limited('s1', 'running', 'claude-c-wrapper')]);
+
+    // Assert
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.actions.some(action => action.detail?.includes('the ferret is gone'))).be.true();
+    should(moved.recorded.waits.waits).deepEqual({});
+    should(
+      moved.recorded.actions.some(action => action.detail?.includes('a person moved it to claude-c-wrapper')),
+    ).be.true();
+  });
+
+  it('should end the Yes with a row when the move can never succeed (a ferret Ferrets cannot resume)', async () => {
+    // Arrange: the move is refused for good once the jobs are gone
+    const { r, end } = await yesWithAJob({
+      move: () => {
+        throw new MovePreflightRefusal({ code: 'unresumable', reason: 'it has no conversation to carry on' });
+      },
+    });
+    end();
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert
+    should(r.recorded.waits.waits).deepEqual({});
+    should(r.recorded.actions.some(action => action.detail?.includes('cannot succeed'))).be.true();
+  });
+
+  it('should keep waiting, say it once in the journal and move nothing when a fact cannot be read in a look', async () => {
+    // Arrange
+    let broken = false;
+    const { r, end } = await yesWithAJob({
+      facts: async () => {
+        if (broken) throw new Error('the facts could not be read');
+        return fleetFacts;
+      },
+    });
+    end();
+    broken = true;
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert: the Yes stands, nothing moved, nothing asked in its place
+    should(r.recorded.waits.waits.s1?.at).equal(NOW);
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.journal).containEql('fleet.warden_approved_wait_failed');
+    should(r.recorded.proposed).have.length(1);
+  });
+
+  it('should not move on a Yes that is not read as one answered Yes for this very move, and keep waiting', async () => {
+    // Arrange: the closed ask names another login than the one the Yes waits to move to
+    const { r, end } = await yesWithAJob({ answeredTo: 'claude-c-wrapper' });
+    end();
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert
+    should(r.recorded.moves).deepEqual([]);
+    should(r.recorded.waits.waits.s1?.at).equal(NOW);
+  });
+
+  it('should look at the waiting Yes under the same lock as the click and the other roads, and read every fact inside it', async () => {
+    // Arrange: the look is held up while it reads the facts for its move
+    let hold: (() => void) | undefined;
+    let armed = false;
+    const { r, end } = await yesWithAJob({
+      facts: async () => {
+        if (armed) await new Promise<void>(resolve => (hold = resolve));
+        return fleetFacts;
+      },
+    });
+    end();
+    armed = true;
+    const looking = r.sweep(NOW + 3 * MINUTE);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    let other = false;
+    const second = r.service.relocate(overBudget, config(), NOW + 3 * MINUTE).then(() => {
+      other = true;
+    });
+
+    // Act
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const waitedBehindTheLook = !other;
+    armed = false;
+    hold?.();
+    await looking;
+    await second;
+
+    // Assert: the other road came only after the look was over, and the move was made once
+    should(waitedBehindTheLook).be.true();
+    should(r.recorded.moves).have.length(1);
+  });
+
+  it('should write the mark that it is making the move before the move, and take it out when nothing moved', async () => {
+    // Arrange: the move starts with the jobs gone; at that instant the entry carries the mark
+    let marked: number | undefined;
+    const { r, end } = await yesWithAJob({
+      move: () => {
+        marked = (r.recorded.waits.waits.s1 as { making?: number } | undefined)?.making;
+        throw new MovePreflightRefusal({ code: 'unavailable', reason: 'not now' });
+      },
+    });
+    end();
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert: the mark stood during the move; the clean refusal took it out and the count with it
+    should(marked).equal(NOW + 3 * MINUTE);
+    should(r.recorded.waits.waits.s1?.making).be.undefined();
+    should(r.ledger().sessions.s1?.moves ?? []).deepEqual([]);
+  });
+
+  it('should keep the mark and the count when the end of a move is not known (a time-out)', async () => {
+    // Arrange
+    const { r, end } = await yesWithAJob({
+      move: () => {
+        throw new Error('the call timed out');
+      },
+    });
+    end();
+
+    // Act
+    await r.sweep(NOW + 3 * MINUTE);
+
+    // Assert: it was probably moved: never again blind
+    should(r.recorded.waits.waits.s1?.making).equal(NOW + 3 * MINUTE);
+    should(r.ledger().sessions.s1?.moves).have.length(1);
   });
 });

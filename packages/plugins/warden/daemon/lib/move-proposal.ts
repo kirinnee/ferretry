@@ -89,6 +89,8 @@ export function proposalWords(
   because: string,
   reading?: string,
   standing?: number,
+  /** Set when a Yes of the owner ran out before the move was made: it is the first line they read. */
+  ranOut?: string,
 ): MoveProposalWords {
   const who = clipAtWord(ferretInTitle(ferret), 22);
   const to = clipAtWord(proposal.to, 18);
@@ -126,6 +128,7 @@ export function proposalWords(
     title: `Move ${who} to ${to}?`,
     why: `${LEAD[proposal.trigger]} It moves to ${clipAtWord(proposal.to, 40)} once you approve.`,
     details: [
+      ...(ranOut === undefined ? [] : [ranOut]),
       readyWords(proposal.to, reading),
       ...others,
       proposal.trigger === 'verdict'

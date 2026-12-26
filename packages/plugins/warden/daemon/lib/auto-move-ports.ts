@@ -8,6 +8,7 @@ import type { TellLead } from './lead-teller.ts';
 import type { LimitStopPort } from './auto-move-limit-stop.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
 import type { WardenOwnerHoldKind } from './owner-hold.ts';
+import type { ApprovedWaitsFile } from '../../contract/approved-waits.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -136,6 +137,8 @@ export interface WardenAutoMovePorts {
     reading?: string,
     /** For a login that ended: how many ferrets stand on it this look (the one question is for all of them). */
     standing?: number,
+    /** For a question that follows a Yes which ran out: what the owner reads first ("your earlier Yes ran out after 60 minutes: …"). */
+    ranOut?: string,
   ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
@@ -180,7 +183,22 @@ export interface WardenAutoMovePorts {
     readonly open: number;
     readonly rejected: boolean;
     readonly approval?: NonNullable<AutoMoveSessionMemory['proposed']>;
+    /**
+     * Set only when `askId` is given and THAT ask is closed with exactly ONE answer, by the owner, whose effect is "approve": the Yes that is
+     * being carried out. `raiseKey` names the ferret, the logins and the trigger it was asked for.
+     */
+    readonly answeredYes?: { readonly askId: string; readonly raiseKey: string; readonly at: string };
   }>;
+  /**
+   * The owner's Yes that waits for its ferret's background jobs (`approved-waits.json`): written BEFORE the Yes is answered, read and changed
+   * only inside the mover's lock. Absent: a Yes that meets a running job is refused at the click, as ever.
+   */
+  readonly waits?: {
+    /** Throws when the file cannot be read. */
+    read(): Promise<ApprovedWaitsFile>;
+    /** `change` runs on what is stored NOW; its answer is stored. Throws when it cannot be written. */
+    update(change: (file: ApprovedWaitsFile) => ApprovedWaitsFile): Promise<ApprovedWaitsFile>;
+  };
 }
 
 export interface WardenAutoMoveInput {
@@ -215,6 +233,8 @@ export interface Considered {
   readonly memory: AutoMoveMemory;
   readonly action?: WardenAction;
   readonly moved: boolean;
+  /** The owner's Yes was taken and waits for the ferret's background jobs to end: nothing was moved, and nothing is refused. */
+  readonly waiting?: true;
 }
 
 /** The wiring's `stopJobs` until forced stopping is built (declared GAP): it says so and stops nothing. `stopsJobs` is false, so the mover never reaches it. */

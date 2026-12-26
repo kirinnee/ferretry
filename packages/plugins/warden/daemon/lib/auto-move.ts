@@ -567,7 +567,8 @@ export interface AutoMoveMemory {
 }
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
-export const loginYesKey = (from: string, episode: string): string => `${from}|${episode.replace(/-s\d+$/, '')}`;
+export const loginYesKey = (from: string, episode: string): string =>
+  `${from}|${episode.replace(/(-s\d+)?(-w\d+)?$/, '')}`;
 
 export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
   memory.loginNo?.[key] !== undefined
