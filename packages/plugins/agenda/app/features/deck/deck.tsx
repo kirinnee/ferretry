@@ -565,6 +565,7 @@ function Still({
 }) {
   return (
     <div
+      className="fy-deck__still"
       data-deck-fresh=""
       ref={node => {
         if (node === null) return;
@@ -572,7 +573,7 @@ function Still({
         else node.removeAttribute('inert');
       }}
     >
-      <div data-deck-focus="" ref={focus} tabIndex={-1}>
+      <div className="fy-deck__still" data-deck-focus="" ref={focus} tabIndex={-1}>
         {children}
       </div>
     </div>
