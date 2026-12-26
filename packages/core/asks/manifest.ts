@@ -76,6 +76,7 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda-rules', read),
       route('POST /v1/ferrets/:ferretId/agenda-rules', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda-rules' },
       }),
       // No capability: the board is gated by who acts (docs/grants.md). Applied once per request id for every caller (CORE-6b):
@@ -90,6 +91,7 @@ export default definePlugin({
       // The raiser's or the owner's replace-the-item (`fy agenda patch`): applied once per request id; a stale etag is a 409 and nothing changes.
       route('PUT /v1/ferrets/:ferretId/agenda/:id', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda/:id/document' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
@@ -99,6 +101,7 @@ export default definePlugin({
       // The topic object's own five routes (`/v1/topics…`) are the Topics plugin's: it declares and mounts them.
       route('POST /v1/agendas', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas' },
       }),
       route('GET /v1/agendas', read),
@@ -106,11 +109,13 @@ export default definePlugin({
       route('GET /v1/agendas/:id/previous', read),
       route('PUT /v1/agendas/:id', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       // His tick on a step of an item's current round (the owner's only): moves no version and is no answer. Applied once per request id.
       route('PUT /v1/agendas/:id/ticks', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       // The owner's (or a lead's) reply to the current round: the asks service's exactly-once answer, after the check that it fits the round.
@@ -129,6 +134,7 @@ export default definePlugin({
       }),
       route('POST /v1/requests/:id/end', {
         ...read,
+        capability: ANSWERS,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       ...generated.routes,

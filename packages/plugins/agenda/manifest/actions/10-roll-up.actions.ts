@@ -1,4 +1,5 @@
 /** The agenda roll-up: the owner's list screen and its ask page, the side panel, the settings tab, and `fy agenda` / `fy agenda open`. */
+import { cap } from '@ferretry/core-gate/contract';
 import { manifestFragment, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import type { VerbOptionDecl } from '@ferretry/kernel/manifest';
 import { AGENDA_CLEARED_AUDIT } from '../../contract/index.ts';
@@ -69,6 +70,7 @@ export default manifestFragment({
     // `fy agenda clear` and its page button live in 50-clear-agents; the route stays here because a route's place in the
     // list is part of the package's contract hash, and it sits between the roll-up read and the mode routes.
     route('POST /v1/agenda/clear-agents', {
+      capability: cap('fleet', 'configure', { grantOnly: true }),
       minimum: 'operator',
       caller: 'person',
       noStore: true,

@@ -122,8 +122,6 @@ const GAP = (proposed: string) => `GAP for the owner: not named by the ruling; p
  */
 const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
-  'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
-  'POST /v1/ferrets/:ferretId/agenda-rules': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),

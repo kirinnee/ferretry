@@ -3,12 +3,12 @@
  * (docs/agenda.md § Clearing the agent ferrets' backlog).
  *
  * Each machine is asked for a dry run first and then, once the owner confirms, to do it. One that did not answer is
- * listed as unreachable. Every request goes through the client the page passes (this half's own) and carries no
+ * listed as unreachable; one that refuses this device (it only reads and chats) says so in its own sentence. Every request goes through the client the page passes (this half's own) and carries no
  * credential.
  */
 
 import { AgendaClearAgentsResultSchema } from '../../contract/wire.ts';
-import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
+import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import { AGENDA_CLEAR_AGENTS } from './agenda-wire.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
 
@@ -27,6 +27,13 @@ export interface ClearPort {
   readonly clientFor: (target: ClearTarget) => AgendaCall | undefined;
 }
 
+/** A machine that answered "not from this device", in its own words. */
+export interface Refused {
+  readonly kind: 'refused';
+  readonly name: string;
+  readonly said: string;
+}
+
 /** What one machine said to the dry run. */
 type ClearRow =
   | {
@@ -36,7 +43,8 @@ type ClearRow =
       readonly count: number;
       readonly ferrets: number;
     }
-  | { readonly kind: 'unreachable'; readonly name: string };
+  | { readonly kind: 'unreachable'; readonly name: string }
+  | Refused;
 
 export interface ClearPreview {
   readonly rows: readonly ClearRow[];
@@ -49,7 +57,15 @@ export interface ClearOutcome {
   readonly cleared: number;
   readonly ferrets: number;
   readonly unreachable: readonly string[];
+  /** Machines that refused this device; absent when none did. */
+  readonly refused?: readonly Refused[];
 }
+
+/** A failed call as the page lists it: the machine's refusal in its own words, or a machine that could not be reached. */
+const failed = (name: string, failure: unknown): Refused | { readonly kind: 'unreachable'; readonly name: string } =>
+  failure instanceof DaemonResponseError && failure.status === 403 && failure.code !== undefined
+    ? { kind: 'refused', name, said: failure.message }
+    : { kind: 'unreachable', name };
 
 const clearRequest = async (
   target: ClearTarget,
@@ -70,8 +86,8 @@ const previewOne = async (target: ClearTarget, port: ClearPort): Promise<ClearRo
   try {
     const counted = await clearRequest(target, port, true);
     return { kind: 'ready', name: target.name, target, count: counted.cleared, ferrets: counted.ferrets };
-  } catch {
-    return { kind: 'unreachable', name: target.name };
+  } catch (failure) {
+    return failed(target.name, failure);
   }
 };
 
@@ -86,20 +102,22 @@ export const previewClearAgents = async (targets: readonly ClearTarget[], port: 
 export const clearAgentsEverywhere = async (preview: ClearPreview, port: ClearPort): Promise<ClearOutcome> => {
   let cleared = 0;
   let ferrets = 0;
-  const unreachable: string[] = [];
+  const left: ReturnType<typeof failed>[] = preview.rows.filter(row => row.kind !== 'ready');
   for (const row of preview.rows) {
     if (row.kind !== 'ready') continue;
     try {
       const done = await clearRequest(row.target, port, false);
       cleared += done.cleared;
       ferrets += done.ferrets;
-    } catch {
-      unreachable.push(row.name);
+    } catch (failure) {
+      left.push(failed(row.name, failure));
     }
   }
+  const refused = left.filter(row => row.kind === 'refused');
   return {
     cleared,
     ferrets,
-    unreachable: [...preview.rows.filter(row => row.kind === 'unreachable').map(row => row.name), ...unreachable],
+    unreachable: left.filter(row => row.kind === 'unreachable').map(row => row.name),
+    ...(refused.length === 0 ? {} : { refused }),
   };
 };
