@@ -582,3 +582,30 @@
     max-width: none;
   }
 }
+
+/* Real laptop shots are shown as wide as they were taken (up to their own width): their text stays readable */
+.u-main .u-win.wide {
+  max-width: min(100%, var(--mw, 500px));
+}
+.u-feats .u-feat.full {
+  max-width: var(--fw, 520px);
+}
+/* a shorter picture in a row sits in the middle of the shared frame, not at its top */
+.u-win.fixh {
+  display: flex;
+  align-items: center;
+}
+.u-win.fixh picture {
+  flex: 1;
+}
+.u-win.pad {
+  padding: 14px;
+}
+.u-win.pad.fixh {
+  box-sizing: border-box;
+}
+@media (max-width: 760px) {
+  .u-main .u-win.wide {
+    max-width: none;
+  }
+}
