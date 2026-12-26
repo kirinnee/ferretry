@@ -18,25 +18,20 @@ import {
   type InboxFilter,
   OPEN_QUERY,
   opensRequestModal,
-  type Place,
-  requestsOf,
   TOPICS_QUERY,
 } from '../../lib/places.ts';
-import { openRequest, usePluginOff } from '../../shell.ts';
+import { openRequest } from '../../shell.ts';
 import { Deck } from '../deck/deck.tsx';
 import { ClearAgentsControl } from '../agenda/clear-agents.tsx';
+import { InboxHead } from './inbox-head.tsx';
 import { InboxPlace } from './inbox-place.tsx';
-import { LogPlace } from './log-place.tsx';
 import { PlaceSearch, type SearchOpen } from './place-search.tsx';
-import { PlacesNav } from './places-nav.tsx';
+import { requestsFeed, requestWaits } from './requests-feed.ts';
 import { RequestsPlace } from './requests-place.tsx';
-import { TopicsPlace } from './topics-place.tsx';
 import { WaitingAnswers } from './waiting-answers.tsx';
 
 export interface PlacesPageProps {
   readonly runtime: AgendaRuntime;
-  readonly place: Place;
-  readonly onPlace: (place: Place) => void;
   /** The Access banner slot ("Notifications are off for this machine"). */
   readonly banner?: ReactNode;
   /** Opens an ask's (or a topic's) page. */
@@ -47,18 +42,17 @@ export interface PlacesPageProps {
 
 const NO_ROWS: readonly AskRow[] = [];
 
-export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onOpenCard }: PlacesPageProps) {
+export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPageProps) {
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
-  const tasksOff = usePluginOff(daemon, 'board');
   // An old link to a place that is not there is the Inbox, like any place the address does not know.
-  const place = topicsOff && asked === 'topics' ? 'inbox' : asked;
+  // The Topics and the Log are not places of the Inbox (topics belong to their ferret, the Log's words stand in Done): old links lead to the Inbox.
   const open = useAskList(runtime, OPEN_QUERY);
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
   const topics = useAskList(runtime, TOPICS_QUERY, {
     names: false,
-    enabled: !topicsOff && (place === 'topics' || firstScreenDrawn),
+    enabled: !topicsOff && firstScreenDrawn,
   });
   // What was read before they were switched off is not shown any more.
   const topicList = topicsOff ? NO_ROWS : topics.list.rows;
@@ -71,6 +65,9 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
   );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
+  /** The rows "Sort quickly" in the head's menu would sort (the Inbox says them), and whether the search box is open. */
+  const [sortable, setSortable] = useState<readonly AskRow[] | undefined>();
+  const [searchOpen, setSearchOpen] = useState(false);
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
   const [deck, setDeck] = useState<{
     readonly rows: readonly AskRow[];
@@ -86,9 +83,8 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
   };
   const topicRows = new Map<string, AskRow>(topicList.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
-  // The counts are the page's one read of the open asks: past its walk (more pages behind it) they are floors, and say so.
+  // The page's one read of the open asks: past its walk (more pages behind it) the counts are floors, and say so.
   const cut = typeof open.list.next === 'string';
-  const counts = { requests: requestsOf(open.list.rows).length, inbox: inboxCounts(open.list.rows).needs };
 
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
   const openTopic = (row: AskRow): void => {
@@ -103,8 +99,8 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
     <PlaceSearch
       client={runtime.client}
       onOpen={openHit}
-      tasksOff={tasksOff}
       topics={topicList.map(row => ({ id: row.id, title: row.title }))}
+      shown={searchOpen}
       topicsOff={topicsOff}
     >
       {body}
@@ -116,19 +112,27 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
     <main
       className={deck === null ? 'fy-asks fy-places' : 'fy-asks fy-places fy-page-fill'}
       data-asks-page=""
-      data-current-place={place}
+      data-current-place="inbox"
     >
-      {/* While sorting, the deck takes the whole place: no heading, no tabs; its X brings them back. */}
+      {/* While sorting, the deck takes the whole place: no line of options; its X brings it back. */}
       {deck !== null ? null : (
-        <header className="fy-asks__head">
-          <h1 className="fy-asks__title">Agenda</h1>
-          <ClearAgentsControl port={runtime.clearPort} targets={[target]} />
-        </header>
+        <InboxHead
+          counts={inboxCounts(open.list.rows)}
+          cut={cut}
+          filter={filter}
+          menu={
+            <ClearAgentsControl
+              port={runtime.clearPort}
+              sort={{ rows: sortable?.length ?? 0, onSort: () => openDeck(sortable ?? [], 'Inbox') }}
+              targets={[target]}
+            />
+          }
+          onFilter={setFilter}
+          onSearch={() => setSearchOpen(open => !open)}
+          searching={searchOpen}
+        />
       )}
       {banner}
-      {deck !== null ? null : (
-        <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} topicsOff={topicsOff} />
-      )}
       {deck !== null ? null : <WaitingAnswers runtime={runtime} />}
       {deckNote === null || deck !== null ? null : (
         <p className="fy-asks__status" data-deck-note="" role="status">
@@ -142,41 +146,25 @@ export function PlacesPage({ runtime, place: asked, onPlace, banner, onOpen, onO
             setDeckNote(note ?? null);
           }}
           place={deck.place}
-          rows={deck.place === 'Requests' ? requestsOf(open.list.rows) : inboxRows(open.list.rows, deck.filter)}
+          rows={deck.place === 'Requests' ? requestsFeed(open) : inboxRows(open.list.rows, deck.filter)}
           runtime={runtime}
           start={deck.rows}
         />
       ) : null}
-      {deck !== null ? null : place === 'requests' ? (
-        <RequestsPlace onRequest={openRequestRow} onSort={rows => openDeck(rows, 'Requests')} open={open} />
-      ) : null}
-      {deck === null && place === 'inbox'
+      {deck === null ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
+      {deck === null && requestWaits(open) ? <h2 className="fy-places__heading">Agenda</h2> : null}
+      {deck === null
         ? searchable(
             <InboxPlace
               filter={filter}
-              onFilter={setFilter}
-              cut={cut}
+              onSortable={setSortable}
               onOpen={openAsk}
               onOpenTopic={openTopic}
-              onSort={rows => openDeck(rows, 'Inbox')}
               onStale={drop}
               open={open}
               runtime={runtime}
               topicRows={topicRows}
               topics={facts}
-            />,
-          )
-        : null}
-      {deck === null && place === 'topics'
-        ? searchable(<TopicsPlace facts={facts} onOpen={openAsk} seen={seen} topics={topics} />)
-        : null}
-      {deck === null && place === 'log'
-        ? searchable(
-            <LogPlace
-              onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)}
-              onOpenCard={onOpenCard}
-              runtime={runtime}
-              topicsOff={topicsOff}
             />,
           )
         : null}

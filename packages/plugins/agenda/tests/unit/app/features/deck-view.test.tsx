@@ -206,7 +206,7 @@ describe('the deck', () => {
     }
   });
 
-  it('pulling toward a Later this card cannot take says "Only Skip here", in either direction', async () => {
+  it('pulling shows one word in a pill, and none where this card cannot take a Later, in either direction', async () => {
     for (const side of ['left', 'right'] as const) {
       sortPreferencesStore().set(side === 'left' ? { left: 'later', right: 'skip' } : { left: 'skip', right: 'later' });
       const root = await open(worldOf(full(1, { type: 'notice' }), choice(2)));
@@ -227,7 +227,13 @@ describe('the deck', () => {
       await interact(() => {
         stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 140 : 260));
       });
-      expect(root.querySelector('.fy-deck__ground')?.textContent).toBe('Only Skip here');
+      expect(root.querySelector('.fy-deck__pill'), 'a Later that cannot be').toBeNull();
+      await interact(() => {
+        stage.dispatchEvent(touchAt('pointermove', side === 'left' ? 260 : 140));
+      });
+      const pill = root.querySelector('.fy-deck__pill');
+      expect(pill?.textContent).toBe('Skip');
+      expect(pill?.querySelector('svg')).not.toBeNull();
       await mounted?.unmount();
       mounted = null;
     }
@@ -259,7 +265,9 @@ describe('the deck', () => {
         });
       await interact(() => void stage?.dispatchEvent(at('pointerdown', 200)));
       await interact(() => void stage?.dispatchEvent(at('pointermove', 140)));
-      expect(root.querySelector('.fy-deck__ground')).not.toBeNull();
+      expect(root.querySelector('.fy-deck__pill')?.textContent).toBe('Skip');
+      await interact(() => void stage?.dispatchEvent(at('pointermove', 260)));
+      expect(root.querySelector('.fy-deck__pill')?.textContent, 'one word, no time').toBe('Later');
       await interact(() => void stage?.dispatchEvent(at('pointercancel', 140)));
       root.removeAttribute('role');
     } finally {

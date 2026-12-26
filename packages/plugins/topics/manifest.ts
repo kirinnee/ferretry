@@ -119,15 +119,16 @@ export default definePlugin({
 
   ui: {
     screens: [
-      // The topics of a machine. The Agenda has a Topics tab of its own, so this is a place in the nav only where the Agenda is off.
-      screen('topics', {
-        path: 'topics',
-        nav: { label: 'Topics', icon: 'layers', order: 10, insteadOf: 'agenda.agenda' },
-      }),
+      // The topics of a machine, by address only: topics belong to their ferret (its side panel), so no menu entry lists them all.
+      screen('topics', { path: 'topics' }),
       // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
       screen('topic', { path: 'topic/:topic' }),
     ],
-    // A page of a topic inside an item of the Agenda (its `from-topic` tab).
-    panels: [panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 })],
+    panels: [
+      // The topics of ONE ferret, beside its chat: a tab of the side panel, and on a phone of the row on top.
+      panel('ferret.side', { id: 'topic', order: 9 }),
+      // A page of a topic inside an item of the Agenda (its `from-topic` tab).
+      panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 }),
+    ],
   },
 });

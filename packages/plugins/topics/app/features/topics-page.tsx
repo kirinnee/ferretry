@@ -2,9 +2,9 @@
 import { useLiveRead } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { readTopics } from '../lib/topic-list.ts';
-import { startedAgo } from '../lib/topic-model.ts';
 import type { TopicRuntime } from '../lib/topic-runtime.ts';
 import { Button } from '../shell.ts';
+import { TopicRows } from './topic-rows.tsx';
 
 export interface TopicsPageProps {
   readonly runtime: TopicRuntime;
@@ -33,19 +33,7 @@ export function TopicsPage({ runtime, onOpen, now }: TopicsPageProps) {
         </p>
       ) : null}
       {state.kind === 'ready' && state.value.rows.length > 0 ? (
-        <ul className="fy-topics">
-          {state.value.rows.map(row => (
-            <li key={row.id}>
-              <button className="fy-topics__row" data-topic-row={row.id} onClick={() => onOpen(row.id)} type="button">
-                <span className="fy-topics__title">{row.title}</span>
-                {row.summary === undefined || row.summary === row.title ? null : (
-                  <span className="fy-topics__summary">{row.summary}</span>
-                )}
-                <span className="fy-topics__meta">{startedAgo(row.at, now ?? Date.now())}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <TopicRows now={now} onOpen={onOpen} rows={state.value.rows} />
       ) : null}
       {state.kind === 'ready' && state.value.cut ? (
         <p className="fy-topic__muted">More topics are open than are shown here.</p>

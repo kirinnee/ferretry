@@ -87,13 +87,28 @@ describe('roots and the fence (§7.7, §9.3)', () => {
     if (path.ok) await expect(imports.writeText(path.value, 'x')).rejects.toBeInstanceOf(RootError);
   });
 
-  test('every -before- folder is set to 0700 on start', async () => {
+  test('every other home and every -before- folder is set to 0700 on start, and nothing else beside the home', async () => {
     const { home, parent } = await layout();
+    const others = [
+      'before-20260102-030405',
+      'before-20260102-030405.part',
+      'newer-20260102-030405',
+      'back-20260102-030405',
+    ];
+    for (const name of [...others, 'notes', 'newer-ideas'])
+      await mkdir(`${parent}/home-${name}`, { recursive: true, mode: 0o755 });
     await mkdir(`${home}/state/board-before-2026-11-02-1000`, { recursive: true, mode: 0o755 });
     const fenced = await fenceFolders(fs, home);
     expect([...fenced].sort()).toEqual(
-      [`${home}/state/board-before-2026-11-02-1000`, `${parent}/home-before-2026-11-01-0900`].sort(),
+      [
+        `${home}/state/board-before-2026-11-02-1000`,
+        `${parent}/home-before-2026-11-01-0900`,
+        ...others.map(name => `${parent}/home-${name}`),
+      ].sort(),
     );
+    const mode = async (path: string): Promise<number> => (await Bun.file(path).stat()).mode & 0o777;
+    for (const name of others) expect(await mode(`${parent}/home-${name}`), name).toBe(0o700);
+    for (const name of ['notes', 'newer-ideas']) expect(await mode(`${parent}/home-${name}`), name).toBe(0o755);
     expect((await Bun.file(`${home}/state/board-before-2026-11-02-1000`).stat()).mode & 0o777).toBe(0o700);
   });
 });

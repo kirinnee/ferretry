@@ -10,40 +10,15 @@ import { TopicPage } from '../features/topic-page.tsx';
 import { topicRuntime } from '../lib/topic-runtime.ts';
 import { daemonHomeHref, usePluginOff, useRouter, useScreenHref } from '../shell.ts';
 
-/** The history entry the list of pages added, so "All pages" can go BACK to it instead of adding a second. */
-const FROM_LIST = 'fyTopicFromList';
 /** Said on the window after each write of the address: a write fires no event of its own, and the screen reads the address through one. */
 const WRITTEN = 'fy-topic-tab-written';
 
-const stateOf = (): Record<string, unknown> => {
-  const state: unknown = globalThis.history.state;
-  return typeof state === 'object' && state !== null ? { ...(state as Record<string, unknown>) } : {};
-};
-
-/**
- * Writes the tab into the address (a surface with no address does nothing). A tab replaces the entry, so Back leaves the topic as it
- * always did, with ONE exception that is the phone's list of pages: opening a page FROM the list adds one entry (Back goes to the list),
- * moving from page to page replaces it, and "All pages" goes back to the list's entry rather than adding a second one. A page opened
- * straight by a link has no list entry behind it: "All pages" then shows the list in its place and Back leaves.
- */
+/** Writes the tab into the address (a surface with no address does nothing). It replaces the entry, so Back leaves the topic. */
 const writeTab = (tab: string): void => {
   try {
     const url = new URL(globalThis.location.href);
-    const before = url.searchParams.get('tab');
-    const state = stateOf();
-    const toPage = tab.startsWith('page:');
-    if (before === 'pages' && toPage) {
-      url.searchParams.set('tab', tab);
-      globalThis.history.pushState({ ...state, [FROM_LIST]: true }, '', url);
-      globalThis.dispatchEvent(new Event(WRITTEN));
-      return;
-    }
-    if (tab === 'pages' && state[FROM_LIST] === true) {
-      globalThis.history.back();
-      return;
-    }
     url.searchParams.set('tab', tab);
-    globalThis.history.replaceState(state, '', url);
+    globalThis.history.replaceState(globalThis.history.state, '', url);
     globalThis.dispatchEvent(new Event(WRITTEN));
   } catch {
     // no address to write to (a harness): the page keeps the tab itself

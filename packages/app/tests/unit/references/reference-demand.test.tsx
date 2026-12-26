@@ -180,6 +180,26 @@ describe('referenceProofProps: prove again at the click, open by address, never 
     expect(props).toEqual({});
   });
 
+  test('a thing its provider can show beside the text is shown there, and opens by its address where it cannot', () => {
+    const asks = fakeProof({ A3: 'open' }, key => `/ask/${key}`);
+    const navigated: string[] = [];
+    const here: unknown[] = [];
+    let can = true;
+    const proof = { ...asks.proof, here: (key: string, scope: unknown) => (here.push([key, scope]), can) };
+    createReferenceAnswers({ attention: proof }, 'f1').demand('^A3');
+    const props = referenceProofProps({
+      daemonId: 'd1',
+      ferret: 'f1',
+      proofs: { attention: proof },
+      onNavigate: to => navigated.push(to),
+    });
+    props.onAgendaOpen?.('A3');
+    expect([here, navigated]).toEqual([[['A3', { ferret: 'f1' }]], []]);
+    can = false;
+    props.onAgendaOpen?.('A3');
+    expect(navigated).toEqual(['/ask/A3']);
+  });
+
   test('a terminal and a page are one surface answer: open, proved closed, or no evidence', () => {
     const terminals = fakeProof({ dev: 'open', old: 'closed' });
     const opened: string[] = [];

@@ -30,7 +30,7 @@ import { Button, useOwnOverlayHead } from '../../shell.ts';
 import { AskPage } from '../agenda/ask-page.tsx';
 import { type DeckHead, DeckHeadContext } from './deck-head.ts';
 import { useSortPreferences } from '../../lib/sort-preferences.ts';
-import { deckActions, stamp as stampOf } from './deck-actions.ts';
+import { deckActions } from './deck-actions.ts';
 import { arrivals, isTyped, keepOpen, openDeck } from './deck-order.ts';
 import type { AskDeckSeam, DeckFact, LaterAct } from './deck-seam.ts';
 import { plainTitle } from '../../lib/ask-view.ts';
@@ -507,11 +507,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
           onCommit={act}
           onRefuse={() => setNotice(ONLY_SKIP)}
           reduced={reduced}
-          says={(direction, at) =>
-            actions[direction] === 'later' && !canLater
-              ? 'Only Skip here'
-              : stampOf(actions[direction], actions.laterAt(at))
-          }
+          says={direction => sideOf(actions[direction])}
         >
           <DeckHeadContext.Provider value={head}>
             <div className="fy-deck__still" data-deck-focus="" ref={focusNext} tabIndex={-1}>

@@ -328,36 +328,39 @@ export function OverlayFrame({
   );
 }
 
-const OverlayDaemon = createContext<{ readonly daemon: string; readonly entryKey: string } | undefined>(undefined);
+const OpenOver = createContext<{ readonly route: OverlayRoute; readonly entryKey: string } | undefined>(undefined);
+/** For a harness that draws the menu beside an open overlay without the frame. */
+export const OpenOverProvider = OpenOver.Provider;
+/**
+ * The overlay screen open over this page, for the menu that marks what is open: `useRouter` answers with the page UNDER the overlay to
+ * everything drawn beside it, so a menu that read it alone marked nothing while an item was open.
+ */
+export const useOverlayRoute = (): Route | undefined => useContext(OpenOver)?.route;
 /**
  * The computer the overlay over this page is about (an item of ANOTHER computer stands over this one's page). What asks the person for
  * something on behalf of "the computer on screen" (the passkey prompt, the unlock line) asks for THAT computer while an overlay is open.
  */
-export const useOverlayDaemon = (): string | undefined => useContext(OverlayDaemon)?.daemon;
+export const useOverlayDaemon = (): string | undefined => useContext(OpenOver)?.route.daemon;
 /** The overlay's own history entry while one is open over this page (the page's own entry does not change when an item opens over it). */
-export const useOverlayEntry = (): string | undefined => useContext(OverlayDaemon)?.entryKey;
+export const useOverlayEntry = (): string | undefined => useContext(OpenOver)?.entryKey;
 
-/** The held page's route and entry, whether an overlay covers it and for which computer, handed to everything drawn as the page. */
+/** The held page's route and entry, and the overlay open over it, handed to everything drawn as the page. */
 export const UnderPage = ({
   under,
-  covered,
-  overDaemon,
+  over,
   overKey,
   children,
 }: {
   readonly under: HeldPage;
-  readonly covered: boolean;
-  readonly overDaemon?: string | undefined;
-  readonly overKey?: string | undefined;
+  readonly over: OverlayRoute | undefined;
+  readonly overKey: string;
   readonly children: ReactNode;
 }) => (
   <HeldRoute entryKey={under.entryKey} route={under.route}>
-    <PageCovered.Provider value={covered}>
-      <OverlayDaemon.Provider
-        value={overDaemon === undefined ? undefined : { daemon: overDaemon, entryKey: overKey ?? '' }}
-      >
+    <PageCovered.Provider value={over !== undefined}>
+      <OpenOver.Provider value={over === undefined ? undefined : { route: over, entryKey: overKey }}>
         {children}
-      </OverlayDaemon.Provider>
+      </OpenOver.Provider>
     </PageCovered.Provider>
   </HeldRoute>
 );

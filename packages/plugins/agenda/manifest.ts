@@ -36,7 +36,7 @@ export default definePlugin({
   core: false,
   kinds: ['view', 'command', 'instruction'],
   words: [
-    { word: 'agenda', means: 'your list of asks and notices', insteadOf: ['inbox', 'attention'] },
+    { word: 'agenda', means: 'your list of asks and notices', insteadOf: ['attention'] },
     { word: 'buzz', means: 'a push to your phone', insteadOf: ['ping'] },
   ],
 

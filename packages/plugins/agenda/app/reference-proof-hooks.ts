@@ -8,7 +8,8 @@
  *
  * The address is the item's own page, `/d/<daemon>/agenda/<ferret>/<ask>`. The page is by ask id: its ferret segment only names
  * the conversation drawn under it, so it is the ferret that raised the ask, else the chat the token was clicked in. A click is an
- * in-app navigation (a running call goes on, and Back returns to the chat).
+ * in-app navigation (a running call goes on, and Back returns to the chat). A TOPIC is read, not answered: its name in a chat shows it in that
+ * chat's Topic tab, and only where there is no such tab does it open by address.
  */
 
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -17,6 +18,7 @@ import {
   type AppHookProviders,
   type ReferenceProof,
   type ReferenceProofScope,
+  showTopicHere,
   whenFeedReturns,
 } from '@ferretry/app';
 import type { AgendaCall } from './lib/agenda-call.ts';
@@ -27,7 +29,9 @@ import type { DaemonId } from './lib/machine.ts';
 /** The most ids one machine's proof holds at once: a transcript cites a handful, never thousands. */
 const MOST_IDS = 500;
 
-type Held = { readonly there: true; readonly from: string | undefined } | { readonly there: false };
+type Held =
+  | { readonly there: true; readonly from: string | undefined; readonly topic: boolean }
+  | { readonly there: false };
 
 interface ProofClient extends AgendaCall {
   readonly subscribe?: (
@@ -42,7 +46,12 @@ const ferretOf = (ask: {
   readonly about: { readonly kind: string; readonly ref?: string };
 }) => ask.from ?? (ask.about.kind === 'ferret' ? ask.about.ref : undefined);
 
-const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => {
+/** One daemon's proof of its asks. `showTopic` is how a topic is shown beside the chat (the shell's; a test hands its own). */
+export const attentionProof = (
+  client: ProofClient,
+  daemon: string,
+  showTopic: typeof showTopicHere = showTopicHere,
+): ReferenceProof => {
   const listeners = new Set<() => void>();
   const held = new Map<string, Held>();
   const wanted = new Set<string>();
@@ -67,7 +76,7 @@ const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => 
     };
     readAsk(client, id).then(
       ask => {
-        held.set(id, { there: true, from: ferretOf(ask) });
+        held.set(id, { there: true, from: ferretOf(ask), topic: ask.type === 'topic' });
         notify();
         done();
       },
@@ -131,6 +140,14 @@ const attentionProof = (client: ProofClient, daemon: string): ReferenceProof => 
       if (answer === undefined || !answer.there) return undefined;
       // A page needs a ferret to name its conversation: without one there is nowhere to go.
       return answer.from === undefined && scope.ferret === undefined ? undefined : { key, state: 'open' };
+    },
+    here: (key, scope, opener) => {
+      const answer = held.get(key);
+      const { ferret } = scope;
+      if (answer === undefined || !answer.there || !answer.topic || ferret === undefined) return false;
+      // Words in a page laid over the chat: the tab under it would open out of sight.
+      if (opener?.closest('[data-overlay-screen]')) return false;
+      return showTopic({ daemon, ferret, topic: key });
     },
     href: (key, scope) => {
       const answer = held.get(key);
