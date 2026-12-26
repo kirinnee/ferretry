@@ -5,6 +5,7 @@ import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing'
 import { renderToString } from 'react-dom/server';
 import { IDLE_PAGES, useAskList } from '../../../app/hooks/use-ask-list.ts';
 import { useAsk } from '../../../app/hooks/use-ask.ts';
+import { useNextItem } from '../../../app/hooks/use-next-item.ts';
 import { type MachineNeeds, useNeedsYou } from '../../../app/hooks/use-needs-you.ts';
 import { AGENDA_QUERY, ferretQuery, ME_QUERY } from '../../../app/lib/ask-find.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
@@ -124,6 +125,32 @@ describe('useAskList', () => {
     mounted = await mount(<again.Probe />);
     await spin();
     expect(again.seen.current?.list.rows).toEqual([]);
+  });
+});
+
+describe('useNextItem', () => {
+  it('reads ahead the next item of the chat’s ferret, never one of another ferret', async () => {
+    // A1 and A3 are ferret-1's, A2 is ferret-2's: after A1 the Inbox goes on to A2, a chat of ferret-1 to A3.
+    const rows = [row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' }), row(3, { from: 'ferret-1' })];
+    const world = askWorld({ '': page(rows) });
+    for (const n of [1, 2, 3]) world.daemon.asks[`A${n}`] = full(n);
+    const table = tableOf(world);
+    const seen: { current: (() => { id: string } | undefined) | undefined } = { current: undefined };
+    const Probe = ({ ferret }: { readonly ferret?: string }) => {
+      seen.current = useNextItem(table.runtime, 'A1', ferret) as never;
+      return null;
+    };
+    mounted = await mount(<Probe ferret="ferret-1" />);
+    await spin();
+    const readAhead = () =>
+      table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask').map(each => each.params?.ask);
+    expect(readAhead()).toEqual(['A3']);
+    expect(String(seen.current?.()?.id)).toBe('A3');
+    // Opened from the Inbox it is the next one of any ferret.
+    await mounted.render(<Probe />);
+    await spin();
+    expect(String(seen.current?.()?.id)).toBe('A2');
+    expect(readAhead()).toEqual(['A3', 'A2']);
   });
 });
 

@@ -1,6 +1,13 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
+import {
+  INPUT_MAX_EXPIRY_SECONDS,
+  INPUT_MAX_SECRET_ROWS,
+  INPUT_PROMPT_MAX_LENGTH,
+  InputRaiseSchema,
+  SecretRowSchema,
+} from '../../../../contract/index.ts';
 import { InputRequestError } from '../../inputs/errors.ts';
 import type { InputRequestService } from '../../inputs/service.ts';
 import { AgendaIdSchema, type InputAgentView } from '../../inputs/wire.ts';
@@ -29,6 +36,13 @@ const InputWaitInputSchema = z.strictObject({
   timeoutMs: z.number().int().min(100).max(INPUT_WAIT_MAX_MS).optional(),
 });
 
+/** `secret_request`: ONE card of up to 12 rows, secret ones the owner types and ordinary ones the ferret reads. */
+const SecretRequestInputSchema = z.strictObject({
+  prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),
+  rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
+  expiresInSeconds: z.number().int().min(30).max(INPUT_MAX_EXPIRY_SECONDS).optional(),
+});
+
 /** Where a phone approval stands, in one sentence a ferret can act on: never its number (today's `approvalSummary`). */
 function approvalSummary(view: PhoneApprovalAgentView): string {
   switch (view.state) {
@@ -52,10 +66,13 @@ function inputSummary(view: InputAgentView): string {
   const card = `${ASK_REFERENCE_SIGIL}${view.id}`;
   switch (view.state) {
     case 'pending':
+      if (view.results !== undefined)
+        return `${card} is still waiting for the owner: some rows are saved, the rest are not. Wait again with input_wait.`;
       return `${card} is still waiting for the owner. Wait again with input.wait; do not type there yourself.`;
     case 'delivering':
       return `${card}: the owner's value is being typed now. Wait again with input.wait.`;
     case 'delivered':
+      if (view.results !== undefined) return view.note ?? `${card} was answered.`;
       if (view.source === 'sealed')
         return `${card}: the secure copy was pasted${view.submitted === true ? ' and Enter pressed' : ''}. Read the terminal at once.`;
       return `${card}: the owner typed the value${view.submitted === true ? ' and pressed Enter' : ''}. Read the terminal to see what happened.`;
@@ -78,8 +95,40 @@ const refusal = (text: string): ToolResult => ({ text, isError: true });
 export function inputTools(
   service: InputRequestService,
   phone: () => PhoneApprovalProvider | undefined = () => undefined,
-): { readonly input_wait: ToolHandler } {
+): { readonly input_wait: ToolHandler; readonly secret_request: ToolHandler } {
   return {
+    secret_request: async (call, input) => {
+      const ferret = ferretOf(call);
+      if (ferret === undefined)
+        return refusal('secret_request is a ferret’s own call: it asks for secrets for that ferret');
+      const parsed = SecretRequestInputSchema.safeParse(input);
+      if (!parsed.success) {
+        const [issue] = parsed.error.issues;
+        return refusal(
+          `secret_request: ${issue === undefined ? 'the call is not valid' : `${issue.path.join('.')}: ${issue.message}`}`,
+        );
+      }
+      const raise = InputRaiseSchema.safeParse({
+        target: { kind: 'secrets', key: 'set', rows: parsed.data.rows },
+        prompt: parsed.data.prompt,
+        submit: 'offer-owner',
+        ...(parsed.data.expiresInSeconds === undefined ? {} : { expiresInSeconds: parsed.data.expiresInSeconds }),
+      });
+      if (!raise.success)
+        return refusal(`secret_request: ${raise.error.issues[0]?.message ?? 'the call is not valid'}`);
+      try {
+        const view = await service.raise(ferret, raise.data);
+        const secrets = parsed.data.rows.filter(row => row.kind === 'secret').length;
+        const others = parsed.data.rows.length - secrets;
+        return {
+          text: `${ASK_REFERENCE_SIGIL}${view.id} asks the owner for ${secrets} secret${secrets === 1 ? '' : 's'}${others === 0 ? '' : ` and ${others} question${others === 1 ? '' : 's'}`} on ONE request. Wait with input_wait; you never see a value. A saved name is used as \${secret:NAME}.`,
+          data: view,
+        };
+      } catch (error) {
+        if (error instanceof InputRequestError) return refusal(error.message);
+        throw error;
+      }
+    },
     input_wait: async (call, input) => {
       const ferret = ferretOf(call);
       if (ferret === undefined)
