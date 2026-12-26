@@ -16,7 +16,7 @@ export function SetupBanner({ name, onOpenSteps }: SetupBannerProps) {
   const phone = useLayoutMode() === 'drawer';
   return (
     <div
-      className="grid min-h-[36px] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-sm rounded-panel border border-border-strong bg-surface-2 py-0 pl-sm pr-xs max-md:min-h-[44px]"
+      className="grid min-h-[36px] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-sm rounded-panel bg-surface-2 py-0 pl-3 pr-1 max-md:min-h-[44px]"
       role="status"
       data-setup-banner=""
     >

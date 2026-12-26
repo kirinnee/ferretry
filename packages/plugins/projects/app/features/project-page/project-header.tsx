@@ -44,6 +44,8 @@ export function ProjectHeader({
   readonly tabs: ReactNode;
 }) {
   const phone = useLayoutMode() === 'drawer';
+  // Start and the three dots stand at one height: 28 px on a big screen, 44 under a finger.
+  const target = phone ? 44 : 28;
   const archived = isArchived(project);
   // The sentence under the button is said only when it has something to warn about: "Starts in this project's folder" was every day's news.
   // While the check runs there is NO line (it came and went at every opening and moved everything under it): its words are the button's title.
@@ -83,8 +85,8 @@ export function ProjectHeader({
         {phone ? <InTitleBar fallback={wayAndName}>{wayAndName}</InTitleBar> : wayAndName}
         {tabs}
         <button
-          className="kt-btn kt-btn--sm min-h-[44px] shrink-0 sm:min-h-0"
-          style={{ height: 'auto' }}
+          className="kt-btn kt-btn--sm shrink-0"
+          style={{ height: target }}
           aria-label="Start a ferret here"
           data-project-start=""
           data-variant="primary"
@@ -99,7 +101,13 @@ export function ProjectHeader({
           </span>
           <span className="hidden sm:inline">Start a ferret here</span>
         </button>
-        <ProjectMore daemon={daemon} project={project} boardOffered={boardOffered} onNavigate={onNavigate} />
+        <ProjectMore
+          daemon={daemon}
+          project={project}
+          boardOffered={boardOffered}
+          onNavigate={onNavigate}
+          target={target}
+        />
       </div>
       {note === undefined ? null : (
         <p className="m-0 text-meta text-muted" data-project-start-note={folder}>

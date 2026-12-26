@@ -700,7 +700,8 @@
 
 /* ---- Phone (the `drawer` layout): one lane under a chip strip, thumb-sized rows ------------------- */
 .fy-board[data-phone] {
-  --fy-board-gutter: 12px;
+  /* The shell's 16 px at the sides is all there is: the board adds none (like Home). */
+  --fy-board-gutter: 0px;
   --fy-board-pad-top: 4px;
   gap: 4px;
   padding: var(--fy-board-pad-top) var(--fy-board-gutter) var(--gap-md);

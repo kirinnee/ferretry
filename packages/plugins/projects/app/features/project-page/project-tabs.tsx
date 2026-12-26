@@ -4,7 +4,7 @@ import { type ProjectTab, TAB_LABEL } from './tabs-model.ts';
 /**
  * THE TAB LIST, which stands on the head's own line (the way back, the name, the tabs, Start, the three dots). A list with no room
  * scrolls sideways inside itself, so Start and the dots never leave the screen; each tab is a 44 px target on a finger and has just
- * 7 px at its sides, so all four whole tabs fit a phone 344 px wide.
+ * 6 px at its sides and 6 px between, so all four whole tabs fit a phone 344 px wide.
  */
 export function ProjectTabList({
   tabs,
@@ -18,7 +18,7 @@ export function ProjectTabList({
   return (
     <div
       aria-label="Project sections"
-      className="flex min-w-0 flex-1 gap-0 overflow-x-auto"
+      className="flex min-w-0 flex-1 gap-[6px] overflow-x-auto"
       data-project-tabs=""
       role="tablist"
       style={{ scrollbarWidth: 'none' }}
@@ -32,7 +32,7 @@ export function ProjectTabList({
           id={`project-tab-${tab}`}
           key={tab}
           role="tab"
-          style={{ paddingInline: 7 }}
+          style={{ paddingInline: 6 }}
           type="button"
           onClick={() => onSelect(tab)}
         >

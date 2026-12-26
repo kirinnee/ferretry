@@ -73,7 +73,7 @@ function ProjectDetailView({
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
     <main
-      className="grid h-full min-h-0 content-start gap-sm overflow-y-auto p-3 sm:p-panel"
+      className="grid h-full min-h-0 content-start gap-sm overflow-y-auto p-0 pb-3 md:p-panel"
       data-project-detail={project.id}
     >
       <ProjectHeader
