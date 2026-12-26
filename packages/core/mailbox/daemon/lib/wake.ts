@@ -12,9 +12,11 @@ const instantOf = (text: string | undefined): Instant | undefined =>
 
 /**
  * The instant a kept wake was TYPED into the pane: its ledger row's attempt time when the fate is delivered, or unaccounted
- * (typed and not proved yet: the fate is PROVED from the transcript later, and a short turn can end before that), else its
- * queue message's last state change when that state is delivered. `undefined` when neither says (or neither can be read): the
- * caller then names no instant of its own.
+ * (typed and not proved yet: the fate is PROVED from the transcript later, and a short turn can end before that), or still
+ * accepted while its queue message says it was handed over. The queue's own instant comes only AFTER the hand-over (the pane is
+ * read again, a third of a second and more on a busy computer): a quick answer can end before it, and would then never be counted
+ * as the answer. It stands only where no row says when. `undefined` when neither says (or neither can be read): the caller then
+ * names no instant of its own.
  */
 async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<Instant | undefined> {
   try {
@@ -23,9 +25,9 @@ async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: s
     const sent = (await ledger.list(id)).find(record => record.sendId === key);
     if (sent?.fate === 'delivered' || sent?.fate === 'unaccounted') return instantOf(sent.attemptAt ?? sent.fateAt);
     const message = (await queue.list(id)).find(entry => entry.id === key);
-    return message !== undefined && (message.state === 'delivered' || message.state === 'read')
-      ? instantOf(message.stateAt)
-      : undefined;
+    if (message?.state !== 'delivered' && message?.state !== 'read') return undefined;
+    const typed = sent?.fate === 'accepted' && sent.untyped !== true && sent.held !== true ? sent.attemptAt : undefined;
+    return instantOf(typed ?? message.stateAt);
   } catch {
     return undefined;
   }

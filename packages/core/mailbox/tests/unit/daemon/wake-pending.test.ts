@@ -39,13 +39,32 @@ describe('is anything still to be typed to this ferret', () => {
   });
 
   it('should say some for a queued message, an accepted or queued send, a held one, or one typed and not sent', async () => {
-    should((await pendingFor(parts([{ id: 'q1' }], []), FERRET)).pending).equal('some');
+    should((await pendingFor(parts([{ id: 'q1', state: 'queued' }], []), FERRET)).pending).equal('some');
     should((await pendingFor(parts([], [row({ fate: 'accepted' })]), FERRET)).pending).equal('some');
     should((await pendingFor(parts([], [row({ fate: 'queued' })]), FERRET)).pending).equal('some');
     should((await pendingFor(parts([], [row({ fate: 'delivered', held: true })]), FERRET)).pending).equal('some');
     should((await pendingFor(parts([], [row({ fate: 'delivered', typedNotSent: true })]), FERRET)).pending).equal(
       'some',
     );
+  });
+
+  it('should not count what the queue only remembers: its list keeps every delivered and read message for good', async () => {
+    const asked = async (state: string) =>
+      (
+        await pendingFor(
+          parts(
+            [
+              { id: 'q1', state: 'read' },
+              { id: 'q2', state },
+            ],
+            [row({ sendId: 'q2' })],
+          ),
+          FERRET,
+        )
+      ).pending;
+    for (const state of ['delivered', 'read', 'cancelled', 'failed', 'unconfirmed'])
+      should(await asked(state)).equal('none');
+    for (const state of ['queued', 'typing']) should(await asked(state)).equal('some');
   });
 
   it('should say unknown, and name no instant, when the queue or the ledger cannot be read, or the id is not one', async () => {
@@ -197,5 +216,25 @@ describe('is anything still to be typed to this ferret', () => {
       sendId: KEY,
       state: 'delivered',
     });
+  });
+
+  it('should name the instant it was TYPED, not the later one at which the queue called it delivered: a quick answer ends between them', async () => {
+    const KEY = 'over:session-1:1:2026-12-24T23:00:00.000Z';
+    const queued = [{ id: KEY, state: 'delivered', stateAt: '2026-12-24T23:00:03.584Z' }];
+    const instant = async (sent: Record<string, unknown>) => {
+      const parts = {
+        send: { keptSend: async () => ({ ferret: 'session-1', disposition: 'sent', sendId: KEY, fate: 'accepted' }) },
+        queue: { list: async () => queued },
+        ledger: { list: async () => [{ sendId: KEY, fate: 'accepted', ...sent }] },
+      };
+      const receipt = await wakeDelivery(() => parts as unknown as MailboxParts).wake(FERRET, { key: KEY, text: 'x' });
+      return receipt.kind === 'accepted' ? receipt.at : receipt;
+    };
+    should(await instant({ attemptAt: '2026-12-24T23:00:03.267Z' })).equal('2026-12-24T23:00:03.267Z');
+    // A row whose attempt typed nothing says nothing of when it was typed: the queue's instant stands.
+    const never = { attemptAt: '2026-12-24T23:00:01.000Z' };
+    should(await instant({ ...never, untyped: true })).equal('2026-12-24T23:00:03.584Z');
+    should(await instant({ ...never, held: true })).equal('2026-12-24T23:00:03.584Z');
+    should(await instant({})).equal('2026-12-24T23:00:03.584Z');
   });
 });

@@ -1,6 +1,6 @@
 import type { FerretId, PendingFacts } from '@ferretry/core-ferrets/contract';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import { parseSessionId, type SendRecord } from '../../contract/index.ts';
+import { parseSessionId, type QueuedMessage, type SendRecord } from '../../contract/index.ts';
 import type { MailboxParts } from '../mailbox-api.ts';
 
 /**
@@ -9,6 +9,14 @@ import type { MailboxParts } from '../mailbox-api.ts';
  */
 export const stillToType = (send: Pick<SendRecord, 'held' | 'typedNotSent'> & { readonly fate: string }): boolean =>
   send.typedNotSent === true || send.held === true || send.fate === 'accepted' || send.fate === 'queued';
+
+/**
+ * Whether a message of the queue is still to be typed. The queue LISTS EVERY message it ever had, the delivered and the read ones
+ * too, so a list that is not empty says nothing. One typed and not proved yet (`unconfirmed`) is no longer to be typed: its
+ * ledger row says when it was.
+ */
+const waitsInQueue = (message: Pick<QueuedMessage, 'state'>): boolean =>
+  message.state === 'queued' || message.state === 'typing';
 
 /** The part of a ledger row this answer reads. */
 interface Row {
@@ -54,7 +62,7 @@ const newest = (instants: readonly number[]): Instant | undefined => {
 
 /**
  * THE MAILBOX'S ANSWER TO "WHAT IS TO BE TYPED TO THIS FERRET, AND WHEN WAS THE LAST MESSAGE TYPED" (the second method of
- * `ferrets.wake`'s value): `pending` is `some` when its queue holds a message or any send is still to be typed, `none` when
+ * `ferrets.wake`'s value): `pending` is `some` when a message of its queue or any send is still to be typed, `none` when
  * both were read and say no, `unknown` when either could not be read (and then no instant is named). The two instants are
  * those of the newest message typed into it: any but the judge's own question (`lastHandedAt`), and of those only the ones
  * that are not the Warden's (`lastWorkAt`); a passive notice was never typed and counts for neither. Only `none` lets the over-without-done judge ask a helper anything.
@@ -68,7 +76,7 @@ export async function pendingFor(parts: () => MailboxParts, ferret: FerretId): P
     const lastHandedAt = newest(typed.filter(row => !isOwnQuestion(row)).map(typedAt));
     const lastWorkAt = newest(typed.filter(row => !fromFerretry(row)).map(typedAt));
     return {
-      pending: queued.length > 0 || sends.some(stillToType) ? 'some' : 'none',
+      pending: queued.some(waitsInQueue) || sends.some(stillToType) ? 'some' : 'none',
       ...(lastHandedAt === undefined ? {} : { lastHandedAt }),
       ...(lastWorkAt === undefined ? {} : { lastWorkAt }),
     };
