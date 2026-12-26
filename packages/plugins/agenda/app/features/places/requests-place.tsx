@@ -18,9 +18,8 @@ const waiting = (at: string): string => {
   return age === 'now' ? 'Just raised' : `Waiting ${age}`;
 };
 
-/** The word on a row's button: what the owner will do in the card it opens. */
-const buttonWord = (row: AskRow): string =>
-  row.type === 'input' ? 'Enter' : row.type === 'permission' ? 'Allow' : 'Open';
+/** The word on a row's button: it only OPENS the card, so never "Allow" (that word promises the act); "Enter" for a password. */
+const buttonWord = (row: AskRow): string => (row.type === 'input' ? 'Enter' : 'Open');
 
 export function RequestsPlace({
   open,

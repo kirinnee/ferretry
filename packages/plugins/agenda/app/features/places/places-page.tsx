@@ -51,7 +51,7 @@ export function PlacesPage({ runtime, banner, onOpen, onOpenCard }: PlacesPagePr
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
   const topics = useAskList(runtime, TOPICS_QUERY, {
     names: false,
-    enabled: !topicsOff && (place === 'topics' || firstScreenDrawn),
+    enabled: !topicsOff && firstScreenDrawn,
   });
   // What was read before they were switched off is not shown any more.
   const topicList = topicsOff ? NO_ROWS : topics.list.rows;
