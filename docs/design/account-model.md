@@ -1029,7 +1029,9 @@ the machine — `brew` (macOS), then `npm`; `apt` only where a harness publishes
 the step shows the **exact command** before anything runs. Exact package names (`claude-code` /
 `codex` casks, `@anthropic-ai/claude-code` / `@openai/codex` on npm) are a declared table in one file.
 A failure returns the reason and the command to run by hand (E2). Detection afterwards is
-`locateHarnessCommand`'s, as today ([harness-paths.md](../harness-paths.md)).
+`locateHarnessCommand`'s, as today ([harness-paths.md](../harness-paths.md)). This is the rule for an **agent program**: it
+never uses sudo. A **person** installing tools from the app may give the computer's password to one sudo
+([security details](../security/tools-password.md)); that is a different door and not a ferret's.
 
 ---
 

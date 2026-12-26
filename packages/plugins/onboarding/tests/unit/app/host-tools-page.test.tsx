@@ -426,6 +426,438 @@ describe('ToolsList in the first run', () => {
     expect(text()).toContain('Without tmux no ferret can start yet.');
   });
 
+  describe('the password part: one field where sudo asks, nothing where it does not', () => {
+    const asks = (job?: InstallJob, until?: string): ToolsView =>
+      ToolsViewSchema.parse({
+        ...viewOf([present('git'), tool({ id: 'tmux', need: 'required', hand: 'sudo apt-get install -y tmux' })], job),
+        handFirst: 'sudo apt-get update',
+        password: { computer: 'sam-laptop', user: 'sam', ...(until === undefined ? {} : { pausedUntil: until }) },
+      });
+    const field = (): HTMLInputElement | null => view?.container.querySelector('input[type="password"]') ?? null;
+    const typeInto = async (value: string): Promise<void> => {
+      await interact(() => {
+        const input = field();
+        if (input === null) throw new Error('no field');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    it('shows the words (computer, user, sudo, once, not kept), ONE masked field and the own-terminal line with Copy; the button waits for a password', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      // sudo asks for the password of sam; the commands then run as root (not "as sam")
+      expect(text()).toContain('sudo on sam-laptop asks for the password of sam. The commands below then run as root.');
+      expect(text()).not.toContain('as sam');
+      expect(text()).toContain('Your password goes to sudo on this computer once and is not kept.');
+      expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(1);
+      expect(field()?.getAttribute('autocomplete')).toBe('off');
+      expect(text()).toContain('Or paste this into your own terminal');
+      expect(text()).toContain('sudo apt-get update ; sudo apt-get install -y tmux');
+      expect(view.container.querySelector('[aria-label="Copy this line"]')).not.toBeNull();
+      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+    });
+
+    it('no password in the view: no field and no words about one', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => viewOf([tmux])} install={async () => job('running', [])} />,
+      );
+      expect(field()).toBeNull();
+      expect(text()).not.toContain('password');
+    });
+
+    it('Send: the password goes with the press as the one argument, the field is empty at once, and nothing of it stays in the page', async () => {
+      const harness = stepHarness();
+      const sent: Array<string | undefined> = [];
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks()}
+          install={async (_ids, password) => {
+            sent.push(password);
+            return job('running', [{ id: 'tmux', state: 'waiting' }]);
+          }}
+        />,
+      );
+      await typeInto(' MARKER-pw 9 ');
+      expect(lastAct(harness.calls)?.disabled).not.toBe(true);
+      await interact(() => lastAct(harness.calls)?.onClick());
+      expect(sent).toEqual([' MARKER-pw 9 ']);
+      expect(field()?.value ?? '').toBe('');
+      expect(view.container.innerHTML).not.toContain('MARKER-pw');
+    });
+
+    it('the field is emptied when the page goes to the background', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await typeInto('MARKER-pw');
+      expect(field()?.value).toBe('MARKER-pw');
+      await interact(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(field()?.value).toBe('');
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    });
+
+    it('two minutes without an answer: the field is emptied and closed, nothing was changed, and Try again brings it back', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await typeInto('MARKER-pw');
+      await interact(() => {
+        pageClock?.advance(125_000);
+      });
+      await wait(20);
+      expect(field()).toBeNull();
+      expect(text()).toContain('Ended after two minutes without an answer. Nothing was changed.');
+      expect(lastAct(harness.calls)?.label).toBe('Try again');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      expect(field()?.value).toBe('');
+    });
+
+    it('a wrong password: said plainly with the tries left, the field empty again, the line for the own terminal kept', async () => {
+      const harness = stepHarness();
+      const wrong: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'wrong-password',
+        triesLeft: 2,
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      expect(text()).toContain('That password was not accepted. Nothing was changed. 2 tries left.');
+      expect(field()?.value).toBe('');
+      expect(lastAct(harness.calls)?.label).toBe('Try again');
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+    });
+
+    it('the system gave no account name: the words say "your password", never a made-up name', async () => {
+      view = await mount(
+        <ToolsList
+          read={async () =>
+            ToolsViewSchema.parse({
+              ...viewOf([present('git'), tool({ id: 'tmux', need: 'required', hand: 'sudo apt-get install -y tmux' })]),
+              password: { computer: 'sam-laptop' },
+            })
+          }
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(text()).toContain('sudo on sam-laptop asks for your password. The commands below then run as root.');
+      expect(text()).not.toMatch(/unknown|this user/);
+    });
+
+    it('while the daemon says it pauses: no field, the pause said with a clock time (never "in 15 minutes"), only the own terminal', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, until)}
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(field()).toBeNull();
+      expect(text()).toMatch(/Too many wrong passwords\. You can try again at \w{3} \d{1,2}:\d{2} [AP]M/);
+      expect(text()).not.toContain('15 minutes');
+    });
+
+    it('the pause ends on an open page: at that moment the machine is read again and the field is back', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 60_000).toISOString();
+      let paused = true;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, paused ? until : undefined)}
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(field()).toBeNull();
+      paused = false;
+      await interact(() => {
+        pageClock?.advance(61_000);
+      });
+      await wait(40);
+      expect(field()?.value).toBe('');
+      expect(text()).not.toContain('Too many wrong passwords');
+    });
+
+    it("the page's clock runs ahead: the first read after the moment still says paused, the next one does not: the field is back", async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 60_000).toISOString();
+      let reads = 0;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => {
+            reads += 1;
+            return asks(undefined, reads <= 2 ? until : undefined);
+          }}
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(61_000);
+      });
+      await wait(40);
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(5_100);
+      });
+      await wait(40);
+      expect(field()?.value).toBe('');
+      expect(text()).not.toContain('Too many wrong passwords');
+    });
+
+    it('the read after the moment FAILS: the page asks again a few seconds later, and the field is back', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 60_000).toISOString();
+      let reads = 0;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => {
+            reads += 1;
+            if (reads === 2) throw new Error('offline');
+            return asks(undefined, reads === 1 ? until : undefined);
+          }}
+          install={async () => job('running', [])}
+        />,
+      );
+      await interact(() => {
+        pageClock?.advance(61_000);
+      });
+      await wait(40);
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(5_100);
+      });
+      await wait(40);
+      expect(field()?.value).toBe('');
+    });
+
+    it('opened fresh DURING the pause: the frame button is dead and nothing can be sent', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      const sent: ToolId[][] = [];
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, until)}
+          install={async ids => {
+            sent.push([...ids]);
+            return job('running', []);
+          }}
+        />,
+      );
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    it('opened fresh DURING the pause, in Settings (no frame): the page button is dead', async () => {
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      view = await mount(
+        <ToolsList read={async () => asks(undefined, until)} install={async () => job('running', [])} />,
+      );
+      const press = view.container.querySelector<HTMLButtonElement>('[data-tools-press]');
+      expect(press).not.toBeNull();
+      expect(press?.disabled).toBe(true);
+    });
+
+    it('the third wrong password: the answer carries no pause yet, so the page reads once more and then shows the clock time', async () => {
+      const harness = stepHarness();
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      const paused: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'paused',
+      };
+      let pressed = false;
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, pressed ? until : undefined)}
+          install={async () => {
+            pressed = true;
+            return paused;
+          }}
+          pollMs={10}
+        />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      expect(field()).toBeNull();
+      expect(text()).toMatch(/You can try again at \w{3} \d{1,2}:\d{2} [AP]M/);
+    });
+
+    it('everything ticked is here and an extra is still missing: NO field and, two minutes later, no "Ended" words', async () => {
+      const harness = stepHarness();
+      const done = job('finished', [{ id: 'tmux', state: 'here' }]);
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () =>
+            ToolsViewSchema.parse({
+              ...viewOf([present('tmux', 'required'), tool({ id: 'gh', need: 'extra' })], done),
+              password: { computer: 'sam-laptop', user: 'sam' },
+            })
+          }
+          install={async () => done}
+          pollMs={10}
+        />,
+      );
+      await wait(40);
+      expect(field()).toBeNull();
+      await interact(() => {
+        pageClock?.advance(125_000);
+      });
+      await wait(20);
+      expect(text()).not.toContain('Ended after two minutes');
+      expect(field()).toBeNull();
+    });
+
+    it('nothing ticked (only an extra is missing): no field', async () => {
+      view = await mount(
+        <ToolsList
+          read={async () =>
+            ToolsViewSchema.parse({
+              ...viewOf([present('tmux', 'required'), tool({ id: 'gh', need: 'extra' })]),
+              password: { computer: 'sam-laptop', user: 'sam' },
+            })
+          }
+          install={async () => job('running', [])}
+        />,
+      );
+      await wait(20);
+      expect(field()).toBeNull();
+    });
+
+    /** True when `first` stands before `second` in the page (the field must be seen before the tools it is for). */
+    const before = (first: Element | null, second: Element | null): boolean =>
+      first !== null &&
+      second !== null &&
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+    it('the field stands ABOVE the list of tools, so a dead button is explained where the eye is', async () => {
+      view = await mount(<ToolsList read={async () => asks()} install={async () => job('running', [])} />);
+      const firstTool = view.container.querySelector('input[type="checkbox"], [data-tools-rows]');
+      expect(firstTool).not.toBeNull();
+      expect(before(field(), firstTool)).toBe(true);
+      // the own-terminal way and What runs stay BELOW the list
+      expect(before(firstTool, view.container.querySelector('[data-tools-own-terminal]'))).toBe(true);
+      expect(before(firstTool, view.container.querySelector('[data-tools-what-runs]'))).toBe(true);
+    });
+
+    it('after a wrong password the sentence and the field stand above the rows, the sentence ONCE, and the rows only say Not installed', async () => {
+      const harness = stepHarness();
+      const wrong: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'wrong-password',
+        triesLeft: 2,
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      const rows = view.container.querySelector('[data-tools-rows]');
+      expect(rows).not.toBeNull();
+      expect(before(view.container.querySelector('[data-tools-wrong-password]'), field())).toBe(true);
+      expect(before(field(), rows)).toBe(true);
+      expect(text().split('That password was not accepted').length - 1).toBe(1);
+      expect(rows?.textContent).not.toContain('not accepted');
+      expect(rows?.textContent?.toLowerCase()).toContain('not installed');
+    });
+
+    it('the pause sentence stands above the list of tools', async () => {
+      const until = new Date(Date.now() + 15 * 60_000).toISOString();
+      view = await mount(
+        <ToolsList read={async () => asks(undefined, until)} install={async () => job('running', [])} />,
+      );
+      const firstTool = view.container.querySelector('input[type="checkbox"], [data-tools-rows]');
+      expect(before(view.container.querySelector('[data-tools-paused]'), firstTool)).toBe(true);
+    });
+
+    it('after a wrong password "What runs" stays, for exactly the ids Try again will send, with the field', async () => {
+      const harness = stepHarness();
+      const sent: ToolId[][] = [];
+      const wrong: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'wrong-password',
+        triesLeft: 2,
+      };
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () =>
+            ToolsViewSchema.parse({
+              ...asks(),
+              tools: [present('git'), tool({ id: 'tmux', need: 'required' }), tool({ id: 'jq', need: 'extra' })],
+            })
+          }
+          install={async ids => {
+            sent.push([...ids]);
+            return wrong;
+          }}
+          pollMs={10}
+        />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      expect(field()).not.toBeNull();
+      const runs = view.container.querySelector('[data-tools-what-runs]');
+      expect(runs).not.toBeNull();
+      expect(runs?.textContent).toContain('one tmux install tmux');
+      expect(runs?.textContent).not.toContain('one jq');
+      await typeInto('again');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      expect(sent.at(-1)).toEqual(['tmux']);
+    });
+  });
+
   describe('the daemon restarted while a job ran (the new daemon has no job)', () => {
     const running = job('running', [
       { id: 'tmux', state: 'here' },
