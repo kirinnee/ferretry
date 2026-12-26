@@ -34,11 +34,9 @@ const linkedKinds = (page: import('puppeteer-core').Page) =>
 describe('D7 references at 390', () => {
   it('an open item and a topic page link every kind they can prove', () =>
     sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
-      // The topic's own tab (`page:notes`) holds the words: its Now tab draws premise and context by other components.
-      for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40']) {
-        await run.goto(
-          `${path}?${path.includes('/topic/') ? 'tab=page:notes&' : ''}theme=watercolour-dark&style=paint`,
-        );
+      // The topic is read twice: its first tab (what every topic opens on) and its own tab `page:notes`.
+      for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/topic/A40?tab=page:notes']) {
+        await run.goto(`${path}${path.includes('?') ? '&' : '?'}theme=watercolour-dark&style=paint`);
         await page.waitForTimeout(3500);
         await settled(page, { within: 30_000 }).catch(() => undefined);
         const seen = new Set(await linkedKinds(page));
