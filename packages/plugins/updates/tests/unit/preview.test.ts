@@ -140,6 +140,10 @@ function updates(
         if (world.starts === 'damaged') throw new Error('state/updates/update/presses.json is damaged');
         world.starts = starts;
       },
+      // As the real adapter: the damaged file is removed, then written whole.
+      replaceDamaged: async starts => {
+        world.starts = starts;
+      },
     },
     log: { warn: (message, fields) => void world.warned.push(`${message} ${JSON.stringify(fields)}`) },
     launcher: {
@@ -266,13 +270,18 @@ describe('the door of a computer on the preview', () => {
     expect(world.launched).toBe(1);
   });
 
-  test('a count that cannot be read starts nothing, also later: the file stays as it is, and fy update on the computer still works', async () => {
+  test('a count that cannot be read counts as a full hour ONCE: the file is replaced, nothing starts that hour (also over a restart), then it works again', async () => {
     const { it, world } = updates({ disk: { starts: 'damaged' } });
-    for (const later of [0, 2 * 3_600_000]) {
-      world.now = T0 + later;
-      await expect(it.start()).rejects.toMatchObject({ code: 'update_not_started' });
-    }
-    expect([world.launched, world.starts]).toEqual([0, 'damaged']);
+    await expect(it.start()).rejects.toMatchObject({ code: 'update_too_often' });
+    expect([world.launched, world.starts]).toEqual([0, [T0, T0, T0]]);
+    // A daemon that comes up later in the hour reads the replacement, not a damaged file.
+    const later = updates({ disk: { starts: world.starts } });
+    later.world.now = T0 + 59 * 60_000;
+    await expect(later.it.start()).rejects.toMatchObject({ code: 'update_too_often' });
+    expect(later.world.launched).toBe(0);
+    later.world.now = T0 + 3_600_000;
+    await later.it.start();
+    expect([later.world.launched, later.world.starts]).toEqual([1, [T0 + 3_600_000]]);
   });
 
   test('a count that cannot be written starts nothing', async () => {
@@ -282,6 +291,7 @@ describe('the door of a computer on the preview', () => {
         write: async () => {
           throw new Error('/home/anna/.ferretry is full');
         },
+        replaceDamaged: async () => undefined,
       },
     });
     await expect(it.start()).rejects.toMatchObject({ code: 'update_not_started' });
