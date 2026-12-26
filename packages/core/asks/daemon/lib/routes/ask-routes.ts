@@ -61,6 +61,8 @@ import type { AskDb } from '../store/rows.ts';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
+import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
+import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
 /** The actions of the old board that no longer exist: refused before any handler (the schema still names some of them). */
 const REMOVED_ACTIONS: ReadonlySet<string> = new Set([
@@ -74,8 +76,6 @@ const REMOVED_ACTIONS: ReadonlySet<string> = new Set([
   'merge',
   'split',
 ]);
-import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
-import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
 /** What the routes read of the daemon beyond the store: who exists, who leads whom, the focus task. */
 export interface AskRouteContext {
