@@ -336,7 +336,7 @@ export type KeptFragment = z.infer<typeof KeptFragmentSchema>;
 export const TurnOutcomeSchema = z.strictObject({
   turn: z.number().int().nonnegative(),
   outcome: z.enum(['sent', 'heard', 'dropped', 'cancelled', 'failed']),
-  /** Only a `sent` turn: the stable send id (`<streamId>:<turn>`). */
+  /** Only a `sent` turn: the stable send id (`<streamId>-<turn>`). */
   sendId: z.string().min(1).max(160).optional(),
   /** Only a turn that did not send: why (`no_words`, `phone_silent`, `engine_behind`, `engine_timeout`, `send_refused`, …). */
   code: z.string().min(1).max(64).optional(),
@@ -419,7 +419,7 @@ export const KeptWordsSchema = z.strictObject({
     .string()
     .min(1)
     .refine(words => utf8Bytes(words) <= KEPT_WORDS_MAX_BYTES, 'kept words are at most 4 KiB of UTF-8'),
-  /** The stream that heard them: Send reuses `<streamId>:<turn>` as its id, so a repeat is one message. */
+  /** The stream that heard them: Send reuses `<streamId>-<turn>` as its id, so a repeat is one message. */
   streamId: z.string().min(1).max(64),
 });
 export type KeptWords = z.infer<typeof KeptWordsSchema>;

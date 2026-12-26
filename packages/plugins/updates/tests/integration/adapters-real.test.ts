@@ -4,15 +4,21 @@
  * links and real child processes (a stand-in `nix`, `dpkg` and `rpm` on a private PATH), and the program search.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutableFacts, FetchPort, Log, UpdateHostPort } from '@ferretry/kernel/contract';
 import { bunSpawn, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
-import { UPDATES_LATEST, UPDATES_REPORT, type UpdateCheck, type UpdateReport } from '../../contract/index.ts';
-import { StateUpdateDocuments } from '../../daemon/adapters/documents.ts';
+import {
+  UPDATES_LATEST,
+  UPDATES_PRESSES,
+  UPDATES_REPORT,
+  type UpdateCheck,
+  type UpdateReport,
+} from '../../contract/index.ts';
+import { StateUpdateDocuments, StateUpdatePresses } from '../../daemon/adapters/documents.ts';
 import { GitHubLatestRelease } from '../../daemon/adapters/github-releases.ts';
 import { factCommand, HostInstallFacts } from '../../daemon/adapters/install-facts.ts';
 import { processSeams } from '../../daemon/adapters/process-seams.ts';
@@ -57,7 +63,7 @@ describe('the update documents on disk', () => {
       fs: state.createNodeHostFs(),
     });
     const log = recordingLog();
-    return { home, log, documents: new StateUpdateDocuments(port, log) };
+    return { home, log, documents: new StateUpdateDocuments(port, log), presses: new StateUpdatePresses(port) };
   }
 
   const found: UpdateCheck = {
@@ -76,6 +82,28 @@ describe('the update documents on disk', () => {
     should(before).be.undefined();
     should(after).deepEqual(found);
     should(log.warnings).deepEqual([]);
+  });
+
+  it('should keep the starts of the press, and never write over a list of them that is damaged', async () => {
+    const { home, presses } = await documents();
+    const file = join(home, 'state', 'updates', UPDATES_PRESSES.path);
+    const starts = [Date.parse('2026-12-26T20:00:00Z'), Date.parse('2026-12-26T20:01:00Z')];
+
+    const before = await presses.read();
+    await presses.write(starts);
+    const after = await presses.read();
+    await writeFile(file, '{ not json');
+    const damaged = await presses.read();
+    const refused = await presses.write(starts).then(
+      () => false,
+      () => true,
+    );
+
+    should(before).deepEqual([]);
+    should(after).deepEqual(starts);
+    should(damaged).be.undefined();
+    should(refused).be.true();
+    should(await readFile(file, 'utf8')).equal('{ not json');
   });
 
   it('should treat a damaged document as never written, and say so once in the log', async () => {
@@ -273,6 +301,8 @@ describe('the install facts, from real links and real programs', () => {
       checks: true,
       executable: async () => facts,
       launchUpdate: async () => ({ kind: 'started' }),
+      launchPreview: async () => ({ kind: 'started' }),
+      previewRun: async () => undefined,
       launchRestart: async () => ({ kind: 'started' }),
     };
     return { port, product: 'ferretry', homeDirectory: options.home, which: options.which ?? (() => undefined) };

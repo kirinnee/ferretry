@@ -11,7 +11,7 @@ import { Pencil } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type RuntimeView, runtimeToolName } from '../../../../contract/index.ts';
 import { tightestLeft } from '../../../lib/login-left.ts';
-import type { RuntimeWords } from '../../../lib/runtime-words.ts';
+import type { RuntimeWords } from '../../../../contract/index.ts';
 import { Badge } from '../../../ui.ts';
 import type { AccountChanges } from '../shell/apply-change-panel.tsx';
 import { DisableSwitch } from '../shell/disable-switch.tsx';
@@ -69,14 +69,7 @@ function Help({
   list: RuntimeListProps;
 }): ReactNode {
   if (missing.help === 'install')
-    return (
-      <InstallHarness
-        {...list.install}
-        harness={runtime.harness}
-        label={runtimeToolName(runtime)}
-        className="min-h-[44px]"
-      />
-    );
+    return <InstallHarness {...list.install} quiet harness={runtime.harness} label={runtimeToolName(runtime)} />;
   // All three are put right on the login's own page.
   const atLogin = missing.help !== 'look';
   return (

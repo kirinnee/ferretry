@@ -1,16 +1,15 @@
 /**
- * ONE INBOX ROW: what it is, its topic as a chip (the chip opens the topic), how long ago, and the one answer it can give in
- * place, on its face, never behind a swipe. The tap on the row opens the ask's own page. The row holds no state: the place gives
- * the answer (once per tap) and says what the machine refused, because a row leaves the list the moment it is answered and a
- * refusal brings it back as a new row.
- *
- * An agenda on the owner's turn RESERVES its button's slot (a fixed size) before the round read arrives, so the button, or the
- * chip beside it, never moves the rows below it on a phone.
+ * ONE INBOX ROW, calm: the title (two lines at most), under it ONE quiet line ("Ferret-1 · 7m · Phone file speed": who, how long ago, the topic as plain
+ * words that still open it), and at the row's right the one answer it can give (only a plain "Got it"; an item with more than one answer has no button, a press opens it) and the "…" menu, never behind a swipe. The state is not said on a row (the
+ * filter above says it already) except where it is news: a row put away with its date, a closed one. An urgent row keeps its "!" mark. The tap on the
+ * row opens the ask's own page. The row holds no state: the place gives the answer (once per tap) and says what the machine refused, because a row
+ * leaves the list the moment it is answered and a refusal brings it back as a new row.
  */
 
-import { summaryOf } from '../../lib/ask-view.ts';
 import type { AskRow } from '../../../contract/index.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { repeats } from '../../lib/ask-view.ts';
+import { closedWord } from '../../lib/row-state.ts';
 import { menuGesture, RowStateBadge } from '../agenda/ask-row.tsx';
 import type { RowMenuDoor } from '../agenda/row-menu.tsx';
 
@@ -18,6 +17,8 @@ export interface InboxRowProps {
   readonly row: AskRow;
   /** The ferret it is from, in words. */
   readonly from: string | undefined;
+  /** Under Done, who answered when it was not the owner, in words ("answered by Mira"). */
+  readonly answeredBy?: string | undefined;
   /** The topic this row is on, when it is known. */
   readonly topic: AskRow | undefined;
   /** The answer to offer on the row's face, or `undefined` (it needs words or its own page). */
@@ -25,8 +26,6 @@ export interface InboxRowProps {
   /** What the machine said when it refused the last answer to this row. */
   readonly refused: string | undefined;
   readonly held: boolean;
-  /** An agenda on the owner's turn: its answer button may arrive after the row is drawn, so its slot is held now. */
-  readonly reserve: boolean;
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
   readonly onAnswer: (row: AskRow) => void;
@@ -36,17 +35,23 @@ export interface InboxRowProps {
 export function InboxRow({
   row,
   from,
+  answeredBy,
   topic,
   answer,
   refused,
   held,
-  reserve,
   onOpen,
   onOpenTopic,
   onAnswer,
   menu,
 }: InboxRowProps) {
   const acts = answer !== undefined && !held;
+  // The topic's name is left out when the item's own title says it: the row would say it twice.
+  const topicWord = topic !== undefined && !repeats(topic.title, [row.title]) ? topic : undefined;
+  // UNDER DONE nothing stands before the row and every row begins at one place: what became of it is said at the END of the quiet line, in words
+  // ("Nova · 20m · answered", "… · not needed", "… · answered by Mira"). The badge is only for a row that is put away (a date).
+  const over = row.state === 'open' ? undefined : (answeredBy ?? closedWord(row.state));
+  const state = row.state === 'open' && row.snoozedUntil !== undefined;
   return (
     <li
       className="fy-ask-row fy-inbox-row"
@@ -54,46 +59,50 @@ export function InboxRow({
       data-held={held ? '' : undefined}
       data-urgency={row.urgency}
     >
-      <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
-        <span className="fy-ask-row__title">{row.title}</span>
-        {summaryOf(row) === undefined ? null : <span className="fy-ask-row__summary">{summaryOf(row)}</span>}
-        <span className="fy-ask-row__meta">
-          <RowStateBadge from={from} row={row} />
+      <div className="fy-inbox-row__main">
+        <button className="fy-ask-row__open" onClick={() => onOpen(row)} type="button" {...menuGesture(menu)}>
+          <span className="fy-ask-row__title">{row.title}</span>
+        </button>
+        <span className="fy-ask-row__meta fy-inbox-row__meta">
+          {state ? <RowStateBadge from={from} row={row} /> : null}
           {from === undefined ? null : <span className="fy-ask-row__from">{from}</span>}
           <span className="fy-ask-row__age">{askAge(row.at)}</span>
-        </span>
-      </button>
-      {menu?.more}
-      {topic === undefined && !acts && !reserve ? null : (
-        <div className="fy-inbox-row__foot">
-          {topic === undefined ? (
-            <span />
-          ) : (
+          {over === undefined ? null : (
+            <span
+              className="fy-ask-row__by"
+              data-answered-by={answeredBy === undefined ? undefined : ''}
+              data-row-over=""
+            >
+              {over}
+            </span>
+          )}
+          {topicWord === undefined ? null : (
             <button
-              className="kt-badge fy-topic-chip"
-              data-topic-chip={topic.id}
-              onClick={() => onOpenTopic(topic)}
+              className="fy-topic-text"
+              data-topic-chip={topicWord.id}
+              onClick={() => onOpenTopic(topicWord)}
               type="button"
             >
-              {topic.title}
+              {topicWord.title}
             </button>
           )}
-          {acts || reserve ? (
-            <span className="fy-inbox-row__slot" data-row-slot="">
-              {acts ? (
-                <button
-                  className="kt-btn kt-btn--sm"
-                  data-row-answer={answer.key}
-                  onClick={() => onAnswer(row)}
-                  type="button"
-                >
-                  {answer.label}
-                </button>
-              ) : null}
-            </span>
+        </span>
+      </div>
+      {acts ? (
+        <span className="fy-inbox-row__slot" data-row-slot="">
+          {answer !== undefined ? (
+            <button
+              className="kt-btn kt-btn--sm"
+              data-row-answer={answer.key}
+              onClick={() => onAnswer(row)}
+              type="button"
+            >
+              {answer.label}
+            </button>
           ) : null}
-        </div>
-      )}
+        </span>
+      ) : null}
+      {menu?.more}
       {refused === undefined ? null : (
         <p className="fy-asks__status" data-row-refused="" role="alert">
           {refused}

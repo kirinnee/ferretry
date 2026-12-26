@@ -6,6 +6,7 @@ import { DaemonList } from '../daemons/daemon-list.ts';
 import { AddressTaker, type FragmentDecl } from '../router/address.ts';
 import { WithoutShell } from '../shell/context.tsx';
 import { DeviceProvider, NO_INSTALL_PROMPT } from '../shell/device-context.tsx';
+import type { InstallPromptHolder } from '../shell/install-prompt.ts';
 import type { DaemonReach } from '../shell/every-daemon.ts';
 import { HandOffs } from '../shell/hand-off.ts';
 import { type NoReach, WithPluginIdentity } from '../shell/plugin-identity.tsx';
@@ -89,6 +90,8 @@ export function deviceViewHarness(options: {
   readonly href?: string;
   /** The plugin's own screens, by id and path: what a hand-off may be carried to. */
   readonly screens?: readonly { readonly id: string; readonly path: string }[];
+  /** The browser's install prompt this device holds (a suite's own); absent: a tab that was never offered an install. */
+  readonly install?: InstallPromptHolder;
 }): DeviceViewHarness {
   const location = { pathname: '/', search: '', hash: '' };
   let state: unknown = null;
@@ -146,7 +149,7 @@ export function deviceViewHarness(options: {
   const device = {
     theme: new ThemePreferenceStore(memoryStore()),
     systemDark: false,
-    install: NO_INSTALL_PROMPT,
+    install: options.install ?? NO_INSTALL_PROMPT,
     address,
     handOffs,
     daemons: new DaemonList({ storage: memoryStore(), now: () => clock }),

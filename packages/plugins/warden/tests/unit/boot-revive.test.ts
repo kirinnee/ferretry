@@ -432,7 +432,7 @@ test('last fresh reads hold load, another death or a missing ferret before start
   }
 });
 
-test('a missing cause reader settles to a durable terminal word; an unreadable switch holds without one', async () => {
+test('a missing cause reader settles to a durable terminal word; an unreadable switch holds with one word, said once', async () => {
   const w = await world();
   Object.assign(w.ports, { boot: undefined });
   await w.run();
@@ -445,7 +445,10 @@ test('a missing cause reader settles to a durable terminal word; an unreadable s
     },
   });
   await held.run();
-  expect(held.sends.size).toBe(0);
+  await held.run();
+  expect(held.sends.size).toBe(1);
+  expect([...held.sends.keys()][0]).toEndWith('@switch-unreadable');
+  expect(held.starts).toEqual([]);
   expect(await held.rows()).toHaveLength(1);
 });
 

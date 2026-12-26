@@ -20,6 +20,12 @@ const of = (f?: AgendaFerretsContext, b?: AgendaBoardContext) =>
   agendaContext(key => (key === 'ferrets' ? (f ?? 'unavailable') : (b ?? 'unavailable')) as never);
 
 describe('M3 the agenda context Asks binds from agenda.context', () => {
+  test('tasksOf: the Board\'s word; unknown (never "none") while no plugin has tasks or an older one does not say', async () => {
+    expect(await of(ferrets(), board({ tasksOf: async id => [`${id}-F1`] })).tasksOf('lead')).toEqual(['lead-F1']);
+    expect(await of(ferrets(), board()).tasksOf('lead')).toBeUndefined();
+    expect(await of(ferrets()).tasksOf('lead')).toBeUndefined();
+  });
+
   test('sessions: only a ferret that exists has a board; no Ferrets means none does', async () => {
     expect(await of(ferrets()).sessions.has('lead')).toBe(true);
     expect(await of(ferrets()).sessions.has('ghost')).toBe(false);

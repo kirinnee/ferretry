@@ -1,12 +1,12 @@
 /**
  * `ferrets.needs-you`, PROVIDED by Agenda: the ferrets of one machine that have asks waiting on the owner, from ONE Find page
- * (`in: 'me'`), live while watched, and the same answer as the nav badge's count (a resting ask and a notice wait on nobody).
+ * of items and one of Requests (`in: 'me'`), live while watched, and the same answer as the nav badge's count (a resting ask and a notice wait on nobody).
  */
 import { describe, expect, it } from 'bun:test';
 import { isFerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import { ChatLineMode } from '../../../app/lib/chat-line-mode.ts';
 import { createNeedsYou, needsYouOf } from '../../../app/lib/needs-you-hook.ts';
-import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { askWorld, machineRow, page, row, sortedPages } from '../../support/app/ask-world.ts';
 
 const immediate = {
   now: () => Date.now(),
@@ -67,6 +67,34 @@ describe('the ferrets.needs-you provider', () => {
       waitingOnOwner: 2,
       lineShown: true,
     });
+    release();
+  });
+
+  it('says a ferret that stands at a Request, card or no card; the number for its chat’s side stays the items’', async () => {
+    const world = askWorld();
+    world.daemon.pagesFor = sortedPages(() => [
+      machineRow(1, 'conversation', 'conversation.prompt:p:permission:asking:x', {
+        type: 'permission',
+        title: 'Run the watering script',
+        from: 'asking',
+      }),
+      machineRow(2, 'vault', 'vault.input:x', { type: 'input', title: 'Type the garden password', from: 'typing' }),
+      row(3, { from: 'typing', title: 'Pick a colour' }),
+    ]);
+    const hook = createNeedsYou(world.client() as never, immediate, new ChatLineMode());
+    const release = hook.watch();
+    await settle();
+    expect(hook.needing().get('asking')).toMatchObject({ count: 1, ask: 'Run the watering script', waitingOnOwner: 0 });
+    expect(hook.needing().get('typing')).toMatchObject({ count: 2, waitingOnOwner: 1 });
+    release();
+  });
+
+  it('says nothing of a ferret that only keeps a topic: no number on its row in the list, none on the chat’s side', async () => {
+    const daemon = scripted(() => [row(1, { from: 'gardener', type: 'topic' })]);
+    const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+    const release = hook.watch();
+    await settle();
+    expect(hook.needing().size).toBe(0);
     release();
   });
 

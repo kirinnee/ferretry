@@ -131,6 +131,7 @@ function harness(kind: 'standalone' | 'nix-profile' | 'nix-shell' | 'homebrew' =
 }
 
 const STAYED = /already changed how your data is stored/u;
+const ADDED = /because new files were written since the update began/u;
 
 describe('the updater guard — a way back only when no stored form changed', () => {
   it('writes the first look before anything is replaced, and the look at the stop before the new daemon starts', async () => {
@@ -200,6 +201,32 @@ describe('the updater guard — a way back only when no stored form changed', ()
       /kernel\/identity\.json now says its format/u,
     ],
     [
+      'a database that is gone',
+      (e: Record<string, FormEntry>) => {
+        delete e['conversation/index.sqlite'];
+      },
+      /the database conversation\/index\.sqlite is gone/u,
+    ],
+  ] as const) {
+    it(`${name}: the new programs stay, and it says so`, async () => {
+      const h = harness();
+      h.newBuildChanges(change);
+      h.host.restartFailures = 1;
+      await h.run();
+      const report = h.report();
+      should(report.outcome).equal('failed');
+      should(report.message).match(STAYED).and.match(said);
+      should(report.message).not.match(ADDED);
+      should(report.message).containEql('Nothing is lost').and.containEql('fy daemon status');
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
+      // The update's own record is made final, so a later run does not undo it.
+      should(h.standalone.calls).containEql('commit:/opt/fy');
+      should(h.out.exitCode).equal(1);
+    });
+  }
+
+  for (const [name, change, said] of [
+    [
       'a new database',
       (e: Record<string, FormEntry>) => {
         e['mail/box.sqlite'] = database(1);
@@ -214,17 +241,17 @@ describe('the updater guard — a way back only when no stored form changed', ()
       /a new kind of stored file, vault\/keys\.json in format 1/u,
     ],
   ] as const) {
-    it(`${name}: the new programs stay, and it says so`, async () => {
+    it(`${name}: the new programs stay, and it says only that something was ADDED`, async () => {
       const h = harness();
       h.newBuildChanges(change);
       h.host.restartFailures = 1;
       await h.run();
       const report = h.report();
       should(report.outcome).equal('failed');
-      should(report.message).match(STAYED).and.match(said);
+      should(report.message).match(ADDED).and.match(said);
+      should(report.message).not.match(STAYED);
       should(report.message).containEql('Nothing is lost').and.containEql('fy daemon status');
       should(h.host.trail).not.containEql('rollback:/opt/fy');
-      // The update's own record is made final, so a later run does not undo it.
       should(h.standalone.calls).containEql('commit:/opt/fy');
       should(h.out.exitCode).equal(1);
     });
@@ -273,6 +300,7 @@ describe('the updater guard — a way back only when no stored form changed', ()
     await h.run();
     should(h.report().outcome).equal('failed');
     should(h.report().message).match(/could not check whether your data was changed/u);
+    should(h.report().message).not.match(ADDED);
     should(h.host.trail).not.containEql('rollback:/opt/fy');
   });
 
@@ -342,6 +370,35 @@ describe('the updater guard — a way back only when no stored form changed', ()
       should(h.host.trail).not.containEql('rollback:/opt/fy');
       should(h.host.trail).not.containEql('stopNew');
       should(h.standalone.calls).containEql('commit:/opt/fy');
+      should(report.message).match(/because it changed how your data is stored/u);
+    });
+
+    it('with a look that could not be made it says the start was slow and claims no cause: nothing was found changed', async () => {
+      const h = harness();
+      h.forms.lookFailure = 'a database would not open';
+      h.host.lateProbes = 9;
+      await h.run();
+      const report = h.report();
+      should(report.outcome).equal('succeeded');
+      should(report.message).match(/first start was slow/u);
+      should(report.message).not.match(/changed how your data is stored/u);
+      should(h.host.running).equal('1.3.0');
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
+    });
+
+    it('with only a file ADDED it says the start was slow and claims no cause', async () => {
+      const h = harness();
+      h.newBuildChanges(entries => {
+        entries['mail/box.sqlite'] = database(1);
+      });
+      h.host.lateProbes = 9;
+      await h.run();
+      const report = h.report();
+      should(report.outcome).equal('succeeded');
+      should(report.message).match(/first start was slow/u);
+      should(report.message).not.match(/changed how your data is stored/u);
+      should(h.host.running).equal('1.3.0');
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
     });
 
     it('never ends a rewrite that is going on, and when nothing ever answers it stays on and says so', async () => {

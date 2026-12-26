@@ -48,11 +48,11 @@ const replyLabel = (part: Pick<OwnerReplyPart, 'kind' | 'act'>): string =>
   (part.act === undefined ? undefined : ACT_LABEL[part.act]) ?? KIND_LABEL[part.kind];
 
 /** The `^A6` chip: the reference grammar's own token, so it is proved and opened like every other reference. */
-function ReferenceChip({ id }: { readonly id: string }) {
+function ReferenceChip({ id, reference = '^' }: { readonly id: string; readonly reference?: '^' | '&' }) {
   const surface = useReferenceSurface();
   return (
     <div className="fy-agenda-msg-chip" data-agenda-item={id}>
-      <Markdown text={`^${id}`} {...surface} />
+      <Markdown text={`${reference}${id}`} {...surface} />
     </div>
   );
 }
@@ -62,10 +62,12 @@ function ReplyPart({ part, titleOf }: { readonly part: OwnerReplyPart; readonly 
     <section className="fy-agenda-msg-part" data-agenda-kind={part.kind}>
       <header className="fy-agenda-msg-head">
         <span className="fy-agenda-msg-kind">{replyLabel(part)}</span>
+        {part.task === undefined ? null : <ReferenceChip id={part.task} reference="&" />}
         {part.items.map(item => (
           <ReferenceChip id={item.id} key={item.id} />
         ))}
       </header>
+      {part.task === undefined ? null : <p className="fy-agenda-msg-title">The result of &{part.task}</p>}
       {part.items.map(item => {
         const title = item.title ?? titleOf(item.id);
         return title === undefined || title === '' ? null : (

@@ -379,6 +379,9 @@ export function matchProblem(
     : `this yes needs a match: type ${request.match.text} exactly to confirm`;
 }
 
+/** What a late press on a Request that ran out of time is told, by the daemon and by the page. */
+export const REQUEST_ENDED = 'This request has ended: its time ran out. Nothing was done.';
+
 /** What expiry answers for the owner: never an approval. A park, a wait or a fail is "needs-info" or "reject" and says which default it was. */
 export function expiryAnswer(def: RequestDefault): {
   readonly effect: 'reject' | 'needs-info' | 'choose';

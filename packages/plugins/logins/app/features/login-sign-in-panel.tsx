@@ -11,6 +11,7 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessName } from '../../contract/harness-words.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { readLogins } from '../lib/logins-api.ts';
+import { signInTitle } from '../lib/logins-view.ts';
 import { LoginSignIn } from './login-sign-in.tsx';
 import type { ActSink } from './step-act.ts';
 
@@ -61,6 +62,7 @@ export function LoginSignInPanel({ client, harness, subject, pollMs, onSignedIn,
   return (
     <LoginSignIn
       login={login}
+      title={signInTitle(list, login)}
       machineName={list.machine}
       client={client}
       onSignedIn={() => {

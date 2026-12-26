@@ -202,6 +202,9 @@ export function becauseOf(subject: AutoMoveSubject): string {
   return `${subject.agent} is at ${String(near.usedPercent)}% of ${WINDOW_WORDS[near.window] ?? 'its limit'}`;
 }
 
+/** Whether these are the words of a ferret NEAR its limit (what {@link becauseOf} says for one): a Yes carries no other record of it. */
+export const nearBecause = (because: string): boolean => /^.+ is at \d+% of /u.test(because);
+
 /** What the move needs to be at a quiet moment: the ports it reads (`WardenAutoMovePorts` has all of them). */
 export interface NearQuietPorts {
   ownerHold(sessionId: string): Promise<string | undefined>;
@@ -230,6 +233,20 @@ export async function nearHold(
   if (subject.mode === 'auto') return undefined;
   if (ports.drivenQuiet === undefined) return 'its screen cannot be read';
   return await ports.drivenQuiet(subject.id).catch(() => 'its screen could not be read');
+}
+
+/**
+ * Among the targets `nearTargets` let through, the one with the MOST room by its own near reading (the fullest window whose
+ * reset is ahead), the name only breaking a tie: the spread of the other moves weighs readings only under 30 seconds old, so past
+ * that every login would weigh the same and the alphabet would decide.
+ */
+export function pickMostRoomNear(
+  candidates: readonly FleetRuntimeView[],
+  facts: PackFleetFacts,
+): FleetRuntimeView | undefined {
+  return candidates
+    .map(runtime => ({ runtime, used: nearTargetReadingOf(runtime, facts)?.usedPercent ?? 100 }))
+    .toSorted((a, b) => a.used - b.used || a.runtime.name.localeCompare(b.runtime.name))[0]?.runtime;
 }
 
 /**

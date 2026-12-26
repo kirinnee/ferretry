@@ -7,7 +7,7 @@ import {
   readAccountPickerHealth,
 } from '../../../app/lib/account-picker-catalog.ts';
 import type { RuntimesClient } from '../../../app/lib/client.ts';
-import { runtimeWords } from '../../../app/lib/runtime-words.ts';
+import { runtimeWords } from '../../../contract/index.ts';
 import { localModelsFixture } from './support/local-models.ts';
 import { loginList, loginStatus, loginView, runtimeCatalog, runtimeView } from './support/picker.ts';
 
@@ -74,19 +74,20 @@ describe('a picker row says its name, its login and its harness apart', () => {
   it('OWNER CASE: marks the runtime Ferretry made beside the one the person set up, so no picker offers it', async () => {
     // One GLM key, set up on Codex's tool by the person; Ferretry made Claude Code for it by itself.
     const fixture = clientFixture({
-      'GET /v1/runtimes': runtimeCatalog(glm('claude-glm'), glm('codex-glm', { harness: 'codex' })),
+      // The one Ferretry made for the login is named by the login's id; the person set up the other.
+      'GET /v1/runtimes': runtimeCatalog(glm('glm'), glm('codex-glm', { harness: 'codex' })),
       'GET /v1/logins': loginList(
         loginView('glm', 'ready', {
           store: 'environment',
           label: 'GLM / Z.ai',
           harnesses: ['claude-code', 'codex'],
-          usedByDerived: ['claude-glm'],
+          usedByDerived: ['glm'],
         }),
       ),
     });
     const { accounts } = await readAccountPickerCatalog(fixture.client);
     expect(accounts.map(account => [account.wrapper, account.unasked === true])).toEqual([
-      ['claude-glm', true],
+      ['glm', true],
       ['codex-glm', false],
     ]);
     // The one that is offered is named for its login, and the harness it runs in is its own.
@@ -99,7 +100,7 @@ describe('a picker row says its name, its login and its harness apart', () => {
     const fixture = clientFixture({ 'GET /v1/logins': new Error('down') });
     const { accounts } = await readAccountPickerCatalog(fixture.client);
     expect(accounts.every(account => account.unasked === undefined)).toBe(true);
-    expect(accounts.map(account => account.loginName)).toEqual(['Claude Code login', 'Codex login']);
+    expect(accounts.map(account => account.loginName)).toEqual(['Claude', 'ChatGPT']);
   });
 });
 
@@ -107,11 +108,12 @@ describe('a picker row’s name', () => {
   it('is the name of its login when it has no name of its own, never the stored name', async () => {
     const fixture = clientFixture({
       'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-you' }), runtimeView({ wrapper: 'codex-you' })),
+      'GET /v1/logins': loginList(loginView('login-claude-you'), loginView('login-codex-you')),
     });
     const catalog = await readAccountPickerCatalog(fixture.client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([
-      ['claude-you', 'Claude Code login'],
-      ['codex-you', 'Codex login'],
+      ['claude-you', 'Claude'],
+      ['codex-you', 'ChatGPT'],
     ]);
   });
 });
@@ -253,7 +255,7 @@ describe('pickerAccount', () => {
       name: 'Claude Atelier',
       wrapper: 'claude-auto-a',
       displayName: 'Claude Atelier',
-      loginName: 'Claude Code login',
+      loginName: 'Claude',
       toolName: 'Claude Code',
       kind: 'claude-code',
       credentialId: 'login-claude-auto-a',

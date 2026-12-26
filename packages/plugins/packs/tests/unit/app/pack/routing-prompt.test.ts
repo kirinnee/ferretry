@@ -71,8 +71,10 @@ describe('Write it for me', () => {
 describe('saving and cleaning up', () => {
   const ready = { available: true, runtimes: ['claude-main'] };
 
-  it('counts trimmed characters against the saved limit', () => {
-    expect(routingCounter('  abc  ')).toBe(`3 / ${MAX_ROUTING_PROMPT_CHARS.toLocaleString('en-US')}`);
+  it('counts the characters LEFT of the saved limit (trimmed), and how many too many once over', () => {
+    expect(routingCounter('  abc  ')).toBe(`${(MAX_ROUTING_PROMPT_CHARS - 3).toLocaleString('en-US')} left`);
+    expect(routingCounter('x'.repeat(MAX_ROUTING_PROMPT_CHARS))).toBe('0 left');
+    expect(routingCounter('x'.repeat(MAX_ROUTING_PROMPT_CHARS + 30))).toBe('30 too many');
   });
 
   it('counts the idea as typed, line breaks and edges included, against its own limit', () => {
@@ -92,7 +94,8 @@ describe('saving and cleaning up', () => {
     expect(routingSaveProblem('')).toBeNull();
     expect(routingSaveProblem('x'.repeat(MAX_ROUTING_PROMPT_CHARS))).toBeNull();
     const problem = routingSaveProblem('x'.repeat(MAX_ROUTING_PROMPT_CHARS + 1)) ?? '';
-    expect(problem).toContain('Too long to save: 1,201 characters');
+    expect(problem).toContain(`Too long to save: ${(MAX_ROUTING_PROMPT_CHARS + 1).toLocaleString('en-US')} characters`);
+    expect(problem).toContain('(1 too many)');
     expect(problem).toContain('Clean up');
   });
 

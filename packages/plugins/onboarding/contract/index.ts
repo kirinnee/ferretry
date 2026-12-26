@@ -19,6 +19,7 @@ export * from './wire.ts';
 export * from './mcp-first-run.ts';
 export * from './mcp-setup.ts';
 export * from './host-tools.ts';
+export * from './tools.ts';
 export * from './slots.ts';
 export * from './step-host.ts';
 
@@ -58,4 +59,7 @@ export const ONBOARDING_PROGRESS = defineState({
 
 // ─── audit kinds ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-export const ONBOARDING_AUDIT = { reset: 'fleet.configured:onboarding-reset' } as const;
+export const ONBOARDING_AUDIT = {
+  reset: 'fleet.configured:onboarding-reset',
+  tools: 'fleet.configured:tools-install',
+} as const;

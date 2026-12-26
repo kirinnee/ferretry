@@ -39,10 +39,14 @@ export const FormsFileSchema = z.strictObject({
 });
 export type FormsFile = z.infer<typeof FormsFileSchema>;
 
-/** `unchecked`: nothing was found different, it could only not be looked at (so the words say "could not check", not "changed"). */
+/**
+ * `unchecked`: nothing was found different, it could only not be looked at (so the words say "could not check", not "changed").
+ * `added`: only something NEW appeared (a new database, a first file of a kind) and nothing old was changed (so the words say "added",
+ * not "changed"). It is words only: the verdict is `same: false` either way and decides nothing else.
+ */
 export type FormsVerdict =
   | { readonly same: true }
-  | { readonly same: false; readonly reason: string; readonly unchecked?: true };
+  | { readonly same: false; readonly reason: string; readonly unchecked?: true; readonly added?: true };
 
 const parent = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
@@ -85,7 +89,7 @@ export function compareForms(before: FormsLook, after: FormsLook): FormsVerdict 
   }
   for (const [path, now] of Object.entries(after.entries)) {
     if (before.entries[path] !== undefined) continue;
-    if (now.kind === 'database') return { same: false, reason: `a new database, ${path}` };
+    if (now.kind === 'database') return { same: false, reason: `a new database, ${path}`, added: true };
     const folder = parent(path);
     const known = Object.entries(before.entries).some(
       ([other, entry]) =>
@@ -98,6 +102,7 @@ export function compareForms(before: FormsLook, after: FormsLook): FormsVerdict 
       return {
         same: false,
         reason: `a new kind of stored file, ${path}${now.format === null ? '' : ` in format ${String(now.format)}`}`,
+        added: true,
       };
   }
   return { same: true };

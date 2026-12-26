@@ -200,7 +200,7 @@ describe('dropped turns stay greyed (the live draft)', () => {
       nonce: NONCE,
       state: 'working',
       turn: 4,
-      last: { turn: 3, outcome: 'sent', sendId: 's:3' },
+      last: { turn: 3, outcome: 'sent', sendId: 's-3' },
     } as StreamSnapshot);
     expect(state.drafts.filter(draft => draft.notSent !== undefined)).toEqual([]);
   });

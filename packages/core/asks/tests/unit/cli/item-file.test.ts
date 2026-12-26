@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import cli from '../../../cli/index.ts';
-import { ticksComment } from '../../../cli/lib/topics.ts';
+import { ticksComment } from '../../../cli/lib/agenda-doc.ts';
 import { ItemDocumentSchema, pageOf, projectItem } from '../../../contract/v2/index.ts';
 import manifest from '../../../manifest.ts';
 
@@ -70,6 +70,20 @@ describe('fy agenda add --file (one door)', () => {
     expect(t.err.join('')).not.toContain('newTopic');
     expect(t.err.join('')).not.toContain('topic: A12');
     expect(t.err.join('')).toContain('under 45 characters');
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a file larger than a topic or an agenda may be is refused with that sentence, and nothing is sent', async () => {
+    const t = rig({ file: `title: ${'x'.repeat(4 * 1024 * 1024)}\n` });
+    expect(await t.verb('agenda add [ask...]', [], { file: 'big.yaml' })).toBe(1);
+    expect(t.err.join('')).toContain('big.yaml is larger than a topic or an agenda may be');
+    expect(t.calls).toEqual([]);
+  });
+
+  test('a file that does not parse is refused with the line of the first fault, and nothing is sent', async () => {
+    const t = rig({ file: 'title: fine\nabout: "never closed\n' });
+    expect(await t.verb('agenda add [ask...]', [], { file: 'bad.yaml' })).toBe(1);
+    expect(t.err.join('')).toMatch(/bad\.yaml does not parse: line \d+: /u);
     expect(t.calls).toEqual([]);
   });
 

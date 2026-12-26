@@ -11,7 +11,17 @@
  * - Start is REFUSED in one sentence (no tool ready, a refused folder, a refused start); the page stays and the same press
  *   tries again. The start carries one request id kept in this browser, so a repeat or a reload answers the SAME ferret.
  */
-import { ChoiceList, type ChoiceListOption, daemonOfClient, daemonHomeHref, useScreenHref } from '@ferretry/app';
+import { loginsFrom, RuntimesChanged, WITH_NAMES } from '@ferretry/plugin-runtimes/contract';
+import {
+  ChoiceList,
+  type ChoiceListOption,
+  daemonOfClient,
+  daemonHomeHref,
+  useReadTickets,
+  useReread,
+  useScreenHref,
+  whenEvent,
+} from '@ferretry/app';
 import { SelectBox, Spinner, Textarea } from '@ferretry/app/ui';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -94,31 +104,74 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const held = useRef<Attempt | undefined>(readAttempt(storage(), daemon));
   const working$ = useRef(false);
 
+  /** The tools LIST: the first read and every event read share one rule (a read counts when it LANDS WELL, with a higher number than the last drawn). */
+  const lists = useReadTickets();
+  /** What an event read drew while the first read was still on its way: the first read then takes this list, never the older one. */
+  const heard = useRef<readonly ReadyRuntime[] | undefined>(undefined);
+  /** What the page shows RIGHT NOW (set with every draw, so an answer that lands later sees the state of that moment). */
+  const shown = useRef<Read['kind']>('reading');
+  const show = useCallback((next: Read): void => {
+    shown.current = next.kind;
+    setRead(next);
+  }, []);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     let live = true;
-    setRead({ kind: 'reading' });
+    show({ kind: 'reading' });
+    heard.current = undefined;
+    const mine = lists.start({ restart: true });
     // A read nobody asked for is quiet: it never raises a passkey prompt. A scan that fails is "nothing found" (a new empty
     // project is still offered); a runtimes read that fails is said, with Try again, because "no tool ready" would be untrue.
-    Promise.all([
-      client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined),
-      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true }).then(readyRuntimes),
-    ]).then(
-      ([scan, runtimes]) => {
-        if (!live) return;
-        setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
-        host.current?.ready();
-      },
-      () => {
-        if (!live) return;
-        setRead({ kind: 'failed' });
-        host.current?.ready();
-      },
-    );
+    const scanned = client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined);
+    const listed = Promise.all([
+      // The owner's own names come only to a reader that asks for them.
+      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true, query: WITH_NAMES }),
+      client.call<unknown>('GET /v1/logins', { quiet: true }).then(loginsFrom, () => undefined),
+    ])
+      .then(([runtimesAnswer, logins]) => ({ runtimes: readyRuntimes(runtimesAnswer, logins) }))
+      .catch(() => undefined);
+    Promise.all([scanned, listed]).then(([scan, list]) => {
+      if (!live) return;
+      // This read's own list is drawn only when it is the newest to land; a newer list an event read already drew stands instead.
+      const drawn = list !== undefined && lists.land(mine);
+      const runtimes = drawn ? list.runtimes : (heard.current ?? list?.runtimes);
+      if (runtimes === undefined) {
+        // Failed, and no event read has a list either: say so (Try again).
+        show({ kind: 'failed' });
+      } else {
+        show({ kind: 'read', folders: suggestedFolders(scan), runtimes });
+      }
+      host.current?.ready();
+    });
     return () => {
       live = false;
     };
-  }, [client, attempt]);
+  }, [client, attempt, lists, show]);
+
+  // A tool that became ready while this page is open (a login added, a sign-in finished) is offered at once. Only the runtimes are read
+  // again, in the background; the folders found, the prompt and the tool already chosen stay. A read that fails leaves the list.
+  useReread(client, [whenEvent(RuntimesChanged, changed => changed.runtimes.length > 0)], async call => {
+    // A read that fails throws here and changes nothing: the first read, still on its way, is not thrown away for it.
+    const mine = lists.start();
+    const [runtimesAnswer, logins] = await Promise.all([
+      client.call<unknown>(RUNTIMES_ROUTE, { ...call, query: WITH_NAMES }),
+      client.call<unknown>('GET /v1/logins', call).then(loginsFrom, () => undefined),
+    ]);
+    const runtimes = readyRuntimes(runtimesAnswer, logins);
+    // The answer of a computer the page has left is never drawn; nor an older list over a newer one.
+    if (call.signal.aborted || !lists.land(mine)) return;
+    // Kept for the first read, when it lands after this: it takes this list, and its own folders.
+    heard.current = runtimes;
+    // The page that already says it FAILED (a dropped link): the tools are there now, so ask again as Try again does, folders and
+    // tools both. Looked at when this read LANDS, not when it started: the first read may have failed while this one was on its way.
+    // A read that fails changes nothing, so this cannot loop.
+    if (shown.current === 'failed') {
+      setAttempt(count => count + 1);
+      return;
+    }
+    setRead(previous => (previous.kind === 'read' ? { ...previous, runtimes } : previous));
+  });
 
   const folders = read.kind === 'read' ? read.folders : [];
   const runtimes = read.kind === 'read' ? read.runtimes : [];
@@ -287,7 +340,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
             options={runtimes.map(runtime => ({
               value: runtime.wrapper,
               label: runtime.label,
-              hint: 'Ready to start',
+              hint: runtime.hint,
             }))}
             value={chosenRuntime.wrapper}
             onChange={setWrapper}

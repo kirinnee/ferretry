@@ -59,9 +59,6 @@ export const archivedEntry = (row: AskRow): LogEntry => ({
 const AuditRecordSchema = z.object({ at: z.string(), event: z.string(), outcome: z.string() });
 type AuditRecord = z.infer<typeof AuditRecordSchema>;
 
-/** A page of the security log: its records, newest first. */
-export const AuditPageSchema = z.object({ records: z.array(AuditRecordSchema) });
-
 /** An audit record as one line: its event name in words, and the outcome when it did not succeed. */
 export const auditEntry = (record: AuditRecord, index: number): LogEntry => ({
   key: `audit:${record.at}:${record.event}:${index}`,

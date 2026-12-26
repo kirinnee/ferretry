@@ -160,6 +160,16 @@ export interface ConversationRowBodyProps extends ConversationRowProps {
   /** True while the message is the person's own send that has not landed yet. */
   readonly onItsWay?: boolean;
   /**
+   * Who WROTE the text, when it is not the person: `'board'` is the Board's own message to the ferret (from the send's own record, never from
+   * the words). A panel reads such a text only with the one reader that is for it, and returns `fallback` for anything else.
+   */
+  readonly by?: 'board';
+  /**
+   * With `by`: a function that returns the whole row, drawn the way the person's own message is drawn, around the body a panel drew
+   * (a React node, opaque here). A panel calls it ONLY for a text it recognises in full; otherwise it returns `fallback`, the row as the chat draws it.
+   */
+  readonly frame?: (body: unknown) => unknown;
+  /**
    * The plain words, already drawn by the chat (a React node, opaque here: a contract imports no React): a panel returns
    * it as it is for a message it does not recognise.
    */

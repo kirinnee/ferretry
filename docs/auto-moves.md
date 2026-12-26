@@ -42,7 +42,7 @@ cache across a change of the mark.
 
 A move by itself still stops for everything an approved move stops for: something of the owner's open on the ferret, a
 background job the Warden may not stop (it first waits `waitMinutes` for such jobs to end by itself, moves at once if they do, and
-tells the lead once with their names if they have not), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
+tells the lead once with their names if they have not; a move you approved waits a fixed 60 minutes from your click instead), the hourly cap (`maxMovesPerHour`), a login that cannot take it now. Then the ferret
 stays where it is, the reason is recorded under Recent actions, and **no proposal is raised** for it (the owner already said
 the Warden may move it; what is in the way is not a question for them).
 
@@ -71,3 +71,32 @@ The rule, the dedupe and the other causes are in
 Recent actions says, for each move: _"Moved it from claude-a-wrapper to claude-b-wrapper because … Logins claude-a and
 claude-b are both allowed for automatic moves."_ The ferret's journal event `warden.auto_moved` and the daemon's log line
 `fleet.warden_auto_moved` carry `fromLogin`, `toLogin` and `bothAllowed: true`.
+
+## A login kept in the terminal's own folder (`store: host`)
+
+A Claude login that lives in the person's own terminal folder is **marked ended** by the login health job, and then the
+notice and the Warden's `login_ended` move treat it like any other source. The mark is made with care, because a false one
+would move every ferret off a good login:
+
+- **Read only.** Ferretry looks at the facts of the file and nothing else: no refresh, no network, no write, no copy, no lock
+  on the terminal's file. Renewal, sign-out and delete stay owned-store only (a renew-now on it is refused as `not_owned`).
+- **Only the file's own proof.** The mark is made only when the file says the login ended, or its access token is past its end
+  with no refresh token to renew it. A file that is missing (macOS keeps it in the keychain), half written, unreadable, holds no
+  OAuth sign-in, or is rejected but still refreshable marks nothing and clears nothing.
+- **Two looks.** The same proof must stand at two looks at least a minute apart: a sign-in in the terminal writes the file
+  anew, and one look can fall into the middle of it. A look that is unsure starts the run again.
+- **It goes away by itself.** The first look that finds a good file clears the mark; the notice and the open move question
+  close with it. The notice says to sign in again in the terminal (`claude`), because Ferretry holds no sign-in button for it.
+- **Nothing new is stored.** A login that was never marked has no entry in the health state, and a marked one uses the
+  entry shape every login already uses.
+- **A move still needs the same rules**: both logins marked, or the owner's yes. The terminal's own sign-in is still never
+  offered as a target.
+
+**GAP (declared).** An ended **Codex** login kept in the terminal's folder is not seen: Ferretry never refreshes it, so the only
+signal of its end (a refused refresh of its own) never exists. It always reads as ready.
+
+**GAP (declared).** **On macOS the mark is never made.** The real Claude sign-in lives in the keychain, and an old
+`.credentials.json` (an earlier version, a copied home) can still lie beside it, dead for ever: two looks would agree on it and
+mark a good login ended, and it would never clear. So the look reads nothing there (`kernel.selfCounters.platform` is `darwin`),
+and a mark that stands from before (a home carried over) is cleared at the next pass. The same old file still shows
+"Needs sign-in" on such a Mac in the Settings row; that is the same cure in the same place, later.

@@ -16,9 +16,8 @@ import {
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
-import { InstallFailure } from '../../../app/features/agents/install-failure.ts';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
-import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
+import { AgentsPage, InstallFailure, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
 import { type Harness, type HostTool, type Provider, hostToolsOf } from '../../../app/features/agents/agents-model.ts';
 
 ensureDom();
@@ -78,6 +77,7 @@ interface Options {
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
   readonly recheckMs?: number;
+  readonly lookMs?: number;
   readonly readProgress?: () => Promise<ToolInstallProgress>;
   readonly slowMs?: number;
 }
@@ -92,6 +92,7 @@ const mountPage = async (options: Options = {}) => {
       hosts={options.hosts ?? HOSTS}
       {...(options.install === undefined ? {} : { install: options.install })}
       {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
+      {...(options.lookMs === undefined ? {} : { lookMs: options.lookMs })}
       {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
       {...(options.slowMs === undefined ? {} : { slowMs: options.slowMs })}
     />,
@@ -124,14 +125,34 @@ const settle = (ms = 30): Promise<void> =>
   });
 
 describe('Which AI tools should your ferrets use?', () => {
-  it('lists the registry in two groups: installed on this computer first, then the rest', async () => {
+  it('lists the registry in ONE list with no group words: installed or not changes only what a row says', async () => {
     await mountPage();
     expect(rows()).toEqual(['claude-code', 'codex']);
     expect(
       [...(view?.container.querySelectorAll('[data-group]') ?? [])].map(group => group.getAttribute('data-group')),
-    ).toEqual(['here', 'more']);
-    expect(view?.container.textContent).toContain('On this computer');
-    expect(view?.container.textContent).toContain('More tools');
+    ).toEqual(['tools']);
+    expect(view?.container.textContent).not.toContain('On this computer');
+    expect(view?.container.textContent).not.toContain('More tools');
+    expect(view?.container.textContent).not.toContain('Built in');
+  });
+
+  it('keeps every tool in the one tool order, an uninstalled one between installed ones', async () => {
+    const missing = (key: string, label: string): Harness => ({
+      key,
+      label,
+      install: { found: false, reason: `${label} is not installed` },
+    });
+    await mountPage({
+      list: async () => [
+        missing('opencode', 'OpenCode'),
+        missing('antigravity', 'Google Antigravity'),
+        INSTALLED[0] as Harness,
+        missing('kiro', 'Kiro'),
+        { key: 'ferretry-strict', label: 'Ferretry Strict', install: { found: true, version: '5' } },
+        { key: 'ferretry-free', label: 'Ferretry Free', install: { found: true, version: '5' } },
+      ],
+    });
+    expect(rows()).toEqual(['claude-code', 'antigravity', 'kiro', 'opencode', 'ferretry-free', 'ferretry-strict']);
   });
 
   it('ticks a tool iff it is installed: Claude Code is, Codex (not installed) is not', async () => {
@@ -167,12 +188,12 @@ describe('Which AI tools should your ferrets use?', () => {
     expect(rowText('claude-code')).not.toContain('Checking…');
     expect(box('claude-code').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex' });
-    // No loop: a long wait asks nothing more.
+    // Every fact is known now: a long wait asks nothing more.
     await settle(60);
     expect(reads).toBe(2);
   });
 
-  it('a second answer that is still absent stays "Checking…" and is never asked a third time', async () => {
+  it('a second answer that is still absent stays "Checking…" and the page keeps asking', async () => {
     let reads = 0;
     await mountPage({
       list: async () => {
@@ -181,12 +202,12 @@ describe('Which AI tools should your ferrets use?', () => {
       },
       recheckMs: 10,
     });
-    await settle(80);
-    expect(reads).toBe(2);
+    await settle(200);
+    expect(reads).toBeGreaterThan(3);
     expect(rowText('claude-code')).toContain('Checking…');
   });
 
-  it('once the one re-read is spent, a still-absent fact no longer holds Next with "Still checking" words', async () => {
+  it('while a row has no fact, Next is held with "Still checking" words, and goes on once every fact is known', async () => {
     let reads = 0;
     await mountPage({
       list: async () => {
@@ -195,13 +216,11 @@ describe('Which AI tools should your ferrets use?', () => {
       },
       recheckMs: 10,
     });
-    // Before the re-read: the hold says it is still checking.
     await expect(held.save?.()).rejects.toThrow(/Still checking/);
     await settle(80);
-    expect(reads).toBe(2);
+    expect(reads).toBeGreaterThan(2);
     expect(box('claude-code').checked).toBe(false);
-    await expect(held.save?.()).rejects.toThrow(/^(?!.*Still checking)/);
-    expect(view?.container.querySelector('[data-agent-none]')?.textContent ?? '').not.toContain('Still checking');
+    await expect(held.save?.()).rejects.toThrow(/Still checking/);
   });
 
   it('reads nothing a second time when every fact was there at once', async () => {
@@ -885,7 +904,7 @@ describe('an empty pick', () => {
 });
 
 describe("the list is the registry's, not the page's", () => {
-  it('lists a third harness, in registry order after Claude Code, and ticks it only when it is installed', async () => {
+  it('lists a third harness, after the ones the tool order names, and ticks it only when it is installed', async () => {
     const { memory } = await mountPage({
       list: async () => [
         { key: 'fake-third', label: 'Fake Third', install: { found: false, reason: 'not here' } },
@@ -893,9 +912,9 @@ describe("the list is the registry's, not the page's", () => {
         CLAUDE,
       ],
     });
-    expect(rows()).toEqual(['claude-code', 'fake-third', 'codex']);
+    expect(rows()).toEqual(['claude-code', 'codex', 'fake-third']);
     expect(box('fake-third').checked).toBe(false);
-    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'fake-third,codex' });
+    expect(memory).toMatchObject({ agentsOn: 'claude-code', agentsOff: 'codex,fake-third' });
   });
 
   it('draws nothing to pick until the registry is known, then says it is ready', async () => {
@@ -954,22 +973,36 @@ describe('the built-in Ferretry row', () => {
     ...FERRETRY,
   ];
 
-  it('shows ONE row "Ferretry (built in)" with "Nothing to install" for both keys', async () => {
+  it('shows TWO rows, Free and Strict, each saying how it differs and that nothing is to be installed', async () => {
     await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
-    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry']);
-    expect(rowText('ferretry')).toContain('Ferretry (built in)');
-    expect(rowText('ferretry').toLowerCase()).toContain('nothing to install');
+    expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry-free', 'ferretry-strict']);
+    expect(rowText('ferretry-free')).toContain('Short instructions and one tool, the terminal.');
+    expect(rowText('ferretry-strict')).toContain('Full instructions and a fixed set of tools.');
+    for (const key of ['ferretry-free', 'ferretry-strict'])
+      expect(rowText(key).toLowerCase()).toContain('nothing to install');
+  });
+
+  it('ticks and unticks each on its own', async () => {
+    const { memory } = await mountPage({ list: async () => NONE_FOUND });
+    expect(box('ferretry-free').checked).toBe(true);
+    expect(box('ferretry-strict').checked).toBe(true);
+    await interact(() => box('ferretry-free').click());
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(true);
+    expect(memory).toMatchObject({ agentsOn: 'ferretry-strict' });
   });
 
   it('is ticked when neither Claude Code nor Codex is found, and walks both Ferretry keys', async () => {
     const { memory } = await mountPage({ list: async () => NONE_FOUND });
-    expect(box('ferretry').checked).toBe(true);
+    expect(box('ferretry-free').checked).toBe(true);
+    expect(box('ferretry-strict').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'ferretry-free,ferretry-strict', agentsOff: 'claude-code,codex' });
   });
 
   it('is not ticked when one of them is found', async () => {
     const { memory } = await mountPage({ list: async () => [...INSTALLED, ...FERRETRY] });
-    expect(box('ferretry').checked).toBe(false);
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(false);
     expect(box('claude-code').checked).toBe(true);
     expect(memory).toMatchObject({ agentsOn: 'claude-code' });
   });
@@ -980,7 +1013,7 @@ describe('the built-in Ferretry row', () => {
       list: async () => NONE_FOUND,
       install: async targets => void installs.push(targets),
     });
-    expect(box('ferretry').checked).toBe(true);
+    expect(box('ferretry-free').checked).toBe(true);
     await held.save?.();
     expect(installs).toEqual([]);
     expect(pageText()).not.toContain('Installing…');
@@ -988,8 +1021,10 @@ describe('the built-in Ferretry row', () => {
 
   it('unticking it, with nothing else ticked, holds Next like any empty pick', async () => {
     await mountPage({ list: async () => NONE_FOUND });
-    await interact(() => box('ferretry').click());
-    expect(box('ferretry').checked).toBe(false);
+    await interact(() => box('ferretry-free').click());
+    await interact(() => box('ferretry-strict').click());
+    expect(box('ferretry-free').checked).toBe(false);
+    expect(box('ferretry-strict').checked).toBe(false);
     await expect(held.save?.()).rejects.toThrow();
   });
 
@@ -1016,10 +1051,11 @@ describe('the built-in Ferretry row', () => {
       ...STUB,
     ];
 
-    it('shows no built-in row and ticks nothing on a fresh machine', async () => {
+    it('lists both rows, cannot tick them and says why, and ticks nothing on a fresh machine', async () => {
       const { memory } = await mountPage({ list: async () => FRESH });
-      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
-      expect(pageText()).not.toContain('Ferretry (built in)');
+      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual(['ferretry-free', 'ferretry-strict']);
+      expect(box('ferretry-free').disabled).toBe(true);
+      expect(rowText('ferretry-free')).toContain('The Ferretry harness is not built yet.');
       expect(box('claude-code').checked).toBe(false);
       expect(memory).not.toMatchObject({ agentsOn: expect.stringContaining('ferretry') });
     });
@@ -1030,10 +1066,113 @@ describe('the built-in Ferretry row', () => {
       await expect(held.save?.()).rejects.toThrow();
     });
 
-    it('does not offer the row beside an installed tool either', async () => {
+    it('says the same beside an installed tool', async () => {
       await mountPage({ list: async () => [...INSTALLED, ...STUB] });
-      expect(rows().filter(name => name?.startsWith('ferretry'))).toEqual([]);
+      expect(box('ferretry-strict').disabled).toBe(true);
       expect(box('claude-code').checked).toBe(true);
     });
+  });
+});
+
+describe('a tool the page knows nothing about yet is never passed over in silence', () => {
+  const CHECKING: Harness = { key: 'codex', label: 'Codex' };
+  const COULD_NOT: Harness = {
+    key: 'codex',
+    label: 'Codex',
+    install: { found: false, reason: 'Codex could not be checked' },
+  };
+
+  it('ticked while Checking, the fact comes after 3 s: Next looks (with words), then installs it', async () => {
+    let arrived = false;
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => [CLAUDE, arrived ? CODEX_MISSING : CHECKING],
+      recheckMs: 600_000,
+      install: async targets => void installs.push(targets),
+    });
+    await interact(() => box('codex').click());
+    expect(box('codex').checked).toBe(true);
+    const saving = held.save?.();
+    expect(saving).toBeDefined();
+    // Renders flush when each settle ends, so the look is moved on in several short steps.
+    for (let step = 0; step < 4; step += 1) await settle(500);
+    expect(pageText()).toContain('Looking at whether Codex is on this computer…');
+    expect(installs).toEqual([]);
+    arrived = true;
+    for (let step = 0; step < 6; step += 1) await settle(500);
+    await saving;
+    expect(installs.map(run => run.map(target => target.harness.key))).toEqual([['codex']]);
+    expect(pageText()).not.toContain('Looking at whether');
+  });
+
+  it('still unknown after the look: Next says so by name, and the second press goes on', async () => {
+    const installs: (readonly InstallTarget[])[] = [];
+    await mountPage({
+      list: async () => [CLAUDE, CHECKING],
+      recheckMs: 600_000,
+      lookMs: 800,
+      install: async targets => void installs.push(targets),
+    });
+    await interact(() => box('codex').click());
+    const first = held.save?.();
+    const said = first?.catch((error: Error) => error.message);
+    await settle(2500);
+    expect(await said).toContain('Could not check whether Codex is on this computer');
+    const second = held.save?.();
+    await settle(2500);
+    await second;
+    expect(installs).toEqual([]);
+  });
+
+  it('could not be checked, then found missing: the row can be ticked without a reload', async () => {
+    let looked = false;
+    await mountPage({
+      list: async () => [CLAUDE, looked ? CODEX_MISSING : COULD_NOT],
+      recheckMs: 500,
+    });
+    expect(rowText('codex')).toContain('Checking…');
+    looked = true;
+    await settle(2000);
+    expect(rowText('codex')).not.toContain('Checking…');
+    expect(rowText('codex')).toContain('Installs with install codex');
+    expect(box('codex').disabled).toBe(false);
+    await interact(() => box('codex').click());
+    expect(box('codex').checked).toBe(true);
+  });
+
+  it('the status line never says a tool signs in next while it is not known to be here', async () => {
+    await mountPage({
+      list: async () => [CLAUDE, CHECKING],
+      recheckMs: 600_000,
+      hosts: hostToolsOf({ codex: { stage: 'needs-sign-in', install: null } } as never),
+    });
+    await interact(() => box('codex').click());
+    const line = view?.container.querySelector('[data-agent-status]')?.textContent ?? '';
+    expect(line).toContain('2 selected');
+    expect(line).not.toContain('signs in next');
+  });
+
+  it('is held by one registration while the pick changes: a press is never between two', async () => {
+    const { calls } = await mountPage({ list: async () => [CLAUDE, CHECKING], recheckMs: 600_000 });
+    await interact(() => box('codex').click());
+    const before = calls.filter(call => call === 'commit:hold').length;
+    // The pick changes twice (Claude Code off, on) and Next stays held by the same one registration.
+    await interact(() => box('claude-code').click());
+    await interact(() => box('claude-code').click());
+    expect(calls.filter(call => call === 'commit:hold').length).toBe(before);
+    expect(held.save).not.toBeNull();
+  });
+
+  it('keeps asking, every few seconds, as long as a row has no fact', async () => {
+    let asked = 0;
+    await mountPage({
+      list: async () => {
+        asked += 1;
+        return [CLAUDE, CHECKING];
+      },
+      recheckMs: 500,
+    });
+    await settle(500 + 1500 * 3);
+    expect(asked).toBeGreaterThanOrEqual(4);
   });
 });

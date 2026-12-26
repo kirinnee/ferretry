@@ -47,6 +47,8 @@ export interface OwnerReplyPart {
   readonly note?: string;
   /** The act when it is not a plain choice: `approve`, `reject`, `good`, `clarify`, `sent, not everything is done`. */
   readonly act?: string;
+  /** The task (`F2`) a Board result item's press is about, when the reply is about a task and not an agenda item. */
+  readonly task?: string;
 }
 
 /** A text made of replies only: one, or a burst. */
@@ -95,6 +97,12 @@ const KNOWN_ACTS: ReadonlySet<string> = new Set([
 /** The id the daemon makes from an option's label is cut at this many letters (`slugOf`): one this long may be a label cut in the middle of a word. */
 const ID_CUT = 36;
 
+/** What the daemon makes an id of: small letters, digits and dashes. A long label with spaces or capitals is a label, never an id. */
+const ID_SHAPE = /^[a-z0-9-]+$/u;
+
+/** The fixed ids an old ask gives its own words ("Approve" is `yes`, "Reject" is `no`): a bracket naming one is never part of the label. */
+const FIXED_IDS: ReadonlySet<string> = new Set(['yes', 'no', 'approve', 'reject', 'good']);
+
 /** A pick written as `<label> (<id>)`: the label as the owner saw it, the id behind it. The old form is the id alone. */
 const LABELLED = /^([\s\S]*\S) \(([a-z0-9][a-z0-9_-]*)\)$/u;
 
@@ -103,6 +111,7 @@ const LABELLED = /^([\s\S]*\S) \(([a-z0-9][a-z0-9_-]*)\)$/u;
  * bracket that is anything else is part of the label itself ("Keep both (safe)", "Yes (recommended)") and stays.
  */
 const isIdOf = (label: string, id: string): boolean => {
+  if (FIXED_IDS.has(id)) return true;
   const [base = ''] = optionIds([label]);
   if (id === base) return true;
   if (base.startsWith('option-')) return /^option-[0-9]+$/u.test(id);
@@ -134,7 +143,7 @@ const readDelivered = (form: string): OwnerReplyPart | undefined => {
     if (withLabel) return { ...base, choice: labelled[1] as string };
     // An id the daemon made from a label (`option-1` when it started with no letter, or cut at 36 letters) is not the owner's words.
     if (/^option-[0-9]+$/u.test(picked)) return { ...base, unlabelled: picked.replace('-', ' ') };
-    if (picked.length >= ID_CUT) return { ...base, unlabelled: picked };
+    if (picked.length >= ID_CUT && ID_SHAPE.test(picked)) return { ...base, unlabelled: picked };
     return { ...base, choice: readable(picked) };
   }
   const words = lines.join('\n').trim();
@@ -166,6 +175,28 @@ const fromDelivered = (text: string): OwnerReply | undefined => {
   }
   return { parts };
 };
+
+/** `The owner pressed "<label>" on the result of &F2`, then ` and wrote: ` (their words follow) or `. ` (the standing order follows). */
+const BOARD_PRESS = /^The owner pressed "([^"\n]+)" on the result of &([BFIC][1-9][0-9]{0,8})(?: and wrote: |\. )/u;
+
+/**
+ * THE BOARD'S PRESS: the one exact sentence the Board writes when the owner presses "Commit it" on a result, read only in full (the standing
+ * order the ferret is told follows it) and ONLY for a text whose SENDER is the Board: the caller says that from the send's own record, never
+ * from these words. It is not part of `readOwnerReply`, which reads what the owner typed or an item's delivery: a Board line that begins like
+ * either is never read as the owner's reply there. Every other Board line (a takeover, a changed commit) is not read and stays the grey line.
+ */
+export function readBoardPress(text: string): OwnerReply | undefined {
+  const sentence = text.trim();
+  const match = BOARD_PRESS.exec(sentence);
+  if (match === null) return undefined;
+  const rest = sentence.slice(match[0].length);
+  // The owner's words, when they wrote any, end where the standing order the ferret is told begins; with none the order follows at once.
+  const wrote = match[0].endsWith('wrote: ');
+  const end = wrote ? rest.indexOf(`. ${COMMIT_ORDER}`) : rest.startsWith(COMMIT_ORDER) ? 0 : -1;
+  if (end < 0) return undefined;
+  const words = wrote ? rest.slice(0, end).trim() : '';
+  return { parts: [{ kind: 'answer', items: [], task: match[2] as string, choice: match[1] as string, words }] };
+}
 
 const fromLeadingReference = (text: string): OwnerReply | undefined => {
   const match = LEADING.exec(text);

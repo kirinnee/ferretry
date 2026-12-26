@@ -10,6 +10,7 @@ import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
 import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
+import { computerStateOf, livingOther, stateWords } from './dead-computer.tsx';
 import { SettingsNav } from './settings-nav.tsx';
 import { SettingsLines, settingsViewOf, useReopenedPage } from './settings-back.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
@@ -25,7 +26,8 @@ import {
 import { Loading } from '../ui/loading.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PluginView, ShellLine } from './views.tsx';
-import { useEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useListStacked } from './use-list-stacked.ts';
 
 export { Link };
@@ -55,10 +57,17 @@ export function DaemonListPage() {
   // real selection goes straight to that machine. Reaching the list on purpose ("All daemons", the picker) pushes an
   // entry on top of another, so it is never bounced away from the list it asked for.
   const opened = router.previousPath === undefined;
+  // THE START COMPUTER IS DEAD: with a living one beside it the app opens that one; with only dead ones it shows the list (state and
+  // Remove on every row) instead of opening a page that can only wait. A single computer is still opened: its page says what is wrong.
+  // Dead means said so (silent past the grace, refused, replaced); a computer still connecting is not.
+  const startDead =
+    entry.kind === 'fleet' && ['silent', 'refused', 'replaced'].includes(computerStateOf(runtime, entry.daemonId).kind);
+  const living = entry.kind === 'fleet' && startDead ? livingOther(runtime, entry.daemonId) : undefined;
+  const crowdedStart = startDead && living === undefined && snapshot.daemons.length > 1;
   const sendTo =
     entry.kind === 'fleet'
-      ? opened
-        ? daemonHomeHref(entry.daemonId)
+      ? opened && !crowdedStart
+        ? daemonHomeHref(living?.daemon ?? entry.daemonId)
         : undefined
       : entry.kind === 'onboarding' && pair !== undefined
         ? routes.href(pair, {})
@@ -94,6 +103,8 @@ export function DaemonListPage() {
             {group.daemons.map(daemon => (
               <li key={daemon.daemon}>
                 <Link to={daemonHomeHref(daemon.daemon)}>{distinctDaemonName(daemon, snapshot.daemons)}</Link>
+                {' · '}
+                <span data-state-words="">{stateWords(computerStateOf(runtime, daemon.daemon), Date.now())}</span>
                 {' · '}
                 <Link to={daemonSettingsHref(daemon.daemon)}>Settings</Link>
               </li>
@@ -139,7 +150,7 @@ export function DaemonHomePage({ daemon }: { readonly daemon: string }) {
  * through it, so that is Back (the history goes back; it does not grow); a deep link into a panel has no list behind it, so
  * the list REPLACES the panel. Either way a browser Back from the list never returns to the panel just left.
  */
-function SettingsBackLink({ to }: { readonly to: string }) {
+function SettingsBackLink({ to, children }: { readonly to: string; readonly children: ReactNode }) {
   const router = useRouter();
   const leave = useAskBeforeLeaving();
   const onClick = (event: MouseEvent<HTMLAnchorElement>): void => {
@@ -160,10 +171,22 @@ function SettingsBackLink({ to }: { readonly to: string }) {
     });
   };
   return (
-    <a href={to} onClick={onClick} className="fy-settings-back">
-      ‹ Settings
+    <a href={to} onClick={onClick} className="fy-settings-back" aria-label="Back to Settings">
+      ‹ {children}
     </a>
   );
+}
+
+/**
+ * Draws its children in the phone title bar's back slot (`PhoneTitleBar`, `data-slot="phone-title-back"`), where the page's own words
+ * are for the bar: J14. The slot is found after the bar has drawn it; until then (and where there is no bar) nothing is drawn.
+ */
+function InTitleBar({ children }: { readonly children: ReactNode }) {
+  const [slot, setSlot] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    setSlot(document.querySelector('[data-slot="phone-title-back"]'));
+  }, []);
+  return slot === null ? null : createPortal(children, slot);
 }
 
 /**
@@ -247,8 +270,15 @@ export function DaemonSettingsPage({
       data-list-stacked={listStacked ? '' : undefined}
     >
       <header className="fy-settings-head">
-        {/* A phone's way back from a panel to the list of them (hidden wherever the list is beside the panel). */}
-        <SettingsBackLink to={daemonSettingsHref(daemon)} />
+        {/* A phone's way back from a panel to the list of them: J14, it stands IN THE TITLE BAR ("‹ Logins"), where the bar's own name was.
+            Wherever the list is beside the panel there is no way back to draw. */}
+        {named === undefined || viewport !== 'phone' ? null : (
+          <InTitleBar>
+            <SettingsBackLink to={daemonSettingsHref(daemon)}>
+              {shellEntry !== undefined ? shellEntry.label : choice.kind === 'tab' ? choice.tab.label : 'Settings'}
+            </SettingsBackLink>
+          </InTitleBar>
+        )}
         <h1>Settings</h1>
         {paired === undefined ? null : (
           <p className="fy-settings-machine">

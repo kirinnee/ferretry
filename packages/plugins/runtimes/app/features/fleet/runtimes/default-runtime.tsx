@@ -9,7 +9,7 @@
  */
 
 import type { LoginView } from '@ferretry/plugin-logins/contract';
-import type { RuntimeWords } from '../../../lib/runtime-words.ts';
+import type { RuntimeWords } from '../../../../contract/index.ts';
 import type { MachineView, RuntimeView } from '../../../../contract/index.ts';
 import { UnsavedHint } from '@ferretry/app';
 import { useId } from 'react';

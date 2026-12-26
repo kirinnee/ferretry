@@ -13,6 +13,7 @@ const RENAMED: readonly { readonly typed: readonly string[]; readonly now: strin
   { typed: ['logins'], now: 'login ls' },
   { typed: ['credential'], now: 'login' },
   { typed: ['fleet'], now: 'recommend' },
+  { typed: ['topic', 'agenda', 'ls'], now: 'topic items <id> [--state <state>] [--before <id>]' },
 ];
 
 /** The sentence pointing at a renamed verb's replacement when `typed` starts with one, else undefined. */

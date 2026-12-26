@@ -1,5 +1,5 @@
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { BEFORE_SUFFIX, insideFence, internalRootFolder } from '../contract/home.ts';
+import { BEFORE_SUFFIX, insideFence, internalRootFolder, isOtherHome } from '../contract/home.ts';
 import { ApiError } from '../contract/http.ts';
 import type { FileIdentity, HostFs } from './adapters/node-fs.ts';
 import {
@@ -361,8 +361,7 @@ export async function fenceOf(
   const parent = dirname(named);
   const name = basename(named);
   const [siblings, stateEntries] = await Promise.all([fs.list(parent), fs.list(join(real, 'state'))]);
-  for (const entry of siblings)
-    if (entry.startsWith(`${name}-before-`) && BEFORE_SUFFIX.test(entry)) folders.push(join(parent, entry));
+  for (const entry of siblings) if (isOtherHome(name, entry)) folders.push(join(parent, entry));
   for (const entry of stateEntries) if (BEFORE_SUFFIX.test(entry)) folders.push(join(real, 'state', entry));
   const [found, homes, snapshot] = await Promise.all([
     Promise.all(

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted, mount, must } from '@ferretry/app/testing';
 import { ClearAgentsControl } from '../../../../app/features/agenda/clear-agents.tsx';
 import type { ClearPort, ClearTarget } from '../../../../app/lib/agenda-clear-agents.ts';
+import { DaemonResponseError } from '../../../../app/lib/agenda-call.ts';
 import { daemonConnection, daemonId } from '../../../../app/lib/machine.ts';
 import { click, spin } from '../../../support/app/agenda-mount.tsx';
 
@@ -90,6 +91,19 @@ describe('Clear all from agent ferrets', () => {
     expect(root.querySelector('[data-clear-result] [data-clear-notes]')?.textContent).toContain(
       'Desk could not be reached',
     );
+  });
+
+  it('says the machine’s own sentence where this device only reads and chats, and offers no clear', async () => {
+    const WORDS = 'This device can read and chat. Answer on another one, or at the computer.';
+    const refusal = new DaemonResponseError(403, WORDS, 'grant_device_not_granted');
+    const root = await draw(portOf(() => refusal));
+    await click(root, '[data-agenda-clear-agents-button]');
+    await spin();
+    const text = root.querySelector('[data-clear-confirm]')?.textContent ?? '';
+    expect(text).toContain(`Home: ${WORDS}`);
+    expect(text).not.toContain('could not be reached');
+    expect(text).not.toContain('No open asks');
+    expect(root.querySelector('[data-clear-confirm-button]')).toBeNull();
   });
 
   it('treats a machine its port has no client for as unreachable', async () => {

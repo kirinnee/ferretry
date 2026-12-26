@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 const NONCE = 'eeeeeeeeeeeeeeee';
-const SEND_ID = 'stream-1:0';
+const SEND_ID = 'stream-1-0';
 const frame = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
   replyUnit({ nonce: NONCE, reply: 'ready', ...patch });
 const words = (text: string, rev: number, final = false, turn = 0): Partial<StreamSnapshot> => ({
@@ -135,7 +135,7 @@ describe('the live draft bubble', () => {
     // The machine sent it: the bubble waits for the chat's own row.
     await hear(r, { state: 'listening', turn: 1, last: { turn: 0, outcome: 'sent', sendId: SEND_ID } });
     expect(bubbles()).toEqual(['Please fix the login redirect.']);
-    await interact(() => r.rows([{ send: { sendId: 'someone-else:0' } }]));
+    await interact(() => r.rows([{ send: { sendId: 'someone-else-0' } }]));
     expect(bubbles()).toHaveLength(1);
     await interact(() => r.rows([{ send: { sendId: SEND_ID } }]));
     expect(bubbles()).toEqual([]);
@@ -191,10 +191,10 @@ describe('the live draft bubble', () => {
     // V3: still ONE bubble (the held words are the start of it), never a stack of the held fragment and the new one.
     expect(bubbles()).toEqual(['I want to check the logs please']);
     await hear(r, { state: 'working', turn: 1, ...words(JOINED, 1, true, 1) });
-    await hear(r, { state: 'listening', turn: 2, last: { turn: 1, outcome: 'sent', sendId: 'stream-1:1' } });
+    await hear(r, { state: 'listening', turn: 2, last: { turn: 1, outcome: 'sent', sendId: 'stream-1-1' } });
     // No grey draft of the held words is left beside the joined message's own bubble.
     expect(bubbles()).toEqual([JOINED]);
-    await interact(() => r.rows([{ send: { sendId: 'stream-1:1' } }]));
+    await interact(() => r.rows([{ send: { sendId: 'stream-1-1' } }]));
     expect(bubbles()).toEqual([]);
   });
 

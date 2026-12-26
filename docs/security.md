@@ -79,7 +79,8 @@ The owner chose friendliness here: **"once we unlock the app with a passkey, fee
   locks it again.
 - **Except adding access.** Pairing a new device, or giving a device more, always asks for a fresh
   passkey for that act.
-- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, moving a ferret to another
+- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, installing tools on this computer (where sudo asks, the
+  password goes to one sudo and is never kept: [details](security/tools-password.md)), moving a ferret to another
   machine (on each machine) and choosing
   "Use automatically" for an account always ask for a fresh passkey too, whether or not the unlock is on
   (owner ruling 2026-12-17). Approving a plugin and choosing "Use automatically" ask it of every caller, so the
@@ -287,6 +288,8 @@ see [the credential-link threat model](secrets.md#a-harness-sign-in-file-in-a-fe
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **The rolling 5.0 preview is unsigned.** Its update, by `fy update` or one press in the app, trusts GitHub over TLS and the checksums there; a release
+  demands a signature and never takes a preview ([updating](updating.md#one-press-on-the-preview)).
 - **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
   never carry it, and a test build refuses to boot off its own origin, port and marker ([grants](grants.md#test-builds-ask-no-passkey)).
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code

@@ -1,6 +1,7 @@
 /** Updates' route handlers: parse, ask the service, answer. Refusals are final sentences with a code. */
 import {
   ApiError,
+  arrivedOnHost,
   type CallContext,
   errorResponse,
   jsonResponse,
@@ -16,6 +17,7 @@ import {
   UPDATES_CONFIG,
 } from '../../contract/index.ts';
 import type { ConfigDoor } from './config-door.ts';
+import type { PreviewUpdates } from './preview.ts';
 import { DaemonUpdateRefusal, type DaemonUpdateSubsystem } from './service.ts';
 import type { UpdateLaunchOutcome } from './ports.ts';
 
@@ -115,6 +117,41 @@ export function updateRoutes(
         });
       const view = await subsystem.view();
       return written.kind === 'held' ? jsonResponse({ held: written.sentences, view }, 202) : jsonResponse(view);
+    },
+  };
+}
+
+/** The rolling preview's two routes (docs/updating.md). */
+/** Who may press, said from the credential: the Gate hands a `grantOnly` door no grants to read (`update-now-locked.test.tsx`, over a real daemon). */
+const mayPress = ({ credential, request }: CallContext): boolean =>
+  credential?.kind === 'authenticated' &&
+  (credential.tokenClass === 'device' || arrivedOnHost(request, credential.tokenClass === 'admin'));
+
+export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, hostReady: () => Promise<boolean>) {
+  return {
+    /**
+     * THE ONE DOOR AN APP OF ANOTHER BUILD MAY USE (`UpdateDoor`, its form frozen): a computer that is behind in a core piece
+     * answers the app nothing else. Read while locked too, so it holds no path and no text of the computer.
+     */
+    'GET /v1/update-door': async () => (!(await hostReady()) ? hostUnavailable() : jsonResponse(await preview.door())),
+
+    /**
+     * "Update now", without a passkey and also from a locked device (the owner, 2026-12-26): the right is the grant alone
+     * (`PRESS_UPDATE`), and a ferret is refused here as everywhere. That grant alone would also let in a connector and an admin token
+     * from outside, which no passkey ever could: only a paired device or the computer itself presses. Nothing is read from the body, so a press can say nothing: not
+     * which build, not from where. A press never unlocks the device it came from.
+     */
+    'POST /v1/update-door': async (call: CallContext) => {
+      if (isFerretCall(call))
+        throw new ApiError(403, 'a ferret cannot update this machine; the owner does', 'forbidden');
+      if (!mayPress(call))
+        throw new ApiError(403, 'only a paired device or the computer itself can press this', 'forbidden');
+      if (!(await hostReady())) return hostUnavailable();
+      try {
+        return jsonResponse(await preview.start(), 202);
+      } catch (error) {
+        return refuse(error);
+      }
     },
   };
 }

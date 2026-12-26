@@ -1,6 +1,7 @@
 /**
- * THE PARTS OF THE NEW ITEM (plan 5). Given the read of an agenda that carries an item `page`, this draws what the page adds to the round:
- * "What I need from you", a to-do's steps, a long form's sections with their fields, and the item's tabs. It draws by `page.type`, never by the
+ * THE PARTS OF THE NEW ITEM (plan 5). Given the read of an agenda that carries an item `page`, this draws what the page adds to the round, in two
+ * places of the one column: {@link ItemAsk} is what he acts in ("What I need from you", a to-do's steps, a long form's sections with their fields), and
+ * {@link ItemParts}, under the answers, is what he looks up (the tabs; the first, "Now", holds what the page hands it). It draws by `page.type`, never by the
  * round's action (a one-step to-do's action is got-it). A part named in `leftOut` draws nothing: no heading, no gap (`partShown` decides, here
  * and in every other place that draws an item).
  *
@@ -8,24 +9,31 @@
  * form are the round view's own (`ask-need.tsx`, `ask-form.tsx`). A to-do ("Mark all as done") and a long form ("Send") are answered from
  * here, through `onAnswer`, and for those two types the round view draws no choices and no round form.
  *
- * Mounted only where {@link itemPageOf} found a page: an agenda without one never reaches this file.
+ * An old agenda with no page of its own comes here only for the pages of its topic: they stand as tabs beside what the page hands in.
  */
 
-import { Fragment, type KeyboardEvent, type ReactNode, useId, useState } from 'react';
+import { Fragment, type ReactNode, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
-import { PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
+import { PageTabs, PanelSlot, pagePanelId, pageTabId, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
+import { AfterLine } from '../ask-need.tsx';
 import { AskSection } from '../ask-section.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
 import './item-parts.css';
 
-export interface ItemPartsProps {
+export interface ItemAskProps {
   readonly read: AgendaRound;
+  /** The ask in words, as far as it is not said already (`saidOnce`); absent: the page's own. `null`: said already. */
+  readonly need?: string | null | undefined;
+  /** Said over everything he acts in: what he is asked about that cannot be shown here. */
+  readonly notice?: ReactNode;
   /** "You answered", or who else did (see `answeredLead`): said before the answer of a closed long form. */
   readonly answeredLead?: string | undefined;
+  /** "Then: …", what the answer brings, over a to-do's or a long form's own buttons (`afterLine`); every other type has it over its answers. */
+  readonly after?: string | undefined;
   /** "Mark all as done" is pressed (`true`; `false` back: do not start) or came to nothing (`false`). */
   readonly onWorking?: ((on: boolean) => boolean) | undefined;
   /** The machine the page is drawn for (the work slot is looked up on it, and a long form's picks are kept under it). */
@@ -46,15 +54,27 @@ export interface ItemPartsProps {
   readonly onRefresh?: (() => void) | undefined;
   /** Words wait in the message box: they do not travel with a to-do or a long form, and the page says so. */
   readonly wordsStay?: boolean | undefined;
-  /** Puts a quote of a part into the composer; absent: no Ask. */
-  readonly onAsk?: ((label: string, text: string) => void) | undefined;
+}
+
+export interface ItemPartsProps {
+  readonly read: AgendaRound;
+  readonly daemon: string;
+  /** What stands under "Now": the parts to look up (where we are, the background, the links, the tasks). */
+  readonly children?: ReactNode;
+  /** There is nothing to look up but the tabs: no "Now", the first tab stands open. */
+  readonly onlyTabs?: boolean | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
-  /** Said once under the tab strip of an item that has a page of a topic, whichever tab is open (topics are switched off: that page is hidden). */
-  readonly topicNotice?: ReactNode;
   /** The title of a topic page, for the tab; absent: the page's id. */
   readonly topicTabTitle?: ((topicTab: string) => string | undefined) | undefined;
+  /** Every page of the topic the item is on, by id: the ones the item names no tab for stand after its own tabs, by themselves. */
+  readonly topicPages?: readonly string[] | undefined;
+  /** The topic is being read for the first time: the row's height is kept free, so its tabs move no answer under a thumb. */
+  readonly topicComing?: boolean | undefined;
 }
+
+/** A topic's page the item itself does not name: a colon cannot be in a tab id, so it never takes one of the item's. */
+const fromTopic = (page: string): ItemTab => ({ kind: 'topic', id: `topic:${page}`, topicTab: page });
 
 /** The key of the item's own page among its tabs: a colon cannot be in a tab id, so no tab can ever take it. */
 const NOW = ':now';
@@ -101,28 +121,24 @@ function WorkTab({
   );
 }
 
-export function ItemParts(props: ItemPartsProps) {
-  const {
-    read,
-    answeredLead,
-    daemon,
-    owner,
-    disabled,
-    sendDisabled,
-    pressed,
-    onAnswer,
-    onTick,
-    onRefresh,
-    onWorking,
-    wordsStay,
-    onAsk,
-    renderTopicTab,
-    topicNotice,
-    topicTabTitle,
-  } = props;
+export function ItemAsk({
+  read,
+  need: said,
+  notice,
+  answeredLead,
+  after,
+  daemon,
+  owner,
+  disabled,
+  sendDisabled,
+  pressed,
+  onAnswer,
+  onTick,
+  onRefresh,
+  onWorking,
+  wordsStay,
+}: ItemAskProps) {
   const page = itemPageOf(read);
-  const base = useId();
-  const [shown, setShown] = useState(NOW);
   const open = read.state === 'open' && read.answering !== true;
   const canTick = open && !disabled;
   // Called whether or not there is a page (a hook is never skipped); a page-less read has no steps to tick.
@@ -143,101 +159,101 @@ export function ItemParts(props: ItemPartsProps) {
     onRefresh,
   });
   if (page === undefined) return null;
-  const tabs = partShown(page, 'tabs') ? page.tabs : [];
-  const tab = tabs.find(each => each.id === shown);
-  const keys = [NOW, ...tabs.map(each => each.id)];
-  const selected = tab === undefined ? NOW : tab.id;
-  // Arrow keys move along the tabs, as a tab strip does; Home and End go to the ends.
-  const move = (key: string, event: KeyboardEvent<HTMLButtonElement>): void => {
-    const at = keys.indexOf(key);
-    const to =
-      event.key === 'ArrowRight'
-        ? at + 1
-        : event.key === 'ArrowLeft'
-          ? at - 1
-          : event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? keys.length - 1
-              : undefined;
-    if (to === undefined) return;
-    event.preventDefault();
-    const next = keys[(to + keys.length) % keys.length] as string;
-    setShown(next);
-    document.getElementById(`${base}-tab-${next}`)?.focus();
-  };
+  const need = said === undefined && partShown(page, 'need') ? page.need : said;
   return (
     <div className="fy-item" data-item-type={page.type}>
-      {tabs.length === 0 ? null : (
-        <div aria-label="Pages of this item" className="fy-item__tabs" role="tablist">
-          {[
-            { key: NOW, title: 'Now' },
-            ...tabs.map(each => ({ key: each.id, title: titleOf(each, topicTabTitle) })),
-          ].map(each => (
-            <button
-              aria-controls={`${base}-panel`}
-              aria-selected={each.key === selected}
-              className="fy-item__tab"
-              data-item-tab={each.key}
-              id={`${base}-tab-${each.key}`}
-              key={each.key}
-              onClick={() => setShown(each.key)}
-              onKeyDown={event => move(each.key, event)}
-              role="tab"
-              tabIndex={each.key === selected ? 0 : -1}
-              type="button"
-            >
-              {each.title}
-            </button>
-          ))}
-        </div>
+      {notice}
+      {need === undefined || need === null ? null : (
+        <AskSection
+          docKey={`agenda:${read.id}:need`}
+          label={open ? 'What I need from you' : 'What I needed from you'}
+          unnamed={open}
+          part="need"
+          text={need}
+        />
       )}
-      {tabs.some(each => each.kind === 'topic') ? topicNotice : null}
+      {page.type === 'todo' ? (
+        <ItemTodo
+          canTick={canTick}
+          disabled={sendDisabled ?? disabled}
+          onWorking={onWorking}
+          open={open}
+          onAnswer={onAnswer}
+          page={page}
+          pressed={pressed}
+          read={read}
+          ticks={ticks}
+          wordsStay={wordsStay === true}
+        />
+      ) : null}
+      {page.type === 'long-form' ? (
+        <ItemSections
+          answeredLead={answeredLead}
+          daemon={daemon}
+          disabled={disabled}
+          sendDisabled={sendDisabled}
+          onAnswer={onAnswer}
+          owner={owner}
+          page={page}
+          pressed={pressed}
+          read={read}
+          wordsStay={wordsStay === true}
+        />
+      ) : null}
+      {after === undefined || (page.type !== 'todo' && page.type !== 'long-form') ? null : <AfterLine words={after} />}
+    </div>
+  );
+}
+
+/** What is looked up: the item's own tabs and the pages of its topic, beside "Now". With no tab there is no strip, only what the page hands in. */
+export function ItemParts({
+  read,
+  daemon,
+  children,
+  onlyTabs = false,
+  renderTopicTab,
+  topicTabTitle,
+  topicPages = [],
+  topicComing = false,
+}: ItemPartsProps) {
+  const page = itemPageOf(read);
+  const base = useId();
+  const [shown, setShown] = useState(NOW);
+  const own = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
+  const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
+  const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
+  const tab = tabs.find(each => each.id === shown) ?? (onlyTabs ? tabs[0] : undefined);
+  const selected = tab === undefined ? NOW : tab.id;
+  if (onlyTabs && tabs.length === 0 && !topicComing) return null;
+  return (
+    <div className="fy-item" data-item-looked-up="">
+      {topicComing && tabs.length === 0 ? (
+        <div aria-hidden="true" className="fy-item__tabsRoom" data-item-tabs-room="" />
+      ) : null}
+      <PageTabs
+        base={base}
+        current={selected}
+        label="Pages of this item"
+        marker="data-item-tab"
+        onPick={setShown}
+        tabs={[
+          ...(onlyTabs ? [] : [{ key: NOW, title: 'Now' }]),
+          ...tabs.map(each => ({ key: each.id, title: titleOf(each, topicTabTitle) })),
+        ]}
+      />
+      {/* One tab alone has no strip to be named by. */}
+      {onlyTabs && tab !== undefined && tabs.length === 1 ? (
+        <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
+      ) : null}
       <div
         className="fy-item__panel"
-        id={`${base}-panel`}
-        {...(tabs.length === 0 ? {} : { 'aria-labelledby': `${base}-tab-${selected}`, role: 'tabpanel' })}
+        id={pagePanelId(base)}
+        {...(tabs.length + (onlyTabs ? 0 : 1) < 2
+          ? {}
+          : { 'aria-labelledby': pageTabId(base, selected), role: 'tabpanel' })}
       >
         {tab === undefined ? (
-          <>
-            {partShown(page, 'need') && page.need !== undefined ? (
-              <AskSection
-                docKey={`agenda:${read.id}:need`}
-                label={open ? 'What I need from you' : 'What I needed from you'}
-                onAsk={onAsk}
-                part="need"
-                text={page.need}
-              />
-            ) : null}
-            {page.type === 'todo' ? (
-              <ItemTodo
-                canTick={canTick}
-                disabled={sendDisabled ?? disabled}
-                onWorking={onWorking}
-                open={open}
-                onAnswer={onAnswer}
-                page={page}
-                pressed={pressed}
-                read={read}
-                ticks={ticks}
-                wordsStay={wordsStay === true}
-              />
-            ) : null}
-            {page.type === 'long-form' ? (
-              <ItemSections
-                answeredLead={answeredLead}
-                daemon={daemon}
-                disabled={disabled}
-                sendDisabled={sendDisabled}
-                onAnswer={onAnswer}
-                owner={owner}
-                page={page}
-                pressed={pressed}
-                read={read}
-                wordsStay={wordsStay === true}
-              />
-            ) : null}
-          </>
+          children
         ) : tab.kind === 'own' ? (
           <WorkProse docKey={`agenda:${read.id}:tab:${tab.id}`} text={tab.body} />
         ) : tab.kind === 'unknown' ? (

@@ -14,10 +14,19 @@ import {
 import { askWorld, full, page, row, tabsPage } from '../../support/app/ask-world.ts';
 
 describe('the queries', () => {
-  it('asks for one page of 25 open asks, in a fixed order', () => {
-    expect(AGENDA_QUERY).toEqual({ state: ['open'], sort: '-urgency', limit: 25 });
+  it('asks for one page of 25 open items, never for a topic or a request, in a fixed order', () => {
+    const type = 'task,yesno,permission,choice,review,notice,reply,form,input,agenda'.split(',');
+    expect(AGENDA_QUERY).toEqual({ state: ['open'], type, requests: 'none', sort: '-urgency', limit: 25 });
     expect(ME_QUERY.in).toBe('me');
-    expect(ferretQuery('f1')).toEqual({ state: ['open'], in: 'ferret:f1', sort: '-urgency', limit: 25 });
+    expect(ME_QUERY.requests).toBe('none');
+    expect(ferretQuery('f1')).toEqual({
+      state: ['open'],
+      type,
+      in: 'ferret:f1',
+      requests: 'none',
+      sort: '-urgency',
+      limit: 25,
+    });
   });
 
   it('names a query the same way whatever order its keys were written in, and never by its cursor', () => {
@@ -35,7 +44,13 @@ describe('reading a page', () => {
     const first = await readAskPage(client, AGENDA_QUERY);
     expect(first.page.rows.map(each => String(each.id))).toEqual(['A1', 'A2']);
     expect(first.unchanged).toBe(false);
-    expect(world.daemon.asked[0]?.query).toEqual({ limit: '25', sort: '-urgency', state: 'open' });
+    expect(world.daemon.asked[0]?.query).toEqual({
+      limit: '25',
+      requests: 'none',
+      sort: '-urgency',
+      state: 'open',
+      type: 'task,yesno,permission,choice,review,notice,reply,form,input,agenda',
+    });
     const again = await readAskPage(world.client(), AGENDA_QUERY);
     expect(again.unchanged).toBe(true);
     expect(again.page.rows).toHaveLength(2);
@@ -47,6 +62,7 @@ describe('reading a page', () => {
     expect(world.daemon.asked[0]?.query).toEqual({
       cursor: 'c2',
       limit: '25',
+      requests: 'none',
       sort: '-urgency',
       state: 'open',
       type: 'task',

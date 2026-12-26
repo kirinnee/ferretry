@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { agendaAnswerMessage, agendaReMessage } from '../../../contract/index.ts';
-import { COMMIT_ORDER, COMMIT_PRESS, deliveryText, readOwnerReply } from '../../../contract/v2/index.ts';
+import {
+  COMMIT_ORDER,
+  COMMIT_PRESS,
+  deliveryText,
+  readBoardPress,
+  readOwnerReply,
+} from '../../../contract/v2/index.ts';
 
 /**
  * The owner's reply on an item, read back from the chat: ONE reader for the four shapes a reply stands in. Every shape is made here
@@ -193,6 +199,48 @@ describe("readOwnerReply: the pick's label, written with its id behind it", () =
 
   test('an effect the reader does not know is no card', () => {
     expect(readOwnerReply('The owner answered ^A2 (Pick a size): invented-effect\nLarge')).toBeUndefined();
+  });
+});
+
+describe("readBoardPress: the Board's own sentence, and nothing else", () => {
+  const press = (wrote = '') =>
+    `The owner pressed "Commit it" on the result of &F2${wrote === '' ? '' : ` and wrote: ${wrote}`}. ${COMMIT_ORDER} Then tell the owner here what you committed.`;
+
+  test('reads the press, the task it is about and the owner’s own words, never the standing order', () => {
+    expect(readBoardPress(press())?.parts[0]).toMatchObject({ task: 'F2', choice: 'Commit it', words: '', items: [] });
+    expect(readBoardPress(press('Only the outside,\nplease.'))?.parts[0]).toMatchObject({
+      task: 'F2',
+      words: 'Only the outside,\nplease.',
+    });
+  });
+
+  test('reads it only in full: without the standing order behind it, or any other Board sentence, it is not a press', () => {
+    expect(readBoardPress('The owner pressed "Commit it" on the result of &F2. Then commit.')).toBeUndefined();
+    expect(readBoardPress('The owner asked you to take over &F2.')).toBeUndefined();
+    expect(readBoardPress('^A12 Go with the blue one')).toBeUndefined();
+    expect(readBoardPress('')).toBeUndefined();
+  });
+
+  test('the reader of the owner’s own words never reads the Board’s sentence', () => {
+    expect(readOwnerReply(press('Only the outside.'))).toBeUndefined();
+  });
+});
+
+describe('readOwnerReply: a fixed id and a long label', () => {
+  const said = (choice: string, label?: string) =>
+    readOwnerReply(deliveryText('^A2', TITLE, { effect: 'choose', choice }, 'host', undefined, undefined, label));
+
+  test('a fixed id an old ask gives its own words (yes, no, approve) never stands in the pill: "Approve", not "Approve (yes)"', () => {
+    expect(said('yes', 'Approve')?.parts[0]).toMatchObject({ choice: 'Approve' });
+    expect(said('no', 'Reject')?.parts[0]).toMatchObject({ choice: 'Reject' });
+    expect(said('approve', 'Approve')?.parts[0]).toMatchObject({ choice: 'Approve' });
+    expect(said('Yes (recommended)')?.parts[0]).toMatchObject({ choice: 'Yes (recommended)' });
+  });
+
+  test('a long label that is words (spaces, capitals) is the label, not an id cut at 36 letters', () => {
+    const label = 'Keep the old one and write a note about it';
+    expect(said(label)?.parts[0]).toMatchObject({ choice: label });
+    expect(said(label)?.parts[0]?.unlabelled).toBeUndefined();
   });
 });
 
