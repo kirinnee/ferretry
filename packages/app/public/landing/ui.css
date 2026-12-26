@@ -588,7 +588,7 @@
   max-width: min(100%, var(--mw, 500px));
 }
 .u-feats .u-feat.full {
-  max-width: var(--fw, 520px);
+  max-width: min(100%, calc(var(--fw, 400px) * 1.2));
 }
 /* a shorter picture in a row sits in the middle of the shared frame, not at its top */
 .u-win.fixh {
