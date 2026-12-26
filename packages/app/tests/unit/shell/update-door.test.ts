@@ -105,6 +105,25 @@ describe('one press on a machine that is behind', () => {
     expect(store.view().note).toBe('The update did not start: this computer is updated by hand.');
   });
 
+  test('a browser that is never asked for a passkey does not wait for ever: after ten seconds the command is named', async () => {
+    const { store, world, look } = page(door());
+    await settle();
+    let answer: (value: unknown) => void = () => undefined;
+    world.pressAnswer = new Promise(resolve => {
+      answer = resolve;
+    });
+    const pressed = store.press();
+    expect(updateNowWords(store.view())).toBe('Confirm that it is you.');
+    await look(10_000);
+    expect(updateNowWords(store.view())).toBe(
+      'Does nothing ask you here? Then run fy update in a terminal on the computer.',
+    );
+    // A passkey given after that still starts the update.
+    answer(door({ running: true }));
+    await pressed;
+    expect(store.view()).toMatchObject({ phase: 'updating', slow: false });
+  });
+
   test('five minutes without an end is said, and it goes on looking', async () => {
     const { store, world, look, waiting } = page(door());
     await settle();

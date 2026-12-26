@@ -24,7 +24,7 @@ export interface UpdateDoorView {
   readonly phase: 'looking' | 'closed' | 'open' | 'asking' | 'updating' | 'done' | 'failed';
   /** While updating: the machine does not answer, because the programs are being replaced. */
   readonly down: boolean;
-  /** Updating for longer than it ever took. */
+  /** Updating for longer than it ever took, or asking for longer than a passkey needs to appear. */
   readonly slow: boolean;
   /** Why a press started nothing. */
   readonly note: string | undefined;
@@ -42,6 +42,8 @@ const UPDATING_EVERY_MS = 3_000;
 const WAITING_EVERY_MS = 30_000;
 /** A Nix machine was away for 40 seconds and an installer's for 20; both are ready within two minutes on a slow line. */
 const SLOW_AFTER_MS = 5 * 60_000;
+/** A passkey's window is there at once. A browser that has none for this machine may never be asked, and must not wait for ever. */
+const ASKING_LONG_MS = 10_000;
 
 const LOOKING: UpdateDoorView = { door: undefined, phase: 'looking', down: false, slow: false, note: undefined };
 
@@ -76,12 +78,15 @@ export class UpdateDoorStore {
     if (this.#view.phase !== 'open' && this.#view.phase !== 'failed') return;
     this.#cancel?.();
     this.#before = this.#view.door?.last?.ended;
-    this.#set({ phase: 'asking', note: undefined });
+    this.#set({ phase: 'asking', slow: false, note: undefined });
+    this.#cancel = this.ports.later(() => {
+      if (this.#view.phase === 'asking') this.#set({ slow: true });
+    }, ASKING_LONG_MS);
     try {
       const door = DoorSchema.parse(await this.ports.press());
       this.#updating(door);
     } catch (cause) {
-      this.#set({ phase: 'open', note: pressRefused(cause) });
+      this.#set({ phase: 'open', slow: false, note: pressRefused(cause) });
       this.#again(WAITING_EVERY_MS);
     }
   }

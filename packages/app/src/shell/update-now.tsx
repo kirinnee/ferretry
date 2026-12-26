@@ -46,7 +46,9 @@ export function updateNowWords(view: UpdateDoorView): string {
     case 'closed':
       return 'Looking for a newer version…';
     case 'asking':
-      return 'Confirm that it is you.';
+      return view.slow
+        ? `Does nothing ask you here? Then run ${UPDATE_DAEMON_COMMAND} in a terminal on the computer.`
+        : 'Confirm that it is you.';
     case 'open':
       return view.door?.behind === true
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
