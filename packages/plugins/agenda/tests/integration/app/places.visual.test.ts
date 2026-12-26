@@ -231,6 +231,96 @@ check('an old address of the Topics or the Log is the Inbox', () =>
   }),
 );
 
+for (const [width, wide, column] of [
+  [390, '', 'all'],
+  [1280, '', 'all'],
+  [1440, '&wide=readable', 720],
+  [1920, '&wide=balanced', 1200],
+  [1920, '', 'all'],
+  [1440, '', 'all'],
+] as const)
+  check(`an open item is one column, the answers in the first screen, at ${width} ${wide}`, () =>
+    scene.open({ width, height: 844, scheme: 'light' }, async (page, run) => {
+      await run.goto(`/?theme=watercolour-light&style=paint&item=1${wide}`);
+      await page.waitForSelector('.fy-ask-choice');
+      await settled(page);
+      const seen = await page.evaluate(() => {
+        const box = (selector: string) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect === undefined
+            ? undefined
+            : { left: rect.left, top: rect.top, bottom: rect.bottom, width: rect.width };
+        };
+        const order = ['about', 'background', 'links'].map(part => box(`[data-ask-part="${part}"]`));
+        const [about, background, links] = order;
+        const [answers, page] = [box('.fy-ask-page__answers'), box('[data-ask-page]')];
+        const main = document.querySelector('.fy-main') as HTMLElement;
+        const frame = getComputedStyle(main);
+        const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
+        const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
+        return {
+          // from the top: about, the answers, then what is looked up; all begin at one edge
+          under: [about, answers, background, links].every(
+            (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
+          ),
+          edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
+          first: (answers?.bottom ?? 9_999) < window.innerHeight,
+          more: document.querySelector('[data-brief="cut"]') !== null,
+          repeated: document.querySelector('[data-ask-part="where"]') !== null,
+          // the words fill the page's own width, at most 1200 px
+          fullWords: Math.abs((words?.width ?? 0) - Math.min(1200, about?.width ?? 0)) <= 1,
+          // the question stands whole over the answers, and words and answers end at one right edge
+          // nothing behind them: they stand on the page itself, on the left edge of the words
+          noGround:
+            getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement).backgroundColor ===
+            'rgba(0, 0, 0, 0)',
+          oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
+          asked: document.querySelector('.fy-ask-need__words')?.textContent,
+          oneRightEdge:
+            Math.abs(
+              (words?.right ?? 0) - (document.querySelector('.fy-ask-need')?.getBoundingClientRect().right ?? 9_999),
+            ) <= 1,
+          page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
+          // a calm head, and the first real words right under it
+          head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
+          firstWords: (words?.top ?? 99) - (page?.top ?? 0) <= 72,
+          middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
+          sideways: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(seen).toEqual({
+        under: true,
+        edges: 1,
+        first: true,
+        more: true,
+        repeated: false,
+        fullWords: true,
+        asked: 'Where shall it stand this year?',
+        noGround: true,
+        oneLeftEdge: true,
+        oneRightEdge: true,
+        page: column,
+        head: true,
+        firstWords: true,
+        middle: true,
+        sideways: false,
+      });
+      await page.click('[data-ask-more-words]');
+      expect(await page.$('[data-brief]')).toBeNull();
+      await run.shot(page, `item-${width}-${wide === '' ? 'full' : wide.slice(6)}`);
+      if (wide !== '') {
+        await run.goto(`/?theme=watercolour-light&style=paint&place=inbox${wide}`);
+        await page.waitForSelector('[data-place-group="requests"]');
+        expect(
+          await page.evaluate(() =>
+            Math.round(document.querySelector('.fy-places')?.getBoundingClientRect().width ?? 0),
+          ),
+        ).toBe(column);
+      }
+      expect(run.errors).toEqual([]);
+    }),
+  );
+
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', async () => {
     await scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
