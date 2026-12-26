@@ -16,7 +16,7 @@ import {
   xauthorityEntry,
   xvfbLaunchArguments,
 } from '../index.ts';
-import type { ListenerProverPort } from './listener-prover.ts';
+import type { ListenerProverPort, ProcessTreePort } from './listener-prover.ts';
 import type { BrowserLoginChild, BrowserLoginRuntime } from './login-window.ts';
 import { processIsAlive, readSingletonLock } from './singleton-lock.ts';
 
@@ -450,7 +450,7 @@ export interface BrowserLoginRuntimeOptions extends BrowserLoginTiming {
   readonly probePort?: (port: number) => Promise<boolean>;
   readonly freePort?: () => Promise<number>;
   /** Proves the VNC port is held by the x11vnc this window started. Required. */
-  readonly listenerProver: ListenerProverPort;
+  readonly listenerProver: ListenerProverPort & ProcessTreePort;
   /** Which loopback ports `browserPorts` asks for, read at every window start; absent means random. */
   readonly ports?: () => Promise<ResolvedBrowserPorts>;
 }
@@ -479,7 +479,7 @@ export class NodeBrowserLoginRuntime implements BrowserLoginRuntime {
   private readonly isProcessAlive: (pid: number) => boolean;
   private readonly probePort: (port: number) => Promise<boolean>;
   private readonly freePortOf: () => Promise<number>;
-  private readonly prover: ListenerProverPort;
+  private readonly prover: ListenerProverPort & ProcessTreePort;
   /** The private screens other identities' windows hold right now. */
   private readonly identityDisplays = new Map<string, BrowserDisplayPort>();
 

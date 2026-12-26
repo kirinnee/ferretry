@@ -85,8 +85,9 @@ function treeProver(parents: Readonly<Record<number, number>>): ProcListenerProv
     ...REFUSING_FACTS,
     pids: async () => Object.keys(parents).map(Number),
     procFile: async (pid, file) => {
-      if (file !== 'stat' || parents[pid] === undefined) throw new Error('gone');
-      return `${String(pid)} (chrome) S ${String(parents[pid])} 1 1 0 -1`;
+      const parent = parents[Number(pid)];
+      if (file !== 'stat' || parent === undefined) throw new Error('gone');
+      return `${String(pid)} (chrome) S ${String(parent)} 1 1 0 -1`;
     },
   });
 }

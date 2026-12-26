@@ -16,6 +16,10 @@ export interface ListenerProverPort {
   prove(port: number, pid: number): Promise<ListenerProof>;
   /** The uid of whoever listens on `port` from loopback, for a bind that failed there; `undefined` if unseen. */
   holder(port: number): Promise<number | undefined>;
+}
+
+/** What a caller that must know whether one process descends from another asks. */
+export interface ProcessTreePort {
   /**
    * Whether `pid` is `root` or one of its descendants, read from the process list. `undefined` where the process
    * tree cannot be read (no `/proc`, as on macOS): the caller must then decide without it.
@@ -33,7 +37,7 @@ const SOCKET_LINK = /^socket:\[(\d+)\]$/u;
  * Every read that fails is absence, never a throw: a process that exited has no fds, and a host with no `/proc`
  * (macOS) has no tables, which the pure judge turns into `unknown`.
  */
-export class ProcListenerProver implements ListenerProverPort {
+export class ProcListenerProver implements ListenerProverPort, ProcessTreePort {
   private readonly uid: () => number | undefined;
 
   constructor(
