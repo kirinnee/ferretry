@@ -7,10 +7,10 @@ jobs:
   try:
     name: Installer line and its update on linux arm64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      WAIT_MINUTES: '0'
+      WAIT_MINUTES: '100'
       SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
     steps:
       - name: A user service manager, the relay off
@@ -29,7 +29,7 @@ jobs:
         run: |
           curl -fsSL --max-time 20 "$SITE/preview.txt" | tee /tmp/before.txt
           date -u +%T
-          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
+          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
           date -u +%T
       - name: What is there
         run: |
@@ -59,7 +59,7 @@ jobs:
       - name: The same public line again
         run: |
           date -u +%T
-          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
+          curl -fsSL --connect-timeout 30 --max-time 600 "$SITE/install.sh" | CHANNEL=preview FY_INSTALL_PAIR=0 bash 2>&1 | grep -v -i -E 'https?://[^ ]*(pair|#)' | tail -40
           date -u +%T
           fy daemon status
           fy plugin list | grep -E '^(board|agenda|topics|loops) '
