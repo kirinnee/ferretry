@@ -165,6 +165,17 @@ describe('the "needs signing in again" request is a one-off request', () => {
     expect(bare.made[0]?.premise).toBe('Sign it in again in Settings › Logins.');
   });
 
+  it('a login kept in the person\'s terminal: the agenda item keeps the title "Sign in <login> again" and its premise says to sign in THERE', async () => {
+    const w = world();
+    w.set([{ ...dead(), terminal: true, waiting: 2 }]);
+    await w.notices.reconcile();
+    expect(w.made[0]?.title).toBe('Sign in claude-4 again');
+    expect(w.made[0]?.premise).toBe(
+      'Sign in again in your terminal: run claude there and sign in. 2 ferrets are waiting for it.',
+    );
+    expect(w.made[0]?.premise).not.toContain('Settings');
+  });
+
   it('still finds and closes an item that carries the OLD title when the login works again', async () => {
     const w = world();
     w.set([dead()]);

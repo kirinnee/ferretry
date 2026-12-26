@@ -17,6 +17,7 @@ import {
   ENDED_HOW_TO_RESOLVE,
   endedAgendaTitle,
   endedContext,
+  endedHowTo,
   endedSubject,
   endedWhy,
   type LoginWords,
@@ -279,7 +280,7 @@ export class LoginNotices {
         latest,
         { subject: endedSubject(row), why: endedWhy(row), context: endedContext(row, reason) },
         BLOCKING_URGENCY,
-        ENDED_HOW_TO_RESOLVE,
+        endedHowTo(row),
       );
       // The request is also its own small topic (once per key), with its own title ("Sign in X again"): a failure to make it never fails the notice, and the next pass tries again.
       await asks
