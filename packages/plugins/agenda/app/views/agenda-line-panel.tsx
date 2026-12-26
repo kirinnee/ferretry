@@ -1,17 +1,22 @@
 /**
- * The `conversation.above-composer` panel `ferret-agenda-line`: the agenda chip above the composer ("Agenda · 5 need you · 1 new
- * answer") for the ferret whose chat this is (the slot's `subject`). It is one button and a way in: a tap opens this ferret's LIST upward
- * out of it, over the messages (`features/agenda/agenda-drawer.tsx`), and it counts the rows it hands that list. The agenda exists only while the ferret works in agenda mode (`GET /v1/ferrets/:ferretId/agenda-mode`):
- * with it off, or with nothing waiting, the panel draws nothing.
+ * The `conversation.above-composer` panel `ferret-agenda-line`: THE AGENDA NUMBER of the ferret whose chat this is (the slot's `subject`).
+ * It stands in the row under the message box (`data-dock-place="agenda"`, drawn by the composer at the right end of the readouts' row):
+ * a tray icon and the number of items that need the owner (`chipCount`, with a `+` when the list is cut), a dot on it while a new answer
+ * waits, and its spoken name says it all ("Agenda, 5 need you, 1 new answer"). A press opens this ferret's LIST upward out of the box's
+ * foot, over the messages (`features/agenda/agenda-drawer.tsx`); Escape or a press beside closes it and the focus goes back to the button.
+ *
+ * The number is the ferret's own: it stays while ONE open item of this ferret exists, whether or not it works in agenda mode (an item
+ * stays until it is answered), and it is not drawn at 0. Where the chat has no such place (an item's own box) there is no number. The
+ * panel itself draws only a zero-size anchor, so the slot pays no gap for it (`.fy-panel:has(> [data-dock-anchor]:only-child)`).
  */
 
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { harnessCardShowsAsk } from '@ferretry/core-asks/contract/v2';
-import { ChevronUp } from 'lucide-react';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { Inbox } from 'lucide-react';
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AgendaDrawer } from '../features/agenda/agenda-drawer.tsx';
 import { useAskList } from '../hooks/use-ask-list.ts';
-import { readSessionAgenda } from '../lib/agenda-api.ts';
 import { useAgendaOverlay } from '../lib/use-agenda-overlay.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { ferretQuery } from '../lib/ask-find.ts';
@@ -20,58 +25,70 @@ import { chipCount } from '../lib/chip-count.ts';
 import { groupAsks } from '../lib/group-asks.ts';
 import { useHarnessPromptCards } from '../shell.ts';
 
-/**
- * Whether this ferret works in agenda mode; a read that fails says no, so the chat never draws a line it cannot back.
- * `undefined` until the read answers.
- */
-const useAgendaMode = (runtime: AgendaRuntime, ferret: string): boolean | undefined => {
-  const [mode, setMode] = useState<{ readonly ferret: string; readonly enabled: boolean } | null>(null);
-  useEffect(() => {
-    let live = true;
-    readSessionAgenda(runtime.client, ferret).then(
-      read => live && setMode({ ferret, enabled: read.enabled }),
-      () => live && setMode({ ferret, enabled: false }),
-    );
-    return () => {
-      live = false;
+/** The place the composer keeps for the number in the row under its box, if this chat has one; found again whenever the chat's foot changes. */
+function useDockPlace(anchor: RefObject<HTMLElement | null>): HTMLElement | null {
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const scope = anchor.current?.closest('.fy-chat-input') ?? null;
+    if (scope === null) {
+      setPlace(null);
+      return undefined;
+    }
+    // An opened item's own box (`[data-ask-reply]`) shows the row too, but the number is not drawn there: it would be a second way to the same place.
+    const find = (): void => {
+      const found = scope.querySelector<HTMLElement>('[data-dock-place="agenda"]');
+      setPlace(found !== null && found.closest('[data-ask-reply]') === null ? found : null);
     };
-  }, [runtime, ferret]);
-  return mode?.ferret === ferret ? mode.enabled : undefined;
-};
+    find();
+    const watch = new MutationObserver(find);
+    watch.observe(scope, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [anchor]);
+  return place;
+}
 
 function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; readonly ferret: string }) {
   const daemon = runtime.connection.daemonId;
   const { open: openAgenda } = useAgendaOverlay();
   const [open, setOpen] = useState(false);
   const sheet = useId();
+  const anchor = useRef<HTMLSpanElement>(null);
+  const place = useDockPlace(anchor);
   const close = useCallback(() => setOpen(false), []);
   const { list } = useAskList(runtime, ferretQuery(ferret), { names: false });
-  const modeRead = useAgendaMode(runtime, ferret);
-  // Tells the app shell whether this chat draws the line, so its side toggle counts the asks only when it does not.
-  useEffect(() => {
-    if (modeRead === undefined) return undefined;
-    chatLineMode.report(daemon, ferret, modeRead);
-    return () => chatLineMode.forget(daemon, ferret);
-  }, [daemon, ferret, modeRead]);
   // The harness's own card for a ferret's wait on a permission prompt or a dialog, while it is shown in this chat, says what the
-  // line would, so the line does not count that wait a second time; the Inbox and the Agenda tab keep it. A card that is not
-  // shown (its plugin off or blocked, the prompt unreadable) leaves the wait counted: the line is then the owner's only notice.
+  // number would, so it does not count that wait a second time; the Inbox and the Agenda tab keep it. A card that is not
+  // shown (its plugin off or blocked, the prompt unreadable) leaves the wait counted: the number is then the owner's only notice.
   const cards = useHarnessPromptCards(ferret);
   const rows = list.rows.filter(
     row => !harnessCardShowsAsk({ kind: row.harnessPromptKind, id: row.harnessPromptId }, cards),
   );
   const groups = groupAsks(rows);
-  const drawn = modeRead === true && !list.held && groups.length > 0;
-  // The chip went (the last item is done): its list goes with it, and does not spring open when another item comes.
+  // Whatever the ferret's mode: one open item is a number (the item stays until it is answered).
+  const drawn = !list.held && groups.length > 0 && place !== null;
+  // Tells the app shell whether this chat HAS the place for the number, so its side toggle counts the asks only when it has none. It is
+  // the place that is said, not whether a number is drawn in it: a wait whose own card stands in this chat (a permission prompt) leaves no
+  // number, and the toggle must not then count it either, since the card shows it. Said once the list was read; before that the shell takes
+  // it as drawn, so no count flashes.
+  const read = list.next !== undefined;
+  const hasPlace = place !== null;
+  useEffect(() => {
+    if (!read) return undefined;
+    chatLineMode.report(daemon, ferret, hasPlace);
+    return () => chatLineMode.forget(daemon, ferret);
+  }, [daemon, ferret, read, hasPlace]);
+  // The number went (the last item is done): its list goes with it, and does not spring open when another item comes.
   useEffect(() => {
     if (!drawn) setOpen(false);
   }, [drawn]);
-  if (!drawn) return null;
   const cut = typeof list.next === 'string';
   const count = chipCount(groups, cut);
+  const lead = count.shown[0];
+  const answers = count.parts.find(part => part.id === 'answers');
   return (
     <>
-      {open ? (
+      <span aria-hidden="true" data-dock-anchor="" hidden ref={anchor} />
+      {drawn && open ? (
         <AgendaDrawer
           count={count}
           groups={groups}
@@ -93,35 +110,33 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
           runtime={runtime}
         />
       ) : null}
-      <div className="fy-agenda-chip-row">
-        <button
-          aria-controls={open ? sheet : undefined}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          // Whole: with what rests, which the chip does not draw.
-          aria-label={`Agenda: ${count.parts.map(part => part.text).join(', ')}`}
-          className="fy-agenda-chip"
-          data-agenda-line=""
-          data-tone={count.tone}
-          onClick={event => {
-            // Safari does not focus a pressed button; the list gives the focus back to whatever had it.
-            event.currentTarget.focus();
-            setOpen(!open);
-          }}
-          type="button"
-        >
-          <span aria-hidden="true" className="fy-agenda-chip__dot" />
-          <span className="fy-agenda-chip__name">Agenda</span>
-          {count.shown.map(part => (
-            <span className="fy-agenda-chip__part" data-part={part.id} key={part.id}>
-              {' · '}
-              <b>{part.number}</b>
-              <span className="fy-agenda-chip__words">{part.text.slice(part.number.length)}</span>
-            </span>
-          ))}
-          <ChevronUp aria-hidden="true" className="fy-agenda-chip__open" size={16} />
-        </button>
-      </div>
+      {drawn && lead !== undefined
+        ? createPortal(
+            <button
+              aria-controls={open ? sheet : undefined}
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              // Whole: with what rests, which the number does not draw.
+              aria-label={`Agenda, ${count.parts.map(part => part.text).join(', ')}`}
+              className="fy-agenda-number"
+              data-agenda-line=""
+              data-tone={count.tone}
+              onClick={event => {
+                // Safari does not focus a pressed button; the list gives the focus back to whatever had it.
+                event.currentTarget.focus();
+                setOpen(!open);
+              }}
+              type="button"
+            >
+              <Inbox aria-hidden="true" className="fy-agenda-number__icon" size={16} />
+              <span className="fy-agenda-number__n">{lead.number}</span>
+              {answers !== undefined && answers.id !== lead.id ? (
+                <span aria-hidden="true" className="fy-agenda-number__dot" data-new-answer="" />
+              ) : null}
+            </button>,
+            place,
+          )
+        : null}
     </>
   );
 }

@@ -12,7 +12,7 @@ import {
   UPDATES_CONFIG,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { StateUpdateDocuments } from './adapters/documents.ts';
+import { StateUpdateDocuments, StateUpdatePresses } from './adapters/documents.ts';
 import { GitHubLatestRelease } from './adapters/github-releases.ts';
 import { factCommand, HostInstallFacts } from './adapters/install-facts.ts';
 import { configDoorOf } from './lib/config-door.ts';
@@ -61,6 +61,8 @@ export default implementDaemon(manifest, {
       unit: async () => (await port.executable()).unit,
       newest: async () => await newestPreview(kernel.fetch, userAgent),
       documents,
+      presses: new StateUpdatePresses(kernel.state),
+      log: kernel.log,
       launcher: { launch: async () => await port.launchPreview(), run: async () => await port.previewRun() },
       clock,
       onBehind: () => kernel.events.publish(UpdateAvailable, { latest: port.release }),

@@ -14,6 +14,7 @@ import {
   browserCredentials,
   describeStepUpFailure,
   firstPasskeyOffer,
+  NO_PASSKEY_ON_ANOTHER_BUILD,
   ownerCommandOffer,
   unlockCeremony,
   stepUpCeremony,
@@ -368,6 +369,9 @@ describe('running the presence ceremony', () => {
   });
 
   it('should send a closed window to the other remedies, in the no-passkey sentence', () => {
+    should(describeStepUpFailure(ORIGIN)(new FyHttpError('access is paused', 0, 'plugin_paused'))).equal(
+      NO_PASSKEY_ON_ANOTHER_BUILD,
+    );
     should(describeStepUpFailure(ORIGIN)(new FyHttpError('refused', 403, 'step_up_registration_closed'))).equal(
       passkeySentence('no-passkey', ORIGIN),
     );

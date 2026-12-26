@@ -3,7 +3,7 @@ import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { proposalOfKey, proposalWords } from '../lib/move-proposal.ts';
-import { StateMachineMembers, StateAutoMoveLedger } from '../adapters/index.ts';
+import { StateMachineMembers, StateAutoMoveLedger, StateApprovedWaits } from '../adapters/index.ts';
 import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
@@ -234,15 +234,16 @@ function register({
     },
     conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,
+    waits: new StateApprovedWaits(kernel.state),
     withdraw: async (sessionId, from) => {
       await agenda.withdrawMove(sessionId, from);
     },
-    propose: async (proposal, because, reading, standing) => {
+    propose: async (proposal, because, reading, standing, ranOut) => {
       try {
         const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
         await agenda.proposeMove(
           proposal,
-          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing),
+          proposalWords(proposal, ferret?.name ?? proposal.sessionId, because, reading, standing, ranOut),
         );
         return 'raised';
       } catch (error) {
@@ -270,7 +271,7 @@ function register({
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
       const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
-      return moved === 'moved' ? 'applied' : moved;
+      return moved === 'moved' || moved === 'waiting' ? 'applied' : moved;
     },
   });
 

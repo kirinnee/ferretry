@@ -409,6 +409,34 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing is waiting on you.');
   });
 
+  it('never says "Nothing is waiting on you" above a request this app could not read', async () => {
+    const w = await board();
+    const { call } = w.client;
+    w.client.call = async (route, init) => {
+      // One Request row of a shape this app does not know: counted, never dropped without a word.
+      if (route === 'GET /v1/requests/rows') return { open: [{ nonsense: true }], ended: [] } as never;
+      return await call(route, init);
+    };
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(root.textContent).toContain('1 request could not be read by this app.');
+    expect(root.querySelector('[data-asks-empty]'), 'the sentence would stand above its own contradiction').toBeNull();
+    expect(root.textContent).not.toContain('Nothing is waiting on you.');
+  });
+
+  it('says one plain sentence, never raw code, when the Requests answer does not fit what this app reads', async () => {
+    const w = await board();
+    const { call } = w.client;
+    w.client.call = async (route, init) => {
+      // An answer of another shape (a machine of another version): "moreOpen" is only ever true.
+      if (route === 'GET /v1/requests/rows') return { open: [], ended: [], moreOpen: false } as never;
+      return await call(route, init);
+    };
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(root.textContent).toContain('Could not read your requests. Update this computer or try again.');
+    expect(root.textContent).not.toContain('invalid_value');
+    expect(root.textContent).not.toContain('moreOpen');
+  });
+
   it('draws no "Requests 0" group and no empty sentence when a read failed and nothing else stands', async () => {
     const w = await board();
     const { call } = w.client;
