@@ -107,6 +107,15 @@ for (const [index, phase] of phases.entries()) {
         ),
         text: document.body.innerText.slice(0, 400),
       }));
+      const daemon = JSON.parse((await world.adminCall('GET', '/v1/runtimes')).text) as {
+        runtimes?: { name: string; launch: unknown }[];
+      };
+      const login = JSON.parse((await world.adminCall('GET', '/v1/logins')).text) as {
+        logins?: { id: string; status?: { word: string } }[];
+      };
+      console.log(
+        `DAEMON says runtimes ${JSON.stringify((daemon.runtimes ?? []).map(row => [row.name, row.launch]))} logins ${JSON.stringify((login.logins ?? []).map(row => [row.id, row.status?.word]))}`,
+      );
       throw new Error(`${id} did not show on ${phase.name}: ${JSON.stringify(held)} (${String(error).split('\n')[0]})`);
     });
     expect(await page.evaluate(() => (window as unknown as { __stay?: number }).__stay)).toBe(1);
