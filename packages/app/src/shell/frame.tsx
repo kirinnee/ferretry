@@ -29,6 +29,7 @@ import { FrameRootContext } from './frame-root.tsx';
 import { NameThisMachine } from './name-machine.tsx';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { PageLines } from '../ui/page-lines.tsx';
+import { DeadComputerBar } from './dead-computer.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
@@ -209,6 +210,9 @@ export function Frame() {
       width from the page (the agenda's item column fell from v4's ~680px to 350px at 1280). An overlay a view draws is
       fixed or portalled and does not care where it is mounted; an empty strip takes no room. */}
               <div className="fy-status" data-slot="status">
+                {/* THE DEAD-COMPUTER BAR: the computer of this route has not answered past the grace, and the page keeps what it had (a full
+      stop page carries the same three ways itself). On the first-run setup rail too: nothing there may sit silent behind a dead computer. */}
+                {daemon !== undefined && stop === undefined ? <DeadComputerBar daemon={daemon} /> : null}
                 {/* Every plugin's device views, once each (S3): the one taker of its keyed fragments, over every machine. */}
                 <DeviceViews />
                 {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
