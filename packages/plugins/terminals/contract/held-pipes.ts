@@ -66,6 +66,8 @@ export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
   readonly kind: 'held';
   /** Unique per launch, stable after reattachment. Include it in request ids and durable resume records. */
   readonly generation: string;
+  /** The agent's start mark (the file `start`, with `pid` the name of this very process): a caller that records both can later end exactly it. */
+  readonly start: number;
   /** Single reader. Persist each record AND its offset atomically. Oversize ranges include their newline; reading continues. */
   records(): AsyncIterable<HeldPipeRecord>;
   /** How it ended, with the holder's reason when one of its limits did: settles with {@link ChildHandle.exited}. */

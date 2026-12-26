@@ -57,7 +57,7 @@ export class HeldChild implements HeldPipe {
     private readonly name: string,
     readonly generation: string,
     readonly pid: number,
-    private readonly start: number,
+    readonly start: number,
     offset: number,
     output: HeldOutput,
     private readonly writer: HeldWriter | undefined,
