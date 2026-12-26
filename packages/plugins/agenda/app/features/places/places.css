@@ -332,7 +332,7 @@
 /* A pile of notices that stands as one row until it is opened: its heading is the press. */
 .fy-notice-pile {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--gap-sm);
   justify-items: start;
 }
 .fy-notice-pile > ul {
@@ -341,7 +341,7 @@
 .fy-notice-pile__open {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--gap-xs);
   min-height: 44px;
   padding: 0;
   border: 0;

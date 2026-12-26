@@ -160,6 +160,11 @@ check(
       expect(run.errors).toEqual([]);
     }),
 );
+/** The free space between the bottom of one thing and the top of the next, in CSS pixels. */
+const spaceBelow = `(() => {
+  const box = query => document.querySelector(query).getBoundingClientRect();
+  return box('[data-ask="A80"]').top - box('[data-notice-pile-got-it]').bottom;
+})()`;
 const noticesSent = `(window.noticesSent ?? []).map(each => [each.act, each.asks.map(ask => ask.id)])`;
 for (const [width, mode] of [
   [390, 'light'],
@@ -183,6 +188,10 @@ for (const [width, mode] of [
         expect(await page.$('[data-ask="A70"] [data-row-answer]'), 'nothing to press on it').toBeNull();
         await settled(page);
         await run.shot(page, `notices-updates-${width}`);
+        expect(
+          await page.evaluate(spaceBelow),
+          'the press for all does not touch the first row',
+        ).toBeGreaterThanOrEqual(4);
         await page.click('[data-inbox-filter="done"]');
         await page.waitForSelector('[data-ask="A70"] [data-row-state]');
         expect(await page.evaluate(noticesSent), 'both were on the screen, and then left').toEqual([
@@ -207,6 +216,10 @@ check(
       expect(await page.textContent('[data-inbox-filter="needs"]')).toBe('Needs you 4');
       await settled(page);
       await run.shot(page, 'notices-flags-390');
+      expect(
+        await page.evaluate(`getComputedStyle(document.querySelector('[data-notice-pile-open]')).columnGap`),
+        'the number does not stick to the words',
+      ).toMatch(/^[1-9]/u);
       await page.click('[data-notice-pile-open]');
       await page.waitForSelector('[data-ask="A60"]');
       await page.click('[data-inbox-filter="updates"]');
