@@ -80,19 +80,23 @@ export const modalSeat = {
   },
 };
 
+/** The Agenda's own page of a machine. It reads the item from the address itself, so the address stays as it is there. */
+const AGENDA_PAGE = /(?:^|\/)d\/[^/]+\/agenda\/?$/u;
+
 let coldAsk: { readonly daemon: string; readonly ask: string } | 'none' | undefined;
 
 /**
  * The ask a notification named by opening the app COLD: with no window open the worker opens the routed address itself
  * (`/d/<machine>?ask=A7` for a Request, `/d/<machine>/…/chat?ask=A7` for an agenda ask), so no tap is ever told to the page (`notificationOpened` only hears a running app).
  * Read once, the first time any machine's host mounts, and handed only to the machine the address names. It is taken
- * out of the address the moment it is handed over, so a reload or a copied link does not open the card again.
+ * out of the address the moment it is handed over, so a reload or a copied link does not open the card again. On the Agenda's own page
+ * (`/d/<machine>/agenda?ask=A7`: a plan or another item) nothing is read or taken out: that page opens the item.
  */
 export function takeColdAsk(daemon: string): string | undefined {
   if (coldAsk === undefined) {
     const place = typeof window === 'undefined' ? undefined : window.location;
     const named = place === undefined ? null : /(?:^|\/)d\/([^/]+)(?:\/|$)/u.exec(place.pathname)?.[1];
-    const ask = place === undefined ? undefined : askFromUrl(place.href);
+    const ask = place === undefined || AGENDA_PAGE.test(place.pathname) ? undefined : askFromUrl(place.href);
     let machine: string | undefined;
     try {
       machine = named == null ? undefined : decodeURIComponent(named);

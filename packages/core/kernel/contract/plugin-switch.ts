@@ -5,7 +5,9 @@
  *
  * - Core pieces are never switched.
  * - Turning one off names what NEEDS it first; turning one on names what it needs that is off.
- * - Board, Agenda and Topics ride one `work` switch: turning any of them on turns `work` on, so all three start.
+ * - Board, Agenda and Topics are three independent plugins that share one `work` line: turning one on turns `work` on AND
+ *   writes an `off` line for each of the other two that was not on, so only the one asked for starts. Turning one of those
+ *   on later turns its line to `on`.
  * - A plugin that starts off (`Manifest.startsOff`) is off without a line, so turning it on writes one.
  * - `plugins.yaml` is edited key by key, so a person's comments stay.
  */
@@ -109,10 +111,8 @@ export type SwitchPlan =
       readonly kind: 'ok';
       /** What is written: the plugin and what its switch takes with it (dependents off, needs on). */
       readonly ids: readonly string[];
-      /** What is said to start or stop: `ids`, plus Board and Agenda together when Work comes on. */
+      /** What is said to start or stop: always `ids`, the plugins asked for (a work plugin never brings another with it). */
       readonly shown: readonly string[];
-      /** Turning a work plugin on turns Work on, so both work plugins start. */
-      readonly together: boolean;
     }
   | { readonly kind: 'refused'; readonly refusal: SwitchRefusal };
 
@@ -144,20 +144,7 @@ export function planSwitch(request: SwitchRequest): SwitchPlan {
       return { kind: 'refused', refusal: { kind: 'needs-off', title: subject.title, ids: off } };
     ids.push(...off);
   }
-  const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
-  return { kind: 'ok', ids, shown: together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids, together };
-}
-
-/**
- * What is said to start or stop: the plan's `shown` without a work plugin its OWN `off` line keeps off (turning Board on with
- * `topics: off` in the file starts Board and Agenda, not Topics). What the switch itself writes (`ids`) is always said.
- */
-export function shownOnSwitch(
-  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
-  fileText: string,
-): readonly string[] {
-  const own = parsePluginsFile(fileText)?.plugins ?? {};
-  return plan.shown.filter(id => plan.ids.includes(id) || own[id] !== 'off');
+  return { kind: 'ok', ids, shown: ids };
 }
 
 /**
@@ -184,7 +171,11 @@ function switchedFile(
   const plugins = { ...before.plugins };
   for (const id of ids) {
     if (to === 'on') {
-      if (WORK_PLUGINS.includes(id)) work = 'on';
+      if (WORK_PLUGINS.includes(id) && work !== 'on') {
+        // Work comes on for the first time: the other work plugins were off with it, so each stays off by its own line.
+        work = 'on';
+        for (const other of WORK_PLUGINS) if (!ids.includes(other)) plugins[other] = 'off';
+      }
       if (plugins[id] === 'off' || (plugins[id] === undefined && startsOff(id))) plugins[id] = 'on';
     } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
   }
@@ -287,7 +278,7 @@ export const PluginSwitchAnswerSchema = z.strictObject({
   to: z.enum(['on', 'off']),
   /** What was written: the plugin and what its switch took with it. */
   ids: z.array(z.string()),
-  /** What starts or stops: `ids`, with Board and Agenda together when Work comes on. */
+  /** What starts or stops: the plugins asked for, `ids`. */
   shown: z.array(z.string()),
   restartNeeded: z.boolean(),
   etag: z.string().optional(),

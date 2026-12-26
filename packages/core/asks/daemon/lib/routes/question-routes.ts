@@ -13,8 +13,12 @@ import {
   type OpenQuestions,
   type Page,
 } from '../../../contract/v2/index.ts';
+import { inBatches } from '../pace.ts';
 import { isHeldChangeRow } from '../topics/held-change.ts';
 import { actorId } from './ask-routes.ts';
+
+/** How many rows of the list are read at the same time: a hundred at once keeps every other read on the machine waiting. */
+const AT_ONCE = 6;
 
 export interface QuestionReads {
   /** `raiser`: whose raise keys a `key` in the query names. */
@@ -75,24 +79,24 @@ export function questionRoutes(reads: QuestionReads) {
       const task = queryValue(call.request, 'task');
       const page = await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
       // One that was answered between the list and its read waits no more.
-      const open = (await Promise.all(page.rows.map(row => questionOf(row, !isOwner(caller))))).filter(
+      const open = (await inBatches(page.rows, AT_ONCE, row => questionOf(row, !isOwner(caller)))).filter(
         each => each !== undefined,
       );
       const asked = task === undefined ? open : open.filter(each => each.read.agenda.links.tasks.includes(task));
-      const belongs = await Promise.all(asked.map(async each => ferret === undefined || (await isOf(each, ferret))));
+      const belongs = await inBatches(asked, AT_ONCE, async each => ferret === undefined || (await isOf(each, ferret)));
       const questions = asked.filter((_, index) => belongs[index]);
       // A ferret reads the title and the tasks of what the owner was asked about ITS tasks, never the question whole, and not what it raised itself.
       if (!isOwner(caller)) {
         // Only the tasks that are ITS OWN (the page says "your task"), and nothing that it raised itself.
-        const cut = await Promise.all(
-          questions
-            .filter(each => each.read.lead !== caller)
-            .map(async each => {
-              const own: string[] = [];
-              for (const task of each.read.agenda.links.tasks)
-                if ((await reads.ferretsOf(task).catch((): readonly string[] => [])).includes(caller)) own.push(task);
-              return { id: each.read.id, title: each.read.agenda.title, tasks: own };
-            }),
+        const cut = await inBatches(
+          questions.filter(each => each.read.lead !== caller),
+          AT_ONCE,
+          async each => {
+            const own: string[] = [];
+            for (const task of each.read.agenda.links.tasks)
+              if ((await reads.ferretsOf(task).catch((): readonly string[] => [])).includes(caller)) own.push(task);
+            return { id: each.read.id, title: each.read.agenda.title, tasks: own };
+          },
         );
         return jsonResponse({
           questions: cut.filter(each => each.tasks.length > 0),

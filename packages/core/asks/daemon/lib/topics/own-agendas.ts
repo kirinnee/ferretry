@@ -63,15 +63,13 @@ export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readon
 
 /** The most open topics one read gives back whole: the page that asks lists a dozen and names the rest. */
 const OWN_TOPICS_READ = 50;
-/** The most pages of the topic list walked to find a ferret's own topics (200 rows each). */
-const OWN_TOPIC_PAGES = 50;
 
 interface OwnTopics {
   /** Each open topic the ferret raised or leads, exactly as a topic read gives it. */
   readonly topics: readonly TopicRead[];
   /** Topics that were found but whose read failed: named, never allowed to take the others with them. */
   readonly unread: readonly { readonly id: AskId; readonly title: string }[];
-  /** More topics exist than were read (the list is longer than the cap or than the pages walked). */
+  /** The ferret has more own topics than are read (more than the cap): the walk of the list stops as soon as that is known. */
   readonly more: boolean;
 }
 
@@ -82,19 +80,15 @@ interface OwnTopics {
 export async function ownTopics(ctx: TopicsContext, by: string): Promise<OwnTopics | undefined> {
   if (topicsOff(ctx)) return undefined;
   const mine: { id: AskId; title: string }[] = [];
-  let more = false;
   let cursor: string | undefined;
-  for (let pages = 0; ; pages++) {
-    if (pages === OWN_TOPIC_PAGES) {
-      more = true;
-      break;
-    }
+  // The list is walked a page at a time until the ferret's own topics are more than are read: no more pages are needed to say "more".
+  for (;;) {
     const page = await topicRows(ctx, 'asks', { limit: 200, ...(cursor === undefined ? {} : { cursor }) });
     for (const row of page.rows) if (row.from === by || row.raiser === by) mine.push({ id: row.id, title: row.title });
-    if (page.next === null || page.next === undefined) break;
+    if (mine.length > OWN_TOPICS_READ || page.next === null || page.next === undefined) break;
     cursor = page.next;
   }
-  if (mine.length > OWN_TOPICS_READ) more = true;
+  const more = mine.length > OWN_TOPICS_READ;
   const topics: TopicRead[] = [];
   const unread: { id: AskId; title: string }[] = [];
   for (const row of mine.slice(0, OWN_TOPICS_READ)) {

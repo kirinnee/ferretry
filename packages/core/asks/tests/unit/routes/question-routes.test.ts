@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ferretStanding } from '@ferretry/core-gate/contract/testing';
+import { ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
+import { type QuestionReads, questionRoutes } from '../../../daemon/lib/routes/question-routes.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const halves: { close(): Promise<void> }[] = [];
@@ -143,6 +144,35 @@ describe('GET /v1/questions', () => {
     const older = await world();
     await older.ask('the plan', 'F12');
     expect(await older.titles({ ferret: 'f1' })).toEqual([]);
+  });
+
+  it('an item that cannot be looked up whole stays for the owner, and is left out for a ferret', async () => {
+    const reads = {
+      find: async () => ({ rows: [{ id: 'A2', at: '2026-12-25T12:00:00.000Z', raiser: 'board' }], next: null }),
+      show: async () => {
+        throw new Error('the item cannot be looked up');
+      },
+      readAgenda: async () => ({
+        ...{ id: 'A2', state: 'open' },
+        agenda: { title: 'the plan', links: { tasks: ['F12'], artifacts: [] } },
+      }),
+      ferretsOf: async () => ['f1'],
+    } as unknown as QuestionReads;
+    const count = async (standing: object, query: Readonly<Record<string, string>>) => {
+      const request = { query: new Map(Object.entries(query).map(([name, value]) => [name, [value]])) };
+      const answer = await questionRoutes(reads)['GET /v1/questions']({ request, ...standing } as never);
+      return (JSON.parse(answer.body) as OpenQuestions).questions.length;
+    };
+    expect(await count(ownerStanding(), {})).toBe(1);
+    expect(await count(ferretStanding('f1' as never), { ferret: 'f1' })).toBe(0);
+  });
+
+  it('reads more questions than it takes at once, and still gives them all, newest first', async () => {
+    const w = await world();
+    for (let at = 0; at < 14; at += 1) await w.ask(`q${String(at)}`, `F${String(100 + at)}`);
+    const titles = await w.titles();
+    expect(titles).toHaveLength(14);
+    expect([...titles].toSorted()).toEqual(Array.from({ length: 14 }, (_, at) => `q${String(at)}`).toSorted());
   });
 
   it('is the owner’s, and a ferret’s only for its own tasks: any other asking is told it is not there', async () => {
