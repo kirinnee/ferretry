@@ -85,7 +85,7 @@ export const readByRoot = async (home: string, ferret: string, relative: string)
   const root = roots.root('sessions', { subfolder: ferret });
   const path = root.resolve(relative);
   if (!path.ok) throw new Error(`the root refused the name: ${String(path.error)}`);
-  return await root.readText(path.value);
+  return await root.readText(path.value, 8_000_000);
 };
 
 const ok = (ran: Ran): Ran => {
