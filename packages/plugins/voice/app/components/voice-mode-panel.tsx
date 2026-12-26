@@ -81,6 +81,7 @@ import { useCall, useCallName } from '../features/call/use-call.ts';
 import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
 import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
+import { speakerStart } from '../features/speaker-lock/lock-level.ts';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { RetryTalkButton } from './retry-talk-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
@@ -662,7 +663,7 @@ export function VoiceModeSession({
         ferretId,
         session,
         style: voicePicks.current.pauseStyle,
-        speaker: voicePicks.current.lockToMyVoice ? 'on' : 'off',
+        ...speakerStart(voicePicks.current),
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,
