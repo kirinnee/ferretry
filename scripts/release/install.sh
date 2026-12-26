@@ -943,6 +943,29 @@ same_programs() {
   [ "${same_count}" -ge 2 ]
 }
 
+# An updater from before Dec 26, 2026 puts the programs that ran beside its copy of the data (<copy>.programs), runs this installer and
+# deletes them when all ended well: no way back from that one update. So they get a second name here, which takes no room, and the next
+# run of update.sh, back or not, gives them the good one. Newer updaters keep them themselves and say so (FY_UPDATE_KEEPS_PROGRAMS).
+# Whatever fails here, the install goes on.
+keep_old_programs() {
+  if [ "${FY_UPDATE_KEEPS_PROGRAMS:-0}" = 1 ] || [ "${VERSION}" != "${PREVIEW_TAG}" ] || [ "${os}" != linux ]; then return 0; fi
+  case "${RELEASES_URL}" in file://*) ;; *) return 0 ;; esac
+  keep_home="$(readlink -f "${fy_home}")" || return 0
+  old_programs=""
+  for candidate in "${keep_home}"-before-[0-9]*[0-9].programs; do old_programs="${candidate}"; done
+  if [ -L "${old_programs}" ] || [ ! -f "${old_programs}/fy" ] || [ ! -f "${old_programs%.programs}/home.json" ]; then return 0; fi
+  # The ones that are replaced now, and not the new ones once more, after a run that did not end well.
+  if ! cmp -s "${old_programs}/${DAEMON}" "${BIN_DIR}/${DAEMON}" || same_programs "${contents}"; then return 0; fi
+  kept="${old_programs}.kept"
+  [ ! -e "${kept}" ] || return 0
+  rm -rf "${kept}.part"
+  if cp -al "${old_programs}" "${kept}.part" 2>/dev/null || { rm -rf "${kept}.part" && cp -a "${old_programs}" "${kept}.part"; }; then
+    mv "${kept}.part" "${kept}"
+  else
+    rm -rf "${kept}.part"
+  fi
+}
+
 # Whether the user service runs the daemon file $1 as it stands on disk now, starts by itself after the next login, and the daemon
 # answers. Linux only: a process whose file was replaced after it started reads "(deleted)" there. Anywhere else, and on any doubt, no:
 # the service is then installed again.
@@ -1078,6 +1101,7 @@ main() {
 
   # The preview says which commit it is: preview.txt is covered by the same checksums, so the line printed is the one built.
   preview_commit=""
+  preview_name="the 5.0 test build"
   if [ "${VERSION}" = "${PREVIEW_TAG}" ]; then
     curl -fsSL --connect-timeout 30 --max-time 60 "${base}/preview.txt" -o "${tmp}/preview.txt"
     verify_file preview.txt
@@ -1086,6 +1110,9 @@ main() {
       echo "❌ preview.txt names no commit" >&2
       exit 1
     fi
+    # From the first release on, the page of the test build holds that release.
+    released="$(awk -F= '$1 == "release" { print $2 }' "${tmp}/preview.txt" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' || true)"
+    [ -z "${released}" ] || preview_name="the release ${released}"
   fi
 
   mkdir -p "${BIN_DIR}"
@@ -1110,7 +1137,7 @@ main() {
   if [ "${INSTALL_SERVICE}" = "1" ] && same_programs "${contents}" && service_runs "${BIN_DIR}/${DAEMON}"; then
     echo "✅ this build is already installed and running. Nothing was changed."
     if [ -n "${preview_commit}" ]; then
-      echo "🧪 it is the 5.0 test build at commit ${preview_commit}"
+      echo "🧪 it is ${preview_name} at commit ${preview_commit}"
     fi
     path_hint
     linger_hint
@@ -1120,6 +1147,7 @@ main() {
     return 0
   fi
 
+  keep_old_programs || true
   echo "📦 installing to ${BIN_DIR} ..."
   # A cut-short `fy update` leaves its record (.update-transaction.json) and staged (.new) and backup (.previous) files in this
   # folder. A whole new set makes that plan void: left here, the next `fy update` would refuse for ever ("staged ... is gone") or
@@ -1151,7 +1179,7 @@ main() {
 
   echo "✅ installed${installed} to ${BIN_DIR}"
   if [ -n "${preview_commit}" ]; then
-    echo "🧪 installed the 5.0 test build at commit ${preview_commit}"
+    echo "🧪 installed ${preview_name} at commit ${preview_commit}"
   fi
 
   # ---- after the copy ----
