@@ -686,7 +686,7 @@ export function AskPage({
   if (subject === undefined) {
     return (
       <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
-        <article className="kt-panel fy-ask-sheet">
+        <article className="fy-ask-sheet">
           <AskHead
             closeLabel={closeLabel}
             onClose={onBack}
@@ -708,7 +708,7 @@ export function AskPage({
   if (topicsOff && subject.type === 'topic')
     return (
       <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
-        <article className="kt-panel fy-ask-sheet">
+        <article className="fy-ask-sheet">
           <AskHead closeLabel={closeLabel} onClose={onBack} title="Topics are off" />
           <p className="fy-ask-page__line" data-topics-off="" role="status">
             {TOPICS_OFF_LINE}
@@ -1135,7 +1135,8 @@ export function AskPage({
       inert={fresh}
       onKeyDown={onKeyDown}
     >
-      <article className="kt-panel fy-ask-sheet">
+      {/* Flat, from edge to edge; only in Sort quickly it is a card, which is swiped. */}
+      <article className={deck === undefined ? 'fy-ask-sheet' : 'kt-panel fy-ask-sheet'}>
         <AskHead closeLabel={closeLabel} onClose={onBack} title={plainTitle(subject.title)} tools={tools}>
           {!open ? (
             <p className="fy-ask-page__meta" data-ask-closed="">

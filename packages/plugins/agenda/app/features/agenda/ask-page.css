@@ -6,7 +6,6 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  padding-top: var(--gap-md);
   /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
   --ask-measure: 100ch;
 }
@@ -24,6 +23,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
+  background: var(--surface);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
@@ -384,9 +384,6 @@
 /* On a phone the sheet runs to the window's edges, and its head leaves room for the shell's one menu button, which hangs over its start
    on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
 @media (max-width: 767.98px) {
-  .fy-ask-page {
-    padding-top: 0;
-  }
   .fy-overlay__body .fy-ask-reply {
     padding-inline: var(--gap-sm);
   }
