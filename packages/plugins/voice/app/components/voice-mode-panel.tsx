@@ -435,6 +435,7 @@ export function VoiceModeSession({
           view.state === 'ready' ||
             view.state === 'installing' ||
             (view.state === 'failed' && view.failure?.code === 'load_failed'),
+          view.state === 'installing',
         );
       },
       () => {
@@ -550,11 +551,19 @@ export function VoiceModeSession({
     };
     // A turn was SENT over the old answer: the answer ends, with nothing told to the ferret (its message has gone; a cut note now would be
     // a second turn) and nothing that falls on the new turn (`store.cutLive` would silence the new answer whole).
-    const retireSpeech = (): void => {
+    const retireSpeech = (): boolean => {
+      // The page's live reader marks the answer as over (what stands before the next user row is never said), with no cut note to the ferret.
+      // With the sent turn's own row already on the page there is no old answer: nothing is hushed, and a pause the person's voice made is given back.
+      if (!store.cutLive(ferretId, 'retire')) {
+        player?.resume?.();
+        return false;
+      }
+      // Every line still waiting is hushed too, whether any sound was heard or not.
       dropHeld('hushed');
       reader.stop('automatic');
       lines?.quiet();
       deviceLive.quiet();
+      return true;
     };
     const barge = createBargeWiring({
       retire: retireSpeech,

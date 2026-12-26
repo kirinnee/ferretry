@@ -16,7 +16,7 @@ interface LineCarry {
 }
 
 export function useSessionVoice(machine: string) {
-  const [gone, setGone] = useState(false);
+  const [gone, setGone] = useState<false | 'stopped' | 'installing'>(false);
   const [catchingUp, setCatchingUp] = useState(false);
   const voice = useMemo(
     () =>
@@ -24,7 +24,7 @@ export function useSessionVoice(machine: string) {
         // The machine's voice stopped: nothing is spoken (the browser's voice never takes over), the text stays in the chat and the next
         // message tries the machine's voice again; it speaking again ends the sentence.
         console.info('[voice-mode] reply voice', { broken, ...(reason === undefined ? {} : { reason }) });
-        setGone(broken);
+        setGone(broken ? (reason === 'installing' ? 'installing' : 'stopped') : false);
       }),
     [],
   );
@@ -65,8 +65,11 @@ export function useSessionVoice(machine: string) {
     waiting,
     catchingUp,
     carry: carry as LineCarry,
-    goneSentence: gone
-      ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
-      : '',
+    goneSentence:
+      gone === 'installing'
+        ? ' The voice is still installing.'
+        : gone === 'stopped'
+          ? ` ${machine}'s voice stopped. Nothing is spoken; the words stay in the chat, and the next message tries it again.`
+          : '',
   };
 }

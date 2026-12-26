@@ -43,7 +43,7 @@ const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
 export function createVoiceModeStore(mint: () => string = newVoiceSession): VoiceModeStore {
   let states: ReadonlyMap<string, VoiceModeState> = new Map();
   const sinks = new Map<string, LiveSink>();
-  const cutListeners = new Map<string, Set<() => void>>();
+  const cutListeners = new Map<string, Set<(kind?: 'retire') => boolean | undefined>>();
   const levels = new Map<string, number>();
   const listeners = new Set<() => void>();
   /** Bumped by each claim and each started call: an older claim is no longer the latest. */
@@ -159,11 +159,13 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       else sinks.set(ferretId, sink);
     },
     live: ferretId => sinks.get(ferretId),
-    cutLive: ferretId => {
-      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) listener();
+    cutLive: (ferretId, kind) => {
+      let applied = true;
+      for (const listener of [...(cutListeners.get(ferretId) ?? [])]) if (listener(kind) === false) applied = false;
+      return applied;
     },
     onCut: (ferretId, listener) => {
-      const held = cutListeners.get(ferretId) ?? new Set<() => void>();
+      const held = cutListeners.get(ferretId) ?? new Set<(kind?: 'retire') => boolean | undefined>();
       held.add(listener);
       cutListeners.set(ferretId, held);
       return () => {

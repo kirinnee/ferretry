@@ -45,7 +45,7 @@ export interface LiveVoiceLinesInput {
   /** The voice-mode panel's machine voice, or `undefined` while there is none (the panel is not up yet, or it went to the phone). */
   readonly sink: () => LiveSink | undefined;
   /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
-  readonly onCut?: (listener: () => void) => () => void;
+  readonly onCut?: (listener: (kind?: 'retire') => boolean | undefined) => () => void;
 }
 
 export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
@@ -63,7 +63,14 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   const personAt = rows.findLast(isPersonsRow)?.at;
   const stateAt = input.turnAt === undefined ? Number.NaN : Date.parse(input.turnAt);
   /** This turn's end is confirmed: the state is not `working` and is dated no earlier than the person's message. */
-  const ended = input.working !== true && personAt !== undefined && stateAt >= personAt;
+  // A notice's row (or a pointer, a ferret's message) may be on the page before the state says `working`: while a user row is dated after the state,
+  // the turn's end is not confirmed, and an unfinished block after it is not taken as final.
+  const userAt = rows.findLast(row => row.kind === 'user')?.at;
+  const ended =
+    input.working !== true &&
+    personAt !== undefined &&
+    stateAt >= personAt &&
+    !(userAt !== undefined && userAt > stateAt);
 
   // The rows and the turn are what say the conversation moved; the sink is read through `latest`.
   useEffect(() => {
@@ -78,6 +85,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       live,
       visible,
       ended: live && ended,
+      now: Date.now(),
       ...(quiet ? { quiet } : {}),
     });
     // The person typed or spoke a new message, or a NEWER message has its first closed line: whatever the voice still had of the
@@ -98,8 +106,12 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   // The person cut the voice off: the rest of this turn is never said (a line still being written is consumed, the end of the turn says nothing).
   useEffect(() => {
     if (!active) return undefined;
-    return latest.current.onCut?.(() => {
+    return latest.current.onCut?.(kind => {
+      // A sent turn (`retire`) ends the OLD answer, sound or no sound, unless its own row is already on the page (then `false`: nothing is
+      // marked and nothing hushed). The person cutting in stops what stands before the next user row.
+      if (kind === 'retire') return reader.current?.retire(Date.now());
       reader.current?.cut();
+      return undefined;
     });
   }, [active]);
 
