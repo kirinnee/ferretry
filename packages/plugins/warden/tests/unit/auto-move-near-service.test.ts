@@ -317,6 +317,27 @@ describe('moving a ferret before its login is cut off', () => {
     expect(r.leads.length).toBe(1);
   });
 
+  it('should tell the lead alone, with the true words, that a running ferret near an unmarked login is not moved: never the owner\u2019s list', async () => {
+    const r = rig({ allowed: false, others: { b: 10, c: 10 }, targetAge: 3600 });
+    await r.sweep([view('s1')]);
+    await r.sweep([view('s1')], config(), NOW + 60_000);
+    expect(r.leads.length).toBeGreaterThan(0);
+    expect(r.leads.every(lead => lead.leadOnly === true)).toBe(true);
+    const said = JSON.stringify(r.leads.map(lead => lead.cause));
+    expect(said).toContain('Automatic moves are not allowed for');
+    expect(said).not.toContain('no_login');
+    expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
+    expect(r.notices).toEqual([]);
+  });
+
+  it('should tell the lead alone that a running ferret near its limit has no login to go to: never the owner\u2019s list', async () => {
+    const r = rig({ others: { b: 97, c: 96 } });
+    await r.sweep([view('s1')]);
+    expect(r.leads.length).toBeGreaterThan(0);
+    expect(r.leads.every(lead => lead.leadOnly === true)).toBe(true);
+    expect(r.notices).toEqual([]);
+  });
+
   it('should still say "no room" when the logins are marked and really none has room', async () => {
     const r = rig({ others: { b: 97, c: 96 } });
     const first = await r.sweep([view('s1')]);
