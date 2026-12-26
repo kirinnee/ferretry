@@ -6,6 +6,7 @@ import {
   firstEnabledIndex,
   nextEnabledIndex,
 } from '../../../src/ui/context-menu.tsx';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { interact, mount, pressKey } from '../../support/dom.ts';
 
 const VIEWPORT = { width: 360, height: 640 };
@@ -237,7 +238,6 @@ describe('ContextMenu', () => {
   });
 
   describe('above everything (the top layer)', () => {
-    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
     /** The browser's own layer is not in this DOM: stand in for it, and count what asked for it. */
     const withTopLayer = async (
       run: (shown: HTMLElement[], layer: Set<HTMLElement>) => Promise<void>,
@@ -245,23 +245,30 @@ describe('ContextMenu', () => {
     ): Promise<void> => {
       const shown: HTMLElement[] = [];
       const layer = new Set<HTMLElement>();
-      const had = Object.hasOwn(proto, 'showPopover');
-      const before = proto.showPopover;
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      const putMatchesBack = rememberOwn(Element.prototype, 'matches');
       const matchesBefore = Element.prototype.matches;
-      proto.showPopover = function showPopover(this: HTMLElement) {
-        if (refuse) throw new Error('InvalidStateError');
-        shown.push(this);
-        layer.add(this);
-      };
-      Element.prototype.matches = function matches(this: Element, selector: string) {
-        return selector === ':popover-open' ? layer.has(this as HTMLElement) : matchesBefore.call(this, selector);
-      };
+      Object.defineProperty(HTMLElement.prototype, 'showPopover', {
+        configurable: true,
+        writable: true,
+        value(this: HTMLElement) {
+          if (refuse) throw new Error('InvalidStateError');
+          shown.push(this);
+          layer.add(this);
+        },
+      });
+      Object.defineProperty(Element.prototype, 'matches', {
+        configurable: true,
+        writable: true,
+        value(this: Element, selector: string) {
+          return selector === ':popover-open' ? layer.has(this as HTMLElement) : matchesBefore.call(this, selector);
+        },
+      });
       try {
         await run(shown, layer);
       } finally {
-        Element.prototype.matches = matchesBefore;
-        if (had) proto.showPopover = before;
-        else Reflect.deleteProperty(proto, 'showPopover');
+        putMatchesBack();
+        putShowBack();
       }
     };
 
@@ -317,9 +324,8 @@ describe('ContextMenu', () => {
     });
 
     it('is drawn as it always was where the browser has no top layer', async () => {
-      const had = Object.hasOwn(proto, 'showPopover');
-      const before = proto.showPopover;
-      Reflect.deleteProperty(proto, 'showPopover');
+      const putShowBack = rememberOwn(HTMLElement.prototype, 'showPopover');
+      Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
       try {
         const menu = await openMenu();
         const layer = menu.menu.parentElement as HTMLElement;
@@ -328,7 +334,7 @@ describe('ContextMenu', () => {
         expect(menu.rows().length).toBe(3);
         await menu.unmount();
       } finally {
-        if (had) proto.showPopover = before;
+        putShowBack();
       }
     });
 
