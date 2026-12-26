@@ -1,4 +1,6 @@
+import { InTitleBar, useLayoutMode } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectsPath } from '../../lib/paths.ts';
@@ -9,8 +11,9 @@ import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.t
 import { ProjectMore } from './project-more.tsx';
 
 /**
- * THE HEAD OF A PROJECT'S PAGE, ONE LINE (J1): the way back, the name (with the pin and the switch sheet), Start a ferret here and the
- * three dots, where the handle, the facts, Settings and Edit lanes went (`project-more.tsx`). A warning about the folder shows
+ * THE HEAD OF A PROJECT'S PAGE, ONE LINE: the way back, the name (with the pin and the switch sheet), the tabs, Start a ferret here and the
+ * three dots, with no line under it. On a phone the way back and the name stand in the title bar (in place of the word "Projects") and
+ * the line under the bar holds the tabs, Start and the dots. The three dots hold where the handle, the facts, Settings and Edit lanes went (`project-more.tsx`). A warning about the folder shows
  * under the line only when there is one. Pure drawing over what the page read.
  */
 export function ProjectHeader({
@@ -23,6 +26,7 @@ export function ProjectHeader({
   onCheckFolderAgain,
   onNavigate,
   onBack,
+  tabs,
 }: {
   readonly client: ProjectsClient;
   readonly daemon: string;
@@ -36,7 +40,10 @@ export function ProjectHeader({
   readonly onCheckFolderAgain: () => void;
   readonly onNavigate: (to: string) => void;
   readonly onBack: (to: string) => void;
+  /** The tab list, which stands on this line between the name and Start. */
+  readonly tabs: ReactNode;
 }) {
+  const phone = useLayoutMode() === 'drawer';
   const archived = isArchived(project);
   // The sentence under the button is said only when it has something to warn about: "Starts in this project's folder" was every day's news.
   // While the check runs there is NO line (it came and went at every opening and moved everything under it): its words are the button's title.
@@ -47,28 +54,34 @@ export function ProjectHeader({
       : folder === 'failed'
         ? 'Could not check the folder, so a ferret cannot start yet.'
         : undefined;
+  const wayAndName = (
+    <div className={phone ? 'flex min-w-0 flex-1 items-center' : 'flex min-w-0 max-w-[40%] shrink items-center gap-sm'}>
+      <button
+        aria-label="Back to Projects"
+        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-muted hover:text-fg sm:min-h-0 sm:min-w-0"
+        type="button"
+        onClick={() => onBack(projectsPath(daemon))}
+      >
+        <ArrowLeft size={16} aria-hidden="true" />
+        <span className="sr-only">Back to Projects</span>
+      </button>
+      <div className="min-w-0 flex-1">
+        <ProjectSwitchHeading
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 truncate font-display text-title font-bold tracking-display"
+        />
+      </div>
+    </div>
+  );
   return (
-    <div className="grid min-w-0 gap-xs border-b border-border-strong pb-xs" data-project-head="">
+    <div className="grid min-w-0 gap-xs" data-project-head="">
       <div className="flex min-w-0 items-center gap-sm">
-        <button
-          aria-label="Back to Projects"
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-muted hover:text-fg sm:min-h-0 sm:min-w-0"
-          type="button"
-          onClick={() => onBack(projectsPath(daemon))}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-          <span className="sr-only">Back to Projects</span>
-        </button>
-        <div className="min-w-0 flex-1">
-          <ProjectSwitchHeading
-            client={client}
-            daemon={daemon}
-            project={project}
-            target={id => projectPath(daemon, id)}
-            onNavigate={onNavigate}
-            className="m-0 truncate font-display text-title font-bold tracking-display"
-          />
-        </div>
+        {phone ? <InTitleBar fallback={wayAndName}>{wayAndName}</InTitleBar> : wayAndName}
+        {tabs}
         <button
           className="kt-btn kt-btn--sm min-h-[44px] shrink-0 sm:min-h-0"
           style={{ height: 'auto' }}
