@@ -83,9 +83,23 @@ function build(
 }
 
 describe('S14 the get-started page', () => {
-  it('has inline scripts, none of them carrying the release placeholder (a stamped script would change its hash)', () => {
-    expect(inlineScripts.length).toBeGreaterThan(0);
-    for (const script of inlineScripts) expect(script).not.toContain('%FY_RELEASE_VERSION%');
+  it('has NO inline script: it forwards to /start by a same-origin file, so no hash is needed and none is listed for it', () => {
+    expect(inlineScripts).toEqual([]);
+    expect(page).toContain('<script src="/start-forward.js"></script>');
+    expect(readFileSync(join(PUBLIC_DIR, 'start-forward.js'), 'utf8')).toContain("window.location.replace('/start')");
+  });
+
+  it('shows the install line of each computer as text, for a browser with no JavaScript', () => {
+    const stamped = stampGetStarted(page, release.version, 'v5.0.1');
+    expect(stamped).toContain(
+      'wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 sh',
+    );
+    expect(stamped).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
+    expect(stamped).not.toContain('%FY_');
+    const preview = stampGetStarted(page, release.version, undefined);
+    expect(preview).toContain('| CHANNEL=preview sh');
+    expect(preview).toContain('| CHANNEL=preview bash');
+    expect(preview).not.toContain('brew install');
   });
 
   it('the CSP hash matches every inline script', () => {
@@ -122,9 +136,9 @@ describe('S14 the get-started page', () => {
     const dir = mkdtempSync(join(tmpdir(), 'fy-get-started-'));
     try {
       const drifted = join(dir, 'index.html');
-      // One character of the real script changed: the page now carries a script the header has never heard of.
-      const script = inlineScripts[0] ?? '';
-      writeFileSync(drifted, page.replace(script, `${script}\n/* drift */`));
+      // The page carries no inline script of its own now; a planted one is a script the header has never heard of.
+      const script = 'window.planted = 1;';
+      writeFileSync(drifted, page.replace('</body>', `<script>${script}\n/* drift */</script></body>`));
       const planted = getStartedPagePlugin({ version: release.version, pagePath: drifted });
       const { emitted, error } = build(planted as unknown as BuildPlugin);
       expect(error).toContain('inline script');
@@ -134,8 +148,8 @@ describe('S14 the get-started page', () => {
       // And a header with no script-src at all allows nothing.
       const bare = join(dir, '_headers');
       writeFileSync(bare, '/*\n  Content-Security-Policy: default-src self\n');
-      const noPolicy = getStartedPagePlugin({ version: release.version, headersPath: bare });
-      expect(build(noPolicy as unknown as BuildPlugin).error).toContain(cspHashOf(script));
+      const noPolicy = getStartedPagePlugin({ version: release.version, pagePath: drifted, headersPath: bare });
+      expect(build(noPolicy as unknown as BuildPlugin).error).toContain(cspHashOf(`${script}\n/* drift */`));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
