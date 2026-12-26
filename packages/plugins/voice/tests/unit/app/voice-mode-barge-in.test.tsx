@@ -336,7 +336,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await interact(() => r.listeners().onFrame?.(unit(heard('Yes.', 1, spoke))));
     expect(r.player.stops).toBe(stopsBefore);
     await interact(() =>
-      r.listeners().onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's:1' } })),
+      r.listeners().onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's-1' } })),
     );
     // The old answer is over for good, and every voice of it is hushed ...
     expect(r.player.stops).toBeGreaterThan(stopsBefore);
@@ -362,7 +362,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await talk(r, SPEECH, 10);
     await interact(() => r.listeners().onFrame?.(unit(heard('Yes.', 1, spoke))));
     await interact(() =>
-      r.listeners().onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's:1' } })),
+      r.listeners().onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's-1' } })),
     );
     expect(r.player.stops).toBe(stopsBefore);
     expect(r.player.resumes).toBe(1);
