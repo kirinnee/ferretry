@@ -97,7 +97,11 @@ const report = (outcome: UpdateReport['outcome'], finishedAt = '2026-12-26T16:01
   ({ from: '5.0.0', target: '5.0.0', outcome, message: 'x', finishedAt }) as UpdateReport;
 
 function updates(
-  over: Partial<PreviewUpdatesOptions> & { readonly facts?: InstallFacts; readonly unitName?: string } = {},
+  over: Partial<PreviewUpdatesOptions> & {
+    readonly facts?: InstallFacts;
+    readonly unitName?: string;
+    readonly disk?: { readonly starts: readonly number[] | 'damaged' };
+  } = {},
 ) {
   const world = {
     now: T0,
@@ -107,6 +111,11 @@ function updates(
     behindHeard: 0,
     run: undefined as PreviewRun | undefined,
     report: undefined as UpdateReport | undefined,
+    /** What is on the disk: it outlives a daemon. `'damaged'`: a file that cannot be read. */
+    starts: (over.disk?.starts ?? []) as readonly number[] | 'damaged',
+    /** How many starts were on the disk at the moment of each launch. */
+    keptAtLaunch: [] as number[],
+    warned: [] as string[],
   };
   const it = new PreviewUpdates({
     stamp: 100,
@@ -124,9 +133,17 @@ function updates(
         world.report = undefined;
       },
     },
+    presses: {
+      read: async () => (world.starts === 'damaged' ? undefined : world.starts),
+      write: async starts => {
+        world.starts = starts;
+      },
+    },
+    log: { warn: (message, fields) => void world.warned.push(`${message} ${JSON.stringify(fields)}`) },
     launcher: {
       launch: async () => {
         world.launched += 1;
+        world.keptAtLaunch.push(world.starts.length);
         world.run = { at: new Date(world.now).toISOString(), alive: true };
         return { kind: 'started' };
       },
@@ -187,9 +204,79 @@ describe('the door of a computer on the preview', () => {
     const { it, world } = updates();
     const both = await Promise.all([it.start(), it.start()]);
     expect(both.map(door => door.running)).toEqual([true, true]);
-    expect(world.asked).toBe(0); // a press waits for no look at GitHub
+    expect(world.asked).toBe(1);
     expect((await it.start()).running).toBe(true);
     expect(world.launched).toBe(1);
+  });
+
+  test('a press starts only a build that is KNOWN to be newer, and a person who has just looked waits for no second look', async () => {
+    const seen = updates();
+    await seen.it.door();
+    await seen.it.start();
+    expect([seen.world.asked, seen.world.launched]).toEqual([1, 1]);
+    for (const [newest, said] of [
+      [{ commit: COMMIT, stamp: 100 }, 'there is no newer version to take yet'],
+      [{ commit: COMMIT, stamp: 99 }, 'there is no newer version to take yet'],
+      [undefined, 'the computer could not see whether there is a newer version'],
+    ] as const) {
+      const { it, world } = updates();
+      world.newest = newest;
+      await expect(it.start()).rejects.toMatchObject({ code: 'update_not_available', message: said });
+      expect([world.launched, world.starts]).toEqual([0, []]);
+    }
+    const off = updates({ checks: false });
+    await expect(off.it.start()).rejects.toMatchObject({ code: 'update_not_available' });
+    expect(off.world.launched).toBe(0);
+  });
+
+  test('three starts in an hour for the whole computer, on the disk before each one, also across the restart of every update', async () => {
+    const first = updates();
+    /** Each update ends the daemon: a new one, which knows only what is on the disk. */
+    let last = first;
+    for (const wait of [0, 60_000, 60_000]) {
+      last = updates({ disk: { starts: last.world.starts } });
+      last.world.now = T0 + (last.world.starts.length === 0 ? 0 : last.world.starts.length * wait);
+      await last.it.start();
+      expect(last.world.keptAtLaunch).toEqual([last.world.starts.length]);
+    }
+    expect(last.world.starts).toEqual([T0, T0 + 60_000, T0 + 120_000]);
+    const fourth = updates({ disk: { starts: last.world.starts } });
+    fourth.world.now = T0 + 5 * 60_000;
+    await expect(fourth.it.start()).rejects.toMatchObject({
+      code: 'update_too_often',
+      message: 'tried 3 times in the last hour. Try again in 55 minutes, or run fy update on the computer',
+    });
+    expect(fourth.world.launched).toBe(0);
+    // An hour after the first one there is room for one, and not for two.
+    fourth.world.now = T0 + 3_600_000;
+    await fourth.it.start();
+    fourth.world.run = undefined;
+    await expect(fourth.it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 1 minute,') });
+    expect(fourth.world.launched).toBe(1);
+  });
+
+  test('a count that cannot be read is an hour that is full from now on, and one from the future is of now', async () => {
+    for (const starts of ['damaged', [T0 + 9e9, T0 + 9e9, T0 + 9e9]] as const) {
+      const { it, world } = updates({ disk: { starts } });
+      await expect(it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 60 minutes') });
+      expect([world.launched, world.starts]).toEqual([0, [T0, T0, T0]]);
+      world.now = T0 + 3_600_000;
+      await it.start();
+      expect(world.launched).toBe(1);
+    }
+  });
+
+  test('a count that cannot be written starts nothing', async () => {
+    const { it, world } = updates({
+      presses: {
+        read: async () => [],
+        write: async () => {
+          throw new Error('/home/anna/.ferretry is full');
+        },
+      },
+    });
+    await expect(it.start()).rejects.toMatchObject({ code: 'update_not_started' });
+    expect(world.launched).toBe(0);
   });
 
   test('the daemon that comes up while the script still works says that it runs; one that finds it dead without a report says so', async () => {
@@ -243,29 +330,67 @@ describe('who may use the door', () => {
       ...standing,
     }) as CallContext;
 
-  /** A phone that may update this computer, once it confirms: it has not. */
+  /** A phone that may configure this computer, and holds no passkey proof. */
   const device = {
     ...deviceStanding('phone'),
     governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' }) },
-    claimFreshStepUp: () => false,
+    claimFreshStepUp: () => {
+      claims += 1;
+      return false;
+    },
   };
+  let claims = 0;
 
-  test('a ferret and a device without a fresh passkey start nothing; the owner does, whatever the body says', async () => {
+  test('a ferret starts nothing; a device the grant let in and the owner do, with no passkey and none taken', async () => {
     const press = routes['POST /v1/update-door'];
-    expect(press(call(ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
-    expect((await press(call(device))).status).toBe(403);
+    await expect(press(call(ferretStanding('F1' as never)))).rejects.toMatchObject({ status: 403 });
     expect(world.launched).toBe(0);
+    expect((await press(call(device))).status).toBe(202);
+    expect([world.launched, claims]).toEqual([1, 0]);
+    world.run = undefined;
     expect((await press(call(ownerStanding()))).status).toBe(202);
-    expect(world.launched).toBe(1);
+    expect(world.launched).toBe(2);
   });
 
-  test('a start that failed is said, and a plugin without its host answers that it is not there', async () => {
-    const broken = updates({
-      launcher: { launch: async () => ({ kind: 'failed', reason: 'no fy' }), run: async () => undefined },
+  test('the body is never read, so no press can name a build, an address or a time', async () => {
+    const one = updates();
+    const read: string[] = [];
+    const body = (text: string): ApiRequest =>
+      ({
+        text: async () => {
+          read.push(text);
+          return text;
+        },
+      }) as unknown as ApiRequest;
+    const answer = await previewRoutes(one.it, async () => true)['POST /v1/update-door']({
+      ...call(device),
+      request: body('{"target":"4.0.0","stamp":1,"url":"https://example.test","version":"v4.0.0"}'),
     });
-    expect(previewRoutes(broken.it, async () => true)['POST /v1/update-door'](call(ownerStanding()))).rejects.toThrow(
-      'the update could not start: no fy',
-    );
+    expect(answer.status).toBe(202);
+    // The start takes no argument at all (`launcher.launch()`): there is nothing a press could have changed in it.
+    expect([read, one.world.launched]).toEqual([[], 1]);
+  });
+
+  test('a start that failed is answered in a fixed sentence: the reason, which can hold a path, is only in the log', async () => {
+    for (const launch of [
+      async () => ({ kind: 'failed', reason: 'spawn /home/anna/.local/bin/fy ENOENT' }) as const,
+      async () => {
+        throw new Error('EACCES /home/anna/.ferretry/state');
+      },
+    ]) {
+      const broken = updates({ launcher: { launch, run: async () => undefined } });
+      const answer = await previewRoutes(broken.it, async () => true)['POST /v1/update-door'](call(device));
+      expect(answer.status).toBe(409);
+      expect(JSON.parse(String(answer.body))).toEqual({
+        error: 'it could not be started on the computer. Run fy update there: it says what is wrong',
+        code: 'update_not_started',
+      });
+      expect(broken.world.warned).toHaveLength(1);
+      expect(broken.world.warned[0]).toContain('/home/anna/');
+    }
+  });
+
+  test('a plugin without its host answers that it is not there, and one updated by hand says so', async () => {
     const absent = previewRoutes(it, async () => false);
     expect((await absent['GET /v1/update-door']()).status).toBe(503);
     expect((await absent['POST /v1/update-door'](call(ownerStanding()))).status).toBe(503);
@@ -273,8 +398,12 @@ describe('who may use the door', () => {
     expect((await byHand['POST /v1/update-door'](call(ownerStanding()))).status).toBe(409);
   });
 
-  test('only the read is answered while the computer is locked', () => {
+  test('only the door is open while the computer is locked, and the press alone asks for the grant and no passkey', () => {
     const exempt = manifest.actions.routes.filter(route => 'unlockExempt' in route && route.unlockExempt === true);
-    expect(exempt.map(route => route.key)).toEqual(['GET /v1/update-door']);
+    expect(exempt.map(route => route.key)).toEqual(['GET /v1/update-door', 'POST /v1/update-door']);
+    const byGrant = manifest.actions.routes.filter(route => 'grantOnly' in route.capability);
+    expect(byGrant.map(route => [route.key, route.capability])).toEqual([
+      ['POST /v1/update-door', { capability: 'fleet', axis: 'configure', grantOnly: true }],
+    ]);
   });
 });

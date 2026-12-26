@@ -46,7 +46,8 @@ export function updateNowWords(view: UpdateDoorView): string {
     case 'closed':
       return 'Looking for a newer version…';
     case 'asking':
-      return 'Confirm that it is you.';
+      // A computer of an older build asks for the passkey once more; its question comes by itself.
+      return 'Starting. If this device asks, confirm that it is you.';
     case 'open':
       return view.door?.behind === true
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
@@ -79,7 +80,7 @@ export function UpdateNow({ hold }: { readonly hold: UpdateDoorHold }) {
       {can || busy ? (
         <Button variant="primary" disabled={busy} onClick={press}>
           {view.phase === 'asking'
-            ? 'Waiting for you…'
+            ? 'Starting…'
             : busy
               ? 'Updating…'
               : view.phase === 'failed'

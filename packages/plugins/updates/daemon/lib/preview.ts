@@ -1,4 +1,4 @@
-import type { PreviewRun } from '@ferretry/kernel/contract';
+import type { Log, PreviewRun } from '@ferretry/kernel/contract';
 import {
   DAEMON_UPDATE_CODES,
   type InstallFacts,
@@ -9,13 +9,16 @@ import {
   type UpdateDoor,
   type UpdateReport,
 } from '../../contract/index.ts';
-import type { InstallFactsSource, UpdateClock, UpdateDocuments, UpdateLaunchOutcome } from './ports.ts';
+import type { InstallFactsSource, UpdateClock, UpdateDocuments, UpdateLaunchOutcome, UpdatePresses } from './ports.ts';
 import { DaemonUpdateRefusal } from './service.ts';
 
 /** How often this computer looks for a newer preview by itself. */
 const LOOK_EVERY_MS = 60 * 60_000;
 /** A person who looks at the page waits for a fresh look, at most this often. */
 const LOOK_AGAIN_MS = 60_000;
+/** Starts by the press in one hour, for the whole computer: a press asks no passkey, and each one can download the whole release. */
+const STARTS_AN_HOUR = 3;
+const HOUR_MS = 60 * 60_000;
 /** The service both update scripts stop and start. */
 const SERVICE = 'fyd.service';
 
@@ -31,6 +34,8 @@ export interface PreviewUpdatesOptions {
   readonly unit: () => Promise<string | undefined>;
   readonly newest: () => Promise<PreviewBuild | undefined>;
   readonly documents: Pick<UpdateDocuments, 'readReport' | 'removeReport'>;
+  readonly presses: UpdatePresses;
+  readonly log: Pick<Log, 'warn'>;
   readonly launcher: { launch(): Promise<UpdateLaunchOutcome>; run(): Promise<PreviewRun | undefined> };
   readonly clock: UpdateClock;
   /** A newer preview was found that was not known before. */
@@ -99,7 +104,10 @@ export class PreviewUpdates {
     };
   }
 
-  /** Starts the update. A press while one runs, or at the same moment as another one, starts nothing: the answer says that it runs. */
+  /**
+   * Starts the update. A press while one runs, or at the same moment as another one, starts nothing: the answer says that it runs. A
+   * locked device may press, so whatever goes wrong is answered in a fixed sentence; what it was is in the log alone.
+   */
   async start(): Promise<UpdateDoor> {
     const way = await this.#found(LOOK_AGAIN_MS);
     if (way === undefined || way.kind === 'line')
@@ -107,16 +115,57 @@ export class PreviewUpdates {
     this.#starting ??= this.#launch().finally(() => {
       this.#starting = undefined;
     });
-    await this.#starting;
-    // Without another look at GitHub: a press is answered at once, before the daemon is stopped.
-    return await this.#say(way);
+    try {
+      await this.#starting;
+      return await this.#say(way);
+    } catch (error) {
+      if (error instanceof DaemonUpdateRefusal) throw error;
+      this.#options.log.warn('the update asked for in the app did not start', {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      throw new DaemonUpdateRefusal(
+        DAEMON_UPDATE_CODES.notStarted,
+        'it could not be started on the computer. Run fy update there: it says what is wrong',
+      );
+    }
   }
 
   async #launch(): Promise<void> {
     if ((await this.#options.launcher.run())?.alive === true) return;
+    // Only a build that is KNOWN to be newer is worth a download. A person who has just looked at the page waits for no second look.
+    await this.#look(LOOK_AGAIN_MS);
+    if (this.#behind() !== true)
+      throw new DaemonUpdateRefusal(
+        DAEMON_UPDATE_CODES.notAvailable,
+        this.#behind() === false
+          ? 'there is no newer version to take yet'
+          : 'the computer could not see whether there is a newer version',
+      );
+    await this.#count();
     await this.#options.documents.removeReport();
     const started = await this.#options.launcher.launch();
-    if (started.kind === 'failed') throw new Error(`the update could not start: ${started.reason}`);
+    if (started.kind === 'failed') throw new Error(started.reason);
+  }
+
+  /** Takes one of the starts of this hour, on the disk before anything is started: the update ends the daemon that counts. */
+  async #count(): Promise<void> {
+    const now = this.#options.clock.now();
+    const kept = await this.#options.presses.read();
+    // A file that cannot be read counts as an hour that is full from now on; a start in the future (the clock was moved) as one of now.
+    const starts = (kept ?? Array.from({ length: STARTS_AN_HOUR }, () => now))
+      .map(at => Math.min(at, now))
+      .filter(at => now - at < HOUR_MS)
+      .sort((one, other) => one - other)
+      .slice(-STARTS_AN_HOUR);
+    const oldest = starts[0];
+    const full = starts.length === STARTS_AN_HOUR && oldest !== undefined;
+    await this.#options.presses.write(full ? starts : [...starts, now]);
+    if (!full) return;
+    const minutes = Math.ceil((oldest + HOUR_MS - now) / 60_000);
+    throw new DaemonUpdateRefusal(
+      DAEMON_UPDATE_CODES.tooOften,
+      `tried ${String(STARTS_AN_HOUR)} times in the last hour. Try again in ${String(minutes)} ${minutes === 1 ? 'minute' : 'minutes'}, or run fy update on the computer`,
+    );
   }
 
   #behind(): boolean | null {

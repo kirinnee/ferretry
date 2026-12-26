@@ -2,7 +2,9 @@
  * Updates' declared files (§9.2): what the last check found, the report the last update left, the update's own log
  * and `config/updates.yaml`. The manifest declares them; the daemon half reads and writes them through the kernel.
  */
+import { InstantSchema } from '@ferretry/std';
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
+import { z } from 'zod';
 import { type UpdateReport, UpdateCheckSchema, UpdateReportSchema } from './view.ts';
 import { UpdatesConfigSchema, updatesLoosens } from './wire.ts';
 
@@ -21,6 +23,14 @@ export const UPDATES_REPORT = defineState({
   store: 'json',
   format: 1,
   schema: UpdateReportSchema,
+});
+/** The latest starts by the press on the preview: on disk, because every update restarts the daemon that would count them. */
+export const UPDATES_PRESSES = defineState({
+  name: 'presses',
+  path: 'update/presses.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ starts: z.array(InstantSchema).max(16) }),
 });
 /**
  * Where the update the `fy` CLI runs keeps its looks at how the data is stored (`update/forms.json`, beside the report). The

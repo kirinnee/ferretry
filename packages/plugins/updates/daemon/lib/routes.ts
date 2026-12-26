@@ -129,10 +129,14 @@ export function previewRoutes(preview: Pick<PreviewUpdates, 'door' | 'start'>, h
      */
     'GET /v1/update-door': async () => (!(await hostReady()) ? hostUnavailable() : jsonResponse(await preview.door())),
 
-    /** Admitted exactly as `POST /v1/daemon/update` is. Nothing is read from the body: a later app may send what it likes. */
+    /**
+     * "Update now", without a passkey and also from a locked device (the owner, 2026-12-26): the right is the grant alone
+     * (`PRESS_UPDATE`), and a ferret is refused here as everywhere. Nothing is read from the body, so a press can say nothing: not
+     * which build, not from where. A press never unlocks the device it came from.
+     */
     'POST /v1/update-door': async (call: CallContext) => {
-      const refused = claimOwnerOnly(call, 'update this machine');
-      if (refused !== undefined) return refused;
+      if (isFerretCall(call))
+        throw new ApiError(403, 'a ferret cannot update this machine; the owner does', 'forbidden');
       if (!(await hostReady())) return hostUnavailable();
       try {
         return jsonResponse(await preview.start(), 202);
