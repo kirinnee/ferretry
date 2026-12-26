@@ -25,7 +25,8 @@ const linkedKinds = (page: import('puppeteer-core').Page) =>
       .filter(el => {
         // A link below the fold is not covered: bring it into view first, as a press does.
         el.scrollIntoView({ block: 'center' });
-        const box = el.getBoundingClientRect();
+        // The first line of a link that wraps: the middle of the whole box can be over another line of words.
+        const box = el.getClientRects()[0] ?? el.getBoundingClientRect();
         if (box.width === 0) return false;
         const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
         return top !== null && (el === top || el.contains(top));
