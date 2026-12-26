@@ -133,16 +133,15 @@ describe('create a project', () => {
       await tab.waitForSelector('[role="option"]');
       expect(await tab.locator('[role="option"]').count()).toBe(5);
       expect(await tab.innerText('[role="listbox"]')).toContain('Not installed');
-      // The second choice, whatever the machine calls it: the name is worked out from the runtimes and logins, not typed here.
-      const chosen = ((await tab.locator('[role="option"]').nth(1).innerText()).split('\n')[0] ?? '').trim();
-      expect(chosen, 'the choice has a name').not.toBe('');
-      await tab.locator('[role="option"]').nth(1).click();
+      // The third row (the machine's default is the second): its name is worked out from the runtimes and logins, so it is
+      // taken by place, and the page below records the runtime's wrapper, which the scene fixes.
+      await tab.locator('[role="option"]').nth(2).click();
       await tab.getByRole('button', { name: 'Adopt 2 worktrees' }).click();
       await tab.waitForSelector('[data-stray="done"]');
       await pageSettled(tab);
       await tab.getByRole('button', { name: 'Next' }).click();
       await tab.waitForSelector('[data-create-step="done"]');
-      expect(await tab.innerText('[data-done-runtime]')).toContain(chosen);
+      expect(await tab.innerText('[data-done-runtime]')).toContain('claude-zai-glm');
       expect(await tab.innerText('[data-done-worktrees]')).toContain('2 adopted');
 
       await noSideways(tab);
