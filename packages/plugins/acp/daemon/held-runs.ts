@@ -174,3 +174,24 @@ export const queueHasRoom = (queue: readonly string[], text: string): boolean =>
 /** What the run file's schema takes of an agent's names; a longer one runs the old way (a run that cannot be saved is never begun). */
 export const runFits = (run: AcpRun): boolean =>
   run.handle.length <= 300 && run.sessionId.length <= 300 && run.transcript.length <= 300 && run.harness.length <= 200;
+
+/** The journals once the Vault's sealed documents are there (it may be built after this plugin); until then no run is kept or opened. */
+export class LazyJournals implements RunJournals {
+  constructor(private readonly make: () => RunJournals | undefined) {}
+
+  async create(run: AcpRun, secrets: readonly string[]): Promise<RunJournal | 'unavailable'> {
+    return (await this.make()?.create(run, secrets)) ?? 'unavailable';
+  }
+
+  async open(ferret: FerretId): ReturnType<RunJournals['open']> {
+    return (await this.make()?.open(ferret)) ?? { kind: 'closed' };
+  }
+
+  async list(): Promise<readonly FerretId[]> {
+    return (await this.make()?.list()) ?? [];
+  }
+
+  async forget(ferret: FerretId): Promise<void> {
+    await this.make()?.forget(ferret);
+  }
+}
