@@ -4,7 +4,7 @@
  * (go to settings and remove it). it should allow us to see other daemon, or pair other daemons".
  *
  * One paired computer ("Maple") is made dead in each of the ways a computer dies (`rig.ts` `breakIt`: a stopped, b no way to it,
- * c1 this device removed there, c2 another machine at the address, d answers nothing, e1/e2 a version that does not fit), and the
+ * c1 this device removed there, c2 another machine at the address, d answers nothing), and the
  * app is opened on it. Within `LIMIT_MS` the page must say which computer, and hold the three ways on (try again, another computer
  * or pairing one, remove). Remove must ask once, say it is this device only, forget the pairing, and — it was the last one — end
  * on the pairing page. With a second, living computer ("Birch"): the app offers it, it works, and Settings lists both with their
@@ -32,14 +32,14 @@ const on = process.env.FY_DEAD_PROOF === '1';
 /** How long after the page is opened the three ways must stand: the grace (5 s) and one more. */
 const LIMIT_MS = 15_000;
 
-const CASES: readonly { readonly key: string; readonly version?: string; readonly silent: boolean }[] = [
+// e (a version that does not fit) is the unit group's: this daemon is built from the app's own sources, so only its version
+// string can differ, and the app stops only for a differing core contract, which a real daemon of these sources cannot show.
+const CASES: readonly { readonly key: string; readonly silent: boolean }[] = [
   { key: 'a', silent: true },
   { key: 'b', silent: true },
   { key: 'c1', silent: false },
   { key: 'c2', silent: false },
   { key: 'd', silent: true },
-  { key: 'e1', version: '4.0.0', silent: false },
-  { key: 'e2', version: '99.0.0', silent: false },
 ];
 
 /** Waits until the page holds `selector` and it is on screen; returns how long it took, or `undefined` at the cap. */
@@ -105,7 +105,7 @@ describe.skipIf(!on)('a computer that does not answer never blocks the app', () 
       if (only.length > 0 && !only.includes(entry.key)) continue;
       test(`${entry.key} at ${vp}: the page says which computer, holds the three ways on, and Remove ends on the pairing page`, async () => {
         await world();
-        const maple = await boot({ name: 'Maple', version: entry.version ?? '5.0.0', registry });
+        const maple = await boot({ name: 'Maple', version: '5.0.0', registry });
         lastOnes.push(maple);
         const { context, page } = await paired(vp, [maple]);
         try {
