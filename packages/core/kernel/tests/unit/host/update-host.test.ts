@@ -249,7 +249,7 @@ describe('XX kernel.updateHost: the restart launch', () => {
   test('a spawn that fails, an error that is not an Error, or a plugin without the permission launches nothing and says so', async () => {
     const root = await mkdtemp(`${tmpdir()}/update-restart-`);
     roots.push(root);
-    const make = (spawn: () => void) =>
+    const make = (spawn: () => number) =>
       updateHostFor({ home: root, binary: 'fy', release: '5.0.0', process: facts, spawn })('updates', files);
     expect(
       await make(() => {

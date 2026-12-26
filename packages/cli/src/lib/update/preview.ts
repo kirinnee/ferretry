@@ -104,7 +104,8 @@ class Verdict {
   }
 
   words(): string | undefined {
-    return this.#why === undefined ? this.#last : `${this.#why}. ${this.#last ?? ''}`.trim();
+    const said = this.#why === undefined ? this.#last : `${this.#why}. ${this.#last ?? ''}`.trim();
+    return said === undefined || /[.!?]$/u.test(said) ? said : `${said}.`;
   }
 }
 

@@ -92,7 +92,7 @@ notes() {
 
 This page's files are replaced when the app of a newer green build of \`rebuild/5.0-after\` goes live; \`preview.txt\` names the commit they were built from. The tag \`${PREVIEW_TAG}\` is created once and never moved, so it does NOT name that commit. It is a GitHub pre-release and is never "latest", so no Ferretry 4 machine, installer, package manager or updater is offered it.
 
-**Unsigned.** It carries SHA-256 checksums only, no release signature, so it does not update itself. Install or update it with:
+**Unsigned.** It carries SHA-256 checksums only, no release signature. Install it with the line below; later \`fy update\`, or the button in the app, takes the newest build:
 
 \`\`\`bash
 curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/${PREVIEW_TAG}/install.sh | CHANNEL=preview sh

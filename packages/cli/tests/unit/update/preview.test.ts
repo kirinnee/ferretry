@@ -89,6 +89,16 @@ describe('fy update on a preview build', () => {
     });
   });
 
+  test('a last line without its full stop gets one before the copies are counted', async () => {
+    const it = machine({
+      script: { code: 0, lines: ['✅ Ferretry is updated. The copy is at /home/anna/.ferretry-before-1'] },
+    });
+    await it.run({ yes: true, report: '/r.json' });
+    expect(it.report().message).toStartWith(
+      'Ferretry is updated. The copy is at /home/anna/.ferretry-before-1. There are 2 copies',
+    );
+  });
+
   test('a script that cannot be started is said and reported', async () => {
     const it = machine({ run: async () => Promise.reject(new Error('no bash')) });
     expect(await it.run({ yes: true, report: '/r.json' })).toBe(1);
