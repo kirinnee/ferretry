@@ -1,7 +1,12 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { ApiError, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import type { RouteHandler } from '@ferretry/kernel/manifest';
+import {
+  ApiError,
+  type CallContext,
+  decodeParameter,
+  jsonResponse,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import {
   carriedNoteId,
   type ConversationApi,

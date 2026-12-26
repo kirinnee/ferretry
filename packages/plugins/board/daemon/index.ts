@@ -28,7 +28,7 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
-import { StateModeStore, type defineModesState } from '@ferretry/plugin-conversation/contract';
+import { StateModeStore, type ModesStateFile } from '@ferretry/plugin-conversation/contract';
 import { workModeRoutes, workModeService, workOnFor } from './work-mode.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
@@ -99,7 +99,7 @@ export default implementDaemon(manifest, {
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // Work mode (per ferret): its own small file; a helper follows its lead; a switch that cannot be read counts as on.
-    const workModes = new StateModeStore(kernel.state, stateOf('modes') as ReturnType<typeof defineModesState>);
+    const workModes = new StateModeStore(kernel.state, stateOf('modes') as ModesStateFile);
     const workOn = workOnFor(workModes, ctx.needs.ferrets);
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
