@@ -373,6 +373,19 @@ describe('the updater guard — a way back only when no stored form changed', ()
       should(report.message).match(/because it changed how your data is stored/u);
     });
 
+    it('with a look that could not be made it says the start was slow and claims no cause: nothing was found changed', async () => {
+      const h = harness();
+      h.forms.lookFailure = 'a database would not open';
+      h.host.lateProbes = 9;
+      await h.run();
+      const report = h.report();
+      should(report.outcome).equal('succeeded');
+      should(report.message).match(/first start was slow/u);
+      should(report.message).not.match(/changed how your data is stored/u);
+      should(h.host.running).equal('1.3.0');
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
+    });
+
     it('with only a file ADDED it says the start was slow and claims no cause', async () => {
       const h = harness();
       h.newBuildChanges(entries => {

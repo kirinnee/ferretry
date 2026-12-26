@@ -982,7 +982,7 @@ export class DaemonUpdater {
         const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
         return await this.#commit(
           applied,
-          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow${verdict.added === true ? '' : ' because it changed how your data is stored'}`,
+          `${name} updated ${intent.current} → ${installed} in ${took}; the first start was slow${verdict.added === true || verdict.unchecked === true ? '' : ' because it changed how your data is stored'}`,
         );
       }
       // Only a look that could not be made is looked at again, with the daemon stopped; a form that CHANGED stays.

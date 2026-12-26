@@ -111,6 +111,33 @@ describe('compareForms — what counts as a changed form', () => {
   }
 });
 
+describe('compareForms — the added mark is only for a verdict that found NOTHING old changed', () => {
+  it('a changed old form AND an added database: the old form is judged first, and the verdict carries no added mark', () => {
+    const after = structuredClone(BEFORE);
+    after.entries['ferrets/registry.json'] = doc(3);
+    after.entries['mail/box.sqlite'] = db(1);
+    const verdict = compareForms(BEFORE, after);
+    should(verdict).match({ same: false, reason: /from format 2 to 3/u });
+    should(verdict).not.have.property('added');
+    should(verdict).not.have.property('unchecked');
+  });
+
+  it('a gone format, a gone database and a form stored another way carry no added mark', () => {
+    const gone = structuredClone(BEFORE);
+    delete gone.entries['ferrets/registry.json'];
+    should(compareForms(BEFORE, gone)).match({ same: false, reason: /was stored in format 2 and is gone/u });
+    should(compareForms(BEFORE, gone)).not.have.property('added');
+    const dropped = structuredClone(BEFORE);
+    delete dropped.entries['conversation/index.sqlite'];
+    should(compareForms(BEFORE, dropped)).not.have.property('added');
+    const other = structuredClone(BEFORE);
+    other.entries['ferrets/registry.json'] = db(1);
+    const verdict = compareForms(BEFORE, other);
+    should(verdict).match({ same: false, reason: /ferrets\/registry\.json is stored another way/u });
+    should(verdict).not.have.property('added');
+  });
+});
+
 describe('compareLooks — a look that was not made never passes', () => {
   it('is "could not check", never "changed", when a look is missing or unreadable', () => {
     const ok = { ok: true, look: BEFORE } as const;
