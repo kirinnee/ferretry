@@ -422,26 +422,29 @@ describe('the first run, end to end', () => {
             .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
           'the open row offers Sign in and Use an API key',
         ).toEqual(['sign-in', 'key']);
-        // Next is the one primary and it is refused while a ticked tool has no login: the refusal names the tools and leaves the flow here.
+        // THE BUTTON RULE: Next is dark while a ticked tool has no login, and one short line says what is missing; it is never pressed to be refused.
         await pageSettled(tab);
-        await tab.locator('[data-step-next]').click();
-        await tab.locator('[data-flow-commit-error]').waitFor({ state: 'visible' });
-        expect(await tab.locator('[data-flow-commit-error]').innerText(), 'Next refuses with the reason').toContain(
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is dark until both tools are signed in').toBe(
+          true,
+        );
+        expect(await tab.locator('[data-sign-in-missing]').innerText(), 'the line says what is missing').toContain(
           'Sign in to Claude Code and Codex, or press Skip for now.',
         );
-        expect(await keyOf(tab), 'the refusal leaves the flow on the sign-in').toBe('onboarding.sign-in');
+        expect(await keyOf(tab), 'the page stays on the sign-in').toBe('onboarding.sign-in');
         expect((await daemonOf(tab, A)).states['onboarding.sign-in'], 'a refused Next records nothing').toBeUndefined();
-        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and starts it at once.
+        // Claude: Sign in opens Claude's OWN flow (a link, then the code the person pastes) and has it READY as the page opens: Open and Copy link are buttons in its line.
         await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.locator('[data-claude-login-code] input').waitFor({ state: 'visible' });
+        expect(await tab.locator('[data-sign-in-open]').count(), 'Open is a button in the line').toBe(1);
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'Copy link is a button beside it').toBe(1);
         expect(
           await tab
             .locator('[data-step-progress] button, [data-step-footer] button')
             .evaluateAll(buttons => buttons.map(button => (button as HTMLButtonElement).disabled)),
-          'Back, Skip for now and Next stay enabled while a sign-in runs',
-        ).toEqual([false, false, false]);
-        await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001');
-        await tab.getByRole('button', { name: 'Finish sign-in' }).click();
+          'Back and Skip for now stay enabled while a sign-in runs; Next is dark',
+        ).toEqual([false, false, true]);
+        await tab.locator('[data-claude-login-code] input').fill('FAKE-CODE-0001#fake');
+        await tab.locator('[data-sign-in-check]').click();
         await tab.waitForFunction(
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: unknown[] } } }).__fake.daemon(
