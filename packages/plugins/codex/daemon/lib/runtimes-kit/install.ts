@@ -30,13 +30,14 @@ export function codexInstallKit(
     installer: {
       command: `download Codex ${CODEX_VERSION} from registry.npmjs.org (about ${SIZE_MB} MB on disk; size and SHA-256 are checked first; npm and Node never run)`,
       manualCommand: MANUAL_COMMAND,
-      run: async () => {
+      run: async onBytes => {
         const refusal = `The pinned Codex ${CODEX_VERSION} does not run on this machine.`;
         try {
           const done = await installPinnedCodex(
             kernel,
             { accept: async candidate => (await version(candidate)) === CODEX_VERSION, refusal },
             releases,
+            onBytes,
           );
           return done.installed ? { installed: true } : { installed: false, reason: `${done.sentence} ${YOURSELF}` };
         } catch {
