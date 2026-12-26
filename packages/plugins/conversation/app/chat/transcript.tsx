@@ -4,14 +4,13 @@ import { useTranscriptHold } from '@ferretry/app/ui';
 import { PULL_TO_PALETTE_IGNORE_ATTR } from '@ferretry/app/ui';
 import { useStickToBottom } from './use-stick-to-bottom.ts';
 import { compactionStripIndex } from './compaction-readout.ts';
-import type { PaneActivity } from '../transcript/pane-activity.ts';
 import type { ChatScrollSlot } from '@ferretry/app';
 import { agentRuns, type TranscriptEntry, transcriptItems } from './transcript-entries.ts';
 import { newTailRows, prependedAbove, prependRestoreTarget } from './transcript-follow.ts';
 import { CompactionCard, CompactionStrip } from './compaction-card.tsx';
 import { JumpToLatest } from './jump-to-latest.tsx';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
-import { InterruptedLine, LiveActivityLine } from '../transcript/live-activity.tsx';
+import { InterruptedLine } from '../transcript/live-activity.tsx';
 import { useQuoteMenu } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
@@ -34,18 +33,10 @@ export interface TranscriptProps {
   readonly onDismiss?: SendDismiss;
   /** Opens or folds a settled send's one-line note. */
   readonly onExpand?: SendExpand;
-  /** The harness's own live status line while `busy`, when its pane could be read. */
-  readonly activity?: PaneActivity | null;
-  /** The daemon's activity sentence, shown when the pane said nothing readable. */
-  readonly activityFallback?: string | null;
-  /** The working turn's start (`state.turnStateAt`), which the live line's clock runs from. */
-  readonly turnStartedAt?: string | null;
-  /** The latest live sample off the session's stream, for the live line's token counts. */
+  /** The latest live sample off the session's stream: a compaction's card, and the sentence of a turn a restart cut off. */
   readonly live?: FerretLiveActivity | null;
   /** The agent's own name, which every assistant row is labelled with instead of a harness or account. */
   readonly agentName?: string;
-  /** The live line is drawn elsewhere (beside the agenda pill above the composer), so not at the foot of the log. */
-  readonly liveInRow?: boolean;
   /** The agenda row's slot for the Jump-to-latest pill (`AgendaLine`): with it the transcript keeps no pill row. */
   readonly jumpHost?: HTMLElement | null;
   /**
@@ -95,19 +86,15 @@ export function Transcript({
   onSubmit,
   onDismiss,
   onExpand,
-  activity = null,
-  activityFallback = null,
-  turnStartedAt = null,
   live = null,
   agentName,
-  liveInRow = false,
   jumpHost = null,
   pinSignal = 0,
   readingPosition,
   history,
 }: TranscriptProps) {
   const hold = useTranscriptHold();
-  const shown = useHeldStill({ entries, busy, activity, activityFallback, turnStartedAt, live }, hold);
+  const shown = useHeldStill({ entries, busy, live }, hold);
   const items = transcriptItems(shown.entries);
   const runs = agentRuns(items);
   // The text still arriving is the last ASSISTANT item, not the last row: a message the owner queued mid-stream sits after it.
@@ -254,15 +241,7 @@ export function Transcript({
             <CompactionStrip compaction={compaction} />
           ) : null}
           {compaction?.phase === 'running' ? <CompactionCard compaction={compaction} /> : null}
-          {shown.busy && !liveInRow && compaction?.phase !== 'running' ? (
-            <LiveActivityLine
-              activity={shown.activity}
-              fallback={shown.activityFallback}
-              live={shown.live}
-              turnStartedAt={shown.turnStartedAt}
-            />
-          ) : null}
-          {/* The turn a restart cut off is said in the live line's place: no turn is working, so nothing else would show it. */}
+          {/* The working line stands at the box (the dock's work place); here only the turn a restart cut off is said: no turn is working, so nothing else would show it. */}
           {shown.busy ? null : <InterruptedLine live={shown.live} />}
         </div>
       </div>

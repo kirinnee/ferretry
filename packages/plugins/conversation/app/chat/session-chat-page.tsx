@@ -67,7 +67,7 @@ import { pendingCardId } from '../questions/question-pick-model.ts';
 import { QuestionPickContext, type QuestionPickRequest, type QuestionPickValue } from '../questions/question-pick.tsx';
 import { ChatSearch, type ChatSearchPort } from '../search/chat-search.tsx';
 import { displayCallsign, isRecordedHarness } from '@ferretry/core-ferrets/contract';
-import { usePaneActivity } from '../transcript/live-activity.tsx';
+import { LiveActivityLine, usePaneActivity } from '../transcript/live-activity.tsx';
 import { paneFrameReader } from '../transcript/pane-frame-reader.ts';
 import { sessionTurn } from '../transcript/session-activity.ts';
 import { ChatTurnContext, useChatTurnReading } from './chat-turn-context.ts';
@@ -563,10 +563,7 @@ export function SessionChatPage({
             <McpAppMountScope.Provider value={mcpApps}>
               <QuestionPickContext.Provider value={lentPick}>
                 <Transcript
-                  activity={pane.activity}
-                  activityFallback={session.state.activity ?? null}
                   live={liveSample}
-                  turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
                   agentName={agentName}
                   busy={busy}
                   daemonId={daemonId}
@@ -678,7 +675,18 @@ export function SessionChatPage({
                 <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
               )}
               {/* THE DOCK'S WORK PLACE: over the box, under every notice; an item's box draws none (the item's page owns what stands over it). */}
-              {askId === undefined ? <DockWorkPlace /> : null}
+              {askId === undefined ? (
+                <DockWorkPlace>
+                  {busy && !compacting ? (
+                    <LiveActivityLine
+                      activity={pane.activity}
+                      fallback={session.state.activity ?? null}
+                      live={liveSample}
+                      turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+                    />
+                  ) : null}
+                </DockWorkPlace>
+              ) : null}
               {composerSlot(
                 <Composer
                   busy={busy}

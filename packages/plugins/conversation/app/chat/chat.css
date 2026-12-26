@@ -1628,6 +1628,27 @@ button.fy-receipt {
   overflow: hidden;
   padding: 0 4px;
 }
+/* THE WORK LINE: the one live line (live-activity.tsx), one line high and never wrapping. A narrow box drops the token counts first
+   ("Mulling 11 s" stays); the verb is cut by an ellipsis only after that. */
+.fy-dock-work .fy-live-activity {
+  align-items: center;
+  flex: 1 1 auto;
+  margin: 0;
+}
+.fy-dock-work .fy-live-activity-mark {
+  translate: none;
+}
+.fy-dock-work .fy-live-activity-text {
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 359px) {
+  .fy-live-activity-counts {
+    display: none;
+  }
+}
 /* The row under the box: model, effort, context, quota and the key hint, small and quiet. */
 .fy-composer-actions {
   align-items: center;
