@@ -1596,6 +1596,8 @@ const AgendaSnapshotObjectSchema = z.object({
   updatedAt: InstantSchema,
   /** Writing advice for the item just raised or edited; present only on that response. */
   warnings: z.array(z.string().trim().min(1).max(MAX_AGENDA_WARNING_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
+  /** Only in the answer to an `add`: the id of what was added, so a command can name it. */
+  added: AgendaIdSchema.optional(),
   /** What the daemon did to the request that the caller should know, not advice on its writing (a task link left off). */
   notes: z.array(z.string().trim().min(1).max(MAX_AGENDA_DETAIL_LENGTH)).max(MAX_AGENDA_WARNINGS).optional(),
   /**

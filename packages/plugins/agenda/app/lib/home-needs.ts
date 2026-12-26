@@ -59,10 +59,10 @@ export interface HomeNeedLine {
 const plural = (count: number, one: string, many: string, cut = false): string =>
   cut ? `${countLabel(count, true)} ${many}` : `${String(count)} ${count === 1 ? one : many}`;
 
-/** The oldest ask, with the number first when there are several ("2 questions. <oldest>"): a phone cuts the END of a line. */
+/** The oldest ask, with the number first when there are several ("2 waiting. <oldest>": questions, commands or notices): a phone cuts the END of a line. */
 const whyOf = (ask: string, count: number): string => {
   const first = ask.trim() === '' ? 'It has a question for you.' : ask.trim();
-  return count > 1 ? `${String(count)} questions. ${first}` : first;
+  return count > 1 ? `${String(count)} waiting. ${first}` : first;
 };
 
 /** The ferrets that ask, one line each (`nameOf` says who, or `undefined` while the list has not named it). */
@@ -77,7 +77,7 @@ const ferretLines = (
     tone: 'accent',
     title: nameOf(ferret.ferret) ?? UNNAMED_FERRET,
     why: whyOf(ferret.ask, ferret.count),
-    act: 'Answer',
+    act: ferret.onlyTells ? 'Look' : 'Answer',
     to: { kind: 'ask', ferret: ferret.ferret, ask: ferret.first },
   }));
   const rest = ferrets.length - shown.length;
@@ -185,9 +185,10 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
         !isSignIn(row) &&
         !repeated.has(row.id) &&
         !(options.loginsDraws && isEndedLogin(row)) &&
-        (row.type === 'notice' || groupOf(row) === 'needs-you'),
+        // A notice that only tells, or was there before notices counted, is under Updates; a computer that does not say so keeps today's line.
+        (groupOf(row) === 'needs-you' || (row.type === 'notice' && row.noticeAs === undefined)),
     )
-    // Questions first, notices after (a notice asks nothing); newest first inside each.
+    // Questions first, notices after (a notice wants only a Got it); newest first inside each.
     .sort(
       (a, b) =>
         Number(a.type === 'notice') - Number(b.type === 'notice') ||
@@ -196,7 +197,7 @@ const machineLines = (rows: readonly AskRow[], options: HomeNeedOptions): readon
     );
   const shown: HomeNeedLine[] = own.slice(0, HOME_NEEDS_CAP).map(row => ({
     key: `machine:${row.id}`,
-    tone: row.type === 'notice' ? 'quiet' : 'accent',
+    tone: groupOf(row) === 'needs-you' ? 'accent' : 'quiet',
     title: row.title,
     // A notice asks nothing: when its words only repeat the title it has no small line at all; a question keeps its filler.
     why: row.type === 'notice' ? summaryOf(row) : (summaryOf(row) ?? 'This computer is waiting for you.'),

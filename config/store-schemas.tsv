@@ -21,6 +21,7 @@ acp:tool-ids/*.json	json	1	0	ddf50fb452218619d62df361e406e96179d8b08bb4b0ccfb138
 acp:transcripts/*.jsonl	jsonl	1	0	b1a0930f784288eb5f9b7e8426c7dbb27508117824ab465e3164e6181c77176e	initial
 agenda:buzzes.jsonl	jsonl	1	0	54ad4100dce68434ccddead8a8814cc85e4ce5c326f4009b6a94f500d880ab8d	initial
 agenda:modes.json	json	1	0	86d6fdccc6a0f51b748d1580d1886c3d00f9ed4916d5807cd231a65b3a18828e	initial
+agenda:notices.json	json	1	0	6b90b9e40bf4b8cabe2bc2d12eb637950b749a0d90e493ed89436587ce92ec23	initial
 agenda:nudges.json	json	1	0	c08e4d145d733e62e7ba14a7224dcb7f1842b3dfddce9a7644d680cd49d5ef3a	initial
 agenda:rest-nudges.json	json	1	0	b08ec641ae8370009a01c8154e97c3a38123cec287bb1c64c52f34f90b54ce04	initial
 agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7fa1a7a9f24	initial

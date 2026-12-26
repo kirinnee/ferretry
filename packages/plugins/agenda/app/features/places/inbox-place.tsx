@@ -11,15 +11,18 @@ import { useJustAsked } from '../../hooks/use-just-asked.ts';
 import { agendaInPlace, ROUND_CHANGED, shownReply } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useFresh } from '../../hooks/use-fresh.ts';
+import { useSeenRows } from '../../hooks/use-seen-notices.ts';
 import { CHANGED_SINCE } from '../../lib/ask-answers.ts';
+import { manyFlags } from '../../lib/group-asks.ts';
 import { refusedFirst } from '../../lib/refused-first.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
-import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer } from '../../lib/places.ts';
+import { CLOSED_QUERY, doneOf, type InboxFilter, inboxRows, inPlaceAnswer, olderNotices } from '../../lib/places.ts';
 import type { RequestsFeed } from './requests-feed.ts';
 import type { TopicsSnapshot } from '../../lib/topic-index.ts';
 import { answeredWord } from '../agenda/answered-by.ts';
 import { useRowMenu } from '../agenda/row-menu.tsx';
 import { InboxRow } from './inbox-row.tsx';
+import { NoticePile } from './notice-pile.tsx';
 import { PlaceStatus } from './place-status.tsx';
 import { RefusedAnswers } from './refused-answers.tsx';
 
@@ -42,6 +45,18 @@ const EMPTY_BESIDE_REQUESTS: Readonly<Record<InboxFilter, string>> = {
 const NOT_ALL_DONE = {
   yes: 'A ferret just asked something. If it still needs you in a minute, it shows here.',
   unknown: 'Checking what needs you…',
+} as const;
+
+const OLDER = {
+  kind: 'older',
+  title: 'Older notices',
+  hint: 'From before notices counted. They are not in your number.',
+} as const;
+const FLAGS = {
+  kind: 'flags',
+  title: 'The Warden looked at ferrets',
+  hint: 'They count as one. Open it to see each.',
+  folded: true,
 } as const;
 
 export function InboxPlace({
@@ -79,7 +94,15 @@ export function InboxPlace({
   const { outbox } = runtime.answers;
   const allRefusals = useSyncExternalStore(outbox.subscribe, outbox.refusals, outbox.refusals);
   const kept = useMemo(() => allRefusals.filter(each => each.daemonId === daemon), [allRefusals, daemon]);
-  const rows = filter === 'done' ? doneOf(closed.list.rows) : refusedFirst(inboxRows(open.list.rows, filter), kept);
+  const rows =
+    filter === 'done'
+      ? doneOf(closed.list.rows, open.list.held ? [] : open.list.rows)
+      : refusedFirst(inboxRows(open.list.rows, filter), kept);
+  const piled = filter === 'updates' ? olderNotices(rows) : filter === 'needs' ? manyFlags(rows) : [];
+  const current = piled.length === 0 ? rows : rows.filter(row => !piled.includes(row));
+  const box = useRef<HTMLElement | null>(null);
+  const told = rows.flatMap(row => (row.noticeAs === 'told' ? [`${row.id}:${String(row.version)}`] : [])).join(',');
+  useSeenRows(runtime, box, told, filter === 'updates');
   const sortKey = rows.map(each => each.id).join(',');
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows are compared by their ids
   useEffect(() => {
@@ -152,8 +175,25 @@ export function InboxPlace({
     [runtime, daemon, topics, onStale, moved],
   );
 
+  const drawn = (row: AskRow) => (
+    <InboxRow
+      answer={filter === 'done' ? undefined : offered(row)}
+      answeredBy={answeredWord(row, open.names)}
+      from={ferretLabel(open.names, row.from)}
+      held={showing.list.held}
+      key={row.id}
+      menu={doorOf(row)}
+      onAnswer={answer}
+      onOpen={onOpen}
+      onOpenTopic={onOpenTopic}
+      refused={refusedOf(row.id)}
+      row={row}
+      topic={topicRows.get(topics.topicOfAgenda.get(row.id) ?? '')}
+    />
+  );
+
   return (
-    <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox">
+    <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox" ref={box}>
       <RefusedAnswers
         onSeen={id => outbox.dismissRefusal(id)}
         // Only what no row can say: the item was closed or answered elsewhere meanwhile, so it stands in no list.
@@ -171,23 +211,23 @@ export function InboxPlace({
         pose={notDone !== undefined || !requests.clear ? undefined : filter === 'needs' ? 'cheer' : 'sit'}
       />
       <ul className="fy-asks__rows" inert={fresh}>
-        {rows.map(row => (
-          <InboxRow
-            answer={filter === 'done' ? undefined : offered(row)}
-            answeredBy={answeredWord(row, open.names)}
-            from={ferretLabel(open.names, row.from)}
-            held={showing.list.held}
-            key={row.id}
-            menu={doorOf(row)}
-            onAnswer={answer}
-            onOpen={onOpen}
-            onOpenTopic={onOpenTopic}
-            refused={refusedOf(row.id)}
-            row={row}
-            topic={topicRows.get(topics.topicOfAgenda.get(row.id) ?? '')}
-          />
-        ))}
+        {current.map(drawn)}
       </ul>
+      {filter === 'updates' || filter === 'needs' ? (
+        <NoticePile
+          cut={typeof open.list.next === 'string'}
+          held={open.list.held}
+          // One pile for each filter: what one said is not said under the other.
+          key={filter}
+          rows={piled}
+          runtime={runtime}
+          {...(filter === 'updates' ? OLDER : FLAGS)}
+        >
+          <ul className="fy-asks__rows" inert={fresh}>
+            {piled.map(drawn)}
+          </ul>
+        </NoticePile>
+      ) : null}
       {menu}
       {typeof showing.list.next === 'string' && !showing.list.held ? (
         <button

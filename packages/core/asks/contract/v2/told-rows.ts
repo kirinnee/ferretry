@@ -12,8 +12,6 @@ import { oneOffHash } from './topics.ts';
 
 /** How the raise key of a notice begins that its ferret sent with `fy notify --no-ack`. Only the route makes one. */
 const NO_ACK = 'told:';
-/** Who raises what a ferret sends: Asks' own route. A plugin that copies the key says nothing by it. */
-const NOTICES_OF_FERRETS = 'asks';
 
 /** The raise key of a ferret's notice that needs no Got it: one for each request, so a retry finds its own. */
 export const toldKey = (ferret: string, requestId: string): string =>
@@ -30,13 +28,21 @@ const TOLD_KEYS: Readonly<Record<string, readonly string[]>> = {
 const fits = (key: string, pattern: string): boolean =>
   pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : key === pattern;
 
-/** A list row's field for an open notice that only tells; nothing for any other row. */
-export function toldFlag(facts: RequestRowFacts & Pick<AskRow, 'state'>): Pick<AskRow, 'told'> {
-  const { type, state, raisedBy, raiser, raiseKey } = facts;
-  if (type !== 'notice' || state !== 'open' || raiseKey === null || requestMark(facts) !== undefined) return {};
+/**
+ * Whether being SEEN ends it. A notice with one key for life (a ferret's own, a word about a rule) has nobody who comes back to it, so it ends:
+ * open for ever it would count to the twenty its ferret may hold. A notice its raiser keeps current stays open until the raiser ends it.
+ */
+export const endsWhenSeen = (raiseKey: string | undefined): boolean =>
+  raiseKey !== undefined && (raiseKey.startsWith(NO_ACK) || raiseKey.startsWith('rule-notice:'));
+
+/** A row's field for a notice that only tells, also once it is over; nothing for any other row. */
+export function toldFlag(facts: RequestRowFacts & { readonly from: string | null | undefined }): Pick<AskRow, 'told'> {
+  const { type, raisedBy, raiser, raiseKey, from } = facts;
+  if (type !== 'notice' || raiseKey === null || requestMark(facts) !== undefined) return {};
   const told =
     raisedBy === 'agent'
-      ? raiser === NOTICES_OF_FERRETS && raiseKey.startsWith(NO_ACK)
+      ? // What a ferret sends is kept under its own name: a plugin that copies the key says nothing by it.
+        raiser === from && raiseKey.startsWith(NO_ACK)
       : raisedBy === 'daemon' && TOLD_KEYS[raiser]?.some(pattern => fits(raiseKey, pattern)) === true;
   return told ? { told: true } : {};
 }

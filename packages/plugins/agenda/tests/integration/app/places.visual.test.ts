@@ -160,6 +160,67 @@ check(
       expect(run.errors).toEqual([]);
     }),
 );
+const noticesSent = `(window.noticesSent ?? []).map(each => [each.act, each.asks.map(ask => ask.id)])`;
+for (const [width, mode] of [
+  [390, 'light'],
+  [1280, 'dark'],
+] as const)
+  check(
+    `a notice waits after the question, one that only tells is seen by being looked at, the older ones go by one press, at ${width}`,
+    () =>
+      scene.open({ width, scheme: mode }, async (page, run) => {
+        const ids = async () =>
+          await page.$$eval('[data-ask]', nodes => nodes.map(node => node.getAttribute('data-ask')));
+        await run.goto(`/?theme=watercolour-${mode}&style=paint&place=inbox&notices=1`);
+        await page.waitForSelector('[data-ask="A51"] [data-row-answer]');
+        expect(await ids(), 'the question first, then the Got its').toEqual(['A50', 'A51', 'A52']);
+        expect(await page.textContent('[data-inbox-filter="needs"]')).toBe('Needs you 3');
+        await settled(page);
+        await run.shot(page, `notices-needs-you-${width}`);
+        await page.click('[data-inbox-filter="updates"]');
+        await page.waitForSelector('[data-notice-pile="older"]');
+        expect(await ids()).toEqual(['A70', 'A71', 'A80', 'A81', 'A82']);
+        expect(await page.$('[data-ask="A70"] [data-row-answer]'), 'nothing to press on it').toBeNull();
+        await settled(page);
+        await run.shot(page, `notices-updates-${width}`);
+        await page.click('[data-inbox-filter="done"]');
+        await page.waitForSelector('[data-ask="A70"] [data-row-state]');
+        expect(await page.evaluate(noticesSent), 'both were on the screen, and then left').toEqual([
+          ['seen', ['A70', 'A71']],
+        ]);
+        expect(await page.textContent('[data-ask="A70"] [data-row-state]')).toBe('Seen');
+        await settled(page);
+        await run.shot(page, `notices-done-${width}`);
+        await page.click('[data-inbox-filter="updates"]');
+        await page.click('[data-notice-pile-got-it]');
+        await page.waitForSelector('[data-notice-pile]', { state: 'detached' });
+        expect(await ids()).toEqual([]);
+        expect(run.errors).toEqual([]);
+      }),
+  );
+check(
+  'a told row below the edge of the screen is not seen, and six notices of the Warden about ferrets are one row',
+  () =>
+    scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
+      await run.goto('/?theme=watercolour-light&style=paint&place=inbox&notices=1&many=1&flags=1');
+      await page.waitForSelector('[data-notice-pile="flags"]');
+      expect(await page.textContent('[data-inbox-filter="needs"]')).toBe('Needs you 4');
+      await settled(page);
+      await run.shot(page, 'notices-flags-390');
+      await page.click('[data-notice-pile-open]');
+      await page.waitForSelector('[data-ask="A60"]');
+      await page.click('[data-inbox-filter="updates"]');
+      await page.waitForSelector('[data-ask="A113"]');
+      await settled(page);
+      await page.click('[data-inbox-filter="needs"]');
+      await page.waitForFunction('(window.noticesSent ?? []).length > 0');
+      const sent = (await page.evaluate(noticesSent)) as [string, string[]][];
+      expect(sent.map(([act]) => act)).toEqual(['seen']);
+      expect(sent[0]?.[1]).toContain('A70');
+      expect(sent[0]?.[1], 'the last one stood below the screen').not.toContain('A113');
+      expect(run.errors).toEqual([]);
+    }),
+);
 check('without any Request there is no second heading', () =>
   scene.open({ width: 390, scheme: 'light' }, async (page, run) => {
     await run.goto('/?theme=studio-light&place=inbox&norequests=1');

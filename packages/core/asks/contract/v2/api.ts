@@ -13,7 +13,7 @@ import type {
 import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
-import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { AnswerMeta, AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { RulesRead } from '../rules.ts';
 import type { AgendaRaise } from './item-page.ts';
 import type { OwnerDecision } from './questions.ts';
@@ -217,7 +217,7 @@ export interface AsksApiV2 {
     | ((topic: AskRef, autonomy: 'own' | 'ask', proof: { answerId: string }, meta: RequestMeta) => Promise<void>)
     | undefined;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
-  answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
+  answer(ref: AskRef, answer: AnswerInput, meta: AnswerMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
   close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
   /**

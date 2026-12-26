@@ -114,6 +114,18 @@ describe('the lines Agenda draws', () => {
     expect(lines.map(line => line.title)).toEqual(['Pick a disk', 'Pick a disk too', 'Nothing to do here']);
   });
 
+  it('draws a notice of the machine only while it waits for a Got it: told, older and seen ones are under Updates and Done', () => {
+    const own = (n: number, noticeAs: 'counts' | 'told' | 'seen' | 'old') =>
+      row(n, { from: undefined, type: 'notice', noticeAs, title: noticeAs });
+    const lines = homeNeedLines([own(1, 'counts'), own(2, 'told'), own(3, 'seen'), own(4, 'old')], name);
+    expect(lines.map(line => [line.title, line.tone])).toEqual([['counts', 'accent']]);
+  });
+
+  it('has Look, not Answer, for a ferret that only told something', () => {
+    const lines = homeNeedLines([row(1, { type: 'notice', noticeAs: 'counts', title: 'It is live' })], name);
+    expect(lines.map(line => [line.why, line.act])).toEqual([['It is live', 'Look']]);
+  });
+
   it('is one line per ferret, naming its oldest ask and how many more', () => {
     const lines = homeNeedLines(
       [
@@ -126,7 +138,7 @@ describe('the lines Agenda draws', () => {
     );
     expect(lines.map(line => [line.title, line.why, line.act])).toEqual([
       ['Zoe', 'Approve it', 'Answer'],
-      ['Ms-98', '2 questions. Pick a size', 'Answer'],
+      ['Ms-98', '2 waiting. Pick a size', 'Answer'],
     ]);
   });
 

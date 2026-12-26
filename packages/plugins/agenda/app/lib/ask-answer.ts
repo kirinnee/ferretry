@@ -56,7 +56,7 @@ export interface AskAnswer {
   readonly body: (text: string) => AnswerBody;
 }
 
-type AnswerSource = Pick<AskRow, 'id' | 'type' | 'from' | 'about'> & {
+type AnswerSource = Pick<AskRow, 'id' | 'type' | 'from' | 'about' | 'told'> & {
   readonly options?: AskFull['options'];
   readonly version?: number;
 };
@@ -99,6 +99,8 @@ export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
     answer(key, label, primary, false, resolveWith(source, response));
   // An agenda (or a topic) is answered in its own round, read from its own route: no generic answer stands for it, whoever raised it.
   if (source.type === 'agenda' || source.type === 'topic') return [];
+  // A notice that only tells has nothing to press: it goes once it was seen.
+  if (source.told === true) return [];
   if (isMachineAsk(source)) return [resolve('done', source.type === 'notice' ? 'Got it' : 'Done', true)];
   switch (source.type) {
     case 'notice':

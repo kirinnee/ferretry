@@ -57,6 +57,12 @@ describe('fy notify', () => {
     expect(loud.out.join('')).toMatch(/phone buzzes/u);
   });
 
+  test('says the id the machine gave it', async () => {
+    const named = world({ 'POST /v1/ferrets/:ferretId/agenda': { added: 'A12' } });
+    await named.verb('notify', { args: ['It is live'], options: { ferret: 'f1' } });
+    expect(named.out.join('')).toBe('Sent. It is on the agenda as ^A12.\n');
+  });
+
   test('--no-ack says that the owner has nothing to press; with --buzz it is refused before anything is sent', async () => {
     const told = world({ 'POST /v1/ferrets/:ferretId/agenda': {} });
     expect(await told.verb('notify', { args: ['Build is green'], options: { ferret: 'f1', ack: false } })).toBe(0);

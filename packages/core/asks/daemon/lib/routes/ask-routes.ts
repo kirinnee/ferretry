@@ -895,7 +895,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       created === undefined || caller === undefined
         ? []
         : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
-    return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
+    return jsonResponse({ ...snapshot, added: ref, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 
   /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */

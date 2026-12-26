@@ -329,6 +329,28 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+/* A pile of notices that stands as one row until it is opened: its heading is the press. */
+.fy-notice-pile {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.fy-notice-pile > ul {
+  justify-self: stretch;
+}
+.fy-notice-pile__open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {
   position: relative;

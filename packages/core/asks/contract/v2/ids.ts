@@ -46,6 +46,10 @@ export const RequestMetaSchema = z.strictObject({
 });
 export type RequestMeta = z.infer<typeof RequestMetaSchema>;
 
+/** An answer's options. `quiet`: the ferret that raised it is not told; a look, or one press on many old notices, must not wake anybody. */
+export const AnswerMetaSchema = RequestMetaSchema.extend({ quiet: z.literal(true).optional() });
+export type AnswerMeta = z.infer<typeof AnswerMetaSchema>;
+
 /**
  * A raise's options: the request meta, plus the escalation key and its mode (PLAN §4).
  *

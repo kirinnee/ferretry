@@ -5,17 +5,17 @@ import { RaiseKeySchema, toldFlag, toldKey } from '../../contract/v2/index.ts';
 type Facts = Parameters<typeof toldFlag>[0];
 const facts = (raiser: string, raiseKey: string | null, extra: Partial<Facts> = {}): Facts => ({
   type: 'notice',
-  state: 'open',
   raisedBy: 'daemon',
   raiser,
   raiseKey,
+  from: null,
   ...extra,
 });
 
 describe('toldFlag', () => {
   test('a ferret’s notice sent with --no-ack, a word about a rule and three notices of the Warden only tell', () => {
     for (const each of [
-      facts('asks', toldKey('f1', 'r1'), { raisedBy: 'agent' }),
+      facts('f1', toldKey('f1', 'r1'), { raisedBy: 'agent', from: 'f1' }),
       facts('asks', 'rule-notice:f1:ended:r2:2026-12-26'),
       facts('warden', 'warden:outage'),
       facts('warden', 'warden:machine-reading'),
@@ -26,7 +26,7 @@ describe('toldFlag', () => {
 
   test('what stopped, what costs and what he must change waits for him; so does a raiser nobody thought of', () => {
     for (const each of [
-      facts('asks', null, { raisedBy: 'agent' }),
+      facts('f1', null, { raisedBy: 'agent', from: 'f1' }),
       facts('usage', 'budget:work:daily:2026-12-26T08:00:00.000Z:h500'),
       facts('logins', 'logins.limit:work'),
       facts('warden', 'warden:settings-unread'),
@@ -37,8 +37,8 @@ describe('toldFlag', () => {
       facts('warden', 'f.f1.warden:ask:idle'),
       facts('warden', 'w-0123456789012345678901234567890123456789'),
       facts('garden', 'garden:hello'),
-      // The key of a --no-ack notice says it only on what a ferret sent through Asks' own route.
-      facts('garden', toldKey('f1', 'r1'), { raisedBy: 'agent' }),
+      // The key of a --no-ack notice says it only on what a ferret sent itself.
+      facts('garden', toldKey('f1', 'r1'), { raisedBy: 'agent', from: 'f1' }),
       facts('asks', toldKey('f1', 'r1')),
       facts('asks', toldKey('f1', 'r1'), { raisedBy: 'human' }),
       facts('asks', 'rule-notice:f1:ended:r2:2026-12-26', { raisedBy: 'agent' }),
@@ -46,11 +46,10 @@ describe('toldFlag', () => {
       expect([each.raiseKey, toldFlag(each)]).toEqual([each.raiseKey, {}]);
   });
 
-  test('never a task, a Request or what is over', () => {
+  test('never a task or a Request', () => {
     expect(toldFlag(facts('warden', 'warden:outage', { type: 'task' }))).toEqual({});
-    expect(toldFlag(facts('asks', toldKey('f1', 'r1'), { type: 'task', raisedBy: 'agent' }))).toEqual({});
+    expect(toldFlag(facts('f1', toldKey('f1', 'r1'), { type: 'task', raisedBy: 'agent', from: 'f1' }))).toEqual({});
     expect(toldFlag(facts('logins', 'logins.login-ended:work'))).toEqual({});
-    expect(toldFlag(facts('warden', 'warden:outage', { state: 'dismissed' }))).toEqual({});
   });
 
   test('the key of a --no-ack notice is one for each request of each ferret, and a raise key', () => {
