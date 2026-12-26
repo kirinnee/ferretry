@@ -13,7 +13,7 @@ afterEach(async () => {
   view = undefined;
 });
 
-const start = async () => {
+const start = async (holding?: { current: ReadonlySet<string> }) => {
   const answers: { readonly give: (list: unknown) => void; readonly fail: (error: Error) => void }[] = [];
   const listeners: (() => void)[] = [];
   const client = {
@@ -26,8 +26,10 @@ const start = async () => {
     }) as never,
   };
   let reload: () => Promise<void> = async () => undefined;
+  let settled: () => void = () => undefined;
   function Page() {
-    const [state, again] = useLoginReads(client);
+    const [state, again, settle] = useLoginReads(client, holding);
+    settled = settle;
     reload = again;
     if (state.kind !== 'ready') return <p>{state.kind}</p>;
     return <p>{state.list.logins.map(each => `${each.id} ${each.usage.fiveHour.usedPercent}`).join(', ')}</p>;
@@ -49,8 +51,43 @@ const start = async () => {
       ),
     fail: (read: number) => interact(() => must(answers[read], `read ${read}`).fail(new Error('gone'))),
     reads: () => answers.length,
+    /** Answer a read with several logins at once (id, used percent). */
+    answerAll: (read: number, ...rows: readonly (readonly [string, number])[]) =>
+      interact(() =>
+        must(answers[read], `read ${read}`).give(
+          loginList(
+            ...rows.map(([id, usedPercent]) => login({ id, usage: { fiveHour: { usedPercent }, weekly: {} } })),
+          ),
+        ),
+      ),
+    settle: () => interact(() => settled()),
   };
 };
+
+describe('a read in the background brings a login that was added or removed', () => {
+  it('adds a login the page does not hold yet, and leaves the shown ones where they are', async () => {
+    const page = await start();
+    await page.answerAll(0, ['one', 10], ['two', 20]);
+    await page.changed();
+    await page.answerAll(1, ['one', 15], ['two', 25], ['three', 5]);
+    expect(page.shows()).toBe('one 15, two 25, three 5');
+    expect(page.reads()).toBe(2);
+  });
+
+  it('takes away a login the machine no longer has, unless its page or a box of its card is open', async () => {
+    const holding = { current: new Set<string>(['two']) } as { current: ReadonlySet<string> };
+    const page = await start(holding);
+    await page.answerAll(0, ['one', 10], ['two', 20], ['three', 30]);
+    await page.changed();
+    await page.answerAll(1, ['one', 10]);
+    // `three` is gone; `two` stays while it is open, keeping what it showed.
+    expect(page.shows()).toBe('one 10, two 20');
+    // Leaving the page is the moment the held-back change is shown.
+    holding.current = new Set();
+    await page.settle();
+    expect(page.shows()).toBe('one 10');
+  });
+});
 
 describe('reads of the logins that overlap', () => {
   it('an older whole list that arrives late never replaces the newer one', async () => {
