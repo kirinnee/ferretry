@@ -36,7 +36,8 @@ export function installingWords(
         rows.length === 1 && what.byName && only !== undefined
           ? `${only.label} is ready`
           : `Your ${what.plural} are ready`,
-      line: 'All ready.',
+      // Nothing under "Your coding agents are ready": the page goes on by itself.
+      line: '',
       pose: 'cheer',
     };
   return {

@@ -1306,7 +1306,9 @@ describe('the installing page', () => {
     view = undefined;
     await mountPage(options);
     await settle(80);
-    expect(view?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
+    // (`view` is assigned inside mountPage: the compiler still reads it as the undefined of the line above)
+    const again = view as unknown as { container: HTMLElement } | undefined;
+    expect(again?.container.querySelector('[data-install-item="codex"]')?.getAttribute('data-install-stage')).toBe(
       'installing',
     );
     expect(installs).toBe(0);
@@ -1355,7 +1357,7 @@ describe('the installing page', () => {
     expect(sent).toEqual([['codex', 'fourth'], ['fourth']]);
   });
 
-  it('all ready: the line says "All ready." and the page goes on by itself, once', async () => {
+  it('all ready: the title says so, NO line stands under it (CHANGED ROW: it said "All ready."), and the page goes on by itself, once', async () => {
     let finished = false;
     const { calls } = await mountPage({
       list: async () =>
@@ -1369,7 +1371,7 @@ describe('the installing page', () => {
     expect(calls).not.toContain('next');
     finished = true;
     await settle(300);
-    expect(words()).toContain('All ready.');
+    expect(words()).toBe('Your coding agents are ready|');
     expect(calls.filter(call => call === 'next')).toEqual(['next']);
   });
 
@@ -1491,7 +1493,59 @@ describe('the ways out of the installing page', () => {
     expect(calls.filter(call => call === 'next')).toEqual(['next']);
   });
 
-  it('refused because somebody else installs: when that one has ended the page starts the asked tool itself, once, and says "All ready." only when it is here', async () => {
+  it("a failure of SOMEBODY ELSE's install that this page only saw: Go on without (or Choose another) takes it away too, and it does not come back", async () => {
+    let failed = false;
+    const sentence = 'Fourth could not be installed: needs admin.';
+    const { calls, memory } = await mountPage({
+      list: async () => THREE,
+      hosts: THREE_HOSTS,
+      readProgress: async () =>
+        failed
+          ? { running: false, items: [step('fourth', 'failed', { sentence })] }
+          : { running: true, items: [step('fourth', 'installing')] },
+    });
+    await settle(60);
+    failed = true;
+    await settle(60);
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-item="fourth"][data-install-stage="failed"]')).not.toBeNull();
+    const leave = view?.container.querySelector('[data-install-go-on="fourth"]');
+    expect(leave?.textContent).toBe('Go on without Fourth');
+    await interact(() => (leave as HTMLElement).click());
+    await settle(60);
+    await settle(60);
+    expect(String(memory.agentsOn).split(',')).not.toContain('fourth');
+    expect(calls.filter(call => call === 'next')).toEqual(['next']);
+    expect(view?.container.querySelector('[data-install-item="fourth"]')).toBeNull();
+  });
+
+  it('the same with no other agent here: Choose another takes the seen failure away and the list comes back', async () => {
+    let failed = false;
+    const sentence = 'Fourth could not be installed: needs admin.';
+    const { calls, memory } = await mountPage({
+      list: async () => [{ ...CLAUDE, install: { found: false, reason: 'not here' } }, CODEX_MISSING, FOURTH],
+      hosts: THREE_HOSTS,
+      readProgress: async () =>
+        failed
+          ? { running: false, items: [step('fourth', 'failed', { sentence })] }
+          : { running: true, items: [step('fourth', 'installing')] },
+    });
+    await settle(60);
+    failed = true;
+    await settle(60);
+    await settle(60);
+    const leave = view?.container.querySelector('[data-install-go-on="fourth"]');
+    expect(leave?.textContent).toBe('Choose another');
+    await interact(() => (leave as HTMLElement).click());
+    await settle(60);
+    await settle(60);
+    expect(String(memory.agentsOn).split(',')).not.toContain('fourth');
+    expect(calls).not.toContain('next');
+    expect(view?.container.querySelector('[data-installing-view]')).toBeNull();
+    expect(view?.container.querySelector('[data-choice]')).not.toBeNull();
+  });
+
+  it('refused because somebody else installs: when that one has ended the page starts the asked tool itself, once, and is ready only when it is here', async () => {
     let other = false;
     let codexHere = false;
     const sent: string[][] = [];

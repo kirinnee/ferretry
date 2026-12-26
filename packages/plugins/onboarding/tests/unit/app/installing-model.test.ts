@@ -18,11 +18,11 @@ describe('the heading, the line and the ferret', () => {
       'Installing your tools',
     );
   });
-  it('asks for patience, and says "All ready." when everything is ready', () => {
+  it('asks for patience, and has no line when everything is ready', () => {
     expect(installingWords([row('installing')], what).line).toBe(
       'This can take a few minutes. You do not have to do anything.',
     );
-    expect(installingWords([row('done'), row('done')], what).line).toBe('All ready.');
+    expect(installingWords([row('done'), row('done')], what).line).toBe('');
     // and the title says so too, not "Installing..."
     expect(installingWords([row('done'), row('done')], what).title).toBe('Your coding agents are ready');
     expect(installingWords([row('done')], what).title).toBe('Codex is ready');
