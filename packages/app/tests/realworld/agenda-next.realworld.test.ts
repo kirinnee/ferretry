@@ -95,6 +95,24 @@ const openItem = async (id: string, ready = '[data-answer="choice-0"]:not([disab
   await sleep(2_500);
 };
 
+/** The page as it stands, small and wide, light and dark. */
+const picture = async (name: string): Promise<void> => {
+  if (shots === undefined) return;
+  const before = page.viewportSize();
+  for (const colorScheme of ['light', 'dark'] as const)
+    for (const [width, height] of [
+      [390, 844],
+      [1280, 900],
+    ] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width, height });
+      await sleep(400);
+      await page.screenshot({ path: `${shots}/${name}-${width}-${colorScheme}.jpg`, type: 'jpeg', quality: 80 });
+    }
+  await page.emulateMedia({ colorScheme: 'light' });
+  if (before !== null) await page.setViewportSize(before);
+};
+
 /** Clicks `selector` and measures, inside the page, from the click to the first frame in which the pressed item is gone. */
 const press = async (selector: string, id: string): Promise<number> => {
   await page.evaluate(pressed => {
@@ -198,18 +216,23 @@ test('an item rewritten while the line was dead comes back first, and says why w
   const edited = await asTalk(
     'PUT',
     `/v1/ferrets/${TALK_FERRET}/agenda/${drinks}`,
-    JSON.parse(JSON.stringify(document).replaceAll('Apple juice', 'Lemonade')),
+    JSON.parse(
+      JSON.stringify(document)
+        .replaceAll('Apple juice', 'Lemonade')
+        .replaceAll('first Saturday', 'second Saturday')
+        .replaceAll('Nothing else waits on it.', 'The shop closes at noon.'),
+    ),
   );
   expect(edited.status, edited.text.slice(0, 300)).toBe(200);
   world.endBlackout();
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/agenda`);
   const back = page.locator(`[data-ask="${drinks}"]`, { hasText: 'changed' });
   await back.waitFor({ timeout: 90_000 });
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/refused-list-390.jpg`, type: 'jpeg', quality: 80 });
+  await picture('refused-list');
   expect(await page.locator('[data-ask]').first().getAttribute('data-ask')).toBe(drinks);
   await back.locator('button').first().click();
   await page.locator('[data-ask-refused]').waitFor({ timeout: 30_000 });
-  if (shots !== undefined) await page.screenshot({ path: `${shots}/refused-item-390.jpg`, type: 'jpeg', quality: 80 });
+  await picture('refused-item');
   expect(await applied(drinks)).toBe(0);
   expect(await page.locator('[data-answer="choice-0"]').innerText()).toContain('Lemonade');
 });

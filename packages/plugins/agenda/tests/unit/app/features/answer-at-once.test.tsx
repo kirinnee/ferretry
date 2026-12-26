@@ -48,7 +48,9 @@ interface Slow {
 }
 
 const slowWorld = (asks: readonly ReturnType<typeof full>[]): Slow => {
-  const world = askWorld({ '': page(asks.map(each => row(Number(each.id.slice(1)), each))) });
+  const world = askWorld({
+    '': page(asks.map(({ id, type, title, from }) => row(Number(id.slice(1)), { type, title, from }))),
+  });
   for (const each of asks) world.daemon.asks[each.id] = each;
   const table = tableOf(world, DAEMON);
   const waits: ((refusal?: { status: number; code: string; message: string }) => void)[] = [];
