@@ -21,6 +21,13 @@ function onTheBox(css: string): string[] {
     .filter(selector => NAMED.test(selector.split(/\s*[>+~]\s*|\s+(?![^()]*\))/u).at(-1) ?? ''));
 }
 
+/** The folders a tool writes: a built app holds Conversation's own rules, bundled with everybody else's. */
+const WRITTEN = new Set(['node_modules', 'dist', 'build', 'coverage', 'prebuilt', 'bench-out', 'out']);
+/** Whether `path` is a stylesheet somebody wrote, outside Conversation. */
+const isAnothers = (path: string): boolean =>
+  !path.startsWith('packages/plugins/conversation/') &&
+  !path.split('/').some(folder => WRITTEN.has(folder) || folder.startsWith('.'));
+
 describe('the class of the box round a message', () => {
   it('is the one the message is drawn with', () => {
     const prose = readFileSync(join(import.meta.dir, '../../../../app/hypermedia/hypermedia-prose.tsx'), 'utf8');
@@ -33,10 +40,23 @@ describe('the class of the box round a message', () => {
     expect(onTheBox(css)).toEqual([`.${NAME}`, `.x .${NAME}:hover`, `.b > .${NAME}`]);
   });
 
+  it('is looked for in what somebody wrote, not in a built app', () => {
+    const paths = [
+      'packages/app/src/home/home.css',
+      'packages/plugins/board/app/board.css',
+      'packages/app/dist/assets/index-abc.css',
+      'packages/app/build/index.css',
+      'packages/app/coverage/base.css',
+      'packages/cli/prebuilt/app/index.css',
+      'packages/app/.cache/index.css',
+      'packages/app/node_modules/durian-markdown/styles.css',
+      'packages/plugins/conversation/app/hypermedia/dh-theme.css',
+    ];
+    expect(paths.filter(isAnothers)).toEqual(paths.slice(0, 2));
+  });
+
   it('is styled by no stylesheet outside Conversation', () => {
-    const sheets = [...new Bun.Glob('packages/**/*.css').scanSync({ cwd: root })].filter(
-      path => !path.includes('node_modules/') && !path.startsWith('packages/plugins/conversation/'),
-    );
+    const sheets = [...new Bun.Glob('packages/**/*.css').scanSync({ cwd: root })].filter(isAnothers);
     expect(sheets).toContain('packages/app/src/home/home.css');
     expect(
       sheets.flatMap(path => onTheBox(readFileSync(join(root, path), 'utf8')).map(selector => `${path}: ${selector}`)),
