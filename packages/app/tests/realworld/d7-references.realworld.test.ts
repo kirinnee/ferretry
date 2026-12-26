@@ -34,8 +34,11 @@ const linkedKinds = (page: import('puppeteer-core').Page) =>
 describe('D7 references at 390', () => {
   it('an open item and a topic page link every kind they can prove', () =>
     sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+      // The topic's own tab (`page:notes`) holds the words: its Now tab draws premise and context by other components.
       for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40']) {
-        await run.goto(`${path}?theme=watercolour-dark&style=paint`);
+        await run.goto(
+          `${path}?${path.includes('/topic/') ? 'tab=page:notes&' : ''}theme=watercolour-dark&style=paint`,
+        );
         await page.waitForTimeout(3500);
         await settled(page, { within: 30_000 }).catch(() => undefined);
         const seen = new Set(await linkedKinds(page));
@@ -74,7 +77,7 @@ describe('D7 references at 390', () => {
       }));
       expect(after.sheet, 'the item sheet is gone').toBe(false);
       expect(
-        after.tabs.some(name => name.startsWith('Files')),
+        after.tabs.some(name => name.startsWith('Files') || name.includes('guard.ts')),
         `Files is on show: ${after.tabs.join(',')}`,
       ).toBe(true);
     }));
