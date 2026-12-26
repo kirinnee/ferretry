@@ -10,7 +10,7 @@ import { ITEM_TOPIC_PAGE_SLOT } from '../../../contract/index.ts';
 import type { ReactNode } from 'react';
 import { StandInItemTopicPage } from '../../support/app/topic-page-host.tsx';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
-import { ItemRound } from '../../../app/features/agenda/item/item-round.tsx';
+import { ItemRound, ItemRoundAsk } from '../../../app/features/agenda/item/item-round.tsx';
 import { PlacesPage } from '../../../app/features/places/places-page.tsx';
 import { TOPICS_OFF_LINE, TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
 import { AGENDA_SCREENS, click, goTo, mountShell, spin, tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
@@ -218,15 +218,18 @@ describe('a page of a topic inside an item', () => {
     world.topic = topicRead();
     const root = await draw(
       says,
-      <ItemRound
-        disabled={false}
-        onAnswer={() => undefined}
-        onRefresh={() => undefined}
-        pressed={null}
-        read={read}
-        runtime={world.runtime}
-        wordsStay={false}
-      />,
+      <>
+        <ItemRoundAsk
+          disabled={false}
+          onAnswer={() => undefined}
+          onRefresh={() => undefined}
+          pressed={null}
+          read={read}
+          runtime={world.runtime}
+          wordsStay={false}
+        />
+        <ItemRound onRefresh={() => undefined} read={read} runtime={world.runtime} />
+      </>,
     );
     await click(root, '[data-item-tab="garden"]');
     return { root, world };

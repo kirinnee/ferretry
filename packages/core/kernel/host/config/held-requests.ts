@@ -34,6 +34,8 @@ import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words'
 import { definePort } from '../../contract/define.ts';
 import type { HeldConfig as HeldConfigEdit, Log } from '../../contract/ports.ts';
 import { cannotBeAllowed } from './held-for-agents.ts';
+import { areaWords, makerOf, parseSetKey, SET_KEY_PREFIX, SET_MAX, setKeyOf } from './held-sets.ts';
+import type { MakerRow } from './held-makers.ts';
 import type { ConfigFileMove } from './state-change.ts';
 
 /** What one Request line says of an option of the choice. */
@@ -79,6 +81,8 @@ export interface HeldRequestAsks {
     reason: 'resolved' | 'cleared',
     meta: { readonly requestId: string },
   ): Promise<{ readonly ended: boolean }>;
+  /** Types one notice into a ferret's pane once (the same `sendId` twice is one message). Present on the kernel's view of Asks. */
+  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
   find(query: {
     readonly key?: string;
     readonly keyPrefix?: string;
@@ -106,6 +110,8 @@ const raiseKeyOf = (key: string, n: number): string => (n === 0 ? key : `${key}.
 
 /** How many Requests one edit can have had before nothing more is raised for it (the daemon never loops on it). */
 const MAX_REISSUE = 20;
+/** The most items one ferret may ever have had: a long-lived lead writes many jobs, so this is a guard against a runaway, not a budget. */
+const SET_ITEM_CEILING = 5000;
 
 /** The key of ONE held edit: a digest of its path and full etag, so a changed edit is another Request. */
 export const heldKeyOf = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string =>
@@ -335,6 +341,61 @@ export function heldRequestOf(
   };
 }
 
+/** The Request for one maker's held edits, in the daemon's words only; the page lists them as they are NOW. */
+function setRequestOf(
+  edits: readonly HeldConfigEdit[],
+  author: HeldAuthor,
+  key: string,
+  callsign?: string,
+): HeldRequestInput {
+  // One file: the item says what a single held file says, under the maker's key.
+  const only = edits.length === 1 ? edits[0] : undefined;
+  if (only !== undefined) return heldRequestOf(only, author, key, callsign);
+  const changes = edits.reduce((total, edit) => total + edit.sentences.length, 0);
+  const sentences = edits.flatMap(edit => edit.sentences);
+  const noun = changes === 1 ? 'change' : 'changes';
+  return {
+    title: `Allow ${String(changes)} ${noun} to ${areaWords(edits)}?`,
+    premise: heldPremise(sentences),
+    context: [
+      `${String(edits.length)} ${edits.length === 1 ? 'file is' : 'files are'} held: ${edits.map(edit => `\`${edit.path}\``).join(', ')}.`,
+      'What they change:',
+      ...edits.flatMap(edit => [
+        `\`${edit.path}\`${edit.removal ? ' (removes the file)' : ''}:`,
+        ...heldChanges(edit.sentences),
+      ]),
+      '',
+      heldAuthorLine(author, sentences, callsign),
+      '',
+      'Allow and Refuse act only from the Requests screen and from Settings › Files, which show the changes as they are now. Answering this item anywhere else changes nothing.',
+    ].join('\n'),
+    urgency: 2,
+    round: {
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'allow', label: 'Allow', detail: 'Put the changes into effect with one passkey touch.' },
+          { id: 'refuse', label: 'Refuse', detail: 'Drop the changes; the earlier versions stay.' },
+        ],
+        recommended: 'refuse',
+        why: 'Allow them only if you meant them.',
+      },
+      after:
+        'Allow puts the changes into effect; Refuse drops them. Only the Requests screen or Settings › Files does either: this answer changes nothing.',
+    },
+    request: {
+      place: 'request',
+      cause: 'other',
+      kind: 'loosened-limit',
+      default: 'wait-for-reset',
+      problemKey: key,
+      yes: ['allow'],
+      unlocks: `Puts ${String(changes)} ${noun} into effect.`,
+    },
+    raiseKey: key,
+  };
+}
+
 /** What the rest of the daemon holds of this raiser. */
 export interface HeldRequests {
   /**
@@ -349,7 +410,16 @@ export interface HeldRequests {
   about(edit: Pick<HeldConfigEdit, 'path' | 'etag'>): {
     readonly ask?: string;
     readonly madeByLine: string;
+    /** The maker whose files are asked about together with this one (one item, one touch); absent: this one stands alone. */
+    readonly set?: string;
   };
+  /**
+   * A list is about to be decided: notes who made each file (the claims fall away once a file is no longer held) and answers
+   * what to call with what became of each, which tells each ferret ONCE, in one message, what the owner decided.
+   */
+  deciding(
+    items: readonly { readonly path: string; readonly etag: string }[],
+  ): (results: readonly { readonly path: string; readonly outcome: string }[]) => void;
   /** Starts listening and reconciles once (the edits already held at boot). Answers the stop. */
   start(): () => void;
 }
@@ -365,7 +435,28 @@ export interface HeldRequestsOptions {
   callsignOf?(ferret: string): string | undefined;
   /** Calls `fn` once after `ms`; answers the cancel. Absent: a failed try waits for the next move or boot. */
   after?(ms: number, fn: () => void): () => void;
+  /**
+   * One item for what one ferret made, raised once it has been quiet for `quietMs` (at most `maxWaitMs` after its first file).
+   * Absent: every held edit is its own item, as before.
+   */
+  readonly sets?: { readonly quietMs: number; readonly maxWaitMs: number; now(): number };
+  /** Who made each held file, kept across a restart (path, etag and ferret id only: no sentence, no value). */
+  readonly makers?: {
+    load(): Promise<readonly MakerRow[]>;
+    save(rows: readonly MakerRow[]): Promise<void>;
+  };
   readonly log: Log;
+}
+
+/** The item raised for one maker's held files. */
+interface TrackedSet {
+  readonly id: string;
+  readonly raiseKey: string;
+  readonly n: number;
+  /** The files (path@etag) the item was raised for, and every one added to it while it stayed open. */
+  readonly covered: Set<string>;
+  /** The owner closed it while these were held: they are not asked about again. */
+  readonly dismissed: boolean;
 }
 
 interface Tracked {
@@ -397,6 +488,17 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
   let trouble = false;
   let cancelRetry: (() => void) | undefined;
 
+  /** By maker: the item raised for what that ferret made. */
+  const setTracked = new Map<string, TrackedSet>();
+  /** By file (path@etag): the raise key of the item that asked about it. A closed item counts for ITS files only. */
+  const itemOf = new Map<string, string>();
+  /** By maker: when its first and its latest file of the current job were written. */
+  const quiet = new Map<string, { first: number; last: number }>();
+  let cancelWake: (() => void) | undefined;
+  let makersLoaded = false;
+  let makersSaved = '';
+  const nowMs = (): number => options.sets?.now() ?? 0;
+
   const claimKey = (edit: Pick<HeldConfigEdit, 'path' | 'etag'>): string => `${edit.path}@${edit.etag}`;
   const callsignOf = (ferret: string | undefined): string | undefined =>
     ferret === undefined ? undefined : options.callsignOf?.(ferret);
@@ -422,6 +524,76 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       ...(before.withOwnSave === true ? { withOwnSave: true as const } : {}),
       laterUnclaimed: true,
     };
+  };
+
+  /** The held edits by the one ferret that made them (at most {@link SET_MAX} each); the rest stand alone. Nothing groups when sets are off. */
+  const groupsNow = (): { readonly groups: Map<string, HeldConfigEdit[]>; readonly solo: HeldConfigEdit[] } => {
+    const groups = new Map<string, HeldConfigEdit[]>();
+    const solo: HeldConfigEdit[] = [];
+    for (const edit of options.held()) {
+      const maker = options.sets === undefined ? undefined : makerOf(edit, claimedAuthor(edit));
+      const list = maker === undefined ? undefined : (groups.get(maker) ?? []);
+      if (maker === undefined || list === undefined || list.length >= SET_MAX) solo.push(edit);
+      else {
+        list.push(edit);
+        groups.set(maker, list);
+      }
+    }
+    // A set lists its files in path order, whatever order they were held in; the singles keep the held order.
+    for (const list of groups.values()) list.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    return { groups, solo };
+  };
+
+  /** Brings back who made what after a restart, once: a claim already made in this run is never overwritten. */
+  const loadMakers = async (): Promise<void> => {
+    if (makersLoaded || options.makers === undefined) return;
+    makersLoaded = true;
+    try {
+      for (const row of await options.makers.load()) {
+        const key = `${row.path}@${row.etag}`;
+        if (!claims.has(key)) claims.set(key, { by: { ferret: row.ferret } });
+        if (row.item !== undefined && !itemOf.has(key)) itemOf.set(key, row.item);
+      }
+      makersSaved = JSON.stringify(makerRows());
+    } catch {
+      // Not readable: each file is asked about alone, its maker not known, never a guessed one.
+      options.log.warn('who made the held changes could not be read; each is asked about alone');
+    }
+  };
+
+  /** The claims worth keeping across a restart: a ferret's own write of a file that is still held, sorted so a rewrite is not a change. */
+  const makerRows = (): MakerRow[] => {
+    const held = new Set(options.held().map(claimKey));
+    return [...claims]
+      .flatMap(([key, claim]) => {
+        const at = key.lastIndexOf('@');
+        return 'ferret' in claim.by && held.has(key)
+          ? [
+              {
+                path: key.slice(0, at),
+                etag: key.slice(at + 1),
+                ferret: claim.by.ferret,
+                ...(itemOf.has(key) ? { item: itemOf.get(key) as string } : {}),
+              },
+            ]
+          : [];
+      })
+      .sort((a, b) => (a.path + a.etag < b.path + b.etag ? -1 : 1))
+      .slice(0, MAX_CLAIMS);
+  };
+
+  const saveMakers = async (): Promise<void> => {
+    if (options.makers === undefined) return;
+    const rows = makerRows();
+    const text = JSON.stringify(rows);
+    if (text === makersSaved) return;
+    try {
+      await options.makers.save(rows);
+      makersSaved = text;
+    } catch {
+      trouble = true;
+      options.log.warn('who made the held changes could not be kept');
+    }
   };
 
   const usable = (): (HeldRequestAsks & Required<Pick<HeldRequestAsks, 'raiseRequest' | 'endRequest'>>) | undefined => {
@@ -530,6 +702,168 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     }
   };
 
+  /** Whether the item raised for a maker is still open (the owner has not closed it). */
+  const stillOpen = async (asks: NonNullable<ReturnType<typeof usable>>, raiseKey: string): Promise<boolean> =>
+    (await asks.find({ key: raiseKey, state: ['open', 'answered'], limit: 1 })).rows.length > 0;
+
+  /** The items an earlier run left open: one per maker that still holds files, the newest generation; the rest are ended. */
+  const sweepSets = async (
+    asks: NonNullable<ReturnType<typeof usable>>,
+    groups: ReadonlyMap<string, readonly HeldConfigEdit[]>,
+  ): Promise<void> => {
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+      const page = await asks.find({
+        keyPrefix: SET_KEY_PREFIX,
+        state: ['open', 'answered'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const raiseKey = (await asks.show(row.id))?.raiseKey;
+        const named = raiseKey === undefined ? undefined : parseSetKey(raiseKey);
+        const entry: Tracked = { id: row.id, raiseKey: raiseKey ?? '', path: '', author: {}, sentences: [] };
+        const files = named === undefined ? undefined : groups.get(named.ferret);
+        if (named === undefined || files === undefined) {
+          await end(asks, entry, 'cleared');
+          continue;
+        }
+        const kept = setTracked.get(named.ferret);
+        // A second pass over the SAME open item (Asks failed half way at boot): it is the one kept, never ended.
+        if (kept?.id === row.id) continue;
+        if (kept !== undefined && kept.n >= named.n) {
+          await end(asks, entry, 'cleared');
+          continue;
+        }
+        if (kept !== undefined) await end(asks, { ...entry, id: kept.id, raiseKey: kept.raiseKey }, 'cleared');
+        setTracked.set(named.ferret, {
+          id: row.id,
+          raiseKey: entry.raiseKey,
+          n: named.n,
+          covered: new Set(files.map(claimKey)),
+          dismissed: false,
+        });
+        for (const file of files) itemOf.set(claimKey(file), entry.raiseKey);
+      }
+      if (page.next === null) return;
+      cursor = page.next;
+    }
+  };
+
+  /**
+   * Raises the item for a maker's files that no item has asked about (generation `from` or later, never capped at a small
+   * number: a long-lived ferret has many jobs). An item the OWNER closed counts only for the files it asked about
+   * (`itemOf`): files of a later job are asked about in the next number nobody used.
+   */
+  const raiseSet = async (
+    asks: NonNullable<ReturnType<typeof usable>>,
+    ferret: string,
+    edits: readonly HeldConfigEdit[],
+    from: number,
+  ): Promise<void> => {
+    const key = setKeyOf(ferret);
+    if (gaveUp.has(key)) return;
+    try {
+      let todo = edits;
+      for (let n = from; n <= SET_ITEM_CEILING; n += 1) {
+        const raiseKey = setKeyOf(ferret, n);
+        const found = await asks.find({
+          key: raiseKey,
+          state: ['open', 'answered', 'dismissed', 'archived'],
+          limit: 1,
+        });
+        const made = found.rows[0]?.id;
+        const assign = (list: readonly HeldConfigEdit[]): void => {
+          for (const edit of list) itemOf.set(claimKey(edit), raiseKey);
+        };
+        if (made === undefined) {
+          const raised = await asks.raiseRequest(setRequestOf(todo, { ferret }, raiseKey, callsignOf(ferret)), {
+            requestId: `kernel.held.raise:${raiseKey}`,
+          });
+          assign(todo);
+          setTracked.set(ferret, {
+            id: raised.id,
+            raiseKey,
+            n,
+            covered: new Set(todo.map(claimKey)),
+            dismissed: false,
+          });
+          quiet.delete(ferret);
+          return;
+        }
+        if (await endedByDaemon(asks, made)) continue;
+        if (await stillOpen(asks, raiseKey)) {
+          // Still open (found after a restart): ours, and these files are in it.
+          assign(todo);
+          setTracked.set(ferret, { id: made, raiseKey, n, covered: new Set(todo.map(claimKey)), dismissed: false });
+          return;
+        }
+        // Closed by the OWNER: it counts for the files it asked about and for no others.
+        const mine = new Set(todo.filter(edit => itemOf.get(claimKey(edit)) === raiseKey).map(claimKey));
+        todo = todo.filter(edit => !mine.has(claimKey(edit)));
+        if (todo.length === 0) {
+          setTracked.set(ferret, { id: made, raiseKey, n, covered: mine, dismissed: true });
+          return;
+        }
+      }
+      gaveUp.add(key);
+      options.log.warn('held changes of one ferret have had too many requests; no more are raised for them');
+    } catch {
+      trouble = true;
+      options.log.warn('held changes could not be raised as one request');
+    }
+  };
+
+  /** One item per maker: raised once it has been quiet, never replaced when a file joins, ended when nothing of it is held. */
+  const reconcileSets = async (
+    asks: NonNullable<ReturnType<typeof usable>>,
+    groups: ReadonlyMap<string, readonly HeldConfigEdit[]>,
+  ): Promise<void> => {
+    let wake: number | undefined;
+    for (const [ferret, edits] of groups) {
+      const kept = setTracked.get(ferret);
+      if (kept !== undefined) {
+        // A file that an item already asked about (this one or an earlier, closed one) is not new.
+        const fresh = edits.filter(edit => !kept.covered.has(claimKey(edit)) && !itemOf.has(claimKey(edit)));
+        if (fresh.length === 0) continue;
+        if (!kept.dismissed && (await stillOpen(asks, kept.raiseKey))) {
+          for (const edit of fresh) {
+            kept.covered.add(claimKey(edit));
+            itemOf.set(claimKey(edit), kept.raiseKey);
+          }
+          continue;
+        }
+        // The owner closed the item and a file arrived that it did not cover: that one is asked about, in a new item.
+        setTracked.delete(ferret);
+        await raiseSet(asks, ferret, fresh, kept.n + 1);
+        continue;
+      }
+      // No item stands: only files that no item has asked about yet are asked about (a closed one counts for its own files).
+      const todo = edits.filter(edit => !itemOf.has(claimKey(edit)));
+      if (todo.length === 0) continue;
+      const times = quiet.get(ferret);
+      const sets = options.sets;
+      const dueAt =
+        times === undefined || sets === undefined
+          ? 0
+          : Math.min(times.last + sets.quietMs, times.first + sets.maxWaitMs);
+      if (nowMs() < dueAt) {
+        wake = Math.min(wake ?? Number.POSITIVE_INFINITY, dueAt - nowMs());
+        continue;
+      }
+      await raiseSet(asks, ferret, todo, 0);
+    }
+    for (const [ferret, kept] of [...setTracked]) {
+      if (groups.has(ferret)) continue;
+      await end(asks, { id: kept.id, raiseKey: kept.raiseKey, path: '', author: {}, sentences: [] }, 'resolved');
+      setTracked.delete(ferret);
+      quiet.delete(ferret);
+    }
+    cancelWake?.();
+    cancelWake = undefined;
+    if (wake !== undefined && !stopped) cancelWake = options.after?.(wake + 1, schedule);
+  };
+
   const reconcile = async (): Promise<void> => {
     const asks = usable();
     if (asks === undefined) {
@@ -541,10 +875,13 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     trouble = false;
     // Who made an edit is read only after every write in flight reported its etag: a state change fires INSIDE the write.
     await Promise.all([...writes.values()].flatMap(set => [...set]));
-    const wanted = new Map(options.held().map(edit => [heldKeyOf(edit), edit] as const));
+    const { groups, solo } = groupsNow();
+    const wanted = new Map(solo.map(edit => [heldKeyOf(edit), edit] as const));
+    const grouped = new Set([...groups.values()].flat().map(edit => edit.path));
     if (!swept) {
       try {
         await sweep(asks, wanted);
+        if (options.sets !== undefined) await sweepSets(asks, groups);
         swept = true;
       } catch {
         trouble = true;
@@ -557,8 +894,9 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       if (wanted.has(key)) continue;
       const next = [...wanted].find(([nextKey, edit]) => edit.path === entry.path && !tracked.has(nextKey));
       if (next === undefined) {
-        // Confirmed, discarded, or saved so it no longer loosens: its cause ended. Settled, never refused.
-        await end(asks, entry, 'resolved');
+        // Confirmed, discarded, or saved so it no longer loosens: its cause ended. Settled, never refused. A file that now joins
+        // a maker's item was not decided: its own item is replaced.
+        await end(asks, entry, grouped.has(entry.path) ? 'cleared' : 'resolved');
       } else if ('owner' in (claims.get(claimKey(next[1]))?.by ?? {})) {
         // The OWNER's own save over the waiting edit: they wrote that text, so it is the same Request, now naming the current edit.
         tracked.delete(key);
@@ -576,6 +914,7 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       }
     }
     for (const [key, edit] of wanted) if (!tracked.has(key)) await raise(asks, key, edit, replaced.get(key));
+    if (options.sets !== undefined) await reconcileSets(asks, groups);
     // A claim is kept only while its edit is held. The held list is read NOW, not before the raise: a write that landed while
     // the raise was out keeps its author.
     // The edits given up on are remembered while held; of those no longer held only the newest {@link MAX_CLAIMS} are.
@@ -585,13 +924,15 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     }
     const keep = new Set([...wanted.values(), ...options.held()].map(claimKey));
     for (const key of [...claims.keys()]) if (!keep.has(key)) claims.delete(key);
+    for (const key of [...itemOf.keys()]) if (!keep.has(key)) itemOf.delete(key);
+    await saveMakers();
   };
 
   const schedule = (): void => {
     cancelRetry?.();
     cancelRetry = undefined;
     tail = tail
-      .then(reconcile)
+      .then(options.makers === undefined ? reconcile : () => loadMakers().then(reconcile))
       .catch(() => {
         trouble = true;
         options.log.warn('held-change requests could not be reconciled');
@@ -618,6 +959,10 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
       return heldEtag => {
         if (heldEtag !== undefined) {
           claims.set(`${path}@${heldEtag}`, { by, ...(before === undefined ? {} : { before }) });
+          if ('ferret' in by && options.sets !== undefined) {
+            const at = nowMs();
+            quiet.set(by.ferret, { first: quiet.get(by.ferret)?.first ?? at, last: at });
+          }
           for (const key of claims.keys()) {
             if (claims.size <= MAX_CLAIMS) break;
             claims.delete(key);
@@ -632,8 +977,12 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
     about: edit => {
       const entry = tracked.get(heldKeyOf(edit));
       const author = entry?.author ?? claimedAuthor(edit);
+      const maker = groupsNow().groups;
+      const set = [...maker].find(([, files]) => files.some(file => claimKey(file) === claimKey(edit)))?.[0];
+      const item = set === undefined ? undefined : setTracked.get(set)?.id;
       return {
-        ...(entry === undefined ? {} : { ask: entry.id }),
+        ...(set === undefined ? {} : { set }),
+        ...(item !== undefined ? { ask: item } : entry === undefined ? {} : { ask: entry.id }),
         madeByLine: heldAuthorLine(
           author,
           options.held().find(held => claimKey(held) === claimKey(edit))?.sentences ?? [],
@@ -641,11 +990,58 @@ export function heldRequests(options: HeldRequestsOptions): HeldRequests {
         ),
       };
     },
+    deciding: items => {
+      const makers = new Map(
+        items.flatMap(item => {
+          const by = claims.get(claimKey(item))?.by;
+          return by !== undefined && 'ferret' in by ? [[item.path, by.ferret] as const] : [];
+        }),
+      );
+      const etags = new Map(items.map(item => [item.path, item.etag] as const));
+      return results => {
+        const told = new Map<string, { path: string; outcome: string }[]>();
+        for (const result of results) {
+          const ferret = makers.get(result.path);
+          if (ferret !== undefined) told.set(ferret, [...(told.get(ferret) ?? []), result]);
+        }
+        const asks = options.asks();
+        if (asks?.tell === undefined) return;
+        for (const [ferret, mine] of told) {
+          const say = (outcomes: readonly string[]) =>
+            mine.filter(result => outcomes.includes(result.outcome)).map(result => result.path);
+          const approved = say(['confirmed']);
+          const refused = say(['discarded']);
+          const waiting = say(['changed', 'alone', 'cannot', 'refused']);
+          const gone = say(['gone']);
+          const parts = [
+            approved.length === 0 ? '' : `approved ${String(approved.length)} (${approved.join(', ')})`,
+            refused.length === 0 ? '' : `refused ${String(refused.length)} (${refused.join(', ')})`,
+            waiting.length === 0 ? '' : `left ${String(waiting.length)} waiting (${waiting.join(', ')})`,
+            gone.length === 0 ? '' : `${String(gone.length)} no longer held (${gone.join(', ')})`,
+          ].filter(part => part !== '');
+          const text = `The owner decided on the ${String(mine.length)} held changes you made: ${parts.join('; ')}. Read them with config_read before you rely on them.`;
+          const lines = mine
+            .map(result => `${result.path}@${etags.get(result.path) ?? ''}:${result.outcome}`)
+            .sort()
+            .join('\n');
+          const sendId = `kernel.held.told:${ferret}:${createHash('sha256').update(lines).digest('hex').slice(0, 24)}`;
+          void asks.tell(ferret, text, sendId).catch(() => {
+            options.log.warn('the ferret could not be told what the owner decided about its held changes');
+          });
+        }
+      };
+    },
     start: () => {
       stopped = false;
       const stop = options.onStateChange((_plugin, move) => {
         // Any move of a file that is held, or that holds a Request, can change what is wanted.
-        if (move.change.state === 'held' || [...tracked.values()].some(entry => entry.path === move.path)) schedule();
+        // A file of a maker's item that is confirmed or discarded is no longer in the held list, and the item is ended by the next pass.
+        if (
+          move.change.state === 'held' ||
+          setTracked.size > 0 ||
+          [...tracked.values()].some(entry => entry.path === move.path)
+        )
+          schedule();
       });
       schedule();
       return () => {
