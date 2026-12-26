@@ -109,7 +109,7 @@ for (const variant of VARIANTS)
         );
       } catch {
         throw new Error(
-          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}; installs asked: ${await tab.evaluate(() => (window as unknown as { __installs?: number }).__installs ?? 0)}; button: ${await mainButton.innerText()}; disabled: ${await mainButton.isDisabled()}`,
+          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}; clicks: ${await tab.evaluate(() => ((window as unknown as { __clicks?: string[] }).__clicks ?? []).join(' | '))}; installs asked: ${await tab.evaluate(() => (window as unknown as { __installs?: number }).__installs ?? 0)}; button: ${await mainButton.innerText()}; disabled: ${await mainButton.isDisabled()}`,
         );
       }
     };
@@ -151,6 +151,18 @@ for (const variant of VARIANTS)
 
       // done: after the press every tool is here and the button says Continue
       await open('idle');
+      await tab.evaluate(() => {
+        const w = window as unknown as { __clicks?: string[] };
+        w.__clicks = [];
+        document.addEventListener(
+          'click',
+          event => {
+            const target = event.target as HTMLElement;
+            w.__clicks?.push(`${target.tagName}:${target.textContent?.slice(0, 20)}:${String(event.defaultPrevented)}`);
+          },
+          true,
+        );
+      });
       await mainButton.click();
       await buttonSays('Continue');
       await tab.waitForTimeout(300);
