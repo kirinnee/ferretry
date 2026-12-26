@@ -21,16 +21,34 @@ import type {
   ITerminalSize,
 } from './ports.ts';
 import {
+  PAIR_CHOICES,
+  type PairChoice,
   type PairingOffer,
+  readChoice,
   renderBrowserRefused,
+  renderChoiceQuestion,
+  renderCodeAlone,
   renderExpired,
+  renderExpiredShort,
   renderInvitation,
+  renderLimitedNotApplied,
+  renderLinkShort,
   renderNoLinkToOpen,
+  renderNoWaitShort,
+  renderNotOpenedShort,
   renderOpenedBrowser,
+  renderOpeningShort,
   renderPaired,
+  renderPairedShort,
+  renderQrNoReach,
+  renderQrShort,
+  renderQrTooNarrow,
+  renderRightsShort,
   renderUnconfirmed,
   renderWaiting,
+  renderWaitingShort,
 } from './render.ts';
+import { qrFitsTerminal } from './qr.ts';
 
 /**
  * How often the daemon is asked what became of the code.
@@ -76,9 +94,19 @@ export interface PairOptions {
    * and the daemon refuses the pair.
    */
   readonly worker?: boolean;
+  /** `fy pair --link`: the link, and nothing else, without a question. */
+  readonly link?: boolean;
+  /** `fy pair --qr`: the QR, and nothing else, without a question. */
+  readonly qr?: boolean;
+  /** `fy pair --code`: a code alone connects no browser; it says so in one line and gives the link. */
+  readonly code?: boolean;
 }
 
 export interface PairDeps {
+  /** Asks one question at the keyboard. Present ONLY when stdin and stdout are both a terminal: absent, nothing is ever asked. */
+  readonly ask?: (message: string) => Promise<string>;
+  /** Whether stdout is a terminal: only there do `--open` and `--large` use the short screen. */
+  readonly interactive: boolean;
   readonly gateway: IPairGateway;
   readonly screen: IPairScreen;
   readonly progress: IPairProgress;
@@ -116,6 +144,8 @@ export class PairController {
   async pair(options: PairOptions): Promise<void> {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
+    // Asked BEFORE the code is minted (it lives two minutes), so Ctrl-C leaves nothing behind.
+    const choice = await this.#choose(options);
     const requestedGrants = options.host === true ? 'host' : options.limited === true ? 'limited' : 'full';
     const mint = await this.deps.gateway.mint(
       requestedGrants,
@@ -125,6 +155,10 @@ export class PairController {
     const remainingMs = this.#lifespan(mint);
     if (options.host === true && options.worker !== true) return await this.#pairHost(mint, remainingMs, options);
     const outcome = pairingMintOutcome(mint);
+    if (choice !== undefined) {
+      const daemonHost = outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined;
+      return await this.#pairShort(mint, remainingMs, outcome, choice, options, daemonHost);
+    }
     const offer = await this.#offer(outcome, options);
     this.deps.screen.write(
       renderInvitation({
@@ -158,6 +192,77 @@ export class PairController {
       options,
       outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined,
     );
+  }
+
+  /**
+   * WHAT THE PERSON WANTS, or `undefined` for the screen of today.
+   *
+   * The short screen is used when a choice was made: by a flag (`--link`, `--qr`, `--code`, in a pipe too), by the question (only
+   * at a terminal, only when none of `--link --qr --code --open --large --host --worker` was given), or by `--open` / `--large` at a
+   * terminal. A pipe with none of the new flags gets today's screen byte for byte: scripts read it.
+   */
+  async #choose(options: PairOptions): Promise<PairChoice | undefined> {
+    if (options.host === true || options.worker === true) return undefined;
+    if (options.qr === true) return 'qr';
+    if (options.link === true || options.code === true) return 'link';
+    if (options.large === true) return this.deps.interactive ? 'qr' : undefined;
+    if (options.open === true) return this.deps.interactive ? 'link' : undefined;
+    const ask = this.deps.ask;
+    if (ask === undefined) return undefined;
+    let answer = readChoice(await ask(renderChoiceQuestion()));
+    // Another answer: asked once more, then the first choice.
+    answer ??= readChoice(
+      await ask(
+        `Please answer ${PAIR_CHOICES.map((_, index) => String(index + 1)).join(' or ')}, or press Enter for 1:`,
+      ),
+    );
+    return answer ?? PAIR_CHOICES[0].key;
+  }
+
+  /** The short screen: the question's one answer and then only that, one line about the key, and how it ended. */
+  async #pairShort(
+    mint: PairingCodeMintResponse,
+    remainingMs: number,
+    outcome: PairingMintOutcome,
+    choice: PairChoice,
+    options: PairOptions,
+    daemonHost: string | undefined,
+  ): Promise<void> {
+    const write = (text: string): void => this.deps.screen.write(text);
+    const bin = this.deps.binaryName;
+    // A problem is one line, said INSTEAD of the thing that cannot work; the pairing was asked for and did not happen.
+    const stop = (line: string): void => {
+      write(line);
+      this.deps.exit.setExitCode(1);
+    };
+    // A rights matter, judged FIRST and by what the daemon applied: a code that grants more than was asked is never shown, never opened.
+    if (options.limited === true && mint.grants !== 'limited') return stop(renderLimitedNotApplied());
+    if (outcome.kind === 'refusal') return stop(refusalNotice(outcome.refusal).audience);
+    const link = checkedPairUrl(outcome);
+    const rights = renderRightsShort(mint);
+    if (rights !== undefined) write(rights);
+    let shown: 'link' | 'QR' = 'link';
+    if (choice === 'qr') {
+      if (!invitationRedeemableByAnotherDevice(outcome)) {
+        write(renderLinkShort(link, renderQrNoReach()));
+      } else {
+        const qr = await this.deps.qr.encode(link, options.large === true ? 'large' : 'compact');
+        const columns = this.deps.terminal.columns();
+        if (columns !== undefined && !qrFitsTerminal(qr, columns)) return stop(renderQrTooNarrow(qr, columns, bin));
+        write(renderQrShort(qr));
+        shown = 'QR';
+      }
+    } else if (options.open === true) {
+      const opened = await this.deps.browser.open(link);
+      write(renderLinkShort(link, opened ? renderOpeningShort() : renderNotOpenedShort()));
+    } else if (options.code === true) {
+      write(renderLinkShort(link, renderCodeAlone()));
+    } else {
+      write(renderLinkShort(link));
+    }
+    if (options.wait === false) return write(renderNoWaitShort(remainingMs));
+    const again = `${this.#again(options)} --${shown === 'QR' ? 'qr' : 'link'}`;
+    await this.#watch(mint, 'qr', 'link', options, daemonHost, { shown, again });
   }
 
   /** A host code: the code and the command to type on the other machine, no QR and no link; a sentence alone when no other machine could. */
@@ -240,18 +345,27 @@ export class PairController {
     offered: 'link' | 'code',
     options: PairOptions,
     daemonHost: string | undefined,
+    short?: { readonly shown: 'link' | 'QR'; readonly again: string },
   ): Promise<void> {
     const deadline = Date.parse(mint.expiresAt);
     let unanswered: string | undefined;
     while (this.deps.clock.now() < deadline) {
-      this.deps.progress.start(renderWaiting(deadline - this.deps.clock.now(), offerKind));
+      this.deps.progress.start(
+        short === undefined
+          ? renderWaiting(deadline - this.deps.clock.now(), offerKind)
+          : renderWaitingShort(deadline - this.deps.clock.now()),
+      );
       try {
         const status = await this.deps.gateway.status(mint.pairingId);
         if (status.status === 'redeemed') {
-          this.deps.progress.succeed(renderPaired(status.deviceName, mint.daemonName, daemonHost));
+          this.deps.progress.succeed(
+            short === undefined
+              ? renderPaired(status.deviceName, mint.daemonName, daemonHost)
+              : renderPairedShort(status.deviceName, mint.daemonName),
+          );
           return;
         }
-        if (status.status === 'expired') return this.#died(offered, options);
+        if (status.status === 'expired') return this.#died(offered, options, short);
         // A daemon that answers again has cleared the doubt an earlier failure raised.
         unanswered = undefined;
       } catch (reason) {
@@ -259,7 +373,7 @@ export class PairController {
       }
       await this.deps.clock.sleep(PAIR_POLL_INTERVAL_MS);
     }
-    if (unanswered === undefined) return this.#died(offered, options);
+    if (unanswered === undefined) return this.#died(offered, options, short);
     this.deps.progress.fail(renderUnconfirmed(unanswered, this.#again(options)));
     this.deps.exit.setExitCode(1);
   }
@@ -274,8 +388,14 @@ export class PairController {
   }
 
   /** The code died unused. A non-zero exit, because pairing is what was asked for and it did not happen. */
-  #died(offered: 'link' | 'code', options: PairOptions): void {
-    this.deps.progress.fail(renderExpired(this.#again(options), offered));
+  #died(
+    offered: 'link' | 'code',
+    options: PairOptions,
+    short?: { readonly shown: 'link' | 'QR'; readonly again: string },
+  ): void {
+    this.deps.progress.fail(
+      short === undefined ? renderExpired(this.#again(options), offered) : renderExpiredShort(short.again, short.shown),
+    );
     this.deps.exit.setExitCode(1);
   }
 }
