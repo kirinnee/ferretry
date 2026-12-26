@@ -226,8 +226,8 @@ export default implementDaemon(manifest, {
     let readSpendCells: SpendMeterPorts['read'] = async () => new Map();
     const meter = new SpendMeter(
       {
-        ferrets: async sinceMs => await sessions.metered(sinceMs),
-        read: async ferrets => await readSpendCells(ferrets),
+        ferrets: async sinceMs => (await __walkGate('metered', ''), await sessions.metered(sinceMs)),
+        read: async ferrets => (await __walkGate('read', ''), await readSpendCells(ferrets)),
         history: async ferret => await sessions.history(ferret),
         archived: sinceMs => sessions.archived(sinceMs),
       },
@@ -269,7 +269,7 @@ export default implementDaemon(manifest, {
           if (holds[login] === undefined) kernel.events.publish(LoginResumed, { login });
         published = holds;
       },
-      liveSessions: async logins => await sessions.live(logins),
+      liveSessions: async logins => (await __walkGate('live', ''), await sessions.live(logins)),
       stop: async (session, reason) => await sessions.stop(session, reason),
       recentSession: async logins => await sessions.recent(logins),
       alternative: async (login, holds) => {
@@ -292,7 +292,7 @@ export default implementDaemon(manifest, {
         // host has none, and then there is no agenda to put it on.
         await itemStands(
           async () =>
-            await uses.asks.current()?.raise(
+            await (await __walkGate('raise', notice.login), uses.asks.current())?.raise(
               {
                 kind: 'notice',
                 title: limitTitle(text.title, notice.login, notice.period),
@@ -326,7 +326,7 @@ export default implementDaemon(manifest, {
         await pauses.write(holds);
         pauseRecordDamaged = false;
       },
-      told,
+      told: { read: async () => (await __walkGate('told', ''), await told.read()), write: async keys => await told.write(keys) },
     });
 
     // ── quotas: watchers and the steady-read job share provider reads through the Vault ─────────────────────────────────
@@ -812,3 +812,26 @@ export default implementDaemon(manifest, {
     };
   },
 });
+
+const __walkRow = process.env.WALK_HANG_ROW;
+const __walkSeen: Record<string, number> = {};
+async function __walkGate(what: string, login: string): Promise<void> {
+  if (__walkRow === undefined) return;
+  const n = (__walkSeen[what] = (__walkSeen[what] ?? 0) + 1);
+  if (__walkRow === 'H1' && what === 'raise' && n === 1) {
+    console.log('[walk] H1: the FIRST raise of the notice (' + login + ') never answers');
+    await new Promise<void>(() => undefined);
+  }
+  if (__walkRow === 'H2' && what === 'read' && n === 1) {
+    console.log('[walk] H2: the FIRST read of the ferrets amounts never answers');
+    await new Promise<void>(() => undefined);
+  }
+  if (__walkRow === 'H3b' && what === 'metered') {
+    await new Promise<void>(resolve => setTimeout(resolve, 6000));
+    console.log('[walk] H3b: metered no. ' + String(n) + ' answered after 6 s');
+  }
+  if (__walkRow === 'H3' && (what === 'live' || what === 'told')) {
+    await new Promise<void>(resolve => setTimeout(resolve, 6000));
+    console.log('[walk] H3: read ' + what + ' no. ' + String(n) + ' answered after 6 s');
+  }
+}
