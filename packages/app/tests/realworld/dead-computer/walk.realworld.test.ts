@@ -173,15 +173,37 @@ describe.skipIf(!on)('the dead-computer walk', () => {
         .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)] as const),
     );
     const fragment = `v1;url=${encodeURIComponent(computer.origin)};code=${body.code};fp=${fields.get('fp') ?? ''}`;
-    await page.goto(`${siteOrigin}/pair`);
-    await page.evaluate(value => {
-      window.location.hash = value;
-    }, fragment);
-    await page.getByRole('button', { name: 'Connect' }).click();
-    const offer = page.locator('[data-first-passkey-offer]');
-    await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
-    if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
-    await page.locator('[data-paired-toast]').waitFor({ timeout: 60_000 });
+    const trail: string[] = [];
+    page.on('console', message => {
+      if (message.type() === 'error') trail.push(`console: ${message.text().slice(0, 160)}`);
+    });
+    page.on('pageerror', error => trail.push(`pageerror: ${error.message.slice(0, 160)}`));
+    let step = 'open the pair page';
+    try {
+      await page.goto(`${siteOrigin}/pair`);
+      await page.evaluate(value => {
+        window.location.hash = value;
+      }, fragment);
+      step = 'press Connect';
+      await page.getByRole('button', { name: 'Connect' }).click({ timeout: 30_000 });
+      const offer = page.locator('[data-first-passkey-offer]');
+      step = 'wait for the passkey offer or the paired toast';
+      await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 40_000 });
+      if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+      step = 'wait for the paired toast';
+      await page.locator('[data-paired-toast]').waitFor({ timeout: 40_000 });
+    } catch (error) {
+      const words = await page
+        .evaluate(() => document.body.innerText.replace(/\s+/gu, ' ').slice(0, 300))
+        .then(text => text.split(body.code).join('[code]'))
+        .catch(() => '?');
+      await page
+        .screenshot({ path: join(out, `pair-failed-${computer.name}-${Date.now()}.png`) })
+        .catch(() => undefined);
+      throw new Error(
+        `pairing ${computer.name} failed at "${step}": ${String(error instanceof Error ? error.message : error).split('\n')[0]} | page: ${words} | ${trail.slice(0, 4).join(' / ')}`,
+      );
+    }
   };
 
   /** How each way of dying is done to a computer. The shaper stays in front of a stopped daemon only where the address would still answer. */
