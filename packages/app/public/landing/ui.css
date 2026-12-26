@@ -513,3 +513,72 @@
     display: none;
   }
 }
+
+/* A segment's main picture: one real screen, large; or two side by side on a laptop */
+.u-main {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+}
+.u-main > .u-cap {
+  justify-self: start;
+  margin: 0 4px;
+}
+.u-main .u-win {
+  width: 100%;
+  max-width: 500px;
+}
+@media (min-width: 761px) {
+  .u-main.two {
+    grid-template-columns: repeat(2, minmax(0, 500px));
+    justify-content: center;
+    gap: 28px;
+  }
+  .u-main.two > .u-cap {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .u-main .u-win {
+    max-width: none;
+  }
+}
+
+/* Rows of features: one frame height for the row (--ar), a shorter picture sits at the top of the same frame */
+.u-win.fixh {
+  aspect-ratio: var(--ar);
+  overflow: hidden;
+  background: var(--appbg);
+}
+.u-win.fixh picture,
+.u-win.fixh img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: fill;
+}
+.u-feats + .u-feats {
+  margin-top: 40px;
+}
+@media (min-width: 761px) {
+  .u-feats.c3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 32px;
+  }
+  .u-feats.c1 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .u-feats .u-feat.full {
+    justify-self: center;
+    width: 100%;
+    max-width: 760px;
+  }
+  .u-feats .u-feat.full .u-win {
+    max-width: none;
+  }
+}
+@media (max-width: 760px) {
+  .u-win.fixh {
+    max-width: none;
+  }
+}
