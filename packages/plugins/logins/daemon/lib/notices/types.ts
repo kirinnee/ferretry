@@ -8,6 +8,8 @@ export interface LoginNoticeRow {
   readonly label?: string;
   readonly signInCounter?: number;
   readonly ended?: LoginEnded;
+  /** The login is the one kept in the person's own terminal: signed in again there with `claude`, not from Settings. */
+  readonly terminal?: true;
   /** How many live ferrets on this login are parked as `login_ended`. Absent (no Ferrets) reads as none. */
   readonly waiting?: number;
   /**

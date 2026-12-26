@@ -88,7 +88,7 @@ describe('his late stop in an accepted turn closing before the page’s bound', 
     expect(w.r.snapshot().last).toMatchObject({ outcome: 'sent' });
     expect(w.ferret.state.interrupts).toBe(1); // the send-now ended the work: not a queued message
     expect(w.ferret.state.queued).toEqual([]);
-    expect(w.r.sentIds.filter(id => id.includes(':stop:'))).toHaveLength(0); // one message: the turn's own, no second stop
+    expect(w.r.sentIds.filter(id => id.includes('-stop-'))).toHaveLength(0); // one message: the turn's own, no second stop
     expect(w.attempts.filter(each => each.now)).toHaveLength(1); // one turn, one send-now: the timer's stop did not go under another id
   });
 });

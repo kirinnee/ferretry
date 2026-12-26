@@ -22,7 +22,14 @@ const settle = () => new Promise<void>(resolve => setTimeout(resolve, 30));
 const entry = (id: string, harness: string, store: string, extra: Record<string, unknown> = {}): CredentialEntry =>
   ({ id, resolution: { harness, store, ...extra } }) as unknown as CredentialEntry;
 
-function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins']; roster?: readonly unknown[] } = {}) {
+function setup(
+  options: {
+    ferrets?: boolean;
+    saved?: LoginHealthState['logins'];
+    roster?: readonly unknown[];
+    platform?: string;
+  } = {},
+) {
   const clock = fixedClock('2026-12-08T20:00:00.000Z');
   const jobs: Job[] = [];
   const published: unknown[] = [];
@@ -39,6 +46,7 @@ function setup(options: { ferrets?: boolean; saved?: LoginHealthState['logins'];
       events: { publish: (...args: unknown[]) => void published.push(args) },
       jobs: { add: (job: Job) => void jobs.push(job) },
       log: { warn: () => undefined },
+      selfCounters: { platform: options.platform ?? 'linux' },
     },
     uses: {
       ferrets: {
@@ -157,6 +165,53 @@ describe('registerHealth', () => {
     should(changes).containEql('ended');
     should(s.published.every(call => (call as unknown[])[0] === LoginChanged)).be.true();
     should(s.forgotten()).be.above(0);
+  });
+
+  it("the terminal's own Claude sign-in is looked at beside the owned ones: marked on the second proving look a minute on, never renewed", async () => {
+    const s = setup();
+    const deps: HealthDeps = {
+      ...s.deps,
+      status: {
+        ...s.deps.status,
+        hostClaudeHealth: async () => ({ kind: 'ended', reason: 'refresh_expired', proof: 'x' }),
+      } as never,
+    };
+    const { health } = registerHealth(s.context, deps);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(health.peek('host')?.ended).be.undefined();
+    await s.clock.advance(60_000);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(health.peek('host')?.ended?.reason).equal('refresh_expired');
+    should(s.marks).containEql('ended:host:0:refresh_expired');
+    should(s.renewed).not.containEql('host');
+    // only a Claude login in the terminal's folder is looked at: no owned login and no Codex one is marked from it
+    for (const id of ['signedout', 'unreadable', 'broken']) should(health.peek(id)?.ended).be.undefined();
+  });
+
+  it("on a Mac the terminal's file is never looked at: an old dead file, two looks a minute apart, marks nothing", async () => {
+    const s = setup({ platform: 'darwin' });
+    let looked = 0;
+    const deps: HealthDeps = {
+      ...s.deps,
+      status: {
+        ...s.deps.status,
+        hostClaudeHealth: async () => {
+          looked += 1;
+          return { kind: 'ended', reason: 'refresh_expired', proof: 'x' };
+        },
+      } as never,
+    };
+    const { health } = registerHealth(s.context, deps);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    await s.clock.advance(60_000);
+    await s.jobs[0]?.run(new AbortController().signal);
+    await settle();
+    should(looked).equal(0);
+    should(health.peek('host')).be.undefined();
+    should(s.marks.filter(mark => mark.includes('host'))).eql([]);
   });
 
   it('the first pass is the same pass', async () => {

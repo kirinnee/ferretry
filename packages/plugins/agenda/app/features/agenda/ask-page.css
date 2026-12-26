@@ -6,9 +6,12 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  max-width: 48rem;
-  margin-inline: auto;
-  padding-top: var(--gap-md);
+  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
+  --ask-measure: 64ch;
+}
+.fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
+.fy-ask-page__line {
+  max-width: var(--ask-measure);
 }
 .fy-ask-sheet {
   display: flex;
@@ -20,6 +23,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 4rem 1rem;
+  background: var(--surface);
 }
 /* The topic and the X stay in reach while the words scroll under them, on the sheet's own paper. */
 .fy-ask-head {
@@ -28,19 +32,24 @@
   z-index: 1;
   display: flex;
   flex: none;
-  flex-direction: column;
-  padding: var(--gap-sm) var(--gap-sm) var(--gap-sm) var(--ask-inset);
+  align-items: center;
+  gap: var(--gap-xs);
+  padding: 2px var(--gap-xs) 2px var(--ask-inset);
   border-bottom: var(--divider-width) solid var(--divider-color);
   background: inherit;
 }
 .fy-ask-sheet {
   --ask-inset: max(var(--pad-panel), 1rem);
 }
-.fy-ask-head__row {
+/* Whose it is and how it stands: the first small line of the text. */
+.fy-ask-state {
   display: flex;
-  align-items: flex-start;
-  gap: var(--gap-sm);
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0 var(--gap-md);
+  padding: var(--gap-sm) var(--ask-inset) 0;
+}
+.fy-ask-state:not(:has(*)) {
+  display: none;
 }
 .fy-ask-page__title {
   flex: 1 1 0;
@@ -50,15 +59,44 @@
   font-weight: var(--weight-strong);
   line-height: 1.25;
 }
-/* The topic is always shown whole, however long: it wraps (a word breaks only when it is longer than the line). */
-.fy-ask-page__title .fy-ask-head__title {
+/* One line, cut at its end; a press shows it whole. */
+.fy-ask-head__title {
   display: block;
   width: 100%;
   min-width: 0;
-  /* Its first line stands level with the X (and the phone's menu button). */
-  padding: calc((2.75rem - 1lh) / 2) 0 0;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-ask-head__title[data-whole] {
+  padding-block: var(--gap-sm);
   overflow-wrap: break-word;
   white-space: normal;
+}
+.fy-ask-head__count {
+  flex: none;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.fy-ask-head__tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.fy-ask-head__tools .kt-btn {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
 }
 .kt-btn.fy-ask-head__tool,
 .kt-btn.fy-ask-head__close {
@@ -77,6 +115,12 @@
   flex-direction: column;
   gap: var(--gap-md);
   min-width: 0;
+}
+/* Short parts share the width; with less than two readable columns of room they stand one under the other. */
+.fy-ask-parts[data-short-parts] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--gap-md) 2.5rem;
 }
 .fy-ask-sheet > .fy-ask-parts {
   padding: var(--gap-md) var(--ask-inset) var(--ask-inset);
@@ -186,19 +230,30 @@
   height: auto;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 2.75rem;
+  /* As tall as every other button, 44px under a finger; only more words make it taller, and they stand in its middle. */
+  min-height: var(--control-h);
   max-width: 100%;
-  padding-block: var(--gap-sm);
+  padding-block: var(--gap-xs);
   overflow-wrap: anywhere;
   white-space: normal;
-  /* One line of sight: the words of every answer start at the top, whether or not it wears the "My pick" badge. */
-  align-items: flex-start;
+}
+/* Wide, a short answer is a button, not a bar across the page, and its ground ends with it. */
+@media (min-width: 40rem) {
+  .fy-ask-page__answers:not([data-listed]) .kt-btn.fy-ask-choice {
+    flex: 0 1 auto;
+    width: 20rem;
+  }
+  .fy-ask-need:has(> .fy-ask-page__answers:not([data-listed])) {
+    width: fit-content;
+    max-width: 100%;
+  }
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;
   justify-content: flex-start;
   width: 100%;
-  padding: var(--gap-md) var(--ask-inset);
+  max-width: 100%;
+  padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
 }
 /* The word a risky yes needs, right above its button. */
@@ -231,6 +286,11 @@
 }
 [data-listed] .fy-ask-choice__words {
   flex: 1 1 0;
+}
+/* In a row the words stand in the middle, a badge that wraps under them too. */
+.fy-ask-page__answers:not([data-listed]) :is(.fy-ask-choice__words, .fy-ask-choice__top) {
+  align-items: center;
+  justify-content: center;
 }
 .fy-ask-choice__top {
   display: flex;
@@ -343,6 +403,13 @@
   min-width: 0;
   margin-top: auto;
 }
+/* The box alone: it says itself whom the reply goes to ("Reply to <ferret>…"), and the ferret's model, effort and use are the chat's. A file or
+   a quote put into it still shows its own small row. */
+.fy-ask-reply [data-about-ask='on'],
+.fy-ask-reply .fy-composer-status-chrome,
+.fy-ask-reply .fy-composer-actions:not(:has(.fy-composer-vim, .fy-composer-chip)) {
+  display: none;
+}
 /* The line that leads to the ferret's asks says nothing new under one of them; and a panel with nothing to say takes no room, so the
    options come up sooner. */
 .fy-ask-reply .fy-panel:is(:empty, :has(> .fy-agenda-chip-row)) {
@@ -363,19 +430,33 @@
 /* On a phone the sheet runs to the window's edges, and its head leaves room for the shell's one menu button, which hangs over its start
    on a ferret's own pages (`.fy-chat-menu`; elsewhere the width is not set and the title starts at the inset). */
 @media (max-width: 767.98px) {
-  .fy-ask-page {
-    padding-top: 0;
+  /* The item has the whole screen: no frame of empty paper around it (the owner, 2026-12-25: "the majority of the space is the scrollable content AND the composer"). */
+  .fy-main:has(.fy-ask-page),
+  .fy-overlay__body:has(.fy-ask-page) {
+    padding: 0 0 var(--safe-bottom, 0px);
   }
-  .kt-panel.fy-ask-sheet {
-    border-width: 0 0 var(--stroke-panel);
-    border-start-start-radius: 0;
-    border-start-end-radius: 0;
+  .fy-ask-page {
+    gap: 0;
+  }
+  /* What is asked is a band from edge to edge, so its answers stand where the text stands, not in a card in a card. */
+  .fy-ask-need {
+    margin-inline: calc(-1 * var(--ask-inset));
+    border-radius: 0;
+  }
+  .fy-ask-reply {
+    padding: var(--gap-xs) var(--gap-sm);
+  }
+  /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
+  .fy-ask-reply
+    .fy-composer[data-composer-layout='phone'][data-composer-empty]
+    .fy-composer-row
+    .fy-composer-dock[data-composer-dock] {
+    flex-direction: row;
   }
   .fy-ask-page__title {
     font-size: var(--text-md);
   }
   .fy-ask-head {
-    padding-block-start: 0;
     padding-inline-start: max(var(--ask-inset), var(--chat-menu-w, 0px));
   }
 }

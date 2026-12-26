@@ -608,7 +608,7 @@ describe('automaticOrder', () => {
     ...extra,
   });
 
-  it('should try the ready models the prompt names in its order, then the ready one with the most headroom', () => {
+  it('should start only the ready models the prompt names, in its order, and nothing it leaves unnamed', () => {
     // Arrange: already in the list's order — ready first, then by headroom.
     const available = [
       option('fresh'),
@@ -619,12 +619,18 @@ describe('automaticOrder', () => {
     ];
 
     // Act / Assert
-    should(automaticOrder(available).map(row => row.model)).deepEqual(['first', 'second', 'fresh']);
+    should(automaticOrder(available).map(row => row.model)).deepEqual(['first', 'second']);
   });
 
-  it('should fall back to the one with the most headroom when the prompt names nothing ready', () => {
-    should(automaticOrder([option('a'), option('b')]).map(row => row.model)).deepEqual(['a']);
-    should(automaticOrder([option('x', { ready: false })])).deepEqual([]);
+  it('should never take the model with the most headroom when the prompt names nothing ready', () => {
+    should(automaticOrder([option('a'), option('b')])).deepEqual([]);
+    should(automaticOrder([option('x', { ready: false, named: 1 })])).deepEqual([]);
+  });
+
+  it('should never start a model the prompt forbids, even a ready one', () => {
+    const available = [option('astra', { forbidden: true }), option('plain', { named: 1 })];
+    should(automaticOrder(available).map(row => row.model)).deepEqual(['plain']);
+    should(automaticOrder([option('astra', { forbidden: true, named: 1 })])).deepEqual([]);
   });
 });
 

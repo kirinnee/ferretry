@@ -10,9 +10,58 @@ export interface ExecutableFacts {
   readonly main: string;
   readonly workingDirectory: string;
   readonly platform: string;
+  /** The service this daemon runs in (`fyd.service`), by its own cgroup; absent outside a service and off Linux. */
+  readonly unit?: string;
 }
 
 export type UpdateLaunchOutcome = { readonly kind: 'started' } | { readonly kind: 'failed'; readonly reason: string };
+
+/** The preview update started last. It outlives the daemon that started it, so it is known by its process and not by who started it. */
+export interface PreviewRun {
+  /** When it was started (ISO 8601). */
+  readonly at: string;
+  /** Whether that very process (its pid AND its start time) still runs. */
+  readonly alive: boolean;
+}
+
+/**
+ * EVERY VARIABLE A PREVIEW UPDATE GETS from whoever starts it; nothing else reaches the script that replaces the programs. So no
+ * shell and no service can name another place to download from, another daemon, or code for bash to run first (`BASH_ENV`).
+ */
+export const PREVIEW_UPDATE_ENVIRONMENT = [
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'TERM',
+  'PATH',
+  'FY_HOME',
+  'XDG_RUNTIME_DIR',
+  'XDG_CONFIG_HOME',
+  'DBUS_SESSION_BUS_ADDRESS',
+  // Nix and git: certificates, where the store and the profile are, and the way out through a proxy. Never `NIX_CONFIG`, which can
+  // name another source of programs.
+  'XDG_STATE_HOME',
+  'NIX_REMOTE',
+  'NIX_SSL_CERT_FILE',
+  'SSL_CERT_FILE',
+  'GIT_SSL_CAINFO',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+] as const;
+
+export function previewUpdateEnvironment(
+  environment: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    PREVIEW_UPDATE_ENVIRONMENT.flatMap(name => {
+      const value = environment[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
+}
 
 /**
  * The daemon's own update seam (today's `DaemonUpdateService` host parts): the release this build carries, what the
@@ -34,6 +83,10 @@ export interface UpdateHostPort {
   executable(): Promise<ExecutableFacts>;
   /** `target` is a release number (`5.1.0`, `v5.1.0-rc.1`); anything else is refused without a launch. */
   launchUpdate(target: string): Promise<UpdateLaunchOutcome>;
+  /** `<fy> update --run --yes --report <report>` on a preview build: the newest one, with only {@link PREVIEW_UPDATE_ENVIRONMENT}. */
+  launchPreview(): Promise<UpdateLaunchOutcome>;
+  /** The preview update started last, also by the daemon before this one; `undefined` when there was none. */
+  previewRun(): Promise<PreviewRun | undefined>;
   /**
    * `<fy> daemon restart`, detached the same way: the client's own restart verb, so the restart takes the same lifecycle
    * claim, hands the daemon back to whatever supervises it (or starts it again itself) and keeps ferrets running. The

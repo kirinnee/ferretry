@@ -104,6 +104,7 @@ describe('the words of a notice for a ferret the owner drives', () => {
       open: async () => [],
       close: async () => undefined,
       nameOf: async id => (id === 'd2' ? undefined : LONGEST_NAME),
+      mask: async text => text,
     };
 
     // Act

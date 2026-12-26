@@ -60,6 +60,7 @@ export class AgendaAgentClearer {
   private async openIds(ferret: FerretId): Promise<readonly AskId[]> {
     const found = await readRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] }, 2).catch(() => undefined);
     // A task's ask is the owner's question about a task, not a ferret's backlog: clearing never touches one.
-    return (found?.rows ?? []).filter(row => !isCardAsk(row)).map(row => row.id);
+    // A topic is no item: it is never closed, so it is not counted either.
+    return (found?.rows ?? []).filter(row => row.type !== 'topic' && !isCardAsk(row)).map(row => row.id);
   }
 }
