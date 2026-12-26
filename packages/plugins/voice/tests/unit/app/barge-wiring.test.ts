@@ -215,7 +215,29 @@ describe('words decide', () => {
     r.feedAll(repeat(SPEECH, 10));
     r.wiring.words({ turn: 3, text: 'Mm-hm.' });
     r.feedAll(repeat(ROOM, 100));
+    // The machine's turn is still open over the reply (owner 2026-12-24): the pause holds, however long the quiet.
+    expect(r.effects).toEqual(['pause']);
+    // The machine drops it as a backchannel: the reply is given back at once.
+    r.wiring.snapshot({
+      state: 'listening',
+      turn: 3,
+      began: 0,
+      last: { turn: 3, outcome: 'dropped', code: 'backchannel' },
+    });
     expect(r.effects).toEqual(['pause', 'resume']);
+  });
+
+  test('a turn the machine SENT stops the old answer for good, also a one-word turn (owner 2026-12-24); a quiet slow turn never lets it come back first', () => {
+    const r = rig();
+    quietRoom(r);
+    r.wiring.snapshot({ state: 'hearing', turn: 3, began: r.unit() });
+    r.feedAll(repeat(SPEECH, 10));
+    // One real word is no stop on its own: the reply is only paused, and stays paused through a long quiet.
+    r.wiring.words({ turn: 3, text: 'Banana.' });
+    r.feedAll(repeat(ROOM, 400));
+    expect(r.effects).toEqual(['pause']);
+    r.wiring.snapshot({ state: 'listening', turn: 3, began: 0, last: { turn: 3, outcome: 'sent', sendId: 's:3' } });
+    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
   test('three words while the ferret works interrupt its work (and stop the speech with it); two do not', () => {
@@ -275,6 +297,9 @@ describe('the reply heard back decides nothing', () => {
     const r = playing();
     r.wiring.words({ turn: 3, text: 'From Cedar' });
     r.feedAll(repeat(ROOM, 100));
+    expect(r.effects).toEqual(['pause']);
+    // The machine judges the turn the reply's own echo and drops it: the pause is given back.
+    r.wiring.snapshot({ state: 'listening', turn: 3, began: 0, last: { turn: 3, outcome: 'dropped', code: 'echo' } });
     expect(r.effects).toEqual(['pause', 'resume']);
   });
 

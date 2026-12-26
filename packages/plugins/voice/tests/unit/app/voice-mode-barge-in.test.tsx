@@ -288,8 +288,15 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     // "Mm-hm" is heard as words, but is no interruption.
     await interact(() => r.listeners().onFrame?.(unit(heard('Mm-hm.', 1, spoke))));
     expect(r.player.stops).toBe(stopsBefore);
-    // Quiet again: 1.5 s later the reply carries on from the same word.
+    // Quiet again: the machine's turn is still open over the reply (it may be a slow computer, and the words may be coming), so the
+    // reply stays paused; once the machine drops the turn as a backchannel it carries on from the same word.
     await talk(r, QUIET, Math.ceil(1_600 / UNIT_MS));
+    expect(r.player.resumes).toBe(0);
+    await interact(() =>
+      r
+        .listeners()
+        .onFrame?.(unit({ state: 'listening', turn: 1, last: { turn: 1, outcome: 'dropped', code: 'backchannel' } })),
+    );
     expect(r.player.resumes).toBe(1);
     expect(r.player.stops).toBe(stopsBefore);
     expect(r.controller.getState().status).toBe('reading');

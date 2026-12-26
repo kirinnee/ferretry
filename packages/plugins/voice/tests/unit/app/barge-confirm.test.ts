@@ -4,6 +4,7 @@ import {
   type BargeAction,
   type BargeConfirm,
   createBargeConfirm,
+  HOLD_MAX_MS,
   MAX_PAUSE_MS,
   RESUME_AFTER_MS,
 } from '../../../app/lib/voice-mode/barge-confirm.ts';
@@ -21,6 +22,8 @@ interface Run {
   /** `ms` of units at the same loudness. */
   run(ms: number, options?: { loud?: boolean; armed?: boolean; sounding?: boolean }): void;
   words(turn: number, text: string): void;
+  /** The machine's word on its turns: `open` in flight, `last` the newest outcome. */
+  turn(open: number | undefined, last?: { turn: number; outcome: string }): void;
   /** The machine places `turn`'s speech as beginning in unit `unit` (by default, the unit the next tick will be). */
   began(turn: number, unit?: number): void;
   readonly now: () => number;
@@ -48,6 +51,7 @@ function rig(): Run {
       for (let at = 0; at < ms; at += UNIT_MS) tick(options);
     },
     words: (turn, text) => note(confirm.words(turn, text)),
+    turn: (open, last) => note(confirm.turn({ open, last })?.action),
     began: (turn, unit = units) => confirm.began(turn, unit),
     now: () => units * UNIT_MS,
     unit: () => units,
@@ -331,5 +335,132 @@ describe('whose words count is decided on the audio timeline (review 3358 fix2, 
     r.run(400);
     r.words(1, 'Stop.');
     expect(r.actions).toEqual([]);
+  });
+});
+
+describe('when the person speaks, the old answer never comes back (owner 2026-12-24)', () => {
+  /** The stream's first snapshot: no turn yet, and nothing of the stream's own backlog acted on. */
+  const start = (r: Run): void => r.turn(undefined);
+
+  test('while a turn is open over the reply the pause HOLDS past 1.5 s and past 6 s of quiet (a slow machine)', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    r.turn(1);
+    sound(r);
+    // The person stops making sound; the machine has not got the words yet.
+    r.run(RESUME_AFTER_MS * 2);
+    r.run(MAX_PAUSE_MS * 2);
+    expect(r.actions).toEqual(['pause']);
+    expect(r.confirm.paused).toBe(true);
+  });
+
+  test('the turn SENT stops the reply for good, even for a one-word turn that words alone would not stop', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    r.turn(1);
+    sound(r);
+    r.words(1, 'Banana.');
+    expect(r.actions).toEqual(['pause']);
+    r.run(RESUME_AFTER_MS * 3);
+    r.turn(undefined, { turn: 1, outcome: 'sent' });
+    expect(r.actions).toEqual(['pause', 'stop']);
+    expect(r.confirm.paused).toBe(false);
+    // Said again by the next snapshot: nothing more, and no pause comes back for the old reply.
+    r.turn(undefined, { turn: 1, outcome: 'sent' });
+    sound(r);
+    expect(r.actions).toEqual(['pause', 'stop']);
+  });
+
+  test('real words stop it for good, however late they come', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    r.turn(1);
+    sound(r);
+    r.run(MAX_PAUSE_MS + 2_000);
+    r.words(1, 'Please check the build.');
+    expect(r.actions).toEqual(['pause', 'stop']);
+  });
+
+  test('a turn the machine DROPPED (noise, backchannel, no words) gives the reply back at once', () => {
+    for (const outcome of ['dropped', 'failed', 'cancelled']) {
+      const r = rig();
+      start(r);
+      overReply(r);
+      r.turn(1);
+      sound(r);
+      r.run(2_000);
+      expect(r.actions).toEqual(['pause']);
+      r.turn(undefined, { turn: 1, outcome });
+      expect(r.actions).toEqual(['pause', 'resume']);
+    }
+  });
+
+  test('no turn opened at all (a cough): it resumes 1.5 s after the sound, as before', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    sound(r);
+    r.run(RESUME_AFTER_MS + UNIT_MS * 2);
+    expect(r.actions).toEqual(['pause', 'resume']);
+  });
+
+  test('a turn that began BEFORE the reply sounded, or that the machine has not placed, holds nothing', () => {
+    const early = rig();
+    start(early);
+    early.run(200, { sounding: false });
+    early.began(1, 2);
+    early.run(400);
+    early.turn(1);
+    sound(early);
+    early.run(RESUME_AFTER_MS + UNIT_MS * 2);
+    expect(early.actions).toEqual(['pause', 'resume']);
+    const unplaced = rig();
+    start(unplaced);
+    unplaced.run(400);
+    unplaced.turn(1);
+    sound(unplaced);
+    unplaced.run(RESUME_AFTER_MS + UNIT_MS * 2);
+    expect(unplaced.actions).toEqual(['pause', 'resume']);
+  });
+
+  test('a turn that never ends (a TV) holds for HOLD_MAX_MS at most; then the reply is given back and that turn pauses it no more', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    r.turn(1);
+    sound(r);
+    r.run(HOLD_MAX_MS - 2 * UNIT_MS, { loud: true });
+    expect(r.actions).toEqual(['pause']);
+    r.run(2 * UNIT_MS, { loud: true });
+    expect(r.actions).toEqual(['pause', 'resume']);
+    sound(r);
+    r.run(1_000, { loud: true });
+    expect(r.actions).toEqual(['pause', 'resume']);
+  });
+
+  test('a lost stream or a mute gives the pause back (release), as before', () => {
+    const r = rig();
+    start(r);
+    overReply(r);
+    r.turn(1);
+    sound(r);
+    r.run(2_000);
+    expect(r.confirm.release()).toBe('resume');
+  });
+
+  test("a sent turn when no reply is sounding stops nothing; the stream's first outcome is its own backlog, never acted on", () => {
+    const quiet = rig();
+    start(quiet);
+    quiet.turn(undefined, { turn: 1, outcome: 'sent' });
+    expect(quiet.actions).toEqual([]);
+    const backlog = rig();
+    backlog.run(400);
+    backlog.turn(undefined, { turn: 3, outcome: 'sent' });
+    expect(backlog.actions).toEqual([]);
+    backlog.turn(undefined, { turn: 4, outcome: 'sent' });
+    expect(backlog.actions).toEqual(['stop']);
   });
 });

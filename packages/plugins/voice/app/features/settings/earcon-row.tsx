@@ -31,15 +31,15 @@ function EarconRow() {
   );
 }
 
-/** "Speak progress": this device's choice, kept in this browser. Off by default: only the opener and the answer are said. */
+/** "Speak progress": this device's choice, kept in this browser. Off by default: a line is said as it closes; only narration a tool call already followed is skipped. */
 function SpeakProgressRow() {
   const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
   return (
     <SettingRow
       settingId="voice-mode-speak-progress"
       name="Speak progress"
-      hint="Say the short updates while the ferret works"
-      explanation="Off (the default): the ferret works quietly and then says its answer once, in one go. On: it may also say a short update at a real step while it works. This is this device's choice only."
+      hint="Also say narration that a tool call already followed"
+      explanation="Off (the default): each spoken line is said as soon as it is written, and only narration that a tool call already followed when it arrived is skipped. On: that narration is said too. This is this device's choice only."
       control={labelId => (
         <SettingSwitch
           checked={settings.speakProgress}
