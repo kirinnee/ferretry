@@ -138,3 +138,30 @@ describe('what the agent says about its models', () => {
     expect(none.w.runner.agentModels(FERRET)).toBeUndefined();
   });
 });
+
+describe('what the agent says it runs, after the start options were sent', () => {
+  const models = { currentModelId: 'm1', availableModels: [{ modelId: 'm1' }, { modelId: 'm2' }] };
+  const startedWith = async (script: Script) => {
+    const made = await world();
+    worlds.push(made);
+    const result = await made.runner.start(await made.spec({ ...script, models }, { config: { model: 'm2' } }));
+    if (!result.ok) throw new Error(`start refused: ${result.error}\n${made.logLines()}`);
+    handles.push([made, result.value.handle]);
+    return made;
+  };
+
+  test('an agent that took the model at start reports it: the ferret that was started on m2 is not said to run m1', async () => {
+    const w = await startedWith({ setAnswer: 'echo' });
+    expect(w.runner.agentModels?.(FERRET)?.current).toBe('m2');
+  });
+
+  test('a model taken at start and not reported leaves no current model, so the record counts', async () => {
+    const w = await startedWith({ setAnswer: 'empty' });
+    expect(w.runner.agentModels?.(FERRET)?.current).toBeUndefined();
+  });
+
+  test('a model the agent refused at start leaves what the agent said it runs', async () => {
+    const w = await startedWith({ setAnswer: 'error' });
+    expect(w.runner.agentModels?.(FERRET)?.current).toBe('m1');
+  });
+});

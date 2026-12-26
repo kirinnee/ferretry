@@ -54,7 +54,7 @@ import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
 import { refusedRegisteredLaunch } from './lib/registered-launch.ts';
-import { agentModelsOf, confirmedOf } from './lib/agent-models.ts';
+import { agentModelsOf, confirmedOf, withCurrent } from './lib/agent-models.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
 import { hasUnmaskable, maskDeepAsync, scopeText, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
@@ -500,7 +500,13 @@ export class AcpRunner implements Runner, AcpApi {
         { sessionId: live.sessionId, configId, value },
         deadline,
       );
-      if (!set.ok) log.warn('an ACP agent did not take a config option', { ferret: spec.ferret, configId });
+      if (!set.ok) {
+        // Refused at start: what the agent said it runs stays as it said it.
+        log.warn('an ACP agent did not take a config option', { ferret: spec.ferret, configId });
+        continue;
+      }
+      if (configId === 'model' && live.models !== undefined)
+        live.models = withCurrent(live.models, confirmedOf(set.value, ['model']).model);
     }
     if (live.view.phase === 'exited') return err('failed');
     this.#byHandle.set(live.handle, live);
@@ -914,8 +920,7 @@ export class AcpRunner implements Runner, AcpApi {
         }
         Object.assign(confirmed, confirmedOf(answered.value, [configId]));
       }
-      if (confirmed.model !== undefined && live.models !== undefined)
-        live.models = { ...live.models, current: confirmed.model };
+      if (names.includes('model') && live.models !== undefined) live.models = withCurrent(live.models, confirmed.model);
       return { kind: 'set', confirmed: confirmed as AcpConfig };
     } finally {
       live.configuring = false;

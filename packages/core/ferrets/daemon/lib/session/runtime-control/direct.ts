@@ -130,6 +130,13 @@ export class DirectRuntimeControlService {
       ...(decided.change.model === undefined ? {} : { requestedModel: decided.change.model }),
       ...(decided.change.effort === undefined ? {} : { requestedEffort: decided.change.effort }),
     });
+    // The restarted agent's own word comes last: one that runs another model than was asked is not claimed to run the asked one.
+    const kept = this.ports.harness?.reported?.(this.ports.ferret)?.model;
+    const asked = decided.change.model;
+    if (asked !== undefined && kept !== undefined && kept !== asked) {
+      if (await this.#recordable(kept, asked)) await this.ports.record({ model: kept });
+      throw new SessionRuntimeError('failed', `The agent kept running ${kept}; it did not take ${asked}.`);
+    }
     return await this.#view();
   }
 
@@ -192,7 +199,15 @@ export class DirectRuntimeControlService {
     };
     // What the agent confirmed is recorded BEFORE anything else is tried (a model taken and a level refused: if the restart that
     // follows is then refused, the agent runs B and the record says B).
-    if (Object.keys(taken).length > 0) await ports.record(taken);
+    // A model the agent reports is written down only when it is the one asked for or one the runtime serves: an odd word there would
+    // stop the next start.
+    const writable = {
+      ...(taken.model !== undefined && (await this.#recordable(taken.model, change.model))
+        ? { model: taken.model }
+        : {}),
+      ...(taken.effort === undefined ? {} : { effort: taken.effort }),
+    };
+    if (Object.keys(writable).length > 0) await ports.record(writable);
     // An option asked for and not reported is not claimed: the restart makes the change without needing the agent's word.
     if (
       (change.model !== undefined && reported.model === undefined) ||
@@ -219,6 +234,13 @@ export class DirectRuntimeControlService {
         `The agent kept its thinking level at ${taken.effort}; it did not take ${change.effort}.`,
       );
     return { kind: 'done' };
+  }
+
+  /** Whether a model an agent reported may be written as the ferret's start option: the one asked for, or one its runtime serves. */
+  async #recordable(model: string, asked: string | undefined): Promise<boolean> {
+    if (model === asked) return true;
+    const served = await this.models().catch(() => undefined);
+    return served !== undefined && choiceOf(served, model) !== undefined;
   }
 
   /** The id's live attempt is over (nothing was or could be told); the restart is the change. */

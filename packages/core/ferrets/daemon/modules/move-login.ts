@@ -153,6 +153,7 @@ export async function moveToLogin(
   return await relaunchInPlace(ctx, id, request, config, {
     from,
     to: target,
+    ...(request.retune === true ? { retune: true as const } : {}),
     ...(plan.model === undefined ? {} : { model: plan.model }),
     handle: record.handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },

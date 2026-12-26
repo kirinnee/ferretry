@@ -61,6 +61,8 @@ interface World {
   agentModel: string | undefined;
   /** A model an old observation still names, as a transcript reader would leave it. */
   observed: string | undefined;
+  /** What the relaunched agent reports when it is not the model it was started with (it kept its own). */
+  agentAfterRestart: string | undefined;
 }
 
 function world(options: { readonly harness?: 'none' | 'present'; readonly served?: RuntimeModelCatalog } = {}): World {
@@ -77,6 +79,7 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
     restartRefuses: undefined,
     agentModel: undefined,
     observed: undefined,
+    agentAfterRestart: undefined,
     control: undefined as never,
   };
   const harness: HarnessDirectSwitch = {
@@ -115,7 +118,7 @@ function world(options: { readonly harness?: 'none' | 'present'; readonly served
         ...(change.effort ? { effort: change.effort } : {}),
       };
       // The relaunched agent is a new process: it reports what it was started with.
-      state.agentModel = state.running.model;
+      state.agentModel = state.agentAfterRestart ?? state.running.model;
     },
     view: async () =>
       viewOf(
@@ -384,6 +387,35 @@ describe('a model taken and a level refused', () => {
     await w.control.control(undefined, 's1', model('beta', 'low'), 'r1');
     expect(w.recorded).toEqual([{ model: 'beta' }]);
     expect(w.restarted.map(row => row.change)).toEqual([{ model: 'beta', effort: 'low' }]);
+  });
+});
+
+describe('what the restarted agent says it runs', () => {
+  it('is not claimed to run the model asked when it reports another one the runtime serves: said, and recorded as it is', async () => {
+    const w = world();
+    w.answer = { kind: 'restart' };
+    w.agentAfterRestart = 'gamma';
+    const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
+    expect(refused.failure).toBe('failed');
+    expect(refused.message).toBe('The agent kept running gamma; it did not take beta.');
+    expect(w.recorded).toEqual([{ model: 'gamma' }]);
+  });
+
+  it('a word the runtime does not serve is said but never written down as the start option', async () => {
+    const w = world();
+    w.answer = { kind: 'restart' };
+    w.agentAfterRestart = 'odd word!';
+    const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
+    expect(refused.message).toBe('The agent kept running odd word!; it did not take beta.');
+    expect(w.recorded).toEqual([]);
+  });
+
+  it('a model it took live under a word the runtime does not serve is not written down either', async () => {
+    const w = world();
+    w.answer = { kind: 'set', confirmed: { model: 'odd word!' } };
+    const refused = await refusal(w.control.control(undefined, 's1', model('beta'), 'r1'));
+    expect(refused.message).toBe('The agent kept running odd word!; it did not take beta.');
+    expect(w.recorded).toEqual([]);
   });
 });
 
