@@ -321,3 +321,35 @@ describe('the slim note of a send that was never confirmed', () => {
     await view.unmount();
   });
 });
+
+describe('the very first frame of a send whose picture is not uploaded yet', () => {
+  it('draws the picture from its own bytes, in the bubble the upload and the machine’s record land in', async () => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:test/first-frame';
+    URL.revokeObjectURL = () => undefined;
+    try {
+      const local = [{ name: 'onboarding.png', type: 'image/png', blob: new Blob(['png'], { type: 'image/png' }) }];
+      const way = record('The Continue button is hidden', [], {
+        outbox: {
+          reason: 'waiting for connection',
+          phase: 'sending',
+          position: 1,
+          of: 1,
+          files: ['onboarding.png'],
+          local,
+        },
+      } as Partial<LedgerSendRecord>);
+      const view = await mount(row(travelling(way)));
+      const bubble = must(view.container.querySelector<HTMLElement>('[data-send-id="send-1"]'), 'the bubble');
+      expect(bubble.textContent).toContain('The Continue button is hidden');
+      expect(bubble.querySelector('.fy-handoff-files img')).not.toBeNull();
+      // The same files handed over again by a poll change nothing: one picture, the same element.
+      const picture = must(bubble.querySelector('.fy-handoff-files'), 'the picture');
+      await view.render(row(travelling({ ...way, outbox: { ...way.outbox, local: [...local] } } as LedgerSendRecord)));
+      expect(bubble.querySelector('.fy-handoff-files')).toBe(picture);
+      await view.unmount();
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+});

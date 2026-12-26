@@ -195,3 +195,31 @@ describe('a picture in a queued message is a picture', () => {
     expect(pictures(row).length).toBeGreaterThan(0);
   });
 });
+
+describe('the very first frame on the queue page', () => {
+  test('a message whose picture is not uploaded yet draws the picture from its own bytes', async () => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:test/first-frame';
+    URL.revokeObjectURL = () => undefined;
+    try {
+      const entry = {
+        id: 'o1',
+        format: 1,
+        daemonId: 'd1',
+        ferretId: 's1',
+        message: 'thank you',
+        attachmentIds: [],
+        files: [{ name: 'invented.png', type: 'image/png', blob: new Blob(['png'], { type: 'image/png' }) }],
+        now: false,
+        createdAt: '2026-10-30T10:00:05.000Z',
+        seq: 1,
+      };
+      const row = rowOf(view([outboxRowOf('Casen', entry as never)]), 'o1');
+      await runAsync(async () => undefined);
+      expect(text(row)).toContain('thank you');
+      expect(pictures(row).length).toBeGreaterThan(0);
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+});
