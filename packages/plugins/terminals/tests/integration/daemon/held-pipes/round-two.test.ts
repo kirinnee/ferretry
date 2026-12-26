@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { Follower } from '../../../../daemon/adapters/held-pipes/follower.ts';
-import { launchLine } from '../../../../daemon/lib/held-pipes/launch-line.ts';
+import { HELD_TOOLS, type HeldTools, runScript } from '../../../../daemon/lib/held-pipes/launch-line.ts';
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
+import { err, ok } from '@ferretry/std';
+import { HELD_PIPE_LIMITS } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, realClock, type Held } from '../support/held-fixture.ts';
 import { BunTmuxProcess } from '../support/host-spawn.ts';
 const worlds: Held[] = [];
@@ -21,7 +23,7 @@ for (const absent of [
   'error connecting to /invented/socket (No such file or directory)',
   'no current target',
 ])
-  test(`a refused new-session can retry after answered absence: ${absent}`, async () => {
+  test(`a refused launch can retry after answered absence: ${absent}`, async () => {
     let fail = true;
     let tmux: TmuxCommandPort;
     const w = await heldWorld(
@@ -29,10 +31,6 @@ for (const absent of [
       {
         tmux: {
           execute: async args => {
-            if (args[0] === 'new-session' && fail) {
-              fail = false;
-              return { code: 1, stdout: '', stderr: 'create session failed' };
-            }
             const result = await tmux.execute(args);
             return args[0] === 'has-session' && result.code !== 0 ? { code: 1, stdout: '', stderr: absent } : result;
           },
@@ -41,18 +39,26 @@ for (const absent of [
     );
     worlds.push(w);
     tmux = new BunTmuxProcess('tmux', w.socket);
-    const launch = { ferret: w.ferret, cwd: w.root, command: w.command() };
-    expect(await w.pipes.launch(launch)).toEqual({ ok: false, error: 'no-tmux' });
-    const result = await w.pipes.launch(launch);
+    const service = w.service({
+      launcher: {
+        launch: async request => {
+          if (!fail) return await w.deps.launcher.launch(request);
+          fail = false;
+          return err('failed');
+        },
+      },
+    });
+    expect(await service.launch(w.spec())).toEqual({ ok: false, error: 'no-tmux' });
+    const result = await service.launch(w.spec());
     if (!result.ok) throw new Error(result.error);
     handles.push(result.value);
-    expect(await w.pipes.alive(w.ferret)).toBe(true);
+    expect(await service.alive(w.ferret)).toBe(true);
   });
 for (const error of ['', 'permission denied', 'server exited unexpectedly'])
   test(`an unanswered session question still blocks: ${error || 'timeout'}`, async () => {
     const w = await heldWorld({}, { tmux: { execute: async () => ({ code: 1, stdout: '', stderr: error }) } });
     worlds.push(w);
-    const launch = { ferret: w.ferret, cwd: w.root, command: w.command() };
+    const launch = w.spec();
     expect(await w.pipes.launch(launch)).toEqual({ ok: false, error: 'no-tmux' });
     expect(await w.pipes.launch(launch)).toEqual({ ok: false, error: 'already-running' });
     expect(await w.pipes.reattach(w.ferret, 'start')).toEqual({ ok: true, value: undefined });
@@ -60,10 +66,18 @@ for (const error of ['', 'permission denied', 'server exited unexpectedly'])
 test('HUP before the start mark exists never strands the child', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fy-held-early-stop-'));
   Bun.spawnSync(['mkfifo', '-m', '600', join(dir, 'in')]);
-  const line = launchLine(dir, ['/bin/sleep', '20'], 'probe', 500).replace("'DIR=$1; shift", "'sleep 1; DIR=$1; shift");
-  expect(line).toContain('sleep 1; DIR=$1');
-  const shell = Bun.spawn(['sh', '-c', line], {
-    cwd: process.cwd(),
+  const tools = Object.fromEntries(HELD_TOOLS.map(tool => [tool, Bun.which(tool) ?? tool])) as HeldTools;
+  const script = runScript({
+    generation: 'probe',
+    work: process.cwd(),
+    argv: ['/bin/sleep', '20'],
+    tools,
+    limits: { ...HELD_PIPE_LIMITS, stopGraceMs: 500 },
+  }).replace("'WORK=$1; shift", "'sleep 1; WORK=$1; shift");
+  expect(script).toContain('sleep 1; WORK=$1');
+  await writeFile(join(dir, 'run'), script);
+  const shell = Bun.spawn(['sh', './run'], {
+    cwd: dir,
     stdout: 'ignore',
     stderr: 'ignore',
     env: { ...process.env, TMUX_PANE: '%1' },
@@ -123,7 +137,7 @@ test('an accepted session is recovered even when the new-session response was lo
   );
   worlds.push(w);
   tmux = new BunTmuxProcess('tmux', w.socket);
-  const result = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() });
+  const result = await w.pipes.launch(w.spec());
   if (!result.ok) throw new Error(result.error);
   handles.push(result.value);
   expect(await w.pipes.alive(w.ferret)).toBe(true);
@@ -134,7 +148,7 @@ test('answered absence recovers an interrupted startup with identity but no pid 
   const generation = '0'.repeat(24);
   await w.files.create(w.ferret, generation);
   await writeFile(join(w.folder(generation), 'identity'), `${generation} %1\n`);
-  const result = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() });
+  const result = await w.pipes.launch(w.spec());
   if (!result.ok) throw new Error(result.error);
   handles.push(result.value);
   expect(result.value.generation).not.toBe(generation);
@@ -149,7 +163,7 @@ test('an unreadable identity path is unknown and never a cleanup permit', async 
   await writeFile(join(outside, 'kept'), 'invented sentinel');
   await rm(w.folder(generation), { recursive: true });
   await symlink(outside, w.folder(generation));
-  expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+  expect(await w.pipes.launch(w.spec())).toEqual({
     ok: false,
     error: 'already-running',
   });
@@ -178,7 +192,7 @@ test('proof appearing during the bounded startup look still blocks a replacement
   await w.files.create(w.ferret, generation);
   await writeFile(join(w.folder(generation), 'identity'), `${generation} %1\n`);
   publish = true;
-  expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+  expect(await w.pipes.launch(w.spec())).toEqual({
     ok: false,
     error: 'already-running',
   });

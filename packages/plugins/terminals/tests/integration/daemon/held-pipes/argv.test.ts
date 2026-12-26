@@ -2,9 +2,9 @@ import { afterEach, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
-import { HeldPipes } from '../../../../daemon/adapters/held-pipes/service.ts';
-import { heldWorld, hostProof, realClock, Lines, type Held } from '../support/held-fixture.ts';
-import { hostSpawn, BunTmuxProcess } from '../support/host-spawn.ts';
+
+import { heldWorld, Lines, type Held } from '../support/held-fixture.ts';
+
 const worlds: Held[] = [];
 const handles: HeldPipe[] = [];
 afterEach(async () => {
@@ -16,18 +16,8 @@ for (const name of ['if', 'A=one', './relative'])
     const w = await heldWorld();
     worlds.push(w);
     await writeFile(join(w.root, name), '#!/bin/sh\nprintf \'{"invented":true}\\n\'\n', { mode: 0o700 });
-    const service = new HeldPipes(
-      hostSpawn,
-      realClock,
-      new BunTmuxProcess('tmux', w.socket),
-      w.files,
-      hostProof,
-      true,
-      undefined,
-      process.execPath,
-      async command => join(w.root, command),
-    );
-    const result = await service.launch({ ferret: w.ferret, cwd: w.root, command: [name] });
+    const service = w.service({ which: async command => join(w.root, command) });
+    const result = await service.launch(w.spec([name]));
     if (!result.ok) throw new Error(result.error);
     handles.push(result.value);
     const lines = new Lines(result.value);
@@ -39,17 +29,15 @@ test('preserves spaces, quotes, newlines, shell punctuation, leading dashes and 
   const w = await heldWorld();
   worlds.push(w);
   const words = ['two words', "it's", 'line\nend', '$(invented)', '`invented`', '-dash', '', 'A=one'];
-  const result = await w.pipes.launch({
-    ferret: w.ferret,
-    cwd: w.root,
-    command: [
+  const result = await w.pipes.launch(
+    w.spec([
       process.execPath,
       '--eval',
       `console.log(JSON.stringify(process.argv.slice(-${words.length})))`,
       '--',
       ...words,
-    ],
-  });
+    ]),
+  );
   if (!result.ok) throw new Error(result.error);
   handles.push(result.value);
   const lines = new Lines(result.value);

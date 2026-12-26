@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, open, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ok } from '@ferretry/std';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
-import { HeldPipes } from '../../../../daemon/adapters/held-pipes/service.ts';
+
 import { HostProcessProof } from '../../../../daemon/adapters/held-pipes/process-proof.ts';
 import { HELD_FILES } from '../../../../daemon/lib/held-pipes/launch-line.ts';
-import { heldWorld, hostProof, Lines, realClock, reattached, type Held } from '../support/held-fixture.ts';
-import { hostSpawn, BunTmuxProcess } from '../support/host-spawn.ts';
+import { heldWorld, hostProof, Lines, reattached, type Held } from '../support/held-fixture.ts';
+
 import { waitFor } from '../support/wait-for.ts';
 
 const worlds: Held[] = [];
@@ -21,7 +22,7 @@ async function world(...args: Parameters<typeof heldWorld>) {
   return w;
 }
 async function launch(w: Held, command = w.command()) {
-  const result = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command });
+  const result = await w.pipes.launch(w.spec(command));
   if (!result.ok) throw new Error(result.error);
   handles.push(result.value);
   return result.value;
@@ -56,11 +57,11 @@ describe('generation-owned pane pipes', () => {
     for (const file of [
       HELD_FILES.input,
       HELD_FILES.output,
-      HELD_FILES.errors,
+      HELD_FILES.format,
       HELD_FILES.pid,
       HELD_FILES.start,
       HELD_FILES.identity,
-      HELD_FILES.lock,
+      HELD_FILES.seen,
     ])
       expect((await stat(join(folder, file))).mode & 0o777).toBe(0o600);
     expect((await stat(join(folder, HELD_FILES.input))).isFIFO()).toBe(true);
@@ -71,21 +72,12 @@ describe('generation-owned pane pipes', () => {
     const before = new Lines(first);
     send(first, { id: 1 });
     await waitFor(() => before.lines.length === 1, 'first reply');
-    first.detach();
-    const service = new HeldPipes(
-      hostSpawn,
-      realClock,
-      new BunTmuxProcess('tmux', w.socket),
-      w.files,
-      hostProof,
-      true,
-      undefined,
-      process.execPath,
-    );
+    await first.detach();
+    const service = w.service();
     let next: HeldPipe | undefined;
     await waitFor(async () => {
       const result = await service.reattach(w.ferret, { generation: first.generation, offset: before.offset });
-      if (result.ok) next = result.value;
+      if (result.ok && result.value?.kind === 'held') next = result.value;
       return next !== undefined;
     }, 'new daemon writer');
     const pipe = next as HeldPipe;
@@ -105,7 +97,7 @@ describe('generation-owned pane pipes', () => {
     await waitFor(() => before.lines.length >= 50, 'fifty lines');
     const taken = before.lines.slice();
     const offset = before.offset;
-    first.detach();
+    await first.detach();
     const next = await resume(w, first, offset);
     const after = new Lines(next);
     await waitFor(() => after.lines.length === 200 - taken.length, 'remaining lines');
@@ -120,21 +112,17 @@ describe('generation-owned pane pipes', () => {
     const fd = await open(join(w.folder(first.generation), 'in'), 'r+');
     await fd.write('{"id":9,"pa');
     await fd.close();
-    first.detach();
+    await first.detach();
     const next = await resume(w, first, before.offset);
     const after = new Lines(next);
     send(next, { id: 10 });
     await waitFor(() => after.lines.includes('{"re":10}'), 'valid message after fence');
     expect(after.lines.filter(line => line === '{"bad":true}')).toHaveLength(1);
   });
-  test('refuses a competing writer before a send and later takes large messages whole', async () => {
+  test('takes large messages whole after a detach and a new reattachment', async () => {
     const w = await world();
     const first = await launch(w);
-    expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 })).toEqual({
-      ok: false,
-      error: 'writer-busy',
-    });
-    first.detach();
+    await first.detach();
     const next = await resume(w, first, 0);
     const lines = new Lines(next);
     for (let id = 11; id < 14; id++) send(next, { id, filler: 'x'.repeat(200_000) });
@@ -142,11 +130,12 @@ describe('generation-owned pane pipes', () => {
     expect(lines.lines).toEqual(['{"re":11}', '{"re":12}', '{"re":13}']);
   });
   test('refuses oversized input and a full outbox synchronously', async () => {
-    const w = await world({ maxOutboxMessages: 2, maxMessageBytes: 64 });
-    const pipe = await launch(w);
-    expect(() => pipe.write('x'.repeat(65))).toThrow('too-large');
-    pipe.write('{"hold":false}\n');
-    pipe.write('{"hold":false}\n');
+    const w = await world({ maxOutboxMessages: 2, maxMessageBytes: 300_000 });
+    // An agent that never reads: each 200 KB message is more than any pipe takes, so it stays queued.
+    const pipe = await launch(w, [process.execPath, '-e', 'setInterval(() => undefined, 1000)']);
+    expect(() => pipe.write('x'.repeat(300_001))).toThrow('too-large');
+    pipe.write('x'.repeat(200_000));
+    pipe.write('y'.repeat(200_000));
     expect(() => pipe.write('{"id":3}\n')).toThrow('busy');
   });
   test('leaves unread final records available after exit without an eager reader', async () => {
@@ -164,7 +153,7 @@ describe('generation-owned pane pipes', () => {
   test('reads output and status written while detached, without another writer', async () => {
     const w = await world();
     const first = await launch(w);
-    first.detach();
+    await first.detach();
     const fd = await open(join(w.folder(first.generation), 'in'), 'r+');
     await fd.write('{"id":2}\n{"exit":4}\n');
     await fd.close();
@@ -198,7 +187,7 @@ describe('generation-owned pane pipes', () => {
   test('does not reattach if the named pipe is missing or has been replaced by a file', async () => {
     const w = await world();
     const first = await launch(w);
-    first.detach();
+    await first.detach();
     const input = join(w.folder(first.generation), 'in');
     await rm(input);
     expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 })).toEqual({
@@ -240,7 +229,7 @@ describe('generation-owned pane pipes', () => {
     await writeFile(join(outside, 'out.jsonl'), 'invented sentinel');
     await mkdir(join(w.root, 'held-pipes'));
     await symlink(outside, join(w.root, 'held-pipes', w.ferret));
-    expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+    expect(await w.pipes.launch(w.spec())).toEqual({
       ok: false,
       error: 'no-folder',
     });
@@ -248,12 +237,12 @@ describe('generation-owned pane pipes', () => {
   });
   test('refuses unsupported hosts, unavailable executables, and a missing tmux', async () => {
     const w = await world();
-    const off = new HeldPipes(hostSpawn, realClock, new BunTmuxProcess('tmux', w.socket), w.files, hostProof, false);
-    expect(await off.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+    const off = w.service({ supported: false });
+    expect(await off.launch(w.spec())).toEqual({
       ok: false,
       error: 'unsupported',
     });
-    expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: ['invented-unavailable-program'] })).toEqual({
+    expect(await w.pipes.launch(w.spec(['invented-unavailable-program']))).toEqual({
       ok: false,
       error: 'not-started',
     });
@@ -267,7 +256,7 @@ describe('generation-owned pane pipes', () => {
         },
       },
     );
-    expect(await broken.pipes.launch({ ferret: broken.ferret, cwd: broken.root, command: broken.command() })).toEqual({
+    expect(await broken.pipes.launch(broken.spec())).toEqual({
       ok: false,
       error: 'no-tmux',
     });
@@ -275,9 +264,12 @@ describe('generation-owned pane pipes', () => {
   test('refuses a launch that never records its process identity', async () => {
     const w = await world(
       { startDeadlineMs: 50 },
-      { tmux: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) } },
+      {
+        tmux: { execute: async () => ({ code: 0, stdout: '', stderr: '' }) },
+        launcher: { launch: async () => ok({ paneId: '%0', pid: '1' }) },
+      },
     );
-    expect(await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() })).toEqual({
+    expect(await w.pipes.launch(w.spec())).toEqual({
       ok: false,
       error: 'not-started',
     });

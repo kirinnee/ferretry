@@ -1,9 +1,10 @@
 import { describe, it } from 'bun:test';
+import { HELD_PIPE_LIMITS } from '../../../../contract/held-pipes.ts';
 import should from 'should';
 import {
-  HELD_FILES,
   heldSessionName,
-  launchLine,
+  runScript,
+  type HeldTools,
   PIPE_REFUSED_STATUS,
   shellWord,
 } from '../../../../daemon/lib/held-pipes/launch-line.ts';
@@ -23,39 +24,94 @@ describe('shellWord', () => {
   });
 });
 
-describe('launchLine', () => {
+const TOOLS: HeldTools = {
+  setsid: '/u/setsid',
+  sleep: '/u/sleep',
+  du: '/u/du',
+  stat: '/u/stat',
+  date: '/u/date',
+  mv: '/u/mv',
+  rm: '/u/rm',
+};
+const script = (over: Partial<Parameters<typeof runScript>[0]> = {}): string =>
+  runScript({
+    generation: 'gen1',
+    work: '/work',
+    argv: ['/usr/bin/agy', 'acp'],
+    tools: TOOLS,
+    limits: HELD_PIPE_LIMITS,
+    ...over,
+  });
+
+describe('runScript', () => {
+  it('should be one brace group that deletes its own file first and names no folder', () => {
+    const text = script();
+
+    should(text.startsWith('{\n/u/rm -f ./run\numask 077\n')).equal(true);
+    should(text.endsWith('\n}\n')).equal(true);
+    should(text).not.containEql('/state/');
+    should(text).not.containEql('$DIR');
+  });
+
   it('should keep sh as the pane process, hold the pipe both ways and guard it before opening it', () => {
-    const line = launchLine('/state/held-pipes/f1', ['/usr/bin/agy', 'acp']);
+    const text = script();
 
-    should(line).startWith('umask 077; DIR=/state/held-pipes/f1; ');
-    should(line).containEql(`[ -p "$DIR/in" ] && [ ! -L "$DIR/in" ] || exit ${PIPE_REFUSED_STATUS}`);
-    should(line).containEql('exec 3<>"$DIR/in"');
-    should(line).containEql(
-      'held-child "$DIR" /usr/bin/agy acp <&3 3<&- >>"$DIR/out.jsonl" 2>>"$DIR/err.log" & CHILD=$!',
-    );
-    should(line).not.containEql('exec /usr/bin');
+    should(text).containEql(`[ -p ./in ] && [ ! -L ./in ] || exit ${PIPE_REFUSED_STATUS}`);
+    should(text).containEql('exec 3<>./in');
+    should(text).containEql('/u/setsid sh -c ');
+    should(text).containEql('held-child /work /usr/bin/agy acp <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!');
+    should(text).not.containEql('err.log');
   });
 
-  it('should write the pid, wait for the child and write its status atomically', () => {
-    const line = launchLine('/d', ['x']);
+  it('should record the start mark and pid before the agent runs, and drop the two names tmux put in the pane', () => {
+    const text = script();
 
-    should(line).containEql('/proc/$$/stat');
-    should(line).containEql('$DIR/start');
-    should(line).containEql(`$DIR/${HELD_FILES.pid}`);
-    should(line).containEql('wait "$CHILD"');
-    should(line).containEql('mv "$DIR/exit.tmp" "$DIR/exit"');
-    should(line).endWith('write_exit');
+    should(text).containEql('/proc/$$/stat');
+    should(text).containEql('>./start');
+    should(text).containEql('>./pid');
+    should(text).containEql('unset TMUX TMUX_PANE');
+    should(text).containEql('cd -- "$WORK"');
   });
 
-  it('should quote a folder and an argument that hold spaces and quotes, never splitting them', () => {
-    const line = launchLine("/a b/it's", ['prog', 'x y']);
+  it('should signal the GROUP of a proved leader, then the pid when no group exists yet, and write the status atomically', () => {
+    const text = script();
 
-    should(line).containEql(`DIR='/a b/it'"'"'s'`);
-    should(line).containEql("prog 'x y' <&3");
+    should(text).containEql('kill -s TERM -- "-$CHILD"');
+    should(text).containEql('kill -s KILL -- "-$CHILD"');
+    should(text).containEql('wait "$CHILD"');
+    should(text).containEql('write_atomic() {');
+    should(text).containEql('/u/mv "$1.tmp" "$1"');
+    should(text.trimEnd().endsWith('write_exit\n}')).equal(true);
+  });
+
+  it('should keep one watcher with the limits as plain numbers, ended with the agent', () => {
+    const text = script({
+      limits: {
+        ...HELD_PIPE_LIMITS,
+        maxUnreadDiskBytes: 3 * 1024 * 1024,
+        nobodyAfterMs: 5_000,
+        quietAfterMs: 2_001,
+        watcherEveryMs: 1_000,
+      },
+    });
+
+    should(text).containEql('MAXKB=3072');
+    should(text).containEql('NOBODY=5');
+    should(text).containEql('QUIET=3');
+    should(text).containEql('EVERY=1');
+    should(text).containEql('( watch ) & WATCHER=$!');
+    should(text).containEql('write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"');
+    should(text).containEql('end_watcher');
+  });
+
+  it('should quote an argument that holds spaces and quotes, never splitting it', () => {
+    const text = script({ argv: ['prog', 'x y', "it's"], work: '/a b' });
+
+    should(text).containEql(`held-child '/a b' prog 'x y' 'it'"'"'s' <&3`);
   });
 
   it('should refuse an empty command', () => {
-    should(() => launchLine('/d', [])).throw(/needs a command/u);
+    should(() => script({ argv: [] })).throw(/needs a command/u);
   });
 });
 

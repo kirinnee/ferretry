@@ -1,125 +1,184 @@
-import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { Buffer } from 'node:buffer';
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import type { HeldDetach } from '../../../contract/held-pipes.ts';
 import { Outbox, type OutboxLimits } from '../../lib/held-pipes/outbox.ts';
-import { LineCursor } from '../../lib/held-pipes/line-cursor.ts';
-import { drain, pumpLines } from '../../lib/held-pipes/pump.ts';
-import { WRITER_PROGRAM } from './writer-program.ts';
+import { closeSync, constants, fstatSync, openSync, writeSync } from '../host/fs.ts';
 
 export class WriterRefused extends Error {
-  constructor(readonly why: 'gone' | 'busy' | 'too-large' | 'writer-busy') {
+  constructor(readonly why: 'gone' | 'busy' | 'too-large') {
     super(`the held pipe's writer refused: ${why}`);
     this.name = 'WriterRefused';
   }
 }
 
-/** Nonblocking FIFO worker, exec'd by flock: cancellation kills the lock holder itself, never just a wrapper. */
+export interface WriterTimings {
+  /** The wait before looking again at a full pipe: starts at the first, doubles up to the second, back after any write. */
+  readonly retryMinMs: number;
+  readonly retryMaxMs: number;
+}
+
+/** One thing to write. The fence is not a caller's message, so the outbox never counts it. */
+interface Item {
+  readonly bytes: Uint8Array;
+  sent: number;
+  readonly counted: boolean;
+}
+
+/** What one `write(2)` on the non-blocking descriptor said. */
+type Step = { readonly wrote: number } | 'full' | 'broken';
+
+/** The bytes one turn of the loop may hand to the kernel before it gives the thread back (a fast reader never starves the loop). */
+const TURN_BYTES = 256 * 1024;
+const CALL_BYTES = 64 * 1024;
+
+/**
+ * The daemon's own writer into an agent's input pipe. It lives in the daemon because the daemon already holds `run/daemon.lock` for its
+ * whole life (a second daemon on one home is refused), so no other process of ours writes this pipe: no lock file and no helper process
+ * per ferret. The pipe is opened `O_NONBLOCK | O_NOFOLLOW` and must be a FIFO; a full pipe never blocks anything, the writer looks
+ * again after a growing wait. A newline FENCE goes first: a daemon killed in the middle of a line leaves half a line in the pipe, and
+ * the fence turns it into one bad line instead of gluing it to the next message.
+ */
 export class HeldWriter {
-  readonly #child: ChildHandle;
   readonly #outbox: Outbox;
-  readonly ready: Promise<boolean>;
-  #gone = false;
-  #ready = false;
-  #resolve!: (ready: boolean) => void;
-  #queue: { bytes: Uint8Array; sent: number }[] = [];
-  #inflight = 0;
+  #fd: number | undefined;
+  #queue: Item[] = [{ bytes: new Uint8Array([10]), sent: 0, counted: false }];
+  #timer: (() => void) | undefined;
+  #wait: number;
+  #finishing = false;
+  #waiters: (() => void)[] = [];
 
-  constructor(spawn: SpawnPort, lock: string, pipe: string, limits: OutboxLimits, executable: string) {
+  private constructor(
+    fd: number,
+    private readonly clock: Clock,
+    private readonly timings: WriterTimings,
+    limits: OutboxLimits,
+  ) {
+    this.#fd = fd;
     this.#outbox = new Outbox(limits);
-    this.ready = new Promise(resolve => {
-      this.#resolve = resolve;
-    });
-    this.#child = spawn.start(
-      'flock',
-      [
-        '--exclusive',
-        '--nonblock',
-        '--conflict-exit-code',
-        '73',
-        '--no-fork',
-        lock,
-        executable,
-        '--config=/dev/null',
-        '--no-env-file',
-        '--cwd=/',
-        '--eval',
-        WRITER_PROGRAM,
-        pipe,
-      ],
-      { env: { BUN_BE_BUN: '1', BUN_OPTIONS: '', NODE_OPTIONS: '' } },
-    );
-    void this.#child.exited.then(() => {
-      this.#gone = true;
-      this.#outbox.doubt();
-      this.#resolve(false);
-    });
-    void drain(this.#child.stderr);
-    void pumpLines(
-      this.#child.stdout,
-      new LineCursor(0, 32),
-      {
-        lines: bytes => {
-          for (const word of new TextDecoder().decode(bytes).trim().split('\n')) {
-            if (word === 'ready' && !this.#ready) {
-              this.#ready = true;
-              this.#resolve(true);
-            } else if (this.#ready && /^\d+$/u.test(word)) {
-              try {
-                const count = Number(word);
-                if (count > this.#inflight) throw new Error('invalid drain acknowledgement');
-                this.#outbox.drain(count);
-                this.#inflight -= count;
-                if (this.#inflight === 0) {
-                  const head = this.#queue[0];
-                  if (head !== undefined && head.sent === head.bytes.length) this.#queue.shift();
-                  this.#flush();
-                }
-              } catch {
-                this.close();
-              }
-            } else this.close();
-          }
-        },
-        tooLong: () => this.close(),
-      },
-      () => this.#gone,
-    );
+    this.#wait = timings.retryMinMs;
   }
 
-  send(chunk: string | Uint8Array): void {
-    if (this.#gone) throw new WriterRefused('gone');
-    if (!this.#ready) throw new WriterRefused('writer-busy');
-    const size = typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.byteLength;
-    if (size === 0) return;
-    const offered = this.#outbox.offer(size);
-    if (offered !== 'accepted') throw new WriterRefused(offered);
-    const bytes = typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk.slice();
-    this.#queue.push({ bytes, sent: 0 });
-    this.#flush();
-  }
-
-  /** One atomic pipe-sized chunk, with no second one until this chunk's FIFO drain is acknowledged. */
-  #flush(): void {
-    if (this.#gone || this.#inflight > 0) return;
-    const head = this.#queue[0];
-    if (head === undefined) return;
-    const piece = head.bytes.subarray(head.sent, head.sent + 4096);
-    this.#inflight = piece.length;
+  /** Opens the pipe, or answers undefined when nobody holds it (the agent and its holder are gone) or it is not a real pipe. */
+  static open(path: string, clock: Clock, timings: WriterTimings, limits: OutboxLimits): HeldWriter | undefined {
+    let fd: number | undefined;
     try {
-      this.#child.write(piece);
-      head.sent += piece.length;
+      fd = openSync(path, constants.O_WRONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      if (!fstatSync(fd).isFIFO()) throw new Error('not a pipe');
+      const writer = new HeldWriter(fd, clock, timings, limits);
+      writer.#pump();
+      return writer;
     } catch {
-      this.#outbox.doubt();
-      this.close();
-      throw new WriterRefused('gone');
+      if (fd !== undefined) closeSync(fd);
+      return undefined;
     }
   }
 
+  send(chunk: string | Uint8Array): void {
+    if (this.#fd === undefined || this.#finishing) throw new WriterRefused('gone');
+    const size = typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk.byteLength;
+    if (size === 0) return;
+    const offered = this.#outbox.offer(size);
+    if (offered !== 'accepted') throw new WriterRefused(offered === 'busy' ? 'busy' : 'too-large');
+    this.#queue.push({
+      bytes: typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk.slice(),
+      sent: 0,
+      counted: true,
+    });
+    this.#pump();
+  }
+
+  /** One non-blocking `write(2)`: bytes taken, "the pipe is full", or "the pipe is broken". */
+  #step(item: Item): Step {
+    const fd = this.#fd;
+    if (fd === undefined) return 'broken';
+    try {
+      return { wrote: writeSync(fd, item.bytes, item.sent, Math.min(item.bytes.length - item.sent, CALL_BYTES)) };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === 'EAGAIN' || code === 'EWOULDBLOCK' || code === 'EINTR' ? 'full' : 'broken';
+    }
+  }
+
+  /** Writes as much as the pipe takes now (bounded per turn), then looks again later: never waits on the pipe. */
+  #pump(): void {
+    if (this.#timer !== undefined || this.#fd === undefined) return;
+    let budget = TURN_BYTES;
+    while (budget > 0) {
+      const head = this.#queue[0];
+      if (head === undefined) {
+        this.#settled();
+        return;
+      }
+      const step = this.#step(head);
+      if (step === 'broken') {
+        this.close();
+        return;
+      }
+      if (step === 'full') {
+        this.#later(this.#wait);
+        this.#wait = Math.min(this.timings.retryMaxMs, this.#wait * 2);
+        return;
+      }
+      this.#wait = this.timings.retryMinMs;
+      head.sent += step.wrote;
+      budget -= step.wrote;
+      if (head.counted) this.#outbox.drain(step.wrote);
+      if (head.sent === head.bytes.length) this.#queue.shift();
+    }
+    this.#later(0);
+  }
+
+  #later(delayMs: number): void {
+    this.#timer = this.clock.after(milliseconds(delayMs), () => {
+      this.#timer = undefined;
+      this.#pump();
+    });
+  }
+
+  /** A line begun is a message with some bytes written and some not. */
+  #begun(): boolean {
+    const head = this.#queue[0];
+    return head !== undefined && head.sent > 0 && head.sent < head.bytes.length;
+  }
+
+  #settled(): void {
+    for (const wake of this.#waiters.splice(0)) wake();
+  }
+
+  /**
+   * Stops taking messages and FINISHES the line it has begun, for at most `limitMs`; says whether a line stayed torn and how many
+   * accepted messages were never begun (they are dropped, never half sent).
+   */
+  async finish(limitMs: number): Promise<HeldDetach> {
+    this.#finishing = true;
+    const head = this.#queue[0];
+    const keep = this.#begun() && head !== undefined ? [head] : [];
+    const unsent = this.#queue.filter(item => item.counted && !keep.includes(item)).length;
+    this.#queue = keep;
+    if (keep.length > 0) {
+      await new Promise<void>(resolve => {
+        const stop = this.clock.after(milliseconds(limitMs), resolve);
+        this.#waiters.push(() => {
+          stop();
+          resolve();
+        });
+        this.#pump();
+      });
+    }
+    const torn = this.#begun();
+    this.close();
+    return { torn, unsent };
+  }
+
   close(): void {
-    if (this.#gone) return;
-    this.#gone = true;
+    this.#timer?.();
+    this.#timer = undefined;
     this.#outbox.doubt();
     this.#queue = [];
-    this.#resolve(false);
-    this.#child.kill('SIGTERM');
+    const fd = this.#fd;
+    this.#fd = undefined;
+    if (fd !== undefined) closeSync(fd);
+    this.#settled();
   }
 }

@@ -31,7 +31,7 @@ test('bounds file lookups while an attached reader has no output', async () => {
 
 test('reports measured daemon CPU with and without one idle reader', async () => {
   const w = await heldWorld({ watchEveryMs: 250 });
-  const result = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: w.command() });
+  const result = await w.pipes.launch(w.spec());
   if (!result.ok) throw new Error(result.error);
   try {
     const before = process.cpuUsage();

@@ -134,6 +134,7 @@ import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 import { HeldPipes } from './adapters/held-pipes/service.ts';
+import { TmuxServerLauncher } from './adapters/tmux/server-launch.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
@@ -725,7 +726,16 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         async (name, env) => await kernel.paths.whichFor(name, env),
       )
     : undefined;
+  // ONE launcher with ONE queue for every pane this daemon starts (a Claude or Codex ferret AND a held agent): tmux's
+  // `update-environment` belongs to the whole server and is set and put back inside one launch, so two must never overlap.
+  const launcher = new TmuxServerLauncher({
+    tmux,
+    spawn: kernel.spawn,
+    socketPath,
+    locate: async name => await kernel.paths.which(name),
+  });
   const runner = new TmuxRunner({
+    launcher,
     scopes: panes,
     // A stop that ended the session drops the pane and compacts its ring in terminals.json (CORE-1c).
     ended: async ferret => await panes.forget(ferret),
@@ -976,17 +986,15 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const placement = new LimitsPlacement(processes.limits);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
-  const heldPipes = new HeldPipes(
-    kernel.spawn,
-    kernel.clock,
+  const heldPipes = new HeldPipes({
+    clock: kernel.clock,
     tmux,
-    new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
-    new HostProcessProof(),
-    hostPlatform === 'linux',
-    undefined,
-    process.execPath,
-    async name => await kernel.paths.which(name),
-  );
+    launcher,
+    files: new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
+    proof: new HostProcessProof(),
+    supported: hostPlatform === 'linux',
+    which: async name => await kernel.paths.which(name),
+  });
 
   const routes = terminalRouteHandlers(subsystem);
   return {

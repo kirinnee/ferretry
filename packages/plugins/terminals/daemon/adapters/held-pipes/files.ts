@@ -1,11 +1,13 @@
 import type { SpawnPort, StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { constants, hostUserId, lstat, open } from '../host/fs.ts';
-import { HELD_FILES } from '../../lib/held-pipes/launch-line.ts';
+import type { PunchHole } from './punch-hole.ts';
+import { HELD_FILES, HELD_TEMP_FILES } from '../../lib/held-pipes/launch-line.ts';
+import { HELD_PIPE_FORMAT } from '../../../contract/held-pipes.ts';
 import type { HeldOutput } from './follower.ts';
 
 const GENERATION = /^[a-f0-9]{24}$/u;
-const OWN_FILES = [...Object.values(HELD_FILES), 'exit.tmp', 'identity.tmp'] as const;
+const OWN_FILES = [...Object.values(HELD_FILES), ...HELD_TEMP_FILES] as const;
 /** A refused cleanup consumes a slot; we never accumulate more generations indefinitely. */
 const MAX_GENERATIONS = 4;
 
@@ -47,7 +49,9 @@ export class HeldFiles {
       await this.state.createPrivateDirectory(this.tree, name);
       const pipe = await this.spawn.run('mkfifo', ['-m', '600', this.path(name, HELD_FILES.input)]);
       if (pipe.exitCode !== 0) return err('no-pipe');
-      await this.state.write(this.tree, '' as never, `${name}/${HELD_FILES.lock}`);
+      // The protocol number is on disk before anything can start the agent; `seen` starts the "no daemon" clock now.
+      await this.state.write(this.tree, `${HELD_PIPE_FORMAT}\n` as never, `${name}/${HELD_FILES.format}`);
+      await this.state.write(this.tree, '' as never, `${name}/${HELD_FILES.seen}`);
       await this.state.write(this.tree, `${generation}\n` as never, `${ferret}/current`);
       return ok(this.directory(name));
     } catch {
@@ -119,6 +123,73 @@ export class HeldFiles {
     if ((await this.state.stat(this.tree, name))?.kind !== 'directory') return false;
     return (await lstat(this.path(name, HELD_FILES.input)).catch(() => undefined))?.isFIFO() === true;
   }
+  /** The script the pane runs: 0600, in the generation's folder, deleted by the script itself (and here after a refused start). */
+  async writeRun(name: string, script: string): Promise<void> {
+    await this.state.write(this.tree, script as never, `${name}/${HELD_FILES.run}`);
+  }
+  async removeRun(name: string): Promise<void> {
+    await this.state.remove(this.tree, `${name}/${HELD_FILES.run}`).catch(() => undefined);
+  }
+  async hasRun(name: string): Promise<boolean> {
+    return (await this.state.stat(this.tree, `${name}/${HELD_FILES.run}`).catch(() => undefined)) !== undefined;
+  }
+  /** The attached daemon's sign of life: the holder reads the age of this file. */
+  async touchSeen(name: string): Promise<void> {
+    await this.state.write(this.tree, '' as never, `${name}/${HELD_FILES.seen}`).catch(() => undefined);
+  }
+  /** What the `format` file holds (trimmed, bounded), or undefined when it is missing or unreadable. */
+  async format(name: string): Promise<string | undefined> {
+    return await this.text(name, HELD_FILES.format);
+  }
+  /** The size of `out.jsonl` and when it last changed (epoch ms), for a caller that waits until an agent is quiet. */
+  async outputInfo(name: string): Promise<{ readonly bytes: number; readonly changedAt: number } | undefined> {
+    const found = await lstat(this.path(name, HELD_FILES.output)).catch(() => undefined);
+    return found?.isFile() === true ? { bytes: found.size, changedAt: found.mtimeMs } : undefined;
+  }
+  /** How many bytes from the start the daemon has given back (written BEFORE each hole), 0 when none. */
+  async erased(name: string): Promise<number> {
+    return (await this.number(name, HELD_FILES.erased)) ?? 0;
+  }
+  async markErased(name: string, upTo: number): Promise<void> {
+    await this.state.write(this.tree, `${upTo}\n` as never, `${name}/${HELD_FILES.erased}`);
+  }
+  /** Why the holder ended its agent, when a limit did. */
+  async endedReason(name: string): Promise<'too-much-unread' | 'nobody-came' | undefined> {
+    const value = await this.text(name, HELD_FILES.ended);
+    return value === 'too-much-unread' || value === 'nobody-came' ? value : undefined;
+  }
+  /**
+   * Finds out, in THIS folder, whether the disk can punch a hole: 8 KiB of real bytes, the first 4 KiB punched, the blocks must fall.
+   * A disk that cannot (btrfs-style refusals, some network or compressed volumes) says no, and the launch is refused with its own word.
+   */
+  async canErase(name: string, punch: PunchHole): Promise<boolean> {
+    try {
+      await this.state.write(this.tree, 'x'.repeat(8192) as never, `${name}/${HELD_FILES.probe}`);
+      const handle = await open(this.path(name, HELD_FILES.probe), constants.O_WRONLY | constants.O_NOFOLLOW);
+      try {
+        const before = (await handle.stat()).blocks;
+        const made = punch.punch(handle.fd, 4096);
+        return made && (await handle.stat()).blocks < before;
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return false;
+    } finally {
+      await this.state.remove(this.tree, `${name}/${HELD_FILES.probe}`).catch(() => undefined);
+    }
+  }
+  /** `out.jsonl` opened for writing (never following a link) so the hole can be made; the agent's own append goes on. */
+  async eraser(name: string, punch: PunchHole): Promise<HeldEraser> {
+    const handle = await open(this.path(name, HELD_FILES.output), constants.O_WRONLY | constants.O_NOFOLLOW);
+    return {
+      size: async () => (await handle.stat()).size,
+      punch: to => punch.punch(handle.fd, to),
+      close: async () => {
+        await handle.close();
+      },
+    };
+  }
   async output(name: string): Promise<HeldOutput> {
     if ((await this.state.stat(this.tree, name))?.kind !== 'directory')
       throw new Error('output folder is not a directory');
@@ -141,4 +212,11 @@ export class HeldFiles {
       },
     };
   }
+}
+
+/** The output file opened for writing, only to make holes in it. */
+export interface HeldEraser {
+  size(): Promise<number>;
+  punch(to: number): boolean;
+  close(): Promise<void>;
 }
