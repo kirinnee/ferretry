@@ -1,0 +1,16 @@
+import { mkdtempSync } from 'node:fs';
+const d = mkdtempSync('/tmp/lori-pane-'); const S = `lori-${process.pid}`;
+const t = (...a: string[]) => Bun.spawnSync(['tmux', '-u', '-L', S, ...a]).stdout.toString();
+const sh = (c: string) => Bun.spawnSync(['sh', '-c', c]).stdout.toString();
+const look = (name: string) => { console.log(`PANE|${name}|files ${sh(`ls ${d}/projects/*/ | tr '\\n' ' '`)}`); for (const l of t('capture-pane', '-p', '-t', 'x').split('\n').filter(l => l.trim() !== '').slice(-6)) console.log(`PANE|  ${l.slice(0, 120)}`); };
+const type = async (s: string, ...end: string[]) => { t('send-keys', '-t', 'x', '-l', s); await Bun.sleep(300); t('send-keys', '-t', 'x', ...end); await Bun.sleep(700); };
+t('-f', '/dev/null', 'new-session', '-d', '-s', 'x', '-x', '420', '-y', '50', `CLAUDE_CONFIG_DIR=${d} sh packages/app/tests/realworld/bad-network/fake-claude.sh --session-id s1`);
+await Bun.sleep(700);
+await type('WALK-BUSY one', 'Enter'); look('busy 1');
+t('send-keys', '-t', 'x', 'Escape'); await Bun.sleep(700); look('escaped 1');
+sh(`touch ${d}/projects/*/walk-free; true`); sh(`for x in ${d}/projects/*/; do touch "$x/walk-free"; done`); await Bun.sleep(1200); look('free 1');
+await type('the held one', 'Enter'); look('held one arrives');
+await type('WALK-BUSY two', 'Enter'); look('busy 2');
+t('send-keys', '-t', 'x', 'Escape'); await Bun.sleep(700); look('escaped 2');
+await Bun.sleep(3000); look('3 s later');
+t('kill-session', '-t', 'x');
