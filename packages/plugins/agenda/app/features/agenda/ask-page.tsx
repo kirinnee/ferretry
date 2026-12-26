@@ -903,6 +903,7 @@ export function AskPage({
       owned ||
       choices.length > 0 ||
       need !== undefined ||
+      recommended.why !== undefined ||
       shown.type === 'input' ||
       olderForm.state !== 'none' ||
       readyRound?.action.type === 'form');

@@ -78,7 +78,14 @@ test('a topic is what stays true, never a blocker', async () => {
     { id: 'A2', type: 'agenda' },
   ] as AskRow[];
   const asks: Pick<AsksApiV2, 'find'> = {
-    find: async () => ({ v: 1, entity: 'ask', rows, next: null, version: 1, indexedAt: '2026-12-09T00:00:00.000Z' }),
+    find: async query => ({
+      v: 1,
+      entity: 'ask',
+      rows: rows.filter(row => query.type?.includes(row.type) ?? true),
+      next: null,
+      version: 1,
+      indexedAt: '2026-12-09T00:00:00.000Z',
+    }),
   };
   expect((await service(asks).sitrep(ferretId('f1')))?.blockers).toEqual(['A2']);
 });
@@ -93,6 +100,7 @@ test("a sitrep reads ONE bounded page of the ferret's open asks, never its whole
     },
   };
   const sitrep = await service(asks).sitrep(ferretId('f1'));
-  expect(queries).toEqual([{ in: 'ferret:f1', state: ['open'], limit: 50 }]);
+  expect(queries).toHaveLength(1);
+  expect(queries[0]).toMatchObject({ in: 'ferret:f1', state: ['open'], limit: 50 });
   expect(sitrep?.blockers).toHaveLength(50);
 });

@@ -11,7 +11,7 @@ import {
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { ASK_KINDS, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -182,6 +182,8 @@ import { STATE_HOME_UNRESOLVED, stateHomeSentence } from '../route-security/stat
 
 /** The most open asks a sitrep names as blockers: one page of the owner-facing list, never a ferret's whole board. */
 const SITREP_BLOCKERS_MAX = 50;
+/** What a ferret can wait for: every kind but a topic, named in the query so that many topics never push a blocker out of the page. */
+const BLOCKER_KINDS = ASK_KINDS.filter(kind => kind !== 'topic');
 /** Today's launch variables: the ferret's own bearer and id, read by `fy` inside the pane. */
 const FERRET_TOKEN_VARIABLE = 'FY_SESSION_TOKEN';
 const FERRET_ID_VARIABLE = 'FY_SESSION_ID';
@@ -2107,9 +2109,8 @@ export class FerretsService
       await Promise.all(sources.map(source => source.lines(ferret).catch(() => [] as readonly SitrepLine[])))
     ).flat();
     const blockers = await this.ports.asks
-      .find({ in: `ferret:${ferret}`, state: ['open'], limit: SITREP_BLOCKERS_MAX })
-      // A topic is what stays true, not something the ferret waits for.
-      .then(page => page.rows.filter(ask => ask.type !== 'topic').map(ask => ask.id as string))
+      .find({ in: `ferret:${ferret}`, state: ['open'], type: BLOCKER_KINDS, limit: SITREP_BLOCKERS_MAX })
+      .then(page => page.rows.map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
   }
