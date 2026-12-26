@@ -105,7 +105,9 @@ const readRounds = async (client: Client, task: string, older: string[]): Promis
   return out;
 };
 
-const AskPage = z.looseObject({ rows: z.array(AskRowSchema), next: z.string().nullable().optional() });
+/** Only what is drawn: the Agenda's list says more on a row than Asks does (`noticeAs`), and may say more again. */
+const Asked = AskRowSchema.pick({ ref: true, id: true, type: true, title: true, state: true, at: true }).loose();
+const AskPage = z.looseObject({ rows: z.array(Asked), next: z.string().nullable().optional() });
 
 /** The newest questions about the task; a closed one is read once more for the time it closed (not known when that read fails). */
 const readAsks = async (client: Client, task: string, now: number, older: string[]): Promise<readonly SpanFact[]> => {

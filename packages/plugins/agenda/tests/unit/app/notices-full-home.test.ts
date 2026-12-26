@@ -109,7 +109,8 @@ describe('the number on a made-up full home', () => {
     });
   });
 
-  it('is still 4 on the first day: what was there before does not count', async () => {
-    expect(needsYouCount(await home('2030-01-01T00:00:00.000Z'))).toBe(4);
+  it('is 6 on the first day: of what was there before only the two spend limits that still hold count', async () => {
+    const first = by(await home('2030-01-01T00:00:00.000Z'));
+    expect(first).toMatchObject({ 'questions of ferrets': 4, money: 2, all: 6 });
   });
 });

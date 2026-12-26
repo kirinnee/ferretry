@@ -826,7 +826,7 @@ them ask. A bare Got it is recorded and wakes no ferret; one with words is told 
   beside it in `state/agenda/notices.json`; closed, it would come back as a new one at the raiser's next look. A ferret's own and a word about a
   rule have one raise key for life and nobody who comes back, so being seen ends them, as an answer that is told to nobody. Both stand under
   **Done** as "Seen".
-- **Older notices** are those raised before notices counted on this machine (`since` in the same file: written once, at the first start with this
+- **Older notices** are those raised before notices counted on this machine, except a spend limit's, which closes itself when it no longer holds (`since` in the same file: written once, at the first start with this
   rule, never moved, also not by switching the Agenda off and on). They count nowhere and stand under Updates as one closed row ("3 older notices")
   with one press for all of them (`act: 'got-it'`). It ends exactly the rows that were drawn and says it to no ferret. One whose words change stays
   among them until it is pressed. More than five of the Warden's about single ferrets are one row too ("Warden: 6 ferrets to look at") and count

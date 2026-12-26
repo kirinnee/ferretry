@@ -80,6 +80,10 @@ describe('noticeAs', () => {
     expect(noticeAs(row({ told: true, at: at('2026-12-27T16:59:59.000Z') }), file())).toBe('told');
   });
 
+  test('a spend limit that still stands waits for him however old it is: it closes itself once it no longer holds', () => {
+    expect(noticeAs(row({ raiser: 'usage', at: at('2026-12-27T16:59:59.000Z') }), file())).toBe('counts');
+  });
+
   test('seen is for exactly the words that were drawn: new words come back', () => {
     const seen = file({ A1: { version: 1, at: SINCE } });
     expect(noticeAs(row({ told: true }), seen)).toBe('seen');
