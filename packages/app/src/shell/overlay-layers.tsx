@@ -123,6 +123,36 @@ export function OverlayFrame({
     else navigate(under.href, { replace: true });
   }, [go, index, navigate, under.href, under.index]);
   const { onKeyDown } = useDialogFocus(true, panel, close);
+  // THE LIST KEEPS ITS PLACE across an item and Back: the body's scroll is remembered per history entry (the entry the list had comes back
+  // with Back), and put back when that entry is shown again.
+  const body = useRef<HTMLDivElement | null>(null);
+  const places = useRef(new Map<string, number>());
+  const shown = useRef(overKey);
+  const remember = useCallback((): void => {
+    const element = body.current;
+    if (element !== null) places.current.set(shown.current, element.scrollTop);
+  }, []);
+  useLayoutEffect(() => {
+    shown.current = overKey;
+    const element = body.current;
+    if (element === null) return undefined;
+    const place = places.current.get(overKey) ?? 0;
+    element.scrollTop = place;
+    // The list may still be filling in: once more when the next frame has drawn it.
+    const frame = place === 0 ? undefined : requestAnimationFrame(() => (element.scrollTop = place));
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [overKey]);
+  // FOCUS GOES INTO THE NEW SCREEN: an item opened from the list takes the list's controls away, and focus would fall to the page.
+  // The container (the head's place), never the message box, so a phone's keyboard does not jump up.
+  const firstKey = useRef(overKey);
+  useLayoutEffect(() => {
+    if (overKey === firstKey.current) return;
+    const element = panel.current;
+    const active = document.activeElement;
+    if (element !== null && (active === null || active === document.body || !element.contains(active))) element.focus();
+  }, [overKey]);
   const title = over.screen.label;
   const closeAll = useMemo(() => close, [close]);
   return (
@@ -153,7 +183,7 @@ export function OverlayFrame({
                 </button>
               </div>
             )}
-            <div className="fy-overlay__body">
+            <div className="fy-overlay__body" onScroll={remember} ref={body}>
               {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
               <HeldRoute entryKey={overKey} route={over}>
                 <PageCovered.Provider value={false}>

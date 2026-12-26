@@ -170,6 +170,28 @@ describe('an overlay screen', () => {
     expect(document.querySelector('[data-slot="phone-title"]')).not.toBeNull();
   });
 
+  test('an item opened from the list takes focus into the sheet (not the page), and Back gives the list its scroll place back', async () => {
+    await boot('/d/d1/page');
+    await interact(() => must(q('open-list'), 'the link').click());
+    await settle();
+    const body = must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body');
+    await interact(() => {
+      body.scrollTop = 120;
+      body.dispatchEvent(new Event('scroll'));
+    });
+    const link = must(q('open-item'), 'the item link');
+    link.focus();
+    await interact(() => link.click());
+    await settle();
+    expect(q('item')?.textContent).toBe('item A3');
+    const sheet = must(document.querySelector<HTMLElement>('[role="dialog"]'), 'the sheet');
+    expect(document.activeElement, 'focus is in the sheet, on its container').toBe(sheet);
+    await interact(() => window.history.back());
+    await settle();
+    expect(q('list')).not.toBeNull();
+    expect(must(document.querySelector<HTMLElement>('.fy-overlay__body'), 'the body again').scrollTop).toBe(120);
+  });
+
   test('Escape that only shuts a suggestion list does not close the Agenda, and the words stay; the next Escape closes it', async () => {
     await boot('/d/d1/page');
     await interact(() => must(q('open-list'), 'the link').click());
