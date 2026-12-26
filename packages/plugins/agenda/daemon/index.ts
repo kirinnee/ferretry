@@ -1,4 +1,5 @@
 import {
+  AGENDA_PUSH_KIND,
   ASK_REFERENCE_SIGIL,
   AskIdSchema,
   askBuzzPath,
@@ -283,6 +284,7 @@ export default implementDaemon(manifest, {
                 tag: `agenda-${key}`.slice(0, 200),
                 title: buzzTitle(message.title),
                 body: buzzBody(message.body),
+                kind: AGENDA_PUSH_KIND,
                 url: '/agenda',
               }
             : {

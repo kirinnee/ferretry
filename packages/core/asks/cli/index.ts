@@ -11,7 +11,7 @@ import { readVerb } from './lib/verb-flags.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
 import { RequestsController } from './lib/requests.ts';
 import { RulesController } from './lib/rules.ts';
-import { TopicsController } from './lib/topics.ts';
+import { AgendaDocController } from './lib/agenda-doc.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -42,7 +42,7 @@ export default implementCli(manifest, {
       { ...ctx, ...(readOnce === undefined ? {} : { readText: readOnce }) },
       (...deps) => new AsksController(...deps),
     );
-    // The two objects (`fy topic …`, `fy topic agenda …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
+    // The agenda written as a document (`fy topic agenda …`, `fy agenda doc …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
     const terminal = {
       success: (message: string) => io.out(`${message}\n`),
       readFile: async (path: string) => {
@@ -62,13 +62,10 @@ export default implementCli(manifest, {
           return 1;
         }
       };
-    // Inside a ferret (`FY_SESSION_ID`) `topic ls` puts its own topics first; at the owner's terminal it prints the whole list.
     const ferret = text(ctx.env?.FY_SESSION_ID);
-    const topics = sentence(() => new TopicsController(client as never, terminal, ferret === undefined, ferret));
+    const topics = sentence(() => new AgendaDocController(client as never, terminal));
     // The agenda verbs run by their home's name (`fy agenda doc …`): the sentences they print name that one.
-    const docs = sentence(
-      () => new TopicsController(client as never, terminal, ferret === undefined, ferret, 'agenda doc'),
-    );
+    const docs = sentence(() => new AgendaDocController(client as never, terminal, 'agenda doc'));
     const requests = sentence(() => new RequestsController(client as never, terminal));
     // A removed verb still reads its options (an unknown one is named), then says what to run instead.
     const goneVerb = (sentence: string) => async (invocation: VerbInvocation) => {
@@ -109,7 +106,7 @@ export default implementCli(manifest, {
         return await sentence(() => new RulesController(client as never, io, ferret))(run)(invocation);
       };
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
-    // The verbs of an agenda written as a whole document, once, under the name they are run by (the list by topic, `topic agenda ls`, is Topics' alone).
+    // The verbs of an agenda written as a whole document, once, under the name they are run by (the list by topic is Topics': `fy topic items`).
     const agendaObjectVerbs = (via: typeof topics) => ({
       new: via((c, v) => c.newAgenda(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
       show: via((c, v) => c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true)),
@@ -143,18 +140,10 @@ export default implementCli(manifest, {
     const docAgenda = agendaObjectVerbs(docs);
     return {
       verbs: {
-        'topic new': topics((c, v) => c.newTopic(word(v, 'file'), v.options.new === true, word(v, 'reason'))),
-        'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
-        'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
-        'topic ls': topics(c => c.listTopics()),
-        'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
-        'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
-        'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
         'topic agenda new': topicAgenda.new,
         'topic agenda show <id>': topicAgenda.show,
         'topic agenda put <id>': topicAgenda.put,
         'topic agenda answer <id>': topicAgenda.answer,
-        'topic agenda ls': topics((c, v) => c.listAgendas(word(v, 'topic'), word(v, 'state'), word(v, 'before'))),
         'agenda doc new': docAgenda.new,
         'agenda doc show <id>': docAgenda.show,
         'agenda doc put <id>': docAgenda.put,

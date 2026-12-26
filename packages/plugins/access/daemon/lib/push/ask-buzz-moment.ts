@@ -1,4 +1,5 @@
 import {
+  AGENDA_PUSH_KIND,
   type AskFull,
   agendaAskBuzzTag,
   askBuzzPath,
@@ -69,6 +70,7 @@ export function askBuzzWords(ask: BuzzableAsk): BuzzWords {
     tag: agendaAskBuzzTag(ferret, ask.id),
     title: buzzTitle(ask.title),
     body: buzzBody(ask.title),
+    kind: AGENDA_PUSH_KIND,
     url: ask.decision === undefined ? askBuzzPath(ferret, ask.id, ask.type) : decisionPath(ask.id, ask.decision),
   };
 }

@@ -24,6 +24,9 @@ import {
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import { StopsFileSchema } from '../../contract/stops-state.ts';
+import { StateStops } from '../../daemon/adapters/stops-store.ts';
+import { wardenState } from '../support/kernel.ts';
+import { WARDEN_STOP_CHAINS, WARDEN_STOPS } from '../../contract/index.ts';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-24T20:00:00.000Z');
@@ -680,11 +683,15 @@ interface Rig {
   readonly listed: { number: number; line: string }[][];
   readonly plain: { key: string; line: string }[];
   readonly journal: string[];
+  /** The passive chain lines (`tellLeads`) sent to the leads above. */
+  readonly told: { lead: string; message: string; sendId: string }[];
   readonly store: { memory: unknown; writes: number };
   clock: { now: number };
   fleet: ReadonlyMap<string, WardenSessionView> | 'broken';
   fail: {
     ask?: boolean;
+    /** The passive chain line is refused. */
+    tell?: boolean;
     /** The machine has no internet: nobody's fault, the time of a failed send does not count. */
     offline?: boolean;
     /** The mailbox kept the question (accepted / queued) but has not delivered it. */
@@ -701,13 +708,14 @@ interface Rig {
   };
 }
 
-function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
+function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE, stored?: StopLadderPorts['memory']): Rig {
   const asked: Rig['asked'] = [];
   const acked: unknown[] = [];
   const needs: Rig['needs'] = [];
   const listed: Rig['listed'] = [];
   const plain: Rig['plain'] = [];
   const journal: string[] = [];
+  const told: Rig['told'] = [];
   const store = { memory: undefined as unknown, writes: 0 };
   const state: Pick<Rig, 'clock' | 'fleet' | 'fail'> = { clock: { now: T0 }, fleet, fail: {} };
   const ports: StopLadderPorts = {
@@ -729,6 +737,10 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     },
     wardenOn: async () => state.fail.wardenOff !== true,
     offline: () => state.fail.offline === true,
+    tell: async (lead, message, sendId) => {
+      if (state.fail.tell === true) throw new Error('lead surface held');
+      told.push({ lead, message, sendId });
+    },
     ownerList: async stops => {
       if (state.fail.list === true) throw new Error('agenda down');
       listed.push(stops.map(each => ({ number: each.number, line: each.line })));
@@ -755,7 +767,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
         needs.push(payload);
       },
     },
-    memory: {
+    memory: stored ?? {
       read: async () => store.memory,
       write: async memory => {
         if (state.fail.write === true) throw new Error('disk full');
@@ -776,6 +788,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     listed,
     plain,
     journal,
+    told,
     store,
   }) as Rig;
 }
@@ -1448,5 +1461,242 @@ describe('the service', () => {
     r.fail.emit = false;
     await r.service.tick();
     expect(r.acked).toHaveLength(1);
+  });
+});
+
+describe('no login has room: everybody in the chain hears it once', () => {
+  const chainStop = (extra: Partial<StopInput> = {}): StopInput => stopOf({ tellLeads: 'limit|claude-a|r1', ...extra });
+  const children = (count: number, autonomousTop = true) =>
+    fleetOf(
+      ...Array.from({ length: count }, (_, index) => ({
+        id: `w${String(index)}`,
+        parent: 'lead',
+        status: 'stopped' as const,
+      })),
+      { id: 'lead', parent: 'boss', teammate: 'Lead' },
+      { id: 'boss', parent: 'top', teammate: 'Boss' },
+      { id: 'top', teammate: 'Top', ...(autonomousTop ? {} : { mode: 'interactive' as const }) },
+    );
+  const look = async (r: Rig, minutes: number) => {
+    r.clock.now = T0 + minutes * MIN;
+    await r.service.tick();
+  };
+
+  test('three levels: the parent is asked, every lead above hears ONE passive line, and the next ten looks add nothing', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    for (const minute of [1, 2, 3, 4, 5, 6, 7, 8, 9]) await look(r, minute);
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    expect(r.told[0]?.message).toContain('no answer is needed');
+    expect(r.told[0]?.message).toContain('Lead is asked first');
+    // a restart: a new service tells the same leads with the SAME send ids, so the mailbox's receipt keeps it once
+    const again = rig();
+    await again.service.report(chainStop());
+    await look(again, 1);
+    expect(again.told.map(each => each.sendId).sort()).toEqual(r.told.map(each => each.sendId).sort());
+  });
+
+  test('ten ferrets of one login are ONE line for each lead, with the count named', async () => {
+    const r = rig(children(10));
+    for (let index = 0; index < 10; index += 1)
+      await r.service.report(
+        chainStop({
+          key: `warden.limit:w${String(index)}:r1`,
+          ferrets: [{ id: `w${String(index)}`, name: `w${String(index)}` }],
+        }),
+      );
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toHaveLength(2);
+    expect(r.told[0]?.message).toContain('10 ferrets under you cannot go on');
+    // the question to the lead is one message too
+    expect(r.asked).toHaveLength(1);
+  });
+
+  test('the same lead and episode is the same send id, however many stops there are', async () => {
+    const one = rig(children(3));
+    await one.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
+    await look(one, 1);
+    const many = rig(children(3));
+    for (const id of ['w0', 'w1', 'w2'])
+      await many.service.report(chainStop({ key: `k${id}`, ferrets: [{ id, name: id }] }));
+    await look(many, 1);
+    expect(many.told.map(each => each.sendId).sort()).toEqual(one.told.map(each => each.sendId).sort());
+  });
+
+  test('the ferret a person drives is never typed into, and the owner is the end of the chain', async () => {
+    const r = rig(children(1, false));
+    await r.service.report(chainStop({ key: 'a', ferrets: [{ id: 'w0', name: 'w0' }] }));
+    await look(r, 1);
+    expect(r.told.map(each => each.lead)).toEqual(['boss']);
+  });
+
+  test('no internet: nobody is told, and nothing counts against the line', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    r.fail.offline = true;
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toEqual([]);
+    expect(r.journal).not.toContain('fleet.warden_stop_chain_unsent');
+    r.fail.offline = false;
+    await look(r, 3);
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a closed point tells nobody: the ferret moved before the first look', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    await r.service.settle('warden:stuck:worker', 'its limit is over');
+    await look(r, 1);
+    await look(r, 2);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a stop that is not about room tells nobody above', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    await look(r, 1);
+    expect(r.told).toEqual([]);
+  });
+
+  test('a line a lead cannot take is tried once a minute while the point is open, and sent once it can', async () => {
+    const r = rig();
+    await r.service.report(chainStop());
+    r.fail.tell = true;
+    await look(r, 1);
+    await look(r, 1.5);
+    await look(r, 2);
+    // one try per minute (two leads each), not one per look
+    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(4);
+    r.fail.tell = false;
+    await look(r, 2.5);
+    expect(r.told).toEqual([]);
+    await look(r, 3.5);
+    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    await look(r, 5);
+    expect(r.told).toHaveLength(2);
+  });
+
+  test('a stop the owner already has an item for climbs but raises no second item', async () => {
+    const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));
+    await r.service.report(chainStop({ ownerHasItem: true, tellLeads: undefined }));
+    await look(r, 1);
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.state).toBe('needs-owner');
+    expect(r.listed.at(-1) ?? []).toEqual([]);
+  });
+});
+
+describe('the chain facts live in their own file: stops.json keeps the shape of the build before', () => {
+  const chainStop = (extra: Partial<StopInput> = {}): StopInput =>
+    stopOf({ tellLeads: 'ended|login-a|3', ownerHasItem: true, ...extra });
+  const world = () => {
+    const state = wardenState();
+    const notes: string[] = [];
+    return { state, notes, store: () => new StateStops(state, message => notes.push(message)) };
+  };
+  const fileOf = (state: ReturnType<typeof wardenState>, name: string): string | undefined =>
+    [...state.folder.files].find(([path]) => path.endsWith(name))?.[1];
+  const look = async (r: Rig, minute: number) => {
+    r.clock.now = T0 + minute * MIN;
+    await r.service.tick();
+  };
+
+  test('A: after a restart over the same files the facts are back: the same lines to the leads, and no second item for the owner', async () => {
+    const { state, store } = world();
+    const first = rig(LINE, store());
+    await first.service.report(chainStop());
+    await look(first, 1);
+    expect(first.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+
+    const again = rig(LINE, store());
+    await look(again, 2);
+    expect(again.told.map(each => each.sendId).sort()).toEqual(first.told.map(each => each.sendId).sort());
+    // the owner has an item of their own for it (ownerHasItem): the stop climbs, and the joint item holds no line for it
+    await look(again, 3 + 40);
+    expect(again.listed.flat()).toEqual([]);
+    expect(parseStopsMemory(await store().read()).points['warden:stuck:worker']?.stop).toMatchObject({
+      tellLeads: 'ended|login-a|3',
+      ownerHasItem: true,
+    });
+    expect(fileOf(state, 'stop-chains.json')).toContain('ended|login-a|3');
+  });
+
+  test('B: the stops.json that was written is accepted by the LIVE strict schema, with no chain fact in it', async () => {
+    const { state, store } = world();
+    const r = rig(LINE, store());
+    await r.service.report(chainStop());
+    await look(r, 1);
+
+    const raw = fileOf(state, 'stops.json') ?? '';
+    expect(raw).not.toContain('tellLeads');
+    expect(raw).not.toContain('ownerHasItem');
+    expect(StopsFileSchema.safeParse(JSON.parse(raw)).success).toBe(true);
+  });
+
+  test('C: a stop-chains.json that is rubbish never holds up a stop: it is opened, asked and climbs, with one line in the journal', async () => {
+    const { state, notes, store } = world();
+    await store().write(EMPTY_STOPS as never);
+    state.folder.plant(WARDEN_STOP_CHAINS, 'rubbish');
+    const r = rig(LINE, store());
+
+    await r.service.report(chainStop());
+    await look(r, 1);
+    await look(r, 12);
+
+    expect(r.asked.map(each => each.parent)).toEqual(['lead', 'boss']);
+    expect(notes.length).toBeGreaterThan(0);
+    expect(Object.keys(parseStopsMemory(await store().read()).points)).toEqual(['warden:stuck:worker']);
+  });
+
+  test('D: a cut between the two writes, a stop with no entry, an entry with no stop', async () => {
+    const { state, store } = world();
+    // an entry with no stop (the cut: the small file was written, stops.json was not)
+    const cut = new StateStops(state);
+    const memory = open(chainStop());
+    const realUpdate = state.update.bind(state);
+    (state as { update: unknown }).update = async (file: { path: string }, ...rest: unknown[]) => {
+      if (file.path === 'stops.json') throw new Error('cut');
+      return await (realUpdate as (...args: unknown[]) => Promise<unknown>)(file, ...rest);
+    };
+    await expect(cut.write(memory)).rejects.toThrow();
+    (state as { update: unknown }).update = realUpdate;
+    expect(fileOf(state, 'stop-chains.json')).toContain('warden:stuck:worker');
+    expect(parseStopsMemory(await store().read()).points).toEqual({});
+
+    // a stop with no entry (opened by the build before): reported again with the facts, the entry is written then
+    await store().write({
+      ...EMPTY_STOPS,
+      next: 2,
+      points: { 'warden:stuck:worker': open().points['warden:stuck:worker']! },
+    } as never);
+    await new StateStops(state).write(EMPTY_STOPS as never);
+    await store().write({
+      ...EMPTY_STOPS,
+      next: 2,
+      points: { 'warden:stuck:worker': open().points['warden:stuck:worker']! },
+    } as never);
+    expect(fileOf(state, 'stop-chains.json')).not.toContain('warden:stuck:worker');
+    const r = rig(LINE, store());
+    await r.service.report(chainStop());
+    expect(fileOf(state, 'stop-chains.json')).toContain('ended|login-a|3');
+    // ... and an entry whose stop is gone leaves at the next write
+    await store().write(EMPTY_STOPS as never);
+    expect(fileOf(state, 'stop-chains.json')).not.toContain('warden:stuck:worker');
+  });
+
+  test('E: a stops.json of the live build is read and written back with the same points and the same next', async () => {
+    const { state, store } = world();
+    const live = JSON.parse(JSON.stringify(open({}, EMPTY_STOPS, T0)));
+    live.next = 7;
+    expect(StopsFileSchema.safeParse(live).success).toBe(true);
+    state.folder.plant(WARDEN_STOPS, JSON.stringify(live));
+
+    const read = parseStopsMemory(await store().read());
+    expect(read.next).toBe(7);
+    expect(Object.keys(read.points)).toEqual(['warden:stuck:worker']);
+    await store().write(read);
+    expect(JSON.parse(fileOf(state, 'stops.json') ?? '{}')).toEqual(live);
   });
 });

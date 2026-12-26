@@ -1,6 +1,6 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
 export { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema, type LadderNudge } from './ladder-state.ts';
-import { StopsFileSchema } from './stops-state.ts';
+import { StopChainsFileSchema, StopsFileSchema } from './stops-state.ts';
 import {
   EpisodeKeyFileSchema,
   JevChecksFileSchema,
@@ -53,6 +53,21 @@ export const WARDEN_STOPS = defineState({
   maxBytes: 1_048_576,
   onDamaged: {
     narrower: 'reads as no open stop: nothing new is asked, and the Warden asks before an act and does not stop',
+  },
+});
+/**
+ * `state/warden/stop-chains.json`: the two chain facts of a stop (`tellLeads`, `ownerHasItem`) by stop key, beside `stops.json` so that file
+ * keeps its shape. Damaged: the stops are opened all the same, with no chain line and no knowledge that the owner has an item.
+ */
+export const WARDEN_STOP_CHAINS = defineState({
+  name: 'stop-chains',
+  path: 'stop-chains.json',
+  store: 'json',
+  format: 1,
+  schema: StopChainsFileSchema,
+  maxBytes: 1_048_576,
+  onDamaged: {
+    narrower: 'reads as no chain fact: no line to the leads above, and the owner may hear of a stop once more',
   },
 });
 /** Investigation reports, one markdown file each (and its provenance sidecar). Read through the guarded `report` route only. */
