@@ -338,18 +338,57 @@ describe('a Request while topics are off', () => {
     on = true;
     await r.restart();
     expect(await raise('raise-1')).toEqual(off);
-    const withTopic = await raise('raise-2', {
+    // With topics on a Request makes none either: it is on its own id.
+    const whileOn = await raise('raise-2', {
       request: { expiresAt: '2026-12-18T12:10:00.000Z', default: 'deny', problemKey: 'disk', yes: ['allow'] },
     });
-    expect((await read(withTopic.id)).topic).not.toBe(withTopic.id);
+    expect((await read(whileOn.id)).topic).toBe(whileOn.id);
     on = false;
     await r.restart();
     expect(
       await raise('raise-2', {
         request: { expiresAt: '2026-12-18T12:10:00.000Z', default: 'deny', problemKey: 'disk', yes: ['allow'] },
       }),
-    ).toEqual(withTopic);
-    expect(await topicCount()).toBe(1);
+    ).toEqual(whileOn);
+    expect(await topicCount()).toBe(0);
+  });
+
+  test('one an older build made on a topic of its own is found again there by a repeat, and its topic is in no list of topics', async () => {
+    on = true;
+    const topic = await r.topics.createTopic(
+      'kernel',
+      { topic: { title: 'Allow npm publish?', premise: 'P', context: '', tabs: [] }, urgency: 2 },
+      { requestId: 'old-topic' },
+    );
+    const old = await r.requests.raise(
+      'kernel',
+      {
+        title: 'Allow npm publish?',
+        premise: 'api-fix wants to run npm publish.',
+        topic: topic.id,
+        round: CHOICE,
+        request: { expiresAt: '2026-12-18T12:10:00.000Z', default: 'deny', problemKey: 'npm', yes: ['allow'] },
+      } as never,
+      { requestId: 'old-1' },
+    );
+    const again = await r.requests.raise(
+      'kernel',
+      {
+        title: 'Allow npm publish?',
+        premise: 'api-fix wants to run npm publish.',
+        round: CHOICE,
+        request: { expiresAt: '2026-12-18T12:10:00.000Z', default: 'deny', problemKey: 'npm', yes: ['allow'] },
+      } as never,
+      { requestId: 'new-1' },
+    );
+    expect([again.id, again.joined]).toEqual([old.id, true]);
+    expect((await read(old.id)).topic).toBe(topic.id);
+    const mine = await r.topics.createTopic(
+      'warden',
+      { topic: { title: 'The roof', premise: 'P', context: '', tabs: [] }, urgency: 1 },
+      { requestId: 'his-topic' },
+    );
+    expect((await r.topics.topics('asks', {})).rows.map(row => row.id)).toEqual([mine.id]);
   });
 
   test('a second raiser joins the open one across the switch, both ways, and its own repeat finds the join', async () => {
