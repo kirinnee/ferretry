@@ -42,12 +42,12 @@
   position: relative;
   white-space: nowrap;
 }
-.fy-ring::after {
+/* `.fy-composer-actions` is in the selector on purpose: the row's own `button::after` (inset) would otherwise win and slide the area off the ring. */
+.fy-composer-actions .fy-ring::after {
   content: '';
   height: var(--target-floor, 44px);
-  left: 50%;
+  inset: 50% auto auto 50%;
   position: absolute;
-  top: 50%;
   transform: translate(-50%, -50%);
   /* Wide enough to be a finger area but never over a neighbour: 3px a side, the rings stand 8px apart and the chips' own areas reach 4px. */
   width: calc(100% + 6px);
