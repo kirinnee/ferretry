@@ -1876,6 +1876,11 @@ export class AsksService {
     return this.#reader.find(caller, input);
   }
 
+  /** What waits on the owner about these tasks (`FindReader.waitingAbout`). */
+  waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
+    return this.#reader.waitingAbout(caller, tasks, limit);
+  }
+
   async show(ref: AskRef): Promise<AskFull | undefined> {
     const parsed = AskIdSchema.safeParse(ref);
     if (!parsed.success) return undefined;

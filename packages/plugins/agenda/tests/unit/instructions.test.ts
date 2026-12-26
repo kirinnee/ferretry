@@ -1,0 +1,76 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import manifest from '../../manifest.ts';
+
+/**
+ * THE WORDS THE AGENDA GIVES A LEAD FERRET (`instructions/agenda.md`). It speaks of its own thing only; how it stacks with the other
+ * plugins' texts, and how long all of them are, is held in `scripts/gen/tests/ferret-texts.test.ts`.
+ */
+const AGENDA = readFileSync(new URL('../../instructions/agenda.md', import.meta.url), 'utf8');
+
+describe('the Agenda instructions', () => {
+  test('are for leads only, and stand before every other text', () => {
+    expect(manifest.instructions).toEqual([
+      { id: 'agenda', text: 'instructions/agenda.md', when: { role: 'lead' }, order: 0 },
+    ]);
+  });
+
+  test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
+    for (const word of [
+      '## The owner reads only the agenda',
+      'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
+      'a blocker, a decision you made for them, and all they must do, is an agenda item',
+      // Without the empty line Markdown draws the answer as part of the quote.
+      '`> <question>`, an empty line, the answer. One quote per question',
+      // The example is what a ferret copies: it answers the same way, and in quote marks (a bare `>` is something else in YAML).
+      String.raw`where: "> how does the bus go?\n\nBus 12, every 20 minutes."`,
+      'Split it into its wishes',
+      '`fy agenda all`',
+      'Place every wish',
+      'is written down in their exact words',
+      'is a rule: `fy agenda rule add "<their whole sentence>"`',
+      'What you learn from a correction is a lesson.',
+      'Only a sign-in or a setting they asked for is pressed in the chat.',
+      'What is still weak stands on it too.',
+      // An answered item wakes for a new question only, and that question is never a second item.
+      'An answered item sleeps, a result never wakes it.',
+      'Ask anew on that same item (`put`), not beside it.',
+      'Every such message ends on an item',
+      'Only "thanks" or "ok" gets none',
+      'Before you end the turn',
+      'Build nothing before.',
+      'You asked: how does the bus go?',
+      'Not asked by you: the tap leaks.',
+      'a Got it they have not pressed is not',
+      'Only what THEY wrote counts, never a ferret, the Warden or a job.',
+      '**Decide yourself what you can**',
+      'never disturb them for it, nor with progress.',
+      'Unclear, and the difference matters: an item that asks.',
+      'it never asks ("shall I?")',
+      '`--still-true about,need`',
+      '`fy agenda add --file f`',
+      '`fy agenda put <id> --file f`',
+      '`fy agenda done <id> --result "<what came out>"`',
+    ])
+      expect(AGENDA).toContain(word);
+    // The flag-only `-k info` answer turns the title into the answer and hides the item from `fy agenda all`: it is not taught.
+    expect(AGENDA).not.toMatch(/-k info|agenda patch|agenda answer|topic agenda put/u);
+  });
+
+  test("it does not speak of a topic: those words are the Topics plugin's", () => {
+    expect(AGENDA).not.toMatch(/topic/iu);
+  });
+
+  test('every command the text names is a verb of the Agenda or of Asks', () => {
+    const verbs = new Set<string>();
+    for (const dir of ['../../manifest/', '../../../../core/asks/manifest/actions/']) {
+      const at = new URL(dir, import.meta.url);
+      for (const name of readdirSync(at).filter(each => each.endsWith('.ts')))
+        for (const match of readFileSync(new URL(name, at), 'utf8').matchAll(/verb\('([a-z]+ [a-z-]+)/gu))
+          verbs.add(match[1] as string);
+    }
+    const named = [...AGENDA.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(match => match[1] as string);
+    expect(named.length).toBeGreaterThan(8);
+    expect(named.filter(command => !verbs.has(command))).toEqual([]);
+  });
+});
