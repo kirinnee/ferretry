@@ -69,7 +69,7 @@ function daemon(file: PieceFile, options: { waits?: number[]; pausedAt?: number 
       expect(
         Buffer.compare(
           bytes,
-          Buffer.from((file as { bytes: Uint8Array }).bytes.slice(body.offset, body.offset + bytes.length)),
+          Buffer.from((file as unknown as { bytes: Uint8Array }).bytes.slice(body.offset, body.offset + bytes.length)),
         ),
       ).toBe(0);
       if (body.offset === held.next) {
@@ -242,6 +242,30 @@ describe('a file above 20 MiB goes in pieces', () => {
     expect(sizeAndRoomLine(4_200_000_000, 118_000_000_000)).toBe('3.9 GB. 110 GB are free on this computer.');
     expect(sizeAndRoomLine(900_000_000, 118_000_000_000)).toBeUndefined();
     expect(sizeAndRoomLine(4_200_000_000, undefined)).toBeUndefined();
+  });
+
+  test('a big file over the relay says so once, in one line, with its size and the room when it is above 1 GB', async () => {
+    const file = cuttableFile(MIB);
+    Object.defineProperty(file, 'size', { value: 150_000_000 });
+    const answers = [progress({ size: 150_000_000, viaRelay: true, freeBytes: 118_000_000_000, next: 150_000_000 })];
+    const client = fakeClient({
+      'POST /v1/ferrets/:ferretId/attachments/uploads': () => answers[0],
+      'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/finish': () =>
+        progress({ state: 'done', size: 150_000_000, next: 150_000_000, attachment: view }),
+    });
+    const notes: (string | undefined)[] = [];
+    await uploadInPieces(client, scope, file, { wait: noSleep(), progress: report => notes.push(report.note) });
+    expect(notes).toContain('This goes over the relay. Another connection can be faster.');
+    // Not above 100 MB, or not over the relay: no such line.
+    const small = cuttableFile(MIB);
+    const quiet = fakeClient({
+      'POST /v1/ferrets/:ferretId/attachments/uploads': () => progress({ size: MIB, next: MIB, viaRelay: true }),
+      'POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/finish': () =>
+        progress({ state: 'done', size: MIB, next: MIB, attachment: view }),
+    });
+    const none: (string | undefined)[] = [];
+    await uploadInPieces(quiet, scope, small, { wait: noSleep(), progress: report => none.push(report.note) });
+    expect(none.join('')).not.toContain('relay');
   });
 
   test('the words under a chip: how much is sent, why it waits, that it is being checked', () => {

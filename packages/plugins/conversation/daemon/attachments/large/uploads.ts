@@ -264,7 +264,12 @@ export class Uploads {
     return false;
   }
 
-  async begin(ferret: string, request: UploadBeginRequest): Promise<UploadProgress> {
+  async begin(ferret: string, request: UploadBeginRequest, carrier: Carrier = 'free'): Promise<UploadProgress> {
+    const answer = await this.beginNow(ferret, request);
+    return carrier === 'relay' ? { ...answer, viaRelay: true } : answer;
+  }
+
+  private async beginNow(ferret: string, request: UploadBeginRequest): Promise<UploadProgress> {
     const door = await this.door(ferret);
     const filename = personsName(request.filename);
     if (filename === '' || filename === '.' || filename === '..')

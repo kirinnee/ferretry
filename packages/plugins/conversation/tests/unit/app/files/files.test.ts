@@ -123,7 +123,10 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     const scope = { ferret: 'F1' };
     expect(proof.prove(fileKey(list[0] as StoredFile), scope)).toBeUndefined();
     const stop = proof.watch(scope);
-    proof.want([fileKey(list[0] as StoredFile), fileKey(list[1] as StoredFile), `att_${'ee'.repeat(32)}/x.bin`], scope);
+    proof.want?.(
+      [fileKey(list[0] as StoredFile), fileKey(list[1] as StoredFile), `att_${'ee'.repeat(32)}/x.bin`],
+      scope,
+    );
     await flush();
     expect(proof.prove(fileKey(list[0] as StoredFile), scope)).toEqual({
       key: fileKey(list[0] as StoredFile),
@@ -148,7 +151,7 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     const stop = proof.watch(scope);
     await flush();
     const key = fileKey(file());
-    proof.want([key], scope);
+    proof.want?.([key], scope);
     await flush();
     expect(proof.prove(key, scope)?.state).toBe('closed');
     current = [file()];

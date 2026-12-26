@@ -302,6 +302,24 @@ describe('the upload door', () => {
     expect((await uploads.how('F1', started.uploadId)).next).toBe(MIB);
   });
 
+  test('begin says it came over the relay, and the room, so a big file can tell the person', async () => {
+    const w = await world(MIB);
+    const uploads = w.uploads();
+    const bytes = pattern(2 * MIB);
+    const request = {
+      filename: 'clip.mov',
+      mime: 'video/quicktime',
+      size: bytes.length,
+      first: sha(bytes.subarray(0, MIB)),
+      modified: MODIFIED,
+    };
+    const relay = await uploads.begin('F1', request, 'relay');
+    expect(relay.viaRelay).toBe(true);
+    expect(relay.freeBytes).toBe(1e12);
+    const other = await uploads.begin('F1', { ...request, modified: MODIFIED + 1 }, 'free');
+    expect(other.viaRelay).toBeUndefined();
+  });
+
   test('Cancel removes the temp and the record, and cancelling twice is fine', async () => {
     const w = await world(MIB);
     const uploads = w.uploads();

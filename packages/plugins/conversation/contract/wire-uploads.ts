@@ -79,6 +79,8 @@ export const UploadProgressSchema = z.strictObject({
   note: z.string().optional(),
   /** On begin: the room left on the computer, so the app can say "4.2 GB. 118 GB are free on this computer." for a big file. */
   freeBytes: z.number().int().nonnegative().optional(),
+  /** On begin: this call came over the relay (or the daemon could not tell), so a big file can say so. */
+  viaRelay: z.boolean().optional(),
 });
 export type UploadProgress = z.infer<typeof UploadProgressSchema>;
 

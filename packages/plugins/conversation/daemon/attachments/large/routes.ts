@@ -65,7 +65,11 @@ export const beginRoute =
   async (call): Promise<ApiResponse> =>
     jsonResponse(
       await uploads
-        .begin(param(call, 'ferretId'), await parseBody(call.request, UploadBeginRequestSchema, BEGIN_BODY_BYTES))
+        .begin(
+          param(call, 'ferretId'),
+          await parseBody(call.request, UploadBeginRequestSchema, BEGIN_BODY_BYTES),
+          carrierOf(call.request.arrival),
+        )
         .catch(reraise),
       201,
     );

@@ -63,7 +63,7 @@ function FilePanel({
           signal: stop.signal,
           progress: (loaded: number) => setPhase({ kind: 'loading', loaded }),
         });
-        const blob = new Blob(parts as BlobPart[], { type: displayType(file.mime) });
+        const blob = new Blob([...parts], { type: displayType(file.mime) });
         if (kind === 'text' && file.size <= TEXT_SHOWN_BYTES) setText(await blob.text());
         url = URL.createObjectURL(blob);
         if (!stop.signal.aborted) setPhase({ kind: 'ready', url, blob });
