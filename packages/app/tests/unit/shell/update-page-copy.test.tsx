@@ -72,15 +72,15 @@ test('the older machine on the same version shows the line with the copy, and on
   const nixLine = nixUpdateWithCopy('v5');
   // BOTH lines are on the page, each in its own row, each with its OWN copy button that copies exactly that line.
   const rows = [...view.container.querySelectorAll('[data-stop-way]')];
-  expect(rows.map(row => row.getAttribute('data-stop-way'))).toEqual(['installer', 'nix']);
-  const [installerRow, nixRow] = rows as [Element, Element];
+  expect(rows.map(row => row.getAttribute('data-stop-way'))).toEqual(['nix', 'installer']);
+  const [nixRow, installerRow] = rows as [Element, Element];
   expect(installerRow.querySelector('[data-stop-command]')?.textContent).toBe(PREVIEW_INSTALLER);
   expect(nixRow.querySelector('[data-stop-command]')?.textContent).toBe(nixLine);
   expect(view.container.querySelector('[data-stop-check]')?.textContent).toContain('command -v fy');
   // "keeps a copy" stands only with the Nix line; the installer row says it makes no copy.
   expect(nixRow.textContent).toContain('This keeps a copy of your data first.');
   expect(installerRow.textContent).not.toContain('keeps a copy');
-  expect(installerRow.textContent).toContain('It restarts the daemon and makes no copy of your data.');
+  expect(installerRow.textContent).toContain('This makes no copy of your data.');
   const buttonIn = (row: Element): HTMLButtonElement => {
     const found = [...row.querySelectorAll('button')].filter(button =>
       (button.getAttribute('aria-label') ?? '').startsWith('Copy'),

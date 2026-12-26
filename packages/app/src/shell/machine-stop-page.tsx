@@ -113,6 +113,7 @@ export function MachineStopPage({
                     />
                   </div>
                 )}
+                {way.after === undefined ? null : <p className="fy-stop__why">{way.after}</p>}
               </div>
             ))}
         <button

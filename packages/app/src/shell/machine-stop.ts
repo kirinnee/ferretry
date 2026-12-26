@@ -72,10 +72,12 @@ export interface StopFacts {
 /** One way to update: a question the reader answers by knowing how they installed, what it does, and the one line. */
 export interface StopWay {
   readonly id: 'installer' | 'nix';
-  /** When this way is the right one, e.g. "Use this only if you installed with nix profile". */
+  /** When this way is the right one, e.g. "You installed with Nix". */
   readonly heading: string;
   /** What the line does, in plain words (and nothing the line does not do). */
   readonly note: string;
+  /** Small words UNDER the line (what to do once it has run), when there are any. */
+  readonly after?: string;
   /** The line; `undefined` only when it cannot be written (the note then gives the steps in words). */
   readonly command?: string;
 }
@@ -125,14 +127,14 @@ export function nixWay(name: string, entry: string): StopWay {
   try {
     return {
       id: 'nix',
-      heading: 'Use this only if you installed with nix profile',
+      heading: 'You installed with Nix',
       note: `${COPY_FIRST} ${runOn(name)}`,
       command: nixUpdateWithCopy(entry),
     };
   } catch {
     return {
       id: 'nix',
-      heading: 'Use this only if you installed with nix profile',
+      heading: 'You installed with Nix',
       note: `Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
     };
   }
@@ -146,8 +148,10 @@ export function nixWay(name: string, entry: string): StopWay {
 export function installerWay(name: string): StopWay {
   return {
     id: 'installer',
-    heading: 'Use this only if you installed with the install line',
-    note: `It restarts the daemon and makes no copy of your data. Want a way back? Stop the daemon and copy the folder ~/.ferretry first. ${runOn(name)}`,
+    heading: 'You installed with the install line (curl or wget)',
+    // The copy comes FIRST: once the line has run it is too late for it. Three small sentences in all (the last is under the line).
+    note: `This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. It restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. ${runOn(name)}`,
+    after: 'If this page is still here afterwards, wait two minutes and run the line again.',
     command: PREVIEW_INSTALLER,
   };
 }
@@ -156,13 +160,13 @@ export function installerWay(name: string): StopWay {
  * One short line: how to see which way a copy was installed. The two paths are the ones the installer and Nix really use
  * (`scripts/release/install.sh` `BIN_DIR` defaults to `~/.local/bin`; a Nix profile puts `fy` under `~/.nix-profile`).
  */
-const checkLine = (name: string): string =>
-  `Not sure which? Run command -v fy on ${name}. A path with .nix-profile means Nix. A path with .local/bin means the install line.`;
+const CHECK_LINE =
+  'Not sure? Run command -v fy there. A path with .nix-profile means Nix, one with .local/bin means the install line.';
 
 /** What the update page shows when the version numbers are equal (so `fy update` would say "up to date"): the check line and both ways. */
 const bothWays = (name: string): { readonly check: string; readonly ways: readonly StopWay[] } => ({
-  check: checkLine(name),
-  ways: [installerWay(name), nixWay(name, REAL_ENTRY)],
+  check: CHECK_LINE,
+  ways: [nixWay(name, REAL_ENTRY), installerWay(name)],
 });
 
 /**

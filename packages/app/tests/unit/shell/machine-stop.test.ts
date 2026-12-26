@@ -443,7 +443,7 @@ describe('the words of each page', () => {
     for (const entry of ['-x', '', 'a b', 'v5; rm -rf ~', 'v5\n']) {
       const way = nixWay('laptop', entry);
       expect(way.command, entry).toBeUndefined();
-      expect(way.heading).toBe('Use this only if you installed with nix profile');
+      expect(way.heading).toBe('You installed with Nix');
       expect(way.note).toContain('fy daemon stop');
       expect(way.note).toContain('copy the folder');
       expect(way.note).toContain('fy daemon restart');
@@ -458,17 +458,20 @@ describe('the words of each page', () => {
     ] as const) {
       const stop = describeStop(facts);
       expect(stop.check).toBe(
-        'Not sure which? Run command -v fy on laptop. A path with .nix-profile means Nix. A path with .local/bin means the install line.',
+        'Not sure? Run command -v fy there. A path with .nix-profile means Nix, one with .local/bin means the install line.',
       );
       expect(stop.ways?.map(way => way.heading)).toEqual([
-        'Use this only if you installed with the install line',
-        'Use this only if you installed with nix profile',
+        'You installed with Nix',
+        'You installed with the install line (curl or wget)',
       ]);
       const installer = wayOf(stop, 'installer');
       expect(installer.command).toBe(PREVIEW_INSTALLER);
       expect(installer.note).toBe(
-        'It restarts the daemon and makes no copy of your data. Want a way back? Stop the daemon and copy the folder ~/.ferretry first. Run this in a terminal on laptop:',
+        'This makes no copy of your data. To keep one, first run fy daemon stop and copy the folder ~/.ferretry. It restarts the daemon; running ferrets go on. The pairing link at the end is not needed: press Ctrl+C. Run this in a terminal on laptop:',
       );
+      expect(installer.after).toBe('If this page is still here afterwards, wait two minutes and run the line again.');
+      // The copy comes before anything the line does.
+      expect(installer.note.indexOf('To keep one')).toBeLessThan(installer.note.indexOf('It restarts the daemon'));
       // "keeps a copy" belongs to the Nix line only, wherever it is said on the page.
       const said = (text: string): boolean => text.includes('keeps a copy');
       expect(said(installer.note)).toBe(false);
