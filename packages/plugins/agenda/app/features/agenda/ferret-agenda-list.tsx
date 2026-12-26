@@ -12,7 +12,7 @@ import { boardOf } from '../../lib/ask-answer.ts';
 import { ferretQuery } from '../../lib/ask-find.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { groupAsks } from '../../lib/group-asks.ts';
-import { inPlaceAnswer } from '../../lib/places.ts';
+import { countLabel, inPlaceAnswer } from '../../lib/places.ts';
 import { useRowMenu } from './row-menu.tsx';
 
 export function FerretAgendaList({
@@ -25,7 +25,7 @@ export function FerretAgendaList({
   /** Opens one item; `board` is the ferret it belongs to. */
   readonly onOpen: (row: AskRow, board: string) => void;
 }) {
-  const { list, names } = useAskList(runtime, ferretQuery(ferret));
+  const { list, names, more } = useAskList(runtime, ferretQuery(ferret));
   const { doorOf, menu } = useRowMenu({
     runtime,
     held: list.held,
@@ -40,6 +40,8 @@ export function FerretAgendaList({
       </p>
     );
   const groups = groupAsks(list.rows);
+  // More pages wait behind what was read: every number is a floor, and the list ends in the way to the rest.
+  const cut = typeof list.next === 'string';
   if (groups.length === 0)
     return (
       <p className="fy-agenda-panel__empty" data-agenda-tab-empty="" role="status">
@@ -51,7 +53,7 @@ export function FerretAgendaList({
       {groups.map(group => (
         <section aria-label={group.title} className="fy-asks__group" data-asks-group={group.id} key={group.id}>
           <h2 className="fy-asks__group-title">
-            {group.title} <span className="fy-asks__count">{group.rows.length}</span>
+            {group.title} <span className="fy-asks__count">{countLabel(group.rows.length, cut)}</span>
           </h2>
           <ul className="fy-asks__rows">
             {group.rows.map(row => (
@@ -67,6 +69,11 @@ export function FerretAgendaList({
           </ul>
         </section>
       ))}
+      {cut && !list.held ? (
+        <button className="fy-asks__more" data-asks-more="" disabled={list.reading} onClick={more} type="button">
+          Show more
+        </button>
+      ) : null}
       {menu}
     </AgendaClientContext.Provider>
   );

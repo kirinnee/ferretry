@@ -149,8 +149,15 @@ export const StandInItemTopicPage = (props: Record<string, unknown>): ReactNode 
 );
 
 /** A shell with that stand-in in the slot of a page of a topic inside an item, as a machine with Topics on has it. */
-export const ItemTopicPageShell = ({ children }: { readonly children: ReactNode }) => (
+export const ItemTopicPageShell = ({
+  children,
+  off = [],
+}: {
+  readonly children: ReactNode;
+  readonly off?: SlotShellProps['off'];
+}) => (
   <SlotShell
+    off={off}
     panels={{ [ITEM_TOPIC_PAGE_SLOT]: [{ plugin: 'topics', id: 'item-topic-page', view: StandInItemTopicPage }] }}
   >
     {children}

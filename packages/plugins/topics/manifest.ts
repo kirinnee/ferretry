@@ -127,7 +127,11 @@ export default definePlugin({
       // One topic's page (Work E16): its document, its pages, and the tabs other plugins fill.
       screen('topic', { path: 'topic/:topic' }),
     ],
-    // A page of a topic inside an item of the Agenda (its `from-topic` tab).
-    panels: [panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 })],
+    panels: [
+      // The topics of ONE ferret, beside its chat: a tab of the side panel, and on a phone of the row on top.
+      panel('ferret.side', { id: 'topic', order: 9 }),
+      // A page of a topic inside an item of the Agenda (its `from-topic` tab).
+      panel(ITEM_TOPIC_PAGE_SLOT, { id: 'item-topic-page', order: 10 }),
+    ],
   },
 });

@@ -98,8 +98,10 @@
 /* Phone: the icon (with its count beside it) over the label, so four tabs fit 360 px and keep their icons. A two-line tab is a
    tile, not a pill: in the roundest looks a pill's 22 px ends cut through the label's corners, so its corner is the small radius,
    and its inline padding is never less than half of that (round-safe rules 1 and 2). Each tab is at least as wide as its own
-   label (the spare width is shared out), so a long label such as "Requests" is never squeezed into a narrow equal quarter. */
-.fy-places__tab {
+   label (the spare width is shared out), so a long label such as "Requests" is never squeezed into a narrow equal quarter.
+   The app loads the shared `.kt-tab` AFTER this file, so what it sets too (its height above all) is said here with both classes: a
+   tab held at 44px cut the number on it off at the top. */
+.kt-tab.fy-places__tab {
   --radius-tab: var(--radius-sm);
   flex: 1 0 auto;
   flex-direction: column;
@@ -114,7 +116,7 @@
   gap: var(--gap-xs);
 }
 @media (min-width: 40rem) {
-  .fy-places__tab {
+  .kt-tab.fy-places__tab {
     --radius-tab: inherit;
     flex: 1 1 0;
     flex-direction: row;

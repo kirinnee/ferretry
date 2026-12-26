@@ -56,8 +56,14 @@ function HomeNeeds({ runtime }: { readonly runtime: AgendaRuntime }) {
   const wardenDraws = useSlotPanelUsable(daemon, 'home.needs', 'warden', 'warden-needs');
   const lines = useMemo<readonly HomeNeedLine[]>(
     () =>
-      list.held ? [] : homeNeedLines(list.rows, ferret => knownFerretName(names, ferret), { loginsDraws, wardenDraws }),
-    [list.held, list.rows, names, loginsDraws, wardenDraws],
+      list.held
+        ? []
+        : homeNeedLines(list.rows, ferret => knownFerretName(names, ferret), {
+            loginsDraws,
+            wardenDraws,
+            cut: typeof list.next === 'string',
+          }),
+    [list.held, list.rows, list.next, names, loginsDraws, wardenDraws],
   );
   // Nothing drawn and more pages behind: look a little further (the badge's bound) before anyone says "nothing". One walk at a time.
   // The list read again from page one (its cursor may be the same) is a NEW list to walk: `rows` is what the last walk ended on.

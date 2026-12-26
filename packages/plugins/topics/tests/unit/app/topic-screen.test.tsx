@@ -6,7 +6,7 @@ import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { createTopicScreen } from '../../../app/views/topic-screen.tsx';
 import { TOPIC_SCREENS, click, goTo, here, Shell, spin } from '../../support/app/topic-mount.tsx';
 import { TopicShell } from '../../support/app/topic-shell.tsx';
-import { DAEMON, topicWorld } from '../../support/app/topic-world.ts';
+import { DAEMON, summary, topicRead, topicWorld } from '../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -27,6 +27,7 @@ const ADDRESSES = (daemon: string, plugin: string, screen: string): string | und
 
 const draw = async (topic: string | undefined, off: readonly string[] = []): Promise<HTMLElement> => {
   const world = topicWorld();
+  world.topic = topicRead({ agendas: [summary(2), summary(3, { state: 'answered' })] });
   const Screen = createTopicScreen(world.client);
   mounted = await mount(
     <Shell screens={TOPIC_SCREENS}>
@@ -95,109 +96,24 @@ describe('Back and Forward on the same mount (Work E16 fix 1)', () => {
   });
 });
 
-/**
- * A browser's history, as far as the page can tell: every push and replace is kept, and Back goes to the entry before with the entry's own
- * state and a `popstate` (and no other event), exactly what a browser does. The page is checked on the SCREEN after each Back, not on a call.
- */
-const trackHistory = () => {
-  const real = {
-    push: globalThis.history.pushState.bind(globalThis.history),
-    replace: globalThis.history.replaceState.bind(globalThis.history),
-    back: globalThis.history.back.bind(globalThis.history),
-  };
-  const url = (): string => globalThis.location.pathname + globalThis.location.search;
-  const entries: { url: string; state: unknown }[] = [{ url: url(), state: globalThis.history.state }];
-  let at = 0;
-  globalThis.history.pushState = (state: unknown, title: string, to?: string | URL | null) => {
-    real.push(state, title, to);
-    entries.splice(at + 1, entries.length, { url: url(), state });
-    at += 1;
-  };
-  globalThis.history.replaceState = (state: unknown, title: string, to?: string | URL | null) => {
-    real.replace(state, title, to);
-    entries[at] = { url: url(), state };
-  };
-  globalThis.history.back = () => {
-    if (at === 0) return;
-    at -= 1;
-    const entry = entries[at] as { url: string; state: unknown };
-    real.replace(entry.state, '', entry.url);
-    globalThis.dispatchEvent(new PopStateEvent('popstate', { state: entry.state }));
-  };
-  return {
-    entries: () => entries.length,
-    restore: () => {
-      globalThis.history.pushState = real.push;
-      globalThis.history.replaceState = real.replace;
-      globalThis.history.back = real.back;
-    },
-  };
-};
-
 describe('the history of the pages (topic pages, plan 2)', () => {
-  let tracked: ReturnType<typeof trackHistory> | undefined;
-  afterEach(() => tracked?.restore());
-  const shows = (root: HTMLElement): string =>
-    root.querySelector('[data-page-list]') !== null
-      ? 'the list'
-      : `page ${root.querySelector('[data-page-open]')?.getAttribute('data-page-open') ?? 'none'}`;
-  const back = async (): Promise<void> => {
-    globalThis.history.back();
-    await spin();
-  };
-
-  it('list, page, Back, page, Back: the SCREEN follows the address each time (and a link on the list does too)', async () => {
-    goTo('/d/x/topic/A1?tab=pages');
-    const root = await draw('A1');
-    tracked = trackHistory();
-    expect(shows(root)).toBe('the list');
-    await click(root, '[data-open-page="status"]');
-    expect([shows(root), here()]).toEqual(['page status', expect.stringContaining('tab=page%3Astatus')]);
-    expect(tracked.entries()).toBe(2);
-    await back();
-    expect([shows(root), here()]).toEqual(['the list', expect.stringContaining('tab=pages')]);
-    await click(root, '[data-open-page="status"]');
-    expect(shows(root)).toBe('page status');
-    await back();
-    expect([shows(root), here()]).toEqual(['the list', expect.stringContaining('tab=pages')]);
-    expect(tracked.entries()).toBe(2);
-  });
-
-  it('"All pages" goes back to the list\'s entry; and after the Log tab, Pages still goes back to it (no second list entry)', async () => {
-    goTo('/d/x/topic/A1?tab=pages');
-    const root = await draw('A1');
-    tracked = trackHistory();
-    await click(root, '[data-open-page="status"]');
-    await click(root, { text: 'All pages' });
-    expect([shows(root), tracked.entries()]).toEqual(['the list', 2]);
-    await click(root, '[data-open-page="status"]');
-    await click(root, '[data-tab="log"]');
-    expect(here()).toContain('tab=log');
-    await click(root, '[data-tab="pages"]');
-    expect(shows(root)).toBe('the list');
-    expect(here()).toContain('tab=pages');
-    expect(tracked.entries()).toBe(2);
-  });
-
-  it('moving from one tab to another replaces the entry, the pages included', async () => {
+  it('moving from one tab to another replaces the entry, the pages included: Back leaves the topic', async () => {
     goTo('/d/x/topic/A1?tab=page%3Astatus');
     const root = await draw('A1');
-    tracked = trackHistory();
-    await click(root, '[data-tab="log"]');
-    expect(here()).toContain('tab=log');
-    await click(root, '[data-page-tab="status"]');
+    const push = globalThis.history.pushState;
+    let pushed = 0;
+    globalThis.history.pushState = () => {
+      pushed += 1;
+    };
+    try {
+      await click(root, '[data-tab="log"]');
+      expect(here()).toContain('tab=log');
+      await click(root, '[data-tab="page:status"]');
+    } finally {
+      globalThis.history.pushState = push;
+    }
     expect(here()).toContain('tab=page%3Astatus');
-    expect(shows(root)).toBe('page status');
-    expect(tracked.entries()).toBe(1);
-  });
-
-  it('a page opened straight by a link has no list behind it: "All pages" shows the list in its place', async () => {
-    goTo('/d/x/topic/A1?tab=page%3Astatus');
-    const root = await draw('A1');
-    tracked = trackHistory();
-    await click(root, { text: 'All pages' });
-    expect(here()).toContain('tab=pages');
-    expect(shows(root)).toBe('the list');
-    expect(tracked.entries()).toBe(1);
+    expect(root.querySelector('[data-page-open]')?.getAttribute('data-page-open')).toBe('status');
+    expect(pushed).toBe(0);
   });
 });

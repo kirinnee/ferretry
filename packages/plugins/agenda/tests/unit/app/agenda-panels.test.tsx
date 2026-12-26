@@ -66,6 +66,21 @@ describe('a ferret’s agenda panel', () => {
     expect(root.querySelector('[data-asks-group="needs-you"] .fy-ask-row__from')?.textContent).toBe('Ms-98');
   });
 
+  it('says that more waits behind a long list, and reads on until the end', async () => {
+    const at = (n: number, next?: string) => page([row(n, { from: 'ferret-1' })], next);
+    const table = tableOf(
+      askWorld({ '': at(1, 'p2'), p2: at(2, 'p3'), p3: at(3, 'p4'), p4: at(4, 'p5'), p5: at(5) }),
+      DAEMON,
+    );
+    const Panel = createAgendaPanel(table.runtime);
+    const root = await draw(<Panel {...props('ferret-1')} />);
+    const count = () => root.querySelector('.fy-asks__count')?.textContent;
+    expect(count()).toBe('4+');
+    await click(root, '[data-asks-more]');
+    expect(count()).toBe('5');
+    expect(root.querySelector('[data-asks-more]')).toBeNull();
+  });
+
   it('opens an ask on its own page', async () => {
     const table = tableOf(askWorld({ '': page(MIXED) }), DAEMON);
     const Panel = createAgendaPanel(table.runtime);
@@ -236,6 +251,10 @@ describe('the agenda chip above the composer', () => {
     await mounted?.unmount();
     const { root } = await chipOf([...MIXED], 'page-2');
     await click(root, '[data-agenda-line]');
+    expect([...(sheet(root)?.querySelectorAll('.fy-asks__count') ?? [])].map(each => each.textContent)).toEqual([
+      '2+',
+      '1+',
+    ]);
     await click(root, '[data-agenda-drawer-all]');
     expect(here()).toBe(`/d/${DAEMON}/agenda`);
   });

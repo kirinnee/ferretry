@@ -25,12 +25,8 @@ describe('the address of a page', () => {
     expect(tabAddress({ kind: 'built-in', id: 'now' })).toBe('now');
   });
   it('opens on Now for a page that is gone, an empty id or nonsense', () => {
-    for (const value of ['page:gone', 'page:', 'nonsense', null, 'pages '])
+    for (const value of ['page:gone', 'page:', 'nonsense', null, 'pages'])
       expect(readTabAddress(value, pages)).toEqual({ kind: 'built-in', id: 'now' });
-  });
-  it('knows the phone list only while the topic has pages', () => {
-    expect(readTabAddress('pages', pages)).toEqual({ kind: 'list' });
-    expect(readTabAddress('pages', [])).toEqual({ kind: 'built-in', id: 'now' });
   });
 });
 
