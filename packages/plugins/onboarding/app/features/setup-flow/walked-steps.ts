@@ -3,10 +3,11 @@
  *
  * A pairing that was made in the `/start` stepper leaves the labels of the steps it walked (Computer, Install, Pair …) in the tab's session
  * storage (`@ferretry/std`, `rememberWalkedSteps`). The setup flow that opens by itself afterwards READS them (every render, never taking them, so
- * a reload or a sign-in inside the setup keeps "Step 5 of 9") and draws its bar with those steps counted as done in front of its own. Each page shown renews them; they
- * expire after ten minutes without one, and a setup opened any other way finds nothing and looks as it always did.
+ * a reload or a sign-in inside the setup keeps "Step 5 of 9") and draws its bar with those steps counted as done in front of its own. A running setup holds them from when it
+ * opened; they expire after ten minutes only for a setup that OPENS later, and a setup opened any other way finds nothing and looks as it always did.
  */
-import { readWalkedSteps, renewWalkedSteps, type WalkedStorage } from '@ferretry/std';
+import { readWalkedSteps, rememberWalkedSteps, type WalkedStorage } from '@ferretry/std';
+import { useEffect, useState } from 'react';
 import type { ProgressRead } from './flow-model.ts';
 
 const sessionWalkedStorage = (): WalkedStorage | undefined => {
@@ -21,9 +22,21 @@ const sessionWalkedStorage = (): WalkedStorage | undefined => {
 export const walkedStepsNow = (storage: WalkedStorage | undefined = sessionWalkedStorage()): readonly string[] =>
   readWalkedSteps(storage);
 
-/** A page of the setup is on screen: the ten minutes start again, so they count only while no setup is open. */
-export const keepWalkedStepsFresh = (storage: WalkedStorage | undefined = sessionWalkedStorage()): void =>
-  renewWalkedSteps(storage);
+/**
+ * THE STEPS A RUNNING SETUP HOLDS. Read once when the setup opens (a state set at mount, so ten idle minutes on one page cannot take them away
+ * at the next drawing), used for the bar on every drawing, and written again, dated now, each time a page is shown, so a reload inside the
+ * setup (a sign-in) still finds them. The ten minutes therefore matter only when a setup OPENS.
+ */
+export function useHeldWalkedSteps(
+  pageKey: string | undefined,
+  storage: WalkedStorage | undefined = sessionWalkedStorage(),
+): readonly string[] {
+  const [held] = useState<readonly string[]>(() => walkedStepsNow(storage));
+  useEffect(() => {
+    if (pageKey !== undefined) rememberWalkedSteps(storage, held);
+  }, [held, pageKey, storage]);
+  return held;
+}
 
 /** The flow's own bar with `walked` steps counted as done in front of it. */
 export function withWalkedSteps(read: ProgressRead | undefined, walked: readonly string[]): ProgressRead | undefined {

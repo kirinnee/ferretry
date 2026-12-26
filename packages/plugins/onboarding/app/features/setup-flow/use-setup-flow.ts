@@ -52,7 +52,7 @@ import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from '.
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
 import { useAway } from './use-away.ts';
-import { keepWalkedStepsFresh, walkedStepsNow, withWalkedSteps } from './walked-steps.ts';
+import { useHeldWalkedSteps, withWalkedSteps } from './walked-steps.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -499,12 +499,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     );
   const memoryOf = (plugin: string) => memory.current.get(plugin) ?? {};
   const picked = pickedOf(memoryOf('onboarding'));
-  const pageKey = page?.key;
-  // Each page shown starts the ten minutes again: they run only while no setup is open.
-  useEffect(() => {
-    if (pageKey !== undefined) keepWalkedStepsFresh();
-  }, [pageKey]);
-  const walked = walkedStepsNow();
+  // The steps walked in the /start stepper: held from when this setup opened, so ten idle minutes on one page cannot take them away.
+  const walked = useHeldWalkedSteps(page?.key);
   const progress = withWalkedSteps(
     ready === undefined || page === undefined
       ? undefined

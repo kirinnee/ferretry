@@ -59,29 +59,6 @@ describe('the setup bar after a pairing from the /start stepper', () => {
     expect(again).toEqual(first);
   });
 
-  test('stays while a setup is open (each page shown renews the time), and is plain when a setup opens after 11 idle minutes', () => {
-    const storage = memory();
-    const start = Date.now() - 25 * 60_000;
-    rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair'], start);
-    // the first page is shown 9 minutes in, then every 9: the flow draws 5 of 9 at minute 25 too
-    const realNow = Date.now;
-    try {
-      for (const minute of [9, 18]) {
-        Date.now = () => start + minute * 60_000;
-        keepWalkedStepsFresh(storage);
-      }
-      Date.now = () => start + 25 * 60_000;
-      expect(walkedStepsNow(storage)).toEqual(['Computer', 'Install', 'Pair']);
-      // nobody has the setup open for 11 minutes, then it opens new
-      Date.now = () => start + 25 * 60_000 + 11 * 60_000;
-      keepWalkedStepsFresh(storage);
-      expect(walkedStepsNow(storage)).toEqual([]);
-      expect(withWalkedSteps(own, walkedStepsNow(storage))).toBe(own);
-    } finally {
-      Date.now = realNow;
-    }
-  });
-
   test('is nothing after ten minutes, and for a setup opened any other way', () => {
     const old = memory();
     rememberWalkedSteps(old, ['Computer', 'Pair'], Date.now() - 11 * 60_000);
