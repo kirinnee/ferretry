@@ -132,7 +132,7 @@ describe('the number on the closed Filters button', () => {
       splitsAgents={splitsAgents}
     />
   );
-  it('counts private tasks that are shown (on, or forced on by a chosen ferret), and says nothing where there are none', async () => {
+  it('counts Show private when it is switched ON (a ferret or activity is counted already), and says nothing where there are none', async () => {
     view = await mount(toggle(NO_BOARD_FILTERS, true));
     expect(view.container.querySelector('.fy-board-filters__n')).toBeNull();
     await view.unmount();
@@ -140,7 +140,7 @@ describe('the number on the closed Filters button', () => {
     expect(view.container.querySelector('.fy-board-filters__n')?.textContent).toBe('1');
     await view.unmount();
     view = await mount(toggle({ ...NO_BOARD_FILTERS, ferret: 'someone' }, true));
-    expect(view.container.querySelector('.fy-board-filters__n')?.textContent).toBe('2');
+    expect(view.container.querySelector('.fy-board-filters__n')?.textContent).toBe('1');
     await view.unmount();
     view = await mount(toggle({ ...NO_BOARD_FILTERS, agents: true }, false));
     expect(view.container.querySelector('.fy-board-filters__n')).toBeNull();

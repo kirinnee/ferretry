@@ -128,12 +128,13 @@ const countedFilters = (filters: BoardFilters, quietFerret: string | null, pinne
   });
 
 /**
- * The number on the Filters button: the filters that narrow the board, and one more while private tasks are shown (switched on, or
- * forced on by a ferret or an activity) where the daemon has any. Show private is behind the button, and private tasks standing on
- * the board would otherwise have nothing saying why. "Clear" is for the filters only: it keeps that view choice.
+ * The number on the Filters button: the filters that narrow the board, and one more while the person has switched Show private ON
+ * where the daemon has any. Show private is behind the button, and private tasks standing on the board would otherwise have nothing
+ * saying why. A ferret or an activity that brings private tasks along is a counted filter already. "Clear" is for the filters only:
+ * it keeps that view choice.
  */
 const shownCount = (counted: number, filters: BoardFilters, splitsAgents: boolean): number =>
-  counted + (splitsAgents && (filters.agents || privateForced(filters)) ? 1 : 0);
+  counted + (splitsAgents && filters.agents ? 1 : 0);
 
 interface SelectProps {
   readonly name: string;
