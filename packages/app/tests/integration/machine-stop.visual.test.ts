@@ -195,6 +195,19 @@ describe('every machine the browser cannot use at all is one full page', () => {
                 }
               }
             }
+            if (state === 'needs-update-same') {
+              // The page scrolls inside the frame: the last line and the main button are reachable by scrolling, never cut off.
+              await tab.locator('button.kt-btn').scrollIntoViewIfNeeded();
+              const reached = await tab.locator('button.kt-btn').boundingBox();
+              expect((reached?.y ?? -1) >= 0 && (reached?.y ?? 0) + (reached?.height ?? 0) <= viewport.height).toBe(
+                true,
+              );
+              // The picture shows the WHOLE page: the window grows to the page's height first.
+              const whole = await tab.evaluate(() =>
+                Math.ceil(document.querySelector('.fy-stop')?.getBoundingClientRect().height ?? 0),
+              );
+              if (whole > viewport.height) await tab.setViewportSize({ width: viewport.width, height: whole + 8 });
+            }
             if (shotsDir !== '')
               await tab.screenshot({
                 path: join(shotsDir, `${state}-${viewport.name}-${scheme}${style === 'studio' ? '' : `-${style}`}.png`),
