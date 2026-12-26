@@ -181,7 +181,7 @@ export function Frame() {
   };
   return (
     <FrameRootContext.Provider value={frameRoot}>
-      <UnderPage under={under}>
+      <UnderPage covered={over !== undefined} under={under}>
         <UnsavedChangesGuard overlayOpen={over !== undefined}>
           <div
             ref={setFrameRoot}
@@ -200,7 +200,7 @@ export function Frame() {
               />
             )}
             <div className="fy-body">
-              {bare ? null : <PhoneTitleBar />}
+              {bare || over !== undefined ? null : <PhoneTitleBar />}
               {/* THE STATUS STRIP: where the views mounted at the frame root draw what they draw IN FLOW — a line a watcher
       says ("Couldn't reach it through the relay…"), a banner. They sit here, a row above the
       columns, never as a child of the frame's own row: a line placed beside the body is a COLUMN of the frame and takes its
@@ -243,7 +243,7 @@ export function Frame() {
                 {!bare ? <RightSide daemon={daemon} route={route} /> : null}
                 {over === undefined ? null : <OverlayFrame over={over} overKey={overKey} under={under} />}
               </div>
-              {plan.nav.side === 'bottom' && !bare ? (
+              {plan.nav.side === 'bottom' && !bare && over === undefined ? (
                 <BottomNav daemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
               ) : null}
             </div>

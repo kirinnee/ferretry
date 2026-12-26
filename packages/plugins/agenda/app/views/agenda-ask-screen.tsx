@@ -60,7 +60,15 @@ export function createAgendaAskScreen(runtime: AgendaRuntime, fleet?: AgendaFlee
         {/* One page per ask: what was pressed or typed on one never stands on the next. */}
         <AskPage
           ask={ask.data}
-          closeLabel={inChat ? 'Back to the chat' : 'Back to the agenda'}
+          closeLabel={
+            closeOverlay !== undefined
+              ? previousPath === links.agenda(daemon)
+                ? 'Back to the agenda'
+                : 'Close'
+              : inChat
+                ? 'Back to the chat'
+                : 'Back to the agenda'
+          }
           key={ask.data}
           onBack={back}
           runtime={runtime}

@@ -71,6 +71,16 @@ const CloseOverlay = createContext<(() => void) | undefined>(undefined);
 export const CloseOverlayProvider = CloseOverlay.Provider;
 export const useCloseOverlay = (): (() => void) | undefined => useContext(CloseOverlay);
 
+/** Whether an overlay stands over the page this is drawn in (false in the overlay itself, and with none open). */
+const PageCovered = createContext(false);
+/** For a harness that draws a covered page without the frame. */
+export const PageCoveredProvider = PageCovered.Provider;
+/**
+ * For what a page shows elsewhere once it is out of sight: under an overlay it stays mounted, but nobody can see or press it. A voice
+ * call's controls move to the call bar then, as they do on every other page.
+ */
+export const usePageCovered = (): boolean => useContext(PageCovered);
+
 /**
  * What the frame draws as its page: with an overlay on the address, the held page under it (read by everything in it as the route),
  * else the page itself. `held` is the one place the last ordinary page is kept.
@@ -146,7 +156,9 @@ export function OverlayFrame({
             <div className="fy-overlay__body">
               {/* The overlay is read as the route it is: its own address and entry, not the page under it. */}
               <HeldRoute entryKey={overKey} route={over}>
-                <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                <PageCovered.Provider value={false}>
+                  <ScreenView daemon={over.daemon} params={over.params} screen={over.screen} />
+                </PageCovered.Provider>
               </HeldRoute>
             </div>
             {children}
@@ -157,9 +169,17 @@ export function OverlayFrame({
   );
 }
 
-/** The held page's route and entry, handed to everything drawn as the page. */
-export const UnderPage = ({ under, children }: { readonly under: HeldPage; readonly children: ReactNode }) => (
+/** The held page's route and entry, and whether an overlay covers it, handed to everything drawn as the page. */
+export const UnderPage = ({
+  under,
+  covered,
+  children,
+}: {
+  readonly under: HeldPage;
+  readonly covered: boolean;
+  readonly children: ReactNode;
+}) => (
   <HeldRoute entryKey={under.entryKey} route={under.route}>
-    {children}
+    <PageCovered.Provider value={covered}>{children}</PageCovered.Provider>
   </HeldRoute>
 );
