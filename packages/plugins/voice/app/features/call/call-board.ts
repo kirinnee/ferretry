@@ -16,7 +16,7 @@
  */
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import { BEHIND_END_NOTICE } from '../../lib/voice-mode/voice-mode-state.ts';
+import { BEHIND_END_NOTICE, MAYBE_END_NOTICE } from '../../lib/voice-mode/voice-mode-state.ts';
 import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-store.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 import { callNameOf, readCallNameFacts } from './call-name.ts';
@@ -81,9 +81,6 @@ export interface CallBoard {
 
 /** What the page of the ferret that was opened says when it ended a call with another ferret. Plain words, dismissable. */
 export const CALL_ENDED_BY_OTHER_FERRET_SENTENCE = 'Voice mode ended, because you opened another ferret.';
-
-/** Said after it when the machine was late with the person's last words, so they were not sent (the store's own sentence for that). */
-const WORDS_LOST_SUFFIX = ` ${BEHIND_END_NOTICE}`;
 
 /** How often a followed name is read again, whether or not an event came: a refresh that failed, or an event that never arrived, is mended within this. */
 const NAME_POLL_MS = 30_000;
@@ -164,15 +161,17 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
         if (voiceMode.get(id).notice?.startsWith(CALL_ENDED_BY_OTHER_FERRET_SENTENCE) === true) voiceMode.dismiss(id);
       const running = others.filter(id => voiceMode.get(id).active);
       if (running.length === 0) return false;
-      let lost = false;
+      let lost: string | undefined;
       for (const id of running) {
         voiceMode.end(id);
-        // Ending a call that was late with the person's words leaves that sentence on the ended call: read it before it is put away,
-        // because words said and not sent must not vanish in silence. This page says it, once, with the rest.
-        if (voiceMode.get(id).notice === BEHIND_END_NOTICE) lost = true;
+        // The store's end says what became of the person's last words (not sent, may not have been, or nothing) and leaves it on the
+        // ended call: read it before it is put away, because words said and not sent must not vanish in silence. This page says it,
+        // once, with the rest ("not sent" is the worse of two calls' sentences).
+        const said = voiceMode.get(id).notice;
+        if (said === BEHIND_END_NOTICE || (said === MAYBE_END_NOTICE && lost === undefined)) lost = said;
         voiceMode.dismiss(id);
       }
-      voiceMode.end(ferretId, `${CALL_ENDED_BY_OTHER_FERRET_SENTENCE}${lost ? WORDS_LOST_SUFFIX : ''}`);
+      voiceMode.end(ferretId, `${CALL_ENDED_BY_OTHER_FERRET_SENTENCE}${lost === undefined ? '' : ` ${lost}`}`);
       return true;
     },
     live: () => live,

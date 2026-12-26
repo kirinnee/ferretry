@@ -39,6 +39,9 @@ export interface VoiceModeStatus {
 /** The notice when the call ends while the machine was late with the person's last words (they are not sent). */
 export const BEHIND_END_NOTICE = 'Your last words were not sent.';
 
+/** The notice when the call ends while the person's last words were final and being sent at that moment: they may or may not have gone. */
+export const MAYBE_END_NOTICE = 'Your last words may not have been sent.';
+
 /** Before the runner has said anything. */
 export const STARTING_STATUS: VoiceModeStatus = {
   state: 'loading',

@@ -406,6 +406,24 @@ describe('a voice call goes on when the person opens another page', () => {
     expect(q('[data-voice-mode-notice]')).toBeNull();
   });
 
+  test('words said just before the switch, not yet a message, are said too: "not sent" for open words, "may not have been" for final ones', async () => {
+    const open = await onCall();
+    await open.board.voiceMode.setDrafts(A, [{ turn: 1, text: 'run the tests again', final: false }]);
+    await mounted?.render(open.app(B));
+    await settle();
+    expect(q('[data-voice-mode-notice]')?.textContent).toBe(
+      'Voice mode ended, because you opened another ferret. Your last words were not sent.Dismiss',
+    );
+    await mounted?.unmount();
+    const sending = await onCall();
+    await sending.board.voiceMode.setDrafts(A, [{ turn: 1, text: 'run the tests again', final: true }]);
+    await mounted?.render(sending.app(B));
+    await settle();
+    expect(q('[data-voice-mode-notice]')?.textContent).toBe(
+      'Voice mode ended, because you opened another ferret. Your last words may not have been sent.Dismiss',
+    );
+  });
+
   test('a call that had unsent words says so in the same sentence on the new page, and draws no second one', async () => {
     const r = await onCall();
     await r.board.voiceMode.setStatus(A, { state: 'working', voice: 'none', sentence: 'x', behind: true });

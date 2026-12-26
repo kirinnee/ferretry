@@ -206,16 +206,21 @@ export function FastVoiceNotice({ client }: { readonly client: VoicePluginClient
   const [pressed, setPressed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hidden, setHidden] = useState(false);
+  /** How many of the two reads have ended, a failed one included: the notice is judged on both, never on the first to answer. */
+  const [ended, setEnded] = useState(0);
   useEffect(() => {
     let current = true;
-    void readVoiceEngine(api).then(
-      view => current && setEngine(view),
-      () => undefined,
-    );
-    void readReplyVoice(api).then(
-      view => current && setReply(view),
-      () => undefined,
-    );
+    const over = (): void => {
+      if (current) setEnded(count => count + 1);
+    };
+    void readVoiceEngine(api).then(view => {
+      if (current) setEngine(view);
+      over();
+    }, over);
+    void readReplyVoice(api).then(view => {
+      if (current) setReply(view);
+      over();
+    }, over);
     return () => {
       current = false;
     };
@@ -235,7 +240,8 @@ export function FastVoiceNotice({ client }: { readonly client: VoicePluginClient
     await Promise.allSettled(work);
     setBusy(false);
   }, [api, facts.engineBytes, facts.replyBytes]);
-  const showing = pressed || (!hidden && facts.totalBytes > 0 && !dismissedFor(key));
+  // Not before both reads have ended: the size of one part alone is another size than the one put away, and the notice would flash.
+  const showing = pressed || (ended >= 2 && !hidden && facts.totalBytes > 0 && !dismissedFor(key));
   if (!showing) return null;
   return (
     <div className="fy-voice-mode-notice fy-voice-mode-notice--offer" data-fast-voice-notice="">

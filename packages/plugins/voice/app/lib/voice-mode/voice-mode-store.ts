@@ -16,6 +16,7 @@ import { useSyncExternalStore } from 'react';
 import type { LiveSink } from './live-lines.ts';
 import {
   BEHIND_END_NOTICE,
+  MAYBE_END_NOTICE,
   OFF,
   STARTING_STATUS,
   type SpeechOffer,
@@ -25,6 +26,16 @@ import {
 } from './voice-mode-state.ts';
 
 export type { SpeechOffer, VoiceModeState, VoiceModeStatus, VoiceModeStore };
+
+/** What an ending call says about the words the person said last, or nothing when none are in doubt. */
+function lastWordsNotice(call: VoiceModeState): string | undefined {
+  if (call.status.behind === true) return BEHIND_END_NOTICE;
+  const open = (call.drafts ?? []).filter(
+    draft => draft.text.trim() !== '' && draft.sendId === undefined && draft.notSent === undefined,
+  );
+  if (open.some(draft => !draft.final || draft.held === true)) return BEHIND_END_NOTICE;
+  return open.length > 0 ? MAYBE_END_NOTICE : undefined;
+}
 
 /** A fresh session name: URL-safe and inside the stream's limit for one. */
 const newVoiceSession = (): string => `vm-${globalThis.crypto.randomUUID()}`;
@@ -114,9 +125,10 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       levels.delete(ferretId);
       if (current === undefined && notice === undefined) return;
       if (current !== undefined && !current.active && notice === undefined) return;
-      // Ending the call while the machine was late with the person's last words: they are not sent, and the notice says so.
-      const said =
-        notice ?? (current?.active === true && current.status.behind === true ? BEHIND_END_NOTICE : undefined);
+      // Ending the call with the person's last words not yet a message (the machine was late with them, holds them, or has not
+      // finished the sentence): they are not sent, and the notice says so. Final words with no send id are in the act of being
+      // sent: "may not have been". Words with a send id are a message already, and a greyed other voice is not the person's.
+      const said = notice ?? (current?.active === true ? lastWordsNotice(current) : undefined);
       set(
         ferretId,
         said === undefined
