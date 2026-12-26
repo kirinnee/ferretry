@@ -44,9 +44,13 @@ const offeredTo = (view: ReturnType<typeof render>) =>
 
 const inChat = (row: TranscriptEntry, source?: HandoffSource) => (
   <RowSlotProvider daemon="slot-daemon" ferret="s1">
-    <HandoffSourceProvider source={source ?? null}>
+    {source === undefined ? (
       <TranscriptRow answered entry={row} />
-    </HandoffSourceProvider>
+    ) : (
+      <HandoffSourceProvider source={source}>
+        <TranscriptRow answered entry={row} />
+      </HandoffSourceProvider>
+    )}
   </RowSlotProvider>
 );
 

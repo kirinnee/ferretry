@@ -176,9 +176,8 @@ const fromDelivered = (text: string): OwnerReply | undefined => {
   return { parts };
 };
 
-/** `The owner pressed "<label>" on the result of &F2`, then ` and wrote: <words>` when they wrote any, then the sentence's end. */
-const BOARD_PRESS =
-  /^The owner pressed "([^"\n]+)" on the result of &([BFIC][1-9][0-9]{0,8})(?: and wrote: ([\s\S]*))?\. /u;
+/** `The owner pressed "<label>" on the result of &F2`, then ` and wrote: ` (their words follow) or `. ` (the standing order follows). */
+const BOARD_PRESS = /^The owner pressed "([^"\n]+)" on the result of &([BFIC][1-9][0-9]{0,8})(?: and wrote: |\. )/u;
 
 /**
  * THE BOARD'S PRESS: the one exact sentence the Board writes when the owner presses "Commit it" on a result, read only in full (the standing
@@ -187,10 +186,15 @@ const BOARD_PRESS =
  * either is never read as the owner's reply there. Every other Board line (a takeover, a changed commit) is not read and stays the grey line.
  */
 export function readBoardPress(text: string): OwnerReply | undefined {
-  const match = BOARD_PRESS.exec(text.trim());
-  if (match === null || !text.includes(`. ${COMMIT_ORDER}`)) return undefined;
-  const wrote = match[3];
-  const words = wrote === undefined ? '' : (wrote.split(`. ${COMMIT_ORDER}`)[0] ?? wrote).trim();
+  const sentence = text.trim();
+  const match = BOARD_PRESS.exec(sentence);
+  if (match === null) return undefined;
+  const rest = sentence.slice(match[0].length);
+  // The owner's words, when they wrote any, end where the standing order the ferret is told begins; with none the order follows at once.
+  const wrote = match[0].endsWith('wrote: ');
+  const end = wrote ? rest.indexOf(`. ${COMMIT_ORDER}`) : rest.startsWith(COMMIT_ORDER) ? 0 : -1;
+  if (end < 0) return undefined;
+  const words = wrote ? rest.slice(0, end).trim() : '';
   return { parts: [{ kind: 'answer', items: [], task: match[2] as string, choice: match[1] as string, words }] };
 }
 
