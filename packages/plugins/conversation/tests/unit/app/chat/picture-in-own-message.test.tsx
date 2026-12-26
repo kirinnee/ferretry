@@ -9,7 +9,7 @@
  * words the person wrote. The "via turn file" mark stays for messages that really went through a file.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { PanelReplace } from '@ferretry/app';
+import { PanelReplace, ReferenceSurfaceProvider } from '@ferretry/app';
 import { ensureDom, mount, must, render, runAsync } from '@ferretry/app/testing';
 import { CONVERSATION_ROW_BODY_SLOT } from '../../../../contract/index.ts';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
@@ -440,5 +440,62 @@ describe('a file that was only NAMED by a token is drawn as a card too', () => {
         file => file.attachmentId,
       ),
     ).toEqual(['att_1', 'att_9']);
+  });
+});
+
+describe('the person’s own words show a file by its name, wherever the message is drawn', () => {
+  const TOKEN = '%attachment:ababababab/long-rain.wav';
+  const GONE = '%attachment:cdcdcdcdcd/old.mov';
+  const surface = {
+    surfaceReferenceResolver: ({ surface: kind, key }: { surface: string; key: string }) =>
+      kind !== 'attachment'
+        ? null
+        : key.startsWith('ababababab/')
+          ? ({
+              state: 'open',
+              daemonId: 'picture-daemon',
+              sessionId: 's1',
+              surface: 'attachment',
+              key,
+              label: 'long rain.wav',
+            } as const)
+          : key.startsWith('cdcdcdcdcd/')
+            ? ({ state: 'closed' } as const)
+            : null,
+    onSurfaceOpen: () => undefined,
+  };
+  const inSurface = (entry: TranscriptEntry) => (
+    <ReferenceSurfaceProvider surface={surface}>{row(entry)}</ReferenceSurfaceProvider>
+  );
+  const WORDS = `${TOKEN} is what I mean, not ${GONE}\nand a second line`;
+
+  for (const [name, entry] of ways(WORDS, [])) {
+    it(`${name}: a token is a chip with the file’s name; the other words stay literal`, async () => {
+      const view = await mount(inSurface(entry));
+      const chip = must(view.container.querySelector('a[data-fy-reference]'), 'the chip');
+      expect(chip.textContent).toBe('long rain.wav');
+      expect(must(view.container.querySelector('del[data-fy-reference-closed]'), 'the tombstone').textContent).toBe(
+        'old.mov',
+      );
+      expect(view.container.textContent).not.toContain('%attachment:');
+      expect(view.container.textContent).toContain('is what I mean, not');
+      expect(view.container.textContent).toContain('and a second line');
+      await view.unmount();
+    });
+  }
+
+  it('with a file beside it the words still carry the chip, and the list is not shown', async () => {
+    const text = withFiles(`see ${TOKEN}`, own('att_1', 'onboarding.png'));
+    const view = await mount(inSurface(landedWithout(text)));
+    expect(view.container.querySelector('a[data-fy-reference]')?.textContent).toBe('long rain.wav');
+    expect(view.container.textContent).not.toContain('Attached files');
+    await view.unmount();
+  });
+
+  it('a message without a token is exactly the paragraph of before', async () => {
+    const view = await mount(inSurface(landedWithout('plain words, @src/a.ts and &F12')));
+    expect(view.container.querySelector('a[data-fy-reference], del[data-fy-reference-closed]')).toBeNull();
+    expect(view.container.textContent).toContain('plain words, @src/a.ts and &F12');
+    await view.unmount();
   });
 });

@@ -230,10 +230,11 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
     };
   }, [attachment.attachmentId, attachment.ferretId, cache, daemon, load, visible]);
 
+  // The person's own message often has no size in its record: the chat's list knows it.
+  const listed = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
+  const size = attachment.size ?? (listed.state === 'ready' ? listed.file?.size : undefined);
   // The kind in words, then the size: the raw type only when nothing better is known, and never twice.
-  const metadata = [attachmentTypeLabel(attachment.mime), formatAttachmentSize(attachment.size)]
-    .filter(Boolean)
-    .join(' · ');
+  const metadata = [attachmentTypeLabel(attachment.mime), formatAttachmentSize(size)].filter(Boolean).join(' · ');
   const client = useOptionalConversationClient();
   const [unreadable, setUnreadable] = useState(false);
   // The press waits for the chat's own list (it has the size: a message of the person's own often has none in its record). Only when

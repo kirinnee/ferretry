@@ -216,6 +216,8 @@ describe('Open on a small card shows the file beside the chat', () => {
     const client = fakeClient({ 'GET /v1/ferrets/:ferretId/attachments': () => listing(4_800) });
     const view = await press(client, clip({ size: undefined as never }));
     expect(fileViewerTarget()?.file.size).toBe(4_800);
+    // The card itself learned the size from the list too (a person's own message has none in its record).
+    expect(view.container.textContent).toContain('Video · 4.7 KB');
     await view.unmount();
     closeFileViewer();
   });
