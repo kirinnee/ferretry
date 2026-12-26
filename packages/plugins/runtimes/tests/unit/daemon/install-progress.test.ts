@@ -71,3 +71,56 @@ describe('what a running tool install is doing', () => {
     });
   });
 });
+
+describe('the bytes of a pinned download', () => {
+  const started = () => {
+    const progress = new InstallProgress();
+    progress.begin([{ harness: 'kiro', how: 'Download Kiro.' }]);
+    return progress;
+  };
+  const item = (progress: InstallProgress) => progress.view().items[0];
+
+  test('are kept only while the tool is installing, never before or after', () => {
+    const progress = started();
+    progress.bytes('kiro', 10, 100, 0);
+    expect(item(progress)).toEqual({ harness: 'kiro', how: 'Download Kiro.', stage: 'waiting' });
+    progress.stage('kiro', 'installing');
+    progress.bytes('kiro', 10, 100, 1_000);
+    expect(item(progress)).toMatchObject({ stage: 'installing', bytes: { received: 10, total: 100 } });
+    progress.stage('kiro', 'checking');
+    expect(item(progress)).toEqual({ harness: 'kiro', how: 'Download Kiro.', stage: 'checking' });
+    progress.bytes('kiro', 100, 100, 2_000);
+    expect(item(progress)).toEqual({ harness: 'kiro', how: 'Download Kiro.', stage: 'checking' });
+  });
+
+  test('are stored at most twice a second', () => {
+    const progress = started();
+    progress.stage('kiro', 'installing');
+    progress.bytes('kiro', 1, 100, 10_000);
+    progress.bytes('kiro', 2, 100, 10_100);
+    progress.bytes('kiro', 3, 100, 10_499);
+    expect(item(progress)).toMatchObject({ bytes: { received: 1, total: 100 } });
+    progress.bytes('kiro', 4, 100, 10_500);
+    expect(item(progress)).toMatchObject({ bytes: { received: 4, total: 100 } });
+  });
+
+  test('that cannot be true (no total, past the total, fractions) are dropped, never shown', () => {
+    const progress = started();
+    progress.stage('kiro', 'installing');
+    for (const [received, total] of [[5, 0], [101, 100], [-1, 100], [1.5, 100], [5, Number.NaN]] as const)
+      progress.bytes('kiro', received, total, 50_000 + received);
+    expect(item(progress)).toEqual({ harness: 'kiro', how: 'Download Kiro.', stage: 'installing' });
+  });
+
+  test('a tool that installs again starts without the numbers of its last try', () => {
+    const progress = started();
+    progress.stage('kiro', 'installing');
+    progress.bytes('kiro', 50, 100, 1_000);
+    progress.begin([{ harness: 'kiro', how: 'Download Kiro.' }]);
+    progress.stage('kiro', 'installing');
+    expect(item(progress)).toEqual({ harness: 'kiro', how: 'Download Kiro.', stage: 'installing' });
+    // and a count of the new try is stored at once (the throttle is per try)
+    progress.bytes('kiro', 1, 100, 1_001);
+    expect(item(progress)).toMatchObject({ bytes: { received: 1, total: 100 } });
+  });
+});
