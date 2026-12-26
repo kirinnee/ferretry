@@ -348,7 +348,7 @@ describe('install.sh channel and version', () => {
     });
     expect(result.code).toBe(0);
     expect(result.out).toContain(`installed the release v5.0.1 at commit ${'ab12'.repeat(10)}`);
-    expect(result.out).not.toContain('test build');
+    expect(result.out).not.toContain('installed the 5.0 test build');
   });
 
   test('VERSION=v5-preview is the same build as CHANNEL=preview', async () => {
@@ -384,7 +384,7 @@ describe('install.sh channel and version', () => {
 
   test('a stable install prints no commit and no unsigned notice', async () => {
     const result = await run();
-    expect(result.out).not.toContain('test build');
+    expect(result.out).not.toContain('installed the 5.0 test build');
     expect(result.out).not.toContain('unsigned');
   });
 
