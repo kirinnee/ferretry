@@ -585,7 +585,7 @@ describe('the card, the press and the line', () => {
     hold.release();
     await wait(200);
     // the card now says what it would install; nothing was installed by the first press
-    expect(find('[data-express-tools-line]')?.textContent).toContain('Installs tmux, git and Chrome');
+    expect(find('[data-express-tools-line]')?.textContent).toContain('Installs tmux, git, Chrome');
     expect(state.presses).toEqual([]);
     expect(text()).toContain('Express or Advanced?');
   });

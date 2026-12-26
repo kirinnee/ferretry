@@ -60,7 +60,7 @@ import {
 } from './tools-model.ts';
 
 /** The Nix choice drawn on top of the list (Custom): a tick box with its own line. Absent: no box, the list says apt, dnf or Homebrew. */
-export interface NixChoice {
+interface NixChoice {
   readonly ticked: boolean;
   readonly onChange: (on: boolean) => void;
   readonly title: string;

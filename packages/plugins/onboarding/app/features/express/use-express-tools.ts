@@ -11,7 +11,7 @@ import { wordsOf } from './express-ops.ts';
 
 const POLL_MS = 2_000;
 
-export type Pressed = { readonly ok: true; readonly job: InstallJob } | { readonly ok: false; readonly words: string };
+type Pressed = { readonly ok: true; readonly job: InstallJob } | { readonly ok: false; readonly words: string };
 
 export interface ExpressTools {
   /** The last reading; undefined until the machine answered once (or when it never does: the page then says nothing about tools). */

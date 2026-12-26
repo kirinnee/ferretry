@@ -7,7 +7,7 @@ import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
 import { initialTicks, sentenceNames } from '../host-tools/tools-model.ts';
 
 /** "tmux, git and Chrome": a list in running text. */
-export function andList(names: readonly string[]): string {
+function andList(names: readonly string[]): string {
   if (names.length <= 1) return names.join('');
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
