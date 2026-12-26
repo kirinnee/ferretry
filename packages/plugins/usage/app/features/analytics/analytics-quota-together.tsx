@@ -21,7 +21,8 @@ import {
 } from '@ferretry/plugin-logins/contract';
 import { useEffect, useState } from 'react';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
-import { type AnalyticsMachine, analyticsErrorMessage, readEveryMachine } from './analytics-fanout.ts';
+import { type AnalyticsMachine, readEveryMachine } from './analytics-fanout.ts';
+import { analyticsErrorMessage } from './analytics-response-view.tsx';
 
 /** Reads one machine's logins. */
 export type LoginsRequest = (connection: DaemonConnection) => Promise<LoginList>;
