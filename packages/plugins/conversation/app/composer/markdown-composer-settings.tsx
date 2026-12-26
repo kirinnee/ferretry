@@ -44,7 +44,7 @@ const DOCK_LAYOUTS: readonly { readonly value: ComposerDockLayout; readonly labe
     {
       value: 'row',
       label: 'One row',
-      detail: 'Buttons side by side, always: a slimmer box, a little less room to type.',
+      detail: 'The text over the whole width, all the buttons in one row under it, always.',
     },
     { value: 'auto', label: 'Auto', detail: 'Side by side while empty, stacked once you type' },
   ];

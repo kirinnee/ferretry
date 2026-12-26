@@ -1526,6 +1526,43 @@ button.fy-receipt {
     flex-direction: column;
   }
 }
+/* J11 (owner, "compsoer size ... big composer on phone (to stack button) is worth it"): ON A PHONE THE BUTTONS STAND UNDER THE TEXT, ALWAYS,
+   also while the box is empty: the text takes the whole width on top and ALL the buttons stand in ONE row under it, the tools at the left and
+   Interrupt & send and Send at the right. Nothing switches while typing (no measuring, no state): it is a grid over the same three children,
+   so the text element, the keyboard order, the cursor and focus are exactly what they were. This is the "One row" Button layout, the default;
+   Stacked and Auto keep their own looks (the setting is still the reader's). Five 44px targets are 220px, so a folded cover's 312px holds
+   them in one line too: the old rule that stacked each side at 340px and less does not apply here. The big screen is not touched. */
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'] .fy-composer-row {
+  align-items: end;
+  display: grid;
+  gap: 0 2px;
+  grid-template-areas:
+    'field field field'
+    'start . end';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-input-layer {
+  align-self: stretch;
+  grid-area: field;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row'][data-composer-dock-layout]
+  .fy-composer-row
+  > .fy-composer-dock {
+  align-items: flex-end;
+  flex-direction: row;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock='start'] {
+  grid-area: start;
+}
+.fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']
+  .fy-composer-row
+  > .fy-composer-dock[data-composer-dock=''] {
+  grid-area: end;
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;
