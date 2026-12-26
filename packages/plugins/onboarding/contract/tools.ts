@@ -104,7 +104,7 @@ export const NixLookSchema = z.strictObject({
   reason: z.string().min(1).optional(),
   /** What Ferretry would install: the pinned version and about how many megabytes (Nix itself plus its programs). */
   install: z.strictObject({ version: z.string().min(1), sizeMb: z.number().int().min(0) }),
-  /** The way a press uses unless the person unticks Nix: `nix` when it fits or is there, else `system`. */
+  /** The way a press uses unless the person changes it: `nix` where Nix is there already, or fits on Linux; `system` otherwise (a Mac too, until the person chooses `nix`). */
   way: ToolWaySchema,
   /** The person's own choice (the tick box), kept on this computer; absent until made. */
   chosen: ToolWaySchema.optional(),
