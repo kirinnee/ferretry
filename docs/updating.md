@@ -127,7 +127,7 @@ An Ubuntu desktop has no `curl`; there the same line starts with `wget -nv -O-` 
 `~/.ferretry` as usual ([INSTALLATION.md](../INSTALLATION.md#the-real-50-by-nix-linux-and-apple-silicon)). It is the `-preview` build
 without the test switch. Plain `github:kirinnee/ferretry` is the production build and still links to the version 4 app.
 The branch is `rebuild/preview` because the live app is built from that branch, and the app refuses a daemon whose plugin contracts differ.
-It is built and run on Intel Linux; `aarch64-linux` and `aarch64-darwin` are defined, not tried.
+It is built and run on Intel Linux. On ARM Linux the Nix install, the update and the way back ran on a GitHub ARM computer (Dec 25), and so did the installer line and its update. Not tried: a small ARM computer of a person, and the Mac (`aarch64-darwin`).
 Nix needs its `nix-command` and `flakes` features switched on for the install line to work.
 The test build turns the passkey off, keeps pairing codes for two hours and starts only with `FY_PREVIEW_INSTANCE=1`; this one does none of that.
 
