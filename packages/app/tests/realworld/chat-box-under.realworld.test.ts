@@ -198,6 +198,26 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         await page.waitForSelector('[data-composer-send]', { timeout: 60_000 });
         await settled(page);
         const labels = await putCallOn(page);
+        // The rules in play are the REAL ones: voice's own sheet (voice-mode.css) is in the page next to chat.css, so a weight tie between them shows here.
+        expect(
+          await page.evaluate(() =>
+            [...document.styleSheets].some(sheet => {
+              try {
+                return [...sheet.cssRules].some(rule => rule.cssText.includes('fy-voice-talk-group'));
+              } catch {
+                return false;
+              }
+            }),
+          ),
+          'the real voice sheet is in the page',
+        ).toBe(true);
+        expect(
+          await page.evaluate(() => {
+            const group = document.querySelector('.fy-voice-talk-group');
+            return group === null ? null : getComputedStyle(group).order;
+          }),
+          "the group keeps its own place (voice's phone rule order: 2 does not win)",
+        ).toBe('0');
         process.stdout.write(`CALLBUTTONS ${cell.name}: ${labels.join(', ')}\n`);
         await settled(page);
         const group = () =>
@@ -402,7 +422,13 @@ describe('the message box on a phone: the buttons stand under the text (J11)', (
         'the keys stand under the text',
       ).toBe(true);
       expect(r.field.w, 'the text has the whole width').toBeGreaterThan(r.row.w * 0.85);
-      expect(r.field.h, 'at least 38 px high').toBeGreaterThanOrEqual(38);
+      // The text AREA (the field's own box, around the editor's lines) is at least 38 px high.
+      expect(
+        await page.evaluate(
+          () => document.querySelector('.fy-composer-input-layer')?.getBoundingClientRect().height ?? 0,
+        ),
+        'at least 38 px high',
+      ).toBeGreaterThanOrEqual(38);
       await run.shot(page, 'size-large-1440');
     }));
 });
