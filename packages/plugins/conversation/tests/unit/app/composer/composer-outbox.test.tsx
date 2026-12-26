@@ -140,18 +140,25 @@ describe('a form card’s Send, with an earlier message stuck in the device outb
   });
 
   test('says the one sentence the form gives when it cannot answer yet, and sends nothing', async () => {
+    let asked = 0;
     const { store, type, submit, tree } = await mount(
       async () => ({ disposition: 'queued' }),
       true,
       [],
       undefined,
       () => {
-        throw new Error('Pick an answer or type something before you send the form.');
+        asked += 1;
+        throw new Error('Your answer is on its way.');
       },
     );
     type('');
+    // Empty: Send is dim, and the form is not even asked.
     await submit();
-    expect(JSON.stringify(tree.toJSON())).toContain('Pick an answer or type something before you send the form.');
+    expect(asked).toBe(0);
+    type('January');
+    await submit();
+    expect(asked).toBe(1);
+    expect(JSON.stringify(tree.toJSON())).toContain('Your answer is on its way.');
     expect(store.outbox.snapshot()).toEqual([]);
   });
 });
