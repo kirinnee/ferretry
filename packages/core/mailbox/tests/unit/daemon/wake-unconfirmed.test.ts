@@ -98,7 +98,7 @@ function world(deliver: 'unconfirmed' | 'stranded') {
 const answer = async (w: ReturnType<typeof world>) =>
   await w.wake.wake('session-1' as never, { key: KEY, text: 'Your turn is over.' });
 
-/** The receipt without the words of `unproven`, which every answer here that is not proved must carry (the first try's and a repeat's differ). */
+/** The receipt without the words of `unproven`, which every answer to an unproved typing must carry (the first try's and a repeat's differ). */
 const ask = async (w: ReturnType<typeof world>) => {
   const receipt = await answer(w);
   if (receipt.kind === 'refused') return receipt;
@@ -147,7 +147,8 @@ describe('a wake that was typed and not proved yet is not a refusal', () => {
       fateAt: new Date(T0 + 90_000).toISOString(),
       unaccountedReason: 'transcript_unreadable',
     } as unknown as LedgerRecord);
-    const receipt = await ask(w);
+    // An unreadable transcript is no unproved typing for the send half: a repeat is answered as a kept send, without `unproven`.
+    const receipt = await answer(w);
     should(receipt).eql({ kind: 'accepted', sendId: KEY, state: 'delivered', at: new Date(T0 + 4_000).toISOString() });
     should(w.typed).have.length(0);
   });
