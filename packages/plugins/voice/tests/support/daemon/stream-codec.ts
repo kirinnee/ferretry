@@ -24,12 +24,16 @@ const STRONG_SAMPLE = 30_000;
 const quietPacket = (): Uint8Array => Uint8Array.of(0);
 const loudPacket = (): Uint8Array => Uint8Array.of(1);
 const strongPacket = (): Uint8Array => Uint8Array.of(2);
+/** A voice of any loudness: the level (0-32767 samples) in the next two bytes. */
+const levelPacket = (level: number): Uint8Array => Uint8Array.of(3, (level >> 8) & 0xff, level & 0xff);
 
 /** One uplink unit of a class, as a phone sends it: a voice or silence, a control, the nonce it last saw. */
 export const uplink = (
   linkClass: LinkClass,
   options: {
     loud?: boolean | 'strong';
+    /** A voice at this sample level (overrides `loud`). */
+    level?: number;
     control?: StreamControl;
     echo?: string | undefined;
     heard?: boolean;
@@ -37,7 +41,14 @@ export const uplink = (
   } = {},
 ): Uint8Array =>
   encodeUplinkUnit(linkClass, {
-    packet: options.loud === 'strong' ? strongPacket() : options.loud === true ? loudPacket() : quietPacket(),
+    packet:
+      options.level !== undefined
+        ? levelPacket(options.level)
+        : options.loud === 'strong'
+          ? strongPacket()
+          : options.loud === true
+            ? loudPacket()
+            : quietPacket(),
     control: options.control ?? 'none',
     echo: options.echo,
     ...(options.heard === true ? { heard: true } : {}),
@@ -89,8 +100,13 @@ export function fakeCodecs(): FakeCodecs {
           if (decodeShort) return new Int16Array(Math.max(0, packets.length * UNIT_SAMPLES - 1));
           const out = new Int16Array(packets.length * UNIT_SAMPLES);
           for (const [frame, packet] of packets.entries())
-            if (packet[0] === 1 || packet[0] === 2) {
-              const level = packet[0] === 2 ? STRONG_SAMPLE : LOUD_SAMPLE;
+            if (packet[0] === 1 || packet[0] === 2 || packet[0] === 3) {
+              const level =
+                packet[0] === 3
+                  ? ((packet[1] ?? 0) << 8) | (packet[2] ?? 0)
+                  : packet[0] === 2
+                    ? STRONG_SAMPLE
+                    : LOUD_SAMPLE;
               for (let index = 0; index < UNIT_SAMPLES; index += 1)
                 out[frame * UNIT_SAMPLES + index] = index % 2 === 0 ? level : -level;
             }

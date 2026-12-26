@@ -25,12 +25,12 @@ import { nextTurn } from '../turns.ts';
 const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 const LOUD = 6_000;
 
-const fakeSpans = (samples: Float32Array): readonly VoiceSpan[] => {
+const fakeSpans = (samples: Float32Array, floor = LOUD): readonly VoiceSpan[] => {
   const probabilities: number[] = [];
   for (let at = 0; at + VAD_CHUNK <= samples.length; at += VAD_CHUNK) {
     let peak = 0;
     for (let index = at; index < at + VAD_CHUNK; index += 1) peak = Math.max(peak, Math.abs(samples[index] ?? 0));
-    probabilities.push(peak * 32768 >= LOUD ? 0.9 : 0.05);
+    probabilities.push(peak * 32768 >= floor ? 0.9 : 0.05);
   }
   return spansFromProbabilities(probabilities, samples.length);
 };
@@ -93,6 +93,8 @@ export async function rig(
     timed?: readonly [text: string, startMs: number][];
     /** The whole take decoded from the samples it is given (their length says how far the turn has gone); replaces `words` and `timed`. */
     transcribe?: (samples: Float32Array) => VoiceTranscription;
+    /** The sample level from which the fake voice detector calls a chunk speech (default 6 000; lower it to talk softly). */
+    speechFloor?: number;
     /** Which engine decodes: `native` keeps interim words the whole turn (default WebAssembly: 5 s). */
     runtime?: 'native' | 'wasm';
     reply?: StreamParts['reply'];
@@ -139,7 +141,7 @@ export async function rig(
   const stream = new VoiceStream({
     codecs: fakeCodecs(),
     engine: {
-      detectSpeech: async samples => fakeSpans(samples),
+      detectSpeech: async samples => fakeSpans(samples, options.speechFloor),
       openTurn: turnsOver(
         async samples => {
           await options.decode?.();
@@ -202,12 +204,18 @@ export async function rig(
     snapshots,
     snapshot: () => snapshots().at(-1) as StreamSnapshot,
     start: (record: object) => stream.fromClient(JSON.stringify(record)),
-    async talk(ms: number, loud: boolean | 'strong' = false, heard = false): Promise<void> {
+    async talk(
+      ms: number,
+      loud: boolean | 'strong' | { readonly level: number } = false,
+      heard = false,
+    ): Promise<void> {
       for (let at = 0; at < ms; at += 40) {
         await clock.advance(40);
         const latest = frames.at(-1);
         if (latest !== undefined) echo = snapshotOf(latest).nonce;
-        stream.fromClient(uplink('clean', { loud, echo, heard }));
+        stream.fromClient(
+          uplink('clean', typeof loud === 'object' ? { level: loud.level, echo, heard } : { loud, echo, heard }),
+        );
         if (at % 200 === 160) await settle();
       }
       await settle();
@@ -233,7 +241,7 @@ export async function turn(
   fake: FakeEmbedder,
   voice: Float32Array,
   ms = 4_000,
-  level: boolean | 'strong' = true,
+  level: boolean | 'strong' | { readonly level: number } = true,
 ): Promise<void> {
   fake.voice = voice;
   await r.talk(ms, level);
