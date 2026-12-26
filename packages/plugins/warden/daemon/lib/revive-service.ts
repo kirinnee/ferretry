@@ -261,6 +261,57 @@ export class WardenReviveService {
     this.bootRecovery = new BootRevive(ports);
   }
 
+  /**
+   * The internet is away, so the sweep does not run the revive pass (nothing starts, nothing is asked, nobody is told). What it may
+   * do is WRITE: one row in Recent actions for each ferret that waits, and the one mark that says it was written. Nothing else:
+   * no start, no question, no word to a lead or the owner, no change to the boot rows, and no cooldown or attempt (the mark is its own
+   * key, never the death's). Owed boot rows are looked at whatever their age; other deaths only inside the revive window.
+   */
+  async holdOffline(input: WardenReviveInput, persist: WardenRevivePersist): Promise<void> {
+    const { config, nowMs } = input;
+    if (!config.enabled || !config.revive.enabled || !config.mayActAlone.resume) return;
+    if ((await this.ports.autoResume().catch((): undefined => undefined)) !== true) return;
+    const at = isoFromMs(nowMs);
+    const horizon = config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
+    const owed = new Set<string>();
+    for (const row of (await this.ports.recovery?.owed().catch(() => [])) ?? [])
+      if (row.phase === 'owed') owed.add(row.ferret);
+    const bootNow = (async () => await this.ports.boot?.bootId().catch((): undefined => undefined))();
+    let state = input.revive ?? EMPTY_REVIVE_STATE;
+    const rows: WardenAction[] = [];
+    for (const view of input.fleet) {
+      const id = view.config.id;
+      const finished = instantMs(view.state.finishedAt);
+      if (
+        view.state.status !== 'failed' ||
+        view.config.label?.trim() === WARDEN_LABEL ||
+        view.config.wardenLineage === true ||
+        view.config.credentialRevoked === true ||
+        finished === undefined ||
+        (!owed.has(id) && nowMs - finished > horizon)
+      )
+        continue;
+      const mark = `offline:${id}@${view.state.finishedAt}`;
+      if (state.refused[mark] !== undefined) continue;
+      // Read once and marked either way, so a ferret that is not to be revived is not read again at every look.
+      state = { ...state, refused: { ...state.refused, [mark]: at } };
+      const verdict = classifyEnd(view.state.status, await this.ports.events.read(id).catch(() => []));
+      if (verdict.kind !== 'revive') continue;
+      const evidence = owed.has(id) ? ({ kind: 'previous_boot' } as const) : await this.rebootOf(id, bootNow);
+      if (evidence.kind === 'held') continue;
+      rows.push({
+        at,
+        sessionId: id,
+        action: 'revive',
+        by: 'warden',
+        actor: 'auto',
+        outcome: 'held',
+        detail: `${evidence.kind === 'previous_boot' ? 'Ended when the computer restarted at' : 'Crashed at'} ${pacificOf(instantMs(verdict.diedAt) ?? nowMs)}, waits because the internet is down; goes on by itself.`,
+      });
+    }
+    if (state !== (input.revive ?? EMPTY_REVIVE_STATE)) await persist(state, rows);
+  }
+
   async run(input: WardenReviveInput, persist: WardenRevivePersist): Promise<WardenReviveResult> {
     const { config, nowMs } = input;
     const at = isoFromMs(nowMs);
