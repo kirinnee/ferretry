@@ -1,0 +1,870 @@
+/**
+ * THROWAWAY WALK (never merged): Kirin's six voice points in real Chrome, over the built app, a real COMPILED daemon with the real
+ * speech and reply models, a stand-in `claude`, and a microphone made in the page. Sound is measured where the page hands it to the
+ * browser: every started AudioBufferSourceNode, less what was stopped or paused. Lines `WALK|<step>|<width>|...`.
+ */
+import { afterAll, beforeAll, describe, setDefaultTimeout, test } from 'bun:test';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright-core';
+import { chatUrl } from './bad-network/chat.ts';
+import { ANSWER_FERRET } from './bad-network/seed.ts';
+import { TALK_FERRET } from './bad-network/talk.ts';
+import { startWorld, type World } from './bad-network/world.ts';
+import { pageSettled } from '../support/browser/index.ts';
+
+setDefaultTimeout(3_000_000);
+const MODELS = process.env.FY_VOICE_E2E_MODELS ?? '';
+const DAEMON = process.env.FY_VOICE_E2E_FYD ?? '';
+const SHOTS = process.env.WALK_SHOTS ?? '';
+const ONLY = (process.env.WALK_ONLY ?? '').split(',').filter(Boolean);
+const TIMES = Number(process.env.WALK_TIMES ?? '8');
+const CLIP = join(import.meta.dir, '../../../plugins/voice/tests/realworld/dev/speed-bench/clip-5s.wav');
+const LONG =
+  'First I looked at the garden gate and the lock was loose. Then I oiled the hinge and tried it ten times. After that I painted the left side green and the right side blue. The paint needs two hours to dry before anybody leans on it. I also moved the bench under the tree because the sun was too strong there. At the end I swept the path and put the tools back into the shed.';
+
+const pcmB64 = async (): Promise<string> => {
+  const wav = new Uint8Array(await readFile(CLIP));
+  const at = Buffer.from(wav).indexOf('data') + 8;
+  return Buffer.from(wav.slice(at)).toString('base64');
+};
+
+const script = (b64: string): string => `
+(() => {
+  const NativeContext = window.AudioContext;
+  const ctx = new NativeContext({ sampleRate: 16000 });
+  const dest = ctx.createMediaStreamDestination();
+  const bin = atob(${JSON.stringify(b64)});
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 1);
+  if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => dest.stream;
+  window.__say = async (seconds) => {
+    await ctx.resume();
+    const n = seconds ? Math.min(pcm.length, Math.round(seconds * 16000)) : pcm.length;
+    const buffer = ctx.createBuffer(1, n, 16000);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < n; i += 1) data[i] = pcm[i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.__mic = true; source.connect(dest); source.start();
+  };
+  // One long turn: the clip said many times with no gap (its quiet head and tail cut off).
+  window.__sayLong = async (times) => {
+    await ctx.resume();
+    let a = 0, z = pcm.length - 1;
+    while (a < z && Math.abs(pcm[a]) < 600) a += 1;
+    while (z > a && Math.abs(pcm[z]) < 600) z -= 1;
+    const one = z - a + 1, gap = 2400;
+    const buffer = ctx.createBuffer(1, (one + gap) * times, 16000); const data = buffer.getChannelData(0);
+    for (let t = 0; t < times; t += 1) for (let i = 0; i < one; i += 1) data[t * (one + gap) + i] = pcm[a + i] / 32768;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.__mic = true; source.connect(dest); source.start();
+    return buffer.duration;
+  };
+  // A room with a TV: the clip BACKWARDS in a loop (the sound of speech, no words), under everything, at a gain.
+  let tv;
+  window.__tv = async (gain) => {
+    await ctx.resume();
+    if (tv) { tv.stop(); tv = undefined; }
+    if (!gain) return;
+    const buffer = ctx.createBuffer(1, pcm.length, 16000); const data = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i += 1) data[i] = pcm[pcm.length - 1 - i] / 32768;
+    tv = ctx.createBufferSource(); tv.buffer = buffer; tv.loop = true; tv.__mic = true;
+    const g = ctx.createGain(); g.gain.value = gain; tv.connect(g); g.connect(dest); tv.start();
+  };
+  // What the page plays: [context, from, to] in that context's time.
+  const live = new Set(); window.__log = []; window.__browserVoice = 0;
+  const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;
+  AudioBufferSourceNode.prototype.start = function (when = 0, offset, duration) {
+    if (!this.__mic && this.buffer && this.buffer.duration > 0.004) {
+      const from = Math.max(when, this.context.currentTime);
+      live.add({ node: this, ctx: this.context, from, to: from + this.buffer.duration });
+    }
+    return offset === undefined ? start.call(this, when) : duration === undefined ? start.call(this, when, offset) : start.call(this, when, offset, duration);
+  };
+  AudioBufferSourceNode.prototype.stop = function (when = 0) {
+    for (const each of live) if (each.node === this) { const at = Math.max(when, this.context.currentTime); if (at < each.to) each.to = at; }
+    return stop.call(this, when);
+  };
+  if (window.speechSynthesis) { const speak = speechSynthesis.speak.bind(speechSynthesis); speechSynthesis.speak = u => { if (u && u.text && u.text.trim()) { window.__browserVoice += 1; window.__log.push([Date.now(), 'BROWSER-VOICE']); } return speak(u); }; }
+  const now = () => { let on = false; for (const e of live) { if (e.ctx.state !== 'running') { continue; } const t = e.ctx.currentTime; if (t >= e.from && t < e.to) on = true; else if (t >= e.to) live.delete(e); } return on; };
+  window.__sounding = now;
+  window.__soundLog = []; let was = false;
+  setInterval(() => { const on = now(); if (on !== was) { was = on; window.__soundLog.push([Date.now(), on]); } }, 10);
+})();
+`;
+
+let world: World;
+let browser: Browser;
+let agendaId = '';
+let otherId = '';
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const say = (line: string): void => console.log(`WALK|${line}`);
+const widths = [
+  { name: '390', width: 390, height: 844, touch: true },
+  { name: '1280', width: 1280, height: 900, touch: false },
+] as const;
+type Size = (typeof widths)[number];
+type Call = (method: string, path: string, body: unknown, ferret: string) => Promise<{ status: number; text: string }>;
+
+const transcript = async (): Promise<string> => await readFile(world.talk?.transcript.file() as string, 'utf8');
+const personLines = async (): Promise<string[]> =>
+  (await transcript())
+    .split('\n')
+    .filter(line => line.includes('"type":"user"'))
+    .map(line => {
+      try {
+        const content = (JSON.parse(line) as { message?: { content?: unknown } }).message?.content;
+        return typeof content === 'string' ? content : JSON.stringify(content);
+      } catch {
+        return line.slice(0, 200);
+      }
+    });
+const reply = (words: string): void => world.talk?.transcript.append([`<voice>${words}</voice>`]);
+/** What the busy ferret's pane shows, and what the queue wrote. */
+const paneLook = (name: string): void => {
+  const home = (world as unknown as { daemon: { home: string } }).daemon.home;
+  const out = Bun.spawnSync(['sh', '-c', `for s in $(find "${home}" "${home}/.." -maxdepth 6 -type s 2>/dev/null | sort -u); do echo "SOCK $s"; for p in $(tmux -S "$s" list-panes -a -F '#{pane_id}' 2>/dev/null); do echo "PANE $p"; tmux -S "$s" capture-pane -p -t "$p" 2>/dev/null | grep -v '^$' | tail -9; tmux -S "$s" display -p -t "$p" 'cursor #{cursor_x},#{cursor_y} size #{pane_width}x#{pane_height}'; done; done; ls -la "${home}/state/ferrets/${TALK_FERRET}/channel" 2>&1 | tail -4; ls -t "${home}"/state/log* "${home}"/logs/* 2>/dev/null | head -2`]).stdout.toString();
+  for (const line of out.split('\n')) if (line.trim() !== '') say(`pane|${name}|${line.slice(0, 230)}`);
+};
+/** One message with four voice blocks. */
+const replyBlocks = (): void =>
+  world.talk?.transcript.append([
+    [
+      'First I looked at the garden gate and the lock was loose.',
+      'Then I oiled the hinge and tried it ten times in a row.',
+      'After that I painted the left side green and the right side blue.',
+      'At the end I swept the path and put the tools back into the shed.',
+    ]
+      .map(words => `<voice>${words}</voice>`)
+      .join('\n\n'),
+  ]);
+
+/** A record of the user's side that Kirin did not write: a reminder of Ferretry, or the pointer to another ferret's message. */
+let machineRows = 0;
+const machineRow = async (text: string): Promise<void> => {
+  machineRows += 1;
+  await appendFile(
+    world.talk?.transcript.file() as string,
+    `${JSON.stringify({ type: 'user', uuid: `walk-${Date.now()}-${machineRows}`, parentUuid: null, sessionId: world.talk?.transcript.session(), timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'text', text }] } })}\n`,
+  );
+};
+
+const newPage = async (size: Size): Promise<{ context: BrowserContext; page: Page; problems: string[] }> => {
+  const context = await browser.newContext({
+    viewport: { width: size.width, height: size.height },
+    deviceScaleFactor: 1,
+    isMobile: size.touch,
+    hasTouch: size.touch,
+    serviceWorkers: 'allow',
+    permissions: ['microphone'],
+  });
+  await context.addInitScript({ content: script(await pcmB64()) });
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on('pageerror', error => problems.push(error.message));
+  const target = await world.pairTarget();
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await pageSettled(page);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  const offer = page.locator('[data-first-passkey-offer]');
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
+  await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
+    timeout: 240_000,
+    polling: 500,
+  });
+  return { context, page, problems };
+};
+const press = async (page: Page, size: Size, selector: string): Promise<void> => {
+  const target = page.locator(selector).first();
+  await target.waitFor({ state: 'visible', timeout: 30_000 });
+  if (size.touch) await target.tap({ timeout: 10_000 });
+  else await target.click({ timeout: 10_000 });
+};
+const startCall = async (page: Page, size: Size): Promise<void> => {
+  await page.goto(chatUrl(world));
+  await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+  await sleep(2500);
+  await press(page, size, '[data-voice-mode-start]');
+  await page.waitForFunction(
+    () => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').match(/Listening|Working/u) !== null,
+    null,
+    { timeout: 200_000, polling: 250 },
+  );
+  await sleep(1500);
+};
+const sounding = async (page: Page): Promise<boolean> =>
+  await page.evaluate(() => (window as unknown as { __sounding: () => boolean }).__sounding());
+const untilSound = async (page: Page, on: boolean, ms: number): Promise<number | undefined> => {
+  const from = Date.now();
+  while (Date.now() - from < ms) {
+    if ((await sounding(page)) === on) return Date.now() - from;
+    await sleep(20);
+  }
+  return undefined;
+};
+/** Waits until there was no sound for 1.5 s on end: the pause between two sentences is not the end. */
+const untilQuiet = async (page: Page): Promise<void> => {
+  let since = Date.now();
+  const from = Date.now();
+  while (Date.now() - since < 1500 && Date.now() - from < 40_000) {
+    if (await sounding(page)) since = Date.now();
+    await sleep(40);
+  }
+};
+const soundLog = async (page: Page, since: number): Promise<string> => {
+  const log = await page.evaluate(() => (window as unknown as { __soundLog: [number, boolean][] }).__soundLog);
+  return log
+    .filter(([at]) => at >= since)
+    .map(([at, on]) => `${on ? '+' : '-'}${at - since}`)
+    .join(' ');
+};
+const shot = async (page: Page, name: string): Promise<void> => {
+  if (SHOTS !== '') await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: 'jpeg', quality: 72 }).catch(() => undefined);
+};
+/** Is the thing in sight AND the one a finger would hit at its middle. */
+const pressable = async (page: Page, selector: string): Promise<string> =>
+  await page.evaluate(sel => {
+    const el = document.querySelector(sel);
+    if (el === null) return 'absent';
+    const r = el.getBoundingClientRect();
+    if (r.width === 0) return 'no-size';
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return top !== null && (el === top || el.contains(top)) ? 'yes' : `covered by ${top?.className ?? 'nothing'}`;
+  }, selector);
+
+type Step = { readonly name: string; readonly run: (page: Page, size: Size) => Promise<string> };
+const steps: readonly Step[] = [
+  {
+    // Point 4: text written to first sound, a warm call.
+    name: 'first-sound',
+    run: async (page, size) => {
+      await startCall(page, size);
+      const took: number[] = [];
+      for (let n = 0; n < TIMES; n += 1) {
+        const at = Date.now();
+        reply(`Number ${n + 1} is done, and the kitchen light works again. I also changed the bulb in the hall.`);
+        const first = await untilSound(page, true, 30_000);
+        took.push(first === undefined ? -1 : Date.now() - at);
+        await untilQuiet(page);
+        await sleep(1000);
+      }
+      const sorted = [...took].sort((a, b) => a - b);
+      return `ms ${took.join(' ')} | median ${sorted[Math.floor(sorted.length / 2)]}`;
+    },
+  },
+  {
+    // Points 2 and 3: a newer message stops the older one; its rest never comes.
+    name: 'newest-only',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND of the first message';
+      await sleep(2500);
+      const at = Date.now();
+      reply('Stop, new plan, the gate stays red.');
+      await sleep(14_000);
+      return `after the newer message (ms, + sound on, - off): ${await soundLog(page, at)}`;
+    },
+  },
+  {
+    // Point 2 the other way: the person speaks over it; the old answer never comes back; the ferret gets ONE message.
+    name: 'person-speaks',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(2000);
+      const before = (await personLines()).length;
+      const at = Date.now();
+      await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+      await sleep(22_000);
+      const got = (await personLines()).slice(before);
+      return `${await soundLog(page, at)} | messages to the ferret ${got.length}: ${JSON.stringify(got).slice(0, 500)}`;
+    },
+  },
+  {
+    // A message that is not Kirin's must not stop the answer.
+    name: 'not-his-message',
+    run: async (page, size) => {
+      const out: string[] = [];
+      for (const text of [
+        '[attention check] Your last turn answered in the chat only. Is something waiting for the owner?',
+        'Read the queued message file at /tmp/made-up/channel/queued-1.md completely now, then follow every instruction inside it.',
+      ]) {
+        await page.goto('about:blank');
+        await startCall(page, size);
+        reply(LONG);
+        if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+        await sleep(2000);
+        const at = Date.now();
+        await machineRow(text);
+        await untilQuiet(page);
+        out.push(`${text.slice(0, 18)}: ${await soundLog(page, at)}`);
+      }
+      return `the whole answer is about 20 s | ${out.join(' || ')}`;
+    },
+  },
+  {
+    // One word over the answer: it stops, and the ferret gets that word once, not a second message.
+    name: 'one-word',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(2000);
+      const before = (await personLines()).length;
+      const at = Date.now();
+      await page.evaluate(() => (window as unknown as { __say: (s: number) => Promise<void> }).__say(0.75));
+      await sleep(15_000);
+      const got = (await personLines()).slice(before);
+      return `${await soundLog(page, at)} | messages ${got.length}: ${JSON.stringify(got).slice(0, 500)}`;
+    },
+  },
+  {
+    // In a call with A, an item of ferret B over A's chat: the call goes on.
+    name: 'item-of-other',
+    run: async (page, size) => {
+      await startCall(page, size);
+      const href = `/d/${encodeURIComponent(world.daemonId)}/agenda/${ANSWER_FERRET}/${otherId}`;
+      await page.evaluate(
+        ([to]) => {
+          const a = document.createElement('a');
+          a.href = to as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(2000);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const over = await page.evaluate(() => document.querySelector('[data-overlay-screen]') !== null);
+      const bar = await pressable(page, '[data-call-bar]');
+      const end = await pressable(page, '[data-call-bar-end]');
+      const at = Date.now();
+      reply('The kitchen light works again.');
+      const heard = await untilSound(page, true, 20_000);
+      const ended = await page.evaluate(() => /Voice mode ended/u.test(document.body.innerText));
+      await shot(page, `item-of-other-${size.name}`);
+      return `overlay ${over} bar ${bar} end ${end} | the call's ferret still speaks after ${heard === undefined ? 'NEVER' : Date.now() - at} ms | page says ended: ${ended}`;
+    },
+  },
+  {
+    // Kirin stops an answer, then his long message arrives as a pointer to a file: the answer to it IS spoken.
+    name: 'stop-then-long',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(1500);
+      await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+      await sleep(9000);
+      // The words are with the ferret; a long one of his comes by file, and the ferret answers it.
+      await machineRow('Read the queued message file at /tmp/made-up/channel/queued-2.md completely now, then follow every instruction inside it.');
+      await sleep(1500);
+      const at = Date.now();
+      reply('The long list is done, all nine points of it.');
+      const heard = await untilSound(page, true, 15_000);
+      return `the answer after the stop and the long message sounds after ${heard === undefined ? 'NEVER' : Date.now() - at} ms`;
+    },
+  },
+  {
+    // No call: Auto-read is on, an item lies over the chat, a reply is read: a Stop is in view and stops the one reading.
+    name: 'stop-in-item',
+    run: async (page, size) => {
+      await page.addInitScript(() => {
+        localStorage.setItem('fy:voice:live-settings', JSON.stringify({ format: 1, autoRead: true }));
+        const w = window as unknown as { __speaks: number; __cancels: number };
+        w.__speaks = 0;
+        w.__cancels = 0;
+        const voice = { voiceURI: 'walk', name: 'Walk', lang: 'en-US', default: true, localService: true };
+        const synth = {
+          speaking: false, pending: false, paused: false,
+          getVoices: () => [voice],
+          speak: (u: { onstart?: (e: unknown) => void; dispatchEvent?: (e: Event) => void }) => {
+            w.__speaks += 1;
+            synth.speaking = true;
+            setTimeout(() => (u.dispatchEvent === undefined ? u.onstart?.({}) : u.dispatchEvent(new Event('start'))), 20);
+          },
+          cancel: () => { if (synth.speaking) w.__cancels += 1; synth.speaking = false; },
+          pause: () => undefined, resume: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined,
+        };
+        Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: synth });
+      });
+      await page.goto(chatUrl(world));
+      await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+      await sleep(2500);
+      const href = `/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${agendaId}`;
+      await page.evaluate(
+        ([to]) => {
+          const link = document.createElement('a');
+          link.href = to as string;
+          link.id = 'walk-link';
+          link.textContent = 'x';
+          link.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(link);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(1500);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const box = page.locator('[data-overlay-screen] [data-live-editor], [data-overlay-screen] textarea').first();
+      await box.click({ timeout: 5000 });
+      await page.keyboard.type('What did you do today?');
+      await page.locator('[data-overlay-screen] button[aria-label*="Send"]').first().click({ timeout: 5000 });
+      await sleep(2500);
+      reply(LONG);
+      const chips = (): Promise<string> =>
+        page.evaluate(() => {
+          const w = window as unknown as { __speaks: number; __cancels: number };
+          const all = [...document.querySelectorAll('[data-auto-read] button')].map(button => {
+            const r = button.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            const inItem = button.closest('[data-overlay-screen]') !== null;
+            const free = top !== null && (button === top || button.contains(top));
+            return `${inItem ? 'item' : 'chat'} ${free ? 'IN VIEW' : 'covered'} ${Math.round(r.top)}-${Math.round(r.bottom)} of ${innerHeight}`;
+          });
+          return `[${all.join('; ')}] speaks ${w.__speaks} cancels ${w.__cancels}`;
+        });
+      let seen = '';
+      for (let i = 0; i < 40; i += 1) {
+        await sleep(500);
+        seen = await chips();
+        if (!seen.startsWith('[]')) break;
+      }
+      await shot(page, `stop-in-item-${size.name}`);
+      if (seen.startsWith('[]')) return `NO READING ${seen}`;
+      let pressed = 'yes';
+      try {
+        await press(page, size, '[data-overlay-screen] [data-auto-read] button');
+      } catch (error) {
+        pressed = `NO: ${String(error).slice(0, 160).replace(/\n/gu, ' ')}`;
+      }
+      await sleep(1500);
+      return `reading: ${seen} | Stop pressed: ${pressed} | after: ${await chips()}`;
+    },
+  },
+  {
+    // Kirin really says more than 500 characters over an answer: it goes as one message, and the answer to it is spoken.
+    name: 'really-long',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(1000);
+      const before = (await personLines()).length;
+      const said = Date.now();
+      const seconds = await page.evaluate(() => (window as unknown as { __sayLong: (n: number) => Promise<number> }).__sayLong(12));
+      let got: string[] = [];
+      for (let i = 0; i < 100; i += 1) {
+        await sleep(1000);
+        got = (await personLines()).slice(before);
+        if (got.length > 0) break;
+      }
+      const old = await soundLog(page, said);
+      await sleep(1500);
+      const at = Date.now();
+      reply('The long list is done, all nine points of it.');
+      const heard = await untilSound(page, true, 20_000);
+      const all = (await personLines()).slice(before);
+      return `said ${Math.round(seconds)} s | old answer: ${old} | messages ${all.length}, characters ${all.map(line => line.length).join(', ')}, first words ${JSON.stringify(all.map(line => line.slice(0, 130)))} | the answer to it sounds after ${heard === undefined ? 'NEVER' : Date.now() - at} ms`;
+    },
+  },
+  {
+    // No voice at all: more than 500 characters TYPED to the busy ferret.
+    name: 'typed-to-busy',
+    run: async (page, size) => {
+      await page.goto(chatUrl(world));
+      await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+      await sleep(2000);
+      const send = async (text: string): Promise<void> => {
+        await page.locator('[data-live-editor]').first().click({ timeout: 5000 });
+        await page.keyboard.insertText(text);
+        await sleep(500);
+        await page.locator('button[aria-label*="Send"]').first().click({ timeout: 5000 });
+      };
+      await send('WALK-BUSY please look at the fence');
+      await sleep(6000);
+      const before = (await personLines()).length;
+      await send(`Typed long: ${'please fix the login redirect, and run the tests again, '.repeat(13)}thank you.`);
+      const from = Date.now();
+      let last = '';
+      for (let i = 0; i < 60; i += 1) {
+        await sleep(1000);
+        const now = (await page.evaluate(() => document.body.innerText)).slice(-300).replace(/\n/gu, ' / ');
+        const same = now.replace(/[0-9]+/gu, '#');
+        if (same !== last) say(`time|typed +${Math.round((Date.now() - from) / 1000)}|${now}`);
+        last = same;
+        if ((await personLines()).length > before) break;
+      }
+      const all = (await personLines()).slice(before);
+      paneLook('typed');
+      await shot(page, `typed-to-busy-${size.name}`);
+      return `rows ${all.length} after ${Math.round((Date.now() - from) / 1000)} s: ${JSON.stringify(all.map(line => line.slice(0, 260)))}`;
+    },
+  },
+  {
+    // The ferret is BUSY (its pane says so) and Kirin says more than 500 characters over its answer: the message goes BY FILE, its row
+    // is a pointer, and the answer to it is spoken.
+    name: 'long-to-busy',
+    run: async (page, size) => {
+      await page.goto(chatUrl(world));
+      await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
+      await sleep(2000);
+      await page.locator('[data-live-editor]').first().click({ timeout: 5000 });
+      await page.keyboard.type('WALK-BUSY please look at the garden');
+      await page.locator('button[aria-label*="Send"]').first().click({ timeout: 5000 });
+      await sleep(5000);
+      const asked = (await personLines()).slice(-1).join(' ').slice(0, 160);
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return `NO SOUND, last row ${asked}`;
+      await sleep(1000);
+      const before = (await personLines()).length;
+      const said = Date.now();
+      // What the page and the ferret's window show, second by second, only when it changes.
+      let last = '';
+      const watch = setInterval(() => {
+        void page
+          .evaluate(() => document.body.innerText)
+          .then(text => {
+            const now = text.slice(-420).replace(/\n/gu, ' / ');
+            const same = now.replace(/[0-9]+/gu, '#');
+            if (same === last) return;
+            last = same;
+            say(`time|+${((Date.now() - said) / 1000).toFixed(1)}|${now}`);
+          })
+          .catch(() => undefined);
+      }, 1000);
+      const seconds = await page.evaluate(() => (window as unknown as { __sayLong: (n: number) => Promise<number> }).__sayLong(12));
+      let got: string[] = [];
+      for (let i = 0; i < 280; i += 1) {
+        await sleep(500);
+        got = (await personLines()).slice(before);
+        if (got.length > 0) break;
+      }
+      clearInterval(watch);
+      paneLook('after the wait');
+      await shot(page, `long-to-busy-wait-${size.name}`);
+      const old = await soundLog(page, said);
+      await sleep(1500);
+      const at = Date.now();
+      reply('The long list is done, all nine points of it.');
+      const heard = await untilSound(page, true, 20_000);
+      await sleep(3000);
+      await shot(page, `long-to-busy-${size.name}`);
+      const all = (await personLines()).slice(before);
+      const screen = (await page.evaluate(() => document.body.innerText)).slice(-500).replace(/\n/gu, ' / ');
+      say(`screen|${size.name}|${screen}`);
+      paneLook('at the end');
+      const home = world.daemon.home;
+      Bun.spawnSync(['sh', '-c', `mkdir -p "${SHOTS}/evidence" && cp "${home}/logs/fyd.log" "${SHOTS}/evidence/" ; cp -r "${home}/state/ferrets" "${SHOTS}/evidence/"; cp -r "${home}/state/conversation" "${home}/state/mailbox" "${SHOTS}/evidence/" 2>/dev/null; find "${home}" -name "queued-*" -o -name "turn-0*" > "${SHOTS}/evidence/written.txt"; find "${home}/state" -maxdepth 3 > "${SHOTS}/evidence/files.txt"; cp "${home}"/state/*.db* "${home}"/state/*/*.db* "${SHOTS}/evidence/" 2>/dev/null`]);
+      return `busy asked by ${asked} | said ${Math.round(seconds)} s | old answer: ${old} | rows ${all.length}: ${JSON.stringify(all.map(line => line.slice(0, 260)))} | the answer to it sounds after ${heard === undefined ? 'NEVER' : Date.now() - at - 3000} ms`;
+    },
+  },
+  {
+    // One short word over ONE message of four voice blocks: none of the blocks after it is spoken.
+    name: 'yes-over-blocks',
+    run: async (page, size) => {
+      await startCall(page, size);
+      replyBlocks();
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      await sleep(1000);
+      const before = (await personLines()).length;
+      const at = Date.now();
+      await page.evaluate(() => (window as unknown as { __say: (s: number) => Promise<void> }).__say(0.75));
+      await sleep(15_000);
+      const got = (await personLines()).slice(before);
+      return `${await soundLog(page, at)} | messages ${got.length}: ${JSON.stringify(got).slice(0, 300)}`;
+    },
+  },
+  {
+    // One short word BEFORE the first sound of the answer: the answer is never spoken, and the answer to the word is.
+    name: 'yes-before-sound',
+    run: async (page, size) => {
+      await startCall(page, size);
+      const before = (await personLines()).length;
+      const at = Date.now();
+      await page.evaluate(() => (window as unknown as { __say: (s: number) => Promise<void> }).__say(0.75));
+      replyBlocks();
+      await sleep(15_000);
+      const old = await soundLog(page, at);
+      const got = (await personLines()).slice(before);
+      const next = Date.now();
+      reply('The kitchen light works again.');
+      const heard = await untilSound(page, true, 15_000);
+      return `word and answer at once: ${old} | messages ${got.length}: ${JSON.stringify(got).slice(0, 300)} | the next answer sounds after ${heard === undefined ? 'NEVER' : Date.now() - next} ms`;
+    },
+  },
+  {
+    // Words said just before the switch: the new page says that they were not sent (or they were sent).
+    name: 'last-words',
+    run: async (page, size) => {
+      await startCall(page, size);
+      const before = (await personLines()).length;
+      await page.evaluate(
+        ([href]) => {
+          const a = document.createElement('a');
+          a.href = href as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [chatUrl(world).replace(world.siteOrigin, '').replace(TALK_FERRET, ANSWER_FERRET)],
+      );
+      await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+      await sleep(3500);
+      const draft = await page.evaluate(() => document.querySelector('[data-live-draft]')?.textContent ?? 'no draft');
+      await press(page, size, '#walk-link');
+      await sleep(4000);
+      const words = await page.evaluate(() => /Voice mode ended[^\n]*/u.exec(document.body.innerText)?.[0] ?? 'NO SENTENCE');
+      return `draft before the tap: ${draft.slice(0, 80)} | ${words} | sent ${(await personLines()).length - before}`;
+    },
+  },
+  {
+    // Point 1's other half: a TV under the reply. How long was the voice silent, was it stopped, did words get through.
+    name: 'tv-noise',
+    run: async (page, size) => {
+      const out: string[] = [];
+      for (const gain of [0, 0.05, 0.15, 0.4]) {
+        await page.goto('about:blank');
+        await startCall(page, size);
+        reply(LONG);
+        if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+        await sleep(1000);
+        const before = (await personLines()).length;
+        const at = Date.now();
+        await page.evaluate(g => (window as unknown as { __tv: (g: number) => Promise<void> }).__tv(g), gain);
+        await sleep(15_000);
+        const log = await soundLog(page, at);
+        let sent = '';
+        if (gain > 0) {
+          // Kirin speaks over the TV: is he still heard?
+          await page.evaluate(() => (window as unknown as { __say: () => Promise<void> }).__say());
+          await sleep(12_000);
+          sent = ` then he spoke: messages ${JSON.stringify((await personLines()).slice(before)).slice(0, 400)}`;
+        }
+        await page.evaluate(() => (window as unknown as { __tv: (g: number) => Promise<void> }).__tv(0));
+        out.push(`gain ${gain}: ${log === '' ? 'never silent' : log}${sent}`);
+      }
+      return out.join(' || ');
+    },
+  },
+  {
+    // Point 5: opening another ferret ends voice mode there and then, and going back starts nothing.
+    name: 'other-ferret',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      await untilSound(page, true, 30_000);
+      await sleep(1500);
+      const at = Date.now();
+      await page.evaluate(
+        ([href]) => {
+          const a = document.createElement('a');
+          a.href = href as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [chatUrl(world).replace(world.siteOrigin, '').replace(TALK_FERRET, ANSWER_FERRET)],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(3000);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const there = await page.evaluate(() => ({
+        path: location.pathname.split('/').slice(3).join('/'),
+        bar: document.querySelector('[data-call-bar]') !== null,
+        controls: document.querySelector('[data-voice-mode-controls]') !== null,
+        words: /Voice mode ended[^\n]*/u.exec(document.body.innerText)?.[0] ?? 'NO SENTENCE',
+      }));
+      await shot(page, `other-ferret-${size.name}`);
+      const sound = await soundLog(page, at);
+      await page.goBack();
+      await sleep(3000);
+      const back = await page.evaluate(() => document.querySelector('[data-voice-mode-controls]') !== null);
+      return `${JSON.stringify(there)} sound ${sound} | voice mode on after going back: ${back}`;
+    },
+  },
+  {
+    // The overlay: an agenda item over the chat in a call: the bar is in sight, End works, the sound stops at once.
+    name: 'item-over-call',
+    run: async (page, size) => {
+      await startCall(page, size);
+      reply(LONG);
+      if ((await untilSound(page, true, 30_000)) === undefined) return 'NO SOUND';
+      const href = `/d/${encodeURIComponent(world.daemonId)}/agenda/${TALK_FERRET}/${agendaId}`;
+      await page.evaluate(
+        ([to]) => {
+          const a = document.createElement('a');
+          a.href = to as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(1500);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const over = await page.evaluate(() => document.querySelector('[data-overlay-screen]')?.getAttribute('data-overlay-screen') ?? 'NO OVERLAY');
+      const state = `overlay=${over} bar=${await pressable(page, '[data-call-bar]')} mute=${await pressable(page, '[data-call-bar-mute]')} end=${await pressable(page, '[data-call-bar-end]')} sounding=${await sounding(page)}`;
+      await shot(page, `item-over-call-${size.name}`);
+      // The long item, scrolled to its middle: its X and its message box stay in sight and are what a finger hits.
+      const middle = await page.evaluate(() => {
+        const root = document.querySelector('[data-overlay-screen]');
+        if (root === null) return 'no overlay';
+        const scrollers = [...root.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/u.test(getComputedStyle(e).overflowY));
+        for (const e of scrollers) e.scrollTop = (e.scrollHeight - e.clientHeight) / 2;
+        const hit = (el: Element | null | undefined): string => {
+          if (el === null || el === undefined) return 'absent';
+          const r = el.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return top !== null && (el === top || el.contains(top)) && r.bottom <= innerHeight ? 'yes' : `no (top ${Math.round(r.top)}, bottom ${Math.round(r.bottom)} of ${innerHeight})`;
+        };
+        const x = [...root.querySelectorAll('button')].filter(b => /close/iu.test(b.getAttribute('aria-label') ?? '') && b.getBoundingClientRect().width > 0 && !b.className.includes('scrim'));
+        const box = root.querySelector('[data-live-editor], textarea');
+        return `scrolled ${scrollers.map(e => Math.round(e.scrollTop)).join(',')} X count ${x.length} ${x.map(hit).join('/')} box ${hit(box)} naming card ${/Name this machine/u.test(document.body.innerText)}`;
+      });
+      await shot(page, `item-long-middle-${size.name}`);
+      if (!(await sounding(page))) reply(LONG);
+      await untilSound(page, true, 30_000);
+      const at = Date.now();
+      let pressed = 'yes';
+      try {
+        await press(page, size, '[data-call-bar-end]');
+      } catch (error) {
+        pressed = `NO: ${String(error).slice(0, 160).replace(/\n/gu, ' ')}`;
+      }
+      await sleep(4000);
+      const sound = await soundLog(page, at);
+      await shot(page, `item-after-end-${size.name}`);
+      // The bar's name goes back to the chat, with words in the item's box.
+      await startCall(page, size);
+      await page.evaluate(
+        ([to]) => {
+          const a = document.createElement('a');
+          a.href = to as string;
+          a.id = 'walk-link';
+          a.textContent = 'x';
+          a.style.cssText = 'position:fixed;top:90px;left:10px;z-index:99999;padding:14px;background:#fff';
+          document.body.appendChild(a);
+        },
+        [href],
+      );
+      await press(page, size, '#walk-link');
+      await sleep(1500);
+      await page.evaluate(() => document.querySelector('#walk-link')?.remove());
+      const box = page.locator('[data-overlay-screen] [data-live-editor], [data-overlay-screen] textarea').first();
+      const typed = await box
+        .click({ timeout: 5000 })
+        .then(async () => {
+          await page.keyboard.type('a few words');
+          return 'typed';
+        })
+        .catch(() => 'no box');
+      let back = 'pressed';
+      try {
+        await press(page, size, '[data-call-bar-back]');
+      } catch (error) {
+        back = `NO: ${String(error).slice(0, 120).replace(/\n/gu, ' ')}`;
+      }
+      await sleep(2000);
+      const after = await page.evaluate(() => ({
+        overlay: document.querySelector('[data-overlay-screen]') !== null,
+        controls: document.querySelector('[data-voice-mode-controls]') !== null,
+        bar: document.querySelector('[data-call-bar]') !== null,
+        path: location.pathname.split('/').slice(3).join('/'),
+      }));
+      await shot(page, `item-back-${size.name}`);
+      return `${state} | middle: ${middle} | End pressed: ${pressed}; sound after End ${sound === '' ? '(none changed)' : sound}, sounding now ${await sounding(page)} | Back: ${typed}, ${back} ${JSON.stringify(after)}`;
+    },
+  },
+];
+
+describe.skipIf(MODELS === '' || DAEMON === '')('voice walk', () => {
+  beforeAll(async () => {
+    if (SHOTS !== '') await mkdir(SHOTS, { recursive: true });
+    world = await startWorld({ seed: 13, talk: true, board: false, voiceModels: MODELS, daemonBinary: DAEMON });
+    const raised = await (world.adminCall as unknown as Call)(
+      'POST',
+      `/v1/ferrets/${TALK_FERRET}/agenda`,
+      {
+        action: 'add',
+        title: 'Which day for the picnic',
+        subject: 'Which day for the picnic',
+        why: 'Made-up words for a picture.',
+        premise: 'The family trip is almost planned.',
+        context: Array.from({ length: 24 }, (_, n) => `Point ${n + 1}: the basket, the blanket and the lemonade are packed, and the train leaves at nine from the small station behind the park.`).join('\n\n'),
+        howToResolve: 'Pick one.',
+        ask: { kind: 'multiple-choice', options: [{ label: 'Saturday' }, { label: 'Sunday' }] },
+      },
+      TALK_FERRET,
+    );
+    agendaId = (JSON.parse(raised.text) as { items?: { id: string }[] }).items?.[0]?.id ?? '';
+    const other = await (world.adminCall as unknown as Call)(
+      'POST',
+      `/v1/ferrets/${ANSWER_FERRET}/agenda`,
+      {
+        action: 'add',
+        title: 'Colour for the garden door',
+        subject: 'Colour for the garden door',
+        why: 'Made-up words for a picture.',
+        premise: 'The door is old.',
+        context: 'Nothing else waits on it.',
+        howToResolve: 'Pick one.',
+        ask: { kind: 'multiple-choice', options: [{ label: 'Green' }, { label: 'Blue' }] },
+      },
+      ANSWER_FERRET,
+    );
+    otherId = (JSON.parse(other.text) as { items?: { id: string; subject?: string }[] }).items?.find(item => item.subject === 'Colour for the garden door')?.id ?? '';
+    say(`setup|agenda ${raised.status} ${agendaId}, of another ferret ${other.status} ${otherId}`);
+    browser = await chromium.launch({
+      executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
+      headless: true,
+      args: [
+        '--proxy-server=socks5://127.0.0.1:9',
+        '--proxy-bypass-list=127.0.0.1;localhost',
+        '--host-resolver-rules=MAP *.workers.dev 127.0.0.1, MAP *.trycloudflare.com 127.0.0.1',
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
+        '--autoplay-policy=no-user-gesture-required',
+      ],
+    });
+  });
+  afterAll(async () => {
+    const log = await readFile(join(world.daemon.home, 'logs', 'fyd.log'), 'utf8').catch(() => '');
+    for (const word of ['voice.reply.ready', 'voice.engine.ready', 'native_unavailable'])
+      say(`log|${word}|${log.split('\n').filter(line => line.includes(word)).slice(0, 2).join(' ').slice(0, 600)}`);
+    await browser?.close();
+    await world?.stop();
+  });
+  for (const size of widths.filter(each => process.env.WALK_SIZE === undefined || each.name === process.env.WALK_SIZE))
+    test(`steps at ${size.name}`, async () => {
+      const { context, page, problems } = await newPage(size);
+      for (const step of steps) {
+        if (ONLY.length > 0 && !ONLY.includes(step.name)) continue;
+        try {
+          const result = await step.run(page, size);
+          const second = await page.evaluate(() => (window as unknown as { __browserVoice: number }).__browserVoice);
+          say(`${step.name}|${size.name}|${result} | browser voice used ${second}`);
+        } catch (failure) {
+          await shot(page, `ERROR-${step.name}-${size.name}`);
+          const seen = await page.evaluate(() => document.body.innerText.slice(0, 300)).catch(() => '');
+          say(`${step.name}|${size.name}|ERROR|${String(failure).slice(0, 250).replace(/\n/gu, ' ')}|ON SCREEN ${seen.replace(/\n/gu, ' / ')}`);
+        }
+      }
+      if (problems.length > 0) say(`page-errors|${size.name}|${JSON.stringify(problems).slice(0, 600)}`);
+      await context.close();
+    });
+});
