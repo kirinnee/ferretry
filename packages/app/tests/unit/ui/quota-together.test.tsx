@@ -112,6 +112,8 @@ describe('what is left, all logins together', () => {
       counted: 0,
       of: 1,
       nothing: 'not-known',
+      // A login a check could read: the line says where it is read, as no button is offered here.
+      checkIds: ['a'],
       leftOut: [{ id: 'a', name: 'main', words: 'not known yet' }],
       next: undefined,
       refreshes: [],
