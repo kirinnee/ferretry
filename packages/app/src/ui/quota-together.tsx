@@ -3,8 +3,10 @@
  * the facts (Logins' `quotaTogether`) hands over the numbers and the words, already said. The shapes below are structural, so that
  * answer is passed as it is and this part imports no plugin.
  *
- *   - One big number per KIND of login ("Claude 48% left"); kinds are never mixed.
- *   - The next refresh right under it ("Sunday 10:00 AM · Claude · work · gives back 17%"), then the ones after it in time order.
+ *   - One line per KIND of login: its name and what it stands on at the left, its number big at the right ("Claude … 53% left").
+ *     Kinds are never mixed.
+ *   - Under it the refreshes, one line each in three columns: when | which logins | what it gives back ("+35%"). The first row is the
+ *     next refresh and stands out; "Gives back" is said once, above the column. A reader that cannot see the columns hears each row whole.
  *   - A login that does not count is named with its reason, never drawn as 0.
  *   - The tone follows the number as the bars do (25% and under warns, 10% and under is loud), and the number is always said.
  */
@@ -14,7 +16,12 @@ import './quota-together.css';
 
 export interface TogetherRefreshView {
   readonly at: number;
-  /** "Sunday 10:00 AM · Claude · work · gives back 17%". */
+  /** "Sun 2:18 AM": the weekday short, and the date past six days. */
+  readonly whenShort: string;
+  /** Labels of the logins, for the middle column. */
+  readonly names: readonly string[];
+  readonly points: number;
+  /** The whole row for a screen reader: "Sunday 2:18 AM · Claude · ember · gives back 35%". */
   readonly words: string;
 }
 
@@ -44,72 +51,77 @@ export interface QuotaTogetherProps {
   readonly kinds: readonly TogetherKindView[];
   /** The one short line at the end: "Every login counts the same. Plan sizes are not known." */
   readonly note: string;
-  /** How many coming refreshes show before "Show all N"; absent shows all (Insights). */
-  readonly comingLimit?: number;
+  /** Only each kind's next refresh, then one button for the whole block ("Show all 8 refreshes"); absent shows every refresh (Insights). */
+  readonly onlyNext?: boolean;
   /** A computer's name, said above its block where more than one computer is drawn. */
   readonly computer?: string;
 }
 
-/** A refresh's words with "gives back 17%" kept together, so the line breaks between the names, never inside the points. */
-function RefreshWords({ words }: { readonly words: string }) {
-  const split = /^(.*) · (gives back \d+%)$/u.exec(words);
-  if (split === null) return <>{words}</>;
+/** "4 of 6 logins" where something is left out, else how many. */
+export const standsOn = (counted: number, of: number): string =>
+  counted < of ? `${String(counted)} of ${String(of)} logins` : of === 1 ? '1 login' : `${String(of)} logins`;
+
+/** The refreshes to draw, the next one first. */
+const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
+  const next = kind.next;
+  if (next === undefined) return onlyNext ? [] : kind.refreshes;
+  if (onlyNext) return [next];
+  return [next, ...kind.refreshes.filter(r => r.at !== next.at || r.words !== next.words)];
+};
+
+function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshView[]; readonly label: string }) {
+  if (rows.length === 0) return null;
   return (
     <>
-      {split[1]} · <span className="fy-together__points">{split[2]}</span>
+      <div aria-hidden="true" className="fy-together__colhead">
+        <span>Next refresh</span>
+        <span>Gives back</span>
+      </div>
+      <ol aria-label={`${label}: coming refreshes`} className="fy-together__rows">
+        {rows.map((row, at) => (
+          <li
+            aria-label={row.words}
+            className="fy-together__row"
+            data-next={at === 0 ? '' : undefined}
+            key={`${String(row.at)}-${row.words}`}
+          >
+            <span aria-hidden="true" className="fy-together__when">
+              {row.whenShort}
+            </span>
+            <span aria-hidden="true" className="fy-together__who" title={row.names.join(' + ')}>
+              {row.names.join(' + ')}
+            </span>
+            <span aria-hidden="true" className="fy-together__pts">{`+${String(row.points)}%`}</span>
+          </li>
+        ))}
+      </ol>
     </>
   );
 }
 
-/** "4 of 6 logins" where something is left out, else nothing (one login says "1 login"). */
-export const standsOn = (counted: number, of: number): string =>
-  counted < of ? `${String(counted)} of ${String(of)} logins` : of === 1 ? '1 login' : `${String(of)} logins`;
-
-function Kind({ kind, comingLimit }: { readonly kind: TogetherKindView; readonly comingLimit?: number }) {
-  const [all, setAll] = useState(false);
-  // The next refresh is said once, above; the list holds the ones after it (and any that give nothing).
-  const next = kind.next;
-  const rest =
-    next === undefined ? kind.refreshes : kind.refreshes.filter(r => r.at !== next.at || r.words !== next.words);
-  const limited = comingLimit !== undefined && !all && rest.length > comingLimit;
-  const shown = limited ? rest.slice(0, comingLimit) : rest;
+function Kind({ kind, onlyNext }: { readonly kind: TogetherKindView; readonly onlyNext: boolean }) {
   const percent = kind.percent === undefined ? undefined : wholeLeft(kind.percent);
   return (
     <section
       aria-label={percent === undefined ? `${kind.label}: no login counts` : `${kind.label} ${String(percent)}% left`}
       className="fy-together__kind"
     >
-      <div className="fy-together__label" title={kind.label}>
-        {kind.label}
-      </div>
-      {percent === undefined || kind.percent === undefined ? (
-        <p className="fy-together__none">No login of this kind counts right now.</p>
-      ) : (
-        <div className="fy-together__big" data-tone={usageTone(kind.percent)}>
-          <span className="fy-together__num">{percent}%</span>
-          <span className="fy-together__left">left</span>
+      <div className="fy-together__top">
+        <div className="fy-together__id">
+          <span className="fy-together__label" title={kind.label}>
+            {kind.label}
+          </span>
           <span className="fy-together__stands">{standsOn(kind.counted, kind.of)}</span>
         </div>
-      )}
-      {kind.next === undefined ? null : (
-        <p className="fy-together__next">
-          <span className="fy-together__next-tag">Next</span> <RefreshWords words={kind.next.words} />
-        </p>
-      )}
-      {rest.length === 0 ? null : (
-        <ol aria-label={`${kind.label}: coming refreshes`} className="fy-together__coming">
-          {shown.map(refresh => (
-            <li key={`${String(refresh.at)}-${refresh.words}`}>
-              <RefreshWords words={refresh.words} />
-            </li>
-          ))}
-        </ol>
-      )}
-      {limited ? (
-        <button className="fy-together__more" onClick={() => setAll(true)} type="button">
-          {`Show all ${String(kind.refreshes.length)}`}
-        </button>
-      ) : null}
+        {percent === undefined || kind.percent === undefined ? null : (
+          <div className="fy-together__big" data-tone={usageTone(kind.percent)}>
+            <span className="fy-together__num">{percent}%</span>
+            <span className="fy-together__left">left</span>
+          </div>
+        )}
+      </div>
+      {percent === undefined ? <p className="fy-together__none">No login of this kind counts right now.</p> : null}
+      <Refreshes label={kind.label} rows={rowsOf(kind, onlyNext)} />
       {kind.leftOut.length === 0 ? null : (
         <ul aria-label={`${kind.label}: not counted`} className="fy-together__out">
           {kind.leftOut.map(out => (
@@ -126,9 +138,18 @@ function Kind({ kind, comingLimit }: { readonly kind: TogetherKindView; readonly
   );
 }
 
+/** The small heading between the kinds' block and the login rows under it. */
+export function TogetherRowsHeading() {
+  return <h3 className="fy-together__rows-head">Each login</h3>;
+}
+
 /** The kinds' numbers and refreshes, one block each, and the line under them. Draws nothing when there is no kind. */
-export function QuotaTogether({ kinds, note, comingLimit, computer }: QuotaTogetherProps) {
+export function QuotaTogether({ kinds, note, onlyNext = false, computer }: QuotaTogetherProps) {
+  const [all, setAll] = useState(false);
   if (kinds.length === 0) return null;
+  const collapsed = onlyNext && !all;
+  const total = kinds.reduce((sum, kind) => sum + kind.refreshes.length, 0);
+  const shown = kinds.reduce((sum, kind) => sum + rowsOf(kind, true).length, 0);
   return (
     <div className="fy-together">
       {computer === undefined ? null : (
@@ -138,9 +159,14 @@ export function QuotaTogether({ kinds, note, comingLimit, computer }: QuotaToget
       )}
       <div className="fy-together__kinds">
         {kinds.map(kind => (
-          <Kind key={kind.id} kind={kind} {...(comingLimit === undefined ? {} : { comingLimit })} />
+          <Kind key={kind.id} kind={kind} onlyNext={collapsed} />
         ))}
       </div>
+      {collapsed && total > shown ? (
+        <button className="fy-together__more" onClick={() => setAll(true)} type="button">
+          {`Show all ${String(total)} refreshes`}
+        </button>
+      ) : null}
       <p className="fy-together__note">{note}</p>
     </div>
   );

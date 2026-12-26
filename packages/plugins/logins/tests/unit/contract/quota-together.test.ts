@@ -147,7 +147,7 @@ describe('what does not count is named, never 0', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { used: 0, reset: NOW + DAY }, { status: SIGNED_OUT })], 'claude');
     expect(kind.percent).toBe(50);
     expect(kind).toMatchObject({ counted: 1, of: 2 });
-    expect(kind.leftOut).toEqual([{ id: 'bea', name: 'Claude · bea', reason: 'signed-out', words: 'signed out' }]);
+    expect(kind.leftOut).toEqual([{ id: 'bea', name: 'bea', reason: 'signed-out', words: 'signed out' }]);
   });
 
   it('a login that is a key says "needs a key", as the signed-out lines do', () => {
@@ -310,7 +310,7 @@ describe('the points of a refresh', () => {
       claude('soon', 'soon', { used: 60, reset: NOW + DAY }),
     ];
     const kind = kindOf(logins, 'claude');
-    expect(kind.refreshes.map(r => r.names)).toEqual([['Claude · soon'], ['Claude · late']]);
+    expect(kind.refreshes.map(r => r.names)).toEqual([['soon'], ['late']]);
     expect(kind.refreshes.map(r => r.points)).toEqual([30, 10]);
   });
 
@@ -321,7 +321,7 @@ describe('the points of a refresh', () => {
     ];
     const kind = kindOf(logins, 'claude');
     expect(kind.refreshes).toHaveLength(1);
-    expect(kind.refreshes[0]).toMatchObject({ names: ['Claude · ada', 'Claude · bea'], points: 70 });
+    expect(kind.refreshes[0]).toMatchObject({ names: ['ada', 'bea'], points: 70 });
     expect(kind.percent).toBe(30);
   });
 
@@ -332,7 +332,7 @@ describe('the points of a refresh', () => {
     ];
     const kind = kindOf(logins, 'claude');
     expect(kind.refreshes.map(r => r.points)).toEqual([0, 25]);
-    expect(kind.next?.names).toEqual(['Claude · half']);
+    expect(kind.next?.names).toEqual(['half']);
     expect(kind.next?.points).toBe(25);
   });
 
@@ -346,8 +346,24 @@ describe('the points of a refresh', () => {
     const logins = [claude('ada', 'ada', { used: 60 }), claude('bea', 'bea', { used: 20, reset: NOW + DAY })];
     const kind = kindOf(logins, 'claude');
     expect(kind).toMatchObject({ percent: 60, counted: 2 });
-    expect(kind.refreshes.map(r => r.names)).toEqual([['Claude · bea']]);
+    expect(kind.refreshes.map(r => r.names)).toEqual([['bea']]);
     expect(kind.refreshes[0]?.points).toBe(10); // (40 + 100) / 2 = 70
+  });
+
+  it('say the names inside a kind by label alone, the full name where a login has no label', () => {
+    const bare = sampleLogin('bare', { store: 'ferretry', usage: usage({ used: 50, reset: NOW + DAY }) });
+    const logins = [claude('ada', 'ada', { used: 60, reset: NOW + 2 * DAY }), bare];
+    const kind = kindOf(logins, 'claude');
+    expect(kind.refreshes.map(r => r.names)).toEqual([['Claude'], ['ada']]);
+    // A reader that cannot see the columns hears the full names.
+    expect(kind.refreshes[1]?.words).toContain('Claude · ada');
+  });
+
+  it('give a short time for a narrow column', () => {
+    const kind = kindOf([claude('ada', 'ada', { used: 83, reset: NOW + DAY })], 'claude');
+    expect(kind.next?.whenShort).toBe('Mon 10:00 AM');
+    const far = kindOf([claude('ada', 'ada', { used: 83, reset: NOW + 7 * DAY })], 'claude');
+    expect(far.next?.whenShort).toBe('Sun Nov 8 10:00 AM');
   });
 
   it('say the line as the person reads it', () => {
@@ -384,6 +400,8 @@ describe('one sign-in counts once', () => {
     const kind = kindOf([host('main', 'main'), host('copy', 'copy')], 'claude');
     expect(kind).toMatchObject({ counted: 1, of: 1, percent: 50 });
     expect(kind.members).toHaveLength(1);
+    expect(kind.sameSignIn).toEqual([{ id: 'copy', as: 'Claude · main' }]);
+    expect(kind.members[0]?.resets).toBe('refills Mon 10:00 AM');
   });
 
   it('does not merge a host sign-in of Claude with one of Codex', () => {

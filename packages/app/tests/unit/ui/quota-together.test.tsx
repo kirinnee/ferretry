@@ -1,8 +1,21 @@
 import { describe, expect, test } from 'bun:test';
-import { QuotaTogether, standsOn, type TogetherKindView } from '../../../src/ui/quota-together.tsx';
+import {
+  QuotaTogether,
+  standsOn,
+  type TogetherKindView,
+  type TogetherRefreshView,
+} from '../../../src/ui/quota-together.tsx';
 import { interact, mount } from '../../support/dom.ts';
 
 /** Invented kinds and names only. */
+const refresh = (at: number, names: readonly string[], points: number): TogetherRefreshView => ({
+  at,
+  whenShort: `Day ${String(at)} 2:18 AM`,
+  names,
+  points,
+  words: `Day ${String(at)} · Claude · ${names.join(' + ')} · gives back ${String(points)}%`,
+});
+const rows = [1, 2, 3, 4, 5].map(at => refresh(at, [`l${String(at)}`], at * 5));
 const claude = (extra: Partial<TogetherKindView> = {}): TogetherKindView => ({
   id: 'claude',
   label: 'Claude',
@@ -10,52 +23,76 @@ const claude = (extra: Partial<TogetherKindView> = {}): TogetherKindView => ({
   counted: 4,
   of: 6,
   leftOut: [
-    { id: 'a', name: 'Claude · ada', words: 'signed out' },
-    { id: 'b', name: 'Claude · bea', words: 'refilled Sunday 10:00 AM, not read since' },
+    { id: 'a', name: 'ada', words: 'signed out' },
+    { id: 'b', name: 'bea', words: 'refilled Sunday 10:00 AM, not read since' },
   ],
-  next: { at: 1, words: 'Sunday 10:00 AM · Claude · work · gives back 17%' },
-  refreshes: [1, 2, 3, 4, 5, 6, 7].map(at => ({
-    at,
-    words: `Day ${String(at)} · Claude · l${String(at)} · +${String(at)}`,
-  })),
+  next: rows[0],
+  refreshes: rows,
   ...extra,
+});
+const codex = (): TogetherKindView => ({
+  id: 'chatgpt',
+  label: 'ChatGPT (Codex)',
+  percent: 54,
+  counted: 3,
+  of: 3,
+  leftOut: [],
+  next: refresh(9, ['quill'], 16),
+  refreshes: [refresh(9, ['quill'], 16), refresh(10, ['reed'], 7), refresh(11, ['terminal'], 23)],
 });
 
 describe('what is left, all logins together', () => {
-  test('the number first, what it stands on, then the next refresh', async () => {
+  test('the kind and what it stands on at the left, its number at the right, then the next refresh', async () => {
     const view = await mount(
       <QuotaTogether kinds={[claude()]} note="Every login counts the same. Plan sizes are not known." />,
     );
     const text = view.container.textContent ?? '';
     expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('48%');
-    expect(text.indexOf('48%')).toBeLessThan(text.indexOf('Next'));
-    expect(text).toContain('4 of 6 logins');
-    expect(view.container.querySelector('.fy-together__next')?.textContent).toBe(
-      'Next Sunday 10:00 AM · Claude · work · gives back 17%',
-    );
+    expect(view.container.querySelector('.fy-together__id')?.textContent).toBe('Claude4 of 6 logins');
+    expect(text.indexOf('48%')).toBeLessThan(text.indexOf('Day 1'));
     expect(text).toContain('Every login counts the same. Plan sizes are not known.');
     await view.unmount();
   });
 
-  test('the first page shows the next three, then "Show all 7"; Insights shows all', async () => {
-    const card = await mount(<QuotaTogether comingLimit={3} kinds={[claude()]} note="n" />);
-    expect(card.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(3);
-    const more = [...card.container.querySelectorAll('button')].find(b => b.textContent === 'Show all 7');
-    expect(more).toBeDefined();
-    await interact(() => more?.click());
-    expect(card.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(7);
+  test('a refresh is one row in three columns, the first is the next one, and "Gives back" is said once', async () => {
+    const view = await mount(<QuotaTogether kinds={[claude()]} note="n" />);
+    const first = view.container.querySelector('.fy-together__row');
+    expect(first?.getAttribute('data-next')).toBe('');
+    expect([...(first?.children ?? [])].map(c => c.textContent)).toEqual(['Day 1 2:18 AM', 'l1', '+5%']);
+    expect(view.container.querySelector('.fy-together__colhead')?.textContent).toBe('Next refreshGives back');
+    expect(view.container.textContent).not.toContain('gives back');
+    // A screen reader hears the whole row, in full words.
+    expect(first?.getAttribute('aria-label')).toBe('Day 1 · Claude · l1 · gives back 5%');
+    expect(view.container.querySelectorAll('[data-next]')).toHaveLength(1);
+    await view.unmount();
+  });
+
+  test("the first page shows each kind's next refresh and ONE button for the block; Insights shows all", async () => {
+    const card = await mount(<QuotaTogether kinds={[claude(), codex()]} note="n" onlyNext />);
+    expect(card.container.querySelectorAll('.fy-together__row')).toHaveLength(2);
+    const buttons = [...card.container.querySelectorAll('button')];
+    expect(buttons.map(b => b.textContent)).toEqual(['Show all 8 refreshes']);
+    await interact(() => buttons[0]?.click());
+    expect(card.container.querySelectorAll('.fy-together__row')).toHaveLength(8);
     expect(card.container.querySelector('button')).toBeNull();
     await card.unmount();
-    const insights = await mount(<QuotaTogether kinds={[claude()]} note="n" />);
-    expect(insights.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(7);
+    const insights = await mount(<QuotaTogether kinds={[claude(), codex()]} note="n" />);
+    expect(insights.container.querySelectorAll('.fy-together__row')).toHaveLength(8);
     expect(insights.container.querySelector('button')).toBeNull();
     await insights.unmount();
+  });
+
+  test('no button when every kind has only its next refresh', async () => {
+    const lone = claude({ refreshes: [rows[0] as TogetherRefreshView] });
+    const view = await mount(<QuotaTogether kinds={[lone]} note="n" onlyNext />);
+    expect(view.container.querySelector('button')).toBeNull();
+    await view.unmount();
   });
 
   test('what does not count is named with its reason, never drawn as 0', async () => {
     const view = await mount(<QuotaTogether kinds={[claude()]} note="n" />);
     const out = [...view.container.querySelectorAll('.fy-together__out > li')].map(li => li.textContent);
-    expect(out).toEqual(['Claude · adasigned out', 'Claude · bearefilled Sunday 10:00 AM, not read since']);
+    expect(out).toEqual(['adasigned out', 'bearefilled Sunday 10:00 AM, not read since']);
     expect(view.container.textContent).not.toContain('0% left');
     await view.unmount();
   });
@@ -89,16 +126,13 @@ describe('what is left, all logins together', () => {
     await empty.unmount();
   });
 
-  test('a refresh that gives nothing alone is not repeated as a list', async () => {
-    const only = claude({ next: undefined, refreshes: [{ at: 1, words: 'Sunday 10:00 AM · Claude · work · +0' }] });
-    const view = await mount(<QuotaTogether kinds={[only]} note="n" />);
-    expect(view.container.querySelector('.fy-together__next')).toBeNull();
-    expect(view.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(1);
-    await view.unmount();
-    const same = { at: 1, words: 'x' };
-    const lone = claude({ next: same, refreshes: [same] });
-    const second = await mount(<QuotaTogether kinds={[lone]} note="n" />);
-    expect(second.container.querySelector('.fy-together__coming')).toBeNull();
-    await second.unmount();
+  test('a kind whose refreshes all give nothing draws no row on the first page', async () => {
+    const zero = claude({ next: undefined, refreshes: [refresh(1, ['full'], 0)] });
+    const card = await mount(<QuotaTogether kinds={[zero]} note="n" onlyNext />);
+    expect(card.container.querySelector('.fy-together__row')).toBeNull();
+    await card.unmount();
+    const all = await mount(<QuotaTogether kinds={[zero]} note="n" />);
+    expect(all.container.querySelectorAll('.fy-together__row')).toHaveLength(1);
+    await all.unmount();
   });
 });

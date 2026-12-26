@@ -8,7 +8,7 @@
  *
  * It reads once when the page opens (and again for another set of computers). No timer, no new route, nothing stored.
  */
-import { QuotaTogether } from '@ferretry/app/ui';
+import { LoginUsage, QuotaTogether, TogetherRowsHeading } from '@ferretry/app/ui';
 import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
 import { quotaTogether } from '@ferretry/plugin-logins/contract/quota-together';
 import { useEffect, useState } from 'react';
@@ -77,13 +77,30 @@ export function QuotaTogetherSection({ machines, request, now, timeZone }: Quota
               {label}No login has a week measured yet.
             </p>
           );
+        // Each login's own bar, lowest first, under the block of its computer.
+        const members = together.kinds.flatMap(kind => kind.members).sort((a, b) => a.left - b.left);
         return (
-          <QuotaTogether
-            key={id}
-            kinds={together.kinds}
-            note={together.note}
-            {...(named ? { computer: machine.name } : {})}
-          />
+          <div className="grid min-w-0 gap-1" key={id}>
+            <QuotaTogether kinds={together.kinds} note={together.note} {...(named ? { computer: machine.name } : {})} />
+            {members.length === 0 ? null : (
+              <>
+                <TogetherRowsHeading />
+                <ul className="m-0 grid list-none gap-3 p-0">
+                  {members.map(member => (
+                    <li key={member.id}>
+                      <LoginUsage
+                        name={member.name}
+                        tightest
+                        week={{ left: member.left, ...(member.resets === undefined ? {} : { resets: member.resets }) }}
+                        {...(member.fiveHour === undefined ? {} : { detail: member.fiveHour })}
+                        {...(member.paused === true ? { state: <span>Paused by your limit</span> } : {})}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
         );
       })}
     </section>

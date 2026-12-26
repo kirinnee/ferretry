@@ -4,24 +4,51 @@
  * signed-out lines).
  */
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
-import { LoginUsage, QuotaTogether, RouteLink } from '@ferretry/app/ui';
+import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading } from '@ferretry/app/ui';
 import { useState } from 'react';
 import { quotaTogether } from '../../contract/quota-together.ts';
 import { LEFT_VISIBLE, leftCard, type LeftRow, unmeasuredWords } from '../lib/home-logins-model.ts';
 import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
 import { Button } from '../ui.ts';
 
-/** How many coming refreshes the card shows before "Show all N". */
-const COMING_VISIBLE = 3;
+/** What stands under a login's name: its tighter five hours, and that it is the same sign-in as a row above. */
+function Detail({ fiveHour, sameAs }: { readonly fiveHour?: string; readonly sameAs?: string }) {
+  return (
+    <>
+      {fiveHour}
+      {fiveHour !== undefined && sameAs !== undefined ? <br /> : null}
+      {sameAs === undefined ? null : `same sign-in as ${sameAs}`}
+    </>
+  );
+}
 
-function Row({ row, fiveHour }: { readonly row: LeftRow; readonly fiveHour?: string }) {
+function Row({
+  row,
+  fiveHour,
+  sameAs,
+}: {
+  readonly row: LeftRow;
+  readonly fiveHour?: string;
+  readonly sameAs?: string;
+}) {
+  // The five hours are said once, on the line under the name: the number above them is the same window.
+  const five = row.fiveHour === undefined || fiveHour === undefined ? row.fiveHour : { left: row.fiveHour.left };
   return (
     <li>
       <LoginUsage
         name={row.name}
         tightest
-        {...(fiveHour === undefined ? {} : { detail: fiveHour })}
-        {...(row.fiveHour === undefined ? {} : { fiveHour: row.fiveHour })}
+        {...(fiveHour === undefined && sameAs === undefined
+          ? {}
+          : {
+              detail: (
+                <Detail
+                  {...(fiveHour === undefined ? {} : { fiveHour })}
+                  {...(sameAs === undefined ? {} : { sameAs })}
+                />
+              ),
+            })}
+        {...(five === undefined ? {} : { fiveHour: five })}
         {...(row.week === undefined ? {} : { week: row.week })}
         {...(row.money === undefined ? {} : { money: row.money })}
         {...(row.state === undefined ? {} : { state: <span className="fy-hm__note">{row.state}</span> })}
@@ -85,17 +112,20 @@ export function HomeLeftPanel({
   const fiveHours = new Map(
     together.kinds.flatMap(kind => kind.members.map(member => [member.id, member.fiveHour] as const)),
   );
-  const fiveHourOf = (id: string): { readonly fiveHour?: string } => {
-    const words = fiveHours.get(id);
-    return words === undefined ? {} : { fiveHour: words };
+  const sameAs = new Map(together.kinds.flatMap(kind => kind.sameSignIn.map(same => [same.id, same.as] as const)));
+  const detailOf = (id: string): { readonly fiveHour?: string; readonly sameAs?: string } => {
+    const five = fiveHours.get(id);
+    const same = sameAs.get(id);
+    return { ...(five === undefined ? {} : { fiveHour: five }), ...(same === undefined ? {} : { sameAs: same }) };
   };
   return (
     <HomeCard title="What is left" {...link}>
-      <QuotaTogether comingLimit={COMING_VISIBLE} kinds={together.kinds} note={together.note} />
+      <QuotaTogether kinds={together.kinds} note={together.note} onlyNext />
+      {together.kinds.length === 0 || shown.length === 0 ? null : <TogetherRowsHeading />}
       {shown.length === 0 ? null : (
         <ul className="fy-hm__rows fy-hm__logins">
           {shown.map(row => (
-            <Row key={row.id} row={row} {...fiveHourOf(row.id)} />
+            <Row key={row.id} row={row} {...detailOf(row.id)} />
           ))}
         </ul>
       )}

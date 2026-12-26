@@ -1,9 +1,10 @@
 /* WHAT IS LEFT, ALL LOGINS TOGETHER (quota-together.tsx). The number is the first thing seen, its refresh the second. Tokens only, no
-   new colours; no text under 12 px; the one button is 44 px high. Blocks stand under each other on a phone and side by side where the
+   new colours; no text under 12 px; the one button is 44 px high. Kinds stand under each other on a phone and side by side where the
    container is wide enough for two (it measures itself, never the window). */
 .fy-together {
   container: fy-together / inline-size;
   min-width: 0;
+  padding-bottom: 6px;
   font-variant-numeric: tabular-nums;
 }
 .fy-together__computer {
@@ -18,7 +19,7 @@
 .fy-together__kinds {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 18px;
 }
 @container fy-together (min-width: 560px) {
   .fy-together__kinds {
@@ -38,18 +39,34 @@
     border-top: 0;
   }
 }
+/* The kind and what it stands on at the left, its number at the right. */
+.fy-together__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fy-together__id {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
 .fy-together__label {
   overflow: hidden;
-  font-size: max(14px, var(--text-md));
+  font-size: max(15px, var(--text-md));
   font-weight: var(--weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fy-together__stands {
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
 .fy-together__big {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: baseline;
-  gap: 0 8px;
+  gap: 6px;
 }
 .fy-together__num {
   font-size: max(32px, calc(var(--text-display) * 1.9));
@@ -66,10 +83,6 @@
   font-size: max(14px, var(--text-md));
   font-weight: var(--weight-medium);
 }
-.fy-together__stands {
-  color: var(--muted);
-  font-size: max(12px, var(--text-xs));
-}
 .fy-together__none,
 .fy-together__note {
   margin: 4px 0 0;
@@ -79,38 +92,52 @@
 .fy-together__note {
   margin-top: 12px;
 }
-.fy-together__next {
-  margin: 4px 0 0;
-  font-size: max(14px, var(--text-md));
-  font-weight: var(--weight-medium);
-  overflow-wrap: anywhere;
+/* The refreshes: when | which logins | what it gives back. */
+.fy-together__colhead,
+.fy-together__row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: baseline;
+  gap: 0 10px;
 }
-.fy-together__next-tag {
-  margin-inline-end: 4px;
+.fy-together__colhead {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  margin-top: 10px;
   color: var(--muted);
   font-size: max(12px, var(--text-xs));
   font-weight: var(--weight-strong);
   text-transform: uppercase;
 }
-.fy-together__points {
-  white-space: nowrap;
-}
-.fy-together__coming {
-  margin: 6px 0 0;
+.fy-together__rows {
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
-  color: var(--muted);
-  font-size: max(12px, var(--text-xs));
-  line-height: 1.45;
 }
-.fy-together__coming > li {
-  padding-block: 2px;
-  overflow-wrap: anywhere;
+.fy-together__row {
+  padding-block: 3px;
+  color: var(--muted);
+  font-size: max(13px, var(--text-sm));
+}
+.fy-together__row[data-next] {
+  color: var(--fg);
+  font-size: max(14px, var(--text-md));
+  font-weight: var(--weight-medium);
+}
+.fy-together__who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-together__pts {
+  font-weight: var(--weight-strong);
+  text-align: end;
+  white-space: nowrap;
 }
 .fy-together__more {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  margin-top: 4px;
   margin-inline-start: -8px;
   padding: 0 8px;
   border: 0;
@@ -150,4 +177,14 @@
   min-width: 0;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+/* A line between the block and the login rows under it, with a small heading. */
+.fy-together__rows-head {
+  margin: 16px 0 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+  font-weight: var(--weight-strong);
+  text-transform: uppercase;
 }

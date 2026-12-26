@@ -69,7 +69,7 @@ describe('Insights: what is left, all logins together', () => {
     expect(text).toContain('Loft box');
     expect(text).toContain('40%');
     expect(text).toContain('80%');
-    expect(text).not.toContain('60%');
+    expect(text).not.toContain('60% left');
   });
 
   it('says a computer that does not answer in its own block while the other stands', async () => {
@@ -83,7 +83,7 @@ describe('Insights: what is left, all logins together', () => {
 
   it('says so when no login has a week measured', async () => {
     const text = await mount([alpha], async () => list(sampleLogin('ada', { store: 'ferretry' })));
-    expect(text).toContain('No login has a week measured yet.');
+    expect(text).toContain('week not measured');
   });
 
   it('says it is reading before the first answer', async () => {

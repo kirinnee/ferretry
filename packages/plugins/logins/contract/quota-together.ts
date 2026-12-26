@@ -36,6 +36,7 @@ export type LeftOutReason = 'signed-out' | 'switched-off' | 'not-measured' | 're
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
   readonly id: string;
+  /** Inside the kind's own block: "bea" (its label), or the full name where it has no label of its own. */
   readonly name: string;
   readonly reason: LeftOutReason;
   readonly words: string;
@@ -44,9 +45,12 @@ export interface LeftOut {
 /** A login that counts. */
 export interface Counted {
   readonly id: string;
+  /** The full name, as the rows say it: "Claude · ember". */
   readonly name: string;
   /** Whole percent of the week left. */
   readonly left: number;
+  /** "refills Sun 10:00 AM": when its week is full again, where that is known. */
+  readonly resets?: string;
   /** Its own money limit holds it; it counts anyway. */
   readonly paused?: true;
   /** "5 h: 8% left, refills in 1 h 40 min": only where the five hours are tighter than the week. */
@@ -58,9 +62,12 @@ export interface Refresh {
   readonly at: number;
   /** "Sunday 10:00 AM", with the date past six days. */
   readonly when: string;
+  /** "Sun 10:00 AM", for a narrow column. */
+  readonly whenShort: string;
+  /** Inside the kind's block: labels only ("ember"), the full name where a login has no label of its own. */
   readonly names: readonly string[];
   readonly points: number;
-  /** "Sunday 10:00 AM · Claude · work · gives back 17%". */
+  /** For a screen reader, in full: "Sunday 10:00 AM · Claude · work · gives back 17%". */
   readonly words: string;
 }
 
@@ -77,6 +84,8 @@ export interface KindTogether {
   readonly weighed: boolean;
   readonly members: readonly Counted[];
   readonly leftOut: readonly LeftOut[];
+  /** A login that is the same sign-in as one that counts (every store: host login of one tool): counted once, said here. */
+  readonly sameSignIn: readonly { readonly id: string; readonly as: string }[];
   /** The first refresh that gives points back. */
   readonly next?: Refresh;
   /** Every coming refresh in order of time, 0 points included. */
@@ -209,11 +218,11 @@ function kindOfLogin(login: LoginView, measured: boolean): { readonly id: string
 }
 
 /** The zone-aware words of an instant: "Sunday 10:00 AM", and the date after it when it is more than six days ahead. */
-export function quotaWhen(at: number, now: number, zone?: string): string {
+export function quotaWhen(at: number, now: number, zone?: string, weekday: 'long' | 'short' = 'long'): string {
   const options = zone === undefined ? {} : { timeZone: zone };
   const part = (format: Intl.DateTimeFormatOptions): string =>
     new Intl.DateTimeFormat('en-US', { ...options, ...format }).format(at).replace(/\u202f/gu, ' ');
-  const day = part({ weekday: 'long' });
+  const day = part({ weekday });
   const date = at - now > 6 * DAY_MS ? ` ${part({ month: 'short', day: 'numeric' })}` : '';
   return `${day}${date} ${part({ hour: 'numeric', minute: '2-digit' })}`;
 }
@@ -224,6 +233,13 @@ const refillsIn = (at: number, now: number): string => {
   const rest = minutes % 60;
   if (hours === 0) return `refills in ${String(minutes)} min`;
   return `refills in ${String(hours)} h${rest === 0 ? '' : ` ${String(rest)} min`}`;
+};
+
+/** The name inside its own kind's block: the label alone ("ember"), since the block already says the kind. */
+const shortName = (login: LoginView, full: string): string => {
+  if (login.label === undefined || login.store === 'environment') return full;
+  const at = full.indexOf(' · ');
+  return at === -1 ? full : full.slice(at + 3);
 };
 
 interface Entry {
@@ -277,6 +293,7 @@ function refreshesOf(
   weighed: boolean,
   now: number,
   names: ReadonlyMap<string, string>,
+  shorts: ReadonlyMap<string, string>,
   zone?: string,
 ) {
   const withReset = rows
@@ -301,14 +318,16 @@ function refreshesOf(
     const after = Math.round(meanOf(current, weighed));
     const points = after - before;
     before = after;
-    const who = group.rows.map(row => names.get(row.entry.login.id) ?? row.entry.login.id);
+    const full = group.rows.map(row => names.get(row.entry.login.id) ?? row.entry.login.id);
+    const who = group.rows.map(row => shorts.get(row.entry.login.id) ?? row.entry.login.id);
     const when = quotaWhen(group.at, now, zone);
     return {
       at: group.at,
       when,
+      whenShort: quotaWhen(group.at, now, zone, 'short'),
       names: who,
       points,
-      words: `${when} · ${who.join(' + ')} · gives back ${String(points)}%`,
+      words: `${when} · ${full.join(' + ')} · gives back ${String(points)}%`,
     };
   });
 }
@@ -317,10 +336,12 @@ function refreshesOf(
 export function quotaTogether(logins: readonly LoginView[], now: number, zone?: string): QuotaTogether {
   const chip = chipNames(logins);
   const names = new Map<string, string>();
+  const shorts = new Map<string, string>();
   const byKind = new Map<string, { label: string; groups: Map<string, Entry[]> }>();
   logins.forEach((login, index) => {
     const name = chip[index] ?? login.id;
     names.set(login.id, name);
+    shorts.set(login.id, shortName(login, name));
     const facts = weekFacts(login, now);
     const kind = kindOfLogin(login, facts.left !== undefined);
     if (kind === undefined) return;
@@ -337,14 +358,21 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const counted: Row[] = [];
     const members: Counted[] = [];
     const leftOut: LeftOut[] = [];
+    const sameSignIn: { id: string; as: string }[] = [];
     for (const group of block.groups.values()) {
       // The first of a shared sign-in that counts speaks for it; none counting, the first one says why.
       const entry = group.find(candidate => verdictOf(candidate, now, zone).counts) ?? group[0];
       if (entry === undefined) continue;
+      for (const other of group) if (other !== entry) sameSignIn.push({ id: other.login.id, as: entry.name });
       const verdict = verdictOf(entry, now, zone);
       if (!verdict.counts || entry.facts.left === undefined) {
         const why = verdict.counts ? ({ reason: 'not-measured', words: 'week not measured' } as const) : verdict;
-        leftOut.push({ id: entry.login.id, name: entry.name, reason: why.reason, words: why.words });
+        leftOut.push({
+          id: entry.login.id,
+          name: shorts.get(entry.login.id) ?? entry.name,
+          reason: why.reason,
+          words: why.words,
+        });
         continue;
       }
       const { facts, login } = entry;
@@ -362,6 +390,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         id: login.id,
         name: entry.name,
         left: facts.left,
+        ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
         ...(login.budget !== undefined && login.budget.level !== 'ok' ? { paused: true as const } : {}),
         ...(five === undefined ? {} : { fiveHour: five }),
       });
@@ -374,7 +403,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     const units = new Set(counted.map(row => row.entry.facts.unit));
     const weighed =
       counted.length >= 2 && counted.every(row => row.entry.facts.limit !== undefined) && units.size === 1;
-    const refreshes = refreshesOf(counted, weighed, now, names, zone);
+    const refreshes = refreshesOf(counted, weighed, now, names, shorts, zone);
     const next = refreshes.find(refresh => refresh.points > 0);
     kinds.push({
       id,
@@ -385,6 +414,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       weighed,
       members,
       leftOut,
+      sameSignIn,
       ...(next === undefined ? {} : { next }),
       refreshes,
     });

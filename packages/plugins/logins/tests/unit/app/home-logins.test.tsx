@@ -153,6 +153,11 @@ describe('leftCard: what is left', () => {
     const card = leftCard([used('held', undefined, undefined, { budget })], NOW);
     expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'held', state: 'Paused by your limit' }] });
   });
+
+  it('says "Switched off" for a login that is switched off, with no number, after the others', () => {
+    const card = leftCard([used('off', 10, 20, { disabled: { source: 'login' } }), used('on', 40, 50)], NOW);
+    expect(card).toMatchObject({ kind: 'rows', rows: [{ id: 'on' }, { id: 'off', state: 'Switched off' }] });
+  });
 });
 
 describe('signedOutLines', () => {
@@ -343,8 +348,15 @@ describe('What is left (home.left)', () => {
     await settle();
     expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('55%');
     expect(text()).toContain('4 of 5 logins');
-    expect(view.container.querySelector('.fy-together__next')?.textContent).toMatch(/Claude · ada · gives back \d+%$/);
-    expect(view.container.querySelectorAll('.fy-together__coming > li')).toHaveLength(3);
+    // Only the next refresh, and ONE button for the rest of the block.
+    const next = [...(view.container.querySelector('.fy-together__row[data-next]')?.children ?? [])].map(
+      c => c.textContent,
+    );
+    expect(next[1]).toBe('ada');
+    expect(next[2]).toMatch(/^\+\d+%$/);
+    expect(view.container.querySelectorAll('.fy-together__row')).toHaveLength(1);
+    expect(view.container.querySelector('.fy-together__more')?.textContent).toBe('Show all 4 refreshes');
+    expect(view.container.querySelector('.fy-together__rows-head')?.textContent).toBe('Each login');
     expect(text()).toContain('Every login counts the same. Plan sizes are not known.');
     // The rows are still there, under the number.
     expect(view.container.querySelectorAll('.fy-hm__logins > li').length).toBeGreaterThan(0);
@@ -425,6 +437,26 @@ describe('What is left (home.left)', () => {
     await settle();
     expect(failed.text()).toContain('Could not read your logins');
     await failed.view.unmount();
+  });
+
+  it('says a second row is the same sign-in as the first, and drops the aside where the five hours are said', async () => {
+    const host = (id: string, label: string, five: number) =>
+      used(id, five, 20, {
+        store: 'host',
+        label,
+        usage: {
+          fiveHour: { usedPercent: five, resetsAt: iso(NOW + 100 * MIN) },
+          weekly: { usedPercent: 20, resetsAt: iso(NOW + 86_400_000) },
+        },
+      });
+    const { view, text } = await left(loginList(host('main', 'terminal', 92), host('copy', 'terminal copy', 92)));
+    await settle();
+    expect(text()).toContain('same sign-in as Claude · terminal');
+    expect(view.container.querySelectorAll('.fy-together__kind')).toHaveLength(1);
+    expect(text()).toContain('5 h: 8% left, refills in 1 h 40 min');
+    // The five hours are said once: the row's own aside is gone.
+    expect(view.container.querySelector('.fy-login-usage__aside')).toBeNull();
+    await view.unmount();
   });
 
   it('says a login is paused by its budget', async () => {
