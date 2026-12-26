@@ -226,3 +226,19 @@ describe('every section of the page', () => {
     }
   }
 });
+
+describe('short windows', () => {
+  for (const [width, height] of [
+    [667, 375],
+    [1024, 500],
+    [320, 480],
+  ] as const)
+    test(`${width} x ${height}: the page still fits and no word lies on a ferret`, async () => {
+      const seen = await look(width, height, 'light');
+      expect(seen.scrollWidth, 'sideways scrolling').toBeLessThanOrEqual(seen.innerWidth);
+      for (const word of seen.text)
+        for (const ferret of seen.ferrets)
+          expect(touches(word.box, ferret), `${word.what} lies on a ferret`).toBe(false);
+      for (const high of seen.buttonHeights) expect(high).toBeGreaterThanOrEqual(44);
+    });
+});

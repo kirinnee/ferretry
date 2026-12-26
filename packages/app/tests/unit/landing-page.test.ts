@@ -52,17 +52,19 @@ describe('the landing page', () => {
 
   it('shows the fan-out as an example, and every scene that is only an example says so', () => {
     expect(page).toContain('class="sc fan"');
-    for (const scene of ['fan', 'pair', 'flame', 'game', 'link', 'flow'])
+    for (const scene of ['fan', 'pairing', 'flame', 'game', 'link', 'flow'])
       expect(page, scene).toMatch(new RegExp(`class="sc ${scene}"[^>]*>\\s*<p class="eg">An example</p>`));
   });
 
   it('names the programs that work today, and the early ones as early', () => {
-    expect(page).toMatch(
-      /<p class="w1"><b>Works with<\/b><span class="chip">Claude Code<\/span><span class="chip">Codex<\/span>/,
+    // whitespace between tags is the formatter's business, not the page's
+    const tight = page.replace(/>\s+</g, '><');
+    expect(tight).toMatch(
+      /<p class="w1"><b>Works with<\/b><span class="chip">Claude Code<\/span><span class="chip">Codex<\/span><span class="chip">Ferretry’s own agent<\/span>/,
     );
-    expect(page).toMatch(/<p class="w2"><b>Early<\/b>/);
+    expect(tight).toMatch(/<p class="w2"><b>Early<\/b>/);
     for (const early of ['OpenCode', 'GitHub Copilot', 'Kiro', 'Google Antigravity', 'DeepSeek dsh'])
-      expect(page).toContain(`<span class="chip">${early}</span>`);
+      expect(tight).toContain(`<span class="chip">${early}</span>`);
   });
 
   it('says only what 5.0 does today: no big promise, nothing it does not do', () => {
