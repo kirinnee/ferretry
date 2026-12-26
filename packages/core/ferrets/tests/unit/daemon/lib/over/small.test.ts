@@ -1,8 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { askedStore } from '../../../../../daemon/lib/over/asked-store.ts';
 import { freshReport } from '../../../../../daemon/lib/over/background.ts';
 import { endBounded, fitted, newestAgentText } from '../../../../../daemon/lib/over/last-words.ts';
 import {
+  type OverAsked,
   OVER_LAST_WORDS_CUT,
   OVER_LAST_WORDS_MAX,
   type TranscriptEntry,
@@ -23,6 +25,43 @@ describe('the word a turn end carried about the background', () => {
   it('should be no word with no turn end seen or none in it', () => {
     should(freshReport(undefined)).equal(undefined);
     should(freshReport({ endedAtMs: 10 })).equal(undefined);
+  });
+});
+
+/** The rows over the REAL state port are in `tests/integration/over-asked-store.test.ts`; here: which answer of the port means what. */
+describe('the stored claim, by what the state port answers', () => {
+  const record = { launch: 1 } as OverAsked;
+  const store = (acts: { read?: () => unknown; write?: () => unknown; remove?: () => unknown }, did: string[] = []) => {
+    const act = (name: 'read' | 'write' | 'remove') => async () => {
+      did.push(name);
+      return acts[name]?.();
+    };
+    return askedStore({ read: act('read'), write: act('write'), remove: act('remove') } as never);
+  };
+  const fails = () => {
+    throw new Error('invented failure');
+  };
+
+  it('should tell none, the record, damaged and unreadable apart', async () => {
+    should(await store({ read: () => ({ ok: true, value: undefined }) }).read('f1')).eql({ state: 'none' });
+    should(await store({ read: () => ({ ok: true, value: record }) }).read('f1')).eql({ state: 'record', record });
+    const refused = async (reason: string) =>
+      (await store({ read: () => ({ ok: false, error: { reason } }) }).read('f1')).state;
+    for (const reason of ['unparsable', 'no_format', 'schema']) should(await refused(reason)).equal('damaged');
+    for (const reason of ['newer', 'missing', 'a reason to come']) should(await refused(reason)).equal('unreadable');
+    should(await store({ read: fails }).read('f1')).eql({ state: 'unreadable' });
+  });
+
+  it('should say whether a write took, and remove a damaged file before it writes anew', async () => {
+    should(await store({}).write('f1', record)).equal(true);
+    should(await store({ write: fails }).write('f1', record)).equal(false);
+    const did: string[] = [];
+    should(await store({}, did).rewriteDamaged('f1', record)).equal(true);
+    should(did).eql(['remove', 'write']);
+    const stopped: string[] = [];
+    should(await store({ remove: fails }, stopped).rewriteDamaged('f1', record)).equal(false);
+    should(stopped).eql(['remove']);
+    should(await store({ write: fails }).rewriteDamaged('f1', record)).equal(false);
   });
 });
 

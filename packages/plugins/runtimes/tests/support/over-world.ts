@@ -4,6 +4,7 @@
  */
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Reply } from './claude-turns.ts';
 import { type FreshDaemon, type FreshDaemonOptions, startFreshDaemon } from './fresh-daemon.ts';
 
 const FY = path.resolve(import.meta.dir, '../../../../cli/bin/fy.ts');
@@ -15,8 +16,7 @@ export const BACKGROUND_SECONDS = 20;
 
 /** What a helper does when the question reaches it: answer in words, say done, or answer only once the test lets it. */
 export type Mode = 'plain' | 'done' | 'hold';
-/** What the model answers: words that end the turn, or a command to run first. */
-export type Reply = { readonly say: string } | { readonly run: string; readonly background?: boolean };
+export type { Reply };
 
 /** One request of a ferret to the model: whose it is (the tag in its first prompt), what kind, and the newest message. */
 interface Seen {

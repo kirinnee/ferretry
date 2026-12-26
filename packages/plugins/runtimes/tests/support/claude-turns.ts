@@ -18,7 +18,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /** What the test's model answers: words that end the turn, or a command to run first. */
-type Reply = { readonly say: string } | { readonly run: string; readonly background?: boolean };
+export type Reply = { readonly say: string } | { readonly run: string; readonly background?: boolean };
 interface Hook {
   readonly matcher?: string;
   readonly hooks: readonly { readonly command: string }[];
