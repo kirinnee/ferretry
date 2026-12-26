@@ -690,9 +690,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const topicHead = (view: TopicView): string => `${view.id}  ${view.title}  · last changed ${stamp(view.at, nowMs)}`;
   const answeredMoreLine = (view: TopicView): string[] =>
     view.answeredMore > 0
-      ? [
-          `    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${view.id} --state answered`,
-        ]
+      ? [`    …and ${view.answeredMore} more answered by him, not listed: fy topic items ${view.id} --state answered`]
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
     view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${view.id}`] : [];
