@@ -426,6 +426,142 @@ describe('ToolsList in the first run', () => {
     expect(text()).toContain('Without tmux no ferret can start yet.');
   });
 
+  describe('the password part: one field where sudo asks, nothing where it does not', () => {
+    const asks = (job?: InstallJob, until?: string): ToolsView =>
+      ToolsViewSchema.parse({
+        ...viewOf([present('git'), tool({ id: 'tmux', need: 'required', hand: 'sudo apt-get install -y tmux' })], job),
+        handFirst: 'sudo apt-get update',
+        password: { computer: 'sam-laptop', user: 'sam', ...(until === undefined ? {} : { pausedUntil: until }) },
+      });
+    const field = (): HTMLInputElement | null => view?.container.querySelector('input[type="password"]') ?? null;
+    const typeInto = async (value: string): Promise<void> => {
+      await interact(() => {
+        const input = field();
+        if (input === null) throw new Error('no field');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+
+    it('shows the words (computer, user, sudo, once, not kept), ONE masked field and the own-terminal line with Copy; the button waits for a password', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      expect(text()).toContain('sam-laptop');
+      expect(text()).toContain('as sam');
+      expect(text()).toContain('Your password goes to sudo on this computer once and is not kept.');
+      expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(1);
+      expect(field()?.getAttribute('autocomplete')).toBe('off');
+      expect(text()).toContain('Or paste this into your own terminal');
+      expect(text()).toContain('sudo apt-get update ; sudo apt-get install -y tmux');
+      expect(view.container.querySelector('[aria-label="Copy this line"]')).not.toBeNull();
+      expect(lastAct(harness.calls)?.label).toBe('Install 1 tool');
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+    });
+
+    it('no password in the view: no field and no words about one', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => viewOf([tmux])} install={async () => job('running', [])} />,
+      );
+      expect(field()).toBeNull();
+      expect(text()).not.toContain('password');
+    });
+
+    it('Send: the password goes with the press as the one argument, the field is empty at once, and nothing of it stays in the page', async () => {
+      const harness = stepHarness();
+      const sent: Array<string | undefined> = [];
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks()}
+          install={async (_ids, password) => {
+            sent.push(password);
+            return job('running', [{ id: 'tmux', state: 'waiting' }]);
+          }}
+        />,
+      );
+      await typeInto(' MARKER-pw 9 ');
+      expect(lastAct(harness.calls)?.disabled).not.toBe(true);
+      await interact(() => lastAct(harness.calls)?.onClick());
+      expect(sent).toEqual([' MARKER-pw 9 ']);
+      expect(field()?.value ?? '').toBe('');
+      expect(view.container.innerHTML).not.toContain('MARKER-pw');
+    });
+
+    it('the field is emptied when the page goes to the background', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await typeInto('MARKER-pw');
+      expect(field()?.value).toBe('MARKER-pw');
+      await interact(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(field()?.value).toBe('');
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    });
+
+    it('two minutes without an answer: the field is emptied and closed, nothing was changed, and Try again brings it back', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => job('running', [])} />,
+      );
+      await typeInto('MARKER-pw');
+      await interact(() => {
+        pageClock?.advance(125_000);
+      });
+      await wait(20);
+      expect(field()).toBeNull();
+      expect(text()).toContain('Ended after two minutes without an answer. Nothing was changed.');
+      expect(lastAct(harness.calls)?.label).toBe('Try again');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      expect(field()?.value).toBe('');
+    });
+
+    it('a wrong password: said plainly with the tries left, the field empty again, the line for the own terminal kept', async () => {
+      const harness = stepHarness();
+      const wrong: InstallJob = {
+        ...job('finished', [
+          {
+            id: 'tmux',
+            state: 'failed',
+            why: 'That password was not accepted. Nothing was changed.',
+            byHand: 'sudo apt-get install -y tmux',
+          },
+        ]),
+        refused: 'wrong-password',
+        triesLeft: 2,
+      };
+      view = await mount(
+        <ToolsList step={harness.host} read={async () => asks()} install={async () => wrong} pollMs={10} />,
+      );
+      await typeInto('nope');
+      await interact(() => lastAct(harness.calls)?.onClick());
+      await wait(60);
+      expect(text()).toContain('That password was not accepted. Nothing was changed. 2 tries left.');
+      expect(field()?.value).toBe('');
+      expect(lastAct(harness.calls)?.label).toBe('Try again');
+      expect(lastAct(harness.calls)?.disabled).toBe(true);
+    });
+
+    it('after three wrong ones (or while the daemon says it pauses): no field, the pause said, only the own terminal', async () => {
+      const harness = stepHarness();
+      view = await mount(
+        <ToolsList
+          step={harness.host}
+          read={async () => asks(undefined, '2030-01-01T00:15:00.000Z')}
+          install={async () => job('running', [])}
+        />,
+      );
+      expect(field()).toBeNull();
+      expect(text()).toContain('Too many wrong passwords. You can try again in 15 minutes, or use your own terminal.');
+    });
+  });
+
   describe('the daemon restarted while a job ran (the new daemon has no job)', () => {
     const running = job('running', [
       { id: 'tmux', state: 'here' },

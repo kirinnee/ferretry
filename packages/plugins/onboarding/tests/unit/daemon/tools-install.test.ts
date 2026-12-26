@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { addDuration, instantFromEpochMs, minutes, type Instant } from '@ferretry/std';
 import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
 import { type InstallChild, ToolsInstaller, ToolsRefused } from '../../../daemon/lib/tools-install.ts';
 import { readTools, type Privilege } from '../../../daemon/lib/tools-read.ts';
@@ -32,6 +33,10 @@ function machine(initial: Record<string, string>) {
 interface Run {
   readonly program: string;
   readonly args: readonly string[];
+  /** A COPY of what the child was given on stdin, taken at the start (the installer wipes its own buffer later). */
+  readonly stdin: string | undefined;
+  /** The buffer itself, to see that it is overwritten once sudo has read it. */
+  readonly buffer: Uint8Array | undefined;
 }
 
 function setup(options: {
@@ -40,17 +45,26 @@ function setup(options: {
   /** What the child prints, and what it "installs" when each marker passes. */
   readonly script: (programs: Record<string, string>) => string[];
   readonly exit?: number | null;
+  /** What the child says on stderr. */
+  readonly stderr?: string;
+  readonly now?: () => Instant;
 }) {
   const box = machine({ 'apt-get': '/usr/bin/apt-get', ...options.programs });
   const runs: Run[] = [];
   const audits: unknown[] = [];
   const privilege = async () => options.privilege ?? 'free';
   const installer = new ToolsInstaller({
-    start: (program, args): InstallChild => {
-      runs.push({ program, args });
+    now: options.now ?? (() => instantFromEpochMs(1_800_000_000_000)),
+    start: (program, args, stdin): InstallChild => {
+      runs.push({
+        program,
+        args,
+        stdin: stdin === undefined ? undefined : new TextDecoder().decode(stdin),
+        buffer: stdin,
+      });
       return {
         stdout: textStream(options.script(box.programs)),
-        stderr: textStream(['E: noise a package manager prints\n']),
+        stderr: textStream([options.stderr ?? 'E: noise a package manager prints\n']),
         exited: Promise.resolve(options.exit ?? 0),
       };
     },
@@ -157,6 +171,108 @@ describe('the install job', () => {
     expect(runs).toEqual([]);
     expect(job.tools[0]).toMatchObject({ id: 'tmux', state: 'failed', byHand: 'sudo apt-get install -y tmux' });
     expect(job.tools[0]?.why).toContain('password');
+  });
+
+  describe('the password part: one sudo for the whole press', () => {
+    const PASSWORD = 'MARKER-pw 9\u00e9 ';
+    const wrong = 'Sorry, try again.\nsudo: 1 incorrect password attempt\n';
+
+    test('sudo asks: ONE sudo -k -S -p "" starts, the password is its whole stdin (one line, never trimmed) and nothing else of it exists', async () => {
+      const { installer, runs, audits } = setup({
+        privilege: 'asks',
+        script: programs => {
+          programs.tmux = '/usr/bin/tmux';
+          return ['@@begin\n', '@@start tmux\n', '@@ok tmux\n', '@@end\n'];
+        },
+      });
+      const first = await installer.start(['tmux'], BY, PASSWORD);
+      const job = await finished(installer, first);
+      expect(states(job)).toEqual({ tmux: 'here' });
+      expect(runs).toHaveLength(1);
+      expect(runs[0]?.program).toBe('sudo');
+      expect(runs[0]?.args.slice(0, 8)).toEqual([
+        '-k',
+        '-S',
+        '-p',
+        '',
+        '--',
+        '/bin/sh',
+        '-c',
+        scriptFor('apt', ['tmux']) ?? 'NOT-A-SCRIPT',
+      ]);
+      expect(runs[0]?.stdin).toBe(`${PASSWORD}\n`);
+      // after the child began (sudo has read it) the buffer is overwritten
+      expect(runs[0]?.buffer?.every(byte => byte === 0)).toBe(true);
+      // the marker password is nowhere else: not an argument, not the answer, not the security log
+      for (const where of [
+        JSON.stringify(runs[0]?.args),
+        JSON.stringify(job),
+        JSON.stringify(first),
+        JSON.stringify(audits),
+      ])
+        expect(where).not.toContain('MARKER-pw');
+    });
+
+    test('sudo asks nothing (free) or we are root: a password that came anyway is NOT given to the child', async () => {
+      for (const privilege of ['free', 'root'] as const) {
+        const { installer, runs } = setup({ privilege, script: () => ['@@begin\n', '@@end\n'] });
+        await finished(installer, await installer.start(['tmux'], BY, PASSWORD));
+        expect(runs[0]?.stdin).toBeUndefined();
+        expect(JSON.stringify(runs[0]?.args)).not.toContain('MARKER-pw');
+      }
+    });
+
+    test('sudo asks and no password came: nothing starts, the line for the own terminal, as before', async () => {
+      const { installer, runs } = setup({ privilege: 'asks', script: () => ['@@begin\n'] });
+      const job = await installer.start(['tmux'], BY);
+      expect(runs).toEqual([]);
+      expect(job.tools[0]?.byHand).toBe('sudo apt-get install -y tmux');
+    });
+
+    test('a wrong password: said plainly, nothing changed, tries left counted; the right one after resets the count', async () => {
+      const { installer } = setup({ privilege: 'asks', script: () => [], stderr: wrong, exit: 1 });
+      const job = await finished(installer, await installer.start(['tmux'], BY, 'nope'));
+      expect(job.refused).toBe('wrong-password');
+      expect(job.triesLeft).toBe(2);
+      expect(job.tools[0]?.why).toBe('That password was not accepted. Nothing was changed.');
+      expect(job.tools[0]?.byHand).toBe('sudo apt-get install -y tmux');
+    });
+
+    test('three wrong ones, then fifteen minutes of pause kept in the daemon; after them it asks again', async () => {
+      const at = { now: 1_800_000_000_000 };
+      const { installer, runs } = setup({
+        privilege: 'asks',
+        script: () => [],
+        stderr: wrong,
+        exit: 1,
+        now: () => instantFromEpochMs(at.now),
+      });
+      for (let i = 0; i < 3; i += 1) await finished(installer, await installer.start(['tmux'], BY, 'nope'));
+      expect(installer.current()?.refused).toBe('paused');
+      expect(installer.pausedUntil()).toBe(addDuration(instantFromEpochMs(at.now), minutes(15)));
+      expect(runs).toHaveLength(3);
+      await expect(installer.start(['tmux'], BY, 'right')).rejects.toBeInstanceOf(ToolsRefused);
+      expect(runs).toHaveLength(3);
+      at.now += 14 * 60_000;
+      await expect(installer.start(['tmux'], BY, 'right')).rejects.toBeInstanceOf(ToolsRefused);
+      at.now += 2 * 60_000;
+      expect(installer.pausedUntil()).toBeUndefined();
+      await finished(installer, await installer.start(['tmux'], BY, 'right'));
+      expect(runs).toHaveLength(4);
+    });
+
+    test('sudo said no for another reason (not in the sudoers file): no "wrong password", no count, only the line', async () => {
+      const { installer } = setup({
+        privilege: 'asks',
+        script: () => [],
+        stderr: 'sam is not in the sudoers file.  This incident will be reported.\n',
+        exit: 1,
+      });
+      const job = await finished(installer, await installer.start(['tmux'], BY, 'whatever'));
+      expect(job.refused).toBeUndefined();
+      expect(job.tools[0]?.why).toContain('did not let the install start');
+      expect(job.tools[0]?.byHand).toBe('sudo apt-get install -y tmux');
+    });
   });
 
   test('a tool already here is not installed again, and a press for only present tools starts no child', async () => {

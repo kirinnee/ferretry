@@ -33,6 +33,25 @@ const read = async (machine: Machine) => {
 
 const row = (view: Awaited<ReturnType<typeof read>>['view'], id: string) => view.tools.find(entry => entry.id === id);
 
+describe('readTools: the password field', () => {
+  test('where sudo asks, the tools get their command AND the view names the field; where it asks nothing there is no field at all', async () => {
+    const asks = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'asks' });
+    expect(row(asks.view, 'tmux')?.get).toMatchObject({ command: expect.stringContaining('tmux') });
+    expect(asks.view.password).toEqual({ computer: 'this computer', user: 'this user' });
+    expect(ToolsViewSchema.safeParse(asks.view).success).toBe(true);
+    for (const privilege of ['free', 'root', 'unknown'] as const) {
+      const other = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege });
+      expect(other.view.password).toBeUndefined();
+    }
+  });
+
+  test('Nix: no field, only the line (nothing is installed behind the configuration)', async () => {
+    const nix = await read({ platform: 'linux', commands: { nix: '/x' }, privilege: 'asks' });
+    expect(nix.view.password).toBeUndefined();
+    expect(row(nix.view, 'tmux')?.get).toEqual({ byHand: 'nix profile install nixpkgs#tmux' });
+  });
+});
+
 describe('readTools', () => {
   test('a Linux box with apt and nothing else: the view is a valid wire shape and every tool is missing, tmux first', async () => {
     const { view } = await read({ platform: 'linux', commands: { 'apt-get': '/usr/bin/apt-get' }, privilege: 'free' });

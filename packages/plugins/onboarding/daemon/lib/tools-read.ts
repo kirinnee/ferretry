@@ -31,6 +31,8 @@ export interface ToolsEnvironment {
   readonly probe: HostProbe;
   /** Asked only when a package manager that needs root applies and something is missing. */
   privilege(): Promise<Privilege>;
+  /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
+  who?(): { readonly computer: string; readonly user: string };
 }
 
 /** Which tools of the older host-tools reading map to the new ids. `undefined`: look the name up directly. */
@@ -54,10 +56,15 @@ async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
   return there;
 }
 
-/** How a missing tool is got: Ferretry's own command when it can run it without asking for a password, else the line for a terminal. */
+/**
+ * How a missing tool is got: Ferretry's own command when it can run it (without a password, or with the one the person types where sudo
+ * asks), else the line for a terminal.
+ */
 function getFor(manager: ToolManager, id: ToolId, privilege: Privilege): ToolGet {
   const recipe = commandOf(manager, id);
-  const runnable = recipe !== undefined && (!needsRoot(manager) || privilege === 'root' || privilege === 'free');
+  const runnable =
+    recipe !== undefined &&
+    (!needsRoot(manager) || privilege === 'root' || privilege === 'free' || privilege === 'asks');
   return runnable && recipe !== undefined
     ? { command: recipe.command, from: [...recipe.from] }
     : { byHand: byHandOf(manager, id) };
@@ -89,6 +96,8 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       : row;
   });
   const handFirst = handFirstOf(manager);
+  const asks =
+    privilege === 'asks' && tools.some(row => row.state === 'missing' && row.get !== undefined && 'command' in row.get);
   return {
     platform: probe.platform,
     manager,
@@ -96,5 +105,6 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     ...(handFirst === undefined ? {} : { handFirst }),
     prelude: [...preludeOf(manager)],
     end: [...endOf(manager)],
+    ...(asks ? { password: env.who?.() ?? { computer: 'this computer', user: 'this user' } } : {}),
   };
 }

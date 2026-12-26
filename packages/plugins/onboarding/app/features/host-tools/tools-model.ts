@@ -169,6 +169,21 @@ function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
 export const failedIds = (job: InstallJob): readonly ToolId[] =>
   job.tools.filter(tool => tool.state === 'failed').map(tool => tool.id);
 
+/** Fixed words of the password part (the daemon never writes them, no ferret can). */
+export const PASSWORD_WORDS = 'Your password goes to sudo on this computer once and is not kept.';
+export const PASSWORD_LABEL = 'Password';
+export const OWN_TERMINAL_WORDS = 'Or paste this into your own terminal';
+export const PAUSED_WORDS = 'Too many wrong passwords. You can try again in 15 minutes, or use your own terminal.';
+export const TIMED_OUT_WORDS = 'Ended after two minutes without an answer. Nothing was changed.';
+/** After this long with the field open and nothing sent, it is emptied and closed. */
+export const PASSWORD_IDLE_MS = 120_000;
+export const wrongPasswordWords = (triesLeft: number | undefined): string =>
+  triesLeft === undefined
+    ? 'That password was not accepted. Nothing was changed.'
+    : `That password was not accepted. Nothing was changed. ${triesLeft === 1 ? '1 try' : `${triesLeft} tries`} left.`;
+/** The program line that is shown above the commands when a password is given: the commands run through this one sudo. */
+export const SUDO_LINE = "sudo -k -S -p '' -- /bin/sh -c <the commands below>";
+
 /** Said when the daemon was restarted while an install ran and something is still missing. */
 export const RESTARTED_WORDS = 'Ferretry was restarted while it installed. These are still missing.';
 

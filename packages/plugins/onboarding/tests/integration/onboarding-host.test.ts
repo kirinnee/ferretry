@@ -277,22 +277,26 @@ describe('onboarding daemon half', () => {
       return { host, ran };
     };
 
-    test('GET /v1/onboarding/tools answers the manager, every tool missing, and the line for a terminal where sudo asks for a password', async () => {
+    test('GET /v1/onboarding/tools answers the manager, every tool missing, the command that runs and ONE password field where sudo asks', async () => {
       const { host, ran } = await aptBox(1);
       const response = await host.request('GET', '/v1/onboarding/tools');
       expect(response.status).toBe(200);
       const view = ToolsViewSchema.parse(response.json());
       expect(view.manager).toBe('apt');
       expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'gh', 'jq']);
-      expect(view.tools.find(row => row.id === 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
+      expect(view.tools.find(row => row.id === 'tmux')?.get).toMatchObject({
+        command: expect.stringContaining('tmux'),
+      });
+      expect(view.password?.computer).toBeTruthy();
       expect(view.job).toBeUndefined();
       // nothing was installed and sudo was only asked, never given a password or a command
       expect(ran.filter(line => line.startsWith('sudo'))).toEqual(['sudo -n -k true']);
     });
 
-    test('where sudo needs no password the rows carry the command that runs and where it comes from', async () => {
+    test('where sudo needs no password the rows carry the command that runs and where it comes from, and there is no field', async () => {
       const { host } = await aptBox(0);
       const view = ToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/tools')).json());
+      expect(view.password).toBeUndefined();
       const chrome = view.tools.find(row => row.id === 'chrome')?.get;
       expect(chrome !== undefined && 'command' in chrome ? chrome.from.join(' ') : '').toContain(
         'https://dl.google.com/linux/chrome/deb/',
@@ -306,7 +310,7 @@ describe('onboarding daemon half', () => {
       expect(ran.filter(line => line.startsWith('sudo'))).toEqual([]);
     });
 
-    test('a press where sudo would ask for a password starts nothing: the job is finished, each tool says why and gives its line', async () => {
+    test('a press where sudo would ask for a password and none came starts nothing: the job is finished, each tool says why and gives its line', async () => {
       const { host, ran } = await aptBox(1);
       const response = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['git', 'tmux'] } });
       expect(response.status).toBe(200);

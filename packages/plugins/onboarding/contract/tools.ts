@@ -8,6 +8,7 @@
  * `GET /v1/onboarding/host-tools` (contract/host-tools.ts) is a different, older answer that `fy onboard --check`, the doctor and an
  * older page read strictly: it is untouched.
  */
+import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
 /** The tools the page offers, in the order it lists them. `x11` is Xvfb + x11vnc together (Linux only). */
@@ -67,6 +68,10 @@ export const InstallJobSchema = z.strictObject({
   id: z.string().min(1),
   state: z.enum(['running', 'finished']),
   tools: z.array(JobToolSchema),
+  /** The password sudo was given was not accepted (`wrong-password`), or the third wrong one started the pause (`paused`). */
+  refused: z.enum(['wrong-password', 'paused']).optional(),
+  /** With `wrong-password`: how many more tries before the pause. */
+  triesLeft: z.number().int().min(0).optional(),
 });
 export type InstallJob = z.infer<typeof InstallJobSchema>;
 
@@ -82,6 +87,14 @@ export const ToolsViewSchema = z.strictObject({
    */
   prelude: z.array(z.string()),
   end: z.array(z.string()),
+  /**
+   * Present ONLY when sudo would ask for a password: the page then shows one field, with these words above it (the name of this
+   * computer and the user the install runs as). `pausedUntil`: three wrong passwords were given, nothing is tried before then (the
+   * daemon counts it). Absent: no field at all.
+   */
+  password: z
+    .strictObject({ computer: z.string().min(1), user: z.string().min(1), pausedUntil: InstantSchema.optional() })
+    .optional(),
   /** The running job, or the last one that finished (until the next press). Absent when none ran since the daemon started. */
   job: InstallJobSchema.optional(),
 });
@@ -89,6 +102,11 @@ export type ToolsView = z.infer<typeof ToolsViewSchema>;
 
 export const ToolsInstallRequestSchema = z.strictObject({
   tools: z.array(ToolIdSchema).min(1).max(TOOL_IDS.length),
+  /**
+   * The computer's password, only when `GET` said sudo asks. It goes into the stdin of ONE sudo and nowhere else: never trimmed
+   * (no `.trim()`, no transform), never stored, logged, audited or answered back.
+   */
+  password: z.string().min(1).max(1024).optional(),
 });
 export type ToolsInstallRequest = z.infer<typeof ToolsInstallRequestSchema>;
 

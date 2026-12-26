@@ -16,6 +16,7 @@
  */
 import type { InstallJob, JobTool, ToolId, ToolsView } from '../../contract/index.ts';
 import { TOOL_IDS } from '../../contract/index.ts';
+import { addDuration, epochMs, type Instant, instantFromEpochMs, isBefore, minutes } from '@ferretry/std';
 import { byHandOf, commandOf, needsRoot, scriptFor } from './tool-recipes.ts';
 import type { Privilege } from './tools-read.ts';
 
@@ -33,8 +34,13 @@ export interface ToolsActor {
 }
 
 export interface ToolsInstallDeps {
-  /** Starts a program with stdin closed, a sealed environment and `LC_ALL=C`. */
-  start(program: string, args: readonly string[]): InstallChild;
+  /**
+   * Starts a program with a sealed environment and `LC_ALL=C`; stdin is closed at once, or it is exactly `stdin` (the password line of
+   * one sudo) and then closed. The caller overwrites that buffer once the child has read it.
+   */
+  start(program: string, args: readonly string[], stdin?: Uint8Array): InstallChild;
+  /** The daemon's clock: the pause after three wrong passwords is counted here, not in the page. */
+  now?(): Instant;
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
   privilege(): Promise<Privilege>;
@@ -52,6 +58,14 @@ export class ToolsRefused extends Error {}
 const NEEDS_PASSWORD = 'This one needs your computer’s password.';
 const NO_RECIPE = 'Ferretry does not install this one on this computer.';
 const STOPPED_BEFORE = 'The install stopped before it got to this one.';
+const WRONG_PASSWORD = 'That password was not accepted. Nothing was changed.';
+/** Three wrong passwords, then a pause: the one number each of these is. */
+export const WRONG_PASSWORD_LIMIT = 3;
+export const PASSWORD_PAUSE = minutes(15);
+const PAUSED = (until: Instant, now: Instant): string =>
+  `Too many wrong passwords. Try again in ${Math.max(1, Math.ceil((epochMs(until) - epochMs(now)) / 60_000))} minutes.`;
+/** What sudo says (LC_ALL=C) when the password it was given is wrong; any other refusal is not counted. */
+const WRONG_PASSWORD_SAID = /incorrect password attempt|Sorry, try again/i;
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
 
@@ -87,13 +101,26 @@ const drain = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
 };
 
 type Mutable = { id: ToolId; state: JobTool['state']; why?: string; byHand?: string };
+type RunningJob = {
+  id: string;
+  state: 'running' | 'finished';
+  tools: Mutable[];
+  refused?: 'wrong-password' | 'paused';
+  triesLeft?: number;
+};
 
 export class ToolsInstaller {
-  private job: { id: string; state: 'running' | 'finished'; tools: Mutable[] } | undefined;
+  private job: RunningJob | undefined;
+  private wrong = 0;
+  private paused: Instant | undefined;
   private starting: Promise<InstallJob> | undefined;
   private count = 0;
 
   constructor(private readonly deps: ToolsInstallDeps) {}
+
+  private now(): Instant {
+    return this.deps.now?.() ?? instantFromEpochMs(Date.now());
+  }
 
   /** The running job, or the last one that finished; `undefined` before the first press. */
   current(): InstallJob | undefined {
@@ -105,10 +132,18 @@ export class ToolsInstaller {
     return this.count;
   }
 
-  private snapshot(job: NonNullable<ToolsInstaller['job']>): InstallJob {
+  /** When the pause after three wrong passwords ends, or `undefined` when there is none (it ends by itself). */
+  pausedUntil(): Instant | undefined {
+    if (this.paused !== undefined && !isBefore(this.now(), this.paused)) this.paused = undefined;
+    return this.paused;
+  }
+
+  private snapshot(job: RunningJob): InstallJob {
     return {
       id: job.id,
       state: job.state,
+      ...(job.refused === undefined ? {} : { refused: job.refused }),
+      ...(job.triesLeft === undefined ? {} : { triesLeft: job.triesLeft }),
       tools: job.tools.map(tool => ({
         id: tool.id,
         state: tool.state,
@@ -119,23 +154,27 @@ export class ToolsInstaller {
   }
 
   /** Starts the job for these tool ids, or answers the one that is running. */
-  async start(ids: readonly ToolId[], by: ToolsActor): Promise<InstallJob> {
+  async start(ids: readonly ToolId[], by: ToolsActor, password?: string): Promise<InstallJob> {
     if (this.job?.state === 'running') return this.snapshot(this.job);
     if (this.starting !== undefined) return await this.starting;
-    const begun = this.begin(ids, by).finally(() => {
+    const begun = this.begin(ids, by, password).finally(() => {
       this.starting = undefined;
     });
     this.starting = begun;
     return await begun;
   }
 
-  private async begin(ids: readonly ToolId[], by: ToolsActor): Promise<InstallJob> {
+  private async begin(ids: readonly ToolId[], by: ToolsActor, password?: string): Promise<InstallJob> {
+    const until = this.pausedUntil();
+    if (password !== undefined && until !== undefined) throw new ToolsRefused(PAUSED(until, this.now()));
     const view = await this.deps.read();
     const wanted = TOOL_IDS.filter(id => ids.includes(id));
     const offered = wanted.filter(id => view.tools.some(row => row.id === id));
     if (offered.length === 0) throw new ToolsRefused('None of those tools is offered on this computer.');
     const privilege = needsRoot(view.manager) ? await this.deps.privilege().catch((): Privilege => 'unknown') : 'root';
-    const job: NonNullable<ToolsInstaller['job']> = {
+    // A password is used ONLY where sudo asks for one: where it asks nothing, or we are root, it is not read at all.
+    const usePassword = password !== undefined && needsRoot(view.manager) && privilege === 'asks';
+    const job: RunningJob = {
       id: `tools-${this.nextNumber()}`,
       state: 'running',
       tools: offered.map((id): Mutable => {
@@ -143,7 +182,7 @@ export class ToolsInstaller {
         if (row?.state === 'present') return { id, state: 'here' };
         if (row?.state !== 'missing') return { id, state: 'failed', why: COULD_NOT_TELL };
         const hasRecipe = commandOf(view.manager, id) !== undefined;
-        const runs = hasRecipe && (privilege === 'root' || privilege === 'free');
+        const runs = hasRecipe && (privilege === 'root' || privilege === 'free' || usePassword);
         if (runs) return { id, state: 'waiting' };
         return {
           id,
@@ -169,21 +208,30 @@ export class ToolsInstaller {
     }
     // Already root, or Homebrew (runs as the person): the script runs as it is. Otherwise `sudo -n` (no password asked: it said yes).
     const direct = !needsRoot(view.manager) || privilege === 'root';
-    const args = direct ? ['-c', script] : ['-n', '-k', '--', '/bin/sh', '-c', script];
-    void this.run(job, view.manager, runnable, direct ? '/bin/sh' : 'sudo', args, by);
+    // With a password: ONE `sudo -k -S -p ''` (nothing remembered, the password read once from stdin, no prompt text); the script's own
+    // first line closes the commands' stdin, so none of them can read what is left.
+    const args = direct
+      ? ['-c', script]
+      : usePassword
+        ? ['-k', '-S', '-p', '', '--', '/bin/sh', '-c', script]
+        : ['-n', '-k', '--', '/bin/sh', '-c', script];
+    const stdin = usePassword && password !== undefined ? new TextEncoder().encode(`${password}\n`) : undefined;
+    void this.run(job, view.manager, runnable, direct ? '/bin/sh' : 'sudo', args, by, stdin);
     return this.snapshot(job);
   }
 
   private async run(
-    job: NonNullable<ToolsInstaller['job']>,
+    job: RunningJob,
     manager: ToolsView['manager'],
     runnable: readonly ToolId[],
     program: string,
     args: readonly string[],
     by: ToolsActor,
+    stdin?: Uint8Array,
   ): Promise<void> {
     const toolOf = (id: string): Mutable | undefined => job.tools.find(tool => tool.id === id);
     let began = false;
+    let said = '';
     let settling: Promise<void> = Promise.resolve();
     // Reads the machine again for one tool. Present: here, whatever a marker or an exit code said. Absent: while the install still
     // runs it keeps waiting; at the end it did not work, and the sentence says whether it was tried (`installing`) or never reached.
@@ -208,15 +256,20 @@ export class ToolsInstaller {
               ? undefined
               : began
                 ? STOPPED_BEFORE
-                : SUDO_REFUSED;
+                : job.refused === 'wrong-password' || job.refused === 'paused'
+                  ? WRONG_PASSWORD
+                  : SUDO_REFUSED;
         if (why !== undefined) tool.why = why;
         tool.byHand = byHandOf(manager, id);
       });
     };
     try {
-      const child = this.deps.start(program, args);
+      const child = this.deps.start(program, args, stdin);
       const reading = lines(child.stdout, line => {
-        if (line === '@@begin') began = true;
+        if (line === '@@begin') {
+          began = true;
+          stdin?.fill(0);
+        }
         const [marker, id] = line.split(' ');
         const tool = id === undefined ? undefined : toolOf(id);
         if (tool === undefined) return;
@@ -226,10 +279,16 @@ export class ToolsInstaller {
           settle(tool.id, marker === '@@failed');
         }
       });
-      await Promise.all([reading, drain(child.stderr), child.exited]);
+      const err =
+        stdin === undefined
+          ? drain(child.stderr)
+          : lines(child.stderr, line => (said = `${said}${line}\n`.slice(0, 4000)));
+      await Promise.all([reading, err, child.exited]);
     } catch {
       // The child could not start or its pipes broke: every tool not yet settled is looked at again below.
     }
+    stdin?.fill(0);
+    if (stdin !== undefined) this.countPassword(job, began, said);
     for (const id of runnable) settle(id, true);
     await settling;
     job.state = 'finished';
@@ -240,6 +299,24 @@ export class ToolsInstaller {
       here: here.join(','),
       failed: failed.join(','),
     });
+  }
+
+  /** After a run that was given a password: marker seen = sudo said yes (count cleared); no marker and sudo said the password was wrong = counted. */
+  private countPassword(job: RunningJob, began: boolean, said: string): void {
+    if (began) {
+      this.wrong = 0;
+      return;
+    }
+    if (!WRONG_PASSWORD_SAID.test(said)) return;
+    this.wrong += 1;
+    if (this.wrong >= WRONG_PASSWORD_LIMIT) {
+      this.wrong = 0;
+      this.paused = addDuration(this.now(), PASSWORD_PAUSE);
+      job.refused = 'paused';
+      return;
+    }
+    job.refused = 'wrong-password';
+    job.triesLeft = WRONG_PASSWORD_LIMIT - this.wrong;
   }
 
   private async record(

@@ -15,4 +15,5 @@
 - [Known gaps](known-gaps.md): Declared gaps in the security model, one row each.
 - [MCP Apps and the two token exceptions](mcp-apps-and-tokens.md): Someone else's code in your chat, and the two places a ferret is handed a renewed token.
 - [Plugins from a daemon](plugins-from-a-daemon.md): Someone else's code in a walled frame in your app: what runs, what it can reach, and what it can still do.
+- [The password for installing tools](tools-password.md): Where the computer's password goes when a person installs tools from the app, what holds it, and what it never touches.
 - [What Device Sync keeps on this device](sync-cache.md): The sealed copies of synced objects this browser keeps between visits, what stays in the clear, the bounds, and when they are wiped.

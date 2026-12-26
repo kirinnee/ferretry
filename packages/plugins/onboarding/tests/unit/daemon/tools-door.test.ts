@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { jsonResponse } from '@ferretry/kernel/contract';
+import manifest from '../../../manifest.ts';
+import { onboardingRoutes } from '../../../daemon/routes/onboarding.ts';
 import { freshPasskeyFirst } from '../../../daemon/routes/onboarding.ts';
 
 /** A call as far as the door reads it: who it is, whether Gate governs it, and the single-use proof the kernel holds for it. */
@@ -26,6 +28,41 @@ const reached: string[] = [];
 const handler = freshPasskeyFirst(async () => {
   reached.push('handler');
   return jsonResponse({ ok: true }, 200);
+});
+
+describe('the password part: the press is the one that a password may ride on', () => {
+  test('the route a password rides on is for a person only, never stored for a replay (no-store, naturally idempotent), and only a person may press it', () => {
+    const route = manifest.actions.routes.find(entry => entry.key === 'POST /v1/onboarding/tools/install');
+    expect(route).toMatchObject({ caller: 'person', noStore: true });
+    expect(route?.naturallyIdempotent).toBeDefined();
+  });
+
+  test("the body's password reaches the installer as one argument and nowhere else", async () => {
+    const seen: unknown[] = [];
+    const routes = onboardingRoutes(
+      {} as never,
+      async () => ({}) as never,
+      async () => ({}) as never,
+      {
+        read: async () => ({}) as never,
+        current: () => undefined,
+        install: async (...args: unknown[]) => {
+          seen.push(args);
+          return { id: 'tools-1', state: 'finished', tools: [] } as never;
+        },
+      },
+    );
+    const answer = await routes['POST /v1/onboarding/tools/install']({
+      credential: { tokenClass: 'device', principal: { holder: 'd1' } },
+      governance: { governed: false },
+      body: { tools: ['tmux'], password: 'MARKER-pw' },
+      rawBody: JSON.stringify({ tools: ['tmux'], password: 'MARKER-pw' }),
+      params: {},
+      query: {},
+    } as never);
+    expect(String(answer.body)).not.toContain('MARKER-pw');
+    expect(JSON.stringify(seen)).toContain('MARKER-pw');
+  });
 });
 
 describe('the install door: the same as installing from a catalog, first of everything', () => {
