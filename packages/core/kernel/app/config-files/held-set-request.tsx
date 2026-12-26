@@ -20,7 +20,7 @@ import type { KernelClient } from '../lib/client.ts';
 import { type ConfigIssue, type ConfigPending, confirmSetHeld, discardSetHeld, type SetFileResult } from './api.ts';
 import { cannotBeAllowedHere } from './cannot-allow.ts';
 import { ConfigIssueList } from './config-issue-list.tsx';
-import { asSentence, fileRaisesLimitOrRight } from './held-set-weight.ts';
+import { asSentence, fileIsKnownHarmless } from './held-set-weight.ts';
 
 /** Asks the passkey for a list: proved for the subject the daemon named (it made it from the list). `true` once confirmed. */
 export type AskSetPasskey = (subject: string, files: number) => Promise<boolean>;
@@ -99,8 +99,8 @@ export function HeldSetCard({
   const ticked = files.filter(file => !cannot(file) && !blocked(file) && !unticked.has(file.path));
   const busy = doing.status === 'busy';
   const maker = makerName(files.find(file => file.madeByLine !== undefined)?.madeByLine);
-  const onTop = files.filter(file => fileRaisesLimitOrRight(file.changes));
-  const rest = files.filter(file => !fileRaisesLimitOrRight(file.changes));
+  const onTop = files.filter(file => !fileIsKnownHarmless(file.changes));
+  const rest = files.filter(file => fileIsKnownHarmless(file.changes));
 
   const run = (act: 'allow' | 'refuse'): void => {
     if (ticked.length === 0) return;
@@ -222,7 +222,7 @@ export function HeldSetCard({
         you say yes.
       </p>
       {group('Raises a limit or a right', onTop, true)}
-      {group(onTop.length === 0 ? undefined : 'Other changes', rest, false)}
+      {group(onTop.length === 0 ? undefined : 'Also needs your yes', rest, false)}
       {warnings.length === 0 ? null : <ConfigIssueList issues={warnings} />}
       <span className="flex min-w-0 flex-wrap items-center gap-2">
         <Button
