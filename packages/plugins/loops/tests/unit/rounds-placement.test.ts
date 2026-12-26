@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { HEAD_A, facts, pr } from '../support/rounds-facts.ts';
-import { CONFIG, review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
+import { CONFIG, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
 import { renderRound } from '../../cli/lib/round-render.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
@@ -19,10 +19,6 @@ import type { RoundsAnswer } from '../../contract/index.ts';
 const SHA = '3c9d7e5a1b2f4096a8d7c6b5e4f3a2910b8c7d6e';
 const BRANCH = 'cache-warmup-reader';
 
-const green = (head: string) => ({
-  kind: 'read' as const,
-  checks: [{ name: 'lint', sha: head, status: 'pass' as const }],
-});
 const toLead = (r: Rig): string[] => r.fakes.sent.filter(each => each.ferret === 'fy-lead').map(each => each.message);
 
 describe('the words about where the work lives', () => {
@@ -113,18 +109,15 @@ describe('the pass reads where the work lives from git when it is told', () => {
   const passRig = async (placed: { pushed?: boolean; mainHas?: boolean } | undefined, branch: string | undefined) => {
     const r = await rig();
     r.fakes.task = facts({ branch });
-    // The runner holds the fake git object itself: its method is replaced, not the object.
     if (placed !== undefined) r.fakes.git.placed = async () => placed;
-    const reviewer = await toReviewing(r, HEAD_A);
-    r.fakes.checks = green(HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'ready');
-    await r.ticks(3);
+    await toReviewing(r, HEAD_A);
+    await r.pass(HEAD_A);
+    await r.look();
     return r;
   };
 
   test('the branch the builder linked, pushed, and main does not have it: the lead is told, and so is the task note', async () => {
     const r = await passRig({ pushed: true, mainHas: false }, BRANCH);
-    expect((await r.run())?.state).toBe('passed');
     const told = toLead(r).filter(message => message.includes('Rounds passed'));
     expect(told).toHaveLength(1);
     expect(told[0]).toContain(`On branch ${BRANCH} (pushed). Main does not have it yet.`);
@@ -152,11 +145,9 @@ describe('the pass reads where the work lives from git when it is told', () => {
     r.fakes.git.placed = async () => {
       throw new Error('git is not here');
     };
-    const reviewer = await toReviewing(r, HEAD_A);
-    r.fakes.checks = green(HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'ready');
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('passed');
+    await toReviewing(r, HEAD_A);
+    await r.pass(HEAD_A);
+    await r.look();
     expect(toLead(r).filter(message => message.includes('Rounds passed'))).toHaveLength(1);
   });
 });
@@ -252,17 +243,13 @@ describe('fy round show says the same', () => {
   test('the service answers it for the head it shows, and never lets a failed read stop the show', async () => {
     const r = await rig();
     const service = new RoundsService({
-      nowMs: () => Date.now(),
       store: r.rounds,
       authority: new RoundAuthority({
         roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),
         parentOf: async () => 'fy-lead',
-        issueOf: (task, finding) => r.rounds.findingIssue(task, finding),
       }),
     });
-    const reviewer = await toReviewing(r, HEAD_A);
-    r.fakes.checks = green(HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'ready');
+    await toReviewing(r, HEAD_A);
     const asked: string[] = [];
     service.bindPlaced(async (task, sha) => {
       asked.push(`${task}@${sha}`);
