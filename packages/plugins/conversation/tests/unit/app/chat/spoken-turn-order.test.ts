@@ -804,6 +804,41 @@ describe('a spoken message that waits in Ferretry’s own queue for a busy ferre
     ).toEqual(['old', 'w1', 'w2', ledgerId, 'send:stream-1:4']);
   });
 
+  test('two lines waiting keep the order they were spoken in while the first is tried again (typing, then refused again)', () => {
+    const subject = scenario();
+    const long = { sendId: 'stream-1:3' } as const;
+    const short = { sendId: 'stream-1:4', acceptedAt: iso(800), message: '(voice) and the metrics' } as const;
+    const shortQueued = (overrides: Partial<Record<keyof QueuedMessage, unknown>> = {}) =>
+      queued({ id: 'stream-1:4', text: short.message, enqueuedAt: iso(800), stateAt: iso(800), ...overrides });
+    const draw = (entries: readonly TranscriptEntry[], sends: readonly LedgerSendRecord[], queue: readonly QueuedMessage[]) =>
+      subject.draw(entries, joinQueue(sends, queue));
+    const work = [row('w1', 'tool'), row('w2', 'assistant', 'busy')];
+    const order = ['old', 'w1', 'w2', ledgerId, 'send:stream-1:4'];
+    subject.draw([old]);
+    // Both refused and waiting, the first one was said first.
+    expect(ids(draw([old, ...work], [tombstone(long), tombstone(short)], [queued(busy), shortQueued(busy)]))).toEqual(order);
+    // A minute later the first one is tried again: accepted again (a later time), typing for a moment, the second still waits.
+    const again = { acceptedAt: iso(60_000) } as const;
+    expect(
+      ids(draw([old, ...work], [spoken({ ...long, ...again }), tombstone(short)], [queued({ state: 'typing' }), shortQueued(busy)])),
+    ).toEqual(order);
+    // Refused again.
+    expect(
+      ids(draw([old, ...work], [tombstone({ ...long, ...again }), tombstone(short)], [queued(busy), shortQueued(busy)])),
+    ).toEqual(order);
+    // The first one is delivered: its echo (written after its last try) is in the transcript, the second one still waits below it.
+    const echo = row('echoB', 'user', '(voice) check the logs', T0 + 61_000);
+    expect(
+      ids(
+        draw(
+          [old, ...work, echo],
+          [{ ...delivered(), acceptedAt: iso(60_000) }, tombstone(short)],
+          [queued({ state: 'delivered' }), shortQueued(busy)],
+        ),
+      ),
+    ).toEqual(order);
+  });
+
   test('an ordinary spoken turn the ferret takes at once keeps its place before its reply', () => {
     const subject = scenario();
     subject.draw([old]);

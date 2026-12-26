@@ -66,6 +66,11 @@ export interface QueueView {
    * turn: the oldest member's. Only set on a message that is NOT that send itself.
    */
   readonly deliveredAs?: string;
+  /**
+   * When the person SAID this spoken line (the queue's `enqueuedAt`, which never changes), set only on their own spoken words
+   * that still wait. A line tried again is accepted again, so the ledger's time moves; lines that wait are sorted by this one.
+   */
+  readonly saidAt?: string;
 }
 
 /** Which page of the queue a read asks for: none is the daemon's window (the newest page and every open message). */
@@ -213,8 +218,13 @@ const joinedRow = (
   message: QueuedMessage,
   takenBack: ReadonlySet<string>,
 ): LedgerSendRecord => {
-  const view = viewOf(message);
   const row = revived(held, message, takenBack);
+  const view: QueueView = {
+    ...viewOf(message),
+    ...(isOwnSpoken(message) && (message.state === 'queued' || message.state === 'typing')
+      ? { saidAt: message.enqueuedAt }
+      : {}),
+  };
   const fate = joinedFate(row, message.state);
   if (fate === 'delivered') {
     const { unread: _unread, held: _held, typedNotSent: _typed, retryable: _retryable, ...rest } = row;
