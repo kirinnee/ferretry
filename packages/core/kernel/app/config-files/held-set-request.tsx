@@ -100,6 +100,8 @@ export function HeldSetCard({
       const first = await (act === 'allow' ? confirmSetHeld(client, ticked) : discardSetHeld(client, ticked));
       let answer = first;
       if (first.kind === 'step-up') {
+        // A refuse never asks a passkey and never sends an approve: a step-up on it is a failed answer, whatever the daemon names.
+        if (act === 'refuse') return { status: 'failed', sentence: SET_NOT_CONFIRMED };
         if (askSetPasskey === undefined || !(await askSetPasskey(first.subject, ticked.length)))
           return { status: 'failed', sentence: SET_NOT_CONFIRMED };
         // The same list again, now that a passkey for exactly it was proved.

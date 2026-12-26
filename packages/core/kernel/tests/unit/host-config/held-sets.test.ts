@@ -294,6 +294,65 @@ describe('who made it survives a restart', () => {
   });
 });
 
+describe('a long-lived ferret is asked about every new job (an item closed or ended counts for its own files only)', () => {
+  test('25 jobs of one ferret are 25 items, with no end at 20', async () => {
+    const h = harness();
+    h.raiser.start();
+    for (let job = 0; job < 25; job += 1) {
+      await h.write(ferret('f-wren'), `logins/j${String(job)}.yaml`, `e-${String(job)}`);
+      await h.advance(SET_QUIET_MS + 1);
+      expect(h.fake.asks).toHaveLength(job + 1);
+      // The owner approves: the file leaves the held list and the item is ended by the daemon.
+      h.held.splice(0, h.held.length);
+      h.move(`logins/j${String(job)}.yaml`);
+      await h.settle();
+    }
+    expect(h.fake.asks.map(ask => ask.key).at(-1)).toBe(setKeyOf('f-wren', 24));
+    expect(new Set(h.fake.asks.map(ask => ask.key)).size).toBe(25);
+  });
+
+  test('put away by the owner, the files dropped, a NEW job is asked about', async () => {
+    const h = harness();
+    h.raiser.start();
+    await h.write(ferret('f-wren'), 'logins/a.yaml', 'e-a');
+    await h.write(ferret('f-wren'), 'runtimes/a.yaml', 'e-r');
+    await h.advance(SET_QUIET_MS + 1);
+    const first = h.fake.asks[0];
+    if (first !== undefined) first.state = 'dismissed';
+    h.held.splice(0, h.held.length);
+    h.move('logins/a.yaml');
+    await h.settle();
+    await h.write(ferret('f-wren'), 'models/b.yaml', 'e-b');
+    await h.advance(SET_QUIET_MS + 1);
+    expect(h.fake.asks).toHaveLength(2);
+    expect(h.fake.asks[1]?.key).toBe(setKeyOf('f-wren', 1));
+    expect(h.fake.asks[1]?.input.context).toContain('models/b.yaml');
+  });
+
+  test('put away, then a restart, then ONE new file: that file is asked about and the old ones are not again', async () => {
+    const first = harness();
+    first.raiser.start();
+    await first.write(ferret('f-wren'), 'logins/a.yaml', 'e-a');
+    await first.write(ferret('f-wren'), 'runtimes/a.yaml', 'e-r');
+    await first.advance(SET_QUIET_MS + 1);
+    const item = first.fake.asks[0];
+    if (item !== undefined) item.state = 'dismissed';
+    expect(first.kept.every(row => row.item === setKeyOf('f-wren'))).toBe(true);
+    // The daemon restarts: the same two files still wait, the owner's closed item is in Asks, the makers come back with their item.
+    const second = harness({ kept: [...first.kept], shared: first.fake, held: [...first.held] });
+    second.raiser.start();
+    await second.settle();
+    await second.advance(SET_QUIET_MS + 1);
+    expect(second.fake.asks).toHaveLength(1);
+    await second.write(ferret('f-wren'), 'models/b.yaml', 'e-b');
+    await second.advance(SET_QUIET_MS + 1);
+    expect(second.fake.asks).toHaveLength(2);
+    expect(second.fake.asks[1]?.key).toBe(setKeyOf('f-wren', 1));
+    expect(second.fake.asks[1]?.input.context).toContain('models/b.yaml');
+    expect(second.fake.asks[1]?.input.context).not.toContain('logins/a.yaml');
+  });
+});
+
 describe('the pure pieces', () => {
   test('a maker is a ferret that made the edit and nobody else', () => {
     const edit: HeldConfig = {

@@ -120,6 +120,7 @@ describe('POST /v1/config/confirm-set: one touch for the list the page drew', ()
         { path: 'logins/a.yaml', outcome: 'confirmed' },
       ],
       confirmed: ['updates.yaml', 'logins/a.yaml'],
+      count: 2,
     });
     expect(w.opened).toHaveLength(1);
     expect(w.opened[0]?.subject).toBe(confirmSetSubject(items));
@@ -240,6 +241,7 @@ describe('POST /v1/config/discard-set: the same list dropped with no touch', () 
         { path: 'logins/a.yaml', outcome: 'changed' },
       ],
       discarded: ['updates.yaml'],
+      count: 1,
     });
     expect(w.opened).toHaveLength(0);
     expect(w.files.held().map(item => item.path)).toEqual(['logins/a.yaml']);

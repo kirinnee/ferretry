@@ -841,6 +841,8 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'config-confirm-set' },
     responseNames: 'confirmed',
+    // The names are cut at a fixed length: the number of files is said beside them.
+    responseFields: { count: ['count'] },
   },
   {
     method: 'POST',
@@ -848,6 +850,7 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'fleet.configured',
     detail: { action: 'config-discard-set' },
     responseNames: 'discarded',
+    responseFields: { count: ['count'] },
   },
   // Today's `POST /v1/agent/config` rule (`fleet.configured`, `action: agent-config`), one per kernel config tool. A
   // tool's call is told under `POST /v1/tools/<plugin>/<tool>`, and so is a call through `POST /v1/agent/config`: its

@@ -116,10 +116,8 @@ function lookAt<T extends { readonly path: string }>(
 /** The answer: one line per file in the order sent, and the paths that were put into effect (what the audit names). */
 function answer(results: readonly ConfirmSetResult[], act: 'confirm' | 'discard') {
   const done = act === 'confirm' ? 'confirmed' : 'discarded';
-  return jsonResponse({
-    results,
-    [done]: results.filter(result => result.outcome === done).map(result => result.path),
-  });
+  const paths = results.filter(result => result.outcome === done).map(result => result.path);
+  return jsonResponse({ results, [done]: paths, count: paths.length });
 }
 
 /** `POST /v1/config/confirm-set`. */

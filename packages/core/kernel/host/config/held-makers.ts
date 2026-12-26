@@ -21,6 +21,8 @@ export const heldMakersFile = defineState({
           path: z.string().min(1).max(256),
           etag: z.string().min(1).max(128),
           ferret: z.string().min(1).max(128),
+          /** The raise key of the item that asked about this file (an item the owner closed counts for these files only). */
+          item: z.string().min(1).max(256).optional(),
         }),
       )
       .max(200),
@@ -28,17 +30,23 @@ export const heldMakersFile = defineState({
   onDamaged: { narrower: 'each held file is asked about alone, its maker not known' },
 });
 
+/** One kept row: a file, the ferret that made it and, once asked about, the item that asked. */
+export interface MakerRow {
+  readonly path: string;
+  readonly etag: string;
+  readonly ferret: string;
+  readonly item?: string;
+}
+
 /** The raiser's two calls over the state port: read what was kept, keep what is now. */
 export function heldMakersStore(state: StatePort) {
   return {
-    async load(): Promise<readonly { readonly path: string; readonly etag: string; readonly ferret: string }[]> {
+    async load(): Promise<MakerRow[]> {
       const read = await state.read(heldMakersFile);
       if (!read.ok) throw new Error('who made the held changes cannot be read');
-      return read.value?.makers ?? [];
+      return [...(read.value?.makers ?? [])];
     },
-    async save(
-      rows: readonly { readonly path: string; readonly etag: string; readonly ferret: string }[],
-    ): Promise<void> {
+    async save(rows: readonly MakerRow[]): Promise<void> {
       await state.write(heldMakersFile, { makers: [...rows] });
     },
   };
