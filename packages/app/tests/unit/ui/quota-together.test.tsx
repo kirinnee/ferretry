@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   QuotaTogether,
   standsOn,
+  TogetherSaid,
   type TogetherKindView,
   type TogetherRefreshView,
 } from '../../../src/ui/quota-together.tsx';
@@ -256,6 +257,21 @@ describe('Check now, and the words of the NOON round', () => {
     );
     expect(running.container.querySelector('[data-check-said]')).toBeNull();
     await running.unmount();
+  });
+
+  test('the link to Logins stands inside the sentence that names it, else at its end, else there is none', async () => {
+    const inside = await mount(
+      <TogetherSaid link="Logins" to="/d/x/settings/logins" words="Sign in again in Logins." />,
+    );
+    expect(inside.container.textContent).toBe('Sign in again in Logins.');
+    expect(inside.container.querySelector('a')?.textContent).toBe('Logins');
+    await inside.unmount();
+    const end = await mount(<TogetherSaid link="Logins" to="/d/x/settings/logins" words="Signed out." />);
+    expect(end.container.textContent).toBe('Signed out. Logins');
+    await end.unmount();
+    const none = await mount(<TogetherSaid link="Logins" words="Signed out." />);
+    expect(none.container.querySelector('a')).toBeNull();
+    await none.unmount();
   });
 
   test('names who is missing from the count, and reads a signed-out reason in the text colour', async () => {

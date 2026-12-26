@@ -8,7 +8,8 @@
  *
  * What it answers is what a person is told next, never the old calm line again as if nothing had happened:
  *   - `number`: at least one check brought a week; the caller reads the list once more and the number stands there.
- *   - `no-number`: every check answered but none brought a number; the words say why, as Settings › Logins says it.
+ *   - `no-number`: every check answered but none brought a number; the words say the reason where the program knows it (the login's own
+ *     status), else what to do. They are never a list of guesses.
  *   - `failed`: no check brought a number and one was refused or did not answer (a refusal about one login lets the press go on to the
  *     next; "must unlock", "may not" and "no answer" stop it at once); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
@@ -16,11 +17,11 @@
 import { quotaTogether } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
-/** Said under a kind when a terminal login's check answered with no number. The words Settings › Logins has for the same case. */
-export const NO_NUMBER_HOST =
-  'No number came back. There is no sign-in file in its usual place (a Mac keeps it in the keychain), the sign-in ran out, or the company did not answer.';
-/** Said when a login that is not a terminal's came back with no number. */
-export const NO_NUMBER_OTHER = 'No number came back. This login shares no usage, or the company did not answer.';
+/**
+ * Said when a check answered and brought no number and the program knows no reason: a person is told what to DO, with the link inside
+ * the sentence. Never a guess said as a fact: where the program does know the reason (the login's own status), THAT is said instead.
+ */
+export const NO_NUMBER_WORDS = 'No number came. Try again later, or sign in again in Logins.';
 
 export type QuotaCheckSaid =
   | { readonly kind: 'number' }
@@ -65,5 +66,7 @@ export async function checkTogetherKind(loginIds: readonly string[], hands: Quot
   }
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
   if (failure !== undefined) return { kind: 'failed', words: failure };
-  return { kind: 'no-number', words: checked.some(login => login.store === 'host') ? NO_NUMBER_HOST : NO_NUMBER_OTHER };
+  // The reason the program knows: a login that is not ready says why in Logins' own words.
+  const known = checked.find(login => login.status.word !== 'ready' && login.status.explanation.trim() !== '');
+  return { kind: 'no-number', words: known === undefined ? NO_NUMBER_WORDS : known.status.explanation };
 }

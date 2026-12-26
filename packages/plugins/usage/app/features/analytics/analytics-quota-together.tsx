@@ -9,7 +9,7 @@
  * It reads once when the page opens (and again for another set of computers). No timer, no new route, nothing stored.
  */
 import { daemonSettingsHref } from '@ferretry/app';
-import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading, useTogetherCheck } from '@ferretry/app/ui';
+import { LoginUsage, QuotaTogether, TogetherRowsHeading, TogetherSaid, useTogetherCheck } from '@ferretry/app/ui';
 import {
   checkTogetherKind,
   type LoginList,
@@ -145,17 +145,7 @@ function MachineBlock({ machine, named, together, checkLogin, now, reload }: Mac
     await reload().catch(() => undefined);
     if (said.kind === 'number') return {};
     return {
-      said: (
-        <>
-          {said.words}
-          {said.kind === 'no-number' ? (
-            <>
-              {' '}
-              <RouteLink to={link}>Logins</RouteLink>
-            </>
-          ) : null}
-        </>
-      ),
+      said: said.kind === 'no-number' ? <TogetherSaid link="Logins" to={link} words={said.words} /> : said.words,
     };
   });
   // Each login's own bar, lowest first, under the block of its computer.

@@ -190,7 +190,7 @@ describe('Insights: Check now under a kind with no number (NOON round)', () => {
     await press(renderer, 'claude');
     const said = renderer.root.findAll(node => node.props['data-check-said'] === 'claude');
     expect(said.length).toBeGreaterThan(0);
-    expect(textOf(renderer.toJSON())).toContain('No number came back.');
+    expect(textOf(renderer.toJSON())).toContain('No number came. Try again later, or sign in again in Logins.');
     const link = renderer.root.findAll(node => node.type === 'a');
     expect(link.some(node => String(node.props.href).includes('/d/daemon-a/settings/logins'))).toBe(true);
   });

@@ -4,7 +4,14 @@
  * signed-out lines).
  */
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
-import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading, useTogetherCheck } from '@ferretry/app/ui';
+import {
+  LoginUsage,
+  QuotaTogether,
+  RouteLink,
+  TogetherRowsHeading,
+  TogetherSaid,
+  useTogetherCheck,
+} from '@ferretry/app/ui';
 import { useState } from 'react';
 import { checkTogetherKind } from '../../contract/quota-check.ts';
 import { PAUSED_COUNTED, quotaTogether } from '../../contract/quota-together.ts';
@@ -94,19 +101,17 @@ export function HomeLeftPanel({
     await (store ?? homeLoginsOf(client)).again();
     if (said.kind === 'number') return {};
     return {
-      said: (
-        <>
-          {said.words}
-          {said.kind === 'no-number' && to !== undefined ? (
-            <>
-              {' '}
-              <RouteLink className="fy-hm__link" to={to}>
-                Logins
-              </RouteLink>
-            </>
-          ) : null}
-        </>
-      ),
+      said:
+        said.kind === 'no-number' ? (
+          <TogetherSaid
+            link="Logins"
+            linkClassName="fy-hm__link"
+            words={said.words}
+            {...(to === undefined ? {} : { to })}
+          />
+        ) : (
+          said.words
+        ),
     };
   });
   if (read.kind === 'reading')

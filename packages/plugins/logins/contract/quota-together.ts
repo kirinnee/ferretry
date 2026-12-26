@@ -251,6 +251,9 @@ export function quotaWhen(at: number, now: number, zone?: string, weekday: 'long
   return `${day}${date} ${part({ hour: 'numeric', minute: '2-digit' })}`;
 }
 
+/** "Tue" for "Tue 8:41 AM" (and "Tue Jan 5" for "Tue Jan 5 8:41 AM"): the hour goes, so a name beside it is not cut for it. */
+const dayOf = (when: string): string => when.replace(/ \d{1,2}:\d{2} [AP]M$/u, '');
+
 const refillsIn = (at: number, now: number): string => {
   const minutes = Math.max(1, Math.round((at - now) / MINUTE_MS));
   const hours = Math.floor(minutes / 60);
@@ -419,7 +422,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         id: login.id,
         name: entry.name,
         left: weekLeft,
-        ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
+        ...(facts.resetsAt === undefined
+          ? {}
+          : { resets: `refills ${dayOf(quotaWhen(facts.resetsAt, now, zone, 'short'))}` }),
         ...(paused ? { paused: true as const } : {}),
         ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),

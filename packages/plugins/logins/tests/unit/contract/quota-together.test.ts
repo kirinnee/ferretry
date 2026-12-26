@@ -407,7 +407,7 @@ describe('one sign-in counts once', () => {
     expect(kind).toMatchObject({ counted: 1, of: 1, percent: 50 });
     expect(kind.members).toHaveLength(1);
     expect(kind.sameSignIn).toEqual([{ id: 'copy', as: 'Claude · main' }]);
-    expect(kind.members[0]?.resets).toBe('refills Mon 10:00 AM');
+    expect(kind.members[0]?.resets).toBe('refills Mon');
   });
 
   it('does not merge a host sign-in of Claude with one of Codex', () => {

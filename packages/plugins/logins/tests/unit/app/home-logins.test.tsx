@@ -674,13 +674,14 @@ describe('Check now under a kind with no number (home.left, NOON round)', () => 
     await view.unmount();
   });
 
-  it('says why no number came, in the words of Logins, with a link to Logins, never the calm line alone', async () => {
+  it('says what to do when no number came, with the link to Logins inside the sentence, never the calm line alone', async () => {
     const run = await setup([own('ada', { store: 'host' })], { ada: own('ada', { store: 'host' }) });
     await interact(() => run.buttons()[0]?.click());
     await settle();
     const said = run.view.container.querySelector('[data-check-said="claude"]');
-    expect(said?.textContent).toContain('No number came back.');
-    expect(said?.textContent).toContain('no sign-in file in its usual place');
+    // What to do, never a list of guesses; the link is INSIDE the sentence.
+    expect(said?.textContent).toBe('No number came. Try again later, or sign in again in Logins.');
+    expect(said?.textContent).not.toContain('usual place');
     const link = said?.querySelector('a');
     expect(link?.textContent).toBe('Logins');
     expect(link?.getAttribute('href')).toContain('/settings/logins');

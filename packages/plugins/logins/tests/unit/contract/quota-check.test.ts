@@ -5,12 +5,7 @@
 import type { Instant } from '@ferretry/std';
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import {
-  aboutThisLoginOnly,
-  checkTogetherKind,
-  NO_NUMBER_HOST,
-  NO_NUMBER_OTHER,
-} from '../../../contract/quota-check.ts';
+import { aboutThisLoginOnly, checkTogetherKind, NO_NUMBER_WORDS } from '../../../contract/quota-check.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 const NOW = Date.parse('2026-11-01T18:00:00.000Z');
@@ -56,16 +51,27 @@ describe('checking the logins of one kind', () => {
     });
   });
 
-  it('says why there is no number, in the words Settings › Logins has, for a terminal login', async () => {
+  it('says what to do, never a list of guesses, when the program knows no reason, for a terminal login too', async () => {
     const said = await checkTogetherKind(['main'], hands({ main: unmeasured('main', 'host') }));
-    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_HOST });
-    expect(NO_NUMBER_HOST).toContain('no sign-in file in its usual place');
+    expect(said).toEqual({ kind: 'no-number', words: NO_NUMBER_WORDS });
+    expect(NO_NUMBER_WORDS).toBe('No number came. Try again later, or sign in again in Logins.');
   });
 
-  it('says it differently for a login that is not a terminal’s', async () => {
-    expect(await checkTogetherKind(['ada'], hands({ ada: unmeasured('ada') }))).toEqual({
+  it('says the reason the program KNOWS as itself: a login that is not ready says why in its own words', async () => {
+    const signedOut = sampleLogin('main', {
+      store: 'host',
+      usage: { fiveHour: {}, weekly: {} },
+      status: {
+        word: 'needs_sign_in',
+        label: 'Needs sign-in',
+        reason: 'not_signed_in',
+        explanation: 'Signed out. Sign in again in Logins.',
+        lastCheckInconclusive: false,
+      },
+    });
+    expect(await checkTogetherKind(['main'], hands({ main: signedOut }))).toEqual({
       kind: 'no-number',
-      words: NO_NUMBER_OTHER,
+      words: 'Signed out. Sign in again in Logins.',
     });
   });
 

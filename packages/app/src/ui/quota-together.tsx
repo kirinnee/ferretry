@@ -12,6 +12,7 @@
  */
 import { type ReactNode, useState } from 'react';
 import { usageTone, wholeLeft } from './login-usage.tsx';
+import { RouteLink } from './route-link.tsx';
 import './quota-together.css';
 
 export interface TogetherRefreshView {
@@ -217,6 +218,43 @@ function Kind({
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * What came of a press of "Check now" with no number: the sentence, with the link to Logins INSIDE it where the sentence names it
+ * ("…sign in again in Logins."), else at its end. No address (a view with no route): the sentence alone.
+ */
+export function TogetherSaid({
+  words,
+  link,
+  to,
+  linkClassName,
+}: {
+  readonly words: string;
+  readonly link: string;
+  readonly to?: string;
+  readonly linkClassName?: string;
+}) {
+  if (to === undefined) return <>{words}</>;
+  const at = words.indexOf(link);
+  if (at === -1)
+    return (
+      <>
+        {words}{' '}
+        <RouteLink {...(linkClassName === undefined ? {} : { className: linkClassName })} to={to}>
+          {link}
+        </RouteLink>
+      </>
+    );
+  return (
+    <>
+      {words.slice(0, at)}
+      <RouteLink {...(linkClassName === undefined ? {} : { className: linkClassName })} to={to}>
+        {link}
+      </RouteLink>
+      {words.slice(at + link.length)}
+    </>
   );
 }
 
