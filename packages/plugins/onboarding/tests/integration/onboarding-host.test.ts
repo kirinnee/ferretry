@@ -269,7 +269,7 @@ describe('onboarding daemon half', () => {
         searchPath: '/usr/bin',
         spawn: async (program: string, args: readonly string[]) => {
           ran.push(`${program} ${args.join(' ')}`);
-          return program === 'id'
+          return program === '/usr/bin/id'
             ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
             : { exitCode: sudoExit, signal: null, stdout: '', stderr: '' };
         },
@@ -277,22 +277,25 @@ describe('onboarding daemon half', () => {
       return { host, ran };
     };
 
-    test('GET /v1/onboarding/tools answers the manager, every tool missing, and the line for a terminal where sudo asks for a password', async () => {
+    test('GET /v1/onboarding/tools answers the manager, every tool missing, the command that runs and ONE password field where sudo asks', async () => {
       const { host, ran } = await aptBox(1);
       const response = await host.request('GET', '/v1/onboarding/tools');
       expect(response.status).toBe(200);
       const view = ToolsViewSchema.parse(response.json());
       expect(view.manager).toBe('apt');
       expect(view.tools.map(row => row.id)).toEqual(['tmux', 'git', 'chrome', 'x11', 'fonts', 'gh', 'jq']);
-      expect(view.tools.find(row => row.id === 'tmux')?.get).toEqual({ byHand: 'sudo apt-get install -y tmux' });
+      const tmuxGet = view.tools.find(row => row.id === 'tmux')?.get;
+      expect(tmuxGet !== undefined && 'command' in tmuxGet ? tmuxGet.command : '').toContain('tmux');
+      expect(view.password?.computer).toBeTruthy();
       expect(view.job).toBeUndefined();
       // nothing was installed and sudo was only asked, never given a password or a command
-      expect(ran.filter(line => line.startsWith('sudo'))).toEqual(['sudo -n -k true']);
+      expect(ran.filter(line => line.includes('sudo'))).toEqual(['/usr/bin/sudo -n -k true']);
     });
 
-    test('where sudo needs no password the rows carry the command that runs and where it comes from', async () => {
+    test('where sudo needs no password the rows carry the command that runs and where it comes from, and there is no field', async () => {
       const { host } = await aptBox(0);
       const view = ToolsViewSchema.parse((await host.request('GET', '/v1/onboarding/tools')).json());
+      expect(view.password).toBeUndefined();
       const chrome = view.tools.find(row => row.id === 'chrome')?.get;
       expect(chrome !== undefined && 'command' in chrome ? chrome.from.join(' ') : '').toContain(
         'https://dl.google.com/linux/chrome/deb/',
@@ -323,7 +326,7 @@ describe('onboarding daemon half', () => {
         executables: ['/usr/bin/apt-get'],
         searchPath: '/usr/bin',
         spawn: async (program: string) =>
-          program === 'id'
+          program === '/usr/bin/id'
             ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
             : { exitCode: 0, signal: null, stdout: '', stderr: '' },
         start: (program, args, options) => {
@@ -344,19 +347,70 @@ describe('onboarding daemon half', () => {
       const response = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['tmux'] } });
       expect(response.status).toBe(200);
       expect(started).toHaveLength(1);
-      expect(started[0]?.program).toBe('sudo');
+      expect(started[0]?.program).toBe('/usr/bin/sudo');
       expect(started[0]?.args.slice(0, 5)).toEqual(['-n', '-k', '--', '/bin/sh', '-c']);
       expect(started[0]?.options).toMatchObject({ sealed: true, stdin: '' });
+    });
+
+    test('a press with a password where sudo asks: ONE sudo -k -S -p child gets the password as its whole stdin, and the answer never holds it', async () => {
+      const started: Array<{ program: string; args: readonly string[]; stdin: string | undefined }> = [];
+      const host = await testHost({
+        plugins: [shells, logins, harnesses, onboarding],
+        clock: fixedClock('2026-11-06T09:00:00.000Z'),
+        selfCounters: { platform: 'linux', io: async () => '', stat: async () => '' },
+        executables: ['/usr/bin/apt-get'],
+        searchPath: '/usr/bin',
+        spawn: async (program: string) =>
+          program === '/usr/bin/id'
+            ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
+            : { exitCode: 1, signal: null, stdout: '', stderr: '' },
+        start: (program, args, options) => {
+          const stdin = options?.stdin;
+          started.push({
+            program,
+            args,
+            stdin:
+              stdin === undefined ? undefined : typeof stdin === 'string' ? stdin : new TextDecoder().decode(stdin),
+          });
+          const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
+          return {
+            pid: 1,
+            stdout: empty(),
+            stderr: empty(),
+            write: () => undefined,
+            kill: () => undefined,
+            exited: Promise.resolve(1),
+            pipes: [],
+            closePipes: () => undefined,
+          };
+        },
+      });
+      const response = await host.request('POST', '/v1/onboarding/tools/install', {
+        body: { tools: ['tmux'], password: 'MARKER-pw' },
+      });
+      expect(response.status).toBe(200);
+      expect(JSON.stringify(response.json())).not.toContain('MARKER-pw');
+      expect(started).toHaveLength(1);
+      expect(started[0]?.program).toBe('/usr/bin/sudo');
+      expect(started[0]?.args.slice(0, 5)).toEqual(['-k', '-S', '-p', '', '--']);
+      expect(JSON.stringify(started[0]?.args)).not.toContain('MARKER-pw');
+      expect(started[0]?.stdin).toBe('MARKER-pw\n');
     });
 
     test('POST /v1/onboarding/tools/install names ids only: an unknown id or extra field is refused as 400 and nothing runs', async () => {
       const { host, ran } = await aptBox(0);
       for (const body of [{ tools: ['rm -rf /'] }, { tools: [] }, { tools: ['tmux'], command: 'x' }, {}])
         expect((await host.request('POST', '/v1/onboarding/tools/install', { body })).status).toBe(400);
-      expect(ran.filter(line => line.startsWith('sudo'))).toEqual([]);
+      // a password is ONE line: a line break would give sudo several guesses in one press; refused, nothing started, no value in the answer
+      const twoLines = await host.request('POST', '/v1/onboarding/tools/install', {
+        body: { tools: ['tmux'], password: 'MARKER-first\nMARKER-second' },
+      });
+      expect(twoLines.status).toBe(400);
+      expect(JSON.stringify(twoLines.json())).not.toContain('MARKER');
+      expect(ran.filter(line => line.includes('sudo'))).toEqual([]);
     });
 
-    test('a press where sudo would ask for a password starts nothing: the job is finished, each tool says why and gives its line', async () => {
+    test('a press where sudo would ask for a password and none came starts nothing: the job is finished, each tool says why and gives its line', async () => {
       const { host, ran } = await aptBox(1);
       const response = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['git', 'tmux'] } });
       expect(response.status).toBe(200);
