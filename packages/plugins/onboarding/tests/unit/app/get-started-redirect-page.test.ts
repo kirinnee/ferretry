@@ -60,9 +60,13 @@ describe('the redirect page without JavaScript', () => {
     expect(release).not.toContain('%FY_');
   });
 
-  it('names the release it was built from (the build checks it) and says Windows is not there yet', () => {
-    expect(release).toContain('Ferretry v5.0.1');
-    expect(release).toContain('Windows: Ferretry does not run there yet.');
+  it('names NO version (a preview build has none that is released), says Windows is not there yet and that pairing needs JavaScript', () => {
+    for (const html of [release, preview]) {
+      expect(html).not.toMatch(/Ferretry v\d/u);
+      expect(html).toContain('Windows: Ferretry does not run there yet.');
+      expect(html).toContain('Pairing a browser needs JavaScript.');
+      expect(html).not.toContain('guided steps');
+    }
   });
 
   it('spells the Ubuntu line the same way here, in INSTALLATION.md and in the installer itself', () => {

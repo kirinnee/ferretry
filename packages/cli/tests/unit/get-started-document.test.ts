@@ -44,8 +44,8 @@ describe('the static /get-started document', () => {
     }
   });
 
-  it('names the build-time release version', () => {
-    expect(page).toContain('v%FY_RELEASE_VERSION%');
-    expect(stampGetStarted(page, '5.0.0', 'v5.0.0')).toContain('Ferretry v5.0.0');
+  it('names no version: a preview build has none that is released, and the page only forwards', () => {
+    expect(page).not.toContain('%FY_RELEASE_VERSION%');
+    expect(stampGetStarted(page, '5.0.0', undefined)).not.toMatch(/Ferretry v\d/u);
   });
 });

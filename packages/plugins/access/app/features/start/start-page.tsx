@@ -18,7 +18,7 @@ import {
 import { browserClipboardWriter, type ClipboardWriter } from '@ferretry/app/ui';
 import { type ComputerId, rememberWalkedSteps } from '@ferretry/std';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { detectDeviceKind, type DeviceKind } from '../../lib/device-kind.ts';
+import { detectDeviceKind } from '../../lib/device-kind.ts';
 import { builtInstallTag } from '../../lib/install-tag.ts';
 import {
   clearStartState,
@@ -44,7 +44,6 @@ export interface StartPageEnvironment extends PairPageEnvironment {
   readonly sessionStorage?: () => StartStorage | undefined;
   readonly tag?: string | undefined;
   readonly userAgent?: () => string | undefined;
-  readonly device?: () => DeviceKind;
   /** The phone's own Share; `undefined` where the browser has none. */
   readonly share?: () => ((text: string) => void) | undefined;
   readonly write?: () => ClipboardWriter;
@@ -110,10 +109,13 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
     useEffect(() => {
       const onPop = (): void => {
         const wanted = stepOfAddress(location());
-        setState(now => ({
-          ...now,
-          step: wanted !== undefined && startSteps(now, tag).includes(wanted) ? wanted : 'computer',
-        }));
+        setState(now => {
+          const step = wanted !== undefined && startSteps(now, tag).includes(wanted) ? wanted : 'computer';
+          const next = { ...now, step };
+          // The kept step follows the address, so a reload at the bare /start does not jump forward again.
+          writeStartState(local(), next);
+          return next;
+        });
       };
       window.addEventListener('popstate', onPop);
       return () => window.removeEventListener('popstate', onPop);
@@ -199,7 +201,6 @@ export function startPage(ports: DaemonlessPorts, environment: StartPageEnvironm
             nix={state.nix}
             tag={tag}
             device={device}
-            sameKind={device !== 'mobile' && guess === state.computer}
             address={shortStartAddress(location())}
             write={write}
             share={share}

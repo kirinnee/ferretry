@@ -307,7 +307,11 @@ curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferre
 The address and `VERSION=` name the release to install; change `5.0.0` for another 5.x. Do not use `releases/latest`: while 5.x is held it is still version 4, and the installer's own default (`latest`) installs version 4 too.
 
 Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the line says `curl: command not found`): run
-`sudo apt install curl` first.
+`sudo apt install curl` first, or use the same line with `wget`, which an Ubuntu desktop has:
+
+```bash
+wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5.0.0/install.sh | VERSION=v5.0.0 sh
+```
 
 What it may change on your machine, and only after a yes:
 
@@ -559,6 +563,5 @@ fy daemon reset
 
 The app's `/start` stepper (one question at a time: which computer, install, start, pair) shows the install lines of this
 document, and so does the static `/get-started/` page, which only forwards to it. Both read ONE owner,
-`packages/std/src/install-lines.ts`, so a line changes there and here together; the release form of the `wget` line (the same line with
-`VERSION=`) is in that file only, and has not been tried by hand. Every command the stepper shows must appear here, in a fenced block, exactly as
+`packages/std/src/install-lines.ts`, so a line changes there and here together. Every command the stepper shows must appear here, in a fenced block, exactly as
 written — `scripts/validate/cli-contracts.sh installation-parity` refuses one that does not, so change a command here first.

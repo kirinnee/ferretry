@@ -89,9 +89,17 @@ describe('the line for each computer on the PREVIEW (before v5.0.0 exists)', () 
 });
 
 describe('the get-started page stamp', () => {
-  const page = '%FY_LINE_MAC%|%FY_LINE_DEBIAN%|%FY_LINE_FEDORA%|%FY_LINE_LINUX%|%FY_LINE_NIX%|%FY_RELEASE_VERSION%';
+  const SEPARATOR = '\u0001'; // a wget line holds a pipe
+  const page = [
+    '%FY_LINE_MAC%',
+    '%FY_LINE_DEBIAN%',
+    '%FY_LINE_FEDORA%',
+    '%FY_LINE_LINUX%',
+    '%FY_LINE_NIX%',
+    '%FY_RELEASE_VERSION%',
+  ].join(SEPARATOR);
   it('stamps a line per computer, with fy setup after Homebrew and Nix, and nothing left over', () => {
-    const stamped = stampGetStarted(page, '5.0.1', RELEASE).split('|');
+    const stamped = stampGetStarted(page, '5.0.1', RELEASE).split(SEPARATOR);
     expect(stamped[0]).toBe(`${BREW_INSTALL}\n${START_COMMAND}`);
     expect(stamped[1]).toBe(installPlan('debian', false, RELEASE).install);
     expect(stamped[4]).toBe(`nix profile install github:kirinnee/ferretry\n${START_COMMAND}`);
@@ -145,5 +153,14 @@ describe('the install lines in the documents', () => {
     ])
       expect(SHORT_CASK.test(line)).toBe(true);
     expect(SHORT_CASK.test('brew install --cask kirinnee/ferretry/ferretry@5')).toBe(false);
+  });
+});
+
+describe('the release wget line in INSTALLATION.md', () => {
+  it('stands beside the release curl line, spelled as installPlan spells it for that release', () => {
+    const root = join(import.meta.dir, '../../../..');
+    const doc = readFileSync(join(root, 'INSTALLATION.md'), 'utf8').split('\n');
+    expect(doc).toContain(wgetInstaller('v5.0.0'));
+    expect(doc).toContain(releaseInstaller('5.0.0'));
   });
 });

@@ -47,9 +47,10 @@ present="$(cd packages/app/dist && find . -type f ! -name _headers ! -name _redi
   diff <(printf '%s\n' "${listed}") <(printf '%s\n' "${present}") >&2 || true
   exit 1
 }
-# The static pages name the release they were built from (`vite.config.ts` stamps VERSION in). A
-# placeholder that survived the build would show a newcomer `v%FY_RELEASE_VERSION%`.
-for page in index.html get-started/index.html; do
+# The landing page names the release it was built from (`vite.config.ts` stamps VERSION in). A
+# placeholder that survived the build would show a newcomer `v%FY_RELEASE_VERSION%`. The get-started page names no
+# version (a preview build has none that is released); it only forwards to /start.
+for page in index.html; do
   if rg -qF '%FY_RELEASE_VERSION%' "packages/app/dist/${page}" || ! rg -qF "v$(cat VERSION)" "packages/app/dist/${page}"; then
     echo "❌ packages/app/dist/${page} does not name release v$(cat VERSION)" >&2
     exit 1

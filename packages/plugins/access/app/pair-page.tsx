@@ -34,6 +34,7 @@ import { exchangePairing } from './lib/pair-exchange.ts';
 import { type QrScanHost, browserQrScanHost, type QrDetectorLike } from './lib/pair-scan.ts';
 import { loadSoftwareDecoder } from './features/pairing/qr-image.ts';
 import { type PairingArrival, pairingArrival } from './lib/pairing.ts';
+import type { DeviceKind } from './lib/device-kind.ts';
 import { type DecodePixels, frameQrDetector } from './lib/qr-frame-decoder.ts';
 import type { DeviceKeyStore } from './lib/device-keys.ts';
 import { connectionRecord } from './daemon-scope.tsx';
@@ -71,6 +72,8 @@ export interface PairPageEnvironment {
    * page's own check of this browser (`storageWarningAfterPairing`) unless a suite hands another.
    */
   readonly storageWarning?: () => Promise<boolean>;
+  /** What this device is, for the one thing it changes (a phone's primary is the camera); the browser's own unless a suite plants one. */
+  readonly device?: () => DeviceKind;
 }
 
 /** The camera, or `null` where this browser has no QR decoder of its own to offer (the paste path stays). */
@@ -110,6 +113,12 @@ const arrivalOf = (location: string, fragment: string): PairingArrival => {
 
 /** The per-machine slot of a daemon-less screen: never drawn (its route is under no `/d/<machine>/`), so it draws nothing. */
 export const daemonlessPlaceholder = (): null => null;
+
+/**
+ * Where the quiet install button goes: the FIRST step by its own address. The address wins over the step kept on this device, so a person whose kept
+ * step is Pair (which led them here) does not land on Pair again, in a circle.
+ */
+const START_FROM_THE_TOP = '/start?step=computer';
 
 /** What the `/start` stepper hands this page when it draws the PAIR STEP: the Connect page's bar and Back, and a call once a pairing worked. */
 export interface PairStepperLink {
@@ -191,12 +200,13 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
           connections={connections}
           selectedDaemonId={snapshot.selected === null ? null : daemonId(snapshot.selected)}
           {...(environment.defaultName === undefined ? {} : { defaultName: environment.defaultName })}
+          {...(environment.device === undefined ? {} : { device: environment.device() })}
           passkeyClient={passkeyClient}
           {...(environment.passkeyOffer === undefined ? {} : { passkeyOffer: environment.passkeyOffer })}
           // The page draws no shell chrome, so it carries its own way back: the machine this tab works on. A cold first
           // visit has none, and draws no Back.
           {...(backTo === undefined ? {} : { onClose: () => navigate(backTo) })}
-          {...(step === undefined ? { onInstall: () => navigate('/start') } : { stepper: step.stepper })}
+          {...(step === undefined ? { onInstall: () => navigate(START_FROM_THE_TOP) } : { stepper: step.stepper })}
           onContinue={() => {
             if (landing.current === undefined) return;
             // A DIFFERENT link that waited behind the finished exchange (a second computer) opens first: Continue would load a

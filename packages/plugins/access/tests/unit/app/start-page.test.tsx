@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { DaemonlessPorts, DaemonlessScreenProps, PairDirectInput, PairedDaemon, PairedOver } from '@ferretry/app';
 import { deviceViewHarness } from '@ferretry/app/testing';
-import { takeWalkedSteps, WALKED_STEPS_KEY } from '@ferretry/std';
+import { readWalkedSteps, WALKED_STEPS_KEY } from '@ferretry/std';
 import half from '../../../app/index.ts';
 import { startPage, type StartPageEnvironment } from '../../../app/features/start/start-page.tsx';
 import { START_STATE_KEY, type StartStorage } from '../../../app/lib/start-state.ts';
@@ -176,7 +176,8 @@ describe('step 1, Which computer', () => {
     expect(text).toContain('Windows: Ferretry does not run there yet.');
     const chosen = view?.container.querySelector('input[type=radio]:checked') as HTMLInputElement | null;
     expect(chosen?.value).toBe('mac');
-    expect(button('I use Nix').getAttribute('aria-pressed')).toBe('false');
+    expect(view?.container.querySelector('[data-start-nix] [role=switch]')?.getAttribute('aria-checked')).toBe('false');
+    expect(view?.container.querySelector('[data-start-nix]')?.textContent).toContain('I use Nix');
     expect(progressText()).toBe('Step 1 of 3 · Computer — next: Install');
   });
 
@@ -186,7 +187,9 @@ describe('step 1, Which computer', () => {
     expect((must(view, 'page').container.querySelector('input[type=radio]:checked') as HTMLInputElement).value).toBe(
       'debian',
     );
-    await interact(() => button('I use Nix').click());
+    await interact(() =>
+      (must(view?.container.querySelector('[data-start-nix] [role=switch]'), 'the Nix switch') as HTMLElement).click(),
+    );
     expect(JSON.parse(rig.local.held.get(START_STATE_KEY) ?? '')).toEqual({
       v: 1,
       step: 'computer',
@@ -211,8 +214,11 @@ describe('step 2, Install, on a computer', () => {
     const rig = setup({ tag: 'v5.0.1', userAgent: UBUNTU_UA });
     await open(rig, '/start?step=install');
     const text = must(view, 'page').container.textContent ?? '';
-    expect(text).toContain('Run this on your Ubuntu or Debian computer');
-    expect(text).toContain('Open a terminal on this computer and paste this line.');
+    expect(text).toContain('Install it on your Ubuntu or Debian computer');
+    expect(text).toContain('Open a terminal there and paste this line.');
+    // one thing that is always true: a browser cannot tell whether this is that computer
+    expect(text).not.toContain('this computer');
+    expect(text).not.toContain('that computer');
     expect(text).toContain(
       'wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5.0.1/install.sh | VERSION=v5.0.1 sh',
     );
@@ -226,15 +232,16 @@ describe('step 2, Install, on a computer', () => {
     expect(rig.moves).toEqual(['/start?step=pair']);
   });
 
-  it('says "that computer" when another kind is chosen than the one this browser runs on', async () => {
+  it('says the same for another kind than this browser runs on, and for a Windows browser: never "this computer"', async () => {
     const rig = setup({
-      userAgent: UBUNTU_UA,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'fedora', nix: false }) },
     });
     await open(rig, '/start?step=install');
     const text = must(view, 'page').container.textContent ?? '';
-    expect(text).toContain('Run this on that computer');
-    expect(text).toContain('Open a terminal on that computer and paste this line.');
+    expect(text).toContain('Install it on your Fedora computer');
+    expect(text).toContain('Open a terminal there and paste this line.');
+    expect(text).not.toContain('this computer');
     expect(text).toContain('curl -fsSL --connect-timeout 30 --max-time 600');
   });
 
@@ -242,7 +249,7 @@ describe('step 2, Install, on a computer', () => {
     const release = setup({ tag: 'v5.0.1', userAgent: MAC_UA });
     await open(release, '/start?step=install');
     expect(view?.container.textContent).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
-    expect(view?.container.textContent).toContain('Run this on your Mac');
+    expect(view?.container.textContent).toContain('Install it on your Mac');
     expect(view?.container.textContent).toContain('It installs Ferretry. The next step starts it.');
     expect(progressText()).toBe('Step 2 of 4 · Install — next: Start');
     await view?.unmount();
@@ -254,16 +261,47 @@ describe('step 2, Install, on a computer', () => {
     expect(progressText()).toBe('Step 2 of 3 · Install — next: Pair');
   });
 
-  it('keeps "Something wrong?" closed, short and from the installer and INSTALLATION.md only', async () => {
-    const rig = setup({ tag: 'v5.0.1', userAgent: MAC_UA });
-    await open(rig, '/start?step=install');
-    const details = must(view?.container.querySelector('details[data-start-trouble]'), 'the troubleshooting');
-    expect(details.hasAttribute('open')).toBe(false);
-    expect(details.querySelector('summary')?.textContent).toBe('Something wrong?');
-    expect(details.querySelectorAll('li').length).toBeLessThanOrEqual(4);
-    expect(details.textContent).toContain('fy: command not found');
-    expect(details.textContent).toContain('xattr -d com.apple.quarantine "$(command -v fy)"');
-    expect(details.textContent).toContain("That is your computer's own. Ferretry never sees it.");
+  it('keeps "Something wrong?" closed, short, with the fetching program first and only the entries that are true for the line', async () => {
+    const trouble = async (options: Parameters<typeof setup>[0]) => {
+      const rig = setup(options);
+      await open(rig, '/start?step=install');
+      const details = must(view?.container.querySelector('details[data-start-trouble]'), 'the troubleshooting');
+      expect(details.hasAttribute('open')).toBe(false);
+      expect(details.querySelector('summary')?.textContent).toBe('Something wrong?');
+      expect(details.querySelectorAll('li').length).toBeLessThanOrEqual(4);
+      expect(details.textContent).toContain("That is your computer's own. Ferretry never sees it.");
+      expect(details.textContent).toContain('fy: command not found');
+      const text = details.textContent ?? '';
+      await view?.unmount();
+      return text;
+    };
+    // Ubuntu or Debian fetch with wget; the others with curl; the Mac's quarantine entry only where the line is the script
+    expect(await trouble({ tag: 'v5.0.1', userAgent: UBUNTU_UA })).toContain('wget: command not found');
+    const ubuntu = await trouble({ tag: 'v5.0.1', userAgent: UBUNTU_UA });
+    expect(ubuntu).toContain('sudo apt install wget');
+    expect(ubuntu).not.toContain('curl: command not found');
+    expect(ubuntu).not.toContain('xattr');
+    const fedora = await trouble({
+      tag: 'v5.0.1',
+      local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'fedora', nix: false }) },
+    });
+    expect(fedora).toContain('curl: command not found');
+    expect(fedora).not.toContain('wget');
+    // the cask clears the quarantine by itself, and fetches nothing
+    const cask = await trouble({ tag: 'v5.0.1', userAgent: MAC_UA });
+    expect(cask).not.toContain('xattr');
+    expect(cask).not.toContain('curl: command not found');
+    // the preview gives a Mac the script: it fetches with curl and the quarantine entry applies
+    const script = await trouble({ tag: undefined, userAgent: MAC_UA });
+    expect(script).toContain('curl: command not found');
+    expect(script).toContain('xattr -d com.apple.quarantine "$(command -v fy)"');
+    // a Nix line needs neither program
+    const nix = await trouble({
+      tag: 'v5.0.1',
+      local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'debian', nix: true }) },
+    });
+    expect(nix).not.toContain('wget');
+    expect(nix).not.toContain('curl');
   });
 });
 
@@ -350,7 +388,7 @@ describe('where the stepper is', () => {
       local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'fedora', nix: false }) },
     });
     await open(rig, '/start');
-    expect(view?.container.textContent).toContain('Run this on');
+    expect(view?.container.textContent).toContain('Install it on your Fedora computer');
     expect(progressText()).toBe('Step 2 of 3 · Install — next: Pair');
   });
 
@@ -363,6 +401,32 @@ describe('where the stepper is', () => {
     await view?.unmount();
     const damaged = setup({ local: { [START_STATE_KEY]: '{oops' } });
     await open(damaged, '/start?step=nowhere');
+    expect(view?.container.textContent).toContain('Which computer will Ferretry run on?');
+  });
+
+  it("writes the kept step when the browser's Back moves the step, so a reload at the bare /start does not jump forward again", async () => {
+    const rig = setup({
+      tag: 'v5.0.1',
+      userAgent: UBUNTU_UA,
+      local: { [START_STATE_KEY]: JSON.stringify({ v: 1, step: 'install', computer: 'debian', nix: false }) },
+    });
+    let address = AT('/start?step=install');
+    const Page = rig.Page;
+    const shell = deviceViewHarness({
+      plugin: 'access',
+      fragments: half.shell.fragments ?? [],
+      screens: [{ id: 'pair', path: '/pair' }],
+      href: '/pair',
+    });
+    view = await mount(
+      <shell.Harness place="daemonless" screen="pair">
+        <Page {...props(address, rig.moves)} location={() => address} />
+      </shell.Harness>,
+    );
+    expect(JSON.parse(rig.local.held.get(START_STATE_KEY) ?? '').step).toBe('install');
+    address = AT('/start');
+    await interact(() => window.dispatchEvent(new Event('popstate')));
+    expect(JSON.parse(rig.local.held.get(START_STATE_KEY) ?? '').step).toBe('computer');
     expect(view?.container.textContent).toContain('Which computer will Ferretry run on?');
   });
 
@@ -437,7 +501,7 @@ describe('step 4, Pair', () => {
     expect(rig.inputs[0]).toMatchObject({ code: FAKE_CODE });
     expect(rig.local.held.has(START_STATE_KEY)).toBe(false);
     expect(rig.session.held.get(WALKED_STEPS_KEY)).not.toContain(FAKE_CODE);
-    expect(takeWalkedSteps(rig.session)).toEqual(['Computer', 'Install', 'Pair']);
+    expect(readWalkedSteps(rig.session)).toEqual(['Computer', 'Install', 'Pair']);
     for (const value of [...rig.local.held.values(), ...rig.session.held.values()])
       expect(value).not.toContain(FAKE_CODE);
     expect(loads.at(-1)).toBe(`/d/${DAEMON}`);

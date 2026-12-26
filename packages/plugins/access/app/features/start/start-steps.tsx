@@ -5,9 +5,16 @@
  * other computer's terminal, so nothing here claims a check it did not make: the way on is the person's own press ("I've run it").
  * What is said about the installer is what `scripts/release/install.sh` and INSTALLATION.md say; a sentence they do not carry is not here.
  */
-import { ChoiceCards, type StepPageBack, StepPageFrame, type StepProgressProps } from '@ferretry/app';
+import {
+  ChoiceCards,
+  SettingRow,
+  SettingSwitch,
+  type StepPageBack,
+  StepPageFrame,
+  type StepProgressProps,
+} from '@ferretry/app';
 import { Button, CopyButton, type ClipboardWriter } from '@ferretry/app/ui';
-import { type ComputerId, installPlan, START_COMMAND } from '@ferretry/std';
+import { type ComputerId, type InstallPlan, installPlan, START_COMMAND } from '@ferretry/std';
 import { Apple, Laptop, Server, Terminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CommandBlock } from '../../components/command-block.tsx';
@@ -65,15 +72,34 @@ export function Troubleshooting({ entries }: { readonly entries: readonly Troubl
 
 const code = (text: string): ReactNode => <code className="font-mono text-fg">{text}</code>;
 
-/** The install step's entries; each is from INSTALLATION.md or the installer's own words. */
-const installTrouble = (computer: ComputerId): readonly Trouble[] => [
+/**
+ * The install step's entries (at most four); each is from INSTALLATION.md or the installer's own words. The program that fetches the
+ * installer comes first, and only where the line IS the script: Ubuntu or Debian fetch with wget, the others with curl. The Mac's
+ * quarantine entry is only for the script too, since the cask clears it by itself. A Nix line needs neither.
+ */
+const installTrouble = (computer: ComputerId, plan: InstallPlan): readonly Trouble[] => [
+  ...(!plan.install.includes('install.sh')
+    ? []
+    : computer === 'debian'
+      ? [
+          {
+            question: 'wget: command not found',
+            answer: <>Run {code('sudo apt install wget')}, then paste the line again.</>,
+          },
+        ]
+      : [
+          {
+            question: 'curl: command not found',
+            answer: <>Install curl with your package manager, then paste the line again.</>,
+          },
+        ]),
   {
     question: 'fy: command not found',
     answer: (
       <>The installer says when its folder is not on your PATH and how to add it. Open a new terminal after that.</>
     ),
   },
-  ...(computer === 'mac'
+  ...(computer === 'mac' && plan.install.includes('install.sh')
     ? [
         {
           question: 'Your Mac says it cannot open fy',
@@ -133,11 +159,12 @@ export function ComputerStep({ progress, back, computer, nix, onComputer, onNix,
             ...(card.line === undefined ? {} : { line: card.line }),
           }))}
         />
-        <div>
-          <Button variant="quiet" size="sm" aria-pressed={nix} onClick={() => onNix(!nix)} data-start-nix="">
-            {nix ? 'I use Nix (on)' : 'I use Nix'}
-          </Button>
-        </div>
+        <ul className="kt-groupcard kt-groupcard--flat m-0 list-none p-0" data-start-nix="">
+          <SettingRow
+            name="I use Nix"
+            control={labelId => <SettingSwitch checked={nix} onChange={onNix} labelledBy={labelId} />}
+          />
+        </ul>
         <p className="m-0 text-meta text-muted">Windows: Ferretry does not run there yet.</p>
       </div>
     </StepPageFrame>
@@ -150,8 +177,6 @@ export interface InstallStepProps extends StepProps {
   readonly tag: string | undefined;
   /** What this browser is: a phone cannot hand a line to the other computer, so it shows the short address instead. */
   readonly device: DeviceKind;
-  /** Whether this browser is on the kind of computer that was chosen ("this computer" rather than "that computer"). */
-  readonly sameKind: boolean;
   /** The short address to open on the other computer: this page's own host and /start. */
   readonly address: string;
   readonly write: ClipboardWriter;
@@ -166,7 +191,7 @@ const WHAT_HAPPENS_ONLY_INSTALLS = 'It installs Ferretry. The next step starts i
 
 /** Step 2. ONE command and Copy on a computer; on a phone the short address to open there, and the line only as the second way. */
 export function InstallStep(props: InstallStepProps) {
-  const { progress, back, computer, nix, tag, device, sameKind, address, write, share, onNext } = props;
+  const { progress, back, computer, nix, tag, device, address, write, share, onNext } = props;
   const plan = installPlan(computer, nix, tag);
   const script = plan.start === undefined;
   const phone = device === 'mobile';
@@ -215,7 +240,7 @@ export function InstallStep(props: InstallStepProps) {
           <p className="m-0 text-meta text-muted">
             {script ? 'It ends with a QR code. Then come back here and scan it.' : WHAT_HAPPENS_ONLY_INSTALLS}
           </p>
-          <Troubleshooting entries={installTrouble(computer)} />
+          <Troubleshooting entries={installTrouble(computer, plan)} />
         </div>
       </StepPageFrame>
     );
@@ -223,8 +248,8 @@ export function InstallStep(props: InstallStepProps) {
   return (
     <StepPageFrame
       page="start-install"
-      title={sameKind ? `Run this on ${yourComputer(computer)}` : 'Run this on that computer'}
-      line={`Open a terminal on ${sameKind ? 'this' : 'that'} computer and paste this line.`}
+      title={`Install it on ${yourComputer(computer)}`}
+      line="Open a terminal there and paste this line."
       pose="sit"
       progress={progress}
       {...(back === undefined ? {} : { back })}
@@ -242,7 +267,7 @@ export function InstallStep(props: InstallStepProps) {
             WHAT_HAPPENS_ONLY_INSTALLS
           )}
         </p>
-        <Troubleshooting entries={installTrouble(computer)} />
+        <Troubleshooting entries={installTrouble(computer, plan)} />
       </div>
     </StepPageFrame>
   );

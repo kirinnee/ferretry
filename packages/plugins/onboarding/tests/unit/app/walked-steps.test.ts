@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { rememberWalkedSteps, WALKED_STEPS_KEY, type WalkedStorage } from '@ferretry/std';
 import { EMPTY_LEDGER, flattenFlow, type PairedDaemon } from '../../../app/lib/index.ts';
 import { pagesOf, progressOf } from '../../../app/features/setup-flow/flow-model.ts';
-import { forgetWalkedSteps, walkedStepsOnce, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
+import { walkedStepsNow, withWalkedSteps } from '../../../app/features/setup-flow/walked-steps.ts';
 import { fakeDaemon } from '../../fixtures/fake-steps/index.ts';
 
 const memory = (): WalkedStorage & { readonly held: Map<string, string> } => {
@@ -21,8 +21,6 @@ const flow = flattenFlow({ journey: 'add-daemon', target: A, daemons: [daemon()]
 const pages = pagesOf(flow);
 const none = new Set<string>();
 const own = progressOf(flow, pages, none, none, pages[0]?.key ?? '');
-
-afterEach(() => forgetWalkedSteps());
 
 describe('the setup bar after a pairing from the /start stepper', () => {
   test('begins with the steps already walked, counted as done in front of its own', () => {
@@ -45,19 +43,23 @@ describe('the setup bar after a pairing from the /start stepper', () => {
     expect(withWalkedSteps(undefined, ['Computer'])).toBeUndefined();
   });
 
-  test('takes the labels from the tab once, keeps them for this document, and forgets them on request', () => {
+  test('reads the labels from the tab on every render and keeps them in storage, so a reload or a sign-in inside the setup loses none', () => {
     const storage = memory();
     rememberWalkedSteps(storage, ['Computer', 'Install', 'Pair']);
-    expect(walkedStepsOnce(storage)).toEqual(['Computer', 'Install', 'Pair']);
-    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(false);
-    // a later render of the same flow reads the kept ones, not the emptied storage
-    expect(walkedStepsOnce(storage)).toEqual(['Computer', 'Install', 'Pair']);
-    forgetWalkedSteps();
-    expect(walkedStepsOnce(storage)).toEqual([]);
+    for (let render = 0; render < 3; render += 1)
+      expect(walkedStepsNow(storage)).toEqual(['Computer', 'Install', 'Pair']);
+    expect(storage.held.has(WALKED_STEPS_KEY)).toBe(true);
+    // "Step 5 of 9" stays 5 of 9 on the page after a leave-and-return
+    const first = withWalkedSteps(own, walkedStepsNow(storage));
+    const again = withWalkedSteps(own, walkedStepsNow(storage));
+    expect(again).toEqual(first);
   });
 
-  test('is nothing for a setup opened any other way', () => {
-    expect(walkedStepsOnce(memory())).toEqual([]);
-    expect(walkedStepsOnce(undefined)).toEqual([]);
+  test('is nothing after ten minutes, and for a setup opened any other way', () => {
+    const old = memory();
+    rememberWalkedSteps(old, ['Computer', 'Pair'], Date.now() - 11 * 60_000);
+    expect(walkedStepsNow(old)).toEqual([]);
+    expect(walkedStepsNow(memory())).toEqual([]);
+    expect(walkedStepsNow(undefined)).toEqual([]);
   });
 });
