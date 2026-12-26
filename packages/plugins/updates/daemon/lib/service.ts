@@ -45,7 +45,7 @@ export const UPDATE_BACKSTOP_INTERVAL_MS = 15 * 60_000;
 export const UPDATE_REPORT_TIMEOUT_MS = 15 * 60_000;
 
 /** How long a daemon has run before its build counts as a good one, and an update may delete copies from before it. */
-export const SETTLED_MS = 10 * 60_000;
+const SETTLED_MS = 10 * 60_000;
 
 type DaemonUpdateCode = (typeof DAEMON_UPDATE_CODES)[keyof typeof DAEMON_UPDATE_CODES];
 

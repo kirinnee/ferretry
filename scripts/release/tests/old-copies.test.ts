@@ -279,9 +279,11 @@ describe('what is never touched', () => {
     const live = it.copy(1, 90 * DAY);
     for (const n of [2, 3, 4, 5]) it.copy(n, 2 * DAY);
     rmSync(it.home, { recursive: true });
+    it.markLast(live);
     symlinkSync(join(it.user, live), it.home);
-    expect(it.run().err).toContain(`Left alone: ${live} is not the copy its mark names`);
-    expect(it.beside()).toContain(live);
+    const before = it.beside();
+    it.run();
+    expect(it.beside()).toEqual(before);
     expect(readFileSync(join(it.user, live, 'state/board'), 'utf8')).toBe('old data');
   });
 
