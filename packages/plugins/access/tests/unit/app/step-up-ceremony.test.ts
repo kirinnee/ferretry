@@ -18,7 +18,6 @@ import {
   unlockCeremony,
   stepUpCeremony,
 } from '../../../app/lib/step-up-ceremony.ts';
-import { HOSTED_APP_ORIGIN } from '../../../contract/index.ts';
 import type { StepUpClient } from '../../../app/lib/step-up-client.ts';
 
 const ORIGIN = 'https://ferretry.pages.dev';
@@ -222,12 +221,11 @@ describe('the sentence for a failed ceremony', () => {
     );
   });
 
-  it('should name this copy and the hosted address the machine does serve, and offer no setting that does not exist', () => {
+  it('should guess no address for a machine that refuses this one, and offer no setting that does not exist', () => {
     const sentence = describeStepUpFailure('https://elsewhere.example.test')(
       new FyHttpError('refused', 403, 'step_up_origin_not_allowed'),
     );
-    should(sentence).containEql('https://elsewhere.example.test');
-    should(sentence).containEql(HOSTED_APP_ORIGIN);
+    should(sentence).equal('This machine takes passkeys only on its own app address.');
     should(sentence).not.containEql('corsOrigins');
   });
 

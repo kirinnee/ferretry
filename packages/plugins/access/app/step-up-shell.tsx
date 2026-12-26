@@ -59,6 +59,7 @@ import {
 import {
   describeStepUpFailure,
   firstPasskeyOffer,
+  otherAddressOffer,
   ownerCommandOffer,
   stepUpCeremony,
   unlockCeremony,
@@ -153,6 +154,8 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
     describe: describeStepUpFailure(ports.origin),
     // A device with no passkey and no window is told the owner's exact command, whichever prompt it meets first.
     ownerCommand: ownerCommandOffer(client),
+    // A page at another address than the machine's can do neither: the prompt says that first, and leads there.
+    otherAddress: otherAddressOffer(client, ports.origin),
     // A device with no passkey, inside its window, adds one in place and then confirms with it.
     firstPasskey: firstPasskeyOffer(client),
     // A screen offering that first passkey in place already: nothing unpressed pops over it.
@@ -169,6 +172,8 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
     // A device with no passkey, inside its window, is offered to set one up rather than sent elsewhere.
     firstPasskey: firstPasskeyOffer(client),
     ownerCommand: ownerCommandOffer(client),
+    // A page at another address than the machine's can do neither: the prompt says that first, and leads there.
+    otherAddress: otherAddressOffer(client, ports.origin),
     held: inlinePasskeyOffered,
     // The machine's own number, read once as the prompt opens (an exempt route, so it answers before an unlock).
     scope: async daemon => {

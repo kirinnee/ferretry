@@ -16,7 +16,7 @@ import {
   passkeyAddedNotice,
   relyingPartyIdFor,
   type StepUpCaller,
-  StepUpService,
+  type StepUpService,
   type StoredPasskey,
   type UnlockLedgerPort,
 } from '../../../../daemon/lib/step-up/index.ts';
@@ -166,6 +166,22 @@ describe('StepUpService', () => {
           registrationClosesAt: new Date(PAIRED_AT_MS + PASSKEY_REGISTRATION_WINDOW_SECONDS * 1_000).toISOString(),
         },
       });
+    });
+
+    it('should say the one app address it takes a passkey for, the very one its check uses, and none when there are more', async () => {
+      // Arrange
+      const one = fixture({ origins: [ORIGIN] }).service;
+      const two = fixture({ origins: [ORIGIN, OTHER_ORIGIN] }).service;
+
+      // Act
+      const said = await one.view(remote());
+      const unsaid = await two.view(remote());
+
+      // Assert
+      should(said.ok && said.value.appOrigin).equal(ORIGIN);
+      should((await one.registrationOptions(remote(), ORIGIN)).ok).be.true();
+      should(await one.registrationOptions(remote(), OTHER_ORIGIN)).eql({ ok: false, refusal: 'origin-not-allowed' });
+      should(unsaid.ok && 'appOrigin' in unsaid.value).be.false();
     });
 
     it('should close the window once it lapses', async () => {

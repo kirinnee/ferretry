@@ -62,6 +62,7 @@ const mountNudge = async (
         storage={() => storage}
         {...(now === undefined ? {} : { now })}
         onOpenSecurity={() => opened.push('security')}
+        origin={() => 'https://app.example.test'}
       />,
     );
   });
@@ -85,6 +86,15 @@ describe('PasskeyNudge', () => {
     run(() => nudge.unmount());
   });
 
+  it("says nothing at another address than the machine takes passkeys at, and the usual line at the machine's own", async () => {
+    const other = await mountNudge(answering(view({ appOrigin: 'https://elsewhere.example.test' })), memory());
+    should(marked(other, 'data-passkey-nudge')).be.empty();
+    run(() => other.unmount());
+    const own = await mountNudge(answering(view({ appOrigin: 'https://app.example.test' })), memory());
+    should(marked(own, 'data-passkey-nudge')).have.length(1);
+    run(() => own.unmount());
+  });
+
   it('is a line, not a banner: it does not wait for the banner queue, and claims no turn in it', async () => {
     // Arrange
     const queue = new BannerQueue(() => undefined);
@@ -98,6 +108,7 @@ describe('PasskeyNudge', () => {
             createClient={answering(view())}
             storage={() => memory()}
             onOpenSecurity={() => undefined}
+            origin={() => 'https://app.example.test'}
           />
         </BannerQueueProvider>,
       );

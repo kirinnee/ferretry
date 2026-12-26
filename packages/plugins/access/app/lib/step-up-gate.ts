@@ -78,6 +78,11 @@ export interface StepUpPrompt {
    * command they run there, with this device's own name in it. Read once when the prompt opens.
    */
   readonly ownerCommand?: string;
+  /**
+   * The address this machine takes passkeys at, when this page is at another one: nothing pressed here can work, so
+   * the prompt leads there and offers neither a passkey nor the owner's command.
+   */
+  readonly otherAddress?: string;
 }
 
 /**
@@ -123,6 +128,8 @@ export interface StepUpGateDependencies {
   readonly firstPasskey?: (daemon: DaemonConnection) => Promise<boolean>;
   /** The owner's command when this device cannot add a passkey by itself, else nothing. Read once, like {@link firstPasskey}. */
   readonly ownerCommand?: (daemon: DaemonConnection) => Promise<string | undefined>;
+  /** The address the machine takes passkeys at when it is not this page's, else nothing. Read once, like {@link firstPasskey}. */
+  readonly otherAddress?: (daemon: DaemonConnection) => Promise<string | undefined>;
   /**
    * Whether a screen is offering this machine's first passkey in place right now (`inline-passkey-offer.ts`): then
    * nothing a person did not press raises this gate's prompt for it, until {@link StepUpGate.recheck} says it let go.
@@ -286,10 +293,15 @@ export class StepUpGate {
       const proof = this.#soleProof(prompt.daemon.daemonId);
       await this.#ceremony(prompt.daemon, proof?.act, proof?.subject);
     } catch (reason) {
+      // What the machine said WHILE the confirmation ran stays: its answer may be that nothing pressed here can work.
+      const shown = this.#prompt?.daemon.daemonId === prompt.daemon.daemonId ? this.#prompt : kept;
       this.#set({
-        ...kept,
+        ...shown,
         busy: false,
-        failure: this.deps.describe(reason, kept.ownerCommand === undefined ? {} : { ownerCommand: kept.ownerCommand }),
+        failure: this.deps.describe(
+          reason,
+          shown.ownerCommand === undefined ? {} : { ownerCommand: shown.ownerCommand },
+        ),
       });
       return;
     }
@@ -401,6 +413,11 @@ export class StepUpGate {
       void this.#whileShown(waiting, () => owner(waiting.daemon)).then(ownerCommand =>
         ownerCommand === undefined ? undefined : this.#adopt(waiting, { ownerCommand }),
       );
+    const elsewhere = this.deps.otherAddress;
+    if (elsewhere !== undefined)
+      void this.#whileShown(waiting, () => elsewhere(waiting.daemon)).then(otherAddress =>
+        otherAddress === undefined ? undefined : this.#adopt(waiting, { otherAddress }),
+      );
   }
 
   /** `read`, tried up to three times a second apart while `waiting`'s prompt is on screen; `undefined` if none answered. */
@@ -422,7 +439,7 @@ export class StepUpGate {
   }
 
   /** What the machine said about this prompt, if its prompt is still the one on screen. */
-  #adopt(waiting: Waiting, said: Pick<StepUpPrompt, 'scope' | 'firstPasskey' | 'ownerCommand'>): void {
+  #adopt(waiting: Waiting, said: Pick<StepUpPrompt, 'scope' | 'firstPasskey' | 'ownerCommand' | 'otherAddress'>): void {
     const prompt = this.#prompt;
     if (prompt?.daemon.daemonId !== waiting.daemon.daemonId || this.#waiting.get(waiting.daemon.daemonId) !== waiting)
       return;

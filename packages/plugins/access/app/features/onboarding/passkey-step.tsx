@@ -78,6 +78,7 @@ export function PasskeyStep({
   const [failure, setFailure] = useState<string | null>(null);
 
   const canRun = supported();
+  const page = origin();
   useEffect(() => {
     if (step === undefined) return;
     // A TEST BUILD HAS NO PASSKEY: the step is never offered, and the machine is not asked about one.
@@ -94,7 +95,7 @@ export function PasskeyStep({
       .then(({ client, view }) => {
         if (!current) return;
         if (view.passkeys.length > 0) step.skip('already-set');
-        else if (!firstWindowOpen(view)) step.skip('not-needed');
+        else if (!firstWindowOpen(view, page)) step.skip('not-needed');
         else {
           setOffer({ client, view });
           step.ready();
@@ -107,7 +108,7 @@ export function PasskeyStep({
     return () => {
       current = false;
     };
-  }, [canRun, connection, createClient, deadlineMs, schedule, skipped, step]);
+  }, [canRun, connection, createClient, deadlineMs, page, schedule, skipped, step]);
 
   // While the buttons show, this machine's own prompts hold back: the same offer must not pop up over them, unasked.
   const holdsMachine = offer !== null && connection !== undefined && !(added && !unlockPending);
