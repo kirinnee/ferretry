@@ -16,6 +16,22 @@ const agendaPagePath = (daemonId: string): string => `${daemonHomeHref(daemonId)
 const FROM_CHAT = 'from=chat';
 export const openedFromChat = (search: string): boolean => new URLSearchParams(search).get('from') === 'chat';
 
+/** Which chat an item's address goes back to when the items after the first one are of other ferrets: the one it all began in. */
+const CHAT = 'chat';
+export const chatOpenedFrom = (search: string, ferret: string | undefined): string | undefined =>
+  openedFromChat(search) ? (new URLSearchParams(search).get(CHAT) ?? ferret) : undefined;
+
+/** The search of the NEXT item's address: the place or the chat the owner came from goes along. */
+export const searchForNext = (search: string, ferret: string | undefined): string => {
+  const chat = chatOpenedFrom(search, ferret);
+  const next = new URLSearchParams(search);
+  // The item itself is in the path of its own page.
+  next.delete('ask');
+  if (chat !== undefined) next.set(CHAT, chat);
+  const said = next.toString();
+  return said === '' ? '' : `?${said}`;
+};
+
 export interface AgendaLinks {
   /** A ferret's chat; the Agenda page when Conversation is not installed. */
   readonly chat: (daemonId: string, ferret: string) => string;

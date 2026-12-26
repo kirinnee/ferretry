@@ -34,23 +34,16 @@ import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
-import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
+import { forgetKept, peekKept, putKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
-import {
-  type AgendaRound,
-  type AgendaRoundReply,
-  answerAgendaRound,
-  readAgendaRound,
-  roundMatch,
-  takesWords,
-} from '../../lib/agenda-round.ts';
-import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey, closedSentence } from '../../lib/change-words.ts';
+import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from '../../lib/agenda-round.ts';
+import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { mayHaveArrived } from '../../lib/agenda-call.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
-import type { AnswerOutcome } from '../../lib/ask-answers.ts';
+import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
+import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered, noteApproved } from '../../lib/answered-notice.ts';
+import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
 import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
 import {
@@ -65,6 +58,7 @@ import {
 } from '../../lib/ask-answer.ts';
 import { pacificMoment } from '../../lib/ask-time.ts';
 import { heldChangeHref, isHeldChange, OPEN_HELD_LABEL } from '../../lib/held-change.ts';
+import { backAt } from '../../lib/later-times.ts';
 import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   aboutOf,
@@ -110,6 +104,7 @@ import { GivenAnswers } from './given-answers.tsx';
 import { UnsentWords } from './unsent-words.tsx';
 import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
+import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
 
 /** Where an answer stands on this page. */
@@ -127,6 +122,11 @@ export interface AskPageProps {
   readonly ask: string;
   /** Where the X goes. */
   readonly onBack: () => void;
+  /**
+   * Called AT the press of an answer or a Later, while the item still stands in its list, and answers where the page goes: called once the
+   * act is on this device. Without it an answer goes back (`onBack`) and a Later stays, with its Change and Undo.
+   */
+  readonly onAnswering?: (() => () => void) | undefined;
   /** Sort quickly: the deck this page is a card of (`features/deck`). Without it the page is exactly the page. */
   readonly deck?: AskDeckSeam | undefined;
   /** Sort quickly: Skip goes on to the next item and sends nothing. On its own the page's Skip is the way back. */
@@ -200,7 +200,15 @@ interface LaterState {
   readonly busy: boolean;
 }
 
-export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back to the agenda', deck }: AskPageProps) {
+export function AskPage({
+  runtime,
+  ask: id,
+  onBack,
+  onAnswering,
+  onSkip,
+  closeLabel = 'Back to the agenda',
+  deck,
+}: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
   const { navigate } = useRouter();
@@ -210,9 +218,9 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   }, [runtime]);
   /** The words typed where no composer can take them (see the header). */
   // On the device too (a reload keeps what he typed): it is emptied below when the machine has taken the answer.
-  const [text, setText] = useKept<string>(runtime.store, `${runtime.connection.daemonId}/${id}/words`, {
-    persist: true,
-  });
+  const [fresh] = useFresh(() => deck === undefined && ledHere());
+  const wordsKey = `${runtime.connection.daemonId}/${id}/words`;
+  const [text, setText] = useKept<string>(runtime.store, wordsKey, { persist: true });
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /** The words typed in the box under Change (the Board's plan and spec question): kept on this device, so a reload brings the box back as it was. */
   const changeKey = changeWordsKey(runtime.connection.daemonId, id);
@@ -228,8 +236,6 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const [changeHeld, setChangeHeld] = useState<{ readonly etag: string; readonly reply: AgendaRoundReply } | null>(
     null,
   );
-  /** The round of a send whose arrival is not known (a broken line): a later refusal as answered may be this device's own answer. */
-  const maybeSent = useRef<string | null>(null);
   /** The question under the buttons: brought into view when it appears (above the box, so a phone shows it). */
   const heldLine = useRef<HTMLParagraphElement | null>(null);
   /** This page saw the item open: a block that shows later was brought about by the item closing under the owner. */
@@ -248,6 +254,19 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
   const topicsOff = useTopicsOff(daemon);
+  const { answers: answersHere } = runtime;
+  /** An answer to this very item is on its way from this device (the page was opened again meanwhile): another press would answer it twice. */
+  const away = useSyncExternalStore(
+    answersHere.outbox.subscribe,
+    () => answersHere.onItsWay(daemon, id),
+    () => answersHere.onItsWay(daemon, id),
+  );
+  const refusals = useSyncExternalStore(
+    answersHere.outbox.subscribe,
+    answersHere.outbox.refusals,
+    answersHere.outbox.refusals,
+  );
+  const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
@@ -317,12 +336,13 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   // The ferret runs again: what was typed in the box of our own goes into its composer, so only one box ever holds the answer.
   const sending = phase.kind === 'sending';
   useEffect(() => {
-    if (!canType || sending || text === '') return;
+    // Words of an answer that is on its way are not typed anew: they come back into the box only when it is refused.
+    if (!canType || sending || away || text === '') return;
     const box = composer();
     if (box === null) return;
     box.replaceDraft([box.draft().trim(), text.trim()].filter(part => part !== '').join('\n\n'));
     setText(() => '');
-  }, [canType, composer, sending, setText, text]);
+  }, [canType, composer, sending, away, setText, text]);
   /**
    * WHAT IS IN THE BOX IS A QUESTION from the moment a part of the ask is asked about (or quoted) until the box is empty or the owner says
    * it is the answer: Send then sends a message. Kept with the words over the X, and no late receipt changes it.
@@ -419,50 +439,118 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       return;
     }
     noteApproved(shown.title);
-    onBack();
-  }, [shown, deck, onBack, composer, drawsComposer, usable]);
-  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
-    if (subject === undefined || giving.current) return;
-    if (deck?.onSending(id) === false) return;
+    // A card another plugin draws answers by its own route and waits for it; from then on it goes the way of every answer.
+    (onAnswering?.() ?? onBack)();
+  }, [shown, deck, onBack, onAnswering, composer, drawsComposer, usable]);
+  /**
+   * What goes along with an answer, by the key it is kept under on this device: a refusal puts it back, only a yes lets it go
+   * (`ask-answers.ts`). The words of the message box are kept too, for that box is emptied when the page leaves.
+   */
+  const alongWith = (keys: readonly string[], said: string): Readonly<Record<string, string>> => {
+    if (said !== '') putKept(runtime.store, wordsKey, said);
+    const all = said === '' ? keys : [...keys, wordsKey];
+    return Object.fromEntries(
+      all.map(key => [key, peekKept(runtime.store, key)] as const).filter(([, kept]) => kept !== ''),
+    );
+  };
+  /** The keys an open round keeps its half-filled answers under. */
+  const roundKeys = (held: AgendaRound): readonly string[] => [
+    itemDraftKey(daemon, id, currentRound(held)),
+    `${daemon}/${held.id}/form/${held.agenda.rounds.length}`,
+  ];
+  /** The words went with the answer: they leave the message box, unless something else was typed meanwhile. */
+  const emptyBox = (said: string): void => {
+    if (said === '') return;
+    const box = composer();
+    // The card or the page is gone at once: the cleared box is drawn first, so its saved draft is cleared too and never comes back.
+    if (box?.draft().trim() === said) flushSync(() => box.replaceDraft('', { focus: false }));
+  };
+  /**
+   * ONE PRESS, ONE ANSWER, NO WAITING: as soon as the answer is on this device the page goes on (the deck's next card, the next item, or
+   * back), and the machine hears it behind that. Only where this device can keep nothing the page waits for the machine and says so.
+   */
+  const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
+    // Asked for before the item leaves its list.
+    const go = deck === undefined ? (onAnswering?.() ?? onBack) : undefined;
+    const leave = (): void => {
+      if (deck !== undefined) {
+        deck.onSent(id, sent);
+        return;
+      }
+      noteAnswered(plainTitle(subject?.title ?? ''), sent);
+      if (here.current) go?.();
+    };
     giving.current = true;
     setHint(null);
-    setPressed(key);
     setPhase({ kind: 'sending' });
     try {
-      const outcome = await runtime.answers.give(daemon, subject, body);
-      // The words went with the answer: they leave the composer, unless something else was typed meanwhile or nobody knows they arrived.
-      const box = composer();
-      if (outcome === 'sent' && said !== '' && box?.draft().trim() === said) {
-        // The card or the page is gone at once: the cleared box is drawn first, so its saved draft is cleared too and never comes back.
-        flushSync(() => box.replaceDraft('', { focus: false }));
+      const posted = await post();
+      const landed = (outcome: AnswerOutcome): void => {
+        setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
+        reload();
+        setRoundTurn(turn => turn + 1);
+      };
+      if (posted.kept) {
+        emptyBox(said);
+        leave();
+        // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
+        posted.outcome
+          .then(outcome => {
+            if (!here.current) return;
+            landed(outcome);
+            setText(typed => (typed.trim() === said ? '' : typed));
+          })
+          .catch(() => undefined);
+        return;
       }
-      if (outcome === 'sent') setText(typed => (typed.trim() === said ? '' : typed));
-      // An older form's kept picks (its key is the form's own) go the same way, once the machine has said yes.
-      if (outcome === 'sent') forgetKept(runtime.store, `${daemon}/${id}/form`);
-      // Not needed, Skip and every other act the machine took also ends the round for good: what was kept for it leaves this device.
-      if (outcome === 'sent' && readyRound !== undefined) {
-        forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(readyRound)));
-        forgetKept(runtime.store, `${daemon}/${readyRound.id}/form/${readyRound.agenda.rounds.length}`);
-      }
-      setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
-      reload();
-      // The machine has it. In a deck the deck moves on (its own bar says what was sent); on its own the page leaves by itself, and the
-      // place it goes back to says what was sent. A doubt stays, with its sentence.
+      const outcome = await posted.outcome;
+      landed(outcome);
       if (outcome === 'sent') {
-        if (deck !== undefined) deck.onSent(id, sent);
-        else {
-          noteAnswered(sent);
-          if (here.current) onBack();
-        }
+        emptyBox(said);
+        setText(typed => (typed.trim() === said ? '' : typed));
+        leave();
       } else deck?.onUnknown(id);
     } catch (failure) {
       deck?.onRefused(id);
+      // Nothing is in flight any more: the same button can be pressed again, and what is on screen is read afresh (a rewrite is why an answer is refused).
+      setPressed(null);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
-      // A changed ask is a usual reason for a refusal: what is on screen is read afresh.
+      runtime.answers.seen(daemon, id);
       reload();
+      setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
     }
+  };
+  // The machine did not take the last answer to this item (it was refused after the page had gone on, or before a reload): the page says why
+  // where the owner reads it, his words and picks are in it again, and from then on he has seen it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per refusal
+  useEffect(() => {
+    if (refusal === undefined || giving.current) return;
+    setPressed(null);
+    setPhase({ kind: 'refused', message: refusal.message });
+    setText(() => peekKept(runtime.store, wordsKey));
+    runtime.answers.seen(daemon, id);
+    reload();
+    setRoundTurn(turn => turn + 1);
+  }, [refusal?.id]);
+  // It arrived while this page was open on it: what the item says now is read at once.
+  const wasAway = useRef(away);
+  useEffect(() => {
+    if (wasAway.current && !away) readAgain();
+    wasAway.current = away;
+  });
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>, said = '', sent?: Sent): Promise<void> => {
+    if (subject === undefined || giving.current) return;
+    if (deck?.onSending(id) === false) return;
+    setPressed(key);
+    // An older form's picks (its key is the form's own), and what an open round keeps: Not needed, Skip and every other act end it for good.
+    const keys = [`${daemon}/${id}/form`, ...(readyRound === undefined ? [] : roundKeys(readyRound))];
+    await deliver(
+      () => runtime.answers.post(daemon, subject, { route: 'act', body }, alongWith(keys, said)),
+      said,
+      sent,
+    );
   };
   /** Presses one answer with the words that are typed; an answer that needs words asks for them first, in the composer. */
   const press = (answer: AskAnswer): void => {
@@ -527,65 +615,21 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     setChangeHeld(null);
     setHeldPick(null);
     // A to-do's "Mark all as done" took the deck's lock when it was pressed (it waits for its ticks first): that lock is this send's.
-    if (!deckHeld.current && deck?.onSending(id) === false) return;
+    if (subject === undefined || (!deckHeld.current && deck?.onSending(id) === false)) return;
     deckHeld.current = false;
-    giving.current = true;
-    setHint(null);
     setPressed(reply.type === 'choice' ? reply.choice : reply.type);
-    setPhase({ kind: 'sending' });
-    try {
-      await answerAgendaRound(runtime.client, held, reply);
-      // The machine has TAKEN it: what was kept on this device for this round goes now, before the page leaves (an effect of a closing page may never run).
-      // Words answer alone: a half-filled form beside them stays kept, and the closed page shows it as not sent.
-      if (said === undefined) {
-        forgetKept(runtime.store, itemDraftKey(daemon, id, currentRound(held)));
-        forgetKept(runtime.store, `${daemon}/${held.id}/form/${held.agenda.rounds.length}`);
-      } else {
-        const box = composer();
-        // Cleared and drawn before the page is gone, so the saved draft goes too and never comes back; anything typed meanwhile stays.
-        if (box?.draft().trim() === said) flushSync(() => box.replaceDraft('', { focus: false }));
-        setText(typed => (typed.trim() === said ? '' : typed));
-      }
-      // Only a Change takes the words with it; any other pick leaves them, and the closed page shows them as not sent.
-      if (reply.type === 'choice' && asksForWords({ raiser: subject?.raiser }, reply.choice)) {
-        forgetKept(runtime.store, changeKey);
-        forgetKept(runtime.store, openKey);
-        setChangeWords(() => '');
-        setOpenFlag(() => '');
-      }
-      // An answer was taken and no words are left: the open/closed mark goes too.
-      if (changeWords.trim() === '') {
-        forgetKept(runtime.store, openKey);
-        setOpenFlag(() => '');
-      }
-      maybeSent.current = null;
-      setPhase({ kind: 'sent', maybe: false });
-      reload();
-      setRoundTurn(turn => turn + 1);
-      // In a deck the deck moves on; on its own the page leaves by itself, only while it is still open on this item.
-      if (deck !== undefined) deck.onSent(id, roundSent(held, reply));
-      else {
-        noteAnswered(roundSent(held, reply));
-        if (here.current) onBack();
-      }
-    } catch (failure) {
-      // A refusal says its status; a line that broke without one leaves nobody knowing whether the machine took it.
-      if (mayHaveArrived(failure)) maybeSent.current = held.id;
-      if (mayHaveArrived(failure)) deck?.onUnknown(id);
-      else deck?.onRefused(id);
-      // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
-      setPressed(null);
-      // Another device answered first: its answer is said in the option's own words (never an id), read again from the round.
-      let message = wordsOf(failure);
-      if ((failure as { readonly code?: unknown } | null)?.code === 'closed') {
-        const again = await readAgendaRound(runtime.client, held.id).catch(() => undefined);
-        message = closedSentence(again, maybeSent.current === held.id);
-      }
-      setPhase({ kind: 'refused', message });
-      setRoundTurn(turn => turn + 1);
-    } finally {
-      giving.current = false;
-    }
+    // Only a Change takes its words with it; any other pick leaves them, and the closed page shows them as not sent. Words answer alone: a
+    // half-filled form beside them stays kept, and the closed page shows it as not sent.
+    const changes = reply.type === 'choice' && asksForWords({ raiser: subject.raiser }, reply.choice);
+    const keys = [
+      ...(said === undefined ? roundKeys(held) : []),
+      ...(changes ? [changeKey, openKey] : changeWords.trim() === '' ? [openKey] : []),
+    ];
+    await deliver(
+      () => runtime.answers.reply(daemon, subject, held, reply, alongWith(keys, said ?? '')),
+      said ?? '',
+      roundSent(held, reply),
+    );
   };
   /** Change on the Board's question: the box opens in place; the words already in the message box move into it, and no question comes. */
   const openChange = (): void => {
@@ -655,7 +699,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   if (open) sawItOpen.current = true;
   // Facts still on their way hold the answers back: a rewritten ask is never approved beside what the last version said.
   const sendable =
-    phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
+    !away && phase.kind !== 'sending' && phase.kind !== 'sent' && tabs.state !== 'reading' && later?.busy !== true;
   const who = ferretLabel(names, ferret);
   const drawn =
     shown === undefined || (from === undefined && shown.raiser !== 'mcp' && shown.raiser !== 'loops')
@@ -730,29 +774,42 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
   /**
-   * LATER from the clock or "…": sent at once through the page's own answers, never held back by the words in the box. The page stays,
-   * says when the item is back, and offers Change and Undo; a refusal or a doubt says so in words.
+   * LATER from the clock or "…": an answer like any other, never held back by the words in the box: the page goes on to the next item, and
+   * the line over that one says when this one is back. A frame with no next item (and a device that keeps nothing) keeps the page, which
+   * then offers Change and Undo; a refusal or a doubt says so in words.
    */
   /** Puts the item off until `until` (an instant), or brings it back (`null`): an agenda round by its own reply, the rest by the owner's snooze. */
-  const laterWith = async (until: string | null): Promise<AnswerOutcome> => {
-    if (subject === undefined) return 'maybe';
+  const laterWith = async (until: string | null): Promise<PostedAnswer> => {
     if (!agenda) return await laterAct(runtime, daemon, subject, undefined, until);
     if (readyRound === undefined) throw new Error('The item could not be read.');
     const seen = { round: readyRound, again: parked.current };
     // Set before it goes: a Later nobody knows about may have moved the etag too.
     if (until !== null) parked.current = true;
-    const outcome = await laterAct(runtime, daemon, subject, seen, until);
-    setRoundTurn(turn => turn + 1);
-    return outcome;
+    const posted = await laterAct(runtime, daemon, subject, seen, until);
+    posted.outcome.then(() => here.current && setRoundTurn(turn => turn + 1)).catch(() => undefined);
+    return posted;
   };
   const snooze = async (until: Date | null, keep: LaterState | null): Promise<void> => {
     // ONE ACT AT A TIME: an answer and a Later never travel together.
     if (subject === undefined || giving.current) return;
     giving.current = true;
+    const go = until === null || deck !== undefined ? undefined : onAnswering?.();
     setLaterNote(null);
     setLater(held => (held === null ? { at: until ?? new Date(), busy: true } : { ...held, busy: true }));
     try {
-      const outcome = await laterWith(until?.toISOString() ?? null);
+      const posted = await laterWith(until?.toISOString() ?? null);
+      if (until !== null && go !== undefined && posted.kept) {
+        // The Undo goes after the Later, never before it: only one that arrived can be undone.
+        noteLater(plainTitle(subject.title), backAt(until, new Date()), () =>
+          posted.outcome
+            .catch(() => undefined)
+            .then(() => laterWith(null))
+            .then(undone => undone.outcome),
+        );
+        if (here.current) go();
+        return;
+      }
+      const outcome = await posted.outcome;
       if (outcome === 'maybe') {
         // Nobody knows it arrived: only a Later the machine confirmed says "Back at"; this one says it is not sure.
         setLaterNote(NOT_SURE);
@@ -761,15 +818,21 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     } catch (failure) {
       setLater(keep === null ? null : { ...keep, busy: false });
       setLaterNote(wordsOf(failure));
+      runtime.answers.seen(daemon, id);
       reload();
     } finally {
       giving.current = false;
     }
   };
   /** Only a notice has no clock; an agenda round is put off by its own reply, which needs the round read and open. */
-  const canLater = putOff && sendable && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
-  /** Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. */
-  const deckLater: LaterAct | null = deck === undefined || !open || !canLater ? null : laterWith;
+  const takesLater = putOff && (!agenda || (readyRound !== undefined && roundIsOpen(readyRound)));
+  const canLater = takesLater && sendable;
+  /**
+   * Sort quickly: the one thing a swipe can do for this item, a Later the machine takes; `null` where it cannot. The deck holds its own
+   * lock, so an act on its way does not take it away: the Undo and the Change of that very Later go through it.
+   */
+  const deckLater: LaterAct | null =
+    deck === undefined || !open || !takesLater || tabs.state === 'reading' ? null : laterWith;
   const sure = shown !== undefined && sureOf === shown.version && sendable;
   const closeAsNotNeeded = (): void => {
     if (shown === undefined) return;
@@ -953,6 +1016,10 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         <p className="fy-ask-page__line" role="status">
           Sending…
         </p>
+      ) : away && open ? (
+        <p className="fy-ask-page__line" data-ask-away="" role="status">
+          Your answer is on its way.
+        </p>
       ) : null}
       {phase.kind === 'sent' ? (
         <p className="fy-ask-page__sent" data-ask-sent="" role="status">
@@ -1038,6 +1105,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       className="fy-page-fill fy-ask-page"
       data-ask={subject.id}
       data-ask-page=""
+      inert={fresh}
       onKeyDown={onKeyDown}
     >
       <article className="kt-panel fy-ask-sheet">
@@ -1059,6 +1127,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            {deck === undefined ? <PressedBefore /> : null}
             {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
             ) : null}
