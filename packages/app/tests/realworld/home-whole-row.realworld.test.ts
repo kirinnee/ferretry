@@ -10,7 +10,7 @@ import { settled, visualScene } from '../support/browser/index.ts';
 setDefaultTimeout(120_000);
 
 const sceneHost = visualScene({
-  entry: new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname,
+  entry: new URL('../integration/fixtures/mobile-scene.tsx', import.meta.url).pathname,
   shots: 'LOOK_PAGES',
 });
 
@@ -34,10 +34,16 @@ describe('Home on a phone (J15, J21)', () => {
               row.querySelector('.fy-need__title')?.parentElement) as HTMLElement;
             const box = row.getBoundingClientRect();
             const button = buttons[0] as HTMLElement | undefined;
+            // A button that ACTS ("Try again", `data-need-acts`) keeps its button: only a line whose one button OPENS is a whole row.
+            const opens =
+              buttons.length === 1 &&
+              button?.closest('[data-need-acts]') === null &&
+              !button?.hasAttribute('data-need-acts');
             const buttonStyle = button === undefined ? undefined : getComputedStyle(button);
             const pressed = button === undefined ? undefined : button.getBoundingClientRect();
             return {
               actions: buttons.length,
+              opens,
               rowHeight: Math.round(box.height),
               wordsHeight: Math.round(words.getBoundingClientRect().height),
               wordsLines: Math.round(
@@ -66,8 +72,8 @@ describe('Home on a phone (J15, J21)', () => {
       expect(read.bar).not.toBe('Home');
       expect(read.h1?.text).toBe(read.bar);
       expect(read.h1?.width, 'the heading under the bar is screen readers only').toBeLessThanOrEqual(1);
-      const single = read.rows.filter(row => row.actions === 1);
-      expect(single.length, 'there is a one-action line to look at').toBeGreaterThan(0);
+      const single = read.rows.filter(row => row.actions === 1 && row.opens);
+      expect(single.length, 'there is a line whose one button opens, to look at').toBeGreaterThan(0);
       for (const row of single) {
         expect(
           row.buttonWidth,
