@@ -78,7 +78,7 @@ export const plantTalk = async (home: string): Promise<void> => {
   await put('state/ferrets/tokens.json', `${JSON.stringify({ format: 1, tokens: [] })}\n`);
   await put(
     'config/plugins.yaml',
-    'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n  ferretry-harness: off\n',
+    'work: on\nplugins:\n  git-accounts: off\n  pulls: off\n  shells: off\n',
   );
   await put('config/runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
   await put('config/harness-claude-code.yaml', 'permissionMode: auto\nchannels: false\n');
@@ -128,6 +128,7 @@ export const fakeHarness = async (): Promise<FakeHarness> => {
     if (tool === 'tmux') tmux = found;
     await symlink(found, join(dir, tool));
   }
+  if (process.env.FY_WALK_FY !== undefined) await symlink(process.env.FY_WALK_FY, join(dir, 'fy'));
   await copyFile(new URL('./fake-claude.sh', import.meta.url).pathname, join(dir, 'claude'));
   await chmod(join(dir, 'claude'), 0o755);
   let busy = 0;
