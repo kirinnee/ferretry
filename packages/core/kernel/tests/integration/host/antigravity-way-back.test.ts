@@ -90,10 +90,12 @@ test('a home with two runtimes on the one machine sign-in: the build before star
     const files = async () =>
       await Promise.all(
         ['runtimes/agy.yaml', 'runtimes/agy-two.yaml', 'profiles/plain.yaml'].map(
-          async path => (await host.request('GET', `/v1/config/file?path=${path}`)).text,
+          async path => (await host.request('GET', `/v1/config/file?path=${path}`)).body,
         ),
       );
     const before = await files();
+    // A guard against comparing empty answers: every file was really read.
+    for (const text of before) expect(text.length).toBeGreaterThan(20);
     // The daemon is up and answers: the home was read, nothing was thrown away.
     const listed = await host.request('GET', '/v1/runtimes');
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
