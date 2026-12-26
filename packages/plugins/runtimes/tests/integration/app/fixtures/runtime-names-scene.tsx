@@ -26,7 +26,13 @@ const LOGINS = [
   loginView('login-codex-one', 'ready', { harness: 'codex', harnesses: ['codex'], email: 'one@studio.example' }),
   loginView('glm', 'ready', {
     store: 'environment',
-    environment: { preset: { id: 'zai', label: 'GLM / Z.ai', docs: 'https://example.test' } },
+    environment: {
+      preset: { id: 'zai', label: 'GLM / Z.ai', docs: 'https://example.test' },
+      variables: [],
+      quotaSource: 'none',
+      missingSecrets: [],
+      test: { available: false, reason: 'No test here.' },
+    },
   } as never),
 ];
 
