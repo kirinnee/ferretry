@@ -155,6 +155,21 @@ export class SpeakerGate {
       this.mode = 'active';
       this.session = start.session;
       this.lock = lockAt(this.parts.prints?.take(start.session), start.speakerLevel);
+      // THROWAWAY (the row R measurement; never merged): says which bars this stream's lock judges with (numbers only, never a word).
+      const t = this.lock.t;
+      this.parts.log.info('voice.stream.speaker', {
+        stream: this.parts.streamId,
+        began: true,
+        level: start.speakerLevel ?? 'normal',
+        rowR: process.env.FY_SPEAKER_ROW_R === '1',
+        meScore: t.meScore,
+        otherScore: t.otherScore,
+        loneScore: t.loneScore,
+        shortStrongScore: t.shortStrongScore,
+        stageTwoMidScore: t.stageTwoMidScore,
+        stageTwoLongScore: t.stageTwoLongScore,
+        bareStopScore: t.bareStopScore,
+      });
     }
   }
 
@@ -636,7 +651,10 @@ export class SpeakerGate {
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
     // The barge-in verdict: the first full window gives it (`unsure` at the lone bar); a later `other` moves to `me` only in `tie`.
     const first = this.windows.length === 1;
-    const me = seen.label === 'me' || (first && seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
+    // THROWAWAY (row R): the lone bar is the lock's own (its level's), not always `normal`'s.
+    const me =
+      seen.label === 'me' ||
+      (first && seen.label === 'unsure' && seen.score >= (this.lock?.t.loneScore ?? SPEAKER_THRESHOLDS.loneScore));
     if (first) this.verdict = { turn, verdict: me ? 'me' : 'other' };
     else this.tie();
   }

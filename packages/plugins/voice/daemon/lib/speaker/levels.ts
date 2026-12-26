@@ -22,9 +22,24 @@ const LEVELS: Readonly<Record<Exclude<SpeakerLevel, 'normal'>, Partial<LevelBars
   strict: { otherScore: 0.36, stageTwoMidScore: 0.48, stageTwoLongScore: 0.51 },
 };
 
+/**
+ * THROWAWAY (the row R measurement; never merged): with `FY_SPEAKER_ROW_R=1` the `loose` level is row R, ONE fixed set of bars measured
+ * once against `normal` and then thrown away. Every bar not named here stays `normal`'s (`bareStopScore` included).
+ */
+const ROW_R: Partial<SpeakerThresholds> = {
+  meScore: 0.36,
+  otherScore: 0.26,
+  loneScore: 0.3,
+  shortStrongScore: 0.4,
+  stageTwoMidScore: 0.35,
+  stageTwoLongScore: 0.42,
+};
+
 /** The bars of a level (`normal` when none is named). */
 export function barsOf(level: SpeakerLevel = 'normal'): SpeakerThresholds {
-  return level === 'normal' ? SPEAKER_THRESHOLDS : { ...SPEAKER_THRESHOLDS, ...LEVELS[level] };
+  if (level === 'normal') return SPEAKER_THRESHOLDS;
+  if (level === 'loose' && process.env.FY_SPEAKER_ROW_R === '1') return { ...SPEAKER_THRESHOLDS, ...ROW_R };
+  return { ...SPEAKER_THRESHOLDS, ...LEVELS[level] };
 }
 
 /**
