@@ -11,6 +11,7 @@ import { byHandAll, type ToolsView } from '../../../contract/index.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
+  byHandPlan,
   RESTARTED_WORDS,
   TIMED_OUT_WORDS,
   PAUSED_WORDS,
@@ -34,6 +35,7 @@ export function AskPage({
   words,
   asking,
   onRead,
+  onOver,
   read,
   onInstall,
   onWithout,
@@ -46,6 +48,8 @@ export function AskPage({
   readonly asking: boolean;
   readonly read: () => Promise<ToolsView>;
   readonly onRead: (view: ToolsView) => void;
+  /** The machine says the pause is over: the old "paused" of its last job no longer counts. */
+  readonly onOver: () => void;
   /** The password goes out with the one press and the field is empty at once. */
   readonly onInstall: (password: string | undefined) => void;
   /** "Go on without it": nothing is installed by Express. */
@@ -63,7 +67,7 @@ export function AskPage({
     toldByJob: jobPaused && pausedUntil === undefined ? job?.id : undefined,
     read,
     onRead,
-    onOver: () => undefined,
+    onOver,
   });
   const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -144,10 +148,16 @@ export function LinePage({
   const line = byHandAll(view, ['tmux']);
   const writer = useMemo(() => browserClipboardWriter(), []);
   const computer = view.password?.computer;
+  // With no command to run (no known package manager) the tools page's own words stand here, never "Run this:" over nothing.
+  const sentence = line === '' ? byHandPlan(view).words.find(entry => entry.id === 'tmux')?.line : undefined;
   return (
     <Page
       title="One line for you"
-      line={`No ferret can start without tmux. Run this in a terminal${computer === undefined ? '' : ` on ${computer}`}:`}
+      line={
+        line === ''
+          ? `No ferret can start without tmux.${sentence === undefined ? '' : ` ${sentence}`}`
+          : `No ferret can start without tmux. Run this in a terminal${computer === undefined ? '' : ` on ${computer}`}:`
+      }
       page="express.line"
       pose="think"
       back={{ onClick: onBack }}

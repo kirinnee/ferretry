@@ -5,13 +5,13 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ToolId, ToolsView } from '../../../contract/index.ts';
+import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
 import { useToolsApi } from '../host-tools/host-tools-panel.tsx';
 import { wordsOf } from './express-ops.ts';
 
 const POLL_MS = 2_000;
 
-export type Pressed = { readonly ok: true } | { readonly ok: false; readonly words: string };
+export type Pressed = { readonly ok: true; readonly job: InstallJob } | { readonly ok: false; readonly words: string };
 
 export interface ExpressTools {
   /** The last reading; undefined until the machine answered once (or when it never does: the page then says nothing about tools). */
@@ -23,6 +23,8 @@ export interface ExpressTools {
   readonly take: (view: ToolsView) => void;
   /** The one press: refused (the passkey was not given, or no right) is words, never a throw. */
   readonly press: (ids: readonly ToolId[], password?: string) => Promise<Pressed>;
+  /** The first read has come back (with a view, or without: the machine did not answer). */
+  readonly settled: boolean;
   /** A press is on its way to the machine. */
   readonly pressing: boolean;
 }
@@ -31,6 +33,7 @@ export function useExpressTools(client: PluginClient): ExpressTools {
   const { read, install } = useToolsApi(client);
   const [view, setView] = useState<ToolsView | undefined>();
   const [pressing, setPressing] = useState(false);
+  const [settled, setSettled] = useState(false);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -48,6 +51,8 @@ export function useExpressTools(client: PluginClient): ExpressTools {
       return next;
     } catch {
       return undefined;
+    } finally {
+      if (live.current) setSettled(true);
     }
   }, [read, take]);
   useEffect(() => {
@@ -65,7 +70,7 @@ export function useExpressTools(client: PluginClient): ExpressTools {
       try {
         const job = await install(ids, password);
         if (live.current) setView(old => (old === undefined ? old : { ...old, job }));
-        return { ok: true };
+        return { ok: true, job };
       } catch (cause) {
         return { ok: false, words: wordsOf(cause) };
       } finally {
@@ -74,5 +79,5 @@ export function useExpressTools(client: PluginClient): ExpressTools {
     },
     [install],
   );
-  return { view, refresh, read, take, press, pressing };
+  return { view, refresh, read, take, press, pressing, settled };
 }
