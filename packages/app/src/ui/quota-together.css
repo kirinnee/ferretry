@@ -52,11 +52,10 @@
   gap: 2px;
 }
 .fy-together__label {
-  overflow: hidden;
+  /* A heading is never cut: a long one wraps. */
+  overflow-wrap: anywhere;
   font-size: max(15px, var(--text-md));
   font-weight: var(--weight-strong);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .fy-together__stands {
   color: var(--muted);

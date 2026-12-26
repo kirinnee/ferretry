@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { LoginView } from '../../../contract/index.ts';
-import { QUOTA_TOGETHER_NOTE, quotaTogether } from '../../../contract/quota-together.ts';
+import { PAUSED_COUNTED, QUOTA_TOGETHER_NOTE, quotaTogether } from '../../../contract/quota-together.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 
 /** Sunday 2026-11-01, 10:00 AM in Los Angeles is 17:00 UTC (daylight time ended that morning, so PST: 18:00 UTC). */
@@ -239,7 +239,7 @@ describe('an old reading is not believed', () => {
     const fresh = claude('bea', 'bea', { used: 10, reset: NOW + DAY, five: 95, at: NOW - 4 * HOUR });
     const unknown = claude('cy', 'cy', { used: 10, reset: NOW + DAY, five: 95 });
     const kind = kindOf([old, fresh, unknown], 'claude');
-    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h: 5% left', '5 h: 5% left']);
+    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h is tighter', '5 h is tighter']);
   });
 
   it('reads the age of a provider reading from the provider, not from the login row', () => {
@@ -505,7 +505,8 @@ describe('the five hours', () => {
     const tight = claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 92, fiveReset: NOW + 100 * MIN });
     const loose = claude('bea', 'bea', { used: 50, reset: NOW + DAY, five: 20, fiveReset: NOW + 100 * MIN });
     const kind = kindOf([tight, loose], 'claude');
-    expect(kind.members[0]?.fiveHour).toBe('5 h: 8% left, refills in 1 h 40 min');
+    expect(kind.members[0]?.fiveHour).toBe('5 h, refills in 1 h 40 min');
+    expect(kind.members[0]?.fiveLeft).toBe(8);
     expect(kind.members[1]?.fiveHour).toBeUndefined();
     expect(kind.percent).toBe(70);
   });
@@ -520,7 +521,7 @@ describe('the five hours', () => {
 
   it('says no reset when the five hours have none', () => {
     const kind = kindOf([claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 95 })], 'claude');
-    expect(kind.members[0]?.fiveHour).toBe('5 h: 5% left');
+    expect(kind.members[0]?.fiveHour).toBe('5 h is tighter');
   });
 });
 
@@ -570,5 +571,11 @@ describe('plan size', () => {
       QUOTA_TOGETHER_NOTE,
     );
     expect(QUOTA_TOGETHER_NOTE).toBe('Every login counts the same. Plan sizes are not known.');
+  });
+});
+
+describe('the words of the card (josey, pictures2)', () => {
+  it('says a login its own limit holds still counts', () => {
+    expect(PAUSED_COUNTED).toBe('Paused by your limit, counted');
   });
 });

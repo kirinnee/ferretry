@@ -37,3 +37,6 @@ export function chipNames(logins: readonly LoginView[]): readonly string[] {
     return nth === 1 ? name : `${name} ${String(nth)}`;
   });
 }
+
+// What is left, all logins together: its functions and types reach the world through the contract this file already exports.
+export * from './quota-together.ts';

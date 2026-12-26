@@ -9,8 +9,7 @@
  * It reads once when the page opens (and again for another set of computers). No timer, no new route, nothing stored.
  */
 import { LoginUsage, QuotaTogether, TogetherRowsHeading } from '@ferretry/app/ui';
-import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
-import { quotaTogether } from '@ferretry/plugin-logins/contract/quota-together';
+import { type LoginList, LoginListSchema, PAUSED_COUNTED, quotaTogether } from '@ferretry/plugin-logins/contract';
 import { useEffect, useState } from 'react';
 import type { DaemonConnection, UsageClient } from '../../shell.ts';
 import { type AnalyticsMachine, readEveryMachine } from './analytics-fanout.ts';
@@ -92,8 +91,9 @@ export function QuotaTogetherSection({ machines, request, now, timeZone }: Quota
                         name={member.name}
                         tightest
                         week={{ left: member.left, ...(member.resets === undefined ? {} : { resets: member.resets }) }}
+                        {...(member.fiveLeft === undefined ? {} : { fiveHour: { left: member.fiveLeft } })}
                         {...(member.fiveHour === undefined ? {} : { detail: member.fiveHour })}
-                        {...(member.paused === true ? { state: <span>Paused by your limit</span> } : {})}
+                        {...(member.paused === true ? { state: <span>{PAUSED_COUNTED}</span> } : {})}
                       />
                     </li>
                   ))}

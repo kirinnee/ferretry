@@ -347,7 +347,7 @@ describe('What is left (home.left)', () => {
     );
     await settle();
     expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('55%');
-    expect(text()).toContain('4 of 5 logins');
+    expect(text()).toContain('4 of 5 logins counted');
     // Only the next refresh, and ONE button for the rest of the block.
     const next = [...(view.container.querySelector('.fy-together__row[data-next]')?.children ?? [])].map(
       c => c.textContent,
@@ -451,9 +451,11 @@ describe('What is left (home.left)', () => {
       });
     const { view, text } = await left(loginList(host('main', 'terminal', 92), host('copy', 'terminal copy', 92)));
     await settle();
-    expect(text()).toContain('same sign-in as Claude · terminal');
+    expect(text()).toContain('same sign-in as Claude · terminal, counted once');
     expect(view.container.querySelectorAll('.fy-together__kind')).toHaveLength(1);
-    expect(text()).toContain('5 h: 8% left, refills in 1 h 40 min');
+    expect(text()).toContain('5 h, refills in 1 h 40 min');
+    // The number is said once, on the row's line, not again under it.
+    expect(text()).not.toContain('5 h: 8% left');
     // The five hours are said once: the row's own aside is gone.
     expect(view.container.querySelector('.fy-hm__logins > li .fy-login-usage__aside')).not.toBeNull();
     expect(
@@ -467,6 +469,7 @@ describe('What is left (home.left)', () => {
     const { view, text } = await left(loginList(used('held', 10, undefined, { budget })));
     await settle();
     expect(text()).toContain('Paused by your limit');
+    expect(text()).toContain('Paused by your limit, counted');
     await view.unmount();
   });
 });

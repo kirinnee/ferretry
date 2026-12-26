@@ -6,7 +6,7 @@
 import { daemonOfClient, daemonSettingsHref, HomeCard, viewerZoneName } from '@ferretry/app';
 import { LoginUsage, QuotaTogether, RouteLink, TogetherRowsHeading } from '@ferretry/app/ui';
 import { useState } from 'react';
-import { quotaTogether } from '../../contract/quota-together.ts';
+import { PAUSED_COUNTED, quotaTogether } from '../../contract/quota-together.ts';
 import { LEFT_VISIBLE, leftCard, type LeftRow, unmeasuredWords } from '../lib/home-logins-model.ts';
 import { type HomeLogins, type HomeLoginsClient, useHomeLogins } from '../lib/home-logins-store.ts';
 import { Button } from '../ui.ts';
@@ -17,7 +17,7 @@ function Detail({ fiveHour, sameAs }: { readonly fiveHour?: string; readonly sam
     <>
       {fiveHour}
       {fiveHour !== undefined && sameAs !== undefined ? <br /> : null}
-      {sameAs === undefined ? null : `same sign-in as ${sameAs}`}
+      {sameAs === undefined ? null : `same sign-in as ${sameAs}, counted once`}
     </>
   );
 }
@@ -26,10 +26,12 @@ function Row({
   row,
   fiveHour,
   sameAs,
+  pausedCounted,
 }: {
   readonly row: LeftRow;
   readonly fiveHour?: string;
   readonly sameAs?: string;
+  readonly pausedCounted?: boolean;
 }) {
   // The five hours are said once, on the line under the name: the number above them is the same window.
   const five = row.fiveHour === undefined || fiveHour === undefined ? row.fiveHour : { left: row.fiveHour.left };
@@ -51,7 +53,9 @@ function Row({
         {...(five === undefined ? {} : { fiveHour: five })}
         {...(row.week === undefined ? {} : { week: row.week })}
         {...(row.money === undefined ? {} : { money: row.money })}
-        {...(row.state === undefined ? {} : { state: <span className="fy-hm__note">{row.state}</span> })}
+        {...(row.state === undefined
+          ? {}
+          : { state: <span className="fy-hm__note">{pausedCounted === true ? PAUSED_COUNTED : row.state}</span> })}
       />
     </li>
   );
@@ -112,6 +116,9 @@ export function HomeLeftPanel({
   const fiveHours = new Map(
     together.kinds.flatMap(kind => kind.members.map(member => [member.id, member.fiveHour] as const)),
   );
+  const pausedCounted = new Set(
+    together.kinds.flatMap(kind => kind.members.filter(m => m.paused === true).map(m => m.id)),
+  );
   const sameAs = new Map(together.kinds.flatMap(kind => kind.sameSignIn.map(same => [same.id, same.as] as const)));
   const detailOf = (id: string): { readonly fiveHour?: string; readonly sameAs?: string } => {
     const five = fiveHours.get(id);
@@ -125,7 +132,12 @@ export function HomeLeftPanel({
       {shown.length === 0 ? null : (
         <ul className="fy-hm__rows fy-hm__logins">
           {shown.map(row => (
-            <Row key={row.id} row={row} {...detailOf(row.id)} />
+            <Row
+              key={row.id}
+              row={row}
+              {...detailOf(row.id)}
+              {...(pausedCounted.has(row.id) ? { pausedCounted: true } : {})}
+            />
           ))}
         </ul>
       )}

@@ -48,7 +48,7 @@ describe('what is left, all logins together', () => {
     );
     const text = view.container.textContent ?? '';
     expect(view.container.querySelector('.fy-together__num')?.textContent).toBe('48%');
-    expect(view.container.querySelector('.fy-together__id')?.textContent).toBe('Claude4 of 6 logins');
+    expect(view.container.querySelector('.fy-together__id')?.textContent).toBe('Claude4 of 6 logins counted');
     expect(text.indexOf('48%')).toBeLessThan(text.indexOf('Day 1'));
     expect(text).toContain('Every login counts the same. Plan sizes are not known.');
     await view.unmount();
@@ -59,7 +59,7 @@ describe('what is left, all logins together', () => {
     const first = view.container.querySelector('.fy-together__row');
     expect(first?.getAttribute('data-next')).toBe('');
     expect([...(first?.children ?? [])].map(c => c.textContent)).toEqual(['Day 1 2:18 AM', 'l1', '+5%']);
-    expect(view.container.querySelector('.fy-together__colhead')?.textContent).toBe('Next refreshGives back');
+    expect(view.container.querySelector('.fy-together__colhead')?.textContent).toBe('Next weekly refreshGives back');
     expect(view.container.textContent).not.toContain('gives back');
     // A screen reader hears the whole row, in full words.
     expect(first?.getAttribute('aria-label')).toBe('Day 1 · Claude · l1 · gives back 5%');
@@ -107,7 +107,7 @@ describe('what is left, all logins together', () => {
   });
 
   test('one login says "1 login"; nothing left out says only how many', () => {
-    expect([standsOn(1, 1), standsOn(6, 6), standsOn(4, 6)]).toEqual(['1 login', '6 logins', '4 of 6 logins']);
+    expect([standsOn(1, 1), standsOn(6, 6), standsOn(4, 6)]).toEqual(['1 login', '6 logins', '4 of 6 logins counted']);
   });
 
   test('the number carries its tone and says itself to a screen reader', async () => {

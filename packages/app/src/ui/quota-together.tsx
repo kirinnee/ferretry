@@ -57,9 +57,9 @@ export interface QuotaTogetherProps {
   readonly computer?: string;
 }
 
-/** "4 of 6 logins" where something is left out, else how many. */
+/** "4 of 6 logins counted" where something is left out, else how many. */
 export const standsOn = (counted: number, of: number): string =>
-  counted < of ? `${String(counted)} of ${String(of)} logins` : of === 1 ? '1 login' : `${String(of)} logins`;
+  counted < of ? `${String(counted)} of ${String(of)} logins counted` : of === 1 ? '1 login' : `${String(of)} logins`;
 
 /** The refreshes to draw, the next one first. */
 const rowsOf = (kind: TogetherKindView, onlyNext: boolean): readonly TogetherRefreshView[] => {
@@ -74,7 +74,7 @@ function Refreshes({ rows, label }: { readonly rows: readonly TogetherRefreshVie
   return (
     <>
       <div aria-hidden="true" className="fy-together__colhead">
-        <span>Next refresh</span>
+        <span>Next weekly refresh</span>
         <span>Gives back</span>
       </div>
       <ol aria-label={`${label}: coming refreshes`} className="fy-together__rows">

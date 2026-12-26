@@ -22,6 +22,8 @@ import { chipNames } from './login-names.ts';
 import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
 /** The line said once under the numbers when no kind is weighed. */
+/** A login its own money limit holds still counts, and its row says so. */
+export const PAUSED_COUNTED = 'Paused by your limit, counted';
 export const QUOTA_TOGETHER_NOTE = 'Every login counts the same. Plan sizes are not known.';
 
 const MINUTE_MS = 60_000;
@@ -53,8 +55,10 @@ export interface Counted {
   readonly resets?: string;
   /** Its own money limit holds it; it counts anyway. */
   readonly paused?: true;
-  /** "5 h: 8% left, refills in 1 h 40 min": only where the five hours are tighter than the week. */
+  /** "5 h, refills in 1 h 40 min" (the number is said once, on the row): only where the five hours are tighter than the week. */
   readonly fiveHour?: string;
+  /** Whole percent of the five hours left, said with `fiveHour`. */
+  readonly fiveLeft?: number;
 }
 
 /** One coming refresh: the logins that refill within one minute and the points the number gains. */
@@ -379,11 +383,9 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
       const tighter = facts.fiveLeft !== undefined && facts.fiveLeft < facts.left;
       const five =
         tighter && facts.fiveLeft !== undefined
-          ? `5 h: ${String(facts.fiveLeft)}% left${
-              facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
-                ? `, ${refillsIn(facts.fiveResetsAt, now)}`
-                : ''
-            }`
+          ? facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
+            ? `5 h, ${refillsIn(facts.fiveResetsAt, now)}`
+            : '5 h is tighter'
           : undefined;
       counted.push({ entry, left: facts.left });
       members.push({
@@ -392,7 +394,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         left: facts.left,
         ...(facts.resetsAt === undefined ? {} : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
         ...(login.budget !== undefined && login.budget.level !== 'ok' ? { paused: true as const } : {}),
-        ...(five === undefined ? {} : { fiveHour: five }),
+        ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
       });
     }
     // Keep the lists in the order the logins came.

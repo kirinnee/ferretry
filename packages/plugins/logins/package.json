@@ -10,7 +10,6 @@
   },
   "exports": {
     "./contract": "./contract/index.ts",
-    "./contract/quota-together": "./contract/quota-together.ts",
     "./contract/testing": "./contract/testing/index.ts",
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
