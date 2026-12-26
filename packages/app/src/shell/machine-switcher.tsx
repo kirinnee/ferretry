@@ -7,6 +7,8 @@ import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '../ui/contex
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { hostFileIsNamed, readHostFile } from './name-machine.tsx';
+import { showsNameStep } from './nav-targets.ts';
+import { usePageCovered } from './overlay-layers.tsx';
 
 /**
  * THE MACHINE SWITCHER, like v4's: an item that says which machine is on screen and opens a menu (the shared
@@ -29,6 +31,7 @@ const THIS_ONE = 'this one';
  */
 function useGoesByHostName(daemon: string | undefined): boolean {
   const { runtime } = useShell();
+  const { route } = useRouter();
   useRuntimeVersion(runtime);
   const client = daemon === undefined ? undefined : runtime.client(daemon, 'kernel');
   const shown = daemon === undefined ? undefined : runtime.daemons.get(daemon)?.machine;
@@ -53,7 +56,10 @@ function useGoesByHostName(daemon: string | undefined): boolean {
   }, [client, daemon, shown]);
   // Offered only while the step is not already on screen.
   return (
-    daemon !== undefined && answer?.daemon === daemon && answer.shown === shown && !runtime.daemons.namePending(daemon)
+    daemon !== undefined &&
+    answer?.daemon === daemon &&
+    answer.shown === shown &&
+    !showsNameStep(runtime.daemons, daemon, route)
   );
 }
 
@@ -110,6 +116,8 @@ function useReach(daemon: string | undefined): Reach | undefined {
  * rail it is the dot alone, named for assistive tech. A machine that goes by its host name is offered "Name this machine".
  */
 export function MachineItem({ daemon, rail }: { readonly daemon: string | undefined; readonly rail: boolean }) {
+  // Under an overlay screen the naming step cannot open, so it is not offered.
+  const covered = usePageCovered();
   const { runtime } = useShell();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -140,7 +148,7 @@ export function MachineItem({ daemon, rail }: { readonly daemon: string | undefi
         {reach === undefined ? null : <span aria-hidden="true" className="fy-dot" data-reach={reach} />}
         {rail ? null : <span className="fy-daemon-picker__name">{name}</span>}
       </button>
-      {goesByHostName && !rail && daemon !== undefined ? (
+      {goesByHostName && !rail && !covered && daemon !== undefined ? (
         <button
           className="fy-name-machine"
           data-name-machine-offer=""
