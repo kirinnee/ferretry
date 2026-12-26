@@ -81,3 +81,5 @@
 # and 53.5 s; Dec 25, load 23-55): one real daemon each, about 20 s of it the set-up, the rows side by side. The first GitHub round replaces them.
 76.2	packages/plugins/runtimes/tests/sit/over-without-done-claude.sit.test.ts
 55.9	packages/plugins/runtimes/tests/sit/over-without-done.sit.test.ts
+# background-work (Codex: what still runs after a turn): the whole file alone on a test server, three times (46.3, 46.5 and 46.4 s, Dec 25): a real pinned Codex, its 4 cases one after the other. The first GitHub round replaces it.
+46.4	packages/plugins/codex/tests/sit/background-work.test.ts
