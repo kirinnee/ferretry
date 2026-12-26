@@ -178,6 +178,14 @@ describe.skipIf(!on)('the dead-computer walk', () => {
       if (message.type() === 'error') trail.push(`console: ${message.text().slice(0, 160)}`);
     });
     page.on('pageerror', error => trail.push(`pageerror: ${error.message.slice(0, 160)}`));
+    page.on('requestfailed', request =>
+      trail.push(`failed: ${new URL(request.url()).pathname.slice(0, 60)} ${request.failure()?.errorText ?? ''}`),
+    );
+    page.on('response', response => {
+      if (response.status() >= 400)
+        trail.push(`${response.status()}: ${new URL(response.url()).pathname.slice(0, 60)}`);
+    });
+    page.on('websocket', socket => trail.push(`socket: ${new URL(socket.url()).pathname.slice(0, 60)}`));
     let step = 'open the pair page';
     try {
       await page.goto(`${siteOrigin}/pair`);
@@ -201,7 +209,7 @@ describe.skipIf(!on)('the dead-computer walk', () => {
         .screenshot({ path: join(out, `pair-failed-${computer.name}-${Date.now()}.png`) })
         .catch(() => undefined);
       throw new Error(
-        `pairing ${computer.name} failed at "${step}": ${String(error instanceof Error ? error.message : error).split('\n')[0]} | page: ${words} | ${trail.slice(0, 4).join(' / ')}`,
+        `pairing ${computer.name} failed at "${step}": ${String(error instanceof Error ? error.message : error).split('\n')[0]} | page: ${words} | ${trail.slice(0, 10).join(' / ')}`,
       );
     }
   };
