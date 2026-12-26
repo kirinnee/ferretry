@@ -22,9 +22,9 @@ import { harnessWords } from './harness-words.ts';
 import { chipNames } from './login-names.ts';
 import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
-/** The line said once under the numbers when no kind is weighed. */
 /** A login its own money limit holds still counts, and its row says so. */
 export const PAUSED_COUNTED = 'Paused by your limit, counted';
+/** The line said once under the numbers when no kind is weighed. */
 export const QUOTA_TOGETHER_NOTE = 'Every login counts the same. Plan sizes are not known.';
 
 const MINUTE_MS = 60_000;
@@ -389,7 +389,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         tighter && facts.fiveLeft !== undefined
           ? facts.fiveResetsAt !== undefined && facts.fiveResetsAt > now
             ? `5 h, ${refillsIn(facts.fiveResetsAt, now)}`
-            : '5 h is tighter'
+            : '5 h'
           : undefined;
       counted.push({ entry, left: weekLeft });
       members.push({

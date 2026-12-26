@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { forgetPageLines, PageLines, pageSays, RouterProvider } from '@ferretry/app/testing';
-import { deviceControls, type ScreenRef } from '@ferretry/app';
+import { deviceControls, ScreenHrefProvider, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary, RestartResult } from '../../../../contract/index.ts';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
@@ -64,10 +64,16 @@ interface Posted {
   readonly body: unknown;
 }
 
+/** Usage's Insights screen, as the shell would address it; with Usage off nothing answers. */
+const INSIGHTS = (daemon: string, plugin: string, screen: string): string | undefined =>
+  plugin === 'usage' && screen === 'insights' ? `/d/${daemon}/insights` : undefined;
+const NO_INSIGHTS = (): string | undefined => undefined;
+
 const draw = async (
   restart: (() => Promise<RestartResult> | RestartResult) | undefined,
   posted: Posted[] = [],
   ferrets: readonly FerretSummary[] = FERRETS,
+  insights = true,
 ): Promise<HTMLElement> => {
   deviceControls().setDeviceControls({ sessionsMode: 'all' });
   window.history.pushState(null, '', '/d/alpha/ferrets');
@@ -83,8 +89,10 @@ const draw = async (
   };
   mounted = await mount(
     <RouterProvider screens={SCREENS}>
-      <FerretList client={daemon.client} />
-      <PageLines />
+      <ScreenHrefProvider href={insights ? INSIGHTS : NO_INSIGHTS}>
+        <FerretList client={daemon.client} />
+        <PageLines />
+      </ScreenHrefProvider>
     </RouterProvider>,
   );
   await settle();
@@ -172,7 +180,7 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     expect(options(root)?.querySelector('[data-sbar-options-badge]')?.textContent).toBe('2');
   });
 
-  it('ends with one quiet "What is left" row after a separator, which closes the menu and opens this computer\'s first page', async () => {
+  it('ends with one quiet "What is left" row after a separator, which closes the menu and opens Insights', async () => {
     const root = await draw(undefined);
     await click(options(root), 'the options button');
     const rows = [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')];
@@ -180,7 +188,17 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     const last = must(rows.at(-1), 'the last row');
     expect(last.previousElementSibling?.getAttribute('role')).toBe('separator');
     await click(last, 'What is left');
-    expect(window.location.pathname).toBe('/d/alpha');
+    expect(window.location.pathname).toBe('/d/alpha/insights');
     expect(document.body.querySelector('[data-context-menu]')).toBeNull();
+  });
+
+  it("opens the computer's first page where Usage has no Insights", async () => {
+    const root = await draw(undefined, [], FERRETS, false);
+    await click(options(root), 'the options button');
+    await click(
+      [...document.body.querySelectorAll<HTMLElement>('[data-context-menu] [role="menuitem"]')].at(-1) ?? null,
+      'What is left',
+    );
+    expect(window.location.pathname).toBe('/d/alpha');
   });
 });

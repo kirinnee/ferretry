@@ -240,7 +240,7 @@ describe('an old reading is not believed', () => {
     const fresh = claude('bea', 'bea', { used: 10, reset: NOW + DAY, five: 95, at: NOW - 4 * HOUR });
     const unknown = claude('cy', 'cy', { used: 10, reset: NOW + DAY, five: 95 });
     const kind = kindOf([old, fresh, unknown], 'claude');
-    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h is tighter', '5 h is tighter']);
+    expect(kind.members.map(m => m.fiveHour)).toEqual([undefined, '5 h', '5 h is tighter']);
   });
 
   it('reads the age of a provider reading from the provider, not from the login row', () => {
@@ -522,7 +522,7 @@ describe('the five hours', () => {
 
   it('says no reset when the five hours have none', () => {
     const kind = kindOf([claude('ada', 'ada', { used: 10, reset: NOW + DAY, five: 95 })], 'claude');
-    expect(kind.members[0]?.fiveHour).toBe('5 h is tighter');
+    expect(kind.members[0]?.fiveHour).toBe('5 h');
   });
 });
 

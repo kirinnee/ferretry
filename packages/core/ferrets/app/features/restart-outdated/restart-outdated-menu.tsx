@@ -3,7 +3,7 @@
  * "Show stopped" (a toggle with a check), "Needs you on top" (the device's own setting, a toggle too), and
  * "Restart outdated (N)" while any ferret is outdated (or a press is in flight). The ⋯ wears the outdated count as a
  * small badge, so the one thing a reader may need without having looked is findable. Last, and quiet: "What is left" (where the
- * machine has the Logins card), which opens this computer's first page, where that card is.
+ * machine has the Logins card), which opens Insights, where the same view stands at the top (the first page where there is no Insights).
  */
 import { ContextMenu, type ContextMenuItem, type MenuAnchor, useInputModality } from '@ferretry/app/ui';
 import { Ellipsis, Eye, Gauge, Pin, RotateCw } from 'lucide-react';
@@ -31,7 +31,7 @@ export function ListOptions({
   readonly toggles: ListToggles;
   /** The menu was opened: what only a read can say (the outdated marks) is asked for now. */
   readonly onOpen?: () => void;
-  /** Go to this computer's first page, where the card "What is left" is. Absent where no such card would be (Logins off): no row. */
+  /** Go where "What is left" is shown: Insights, else the first page. Absent where Logins is off: no row. */
   readonly onWhatIsLeft?: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement | null>(null);

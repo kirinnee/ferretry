@@ -22,6 +22,7 @@ import {
   useFerretsAsking,
   useOptionalRouter,
   usePluginOffered,
+  useScreenHref,
 } from '@ferretry/app';
 import { EmptyFerret, Loading, pageLines, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
@@ -137,8 +138,10 @@ export function FerretListBody({
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
   const offline = useListOffline(daemon, read.kind === 'loading' && !locked);
-  // "What is left" is a card Logins draws on the computer's first page: the menu row exists only where that card would.
+  // "What is left" stands at the top of Insights (and as a card on the first page, which a phone shows only after a scroll): the row
+  // leads to Insights, to the first page where Usage has none, and exists only where Logins is on.
   const loginsOffered = usePluginOffered(daemon, LOGINS_PLUGIN);
+  const screenHref = useScreenHref();
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -264,7 +267,7 @@ export function FerretListBody({
         <ListOptions
           onOpen={extras.readMarks}
           {...(loginsOffered && onNavigate !== undefined
-            ? { onWhatIsLeft: () => onNavigate(daemonHomeHref(daemon)) }
+            ? { onWhatIsLeft: () => onNavigate(screenHref(daemon, 'usage', 'insights') ?? daemonHomeHref(daemon)) }
             : {})}
           restart={restart}
           toggles={{
