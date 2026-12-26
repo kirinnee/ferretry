@@ -38,6 +38,62 @@ const read = async (...runtimes: readonly RuntimeView[]) => {
   return answer.accounts;
 };
 
+/** Answers the runtimes route with the catalog and the logins route with `logins` (or fails it when that is an Error). */
+const routed = (runtimes: readonly RuntimeView[], logins: unknown) => ({
+  call: async <Answer = unknown>(route: string): Promise<Answer> => {
+    if (route === 'GET /v1/runtimes') return RuntimeCatalogSchema.parse({ format: 'present', runtimes }) as Answer;
+    if (logins instanceof Error) throw logins;
+    return logins as Answer;
+  },
+});
+const readRouted = async (client: ReturnType<typeof routed>) => {
+  const answer = await readAccountPickerCatalog(client);
+  if (answer === 'off') throw new Error('expected a catalog');
+  return answer.accounts;
+};
+
+describe('the account picker names (one name on every screen)', () => {
+  const two = [runtime('claude-a'), runtime('claude-b')];
+  const login = (id: string, email: string) => ({
+    id,
+    harness: 'claude-code',
+    store: 'host',
+    email,
+    harnesses: ['claude-code'],
+  });
+
+  it('names two of a kind "Claude" and "Claude 2" whether the logins were read or refused, with the tool beside the name', async () => {
+    const read = await readRouted(
+      routed(two, { logins: [login('login-claude-a', 'a@example.test'), login('login-claude-b', 'b@example.test')] }),
+    );
+    const refused = await readRouted(routed(two, new Error('refused')));
+    for (const accounts of [read, refused]) {
+      expect(accounts.map(account => account.displayName)).toEqual(['Claude', 'Claude 2']);
+      expect(accounts.map(account => account.toolName)).toEqual(['Claude Code', 'Claude Code']);
+    }
+    // Whose account each is only comes with the read: the refused read has no email to say.
+    expect(read.map(account => account.who)).toEqual(['a@example.test', 'b@example.test']);
+    expect(refused.every(account => account.who === undefined)).toBe(true);
+  });
+
+  it('never drops a runtime, nor names one by its stored name, when the logins answer something odd', async () => {
+    const accounts = await readRouted(routed(two, { logins: 'no' }));
+    expect(accounts.map(account => account.displayName)).toEqual(['Claude', 'Claude 2']);
+  });
+
+  it('gives a login the first of two signed out the same number as before: the second stays "Claude 2"', async () => {
+    const accounts = await readRouted(
+      routed([runtime('claude-a', { launch: { available: false, reason: 'Sign in first.' } }), runtime('claude-b')], {
+        logins: [login('login-claude-a', 'a@example.test'), login('login-claude-b', 'b@example.test')],
+      }),
+    );
+    expect(accounts.map(account => [account.wrapper, account.displayName])).toEqual([
+      ['claude-a', 'Claude'],
+      ['claude-b', 'Claude 2'],
+    ]);
+  });
+});
+
 describe('the account picker catalog', () => {
   it('should offer no models and no default for a harness default', async () => {
     const [account] = await read(runtime('claude-auto-a'));

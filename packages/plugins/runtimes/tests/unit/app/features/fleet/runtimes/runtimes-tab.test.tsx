@@ -171,7 +171,11 @@ describe('Runtimes tab list', () => {
     });
     const view = await open({ routes: reads([orphan]) });
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(1);
-    expect(text(view.container, '[data-runtime-card="orphan"]')).toContain('Claude');
+    // The login the list does not hold is named from the runtime itself: its account word alone, never "… login".
+    expect(runtimeWords([orphan], [], [orphan]).get('orphan')?.login).toBe('Claude');
+    const card = text(view.container, '[data-runtime-card="orphan"]');
+    expect(card).toContain('Claude');
+    expect(card).not.toMatch(/Claude Code login|Codex login/u);
     expect(view.container.textContent).not.toContain('Unknown login');
     expect(view.container.textContent).not.toContain('gone');
     await view.unmount();

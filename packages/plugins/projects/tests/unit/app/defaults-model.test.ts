@@ -58,6 +58,24 @@ describe('runtimeChoices', () => {
     ]);
   });
 
+  it('names the second "Claude 2" with the tool beside it when the FIRST of two logins is signed out', () => {
+    const logins = [
+      { id: 'login-claude-a', harness: 'claude-code', store: 'host' as const, email: 'a@example.test' },
+      { id: 'login-claude-b', harness: 'claude-code', store: 'host' as const, email: 'b@example.test' },
+    ];
+    const choices = runtimeChoices(
+      catalog(runtime('claude-a', { launch: { available: false, reason: 'Sign in first.' } }), runtime('claude-b')),
+      undefined,
+      MACHINE_DEFAULT,
+      logins,
+    );
+    expect(choices.map(choice => [choice.label, choice.hint])).toEqual([
+      ['Machine default', undefined],
+      ['Claude 2', 'Claude Code · b@example.test'],
+      ['Claude', 'Sign in first.'],
+    ]);
+  });
+
   it('keeps a saved runtime that no longer exists, greyed, so the box never claims a choice it does not show', () => {
     const choices = runtimeChoices(catalog(runtime('claude-opus')), undefined, 'gone-runtime');
     expect(choices[0]?.label).toBe('Machine default');

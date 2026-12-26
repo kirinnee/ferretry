@@ -74,7 +74,8 @@ describe('a picker row says its name, its login and its harness apart', () => {
   it('OWNER CASE: marks the runtime Ferretry made beside the one the person set up, so no picker offers it', async () => {
     // One GLM key, set up on Codex's tool by the person; Ferretry made Claude Code for it by itself.
     const fixture = clientFixture({
-      'GET /v1/runtimes': runtimeCatalog(glm('claude-glm'), glm('codex-glm', { harness: 'codex' })),
+      // The one Ferretry made for the login is named by the login's id; the person set up the other.
+      'GET /v1/runtimes': runtimeCatalog(glm('glm'), glm('codex-glm', { harness: 'codex' })),
       'GET /v1/logins': loginList(
         loginView('glm', 'ready', {
           store: 'environment',
@@ -86,7 +87,7 @@ describe('a picker row says its name, its login and its harness apart', () => {
     });
     const { accounts } = await readAccountPickerCatalog(fixture.client);
     expect(accounts.map(account => [account.wrapper, account.unasked === true])).toEqual([
-      ['claude-glm', true],
+      ['glm', true],
       ['codex-glm', false],
     ]);
     // The one that is offered is named for its login, and the harness it runs in is its own.
@@ -107,6 +108,7 @@ describe('a picker row’s name', () => {
   it('is the name of its login when it has no name of its own, never the stored name', async () => {
     const fixture = clientFixture({
       'GET /v1/runtimes': runtimeCatalog(runtimeView({ wrapper: 'claude-you' }), runtimeView({ wrapper: 'codex-you' })),
+      'GET /v1/logins': loginList(loginView('login-claude-you'), loginView('login-codex-you')),
     });
     const catalog = await readAccountPickerCatalog(fixture.client);
     expect(catalog.accounts.map(row => [row.wrapper, row.displayName])).toEqual([

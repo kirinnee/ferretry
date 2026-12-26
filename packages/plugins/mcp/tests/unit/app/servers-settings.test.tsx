@@ -186,8 +186,9 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
     const seen = text(root, '[data-mcp-details="notion"]');
     expect(seen).not.toContain('@example.test');
     // Named from the runtimes themselves: two alike are numbered, and no word says how either one signed in.
-    expect(seen).toContain('Claude');
+    // Whole names: "Claude 2" also contains "Claude", so the second is taken out before the first is looked for.
     expect(seen).toContain('Claude 2');
+    expect(seen.replace('Claude 2', '')).toContain('Claude');
     expect(seen).not.toContain('signed in');
   });
 

@@ -325,6 +325,7 @@ describe('WardenSettingsForm', () => {
       id: '0b6f6b5e-5d7c-4f4e-9d0a-1d1f2a3b4c5d',
       wrapper,
       displayName,
+      toolName: 'Claude Code',
       kind,
       credentialId: wrapper,
       defaultModel: null,
@@ -547,6 +548,7 @@ describe('WardenSettingsForm, when the owner chose no login', () => {
       id: 'rt-glm',
       wrapper: 'claude-glm',
       displayName: 'claude-glm',
+      toolName: 'Claude Code',
       kind: 'claude',
       credentialId: 'glm',
       defaultModel: 'glm-5.3',
@@ -676,6 +678,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     id: `${wrapper}-id`,
     wrapper,
     displayName: wrapper,
+    toolName: 'Claude Code',
     kind: 'claude',
     credentialId: wrapper,
     defaultModel: null,
@@ -810,14 +813,17 @@ describe('WardenSettingsForm: moving, the remaining choices', () => {
   it('should keep a named list when its own choice is picked again', () => {
     // Arrange
     const changes: WardenConfig[] = [];
-    const renderer = render(<Harness initial={moving({ targets: ['glm-a'] })} changes={changes} />);
+    const named = { ...picker('glm-a'), displayName: 'GLM / Z.ai' };
+    const renderer = render(<Harness initial={moving({ targets: ['glm-a'] })} runtimes={[named]} changes={changes} />);
 
     // Act
     run(() => option(renderer, 'Only these, in order').props.onChange());
 
     // Assert
     expect(last(changes).autoMove.targets).toEqual(['glm-a']);
-    expect(text(renderer)).toContain('Tried in this order: ');
+    // The list says the names every other screen says, never the stored ones.
+    expect(text(renderer)).toContain('Tried in this order: GLM / Z.ai.');
+    expect(text(renderer)).not.toContain('Tried in this order: glm-a');
     run(() => renderer.unmount());
   });
 });

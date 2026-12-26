@@ -74,10 +74,10 @@ describe('runtimeWords: a runtime by its name, its one harness and the login tha
     const unread = runtimeWords([on('claude-a', 'a')], undefined);
     expect(unread.get('claude-a')?.name).toBe('Claude');
     const keyed = runtimeWords(
-      [on('glm-a', 'glm', { credential: { id: 'glm', store: 'environment', status: 'ready', label: 'qa' } })],
+      [on('glm', 'glm', { credential: { id: 'glm', store: 'environment', status: 'ready', label: 'qa' } })],
       undefined,
     );
-    expect(keyed.get('glm-a')?.name).toBe('qa');
+    expect(keyed.get('glm')?.name).toBe('qa');
   });
 
   it('calls a runtime made from a Ferretry sign-in with no label by its account, never by how it signed in', () => {

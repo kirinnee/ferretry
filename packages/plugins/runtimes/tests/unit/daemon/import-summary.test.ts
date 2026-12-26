@@ -50,7 +50,7 @@ describe('importSummary: says the name the next page says', () => {
   const said = (credentials: Record<string, unknown>, ...ids: string[]) =>
     importSummary(
       'QA Box',
-      plan(Object.fromEntries(ids.map(id => [`rt-${id}`, { credential: id, profile: 'p' }])), credentials),
+      plan(Object.fromEntries(ids.map(id => [`claude-${id}`, { credential: id, profile: 'p' }])), credentials),
       nothing,
     );
 
