@@ -156,6 +156,20 @@ describe('the owner is asked once when a ferret finds no Chrome', () => {
     expect(await later.rows()).toHaveLength(1);
   });
 
+  test('the words of the item pass the notice checker with the worst input: the longest computer name and a ferret with no name', async () => {
+    // StubAsksV2 runs the checker on every raise a daemon part makes: a raise that broke a rule would throw here.
+    const longest = world({ computerName: () => 'a-computer-with-a-very-long-name-'.repeat(8) });
+    longest.question.asked('f1');
+    await longest.question.idle();
+    expect(longest.state.failures).toEqual([]);
+    expect(await longest.rows()).toHaveLength(1);
+    const unnamed = world({ ferretName: async () => undefined });
+    unnamed.question.asked('f1');
+    await unnamed.question.idle();
+    expect(unnamed.state.failures).toEqual([]);
+    expect(await unnamed.rows()).toHaveLength(1);
+  });
+
   test('Done while Chrome is still missing is quiet for a day too, then the question is asked again', async () => {
     const w = world();
     w.question.asked('f1');

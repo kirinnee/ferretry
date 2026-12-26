@@ -4,10 +4,10 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { REMOTE_BROWSER_COVER_BUTTON } from './remote-browser-cover.tsx';
 
 /** What the panel says when the daemon answered that THIS computer has no Chrome (its own code, never read out of the words). */
-export const NO_CHROME_TITLE = 'There is no Chrome on this computer';
-export const NO_CHROME_BODY = 'Open Settings, Computer tools. It installs Chrome for you, or shows the line to run.';
+const NO_CHROME_TITLE = 'There is no Chrome on this computer';
+const NO_CHROME_BODY = 'Open Settings, Computer tools. It installs Chrome for you, or shows the line to run.';
 /** A device that may not install is told so, and offered no button that would only refuse. */
-export const NO_CHROME_BODY_LIMITED = 'This device may not install it. Ask the person who owns this computer.';
+const NO_CHROME_BODY_LIMITED = 'This device may not install it. Ask the person who owns this computer.';
 
 /**
  * The cover for a browser that could not start for want of Chrome. The button goes to Settings, Computer tools of exactly the
