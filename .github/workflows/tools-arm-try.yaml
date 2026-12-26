@@ -1,0 +1,67 @@
+name: The tools press on ARM, one try
+on:
+  push:
+    branches: [nixreal/arm-tools]
+permissions: {}
+jobs:
+  try:
+    name: One press for the tools on linux arm64, no Nix
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      X: 16d4132265902113585a256c551c84869ab590cd
+    steps:
+      - name: Build the programs
+        run: |
+          uname -m
+          ls -d /nix 2>/dev/null || echo "no Nix here"
+          curl -fsSL -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-aarch64.zip
+          unzip -q /tmp/bun.zip -d /tmp/bun
+          echo "/tmp/bun/bun-linux-aarch64" >>"$GITHUB_PATH"
+          export PATH=/tmp/bun/bun-linux-aarch64:$PATH
+          git init -q ~/src
+          cd ~/src
+          git fetch -q --depth 50 https://github.com/kirinnee/ferretry "$X"
+          git checkout -q --detach "$X"
+          FY_RELEASE_TAG=v5-preview COMPILE_TARGETS=linux-arm64 bash ./scripts/release/compile.sh 2>&1 | tail -12
+          mkdir -p ~/.local/bin
+          for p in fy fyd fyd-browser-worker fyw; do install -m755 dist/bin/$p-linux-arm64 ~/.local/bin/$p; done
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Start, the relay off
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          fy setup --yes 2>&1 | tail -3 || true
+          fy daemon install 2>&1 | tail -3 || true
+          fy daemon status | head -6
+          for p in tmux git google-chrome google-chrome-stable chromium Xvfb x11vnc gh jq; do printf '%s: ' $p; command -v $p || echo -; done
+      - name: The page's read, the press, the read after it
+        run: |
+          T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1)
+          api() { curl -sS --max-time 60 -X "$1" -H "Authorization: Bearer $(cat "$T")" -H 'content-type: application/json' ${3:+-d "$3"} "http://127.0.0.1:7457$2"; }
+          api GET /v1/onboarding/tools | jq -c '{manager,handFirst,tools:[.tools[]|{id,state,need,how:(.get|if .==null then null elif .command then "press" else .byHand end),hand}]}'
+          IDS=$(api GET /v1/onboarding/tools | jq -c '[.tools[]|select(.state=="missing" and .need!="extra" and (.get.command!=null))|.id]')
+          echo "ticked by itself: $IDS"
+          date -u +%T
+          api POST /v1/onboarding/tools/install "{\"tools\":$IDS}"; echo
+          api POST /v1/onboarding/tools/install "{\"tools\":$IDS}"; echo
+          for i in $(seq 1 300); do sleep 2; J=$(api GET /v1/onboarding/tools | jq -c .job); case "$J" in *'"finished"'*) break ;; esac; [ $((i % 5)) = 0 ] && echo "$J"; done
+          date -u +%T
+          echo "$J"
+          api GET /v1/onboarding/tools | jq -c '[.tools[]|[.id,.state]]'
+          api GET /v1/onboarding/host-tools | jq -c '.tools[]|select(.id=="chrome" or .id=="x11")'
+      - name: Is it real
+        run: |
+          command -v google-chrome && google-chrome --version || true
+          file -L /opt/google/chrome/chrome || true
+          dpkg -l google-chrome-stable xvfb x11vnc 2>/dev/null | tail -3 || true
+          ls -l /etc/apt/sources.list.d /etc/apt/keyrings || true
+          cat /etc/apt/sources.list.d/google-chrome.* 2>/dev/null || true
+          echo '<h1>Tea and bread</h1>' >/tmp/t.html
+          timeout 40 google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --dump-dom file:///tmp/t.html 2>/dev/null || echo "chrome did not print the page"
+          curl -s https://dl.google.com/linux/chrome/deb/dists/stable/Release | grep -i arch || true
+          fy daemon logs 2>/dev/null | tail -300 | grep -i -E 'error|tools' | tail -8 | cut -c1-300 || true
