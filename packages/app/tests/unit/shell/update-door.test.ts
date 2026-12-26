@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { PREVIEW_INSTALLER, UPDATE_LINE } from '@ferretry/std';
 import { describeStop, waysOfDoor } from '../../../src/shell/machine-stop.ts';
 import { UpdateDoorStore } from '../../../src/shell/update-door.ts';
-import { updateNowWords } from '../../../src/shell/update-now.tsx';
+import { sendsToTerminal, updateNowWords } from '../../../src/shell/update-now.tsx';
 
 const door = (over: object = {}): object => ({
   door: 1,
@@ -120,11 +120,17 @@ describe('one press on a machine that is behind', () => {
       answer = resolve;
     });
     const pressed = store.press();
+<<<<<<< faf15a6c2be6aea9a22e2a112f25462396431966
     expect(updateNowWords(store.view())).toBe('Starting. If this device asks, confirm that it is you.');
+=======
+    expect(updateNowWords(store.view())).toBe('Confirm that it is you.');
+    expect(sendsToTerminal(store.view())).toBe(false);
+>>>>>>> f69bd484813ef9f2eef6e1f033acfaecab90d0d2
     await look(10_000);
     expect(updateNowWords(store.view())).toBe(
       'Does nothing ask you here? Then run fy update in a terminal on the computer.',
     );
+    expect(sendsToTerminal(store.view())).toBe(true);
     // A passkey given after that still starts the update.
     answer(door({ running: true }));
     await pressed;

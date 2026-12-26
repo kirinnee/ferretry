@@ -102,13 +102,23 @@ async function openPage(): Promise<void> {
 const button = (): HTMLButtonElement | undefined =>
   [...document.querySelectorAll('button')].find(item => item.textContent === 'Update now');
 const dialog = (): Element | null => document.querySelector('[data-step-up-dialog]');
+/** The commands that stand open on the page. */
+const commands = (): string[] =>
+  [...document.querySelectorAll('[data-stop-command]')]
+    .filter(item => item.closest('details') === null)
+    .map(item => item.textContent ?? '');
 const cancel = (): HTMLButtonElement | undefined =>
   [...(dialog()?.querySelectorAll('button') ?? [])].find(item => item.textContent === 'Cancel');
 
 describe('a locked browser in front of an older computer', () => {
   test('one press opens the unlock by itself, and a cancelled one ends the press: the sentence, and the button again', async () => {
     await openPage();
+<<<<<<< faf15a6c2be6aea9a22e2a112f25462396431966
     const before = pressed;
+=======
+    expect(commands()).toEqual([]);
+    const before = presses();
+>>>>>>> f69bd484813ef9f2eef6e1f033acfaecab90d0d2
     await dom.interact(() => button()?.click());
     await until(() => dialog() !== null, 'the unlock');
     expect(dialog()?.textContent).toContain('Unlock');
@@ -125,11 +135,13 @@ describe('a locked browser in front of an older computer', () => {
     await dom.interact(() => dialog()?.querySelector<HTMLButtonElement>('[data-step-up-confirm]')?.click());
     await until(() => dialog()?.querySelector('[data-step-up-failure]') !== null, 'the reason');
     expect(dialog()?.querySelector('[data-step-up-failure]')?.textContent).toBe(
-      'This browser has no passkey for this computer, and cannot add one while the two are different versions. Open a terminal on the computer, run fy update, then reload this page.',
+      'This browser has no passkey for this computer, and can get one only when both have the same version. Run fy update in a terminal on the computer, then reload this page.',
     );
     await dom.interact(() => cancel()?.click());
     await until(() => button() !== undefined, 'the button again');
     expect(document.body.textContent).toContain('On the computer itself, fy update does the same.');
+    // The command stands open on the page, with its copy button, not only under "It did not work".
+    expect(commands()).toEqual(['fy update']);
   });
 });
 
