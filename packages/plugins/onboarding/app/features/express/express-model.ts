@@ -273,9 +273,12 @@ export const refusedWords = (have: Have): string =>
 
 /** One line of the getting-ready list. */
 export interface Task {
-  readonly id: 'login' | 'tools' | 'tool' | 'answer';
+  readonly id: 'login' | 'nix' | 'tools' | 'tool' | 'answer';
   readonly words: string;
-  readonly state: 'waiting' | 'now' | 'done' | 'failed';
+  /** `left-out`: a neutral dash, no check and no alarm: it goes on by itself (Nix was left out, the system's manager took over). */
+  readonly state: 'waiting' | 'now' | 'done' | 'failed' | 'left-out';
+  /** One plain sentence under the words (why Nix was left out). */
+  readonly reason?: string;
 }
 
 /** The getting-ready list as it stands: what is done, what runs now, what is still to come. */
@@ -284,8 +287,8 @@ export function tasksOf(
   tool: ExpressTool,
   step: 'tool' | 'answer' | 'done',
   failed: boolean,
-  /** The programs installing beside: "Installing tmux and git" (a row of its own, only while they install). */
-  installing?: string,
+  /** The rows of the programs beside: Nix, then "Installing tmux and git" (only while they install). */
+  beside: readonly Task[] = [],
 ): readonly Task[] {
   const order = ['tool', 'answer', 'done'] as const;
   const here = order.indexOf(step);
@@ -297,7 +300,7 @@ export function tasksOf(
       words: have.plan === undefined ? `${have.name} key saved` : `${have.name} is connected`,
       state: 'done',
     },
-    ...(installing === undefined ? [] : [{ id: 'tools' as const, words: installing, state: 'now' as const }]),
+    ...beside,
     {
       id: 'tool',
       words: stateOf(0) === 'done' ? `${toolName(tool)} is ready` : `Getting ${toolName(tool)} ready`,

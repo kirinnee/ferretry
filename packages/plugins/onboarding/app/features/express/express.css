@@ -218,6 +218,14 @@
   border-color: var(--err);
   color: var(--err);
 }
+.fy-ex-tasks li[data-state='left-out'] .fy-ex-tasks__mark {
+  color: var(--muted);
+}
+.fy-ex-tasks__why {
+  color: var(--muted);
+  display: block;
+  font-weight: 400;
+}
 .fy-ex-tasks li[data-state='now'] .fy-ex-tasks__mark {
   border-color: transparent;
 }

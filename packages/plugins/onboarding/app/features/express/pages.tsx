@@ -5,7 +5,7 @@
  */
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { Button, Spinner } from '@ferretry/app/ui';
-import { Check, ChevronRight, ExternalLink, Lock, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
+import { Check, ChevronRight, ExternalLink, Lock, Minus, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { withWalkedSteps } from '../setup-flow/walked-steps.ts';
 import {
@@ -585,9 +585,14 @@ function Tasks({ tasks }: { readonly tasks: readonly Task[] }): ReactNode {
               <Spinner size={18} />
             ) : task.state === 'failed' ? (
               <TriangleAlert size={16} />
+            ) : task.state === 'left-out' ? (
+              <Minus size={16} />
             ) : null}
           </span>
-          <span>{task.words}</span>
+          <span>
+            {task.words}
+            {task.reason === undefined ? null : <span className="fy-ex-tasks__why">{task.reason}</span>}
+          </span>
         </li>
       ))}
     </ol>

@@ -8,6 +8,7 @@ import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 import { byHandAll, type ToolsView } from '../../../contract/index.ts';
+import { ONE_LINE_TITLE, passwordFromLine } from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
@@ -128,6 +129,11 @@ export function AskPage({
             runs={runs}
           />
         )}
+        {plan.via === 'nix' && !plan.nixThere && !paused && !field.timedOut ? (
+          <p className="m-0 text-cell text-muted" data-express-from="">
+            {passwordFromLine}
+          </p>
+        ) : null}
       </div>
     </Page>
   );
@@ -152,7 +158,7 @@ export function LinePage({
   const sentence = line === '' ? byHandPlan(view).words.find(entry => entry.id === 'tmux')?.line : undefined;
   return (
     <Page
-      title="One line for you"
+      title={ONE_LINE_TITLE}
       line={
         line === ''
           ? `No ferret can start without tmux.${sentence === undefined ? '' : ` ${sentence}`}`

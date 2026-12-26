@@ -60,7 +60,7 @@ import {
 import {
   didNotInstall,
   footNote,
-  installingRow,
+  installRows,
   installLine,
   planOf,
   stillInstalling,
@@ -235,7 +235,7 @@ function Pages({
     choose(daemon, 'pressed');
     // A second press while this one is on its way sends nothing.
     pressing.current = true;
-    void tools.press(plan.ids).then(pressed => {
+    void tools.press(plan.ids, undefined, plan.via).then(pressed => {
       pressing.current = false;
       if (pressed.ok) {
         go({ at: 'have' });
@@ -423,7 +423,7 @@ function Ask({
         setPressed(undefined);
         setSaid(undefined);
         setAsking(true);
-        void tools.press(plan.ids, password).then(result => {
+        void tools.press(plan.ids, password, plan.via).then(result => {
           if (result.ok) {
             setPressed(result.job.id);
             return;
@@ -898,7 +898,7 @@ function Ready({
   return (
     <ReadyPage
       have={have}
-      tasks={tasksOf(have, place.tool, step, problem !== undefined, installingRow(tools.view))}
+      tasks={tasksOf(have, place.tool, step, problem !== undefined, installRows(tools.view))}
       notes={
         ferret === undefined
           ? []

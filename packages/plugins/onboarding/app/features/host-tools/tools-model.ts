@@ -23,7 +23,7 @@ const isTickable = (row: ToolRow): boolean => row.state === 'missing' && row.get
 
 /** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
 export const initialTicks = (view: ToolsView): readonly ToolId[] =>
-  view.tools.filter(row => isTickable(row) && row.need !== 'extra').map(row => row.id);
+  view.tools.filter(row => isTickable(row) && row.need !== 'extra' && row.offered !== true).map(row => row.id);
 
 /** The ids a press sends: ticked AND still missing and tickable (a tool that arrived meanwhile is not sent). */
 export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly ToolId[] =>
