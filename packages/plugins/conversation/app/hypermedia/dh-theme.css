@@ -378,6 +378,52 @@
   background: color-mix(in srgb, var(--surface) var(--fyhm-fill), transparent);
 }
 
+/* A TABLE WIDER THAN ITS ROOM SAYS THAT IT SLIDES: the edge with more beyond it fades, as in the app's own tables (`.md-table-scroll`).
+   The package draws the box, so nothing of ours can measure it: the box's own sideways scroll is the clock. A table that fits has
+   nothing to scroll, so its clock does not run and nothing fades. The fade is a mask: only the alpha of `--fg` counts. A browser
+   without scroll clocks draws the table as before. */
+@property --fyhm-more-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fyhm-more-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes fyhm-table-more {
+  0% {
+    --fyhm-more-start: 0px;
+    --fyhm-more-end: 28px;
+  }
+  10%,
+  90% {
+    --fyhm-more-start: 28px;
+    --fyhm-more-end: 28px;
+  }
+  100% {
+    --fyhm-more-start: 28px;
+    --fyhm-more-end: 0px;
+  }
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .fy-hm .dh-doc .table-wrap {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--fg) var(--fyhm-more-start),
+      var(--fg) calc(100% - var(--fyhm-more-end)),
+      transparent
+    );
+    animation: fyhm-table-more linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
 /* A style that draws outlines (fill alpha near 0) has only the edge to say where a callout is, so the edge is the tone's own
    colour, not its pale ground. */
 .fy-hm .dh-doc :is(.callout-note, .banner-info) {

@@ -2,7 +2,7 @@
 
 /** Whole sentences that say nothing happens: what a ferret writes when the field must hold something. */
 const SAYS_NOTHING =
-  /^(?:(?:there is |there's )?nothing(?: more| else| further)?(?: happens| changes| to do| needed| is needed| follows)?(?: after (?:this|that))?|no more|no change|no further action|none|n\/?a|not[- ]needed|-+|–|—)$/iu;
+  /^(?:(?:there is |there's )?nothing(?: more| else| further)?(?: happens| changes| to do| needed| is needed| follows| is asked of you(?:: it is finished)?)?(?: after (?:this|that))?|no more|no change|no further action|none|n\/?a|not[- ]needed|-+|–|—)$/iu;
 
 export const afterLine = (after: string | undefined): string | undefined => {
   const text = after?.trim() ?? '';

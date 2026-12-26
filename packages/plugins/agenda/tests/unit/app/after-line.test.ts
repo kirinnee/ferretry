@@ -7,6 +7,7 @@ describe('what follows an answer', () => {
     'Nothing breaks: I start the walk.',
     'Nothing more is needed from you today, I send the list.',
     'No more waiting: it starts.',
+    'Nothing is asked of you until Friday, then I ask again.',
   ])('is said as one line: %s', after => {
     expect(afterLine(after)).toBe(`Then: ${after}`);
   });
@@ -27,6 +28,8 @@ describe('what follows an answer', () => {
     'N/A',
     'No more.',
     'No further action.',
+    // What `fy agenda done --result` writes for a finished item.
+    'Nothing is asked of you: it is finished.',
     'not-needed',
     '-',
     '—',
