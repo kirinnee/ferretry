@@ -84,7 +84,8 @@ const client = {
         listeners.onFrame(told('loading'));
         setTimeout(() => listeners.onFrame(told('listening')), 150);
       },
-      close: (code?: number, reason?: string) => void fake.closed.push([code, reason]),
+      close: (code?: number, reason?: string) =>
+        void fake.closed.push([code, reason, new Error('closed').stack?.split('\n').slice(1, 7).join(' | ')]),
     };
   },
 };
