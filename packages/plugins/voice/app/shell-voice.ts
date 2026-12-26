@@ -34,12 +34,16 @@ export {
   BottomSheet,
   Button,
   cn,
+  ContextMenu,
+  type ContextMenuItem,
   isKeyboardCaptured,
+  type MenuAnchor,
   SecretInput,
   SelectBox,
   Textarea,
   trustedWorkerUrl,
   useDocumentVisible,
+  useInputModality,
   useSecretField,
 } from '@ferretry/app/ui';
 export {
