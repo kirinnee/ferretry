@@ -55,7 +55,7 @@ async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
 }
 
 /** How a missing tool is got: Ferretry's own command when it can run it without asking for a password, else the line for a terminal. */
-export function getFor(manager: ToolManager, id: ToolId, privilege: Privilege): ToolGet {
+function getFor(manager: ToolManager, id: ToolId, privilege: Privilege): ToolGet {
   const recipe = commandOf(manager, id);
   const runnable = recipe !== undefined && (!needsRoot(manager) || privilege === 'root' || privilege === 'free');
   return runnable && recipe !== undefined

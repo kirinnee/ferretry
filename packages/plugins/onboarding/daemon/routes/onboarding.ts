@@ -41,7 +41,7 @@ export interface ToolsRoutes {
 }
 
 /** Who the security log names for this caller, from the credential admission derived (the mapping Gate's own records use). */
-export const actorOf = (call: { readonly credential?: AuthenticatedCredential }): ToolsActor => {
+const actorOf = (call: { readonly credential?: AuthenticatedCredential }): ToolsActor => {
   const credential = call.credential;
   if (credential === undefined) return { kind: 'anonymous' };
   switch (credential.tokenClass) {

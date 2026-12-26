@@ -19,8 +19,7 @@ export const showsInFirstRun = (view: ToolsView): boolean =>
   view.tools.some(row => row.state === 'missing' && row.need !== 'extra');
 
 /** A missing tool Ferretry can get with its own command (a tool with only a line for a terminal is not tickable). */
-export const isTickable = (row: ToolRow): boolean =>
-  row.state === 'missing' && row.get !== undefined && 'command' in row.get;
+const isTickable = (row: ToolRow): boolean => row.state === 'missing' && row.get !== undefined && 'command' in row.get;
 
 /** What is ticked when the page opens: every required and recommended tool Ferretry can get, never an extra. */
 export const initialTicks = (view: ToolsView): readonly ToolId[] =>
@@ -33,7 +32,7 @@ export const pressIds = (view: ToolsView, ticked: readonly ToolId[]): readonly T
 export const mainLabel = (count: number): string => `Install ${count} ${count === 1 ? 'tool' : 'tools'}`;
 
 /** The needed and recommended tools the machine still lacks. */
-export const missingNeeded = (view: ToolsView): readonly ToolRow[] =>
+const missingNeeded = (view: ToolsView): readonly ToolRow[] =>
   view.tools.filter(row => row.state === 'missing' && row.need !== 'extra');
 
 /** Where the page stands: nothing pressed yet, an install under way, every tool installed, or some that did not work. */
@@ -91,12 +90,6 @@ export function lineOf(view: ToolsView, phase: Phase = 'idle'): string | undefin
   if (tickable) return 'Ferretry gets them for you.';
   return 'Copy this line and run it in your own terminal.';
 }
-
-export const NEED_WORDS: Readonly<Record<ToolNeed, string>> = {
-  required: 'Needed',
-  recommended: 'One feature',
-  extra: 'Extra',
-};
 
 /** The group heading each need is listed under. */
 export const GROUP_WORDS: Readonly<Record<ToolNeed, string>> = {
@@ -160,7 +153,7 @@ export function whatRuns(
 export const isRunning = (job: InstallJob | undefined): boolean => job?.state === 'running';
 
 /** After a finished job: every tool is here, or some did not work. */
-export function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
+function outcomeOf(job: InstallJob): 'all-here' | 'some-failed' {
   return job.tools.every(tool => tool.state === 'here') ? 'all-here' : 'some-failed';
 }
 
