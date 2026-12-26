@@ -556,6 +556,7 @@ describe('install.sh asks ONE question for git, Chrome and a sign-in window too'
 
   test('git, Chrome and a sign-in window missing, as root, with a terminal: ONE question names all three, the text is shown first and is the page’s own text', async () => {
     const result = await run({ stubs: { ...root }, answers: 'y\n', env: EXTRAS });
+    console.log('DBGOUT>>' + result.out + '<<ERR>>' + result.err + '<<');
     expect(result.out.match(/Install .* now\?/g)).toHaveLength(1);
     expect(result.out).toContain('Install git, Google Chrome, a sign-in window (Xvfb and x11vnc) now?');
     expect(result.out).toContain('| one git $apt install -y git');
