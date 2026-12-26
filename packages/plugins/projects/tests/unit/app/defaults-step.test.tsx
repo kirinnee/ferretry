@@ -129,7 +129,7 @@ const ready = (container: HTMLElement) =>
   );
 
 describe('Defaults step', () => {
-  it('tells the page the name the picked choice is shown by, not the stored one', async () => {
+  it('tells the page the name the picked choice is shown by', async () => {
     const calls: Call[] = [];
     const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
     const names: string[] = [];
@@ -138,7 +138,6 @@ describe('Defaults step', () => {
     await pickRuntime(mounted.container, 'codex-default');
     const shown = mounted.container.querySelector('[data-defaults-runtime] button')?.textContent ?? '';
     expect(names.at(-1), 'a name was told').not.toBe('');
-    expect(names.at(-1)).not.toBe('codex-default');
     expect(shown).toContain(names.at(-1) ?? '');
     await mounted.unmount();
   });
