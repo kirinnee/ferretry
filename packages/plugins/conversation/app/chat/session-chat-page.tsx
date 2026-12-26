@@ -682,6 +682,8 @@ export function SessionChatPage({
                         allowEmptySend: true,
                         // A form card's Send answers THE FORM, from the press itself: never a chat message, never the outbox.
                         onFormSend: answerForm,
+                        // The box itself says that words are an answer: no line above it has to.
+                        placeholder: 'Your answer',
                         ...(ask?.formChanges === undefined ? {} : { clearErrorOn: ask.formChanges }),
                       }
                     : {})}

@@ -1,5 +1,5 @@
 /* AN OVERLAY SCREEN (shell/overlay-layers.tsx): drawn over the page the person was on, which stays mounted under it.
-   WIDE: a panel on the right of the main area, the rest dimmed and still readable. PHONE: a sheet over the whole visible height. */
+   WIDE: a panel over the whole main area (the owner, 2026-12-25: "make the agenda full width"); the navigation beside it stays in reach. PHONE: a sheet over the whole visible height. */
 .fy-columns {
   position: relative;
 }
@@ -28,7 +28,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(44rem, 100%);
+  width: 100%;
   min-height: 0;
   background: var(--surface);
   border-left: var(--border-width) solid var(--border);

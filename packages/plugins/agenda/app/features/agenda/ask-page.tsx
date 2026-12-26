@@ -36,6 +36,7 @@ import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { forgetKept, peekKept, putKept, useKept } from '../../hooks/use-kept.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
+import { afterLine } from '../../lib/after-line.ts';
 import { type AgendaRound, type AgendaRoundReply, roundMatch, takesWords } from '../../lib/agenda-round.ts';
 import { asksForWords, CHANGE_HELD, changeOpenKey, changeWordsKey } from '../../lib/change-words.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -250,6 +251,10 @@ export function AskPage({
   const [later, setLater] = useState<LaterState | null>(null);
   /** A Later's own refusal or doubt, in words. */
   const [laterNote, setLaterNote] = useState<string | null>(null);
+  /** The item has an earlier version, and whether the owner asked to see what changed since ("…" on top). */
+  const [hasChanges, setHasChanges] = useState(false);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const closeChanges = useCallback(() => setChangesOpen(false), []);
   /** The field for a time of the owner's own is open. */
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
@@ -871,6 +876,7 @@ export function AskPage({
       <AskTools
         disabled={!sendable}
         laterAt={usualLater}
+        onChanges={hasChanges ? () => setChangesOpen(true) : undefined}
         onCopyLink={copyLink}
         onLater={
           canLater && deck === undefined
@@ -886,9 +892,18 @@ export function AskPage({
         // A notice on its own page has no Skip (the X does the same); in a deck Skip stays, or the menu mode would have no way on.
         onSkip={shown.type === 'notice' && deck === undefined ? undefined : (onSkip ?? onBack)}
       />
+    ) : hasChanges ? (
+      // A closed item is only read: what changed before it closed, and its link.
+      <AskTools
+        disabled
+        laterAt={usualLater}
+        onChanges={() => setChangesOpen(true)}
+        onCopyLink={copyLink}
+        onOwnTime={() => undefined}
+      />
     ) : undefined;
-  // Nothing is replied to a held change, so no "After you reply" line.
-  const after = heldChange ? undefined : readyRound?.agenda.rounds.at(-1)?.after;
+  // What the answer brings, above the buttons. Nothing is replied to a held change, so it has no such line.
+  const after = heldChange || !open ? undefined : afterLine(readyRound?.agenda.rounds.at(-1)?.after);
   const changeShown =
     changeOpen &&
     open &&
@@ -952,19 +967,14 @@ export function AskPage({
           words={changeWords}
         />
       ) : null}
-      {(inWords !== undefined || wordsAnswer) && !ownBox && sendable ? (
-        asking ? (
-          <p className="fy-ask-page__line" data-ask-asking="" role="status">
-            Send asks your question; this stays open.{' '}
-            <Button onClick={() => setDraftIs(() => 'answer')} size="sm" type="button" variant="quiet">
-              It is my answer
-            </Button>
-          </p>
-        ) : (
-          <p className="fy-ask-page__line" data-ask-in-words="">
-            {wordsAnswer ? 'Or answer in your own words below.' : 'Write your answer in the message box below.'}
-          </p>
-        )
+      {/* That words are an answer too is said by the message box itself ("Your answer"). */}
+      {(inWords !== undefined || wordsAnswer) && !ownBox && sendable && asking ? (
+        <p className="fy-ask-page__line" data-ask-asking="" role="status">
+          Send asks your question; this stays open.{' '}
+          <Button onClick={() => setDraftIs(() => 'answer')} size="sm" type="button" variant="quiet">
+            It is my answer
+          </Button>
+        </p>
       ) : null}
       {ownBox && (olderForm.state !== 'none' || answers.some(answer => answer.needsText) || text !== '') ? (
         <textarea
@@ -1139,6 +1149,17 @@ export function AskPage({
         </AskHead>
         <AskReferences ferret={subject.from} runtime={runtime}>
           <div className="fy-ask-parts">
+            {/* Asked for in "…" on top, and shown right under it: nothing stands below the answer, and its arrival moves nothing. */}
+            {subject.type === 'topic' || subject.type === 'agenda' ? (
+              <WhatChanged
+                door={{ wanted: changesOpen, onKnown: setHasChanges, onClose: closeChanges }}
+                id={subject.id}
+                key={`${subject.type}:${subject.id}`}
+                kind={subject.type}
+                runtime={runtime}
+                version={shown === undefined ? '' : String(shown.version)}
+              />
+            ) : null}
             {deck === undefined ? <PressedBefore /> : null}
             {readyRound !== undefined && !owned && subject.type !== 'input' ? (
               <EarlierWords daemon={daemon} id={id} owner={runtime.store} rounds={currentRound(readyRound)} />
@@ -1225,6 +1246,7 @@ export function AskPage({
                 disabled={phase.kind === 'sending' || phase.kind === 'sent' || !roundIsOpen(readyRound)}
                 sendDisabled={!sendable || !roundIsOpen(readyRound)}
                 onAnswer={(held, reply) => void choose(held, reply, true)}
+                after={itemAnswers ? after : undefined}
                 onAsk={onAsk}
                 answeredLead={answeredLead(readyRound, names)}
                 onRefresh={() => setRoundTurn(turn => turn + 1)}
@@ -1330,6 +1352,11 @@ export function AskPage({
                 {need === undefined || owned || itemPage !== undefined ? null : (
                   <WorkProse docKey={`agenda:${id}:need`} text={need} />
                 )}
+                {after === undefined || itemAnswers ? null : (
+                  <p className="fy-ask-page__line" data-agenda-after="">
+                    {after}
+                  </p>
+                )}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
                   <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
@@ -1395,11 +1422,6 @@ export function AskPage({
                 )}
               </AskNeed>
             )}
-            {after === undefined || !open ? null : (
-              <p className="fy-ask-page__line" data-agenda-after="">
-                After you reply: {after}
-              </p>
-            )}
             {more.map(tab => (
               <AskSection
                 docKey={`agenda:${id}:tab:${tab.name}`}
@@ -1411,16 +1433,6 @@ export function AskPage({
                 text={tab.body}
               />
             ))}
-            {/* After everything above it, so its arrival moves nothing. */}
-            {subject.type === 'topic' || subject.type === 'agenda' ? (
-              <WhatChanged
-                id={subject.id}
-                key={`${subject.type}:${subject.id}`}
-                kind={subject.type}
-                runtime={runtime}
-                version={shown === undefined ? '' : String(shown.version)}
-              />
-            ) : null}
           </div>
         </AskReferences>
       </article>

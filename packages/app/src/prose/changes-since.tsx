@@ -7,7 +7,10 @@
  * It belongs to ONE object: moving the page to another ask (the page is not keyed by the ask) resets it in the same render, and an
  * answer to a read of the object it left is dropped, so a page never shows another object's diff.
  *
- * It sits where nothing above it can move: the control is drawn after the page's own content, so its arrival (a previous version
+ * A page may keep the way in for itself (`door`: the agenda item's "…" menu). Then there is no button here: the page is told whether there
+ * is anything to show, nothing is drawn until it asks, and what opens has its own title, takes the focus and closes by its own button.
+ *
+ * Without a door it sits where nothing above it can move: the control is drawn after the page's own content, so its arrival (a previous version
  * found after the first paint) shifts nothing, and opening or closing it never takes the keyboard's place off the control.
  */
 
@@ -104,6 +107,7 @@ export function ChangesSince({
   version,
   reads,
   compare,
+  door,
 }: {
   /** Which object it is about, its kind included ("topic:A1"): another subject starts afresh. */
   readonly subject: string;
@@ -115,6 +119,13 @@ export function ChangesSince({
   readonly compare: Compare;
   /** The object's version (it moves on EVERY rewrite, premise-only ones too): the control looks again and a diff already open closes. */
   readonly version?: string;
+  /** The page's own way in, in place of the button (see the header). KEEP `onKnown` AND `onClose` STABLE. */
+  readonly door?: {
+    readonly wanted: boolean;
+    /** Whether there is an earlier version to compare with. */
+    readonly onKnown: (has: boolean) => void;
+    readonly onClose: () => void;
+  };
 }) {
   const [stamp, setStamp] = useState<Stamp>({ kind: 'reading' });
   const [opened, setOpened] = useState<Opened>({ kind: 'closed' });
@@ -140,7 +151,6 @@ export function ChangesSince({
       live = false;
     };
   }, [reads, version]);
-  if (stamp.kind !== 'has') return null;
   const show = opened.kind !== 'closed';
   const open = (): void => {
     setOpened({ kind: 'reading' });
@@ -151,17 +161,56 @@ export function ChangesSince({
       failure => stale() || setOpened({ kind: 'failed', message: wordsOf(failure) }),
     );
   };
+  const has = stamp.kind === 'has';
+  const onKnown = door?.onKnown;
+  const onClose = door?.onClose;
+  const wanted = door?.wanted === true;
+  const place = useRef<HTMLElement | null>(null);
+  useEffect(() => onKnown?.(has), [has, onKnown]);
+  // Asked for: read and brought into view. A rewrite closes it, and the page is told, so the next press opens the new comparison.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once per press and per version
+  useEffect(() => {
+    if (!wanted || !has) return;
+    open();
+    place.current?.focus({ preventScroll: true });
+    place.current?.scrollIntoView?.({ block: 'start' });
+    return () => {
+      setOpened({ kind: 'closed' });
+      onClose?.();
+    };
+  }, [wanted, has, identity]);
+  if (!has || (door !== undefined && !wanted)) return null;
   return (
-    <section aria-label="What changed" className="fy-changes" data-what-changed="">
-      <Button
-        aria-controls={`changes-${id}`}
-        aria-expanded={show}
-        busy={opened.kind === 'reading'}
-        onClick={() => (show ? setOpened({ kind: 'closed' }) : open())}
-        type="button"
-      >
-        What changed
-      </Button>
+    <section
+      aria-label="What changed"
+      className="fy-changes"
+      data-what-changed=""
+      ref={place}
+      {...(door === undefined ? {} : { tabIndex: -1 })}
+    >
+      {door === undefined ? (
+        <Button
+          aria-controls={`changes-${id}`}
+          aria-expanded={show}
+          busy={opened.kind === 'reading'}
+          onClick={() => (show ? setOpened({ kind: 'closed' }) : open())}
+          type="button"
+        >
+          What changed
+        </Button>
+      ) : (
+        <div className="fy-changes__head">
+          <h2 className="fy-changes__title">What changed</h2>
+          <Button data-changes-close="" onClick={door.onClose} size="sm" type="button" variant="quiet">
+            Close
+          </Button>
+        </div>
+      )}
+      {door !== undefined && opened.kind === 'reading' ? (
+        <p className="fy-changes__since" role="status">
+          Reading…
+        </p>
+      ) : null}
       <div className="fy-changes__body" id={`changes-${id}`} hidden={!show}>
         {opened.kind === 'ready' ? (
           <>

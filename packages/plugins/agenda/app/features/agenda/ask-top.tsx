@@ -1,6 +1,6 @@
 /**
  * THE TWO SMALL TOOLS ON TOP OF AN OPEN ITEM, before the X: a clock (one press = Later, at the default time, sent at once) and "…"
- * (Skip, Later at…, Copy link, Not needed). Each is 44 px to touch. `AskLaterBar` is the line a Later leaves: when it comes back,
+ * (Skip, Later at…, What changed, Copy link, Not needed). Each is 44 px to touch. `AskLaterBar` is the line a Later leaves: when it comes back,
  * Change and Undo. The times are `lib/later-times.ts`, which the deck shares.
  */
 
@@ -19,12 +19,23 @@ interface AskToolsProps {
   /** "Later: my own time…": the page draws the field under its head. */
   readonly onOwnTime: () => void;
   readonly onCopyLink: () => void;
+  /** "What changed": only on an item that was rewritten. */
+  readonly onChanges?: (() => void) | undefined;
   readonly onNotNeeded?: (() => void) | undefined;
   /** The answer is on its way: nothing else is pressed. */
   readonly disabled: boolean;
 }
 
-export function AskTools({ onLater, laterAt, onSkip, onOwnTime, onCopyLink, onNotNeeded, disabled }: AskToolsProps) {
+export function AskTools({
+  onLater,
+  laterAt,
+  onSkip,
+  onOwnTime,
+  onCopyLink,
+  onChanges,
+  onNotNeeded,
+  disabled,
+}: AskToolsProps) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const items = [
@@ -39,6 +50,7 @@ export function AskTools({ onLater, laterAt, onSkip, onOwnTime, onCopyLink, onNo
           })),
           { key: 'own', label: 'Later: my own time…', onSelect: onOwnTime },
         ]),
+    ...(onChanges === undefined ? [] : [{ key: 'changes', label: 'What changed', onSelect: onChanges }]),
     { key: 'link', label: 'Copy link', onSelect: onCopyLink },
     ...(onNotNeeded === undefined
       ? []

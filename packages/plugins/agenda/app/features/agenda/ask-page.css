@@ -6,9 +6,13 @@
   flex-direction: column;
   gap: var(--gap-md);
   width: 100%;
-  max-width: 48rem;
-  margin-inline: auto;
   padding-top: var(--gap-md);
+  /* The page has all the width there is (the owner, 2026-12-25): tables, pictures, answers and cards use it, running text stops where a line is still read easily. */
+  --ask-measure: 100ch;
+}
+.fy-ask-page :is(.fy-work-prose, .md) :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6):not(table *),
+.fy-ask-page__line {
+  max-width: var(--ask-measure);
 }
 .fy-ask-sheet {
   display: flex;
@@ -186,19 +190,19 @@
   height: auto;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 2.75rem;
-  max-width: 100%;
-  padding-block: var(--gap-sm);
+  /* As tall as every other button, 44px under a finger; only more words make it taller, and they stand in its middle. */
+  min-height: var(--control-h);
+  max-width: 20rem;
+  padding-block: var(--gap-xs);
   overflow-wrap: anywhere;
   white-space: normal;
-  /* One line of sight: the words of every answer start at the top, whether or not it wears the "My pick" badge. */
-  align-items: flex-start;
 }
 .fy-ask-page__answers[data-listed] .fy-ask-choice {
   flex: none;
   justify-content: flex-start;
   width: 100%;
-  padding: var(--gap-md) var(--ask-inset);
+  max-width: 100%;
+  padding: var(--gap-sm) var(--ask-inset);
   text-align: start;
 }
 /* The word a risky yes needs, right above its button. */
