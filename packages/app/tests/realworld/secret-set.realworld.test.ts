@@ -11,7 +11,7 @@
  * Every name and value is made up. With FY_SECRET_SET_SHOTS_DIR set it saves pictures (390 px, the Paint look).
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { pageSettled } from '../support/browser/index.ts';
@@ -52,6 +52,8 @@ const asFerret = async (method: string, path: string, body?: unknown): Promise<{
   return { status: response.status, text: await response.text() };
 };
 const asAdmin = (method: string, path: string) => world.adminCall(method, path);
+/** The agenda draws the card in its list AND in the open dialog: the owner works in the dialog, the last copy in the page. */
+const card$ = () => page.locator('[data-input-secret-set]').last();
 const sleep = (ms: number) => page.waitForTimeout(ms);
 
 const VALUES = {
@@ -96,15 +98,11 @@ const standingIn = async (values: readonly string[]): Promise<string[]> => {
   return hits;
 };
 
+/** A notice may stand over the page (the passkey offer); it is waved off by its quiet button, never by a close button that could be the card's own. */
 const closeBanners = async (): Promise<void> => {
-  for (let round = 0; round < 4; round += 1) {
-    const notNow = page.getByRole('button', { name: 'Not now' }).first();
-    if ((await notNow.count()) > 0 && (await notNow.isVisible())) await notNow.click().catch(() => undefined);
-    const close = page.locator('button[aria-label^="Dismiss" i], button[aria-label^="Close" i]').first();
-    if ((await close.count()) === 0 || !(await close.isVisible())) return;
-    await close.click().catch(() => undefined);
-    await sleep(300);
-  }
+  const quiet = page.locator('[data-first-passkey-offer] [data-step-quiet]').first();
+  if ((await quiet.count()) > 0) await quiet.evaluate(button => (button as HTMLElement).click()).catch(() => undefined);
+  await sleep(300);
 };
 
 beforeAll(async () => {
@@ -152,8 +150,15 @@ beforeAll(async () => {
   });
 });
 
+/** With FY_SECRET_SET_KEEP_HOME set, the home is stopped and copied there at the end, for the older-build run (made-up values only). */
+const keep = process.env.FY_SECRET_SET_KEEP_HOME;
 afterAll(async () => {
-  await world?.stop();
+  if (keep !== undefined && world !== undefined) {
+    await world.daemon.host.stop();
+    await rm(keep, { recursive: true, force: true });
+    await cp(world.daemon.home, keep, { recursive: true });
+  }
+  await world?.stop().catch(() => undefined);
 });
 
 const cardUrl = () =>
@@ -164,7 +169,7 @@ const shot = async (name: string): Promise<void> => {
 };
 
 const fillBox = async (id: string, value: string): Promise<void> => {
-  const box = page.locator(`[data-input-field="${id}"]`);
+  const box = card$().locator(`[data-input-field="${id}"]`);
   await box.scrollIntoViewIfNeeded();
   await box.fill(value);
 };
@@ -172,7 +177,7 @@ const fillBox = async (id: string, value: string): Promise<void> => {
 test('the card stands in the agenda, and Send can be reached and pressed with the phone keyboard open', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(cardUrl());
-  await page.locator('[data-input-secret-set]').waitFor({ timeout: 90_000 });
+  await card$().waitFor({ timeout: 90_000 });
   await sleep(2_000);
   await closeBanners();
   // The look the owner sees: Paint, light.
@@ -183,8 +188,8 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
     root.setAttribute('data-mode', 'light');
   });
   await sleep(500);
-  expect(await page.locator('[data-input-row-kind="secret"]').count()).toBe(5);
-  expect(await page.locator('[data-input-row="b"] [data-input-row-replaces]').count()).toBe(1);
+  expect(await card$().locator('[data-input-row-kind="secret"]').count()).toBe(5);
+  expect(await card$().locator('[data-input-row="b"] [data-input-row-replaces]').count()).toBe(1);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   ).toBeLessThanOrEqual(0);
@@ -196,10 +201,10 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
   await fillBox('b', VALUES.b);
   await fillBox('d', VALUES.d);
   await fillBox('e', VALUES.e);
-  await page.locator('[data-input-row="region"] [role="radio"]').first().click();
+  await card$().locator('[data-input-row="region"] [role="radio"]').first().click();
   await fillBox('note', NOTE);
   // THE POINT: with the keyboard still open (the box has focus), scroll to Send and prove it is whole inside the window.
-  const send = page.locator('[data-input-send]');
+  const send = card$().locator('[data-input-send]');
   await send.scrollIntoViewIfNeeded();
   const box = await send.boundingBox();
   expect(box).not.toBeNull();
@@ -209,10 +214,10 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
 
   // Press it with the replacing row NOT ticked: the others are saved, DEMO_SMS_TOKEN is refused and says why.
   await send.click();
-  await page.locator('[data-input-row="a"] [data-input-row-status]').waitFor({ timeout: 30_000 });
-  expect((await page.locator('[data-input-row="a"] [data-input-row-status]').textContent())?.trim()).toBe('Saved.');
-  expect(await page.locator('[data-input-row="a"] input[type="password"]').count()).toBe(0);
-  expect(await page.locator('[data-input-row="b"] [data-input-row-status]').textContent()).toContain('Not saved');
+  await card$().locator('[data-input-row="a"] [data-input-row-status]').waitFor({ timeout: 30_000 });
+  expect((await card$().locator('[data-input-row="a"] [data-input-row-status]').textContent())?.trim()).toBe('Saved.');
+  expect(await card$().locator('[data-input-row="a"] input[type="password"]').count()).toBe(0);
+  expect(await card$().locator('[data-input-row="b"] [data-input-row-status]').textContent()).toContain('Not saved');
   // The boxes are empty and no typed value stands anywhere on the page.
   const html = await page.evaluate(() => document.body.innerHTML);
   for (const value of Object.values(VALUES)) expect(html).not.toContain(value);
@@ -228,9 +233,9 @@ test('the card stands in the agenda, and Send can be reached and pressed with th
 test('the second press saves at once, the ferret is told, and no typed value stands in the home but the Vault', async () => {
   await page.setViewportSize({ width: 390, height: 500 });
   await fillBox('b', VALUES.b);
-  await page.locator('[data-input-row-tick="b"]').check();
-  await page.locator('[data-input-send]').scrollIntoViewIfNeeded();
-  await page.locator('[data-input-send]').click();
+  await card$().locator('[data-input-row-tick="b"]').check();
+  await card$().locator('[data-input-send]').scrollIntoViewIfNeeded();
+  await card$().locator('[data-input-send]').click();
   await page.waitForFunction(() => document.querySelector('[data-input-secret-set]') === null, null, {
     timeout: 30_000,
   });
@@ -250,3 +255,25 @@ test('the second press saves at once, the ferret is told, and no typed value sta
   console.log(`HOME SEARCH: ${(await filesUnder(world.daemon.home)).length} files read, ${where.length} hits`);
   expect(where).toEqual([]);
 }, 600_000);
+
+test.skipIf(keep === undefined)(
+  'an open card is left in the home for the older build (made-up rows, not pressed)',
+  async () => {
+    const left = await asFerret('POST', '/v1/agent/tools', {
+      tool: 'secret_request',
+      input: {
+        prompt: 'A second card, left open on purpose',
+        rows: [
+          { id: 'x', kind: 'secret', name: 'DEMO_OPEN_ONE', scope: 'machine', why: 'left open' },
+          { id: 'y', kind: 'secret', name: 'DEMO_OPEN_TWO', scope: 'machine', why: 'left open' },
+          { id: 'z', kind: 'text', label: 'A plain answer' },
+        ],
+      },
+    });
+    expect(left.status).toBe(200);
+    const open = (await world.adminCall('GET', '/v1/input-requests')).text;
+    console.log(`OPEN CARDS BEFORE STOP: ${open.length} bytes, ${(open.match(/DEMO_OPEN_ONE/gu) ?? []).length} names`);
+    expect(open).toContain('DEMO_OPEN_ONE');
+  },
+  120_000,
+);

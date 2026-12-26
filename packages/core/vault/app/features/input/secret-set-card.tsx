@@ -14,7 +14,7 @@
  * changed since (a name that gained a value) redraws the card, empty, and writes nothing.
  */
 import { Button } from '@ferretry/app/ui';
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { type InputRequest, type SecretRow, type SecretRowResult, padInputValue } from '../../../contract/index.ts';
 import { cancelInput, deliverInput } from '../../lib/input-api.ts';
 import { inputFailure } from '../../lib/input-card.ts';
@@ -287,7 +287,8 @@ function SecretRowView({
   const locked = result?.status === 'saved' || result?.status === 'replaced';
   const status = statusLine(result);
   const exists = fact?.exists === true;
-  const id = `secret-row-${row.id}`;
+  // One page can hold this card twice (the list and its open dialog): the ids are per copy, never per row alone.
+  const id = `${useId()}-secret-row-${row.id}`;
   return (
     <li
       className="flex min-w-0 flex-col gap-2 rounded-panel border border-border-strong bg-surface-2 p-panel"
@@ -371,7 +372,7 @@ function OrdinaryRowView({
   readonly off: boolean;
   readonly onAnswer: (text: string) => void;
 }) {
-  const id = `ordinary-row-${row.id}`;
+  const id = `${useId()}-ordinary-row-${row.id}`;
   return (
     <li
       className="flex min-w-0 flex-col gap-2 rounded-panel border border-border bg-surface p-panel"
