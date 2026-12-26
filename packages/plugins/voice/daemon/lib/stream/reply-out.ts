@@ -152,6 +152,10 @@ export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
+  /** A load of the reply voice is running (also one that was given up on): there is never a second one. */
+  private loading = false;
+  /** Whether a line may start a new load while the voice is absent: not when nothing is installed. */
+  private mayRetry = true;
   /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
   private spottedAt: number | undefined;
   /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
@@ -340,11 +344,22 @@ export class ReplyOut {
     const reply = this.host.reply;
     if (reply === undefined) {
       this.replyState = 'absent';
+      this.mayRetry = false;
       return;
     }
-    this.replyState = 'loading';
     // The voice stays in memory for as long as this stream is open (V2): it is not unloaded after 10 idle minutes mid-conversation.
     this.releaseHold = reply.hold?.();
+    this.load(reply);
+  }
+
+  /**
+   * One load of the voice. It is the only one at a time (`loading`). A load that misses its deadline gives the lines waiting back to
+   * the device, but it is not abandoned: if it ends well after all, the stream is ready after all (2026-12-25: a voice that loads
+   * too slowly was silent for the rest of the call). A load that FAILS leaves the stream absent until a line comes ({@link wake}).
+   */
+  private load(reply: ReplySpeakerApi): void {
+    this.replyState = 'loading';
+    this.loading = true;
     const began = this.host.clock.nowMs();
     let settled = false;
     /** Says what happened to the load, once, whichever way it went. */
@@ -363,27 +378,83 @@ export class ReplyOut {
     // A load that never answers must not leave the stream on "loading" for ever: the lines waiting go to the device.
     const giveUp = (): void => {
       if (!settle('timeout', LINE_SLOW)) return;
-      this.replyState = 'absent';
-      this.failQueued(LINE_SLOW);
+      this.slow();
     };
     this.stopStep = this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp);
     void (async () => {
       try {
-        if ((await reply.view()).state !== 'ready') throw new Error('not installed');
+        if ((await reply.view()).state !== 'ready') {
+          this.mayRetry = false; // nothing is installed: a line brings no load
+          throw new Error('not installed');
+        }
         await reply.freed?.();
-        if (settled || this.host.ended()) return; // the call is over: no voice is loaded for nobody
-        this.stopStep?.();
-        this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
+        if (this.host.ended()) {
+          this.loading = false;
+          return; // the call is over: no voice is loaded for nobody
+        }
+        if (!settled) {
+          this.stopStep?.();
+          this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), giveUp);
+        }
         await reply.warm();
-        if (!settle('ready')) return;
+        this.loading = false;
+        if (this.host.ended()) return;
+        if (settle('ready')) {
+          this.replyState = 'ready';
+          void this.drain();
+          return;
+        }
+        // It missed its deadline and ended well after it: the voice is there after all (and the log says how late).
+        this.host.log.info('voice.reply.warm', {
+          stream: this.host.streamId,
+          ms: Math.round(this.host.clock.nowMs() - began),
+          outcome: 'late',
+        });
+        this.stopClocks();
         this.replyState = 'ready';
         void this.drain();
       } catch (error) {
-        if (!settle('absent', codeOf(error))) return;
+        this.loading = false;
+        if (!settle('absent', codeOf(error))) {
+          // It was given up on before. A line that came since is waiting for it (see wake): it goes to the device now.
+          if (this.replyState === 'loading' && !this.host.ended()) {
+            this.stopClocks();
+            this.replyState = 'absent';
+            this.failQueued(LINE_ABSENT);
+          }
+          return;
+        }
         this.replyState = 'absent';
         this.failQueued(LINE_ABSENT);
       }
     })();
+  }
+
+  /** The load is too slow: the lines waiting go to the device, and the next line may try again. */
+  private slow(): void {
+    this.replyState = 'absent';
+    this.mayRetry = true;
+    this.failQueued(LINE_SLOW);
+  }
+
+  /**
+   * A line comes while the voice is absent for a reason that can pass (a load that was too slow, or that failed): it starts a new
+   * load, one at a time, and waits as it does while the voice loads. With no voice installed nothing is loaded.
+   */
+  private wake(): void {
+    const reply = this.host.reply;
+    if (reply === undefined || this.replyState !== 'absent' || !this.mayRetry || this.host.ended()) return;
+    if (!this.loading) {
+      this.load(reply);
+      return;
+    }
+    // The load that was given up on is still running: wait for it, with a deadline of its own.
+    this.replyState = 'loading';
+    this.stopStep?.();
+    this.stopStep = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+      this.stopStep = undefined;
+      if (this.replyState === 'loading') this.slow();
+    });
   }
 
   /** The stream ended: the voice may be unloaded again after its idle minutes. */
@@ -410,6 +481,7 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
+    this.wake();
     const refusal = this.refusalFor();
     if (refusal !== undefined) {
       this.failLine(frame.id, refusal);
@@ -447,6 +519,7 @@ export class ReplyOut {
    * `undefined` when it cannot be taken (no reply voice, or too many lines wait): nothing was queued and it is left as text.
    */
   say(text: string): number | undefined {
+    this.wake();
     if (this.refusalFor() !== undefined) return undefined;
     const id = this.nextId;
     this.nextId += 1;
