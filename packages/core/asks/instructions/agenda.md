@@ -27,16 +27,16 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   tabs: not-needed
   after: "Nothing more."
   ```
-- There already: `show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Fields unchanged and still true: `--still-true about,need`.
+- There already: `fy agenda show <id> --yaml > f`, edit, `fy agenda put <id> --file f`. Fields unchanged, still true: `--still-true about,need`.
 - The file: the fields above, none left out (`about`, `where`, `need`, `tabs` of no use now: `not-needed`), `tabs: [{id, title, body}]`, `after` (what follows their reply), and what its type owns:
   - `got-it`: nothing; it never asks ("shall I?"), its `need` is never `not-needed`. `todo`: `steps: [{id, text}]`, only what THEY must do; same id and words: its tick stays.
-  - `choice`: `options: [{label, detail}]` (2 or 3, a label up to 12 characters), `recommended: <label>`, `why`.
+  - `choice`: `options: [{label, detail}]` (2 or 3, label up to 12 characters), `recommended: <label>`, `why`.
   - `form`: `fields: [{id, type, label, options}]`; `long-form`: `sections: [{id, title, body, field}]`; field type `one`, `many`, `yesno`, `text`.
-- `about`: whose wish, one short line in their own newest words, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
-- `where` is the answer or the state, `need` what they do now (its first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
+- `about`: whose wish, one short line in their newest words, as above, or "Not asked by you: the tap leaks." Only what THEY wrote counts, never a ferret, the Warden or a job.
+- `where` is the answer or the state, `need` what they do now (first sentence under 45 characters): 1 to 3 sentences each. Longer: `tabs`.
 - An answered item sleeps. Ask anew on that same item (`put`), not beside it.
 - A `got-it` on an answered item says if they must press:
   - `ack: true`, it comes back and counts: they asked ("why?", "tell me when it is live"), or what they decided could NOT be done.
   - `ack: false`, it sleeps on: they decided, by button or in words ("yes, go on"), and it is done; or you are still on it.
-- The work behind it is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--ack` or `--no-ack`). What is still weak stands on it too.
-- After a compaction, and before you stop: `fy agenda all`, every item.
+- The work behind the item is done: `fy agenda done <id> --result "<what came out>"` makes it a Got it (`--ack` or `--no-ack`). What is still weak stands on it too.
+- After a compaction, and before you stop: `fy agenda all`, read every item.
