@@ -28,7 +28,7 @@ export interface ToldRuntimes {
   after(already?: readonly string[]): Promise<void>;
   /**
    * Of these names, the ones the views were last told (or left at) as NOT startable: a timer that switched runtimes back on
-   * tells only those, because a reading that already found one startable has told it. Before the first reading: all of them.
+   * tells only those, because a reading that already found one startable has told it. Before the first reading, and after a reading that failed until one succeeds: all of them.
    */
   unheard(names: readonly string[]): readonly string[];
 }
@@ -37,9 +37,15 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
   let told: ReadonlyMap<string, string> | undefined;
   let running: Promise<void> | undefined;
   let again = false;
+  // The last reading failed: what the views were told is then not known to be true, so a timer tells every name.
+  let failed = false;
   const skip = new Set<string>();
 
   const once = async (): Promise<void> => {
+    // The names this reading skips are taken out NOW: a name given before the first reading, or before a reading that fails,
+    // never outlives the reading it was meant for and hides the next true change of that runtime.
+    const mine = new Set(skip);
+    skip.clear();
     const rows = await deps.read();
     const now = new Map(rows.map(row => [row.name, row.canStart ? 'ready' : `not ready: ${row.why ?? ''}`] as const));
     const before = told;
@@ -48,8 +54,7 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
     const moved = [...new Set([...before.keys(), ...now.keys()])]
       .filter(name => before.get(name) !== now.get(name))
       .toSorted()
-      .filter(name => !skip.has(name));
-    skip.clear();
+      .filter(name => !mine.has(name));
     if (moved.length > 0) deps.tell(moved);
   };
 
@@ -58,7 +63,9 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
       again = false;
       try {
         await once();
+        failed = false;
       } catch (error) {
+        failed = true;
         deps.warn(
           `the runtimes could not be read to tell the views what moved: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -67,7 +74,7 @@ export function toldRuntimes(deps: ToldRuntimesDeps): ToldRuntimes {
   };
 
   return {
-    unheard: names => (told === undefined ? names : names.filter(name => told?.get(name) !== 'ready')),
+    unheard: names => (told === undefined || failed ? names : names.filter(name => told?.get(name) !== 'ready')),
     after: async (already = []) => {
       for (const name of already) skip.add(name);
       if (running !== undefined) {

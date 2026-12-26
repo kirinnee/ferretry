@@ -107,4 +107,45 @@ describe('telling the views what moved after a publish', () => {
     await telling.after();
     expect(told).toEqual([]);
   });
+
+  it('tells the next true change of a runtime named before the first reading (the name is not kept)', async () => {
+    let rows: Row[] = [{ name: 'a', canStart: true }];
+    const { telling, told } = watched(() => rows);
+    await telling.after(['a']);
+    rows = [{ name: 'a', canStart: false, why: 'Sign in first' }];
+    await telling.after();
+    expect(told).toEqual([['a']]);
+  });
+
+  it('tells the next true change of a runtime named before a reading that fails', async () => {
+    let failing = false;
+    let rows: Row[] = [{ name: 'a', canStart: true }];
+    const { telling, told } = watched(() => {
+      if (failing) throw new Error('the logins cannot be read');
+      return rows;
+    });
+    await telling.after();
+    failing = true;
+    await telling.after(['a']);
+    failing = false;
+    rows = [{ name: 'a', canStart: false, why: 'Sign in first' }];
+    await telling.after();
+    expect(told).toEqual([['a']]);
+  });
+
+  it('answers every name as unheard after a failed reading, until a reading succeeds', async () => {
+    let failing = false;
+    const { telling } = watched(() => {
+      if (failing) throw new Error('the logins cannot be read');
+      return [{ name: 'on', canStart: true }];
+    });
+    await telling.after();
+    expect(telling.unheard(['on'])).toEqual([]);
+    failing = true;
+    await telling.after();
+    expect(telling.unheard(['on'])).toEqual(['on']);
+    failing = false;
+    await telling.after();
+    expect(telling.unheard(['on'])).toEqual([]);
+  });
 });

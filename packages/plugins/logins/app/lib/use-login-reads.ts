@@ -19,16 +19,30 @@ type LoginReadState =
  * and opens or closes the box for a new key: with `hold` such a login keeps what it shows, whole). A login the page does not
  * hold yet is ADDED, after the others, so one added anywhere shows at once. A login the machine no longer has goes, unless
  * `holding` names it (its page or a box of its card is open: with `hold` it stays until that is closed).
+ *
+ * A login the BACKGROUND added is not the page's own yet: it keeps taking the whole newer row (`adopted`), so "Needs sign-in" becomes
+ * "ready" when the person signs in at the terminal, until the page holds it open or a whole read of the list comes (then it is the
+ * page's like every other, and `adopted` is emptied).
  */
-const withUsageOf = (shown: LoginRead, fresh: LoginRead, hold: boolean, holding: ReadonlySet<string>): LoginRead => {
+const withUsageOf = (
+  shown: LoginRead,
+  fresh: LoginRead,
+  hold: boolean,
+  holding: ReadonlySet<string>,
+  adopted: Set<string>,
+): LoginRead => {
   const usage = new Map(fresh.logins.map(login => [login.id, login.usage]));
   const there = new Set(shown.logins.map(login => login.id));
+  for (const login of fresh.logins) if (!there.has(login.id)) adopted.add(login.id);
+  const whole = new Map(fresh.logins.map(login => [login.id, login]));
   return {
     ...shown,
     logins: [
       ...shown.logins
         .filter(login => usage.has(login.id) || (hold && holding.has(login.id)))
         .map(login => {
+          const newer = whole.get(login.id);
+          if (adopted.has(login.id) && !holding.has(login.id) && newer !== undefined) return newer;
           const next = { ...login, usage: usage.get(login.id) ?? login.usage };
           return hold && keyRefused(next) !== keyRefused(login) ? login : next;
         }),
@@ -53,6 +67,8 @@ export function useLoginReads(
   const asked = useRef(0);
   const drawn = useRef(0);
   const numbers = useRef<{ readonly at: number; readonly list: LoginRead } | null>(null);
+  /** The logins the background added since the last whole read: they take whole newer rows until someone holds them. */
+  const adopted = useRef(new Set<string>());
 
   const showNumbers = useCallback(
     (hold: boolean): void => {
@@ -60,7 +76,7 @@ export function useLoginReads(
       if (newest === null || newest.at < drawn.current) return;
       setState(shown =>
         shown.kind === 'ready'
-          ? { kind: 'ready', list: withUsageOf(shown.list, newest.list, hold, holding.current) }
+          ? { kind: 'ready', list: withUsageOf(shown.list, newest.list, hold, holding.current, adopted.current) }
           : shown,
       );
     },
@@ -88,6 +104,7 @@ export function useLoginReads(
       const list = await readLogins(client);
       if (at < drawn.current) return;
       drawn.current = at;
+      adopted.current.clear();
       setState({ kind: 'ready', list });
       showNumbers(false);
     } catch (error) {

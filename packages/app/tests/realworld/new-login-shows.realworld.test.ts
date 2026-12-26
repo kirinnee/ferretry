@@ -101,10 +101,9 @@ const reads = (): { runtimes: number; logins: number } => {
   };
 };
 
-const phases: readonly { name: string; path: string; row: ((id: string) => string) | undefined }[] = [
-  // This world has no tool a runtime can launch with, and the page offers a runtime only where it can launch: so what is proved on
-  // this page is that it HEARD (it read the runtimes again with no reload); the tile itself is the screens' branch, with a tool.
-  { name: 'New ferret', path: '/new', row: undefined },
+const phases: readonly { name: string; path: string; row: (id: string) => string }[] = [
+  // The world's daemon finds the stand-in `claude` (the harness file), so the new runtime can start and the page offers its tile.
+  { name: 'New ferret', path: '/new', row: () => '[data-runtime-tile]:not([data-runtime-tile="claude-default"])' },
   { name: 'Settings > Runtimes', path: '/settings/runtimes/runtimes', row: id => `[data-runtime-card="${id}"]` },
   { name: 'Settings > Logins', path: '/settings/logins/logins', row: id => `[data-login-row="${id}"]` },
 ];
@@ -125,38 +124,28 @@ for (const [index, phase] of phases.entries()) {
     // A login on its own makes no runtime: the two runtime pages are shown a runtime added on it.
     if (phase.name !== 'Settings > Logins') await addRuntime(id, id);
 
-    const wanted = phase.row;
-    if (wanted === undefined) {
-      const until = Date.now() + 20_000;
-      while (reads().runtimes === 0 && Date.now() < until) await page.waitForTimeout(250);
-      expect(reads().runtimes).toBeGreaterThan(0);
-    }
-    await (wanted === undefined ? Promise.resolve() : page.waitForSelector(wanted(id), { timeout: 20_000 })).catch(
-      async (error: unknown) => {
-        const held = await page.evaluate(() => ({
-          url: location.pathname,
-          tiles: [...document.querySelectorAll('[data-runtime-tile]')].map(node =>
-            node.getAttribute('data-runtime-tile'),
-          ),
-          cards: [...document.querySelectorAll('[data-runtime-card]')].map(node =>
-            node.getAttribute('data-runtime-card'),
-          ),
-          text: document.body.innerText.slice(0, 400),
-        }));
-        const daemon = JSON.parse((await world.adminCall('GET', '/v1/runtimes')).text) as {
-          runtimes?: { name: string; launch: unknown }[];
-        };
-        const login = JSON.parse((await world.adminCall('GET', '/v1/logins')).text) as {
-          logins?: { id: string; status?: { word: string } }[];
-        };
-        console.log(
-          `DAEMON says runtimes ${JSON.stringify((daemon.runtimes ?? []).map(row => [row.name, row.launch]))} logins ${JSON.stringify((login.logins ?? []).map(row => [row.id, row.status?.word]))}`,
-        );
-        throw new Error(
-          `${id} did not show on ${phase.name}: ${JSON.stringify(held)} (${String(error).split('\n')[0]})`,
-        );
-      },
-    );
+    await page.waitForSelector(phase.row(id), { timeout: 20_000 }).catch(async (error: unknown) => {
+      const held = await page.evaluate(() => ({
+        url: location.pathname,
+        tiles: [...document.querySelectorAll('[data-runtime-tile]')].map(node =>
+          node.getAttribute('data-runtime-tile'),
+        ),
+        cards: [...document.querySelectorAll('[data-runtime-card]')].map(node =>
+          node.getAttribute('data-runtime-card'),
+        ),
+        text: document.body.innerText.slice(0, 400),
+      }));
+      const daemon = JSON.parse((await world.adminCall('GET', '/v1/runtimes')).text) as {
+        runtimes?: { name: string; launch: unknown }[];
+      };
+      const login = JSON.parse((await world.adminCall('GET', '/v1/logins')).text) as {
+        logins?: { id: string; status?: { word: string } }[];
+      };
+      console.log(
+        `DAEMON says runtimes ${JSON.stringify((daemon.runtimes ?? []).map(row => [row.name, row.launch]))} logins ${JSON.stringify((login.logins ?? []).map(row => [row.id, row.status?.word]))}`,
+      );
+      throw new Error(`${id} did not show on ${phase.name}: ${JSON.stringify(held)} (${String(error).split('\n')[0]})`);
+    });
     expect(await page.evaluate(() => (window as unknown as { __stay?: number }).__stay)).toBe(1);
     const seen = reads();
     console.log(
