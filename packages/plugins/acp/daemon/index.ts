@@ -14,6 +14,10 @@ import { hostProcessGroups } from './adapters/process-groups.ts';
 import { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { plainServers } from './lib/mcp.ts';
 import { AcpRunner } from './runner.ts';
+import { ACP_RUN_SECRETS } from '../contract/index.ts';
+import { StateRunJournals } from './adapters/run-journal.ts';
+import { RunSecrets } from './adapters/run-secrets.ts';
+import { LazyJournals } from './held-runs.ts';
 
 export default implementDaemon(manifest, {
   build({ kernel, uses, hooks }) {
@@ -43,15 +47,31 @@ export default implementDaemon(manifest, {
       (entry, approved) =>
         createAcpHarness(entry, kernel, () => runner, runner, approved, hooks.providers(AcpHarnessQuirks)),
     );
+    const transcripts = new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
+      after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
+    });
+    // The runs of held agents: kept only where the Vault can seal their MCP values (else every agent is a child of the daemon, as before).
+    let journals: StateRunJournals | undefined;
+    const journalsOnceSealed = (): StateRunJournals | undefined => {
+      const sealed = uses.sealed.current();
+      if (journals === undefined && sealed !== undefined)
+        journals = new StateRunJournals({
+          state: kernel.state,
+          transcripts,
+          secrets: new RunSecrets(sealed.open(kernel.state, ACP_RUN_SECRETS)),
+          redaction: kernel.redaction,
+          clock: kernel.clock,
+        });
+      return journals;
+    };
     const runner: AcpRunner = new AcpRunner({
+      held: { pipes: () => uses.heldPipes.current(), journals: new LazyJournals(journalsOnceSealed) },
       harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
-      transcripts: new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
-        after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
-      }),
+      transcripts,
       pending: new PendingTurns(kernel.state),
       children: new ChildLedger(kernel.state, hostProcessGroups()),
       // This build has no way to open a `${secret:NAME}` for an agent (use, never read): a server that names one is refused.
@@ -66,6 +86,8 @@ export default implementDaemon(manifest, {
     kernel.lifecycle.onStop(() => runner.shutdown());
     return {
       beforeListen: async () => {
+        // Every held agent is joined again from here; each door of the runner waits for its own ferret's join.
+        runner.boot();
         booting = true;
         if (approvals.isBound()) await load();
         else {

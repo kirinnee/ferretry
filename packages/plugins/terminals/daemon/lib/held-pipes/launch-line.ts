@@ -13,7 +13,7 @@ export const HELD_FILES = {
   format: 'format',
   /** The script the pane runs; the script deletes it as its first act, and the daemon removes it after a refused start. */
   run: 'run',
-  /** Touched by an attached daemon; its age is the holder's "no daemon" clock. */
+  /** Touched by an attached daemon; the holder's watcher counts its own looks at it unchanged ("no daemon came"). */
   seen: 'seen',
   /** Why the holder ended its own agent (`too-much-unread` or `nobody-came`); written before `exit`. */
   ended: 'ended',
@@ -38,50 +38,90 @@ export type HeldTool = (typeof HELD_TOOLS)[number];
 export type HeldTools = Readonly<Record<HeldTool, string>>;
 
 /**
+ * NAMES. The pane's shell holds the FERRET's environment, and a shell that assigns a name already in its environment exports the new
+ * value again: a ferret that has WORK, STATUS or GRACE set would hand its agent OUR value. So no name of this script is bare: the
+ * holder's names all carry `__fy_held_` (see `fixed`), and the agent's own shell assigns nothing at all (positional parameters only;
+ * what it computes lives in subshells).
+ */
+const OWN_NAMES = [
+  'RECORDED',
+  'EXPECTED',
+  'ACTUAL',
+  'STAT',
+  'REST',
+  'CHILD',
+  'WATCHER',
+  'STATUS',
+  'GRACE',
+  'TERM_SENT',
+  'LEFT',
+  'CODE',
+  'MAXKB',
+  'NOBODY',
+  'QUIET',
+  'EVERY',
+  'HOLDER',
+  'SL',
+  'SEEN',
+  'OUT',
+  'NOSEEN',
+  'NOOUT',
+  'NOW',
+  'REASON',
+  'OLDMASK',
+];
+const OWN_PATTERN = new RegExp(`\\b(${OWN_NAMES.join('|')})\\b`, 'gu');
+/** Our fixed script text, with every name of ours prefixed and each `@@tool@@` filled by the tool's own path. Never given a caller's word. */
+function fixed(text: string, tools: HeldTools): string {
+  return text
+    .replace(OWN_PATTERN, name => `__fy_held_${name}`)
+    .replace(/@@(\w+)@@/gu, (_, tool: HeldTool) => shellWord(tools[tool]));
+}
+
+/**
  * The agent's own shell, a new process of the pane's shell. It records its start mark BEFORE it becomes the agent, leaves the pane's
  * process group and session (setsid: its pid stays the agent's, because a background job of a non-interactive shell does not lead a
- * group, so setsid does not fork), and drops the two names tmux put in the pane so the agent does not think it runs inside tmux.
- * It runs INSIDE the generation folder, so no word here names that folder.
+ * group, so setsid does not fork), and drops the names tmux put in the pane so the agent does not think it runs inside tmux. It runs
+ * INSIDE the generation folder, so no word here names that folder. It ASSIGNS NOTHING (see above): $1 is the agent's working folder,
+ * $2 the mask the pane's shell had before the holder tightened it, which the agent gets back just before it runs (every file it makes
+ * in a person's project has the mode it always had), and the rest is the agent.
  */
-function childScript(tools: HeldTools): string {
-  return [
-    'WORK=$1',
-    'shift',
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-    'START=$(read -r STAT <"/proc/$$/stat" || exit 70; REST=${STAT##*) }; set -- $REST; shift 19; printf "%s" "$1")',
-    '[ -n "$START" ] || exit 70',
-    'printf "%s\\n" "$START" >./start',
-    'printf "%s\\n" "$$" >./pid',
-    // tmux names itself to the pane (TMUX, TMUX_PANE, TERM_PROGRAM, TERM_PROGRAM_VERSION), and `cd` exports the folder just left as OLDPWD:
-    // the agent gets none of them.
-    'unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION',
-    'cd -- "$WORK" || exit 71',
-    'unset OLDPWD',
-    'exec "$@"',
-  ].join('; ');
-}
+const CHILD_SCRIPT = [
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  '( read -r STAT <"/proc/$$/stat" || exit 70; REST=${STAT##*) }; set -- $REST; shift 19; [ -n "$1" ] || exit 70; printf "%s\\n" "$1" ) >./start || exit 70',
+  'printf "%s\\n" "$$" >./pid',
+  // tmux names itself to the pane (TMUX, TMUX_PANE, TERM_PROGRAM, TERM_PROGRAM_VERSION), and `cd` exports the folder just left as OLDPWD:
+  // the agent gets none of them.
+  'unset TMUX TMUX_PANE TERM_PROGRAM TERM_PROGRAM_VERSION',
+  'cd -- "$1" || exit 71',
+  'umask "$2"',
+  'unset OLDPWD',
+  'shift 2',
+  'exec "$@"',
+].join('; ');
 
 /**
  * The holder's stop. The agent leads its own group, so a stop proves the LEADER (pid, start mark, parent) and signals the GROUP in the
  * same step: TERM, grace, prove again, KILL. A leader that is gone is never followed by a signal to the group number; what is left of
- * the group belongs to the ferret's slice. The watcher's HUP, the pane's HUP and a TERM all land here.
+ * the group belongs to the ferret's slice. The watcher's HUP, the pane's HUP and a TERM all land here. The watcher is proved too (it
+ * is still this shell's own child) before it gets its TERM: a number that was freed hours ago belongs to somebody else.
  */
-function stopBlock(tools: HeldTools): string {
-  return [
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-    'prove_child() { RECORDED=; read -r RECORDED 2>/dev/null <./start || :; [ -z "$RECORDED" ] || EXPECTED=$RECORDED; ACTUAL=$(read -r STAT 2>/dev/null <"/proc/$CHILD/stat" || exit 1; REST=${STAT##*) }; set -- $REST; [ "$2" = "$$" ] || exit 1; case "$1" in Z|X|x) exit 1;; esac; shift 19; printf "%s" "$1"); [ -n "$ACTUAL" ] || return 1; [ -n "$EXPECTED" ] || EXPECTED=$ACTUAL; [ "$ACTUAL" = "$EXPECTED" ]; }',
-    `write_atomic() { printf '%s\\n' "$2" >"$1.tmp" && ${shellWord(tools.mv)} "$1.tmp" "$1"; }`,
-    'write_exit() { write_atomic ./exit "$STATUS"; }',
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's last background pid closes the fork/assignment trap window.
-    `end_child() { CHILD=\${CHILD:-$!}; [ -n "$CHILD" ] || return 0; EXPECTED=; TERM_SENT=0; LEFT=$GRACE; while :; do if prove_child && [ "$TERM_SENT" -eq 0 ]; then kill -s TERM -- "-$CHILD" 2>/dev/null || kill -s TERM "$CHILD" 2>/dev/null; TERM_SENT=1; fi; [ "$LEFT" -gt 0 ] || break; prove_child || break; ${shellWord(tools.sleep)} 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -s KILL -- "-$CHILD" 2>/dev/null || kill -s KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; S=$?; [ -n "$STATUS" ] || STATUS=$S; }`,
-    'end_watcher() { [ -z "$WATCHER" ] || { kill -s TERM "$WATCHER" 2>/dev/null; wait "$WATCHER" 2>/dev/null; WATCHER=; }; }',
-    'stop_child() { trap "" HUP TERM; end_watcher; end_child; write_exit; exit 0; }',
-    'CHILD=',
-    'WATCHER=',
-    'STATUS=',
-    'trap stop_child HUP TERM',
-  ].join('; ');
-}
+const STOP_BLOCK = [
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  'prove_child() { RECORDED=; read -r RECORDED 2>/dev/null <./start || :; [ -z "$RECORDED" ] || EXPECTED=$RECORDED; ACTUAL=$(read -r STAT 2>/dev/null <"/proc/$CHILD/stat" || exit 1; REST=${STAT##*) }; set -- $REST; [ "$2" = "$$" ] || exit 1; case "$1" in Z|X|x) exit 1;; esac; shift 19; printf "%s" "$1"); [ -n "$ACTUAL" ] || return 1; [ -n "$EXPECTED" ] || EXPECTED=$ACTUAL; [ "$ACTUAL" = "$EXPECTED" ]; }',
+  `write_atomic() { printf '%s\\n' "$2" >"$1.tmp" && @@mv@@ "$1.tmp" "$1"; }`,
+  'write_exit() { write_atomic ./exit "$STATUS"; }',
+  // The shell's last background pid closes the fork/assignment trap window; a status known already is kept.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  'end_child() { CHILD=${CHILD:-$!}; [ -n "$CHILD" ] || return 0; EXPECTED=; TERM_SENT=0; LEFT=$GRACE; while :; do if prove_child && [ "$TERM_SENT" -eq 0 ]; then kill -s TERM -- "-$CHILD" 2>/dev/null || kill -s TERM "$CHILD" 2>/dev/null; TERM_SENT=1; fi; [ "$LEFT" -gt 0 ] || break; prove_child || break; @@sleep@@ 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -s KILL -- "-$CHILD" 2>/dev/null || kill -s KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; CODE=$?; [ -n "$STATUS" ] || STATUS=$CODE; }',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  'end_watcher() { [ -z "$WATCHER" ] || { if ( read -r STAT 2>/dev/null <"/proc/$WATCHER/stat" || exit 1; REST=${STAT##*) }; set -- $REST; [ "$2" = "$$" ] ); then kill -s TERM "$WATCHER" 2>/dev/null; fi; wait "$WATCHER" 2>/dev/null; WATCHER=; }; }',
+  'stop_child() { trap "" HUP TERM; end_watcher; end_child; write_exit; exit 0; }',
+  'CHILD=',
+  'WATCHER=',
+  'STATUS=',
+  'trap stop_child HUP TERM',
+].join('; ');
 
 /**
  * The ONE watcher beside the blocked holder (a subshell, with its own sleep): every `watcherEveryMs` it looks at the two limits the
@@ -92,7 +132,13 @@ function stopBlock(tools: HeldTools): string {
  * came" is `seen` unchanged for N looks AND `out.jsonl` unchanged for M looks (N = nobodyAfterMs / watcherEveryMs, M = quietAfterMs /
  * watcherEveryMs); any change of either file (its full modification time, its size) sets that counter back to 0.
  */
-function watcherBlock(tools: HeldTools, limits: HeldPipeLimits): string {
+const WATCHER_BLOCK = [
+  'mark() { @@stat@@ -c "%y %s" "$1" 2>/dev/null || echo none; }',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
+  'watch() { trap \'kill "$SL" 2>/dev/null; exit 0\' TERM; SEEN=$(mark ./seen); OUT=$(mark ./out.jsonl); NOSEEN=0; NOOUT=0; while :; do @@sleep@@ "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(@@du@@ -k ./out.jsonl 2>/dev/null); if [ "${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(mark ./seen); if [ "$NOW" = "$SEEN" ]; then NOSEEN=$((NOSEEN + 1)); else SEEN=$NOW; NOSEEN=0; fi; NOW=$(mark ./out.jsonl); if [ "$NOW" = "$OUT" ]; then NOOUT=$((NOOUT + 1)); else OUT=$NOW; NOOUT=0; fi; if [ "$NOSEEN" -ge "$NOBODY" ] && [ "$NOOUT" -ge "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"; exit 0; }; done; }',
+].join('; ');
+
+function watcherNumbers(limits: HeldPipeLimits): string {
   const seconds = (ms: number): number => Math.max(1, Math.ceil(ms / 1000));
   const every = seconds(limits.watcherEveryMs);
   const looks = (ms: number): number => Math.max(1, Math.ceil(seconds(ms) / every));
@@ -102,12 +148,6 @@ function watcherBlock(tools: HeldTools, limits: HeldPipeLimits): string {
     `QUIET=${looks(limits.quietAfterMs)}`,
     `EVERY=${every}`,
     'HOLDER=$$',
-    [
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-      `mark() { ${shellWord(tools.stat)} -c "%y %s" "$1" 2>/dev/null || echo none; }; `,
-      // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-      `watch() { trap 'kill "$SL" 2>/dev/null; exit 0' TERM; SEEN=$(mark ./seen); OUT=$(mark ./out.jsonl); NOSEEN=0; NOOUT=0; while :; do ${shellWord(tools.sleep)} "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=\${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(${shellWord(tools.du)} -k ./out.jsonl 2>/dev/null); if [ "\${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(mark ./seen); if [ "$NOW" = "$SEEN" ]; then NOSEEN=$((NOSEEN + 1)); else SEEN=$NOW; NOSEEN=0; fi; NOW=$(mark ./out.jsonl); if [ "$NOW" = "$OUT" ]; then NOOUT=$((NOOUT + 1)); else OUT=$NOW; NOOUT=0; fi; if [ "$NOSEEN" -ge "$NOBODY" ] && [ "$NOOUT" -ge "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"; exit 0; }; done; }`,
-    ].join(''),
   ].join('; ');
 }
 
@@ -126,27 +166,31 @@ export interface RunScriptInput {
  * first command runs, so the first command can delete the file and nothing is read from the disk afterwards. No command line and no
  * variable the agent sees names the folder: everything is relative to the folder the pane starts in.
  * `sh` stays the pane's process (tmux kills a pane whose pty has no open slave: spike S1); only the agent redirects all stdio, and its
- * error output goes nowhere (it can hold a token).
+ * error output goes nowhere (it can hold a token). The holder tightens the mask to 0600/0700 for its own files and hands the pane's
+ * old one back to the agent.
  */
 export function runScript(input: RunScriptInput): string {
   const { argv, tools, limits } = input;
   if (argv.length === 0) throw new Error('a held child needs a command');
+  const own = (text: string): string => fixed(text, tools);
   return [
     '{',
-    `${shellWord(tools.rm)} -f ./run`,
+    own('@@rm@@ -f ./run'),
+    own('OLDMASK=$(umask)'),
     'umask 077',
-    `GRACE=${Math.ceil(limits.stopGraceMs / 50)}`,
-    stopBlock(tools),
-    watcherBlock(tools, limits),
+    own(`GRACE=${Math.ceil(limits.stopGraceMs / 50)}`),
+    own(STOP_BLOCK),
+    own(watcherNumbers(limits)),
+    own(WATCHER_BLOCK),
     `[ -p ./in ] && [ ! -L ./in ] || exit ${PIPE_REFUSED_STATUS}`,
     `printf '%s %s\\n' ${shellWord(input.generation)} "$TMUX_PANE" >./identity.tmp && ${shellWord(tools.mv)} ./identity.tmp ./identity`,
     'exec 3<>./in',
-    `${shellWord(tools.setsid)} ${shellWord(tools.sh)} -c ${shellWord(childScript(tools))} held-child ${shellWord(input.work)} ${argv.map(shellWord).join(' ')} <&3 3<&- >>./out.jsonl 2>/dev/null & CHILD=$!`,
-    '( watch ) & WATCHER=$!',
-    'wait "$CHILD"',
-    'STATUS=$?',
+    `${own('@@setsid@@ @@sh@@ -c')} ${shellWord(CHILD_SCRIPT)} held-child ${shellWord(input.work)} ${own('"$OLDMASK"')} ${argv.map(shellWord).join(' ')} <&3 3<&- >>./out.jsonl 2>/dev/null & ${own('CHILD=$!')}`,
+    own('( watch ) & WATCHER=$!'),
+    own('wait "$CHILD"'),
+    own('STATUS=$?'),
     'end_watcher',
-    'CHILD=',
+    own('CHILD='),
     'trap - HUP TERM',
     'write_exit',
     '}',

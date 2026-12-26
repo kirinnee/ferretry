@@ -193,6 +193,8 @@ export async function world(
   maskerDown = false,
   /** A masker of the test's own in place of the stand-in that hides `vault` values (the sliced-scope tests). */
   masker?: Redaction,
+  /** Held agents: the pipes and journals the runner holds its agents with (see `held-pipes.ts`); absent, every agent is a child. */
+  held?: AcpDeps['held'],
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -252,6 +254,7 @@ export async function world(
       mcp === undefined ? ok(servers) : await mcp(servers),
     audit: (event: { readonly requestId: string }) => void audited.push(event.requestId),
     ...(place === undefined ? {} : { place }),
+    ...(held === undefined ? {} : { held }),
   };
   const runner = new AcpRunner(deps);
   runner.trust(TRUSTED);

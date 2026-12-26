@@ -37,6 +37,13 @@ export default implementDaemon(manifest, {
     ctx.kernel.lifecycle.onStop(async () => signIn.shutdown());
     return {
       routes: antigravitySignInRoutes(signIn),
+      // How this harness's ferrets' questions are met, told to the ACP runner before it listens: it asks this at each question of an agent
+      // it joined again after a restart (a run file never holds it), so a setting changed meanwhile counts and none said means ask.
+      beforeListen: async () => {
+        ctx.uses.acp
+          .current()
+          ?.permissionsFor?.('antigravity', () => (config().permissionMode === 'skip' ? 'allow-once' : 'ask'));
+      },
       hooks: {
         'harnesses:antigravity': harness,
         'start.decide': async input => {

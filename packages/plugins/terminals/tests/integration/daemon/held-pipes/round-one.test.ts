@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 
 import { HostProcessProof } from '../../../../daemon/adapters/held-pipes/process-proof.ts';
-import { heldWorld, hostProof, type Held, Lines, reattached } from '../support/held-fixture.ts';
+import { heldWorld, type Held, Lines, reattached } from '../support/held-fixture.ts';
 
 import { waitFor } from '../support/wait-for.ts';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';

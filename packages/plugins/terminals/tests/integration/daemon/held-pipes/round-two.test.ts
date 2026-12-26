@@ -6,7 +6,7 @@ import type { HeldPipe } from '../../../../contract/held-pipes.ts';
 import { Follower } from '../../../../daemon/adapters/held-pipes/follower.ts';
 import { HELD_TOOLS, type HeldTools, runScript } from '../../../../daemon/lib/held-pipes/launch-line.ts';
 import type { TmuxCommandPort } from '../../../../daemon/lib/tmux/contracts.ts';
-import { err, ok } from '@ferretry/std';
+import { err } from '@ferretry/std';
 import { HELD_PIPE_LIMITS } from '../../../../contract/held-pipes.ts';
 import { heldWorld, hostProof, realClock, type Held } from '../support/held-fixture.ts';
 import { BunTmuxProcess } from '../support/host-spawn.ts';
@@ -73,8 +73,8 @@ test('HUP before the start mark exists never strands the child', async () => {
     argv: ['/bin/sleep', '20'],
     tools,
     limits: { ...HELD_PIPE_LIMITS, stopGraceMs: 500 },
-  }).replace("'WORK=$1; shift", "'sleep 1; WORK=$1; shift");
-  expect(script).toContain('sleep 1; WORK=$1');
+  }).replace("-c '( read -r STAT", "-c 'sleep 1; ( read -r STAT");
+  expect(script).toContain("-c 'sleep 1; ( read -r STAT");
   await writeFile(join(dir, 'run'), script);
   const shell = Bun.spawn(['sh', './run'], {
     cwd: dir,

@@ -60,11 +60,14 @@ export interface HeldDetach {
  * write never waits; only queued bytes are accepted. stderr stays empty (the agent's own error output is not kept at all: it can
  * hold a token). This port stops only the agent it started.
  * The ACP runner MUST place that agent in the ferret's own slice (the command it passes is already placed).
+ * `kill()` takes the same way out as `stop()`, and a stop detaches: output not yet read when the agent is killed is lost to this reader.
  */
 export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
   readonly kind: 'held';
   /** Unique per launch, stable after reattachment. Include it in request ids and durable resume records. */
   readonly generation: string;
+  /** The agent's start mark (the file `start`, with `pid` the name of this very process): a caller that records both can later end exactly it. */
+  readonly start: number;
   /** Single reader. Persist each record AND its offset atomically. Oversize ranges include their newline; reading continues. */
   records(): AsyncIterable<HeldPipeRecord>;
   /** How it ended, with the holder's reason when one of its limits did: settles with {@link ChildHandle.exited}. */
@@ -126,7 +129,11 @@ export interface HeldPipesApi {
    * 512 bytes, so it stays off until that brief is re-run. A caller that wants a held child and finds this false runs a plain one.
    */
   readonly supported: boolean;
-  /** Starts the child. Refused when this ferret holds a live one. Drain the earlier run first: launch deletes its files. */
+  /**
+   * Starts the child. Refused when this ferret holds a live one. Drain the earlier run first: launch deletes its files.
+   * `not-started` is answered only once the agent is PROVED gone; a slow start whose agent cannot be proved gone stays `already-running`,
+   * so a caller never runs a second agent beside it.
+   */
   launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>>;
   /**
    * Resume a saved generation/offset strictly; a missing or different generation is ok(undefined).

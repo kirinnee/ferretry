@@ -269,9 +269,10 @@ describe('generation-owned pane pipes', () => {
         launcher: { launch: async () => ok({ paneId: '%0', pid: '1' }) },
       },
     );
+    // A pane that never says who it is and cannot be proved gone is not "not started": nothing starts beside it.
     expect(await w.pipes.launch(w.spec())).toEqual({
       ok: false,
-      error: 'not-started',
+      error: 'already-running',
     });
     expect(await w.pipes.reattach(w.ferret, { generation: '0'.repeat(24), offset: 0 })).toEqual({
       ok: true,
