@@ -38,6 +38,7 @@ import {
   sameLoginAndProfile,
   sharedAccountWords,
   suggestedRuntimeName,
+  uniqueName,
 } from './runtimes-model.ts';
 
 /** What the person has changed; every field not touched follows the ones above it. */
@@ -201,12 +202,19 @@ export function AddRuntimeForm({
       item.name !== machine?.defaultRuntime,
   );
   const kept = new Map([...words].filter(([stored]) => stored !== leaving?.name));
-  const name = draft.name ?? (credential === undefined ? '' : freshName(kept, loginName(credential)));
-  const typed = name.trim();
-  const taken = nameTaken(kept, typed);
-  // A machine sign-in other runtimes already use: the new one shares that account, so it says so beside its name.
+  // A machine sign-in other runtimes already use: the new one shares that account, so it is named after it (antigravity-2) and says so.
   const sharing =
     credential?.machine === undefined ? [] : runtimes.filter(runtime => runtime.credential.id === credential.id);
+  const called = new Set(runtimes.flatMap(runtime => [runtime.name, (runtime.label ?? runtime.name).toLowerCase()]));
+  const name =
+    draft.name ??
+    (credential === undefined
+      ? ''
+      : sharing.length > 0
+        ? uniqueName(`${credential.id}-${String(sharing.length + 1)}`, called)
+        : freshName(kept, loginName(credential)));
+  const typed = name.trim();
+  const taken = nameTaken(kept, typed);
 
   const set = (patch: Partial<Draft>): void => {
     changes.clear();
@@ -412,7 +420,7 @@ export function AddRuntimeForm({
           ) : null}
           {sharing.length === 0 || typed === '' ? null : (
             <p className="m-0 text-ui text-muted" data-add-runtime-shared-account="">
-              {sharedAccountWords([...sharing.map(runtime => words.get(runtime.name)?.name ?? runtime.name), typed])}
+              {sharedAccountWords([...sharing.map(runtime => runtime.label ?? runtime.name), typed])}
             </p>
           )}
         </Field>

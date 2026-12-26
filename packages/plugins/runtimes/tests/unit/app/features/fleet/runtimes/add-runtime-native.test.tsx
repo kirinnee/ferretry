@@ -253,9 +253,8 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     const line = view.container.querySelector('[data-add-runtime-shared-account]')?.textContent ?? '';
     expect(line).toMatch(/^antigravity-plain and .+ will both use this account and share its limits\.$/u);
     const name = view.container.querySelector<HTMLInputElement>('[data-add-runtime-name]')?.value ?? '';
-    expect(name).not.toBe('');
-    expect(name).not.toBe('antigravity-plain');
-    expect(line).toContain(name);
+    expect(name).toBe('antigravity-2');
+    expect(line).toBe('antigravity-plain and antigravity-2 will both use this account and share its limits.');
     // It is two rows on one sign-in: nothing to ask, and the change names the same login, not a copy.
     const sent = await addIt(view, calls);
     expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', create: true }]);

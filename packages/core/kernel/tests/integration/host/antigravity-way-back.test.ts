@@ -97,7 +97,7 @@ test('a home with two runtimes on the one machine sign-in: the build before star
     // The daemon is up and answers: the home was read, nothing was thrown away.
     const listed = await host.request('GET', '/v1/runtimes');
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
-    expect(JSON.stringify(listed.body)).toContain('"agy"');
+    expect(listed.json<{ runtimes: { name: string }[] }>().runtimes.map(row => row.name)).toContain('agy');
     const start = (name: string, runtime: string) =>
       host.request('POST', '/v1/ferrets', {
         headers: { 'x-fy-request-id': `r-${Math.random().toString(36).slice(2)}` },
