@@ -107,6 +107,7 @@ describe('Ctrl+K at rest', () => {
       'Ferrets',
       'Inbox',
       'Queue',
+      'Board',
       'Projects',
       'PRs & CI',
       'Find',
@@ -123,8 +124,9 @@ describe('Ctrl+K at rest', () => {
     // One row per place, and none without its sentence.
     expect(new Set(places.map(entry => entry.id)).size).toBe(places.length);
     expect(places.filter(entry => entry.description === undefined || entry.description === '')).toEqual([]);
-    // The Board is no place of the menu (it lives in each project and beside the ferret): the palette lists it only for a ferret.
-    expect(places.map(entry => entry.label)).not.toContain('Board');
+    expect(places.find(entry => entry.label === 'Board')?.description).toBe(
+      'Every task on every machine as lanes: what is moving, stuck or waiting on you',
+    );
   });
 
   it('offers no list of topics at all (they belong to their ferret), and one Inbox with the Agenda on or off', async () => {
@@ -151,11 +153,12 @@ describe('Ctrl+K at rest', () => {
     const { sources } = sourcesOn();
     went.length = 0;
     const places = commandBarResults(sources, '').results;
-    for (const label of ['Ferrets', 'Projects', 'Sharing', 'Subscriptions', 'Publish skills…', 'New ferret']) {
+    for (const label of ['Ferrets', 'Board', 'Projects', 'Sharing', 'Subscriptions', 'Publish skills…', 'New ferret']) {
       places.find(entry => entry.label === label)?.run();
     }
     expect(went).toEqual([
       '/d/dm1/ferrets',
+      '/d/dm1/board',
       '/d/dm1/projects',
       '/d/dm1/sharing',
       '/d/dm1/sharing/shared',
@@ -224,7 +227,9 @@ describe('typing in Ctrl+K', () => {
   it('finds a place by a word v4 knew it by', () => {
     const { sources } = sourcesOn();
     const first = (query: string) => commandBarResults(sources, query).results[0]?.label;
+    expect(first('kanban')).toBe('Board');
     expect(first('inbox')).toBe('Inbox');
+    expect(first('agenda')).toBe('Inbox');
     expect(first('spend')).toBe('Insights');
     expect(first('failover')).toBe('Warden');
     expect(first('publish')).toBe('Publish skills…');

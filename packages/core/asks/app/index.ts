@@ -3,7 +3,6 @@ import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferre
 import { implementApp } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import manifest from '../manifest.ts';
-import { asksCommands } from './command-bar.ts';
 import { askFromUrl } from './features/requests/requests-model.ts';
 import { tappedAsks } from './features/requests/requests-seat.ts';
 import { lazyComponent } from './lazy.ts';
@@ -58,7 +57,6 @@ export default provideToShell(
     },
   }),
   {
-    commands: asksCommands,
     // The Requests modal (react) loads when first drawn, like the views above; the shell draws a view as nodes.
     background: {
       requests: props => requestsHost(props) as ReactNode,
