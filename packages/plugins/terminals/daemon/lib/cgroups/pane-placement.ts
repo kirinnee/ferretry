@@ -44,10 +44,10 @@ const TMUX_SCOPE = /^tmux-spawn-[^/]+\.scope$/u;
 /** How far up the parents a process is followed to prove it is the pane's. */
 const MAX_DEPTH = 64;
 
-/** What the kernel says of one process. */
+/** What the kernel says of one program that runs. */
 export interface PaneProcess {
   readonly ppid: number;
-  /** The start time in clock ticks, as a decimal string: with the number it names ONE process. */
+  /** The start time in clock ticks, as a decimal string: with the number it names exactly ONE of them. */
   readonly start: string;
   /** The program name the kernel shows (`/proc/<pid>/comm`): `env` and `systemd-run` while the launch wrapper is still asking. */
   readonly comm: string;

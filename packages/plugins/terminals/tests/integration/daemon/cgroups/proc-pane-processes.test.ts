@@ -52,7 +52,7 @@ describe.skipIf(process.platform !== 'linux')('the pane process reader on the li
     const subject = new ProcPaneProcesses();
 
     // Act and Assert
-    should(await subject.identity(4_194_000)).equal(undefined);
+    should(await subject.identity(4_194_305)).equal(undefined);
     should(await subject.identity(0)).equal(undefined);
     should(await subject.identity(1.5)).equal(undefined);
   });
