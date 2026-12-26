@@ -157,7 +157,7 @@ describe('AccountPickerStore', () => {
     expect(store.getSnapshot().health?.size).toBe(1);
   });
 
-  it('reread keeps the rows on screen until the new answers land, and joins a read in flight', async () => {
+  it('reread keeps the rows on screen until the new answers land, and a second saying behind a read on its way earns one more read', async () => {
     let roster = 'claude-auto-before';
     let reads = 0;
     const store = new AccountPickerStore(
@@ -174,6 +174,42 @@ describe('AccountPickerStore', () => {
     store.reread();
     expect(store.getSnapshot().catalog?.accounts[0]?.wrapper).toBe('claude-auto-before');
     await store.refresh();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(store.getSnapshot().catalog?.accounts[0]?.wrapper).toBe('codex-auto-added');
+    // hydrate, the first reread, and ONE more behind it for the second saying.
+    expect(reads).toBe(3);
+  });
+
+  it('reads again after a read that was already on its way, so a change said meanwhile is never lost', async () => {
+    let roster = 'claude-auto-before';
+    let reads = 0;
+    const gates: (() => void)[] = [];
+    const store = new AccountPickerStore(
+      port({
+        catalog: async () => {
+          reads += 1;
+          const answer = roster;
+          // The answer is what the machine held when the read was ASKED: it lands later, after the change.
+          await new Promise<void>(resolve => gates.push(resolve));
+          return catalog(answer);
+        },
+      }),
+    );
+    const first = store.hydrate();
+    await Promise.resolve();
+    // The change arrives while that read is on its way, said three times (a login added, its runtime made, its status read).
+    roster = 'codex-auto-added';
+    store.reread();
+    store.reread();
+    store.reread();
+    expect(reads).toBe(1);
+    gates[0]?.();
+    await first;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // Exactly one more read was asked, and it holds the change.
+    expect(reads).toBe(2);
+    gates[1]?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(store.getSnapshot().catalog?.accounts[0]?.wrapper).toBe('codex-auto-added');
     expect(reads).toBe(2);
   });

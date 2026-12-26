@@ -11,18 +11,26 @@ type LoginReadState =
   | { readonly kind: 'ready'; readonly list: LoginRead };
 
 /**
- * The list on screen with only its numbers taken from a newer read. Numbers also say when a provider refuses a key, and
- * that moves the card to another group and opens or closes the box for a new key: with `hold` such a login keeps what it
- * shows, whole.
+ * The list on screen with what a newer read changed that nobody is in the middle of. The logins already shown keep what they
+ * show and take only their numbers (numbers also say when a provider refuses a key, and that moves the card to another group
+ * and opens or closes the box for a new key: with `hold` such a login keeps what it shows, whole). A login the page does not
+ * hold yet is ADDED, after the others, so one added anywhere shows at once. A login the machine no longer has goes, unless
+ * `holding` names it (its page or a box of its card is open: with `hold` it stays until that is closed).
  */
-const withUsageOf = (shown: LoginRead, fresh: LoginRead, hold: boolean): LoginRead => {
+const withUsageOf = (shown: LoginRead, fresh: LoginRead, hold: boolean, holding: ReadonlySet<string>): LoginRead => {
   const usage = new Map(fresh.logins.map(login => [login.id, login.usage]));
+  const there = new Set(shown.logins.map(login => login.id));
   return {
     ...shown,
-    logins: shown.logins.map(login => {
-      const next = { ...login, usage: usage.get(login.id) ?? login.usage };
-      return hold && keyRefused(next) !== keyRefused(login) ? login : next;
-    }),
+    logins: [
+      ...shown.logins
+        .filter(login => usage.has(login.id) || (hold && holding.has(login.id)))
+        .map(login => {
+          const next = { ...login, usage: usage.get(login.id) ?? login.usage };
+          return hold && keyRefused(next) !== keyRefused(login) ? login : next;
+        }),
+      ...fresh.logins.filter(login => !there.has(login.id)),
+    ],
   };
 };
 
@@ -33,6 +41,8 @@ const withUsageOf = (shown: LoginRead, fresh: LoginRead, hold: boolean): LoginRe
  */
 export function useLoginReads(
   client: LoginsClient,
+  /** The ids whose page or a box of whose card is open now: the background never takes such a login away. */
+  holding: { readonly current: ReadonlySet<string> } = { current: new Set() },
 ): readonly [state: LoginReadState, reload: () => Promise<void>, settle: () => void] {
   const [state, setState] = useState<LoginReadState>({ kind: 'loading' });
   const started = useRef(0);
@@ -41,13 +51,18 @@ export function useLoginReads(
   const drawn = useRef(0);
   const numbers = useRef<{ readonly at: number; readonly list: LoginRead } | null>(null);
 
-  const showNumbers = useCallback((hold: boolean): void => {
-    const newest = numbers.current;
-    if (newest === null || newest.at < drawn.current) return;
-    setState(shown =>
-      shown.kind === 'ready' ? { kind: 'ready', list: withUsageOf(shown.list, newest.list, hold) } : shown,
-    );
-  }, []);
+  const showNumbers = useCallback(
+    (hold: boolean): void => {
+      const newest = numbers.current;
+      if (newest === null || newest.at < drawn.current) return;
+      setState(shown =>
+        shown.kind === 'ready'
+          ? { kind: 'ready', list: withUsageOf(shown.list, newest.list, hold, holding.current) }
+          : shown,
+      );
+    },
+    [holding],
+  );
 
   const readUsage = useCallback(async (): Promise<void> => {
     started.current += 1;

@@ -83,6 +83,7 @@ import { loginUsers } from './lib/service/login-users.ts';
 import { fleetFromFiles } from './lib/service/fleet-from-files.ts';
 import { createProfileLayers } from './lib/service/profile-layers.ts';
 import { createRuntimesApi } from './lib/service/runtimes-api.ts';
+import { toldRuntimesFrom } from './lib/service/told-runtimes.ts';
 import { loginsModelCatalogs } from './adapters/model-sources.ts';
 import { statePins } from './adapters/starter-pins.ts';
 import { withDerived } from './lib/account/derived-runtimes.ts';
@@ -533,6 +534,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           expiredUpTo = now;
           const back = runtimesBackOn(config.collection(runtimeItems), armedLogins, after, now);
           if (back.length > 0) events.publish(RuntimesChanged, { runtimes: [...back], profiles: [], modelSets: [] });
+          await told.after();
         },
         setTimer: (run, ms) => clock.after(milliseconds(ms), run),
       });
@@ -567,10 +569,18 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       ctx.kernel.lifecycle.onStop(() => {
         for (const stop of stopOwners.splice(0)) stop();
       });
+      // The views hear which runtimes moved after EVERY publish, not only when a file did (a login's own runtime has no file).
+      const told = toldRuntimesFrom(
+        api,
+        names => events.publish(RuntimesChanged, { runtimes: [...names], profiles: [], modelSets: [] }),
+        ctx.kernel.log,
+      );
       const fromFiles = fleetFromFiles({
         republish: async () => {
           watchOwners();
-          return await assembly.catalog.publishFromFiles?.();
+          const outcome = await assembly.catalog.publishFromFiles?.();
+          await told.after();
+          return outcome;
         },
         warn: message => {
           ctx.kernel.log.warn(message);
@@ -584,6 +594,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             `a runtime whose tool is here now could not be published: ${error instanceof Error ? error.message : String(error)}`,
           );
         });
+        await told.after();
       };
       // Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
       let asked: Promise<void> | undefined;
@@ -655,6 +666,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             );
           },
         );
+        await told.after();
       };
       const unwatchExpiry = config.watch(RUNTIME_ITEMS, () => void expiry.rearm());
       ctx.kernel.lifecycle.onStop(() => {

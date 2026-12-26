@@ -67,6 +67,9 @@ export class AccountPickerStore {
    */
   #healthAttempted = false;
   #healthRequest: Promise<AccountPickerHealthCatalog> | null = null;
+  /** Said while a read was on its way: that answer may not hold it, so exactly one more read follows (never one per saying). */
+  #catalogAgain = false;
+  #healthAgain = false;
 
   constructor(port: AccountPickerPort) {
     this.#port = port;
@@ -116,14 +119,16 @@ export class AccountPickerStore {
 
   /**
    * Read the roster and the stored verdicts again, keeping the rows on screen until the answers land: the machine
-   * said its runtimes or logins moved. A read already in flight is joined, not repeated.
+   * said its runtimes or logins moved. A read already on its way may have been asked BEFORE the change, so it is not
+   * taken for the answer: exactly one more read waits behind it, however many times the machine says so meanwhile.
    */
   reread(): void {
     if (this.#catalogRequest === null) void this.#readCatalog().catch(() => undefined);
+    else this.#catalogAgain = true;
     if (this.#healthRequest === null) {
       this.#healthAttempted = true;
       void this.#readHealth(() => this.#port.health()).catch(() => undefined);
-    }
+    } else this.#healthAgain = true;
   }
 
   #readCatalog(): Promise<AccountPickerCatalog> {
@@ -143,6 +148,10 @@ export class AccountPickerStore {
       )
       .finally(() => {
         if (this.#catalogRequest === request) this.#catalogRequest = null;
+        if (this.#catalogAgain) {
+          this.#catalogAgain = false;
+          void this.#readCatalog().catch(() => undefined);
+        }
       });
     this.#catalogRequest = request;
     return request;
@@ -179,6 +188,10 @@ export class AccountPickerStore {
       )
       .finally(() => {
         this.#healthRequest = null;
+        if (this.#healthAgain) {
+          this.#healthAgain = false;
+          void this.#readHealth(() => this.#port.health()).catch(() => undefined);
+        }
       });
     this.#healthRequest = request;
     return request;
