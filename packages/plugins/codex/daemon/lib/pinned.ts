@@ -9,6 +9,7 @@
  * discovery can find, and an earlier install is never half replaced. (The downloads root takes no directory rename.)
  */
 import {
+  type DownloadProgress,
   pickRelease,
   unpackPinnedArchive,
   type PinnedRelease,
@@ -129,6 +130,7 @@ export async function installPinnedCodex(
   kernel: Kernel,
   gate: { readonly accept: (candidate: string) => Promise<boolean>; readonly refusal: string },
   releases: readonly PinnedRelease[] = CODEX_RELEASES,
+  onBytes?: DownloadProgress,
 ): Promise<PinnedCodexOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -165,6 +167,7 @@ export async function installPinnedCodex(
       destination: stage,
       strip: 1,
       limits: LIMITS,
+      ...(onBytes === undefined ? {} : { onBytes }),
     });
     if (!unpacked.installed) return await abandon(unpacked.sentence);
     if ((await root.lstat(candidate))?.kind !== 'file')

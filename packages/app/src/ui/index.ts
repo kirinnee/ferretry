@@ -111,3 +111,5 @@ export { useButtonSettle } from '../compose/use-press-settle.ts';
 export { type OpenedWindow, SignInLine, type SignInLineProps, type WindowOpener } from './sign-in-line.tsx';
 export { type OneCode, SignInCode, type SignInCodeProps, useOneCode } from './one-code.tsx';
 export type { PasteKind } from './paste-judge.ts';
+export * from './install-rows.tsx';
+export * from './install-rows-model.ts';
