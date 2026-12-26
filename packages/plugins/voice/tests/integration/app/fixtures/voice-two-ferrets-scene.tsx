@@ -73,7 +73,16 @@ const client = {
         if (typeof frame !== 'string' || started) return;
         started = true;
         fake.starts.push(frame);
-        listeners.onFrame(downUnit({ nonce: 'aaaaaaaaaaaaaaaa', state: 'listening', turn: 0 }, [], PANEL_CLASS));
+        // As the real machine does: the reply voice is ready when the page asked for it, and listening follows loading.
+        const replying = JSON.parse(frame).reply === 'machine';
+        const told = (state: 'loading' | 'listening') =>
+          downUnit(
+            { nonce: 'aaaaaaaaaaaaaaaa', state, ...(replying ? { reply: 'ready' as const } : {}) },
+            [],
+            PANEL_CLASS,
+          );
+        listeners.onFrame(told('loading'));
+        setTimeout(() => listeners.onFrame(told('listening')), 150);
       },
       close: (code?: number, reason?: string) => void fake.closed.push([code, reason]),
     };
