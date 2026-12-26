@@ -6,7 +6,7 @@ import {
   type SessionId,
   TERMINAL_SEND_STATUSES,
 } from '../../contract/index.ts';
-import { carriedNote } from '../../contract/index.ts';
+import { carriedNote, isCarriedNote } from '../../contract/index.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 
 /** Callers whose words never start a stopped ferret: Agenda, the loops runner, the Board, a monitor's wake and a lead notice. */
@@ -130,7 +130,10 @@ export function passiveReceipt(sendId: string, message: string, at: string, feat
   };
 }
 
-/** A note for the next message (`delivery: 'with-next'`): kept and nothing more, so what stands on the ferret's screen does not matter. */
+/**
+ * A note for the next message (`delivery: 'with-next'`): kept and nothing more, so what stands on the ferret's screen does not matter. Only one of
+ * the known sentences: the app takes nothing else off again, and other words would then stand in the sender's bubble.
+ */
 export async function keepForNext(
   ledger: Pick<SendLedger, 'accept'>,
   ferret: SessionId,
@@ -138,6 +141,7 @@ export async function keepForNext(
   message: string,
   at: string,
 ): Promise<SendResult> {
+  if (!isCarriedNote(message)) throw new Error('these words are no note that may go with a next message');
   await ledger.accept(ferret, passiveReceipt(sendId, message, at, 'Agenda'));
   return { ferret, disposition: 'delivered', sendId, fate: 'delivered' };
 }

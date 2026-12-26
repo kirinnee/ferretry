@@ -1,3 +1,5 @@
+import { AGENDA_NOTES } from '@ferretry/plugin-conversation/contract';
+
 /**
  * AGENDA MODE, PER FERRET: whether a ferret keeps an agenda of what only the owner can do or decide (docs/agenda.md).
  * `GET` and `PATCH /v1/ferrets/:ferretId/agenda-mode`. ON for a new ferret unless the machine default is off.
@@ -25,10 +27,7 @@ export interface AgendaModePorts {
 }
 
 /** What a ferret reads of its switch: under its next message, and at the end of its instructions when it starts with the agenda off. */
-export const modeLine = (enabled: boolean): string =>
-  enabled
-    ? 'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.'
-    : 'Agenda is OFF for you. This stands over the agenda part of your instructions: answer in this chat, the answer first, your questions too, and make no new agenda item. Are you asked to put something on the agenda: say that it is off for you and is turned on under Options, Agenda, and give the thing itself here. Your open items stay. `fy notify` only for a blocker. Passwords, codes and approvals go as before.';
+export const modeLine = (enabled: boolean): string => (enabled ? AGENDA_NOTES.on : AGENDA_NOTES.off);
 
 /** A refusal in this domain's own words; the route restates it in HTTP. */
 export class AgendaModeError extends Error {
@@ -78,7 +77,11 @@ export class AgendaModeService {
     const at = this.ports.now();
     await this.ports.write(ferret, enabled, at);
     const changed = facts.enabled !== enabled;
-    const told = !changed || !facts.running || (await this.ports.tell(ferret, modeLine(enabled), at));
+    // Pressed twice at once, the last line must say how the switch stands: it is read again right before the line is left.
+    const told =
+      !changed ||
+      !facts.running ||
+      (await this.ports.tell(ferret, modeLine((await this.ports.facts(ferret))?.enabled ?? enabled), at));
     return { restartRequired: !told, note: agendaModeNote(enabled, changed, facts.running, told) };
   }
 

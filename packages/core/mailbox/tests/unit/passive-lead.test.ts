@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { AGENDA_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
   carriesNotes,
@@ -54,7 +55,7 @@ describe('passive lead inbox', () => {
         return { created: true, record };
       },
     } as never;
-    for (const [n, words] of ['off', 'on', 'off  again,\nin two lines'].entries())
+    for (const [n, words] of [AGENDA_NOTES.off, AGENDA_NOTES.on, AGENDA_NOTES.off].entries())
       expect(await keepForNext(ledger, 'f1' as never, `mode-${String(n)}`, words, '2026-12-26T20:00:00.000Z')).toEqual({
         ferret: 'f1' as never,
         disposition: 'delivered',
@@ -62,7 +63,11 @@ describe('passive lead inbox', () => {
         fate: 'delivered',
       });
     expect(kept[0]).toMatchObject({ passive: true, by: { kind: 'ferretry', feature: 'Agenda' } });
-    const note = '\n\nFrom Ferretry, not from the owner: off again, in two lines';
+    const note = `\n\nFrom Ferretry, not from the owner: ${AGENDA_NOTES.off}`;
+    await expect(
+      keepForNext(ledger, 'f1' as never, 'x', 'Any other words.', '2026-12-26T20:00:00.000Z'),
+    ).rejects.toThrow('no note');
+    expect(kept).toHaveLength(3);
     expect(passiveBlock(kept)).toEqual({ block: note, notices: ['mode-0', 'mode-1', 'mode-2'] });
     const both = passiveBlock([...kept, receipt]);
     expect(both.block.startsWith('\n\nPassive Warden notices')).toBe(true);

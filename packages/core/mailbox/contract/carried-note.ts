@@ -2,16 +2,34 @@
  * A NOTE OF FERRETRY'S THAT GOES WITH THE NEXT MESSAGE: it starts no turn and stands under the sender's own words in the same delivery (a
  * switch that was pressed for this ferret). The agent reads whose words they are from the opening; the app takes the note off again, so a
  * person's bubble holds what they typed. Written and read in this one place.
+ *
+ * ONLY THE SENTENCES OF THIS LIST ARE EVER TAKEN OFF, word for word. A ferret, or a text somebody pastes, may write the same opening with words
+ * of its own under a message: the owner must see everything his agent was told, so such a line stays where it is. A sentence that is reworded
+ * stays in `EARLIER`, for the messages that carried it.
  */
-const OPENING = '\n\nFrom Ferretry, not from the owner: ';
-/** The last such notes of a text, one line each; Claude Code may have closed its paste mark behind them. */
-const AT_THE_END = /(?:\n\nFrom Ferretry, not from the owner: [^\n]*)+(?=\s*(?:<\/pasted_content[^>]*>)?\s*$)/u;
+export const AGENDA_NOTES = {
+  on: 'Agenda is now ON for you. The agenda part of your instructions holds again, from this message on.',
+  off: 'Agenda is OFF for you. This stands over the agenda part of your instructions: answer in this chat, the answer first, your questions too, and make no new agenda item. Are you asked to put something on the agenda: say that it is off for you and is turned on under Options, Agenda, and give the thing itself here. Your open items stay. `fy notify` only for a blocker. Passwords, codes and approvals go as before.',
+} as const;
+const EARLIER: readonly string[] = [];
+const NOTES: readonly string[] = [...Object.values(AGENDA_NOTES), ...EARLIER];
+
+/** Whether these words are one of the notes: nothing else may be left for a next message, because nothing else comes off again. */
+export const isCarriedNote = (words: string): boolean => NOTES.includes(words);
 
 /** The note as it is typed: under the sender's words, on one line. */
-export const carriedNote = (words: string): string => `${OPENING}${words.replace(/\s+/gu, ' ').trim()}`;
+export const carriedNote = (words: string): string => `\n\nFrom Ferretry, not from the owner: ${words}`;
 
-/** A delivered message without the notes under it. */
-export const withoutCarriedNotes = (text: string): string => text.replace(AT_THE_END, '');
+/** A delivered message without the notes under it; Claude Code may have closed its paste mark behind them. */
+export const withoutCarriedNotes = (text: string): string => {
+  const whole = text.trimEnd();
+  const closed = /<\/pasted_content[^>]*>$/u.exec(whole)?.index ?? whole.length;
+  let words = whole.slice(0, closed).trimEnd();
+  const end = words.length;
+  for (let note = noteUnder(words); note !== undefined; note = noteUnder(words)) words = words.slice(0, -note.length);
+  return words.length === end ? text : words + text.slice(end);
+};
+const noteUnder = (words: string): string | undefined => NOTES.map(carriedNote).find(note => words.endsWith(note));
 
 const NOTE_SEND = 'with-next-';
 

@@ -31,7 +31,7 @@ import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
-import { queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
+import { AGENDA_NOTES, queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
 import { memoryStatePort } from '../../support/state.ts';
@@ -351,12 +351,12 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       const note = (words: string, sendId: string) =>
         w.agenda().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: words, sendId });
       for (const [words, id] of [
-        ['Agenda is OFF for you.', 'm1'],
-        ['Agenda is now ON for you.', 'm2'],
-        ['Agenda is OFF for you.', 'm3'],
+        [AGENDA_NOTES.off, 'm1'],
+        [AGENDA_NOTES.on, 'm2'],
+        [AGENDA_NOTES.off, 'm3'],
       ] as const)
         expect(await note(words, id)).toMatchObject({ ok: true, value: { fate: 'delivered' } });
-      expect(await note('Agenda is OFF for you.', 'm3'), 'the same press again').toMatchObject({ ok: true });
+      expect(await note(AGENDA_NOTES.off, 'm3'), 'the same press again').toMatchObject({ ok: true });
       expect(w.ferrets.typed).toEqual([]);
       const typed = () => w.ferrets.documents.map(entry => entry.document).join('\n');
       await w.api().send(F1, { kind: 'owner' }, { message: '/model', sendId: 'command' });
@@ -369,7 +369,7 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
       await w.api().send(F1, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
       expect(typed().split('Agenda is OFF for you.'), 'said once').toHaveLength(2);
       expect(
-        await w.api().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: 'x', sendId: 'm4' }),
+        await w.api().send(F1, { kind: 'agenda', delivery: 'with-next' }, { message: AGENDA_NOTES.off, sendId: 'm4' }),
         'nobody else may leave one',
       ).toMatchObject({ ok: false });
     } finally {

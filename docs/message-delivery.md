@@ -1233,6 +1233,8 @@ under the next message to that ferret in the same delivery, whoever sends it.
 
 - `From Ferretry, not from the owner: Agenda is OFF for you. …`: one line under the words. The row keeps the sender's own words in `message` and the
   note in `passiveBlock`, so it is never recorded as theirs; the app takes it off the bubble (`withoutCarriedNotes`, one place for both ends).
+- **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
+  same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
 - Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands.
 - A message that starts with `/` or `!` is a command the harness reads itself: it carries nothing, and the note goes on waiting.
