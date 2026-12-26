@@ -5,7 +5,7 @@
  * ferret that waits is never hidden. Nothing here speaks of agendas.
  */
 import { Button, ConfirmToSee, Loading } from '@ferretry/app/ui';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import type { OpenQuestion } from '../../../contract/v2/index.ts';
 import { AskCard } from './ask-card.tsx';
 import { type WaitingAsk, controlOf, headingOf, newestFirst } from './asks-model.ts';
@@ -85,7 +85,7 @@ function Row({ entry, now }: { readonly entry: Entry; readonly now: Date }) {
           onClick={() => setOpen(was => !was)}
           type="button"
         >
-          <span className="break-words font-medium" style={TWO_LINES}>
+          <span className="break-words text-cell font-medium" style={TWO_LINES}>
             {entry.title}
           </span>
           <span className="text-xs text-muted">

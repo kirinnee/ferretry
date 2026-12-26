@@ -380,7 +380,7 @@ describe('the Inbox', () => {
     });
   });
 
-  it('offers Review, never Approve, on an approval with a card of its own: the tap opens the page and sends nothing', async () => {
+  it('has no button on an approval with a card of its own: a press opens the page and sends nothing', async () => {
     const { root, world, opened } = await draw({
       open: [
         row(1, {
@@ -392,8 +392,8 @@ describe('the Inbox', () => {
         }),
       ],
     });
-    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Review');
-    await click(root, '[data-ask="A1"] [data-row-answer]');
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
+    await click(root, '[data-ask="A1"] .fy-ask-row__open');
     expect(opened.asks).toEqual(['ferret-1/A1']);
     expect(world.daemon.asked.filter(each => each.route.startsWith('POST'))).toEqual([]);
     expect(root.querySelector('[data-ask="A1"]')).not.toBeNull();
@@ -401,8 +401,9 @@ describe('the Inbox', () => {
 
   it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {
     const { root, world } = await draw({ open: OPEN });
-    const button = root.querySelector<HTMLElement>('[data-ask="A1"] [data-row-answer]');
-    expect(button?.textContent).toBe('Approve');
+    await click(root, '[data-inbox-filter="updates"]');
+    const button = root.querySelector<HTMLElement>('[data-ask="A4"] [data-row-answer]');
+    expect(button?.textContent).toBe('Got it');
     await interact(() => {
       button?.click();
       button?.click();
@@ -411,19 +412,20 @@ describe('the Inbox', () => {
     expect(calledOn(world, 'POST /v1/ferrets/:ferretId/agenda')).toHaveLength(1);
     expect(calledOn(world, 'POST /v1/ferrets/:ferretId/agenda')[0]?.body).toMatchObject({
       action: 'resolve',
-      id: 'A1',
+      id: 'A4',
     });
     // It leaves the list at once.
-    expect(titles(root, 'inbox')).toEqual(['Pick a colour']);
+    expect(titles(root, 'inbox')).not.toContain('Release went out');
   });
 
   it('puts the row back with the machine’s own words when the answer is refused', async () => {
     const { root } = await draw({ open: OPEN }, world => {
       world.daemon.answer = { status: 409, message: 'The ask changed.' };
     });
-    await click(root, '[data-ask="A1"] [data-row-answer]');
+    await click(root, '[data-inbox-filter="updates"]');
+    await click(root, '[data-ask="A4"] [data-row-answer]');
     expect(root.querySelector('[data-row-refused]')?.textContent).toBe('The ask changed.');
-    expect(titles(root, 'inbox')).toContain('Approve the spec');
+    expect(titles(root, 'inbox')).toContain('Release went out');
   });
 
   it('gives no answer on a held row, which is read-only until the machine has answered', async () => {
@@ -679,6 +681,8 @@ describe('an agenda answered on its row', () => {
     A2: { etag: 'A2.v1', action: { type: 'choice', recommended: 'first' } },
     A3: { etag: 'A3.v1', action: { type: 'form' } },
   });
+  /** A2 is a got-it too: for the tests that press two buttons (a choice has none). */
+  const twoGotIts = (): Record<string, Round> => ({ ...rounds(), A2: { etag: 'A2.v1', action: { type: 'got-it' } } });
   const serve = (world: ReturnType<typeof placesWorld>, now: Record<string, Round> = rounds()) => {
     world.daemon.routes = {
       'GET /v1/topics/:id': () => ({
@@ -698,51 +702,48 @@ describe('an agenda answered on its row', () => {
     };
   };
 
-  it('offers Got it for a got-it and Use default for a choice, and nothing for a form', async () => {
+  it('offers Got it for a got-it, and no button for a choice or a form (more than one answer: a press opens it)', async () => {
     const { root } = await draw({ open: AGENDAS, topics: [TOPIC] }, serve);
     expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
-    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Use default');
+    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')).toBeNull();
     expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
   });
 
-  it('says Review on a plan of the Board: the tap opens the item and sends no answer', async () => {
+  it('has no button on a plan of the Board: a press opens the item and sends no answer', async () => {
     const plan = row(2, { type: 'agenda', title: 'Approve the plan: Seed list', raiser: 'board', raisedBy: 'daemon' });
     const { root, world, opened } = await draw({ open: [plan], topics: [TOPIC] }, serve);
-    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Review');
-    await click(root, '[data-ask="A2"] [data-row-answer]');
+    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')).toBeNull();
+    await click(root, '[data-ask="A2"] .fy-ask-row__open');
     expect(opened.asks).toEqual(['ferret-1/A2']);
     expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(0);
     expect(root.querySelector('[data-ask="A2"]')).not.toBeNull();
   });
 
-  it('says Open on a to-do and on a form: the tap opens the item and sends no answer; a Got it item keeps its tap', async () => {
+  it('has no button on a to-do or a form: a press opens the item and sends no answer; a Got it item keeps its button', async () => {
     const now = {
       A1: { etag: 'A1.v1', action: { type: 'got-it' }, page: { type: 'todo' } },
       A2: { etag: 'A2.v1', action: { type: 'got-it' }, page: { type: 'got-it' } },
       A3: { etag: 'A3.v1', action: { type: 'form' }, page: { type: 'form' } },
     };
     const { root, world, opened } = await draw({ open: AGENDAS, topics: [TOPIC] }, world => serve(world, now));
-    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Open');
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
     expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Got it');
-    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')?.textContent).toBe('Open');
-    await click(root, '[data-ask="A1"] [data-row-answer]');
-    await click(root, '[data-ask="A3"] [data-row-answer]');
+    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
+    await click(root, '[data-ask="A1"] .fy-ask-row__open');
+    await click(root, '[data-ask="A3"] .fy-ask-row__open');
     expect(opened.asks).toEqual(['ferret-1/A1', 'ferret-1/A3']);
     expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(0);
     expect(root.querySelector('[data-ask="A1"]')).not.toBeNull();
   });
 
-  it('holds the button’s slot on every agenda on the owner’s turn, drawn or not, so the row never grows when the read lands', async () => {
+  it('draws the button’s slot only where there is a button, so a row with none has its words at full width', async () => {
     const { root } = await draw(
       { open: [...AGENDAS, row(4, { type: 'agenda', title: 'On no topic' })], topics: [TOPIC] },
       serve,
     );
-    // A1 and A2 have their button inside the slot; A3 (a form) and A4 (no known topic, no round read) keep an empty slot.
     expect(root.querySelector('[data-ask="A1"] [data-row-slot] [data-row-answer]')).not.toBeNull();
-    expect(root.querySelector('[data-ask="A3"] [data-row-slot]')).not.toBeNull();
-    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
-    expect(root.querySelector('[data-ask="A4"] [data-row-slot]')).not.toBeNull();
-    expect(root.querySelector('[data-ask="A4"] [data-row-answer]')).toBeNull();
+    expect(root.querySelector('[data-ask="A3"] [data-row-slot]')).toBeNull();
+    expect(root.querySelector('[data-ask="A4"] [data-row-slot]')).toBeNull();
   });
 
   it('holds no slot on a Done row, where nothing can be answered', async () => {
@@ -763,7 +764,7 @@ describe('an agenda answered on its row', () => {
         return answer?.(init);
       },
     };
-    const button = root.querySelector<HTMLElement>('[data-ask="A2"] [data-row-answer]');
+    const button = root.querySelector<HTMLElement>('[data-ask="A1"] [data-row-answer]');
     await interact(() => {
       button?.click();
       button?.click();
@@ -771,8 +772,8 @@ describe('an agenda answered on its row', () => {
     await spin();
     const posts = calledOn(world, 'POST /v1/agendas/:id/answer');
     expect(posts).toHaveLength(1);
-    expect(posts[0]?.body).toMatchObject({ etag: 'A2.v1', reply: { type: 'choice', choice: 'first' } });
-    expect(titles(root, 'inbox')).not.toContain('Pick a login');
+    expect(posts[0]?.body).toMatchObject({ etag: 'A1.v1', reply: { type: 'got-it' } });
+    expect(titles(root, 'inbox')).not.toContain('Approve the spec');
   });
 
   it('is gone in the frame of the tap, while the machine still thinks, and stays gone', async () => {
@@ -798,10 +799,7 @@ describe('an agenda answered on its row', () => {
     ['refused', { status: 403, code: 'forbidden', message: 'Not from this device.' }, 'Not from this device.'],
     ['nobody can vouch for', { status: 409, code: 'outcome_unknown', message: 'unknown' }, NOT_SURE],
   ])('a Later from the menu that is %s says it once on its row', async (_, answer, sentence) => {
-    const { root, world } = await draw(
-      { open: [row(1, { type: 'permission' }), row(2, { type: 'permission' })] },
-      'inbox',
-    );
+    const { root, world } = await draw({ open: [row(1, { type: 'permission' }), row(2, { type: 'permission' })] });
     world.daemon.answer = answer;
     await click(root, '[data-ask="A1"] [data-row-more]');
     await click(document, '[data-menu-key="hour"]');
@@ -828,7 +826,7 @@ describe('an agenda answered on its row', () => {
     const clock = installManualClock();
     try {
       const { root } = await draw({ open: AGENDAS, topics: [TOPIC] }, world => {
-        serve(world);
+        serve(world, twoGotIts());
         world.daemon.routes = { ...world.daemon.routes, 'POST /v1/agendas/:id/answer': () => held.then(() => ({})) };
       });
       const says = () => root.querySelector('[data-waiting-answers]')?.textContent;
@@ -849,7 +847,7 @@ describe('an agenda answered on its row', () => {
 
   it('stands first, with the reason, when it was refused; an item in no list any more says it on a line until OK', async () => {
     const { root, table } = await draw({ open: AGENDAS, topics: [TOPIC] }, world => {
-      serve(world);
+      serve(world, twoGotIts());
       world.daemon.routes = {
         ...world.daemon.routes,
         'POST /v1/agendas/:id/answer': () => Object.assign(new Error('No.'), { status: 403 }),
@@ -880,7 +878,7 @@ describe('an agenda answered on its row', () => {
   });
 
   it('changes nothing, and says so, when a Got it row’s round became a choice before the tap', async () => {
-    const now = rounds();
+    const now = twoGotIts();
     const { root, world } = await draw({ open: AGENDAS, topics: [TOPIC] }, world => serve(world, now));
     expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
     // The writer rewrote the round after the row was drawn: now a choice whose default is to merge.
@@ -891,31 +889,9 @@ describe('an agenda answered on its row', () => {
     expect(root.querySelector('[data-ask="A1"] [data-row-refused]')?.textContent).toBe(
       'Your answer did not count: this changed in the meantime. Look at it again.',
     );
-    // The row is back, and its button is drawn again from the round it is at now: "Use default" for merge-now, not "Got it".
+    // The row is back, and with a choice there is more than one answer: no button, a press opens it.
     expect(titles(root, 'inbox')).toContain('Approve the spec');
-    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Use default');
-    // A row whose round did not change still answers in one tap.
-    await click(root, '[data-ask="A2"] [data-row-answer]');
-    expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(2);
-    // And the redrawn button answers the round it NOW shows, with that read's etag.
-    await click(root, '[data-ask="A1"] [data-row-answer]');
-    expect(calledOn(world, 'POST /v1/agendas/:id/answer')[2]?.body).toMatchObject({
-      etag: 'A1.v2',
-      reply: { type: 'choice', choice: 'merge-now' },
-    });
-  });
-
-  it('never picks another option when the default changed after Use default was drawn', async () => {
-    const now = rounds();
-    const { root, world } = await draw({ open: AGENDAS, topics: [TOPIC] }, world => serve(world, now));
-    now.A2 = { etag: 'A2.v2', action: { type: 'choice', recommended: 'second' } };
-    await click(root, '[data-ask="A2"] [data-row-answer]');
-    expect(calledOn(world, 'POST /v1/agendas/:id/answer').map(each => each.body)).toEqual([
-      { etag: 'A2.v1', reply: { type: 'choice', choice: 'first' } },
-    ]);
-    expect(root.querySelector('[data-ask="A2"] [data-row-refused]')?.textContent).toBe(
-      'Your answer did not count: this changed in the meantime. Look at it again.',
-    );
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')).toBeNull();
   });
 
   it('puts the row back with the machine’s words when the reply is refused', async () => {

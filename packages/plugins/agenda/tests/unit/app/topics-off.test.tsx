@@ -122,8 +122,7 @@ describe('the Inbox while topics are off', () => {
   it('opens an item with a page of a topic instead of answering it on its row, where nothing says that a page is hidden', async () => {
     const page = { type: 'got-it', tabs: [{ id: 'garden', fromTopic: 'status' }] };
     const off = (await places('off', page)).root.querySelector('[data-ask="A1"]');
-    expect(off?.querySelector('[data-row-answer]')?.getAttribute('data-row-answer')).toBe('open');
-    expect(off?.querySelector('[data-row-answer]')?.textContent).toBe('Open');
+    expect(off?.querySelector('[data-row-answer]')).toBeNull();
     await mounted?.unmount();
     const on = (await places('on', page)).root.querySelector('[data-ask="A1"]');
     expect(on?.querySelector('[data-row-answer]')?.textContent).toBe('Got it');
