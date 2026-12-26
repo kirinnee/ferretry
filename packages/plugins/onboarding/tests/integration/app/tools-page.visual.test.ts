@@ -88,7 +88,8 @@ for (const variant of VARIANTS)
     const open = async (scene: string): Promise<void> => {
       await tab.goto(`${origin}/?theme=${variant.theme}&case=${scene}`);
       await tab.waitForSelector('[data-testid="tools-list"], [data-tools-all-here]');
-      await tab.waitForTimeout(400);
+      // the shell's main button counts a pointer press only once its page has been on screen 500 ms
+      await tab.waitForTimeout(900);
     };
     const shot = async (scene: string): Promise<void> => {
       const overflow = await tab.evaluate(
@@ -108,9 +109,7 @@ for (const variant of VARIANTS)
           { timeout: 8_000 },
         );
       } catch {
-        throw new Error(
-          `the button never said "${word}"; the page said: ${await text(tab)}; errors: ${errors.join(' / ')}; clicks: ${await tab.evaluate(() => ((window as unknown as { __clicks?: string[] }).__clicks ?? []).join(' | '))}; installs asked: ${await tab.evaluate(() => (window as unknown as { __installs?: number }).__installs ?? 0)}; button: ${await mainButton.innerText()}; disabled: ${await mainButton.isDisabled()}`,
-        );
+        throw new Error(`the button never said "${word}"; the page said: ${await text(tab)}`);
       }
     };
     try {
@@ -151,18 +150,6 @@ for (const variant of VARIANTS)
 
       // done: after the press every tool is here and the button says Continue
       await open('idle');
-      await tab.evaluate(() => {
-        const w = window as unknown as { __clicks?: string[] };
-        w.__clicks = [];
-        document.addEventListener(
-          'click',
-          event => {
-            const target = event.target as HTMLElement;
-            w.__clicks?.push(`${target.tagName}:${target.textContent?.slice(0, 20)}:${String(event.defaultPrevented)}`);
-          },
-          true,
-        );
-      });
       await mainButton.click();
       await buttonSays('Continue');
       await tab.waitForTimeout(300);
