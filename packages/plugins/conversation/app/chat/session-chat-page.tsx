@@ -93,6 +93,7 @@ import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
 import { EndedUnderAsk } from './ended-under-ask.tsx';
+import { DockWorkPlace } from './dock-work-place.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 
@@ -676,6 +677,8 @@ export function SessionChatPage({
               ) : askId === undefined ? null : (
                 <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
               )}
+              {/* THE DOCK'S WORK PLACE: over the box, under every notice; an item's box draws none (the item's page owns what stands over it). */}
+              {askId === undefined ? <DockWorkPlace /> : null}
               {composerSlot(
                 <Composer
                   busy={busy}

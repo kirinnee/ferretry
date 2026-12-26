@@ -1614,7 +1614,21 @@ button.fy-receipt {
 .fy-composer[data-composer-layout='phone'] .fy-live-editor [data-line] {
   min-height: 24px;
 }
-/* The status line under the row: model, effort, context, quota and the key hint, small and quiet. */
+/* THE DOCK, FROM THE TOP, EVERYTHING TOUCHING (the owner: "i want MORE space for content"): the work line (24), the answers (an item's, 44 on a phone,
+   36 big), the box, the row (28 big, 32 phone). A place with nothing in it has no height, no margin and no line. */
+.fy-chat-input [data-dock-place]:empty {
+  display: none;
+}
+.fy-dock-work {
+  align-items: center;
+  container-type: inline-size;
+  display: flex;
+  height: 24px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+}
+/* The row under the box: model, effort, context, quota and the key hint, small and quiet. */
 .fy-composer-actions {
   align-items: center;
   color: var(--faint, var(--fy-muted));
@@ -1622,8 +1636,11 @@ button.fy-receipt {
   flex-wrap: wrap;
   font-size: 12px;
   gap: 4px 10px;
-  min-height: 20px;
+  min-height: 28px;
   padding: 0 4px;
+}
+.fy-composer[data-composer-layout='phone'] .fy-composer-actions {
+  min-height: 32px;
 }
 .fy-composer-actions p {
   color: var(--faint, var(--fy-muted));
