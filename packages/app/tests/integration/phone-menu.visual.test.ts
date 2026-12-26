@@ -21,12 +21,12 @@ beforeAll(async () => {
   origin = sceneHost.origin();
 }, 400_000);
 
-const open = async (width: number, height: number, line: 'last' | 'second-last') => {
+const open = async (width: number, height: number, line: 'last' | 'second-last', touch = true) => {
   const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 2,
-    hasTouch: true,
-    isMobile: true,
+    hasTouch: touch,
+    isMobile: touch,
     colorScheme: 'light',
   });
   const tab = await context.newPage();
@@ -34,7 +34,8 @@ const open = async (width: number, height: number, line: 'last' | 'second-last')
   await tab.goto(`${origin}/?theme=studio-light`);
   await tab.waitForSelector(`[data-line="${line}"]`, { timeout: 30_000 });
   await settled(tab, { within: 30_000 });
-  await tab.locator(`[data-line="${line}"]`).tap();
+  if (touch) await tab.locator(`[data-line="${line}"]`).tap();
+  else await tab.locator(`[data-line="${line}"]`).click();
   await tab.waitForSelector('[role="menu"]');
   return { tab, close: async () => await context.close() };
 };
@@ -96,6 +97,19 @@ describe('the menu of a chat line on a phone', () => {
       await tab.waitForTimeout(600);
       expect(await tab.evaluate(() => document.querySelector('[data-open]')?.getAttribute('data-open'))).toBe('yes');
       allOnTop(await topAtEntries(tab));
+    } finally {
+      await close();
+    }
+  });
+
+  it('1280 wide with a mouse (a laptop): every entry is on top and a real click on Cancel chooses Cancel', async () => {
+    const { tab, close } = await open(1280, 800, 'last', false);
+    try {
+      allOnTop(await topAtEntries(tab));
+      await tab.locator('[data-menu-key="Cancel"]').click();
+      expect(await tab.evaluate(() => document.querySelector('[data-chosen]')?.getAttribute('data-chosen'))).toBe(
+        'Cancel',
+      );
     } finally {
       await close();
     }
