@@ -38,7 +38,7 @@ import { NOT_SURE, refusedLine, sentLine } from '../../lib/answer-words.ts';
 import { CHANGED, type DeckSide, ONLY_SKIP, swipeHint } from './deck-words.ts';
 import { backAt, LATER_CHOICES, ownTime } from '../../lib/later-times.ts';
 import { SwipeCard } from './swipe-card.tsx';
-import { type Direction, directionOfKey, ownsKeys } from './swipe-gesture.ts';
+import { type Direction, directionOfKey, overlayOpen, ownsKeys } from './swipe-gesture.ts';
 import './deck.css';
 
 /** The arrow keys are for a screen with room; a phone has fingers. */
@@ -62,9 +62,6 @@ const isWide = (): boolean => window.matchMedia(WIDE).matches;
 const motionIsReduced = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
   document.documentElement.dataset.motion === 'reduced';
-
-/** Whether a menu or a dialog is open anywhere: then the arrow keys are theirs. */
-const overlayOpen = (): boolean => document.querySelector('[role="menu"], [role="listbox"], [role="dialog"]') !== null;
 
 /** How long a new card is inert. */
 const FRESH_MS = 500;
@@ -565,6 +562,7 @@ function Still({
 }) {
   return (
     <div
+      className="fy-deck__still"
       data-deck-fresh=""
       ref={node => {
         if (node === null) return;
@@ -572,7 +570,7 @@ function Still({
         else node.removeAttribute('inert');
       }}
     >
-      <div data-deck-focus="" ref={focus} tabIndex={-1}>
+      <div className="fy-deck__still" data-deck-focus="" ref={focus} tabIndex={-1}>
         {children}
       </div>
     </div>
