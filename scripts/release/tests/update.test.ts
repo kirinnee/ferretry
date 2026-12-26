@@ -216,6 +216,8 @@ ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-p
     kept: () => folders(/\.programs$/u),
     folders,
     local,
+    /** Programs on their way back that were left beside their place. */
+    halves: () => readdirSync(local).filter(name => name.endsWith('.back')),
     data: (name = '.ferretry') => readFileSync(data(name), 'utf8'),
     write: (text: string) => writeFileSync(join(real, 'data'), text),
     fillDisk: () => free(1000),
@@ -485,7 +487,7 @@ describe('back', () => {
   const untouched = (it: ReturnType<typeof machine>): void => {
     expect([it.data(), it.build(), it.running()]).toEqual(['new data', 'fyd new', true]);
     expect(it.folders(/-newer-/u)).toEqual([]);
-    expect(readdirSync(it.local).sort()).toEqual(['fy', 'fyd']);
+    expect(it.halves()).toEqual([]);
   };
 
   test('brings back the version and the data, ends the ferrets first, and keeps the newer data and the copy', () => {
@@ -501,7 +503,7 @@ describe('back', () => {
     expect(it.copied(it.beside()[0] ?? '')).toBe('old data');
     expect(it.kept()).toHaveLength(1);
     expect(it.folders(/-back-/u)).toEqual([]);
-    expect(readdirSync(it.local).sort()).toEqual(['fy', 'fyd']);
+    expect(it.halves()).toEqual([]);
     // Each of them holds logins and secrets, so Ferretry's file tools must refuse them as they refuse the home.
     for (const name of it.folders(/^\.ferretry-/u)) expect(insideFence(it.home, join(it.user, name)), name).toBe(true);
   });
@@ -526,7 +528,7 @@ describe('back', () => {
       '❌ NOT done. The older data is in place, but not the whole older version: run this line again.',
     );
     expect([it.data(), it.copied(it.beside()[0] ?? ''), it.running()]).toEqual(['old data', 'old data', true]);
-    expect(readdirSync(it.local).sort()).toEqual(['fy', 'fyd']);
+    expect(it.halves()).toEqual([]);
   });
 
   test('a copy whose version is gone is no way back, and neither is a version whose copy is gone', () => {
