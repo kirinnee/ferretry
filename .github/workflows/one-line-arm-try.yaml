@@ -2,16 +2,15 @@ name: The one update line on ARM, one try
 on:
   push:
     branches: [nixreal/arm-one-line]
-permissions:
-  actions: read
+permissions: {}
 jobs:
   try:
     name: The line that chooses, on linux arm64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
+    timeout-minutes: 120
     env:
       FY_RELAY_DIRECTORY_ORIGIN: 'off'
-      WAIT_MINUTES: '0'
+      WAIT_MINUTES: 75
       SITE: https://github.com/kirinnee/ferretry/releases/download/v5-preview
     steps:
       - name: A user service manager, the relay off
@@ -48,35 +47,26 @@ jobs:
           for i in $(seq 1 60); do sleep 5; A=$(api GET '/v1/voice/engine?detail=1' | jq -r .state); B=$(api GET '/v1/voice/reply-voice?detail=1' | jq -r .state); [ "$A$B" = readyready ] && break; done
           for p in engine reply-voice; do api GET "/v1/voice/$p?detail=1" | jq -c '{state,runtime,selfTest}' | cut -c1-500; done
           (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) >/tmp/settings.txt
-      - name: The files of the 7 AM version, as they will be public
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Wait until tonight's build is public
         run: |
-          mkdir -p /tmp/rel/download/v5-preview
-          gh run download 51920459276 -R kirinnee/ferretry -n rolling-preview -D /tmp/rel/download/v5-preview
-          ls -la /tmp/rel/download/v5-preview
-          cat /tmp/rel/download/v5-preview/preview.txt
-      - name: The line of last night, word for word
+          for i in $(seq 1 $((WAIT_MINUTES * 2))); do
+            curl -fsSL --max-time 20 "$SITE/preview.txt" >/tmp/now.txt || true
+            grep -q '^commit=' /tmp/now.txt && ! cmp -s /tmp/before.txt /tmp/now.txt && break
+            sleep 30
+          done
+          cat /tmp/now.txt 2>/dev/null || true
+          date -u +%T
+      - name: The same public line again
         run: |
-          cat >/tmp/line.txt <<'LINE'
-          U=https://raw.githubusercontent.com/kirinnee/ferretry/d1fd007d0d4c2a206c0adcf9549ed40a7620cfda/scripts/release/update.sh; T="$(mktemp)" && { curl -fsSL --connect-timeout 30 --max-time 60 -o "$T" "$U" || wget -nv -T 30 -O "$T" "$U"; } && bash "$T"
-          LINE
-          fyd --version || true
           date -u +%T
-          export FY_INSTALL_RELEASES_URL=file:///tmp/rel
-          bash -c "$(cat /tmp/line.txt)" 2>&1 | tail -22
-          date -u +%T
+          U=https://raw.githubusercontent.com/kirinnee/ferretry/d1fd007d0d4c2a206c0adcf9549ed40a7620cfda/scripts/release/update.sh; T="$(mktemp)" && { curl -fsSL --connect-timeout 30 --max-time 60 -o "$T" "$U" || wget -nv -T 30 -O "$T" "$U"; } && bash "$T" 2>&1 | tail -40
           ls -d ~/.ferretry-before-*
-          echo "a second time:"
-          bash -c "$(cat /tmp/line.txt)" 2>&1 | tail -2
-          cmp <(tar -xzOf /tmp/rel/download/v5-preview/fy_linux_arm64.tar.gz fyd 2>/dev/null || tar -xzOf /tmp/rel/download/v5-preview/fy_linux_arm64.tar.gz ./fyd) ~/.local/bin/fyd && echo "the fyd that runs IS the one of the 7 AM version"
-      - name: After it
-        run: |
-          fy daemon status | head -4
-          fy plugin list | grep -E '^(board|agenda|topics|loops) ' || true
+          date -u +%T
+          echo "and once more, nothing new:"
+          bash "$T" 2>&1 | tail -3
+          date -u +%T
+          fy daemon status
+          fy plugin list | grep -E '^(board|agenda|topics|loops) '
           (cd ~/.ferretry/config && find . -type f ! -path './.schema/*' | sort | xargs sha256sum) | diff /tmp/settings.txt - && echo "settings the same"
           fy config check | tail -1
-          T=$(find ~/.ferretry -maxdepth 3 -name 'admin-token*' | head -1)
-          curl -sS -H "Authorization: Bearer $(cat "$T")" http://127.0.0.1:7457/v1/update-door; echo
-          fy update --check 2>&1 | tail -2 || true
           fyd --check 2>&1 | grep -a -E '^(voice|webrtc) ' || true
