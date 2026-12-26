@@ -110,3 +110,4 @@ export { forgetFoldStores } from './fold-store.ts';
 export * from './one-at-a-time.ts';
 export * from './paste-judge.ts';
 export * from './sign-in-line.tsx';
+export * from './one-code.tsx';

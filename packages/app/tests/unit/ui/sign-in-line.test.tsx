@@ -70,8 +70,8 @@ describe('SignInLine', () => {
   it('keeps both buttons busy while the link is being prepared', async () => {
     const { props } = stage();
     const view = await mount(<SignInLine {...props} url={undefined} />);
-    expect(named(view.container, 'Open Claude').getAttribute('aria-disabled')).toBe('true');
-    expect(named(view.container, 'Copy link').getAttribute('aria-disabled')).toBe('true');
+    for (const mark of ['data-sign-in-open', 'data-sign-in-copy-link'])
+      expect(must(view.container.querySelector(`[${mark}]`), mark).getAttribute('aria-disabled')).toBe('true');
     await view.unmount();
   });
 
