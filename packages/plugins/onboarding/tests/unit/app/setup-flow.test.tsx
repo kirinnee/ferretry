@@ -1903,6 +1903,8 @@ describe('the Google and Kiro tiles of "What do you have?"', () => {
     await later(40);
   };
   const back = () => press('[data-step-back]');
+  // The place is kept in the tab for the whole file: the next test starts at the first question again.
+  afterEach(() => sessionStorage.removeItem(`fy:onboarding:express:${A}`));
 
   it.each([
     ['google', 'antigravity', 'claude-code'],
