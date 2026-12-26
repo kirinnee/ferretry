@@ -1351,7 +1351,7 @@ export function planCloneUpdate(analysis: CloneAnalysis, choices: CloneUpdateCho
       here = undefined;
     } else if (here === undefined && asked?.outcome === 'ask') {
       throw new CloneRefusal(
-        `Choose which login on ${input.machine} ${descriptor.email ?? descriptor.label ?? credential} is: ${(asked.candidates ?? []).join(', ')}, or a new empty one.`,
+        `Choose which login on ${input.machine} ${descriptor.label ?? credential} is: ${(asked.candidates ?? []).join(', ')}, or a new empty one.`,
       );
     }
     if (here !== undefined) {

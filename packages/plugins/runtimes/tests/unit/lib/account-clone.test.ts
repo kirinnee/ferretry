@@ -408,7 +408,7 @@ describe('planClone alongside', () => {
       clonedFrom: 'studio-mac',
     });
     should(plan.slots).deepEqual([
-      { id: 'claude-you', harness: 'claude', email: 'person@example.test', runtimes: ['claude-default'] },
+      { id: 'claude-you', harness: 'claude', runtimes: ['claude-default'] },
       { id: 'codex-work', harness: 'codex', label: 'work', runtimes: ['codex-agent', 'codex-extra'] },
     ]);
     should(plan.files).deepEqual([{ path: 'components/instructions/main.md', content: '# Main' }]);
@@ -1179,7 +1179,7 @@ describe('describeClone', () => {
     should(actual[1]).equal('Copies 1 component, 0 model sets, 1 profile and 1 runtime from studio-mac.');
   });
 
-  it('should name a login by its email, then its label, then its id', () => {
+  it('should name a login by its label, then its id, and never by its email (a proposal is read later by ferrets)', () => {
     // Arrange
     const bundle = bundleWith({
       credentials: [
@@ -1195,8 +1195,9 @@ describe('describeClone', () => {
 
     // Assert
     should(actual.find(line => line.startsWith("Doesn't copy 3 logins"))).containEql(
-      'person@example.test (used by 1 runtime), work (used by 0 runtimes), codex-b (used by 0 runtimes).',
+      'claude-you (used by 1 runtime), work (used by 0 runtimes), codex-b (used by 0 runtimes).',
     );
+    should(actual.join(' ')).not.containEql('person@example.test');
   });
 
   it('should skip the login sentence when no login travels', () => {

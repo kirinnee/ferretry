@@ -482,15 +482,16 @@ function usageOf(usage: CredentialUsage): LoginView['usage'] {
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
-/** Who a sentence names: the email and label, or whichever one there is, or the id. */
-function whoOf(entry: CredentialEntry, email: string | undefined): string {
-  const label = entry.credential.label;
-  if (email !== undefined) return label === undefined ? email : `${email} (${label})`;
-  return label ?? entry.id;
+/**
+ * Who a sentence names: the person's own label, else the login's id. NEVER the email: a sentence made here is stored in a proposal and read
+ * later by a ferret, so the address stays in its own field, which the door takes off (`email-door.ts`).
+ */
+function whoOf(entry: CredentialEntry): string {
+  return entry.credential.label ?? entry.id;
 }
 
 /** The sign-out confirm card's question, its consequences included (C7, E25). */
-function signOutSentence(entry: CredentialEntry, email: string | undefined, machine: string): LoginSignOut {
+function signOutSentence(entry: CredentialEntry, machine: string): LoginSignOut {
   const host = entry.credential.store === 'host';
   const runtimes = entry.usedBy.length;
   const terminal = host ? ` This also signs out ${entry.credential.harness} in your terminal on ${machine}.` : '';
@@ -498,7 +499,7 @@ function signOutSentence(entry: CredentialEntry, email: string | undefined, mach
     runtimes === 0 ? ' No runtime uses it.' : ` ${plural(runtimes, 'runtime', 'runtimes')} will need sign-in.`;
   return {
     available: signOutRefusal(entry) === undefined,
-    sentence: `Sign out of ${whoOf(entry, email)}?${terminal}${consequence}`,
+    sentence: `Sign out of ${whoOf(entry)}?${terminal}${consequence}`,
     runtimesAffected: runtimes,
     signsOutTerminal: host,
   };
@@ -1108,7 +1109,7 @@ export class FleetCredentialsService {
       ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
       checkNow: checkAct(entry, 'person'),
-      signOut: signOutSentence(entry, email, this.deps.machineName()),
+      signOut: signOutSentence(entry, this.deps.machineName()),
       ...(environment === undefined || entry.credential.store !== 'environment'
         ? {}
         : { environment: credentialEnvironmentView(entry.credential, environment.presets, environment.held) }),

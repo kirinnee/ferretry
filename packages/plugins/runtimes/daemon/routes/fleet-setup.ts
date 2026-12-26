@@ -39,6 +39,10 @@ import {
   ToolInstallResultSchema,
 } from '../../contract/index.ts';
 import { isSignInSecretName, SIGN_IN_NOT_COPIED } from '../lib/service/foreign.ts';
+import { FleetSetupRefusal, type FleetSetupService } from '../lib/service/setup-service.ts';
+import { parseBody } from './body.ts';
+import { UNAVAILABLE } from '../lib/service/assembly.ts';
+import { CONFIG_WRITE_UNAVAILABLE } from '../lib/service/ports.ts';
 
 /**
  * WHO IS TOLD A LOGIN'S EMAIL (dominik, 2026-12-26; Logins' `mayReadEmail`): the scan and the export may be asked by a ferret, so the
@@ -56,10 +60,6 @@ const bundleAtTheDoor = (call: Parameters<typeof mayReadEmail>[0], bundle: z.inf
   mayReadEmail(call)
     ? bundle
     : { ...bundle, credentials: bundle.credentials.map(({ email: _email, ...credential }) => credential) };
-import { FleetSetupRefusal, type FleetSetupService } from '../lib/service/setup-service.ts';
-import { parseBody } from './body.ts';
-import { UNAVAILABLE } from '../lib/service/assembly.ts';
-import { CONFIG_WRITE_UNAVAILABLE } from '../lib/service/ports.ts';
 
 /** First-run scan, tool install, the clone export and the clone review. */
 export type FleetSetupSubsystem = Pick<

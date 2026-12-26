@@ -284,7 +284,7 @@ interface CloneLoginOutcome {
   readonly harness: HarnessKind;
   /** The login the copied runtimes point at, as it is called on this machine. */
   readonly target: string;
-  /** What a person calls it: the email, else the label, else the id. */
+  /** What a sentence calls it: the label, else the id. Never the email (a proposal is read later by ferrets). */
   readonly name: string;
   /** `ask` only: the target logins that fit, by id. */
   readonly candidates?: readonly string[];
@@ -485,7 +485,7 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
         outcome: here.candidates === undefined ? 'slot' : 'ask',
         harness: harnessKindOfKey(credential.harness),
         target: id,
-        name: credential.email ?? credential.label ?? credential.id,
+        name: credential.label ?? credential.id,
         ...(here.candidates === undefined ? {} : { candidates: here.candidates }),
       });
     }
@@ -675,7 +675,6 @@ export function planClone(target: AccountModel, offered: CloneBundle, options: C
         id: login.target,
         harness: login.harness,
         ...(descriptor?.label === undefined ? {} : { label: descriptor.label }),
-        ...(descriptor?.email === undefined ? {} : { email: descriptor.email }),
         runtimes: login.runtimes,
       };
     });
@@ -832,7 +831,7 @@ export function describeClone(
   }
   if (plan.slots.length > 0) {
     const slots = plan.slots
-      .map(slot => `${slot.email ?? slot.label ?? slot.id} (used by ${plural(slot.runtimes.length, 'runtime')})`)
+      .map(slot => `${slot.label ?? slot.id} (used by ${plural(slot.runtimes.length, 'runtime')})`)
       .join(', ');
     lines.push(
       `Doesn't copy ${plural(plan.slots.length, 'login')}: each becomes an empty slot on ${machine} that needs sign-in, and its runtimes keep pointing at it — ${slots}.`,

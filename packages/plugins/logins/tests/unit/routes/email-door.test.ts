@@ -15,6 +15,7 @@ import { localArrival } from '@ferretry/kernel/host';
 import { LoginListSchema, LoginViewSchema } from '../../../contract/index.ts';
 import { mayReadEmail, withoutEmail } from '../../../contract/email-door.ts';
 import { type LoginsSubsystem, loginRoutes } from '../../../daemon/lib/routes/logins.ts';
+import manifest from '../../../manifest.ts';
 import { AT, login, loginList } from '../cli/fakes.ts';
 
 const ADDRESS = 'ada@studio.example';
@@ -25,7 +26,7 @@ const withEmail = () =>
     email: ADDRESS,
     signOut: {
       available: true,
-      sentence: `Sign out of ${ADDRESS} (work)? This also signs out claude in your terminal on box. No runtime uses it.`,
+      sentence: 'Sign out of work? This also signs out claude in your terminal on box. No runtime uses it.',
       runtimesAffected: 0,
       signsOutTerminal: true,
     },
@@ -137,14 +138,21 @@ describe('POST /v1/logins/:loginId/check: the answer says nothing the list would
   }
 });
 
-describe('the sign-out question, said without the address', () => {
-  it('names the login by its tool and keeps what the question says will happen', () => {
+describe('the field taken off', () => {
+  it('drops the email and keeps everything else, a label a person typed included', () => {
     const view = withoutEmail(withEmail());
     expect(view.email).toBeUndefined();
-    expect(view.signOut.sentence).toBe(
-      'Sign out of Claude (work)? This also signs out claude in your terminal on box. No runtime uses it.',
-    );
     expect(view.label).toBe('work');
+    expect(view.signOut.sentence).toBe(
+      'Sign out of work? This also signs out claude in your terminal on box. No runtime uses it.',
+    );
+  });
+
+  it('drops a label that IS the address (an older copy made one of it), in any case and with spaces round it', () => {
+    expect(withoutEmail(login({ id: 'a', email: ADDRESS, label: ` ${ADDRESS.toUpperCase()} ` })).label).toBeUndefined();
+    expect(withoutEmail(login({ id: 'a', email: ADDRESS, label: 'ada at the studio' })).label).toBe(
+      'ada at the studio',
+    );
   });
 
   it('leaves a login that has no email as it was', () => {
@@ -158,21 +166,36 @@ describe('the sign-out question, said without the address', () => {
   });
 });
 
+/** Every route Logins lets a ferret call, from its manifest, and how each is held to the rule. A new one has to join here by name. */
+const FERRET_ROUTES: Readonly<Record<string, string>> = {
+  'GET /v1/logins': 'asked below as a ferret: the list',
+  'POST /v1/logins/:loginId/check': 'asked below as a ferret: a LoginView',
+  'POST /v1/logins/:loginId/test': 'asked below as a ferret: a fixed sentence',
+  'GET /v1/logins/presets': 'asked below as a ferret: provider presets, no login',
+  'POST /v1/logins/changes':
+    'a staged change: its consequences are made without the address (credentials-service whoOf), row in credentials tests',
+  'GET /v1/models': 'model names only',
+  'POST /v1/logins/:loginId/model-list/refresh': 'model names only',
+  'POST /v1/logins/:loginId/model-list/force': 'model names only',
+  'POST /v1/models/refresh': 'model names only',
+  'POST /v1/models/local/refresh': 'model names only',
+};
+
 describe('every answer a ferret may ask for', () => {
-  it('holds the address nowhere, whichever route of Logins asks', async () => {
-    const asked: string[] = [];
-    for (const key of Object.keys(routes)) {
-      asked.push(key);
+  it('names every route of Logins a ferret may call, so a new one joins by itself', () => {
+    const open = manifest.actions.routes.filter(route => route.caller === 'any').map(route => route.key);
+    expect(open.toSorted()).toEqual(Object.keys(FERRET_ROUTES).toSorted());
+  });
+
+  it('holds the address nowhere, whichever of the asked routes it asks', async () => {
+    const asked = Object.entries(FERRET_ROUTES)
+      .filter(([, how]) => how.startsWith('asked below'))
+      .map(([key]) => key);
+    for (const key of asked) {
       const answer = await ask(key, ferretStanding('ferret-one' as FerretId));
       expect(answer, key).not.toContain(ADDRESS);
       expect(answer, key).not.toContain('studio.example');
     }
-    // a new route is a deliberate act: it joins this list or says why not
-    expect(asked.sort()).toEqual([
-      'GET /v1/logins',
-      'GET /v1/logins/presets',
-      'POST /v1/logins/:loginId/check',
-      'POST /v1/logins/:loginId/test',
-    ]);
+    expect(asked.toSorted()).toEqual(Object.keys(routes).toSorted());
   });
 });

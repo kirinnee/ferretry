@@ -21,7 +21,6 @@ import {
 } from '@ferretry/core-gate/contract';
 import { type ApiRequest, arrivedOnHost } from '@ferretry/kernel/contract';
 import type { LoginList, LoginView } from './wire.ts';
-import { chipNames } from './login-names.ts';
 
 /** The facts of a call this rule reads, and nothing else: so a test can hand it exactly these. */
 export interface EmailCall {
@@ -47,15 +46,18 @@ export function mayReadEmail(call: EmailCall | undefined): boolean {
   return call.governance?.decide(HOLDS_CONFIGURE).allowed === true;
 }
 
-/** One login with its email taken off, and every sentence that quoted it worded with the short name instead. */
+/**
+ * One login with its email taken off. A sentence made in the daemon never holds the address (it is stored in proposals that others read
+ * later), so the field is all there is to take off. A label that IS the address (an older copy made one of it) goes too; a label a
+ * person typed stays.
+ */
 export function withoutEmail(view: LoginView): LoginView {
   const { email, ...rest } = view;
   if (email === undefined) return view;
-  const plain = chipNames([{ ...view, email: undefined, label: undefined }])[0] ?? view.id;
-  return {
-    ...rest,
-    signOut: { ...rest.signOut, sentence: rest.signOut.sentence.split(email).join(plain) },
-  };
+  const sameWord = (word: string | undefined): boolean => word?.trim().toLowerCase() === email.trim().toLowerCase();
+  if (!sameWord(rest.label)) return rest;
+  const { label: _label, ...unlabelled } = rest;
+  return unlabelled;
 }
 
 /** What the caller may be told of one login. */
