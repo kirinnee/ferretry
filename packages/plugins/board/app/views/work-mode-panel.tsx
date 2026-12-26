@@ -14,6 +14,15 @@ export function createWorkModePanel(runtime: BoardRuntime) {
   return function WorkModePanel({ subject }: PanelProps) {
     const [on, setOn] = useState<boolean | undefined>(undefined);
     const [line, setLine] = useState('');
+    // A helper follows its lead and shows no switch of its own.
+    const [helper, setHelper] = useState(false);
+    useEffect(() => {
+      if (subject === undefined) return;
+      runtime
+        .ferrets()
+        .then(rows => setHelper(rows.find(row => row.id === subject)?.parent !== undefined))
+        .catch(() => undefined);
+    }, [subject]);
     useEffect(() => {
       if (subject === undefined) return;
       runtime.client
@@ -39,7 +48,7 @@ export function createWorkModePanel(runtime: BoardRuntime) {
       },
       [subject],
     );
-    if (subject === undefined) return null;
+    if (subject === undefined || helper) return null;
     return (
       <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-ui" data-session-action-item="work">
         <input

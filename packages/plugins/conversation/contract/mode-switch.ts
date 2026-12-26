@@ -147,7 +147,7 @@ export const modeRefusal = (part: string, make: string, say: string): string =>
 
 // ─── the stored switch, the same file shape for every part ───────────────────────────────────────────────────────
 /** `state/<part>/modes.json`: each ferret's own recorded switch. Written only when somebody presses it (or a new ferret's ticks say so). */
-export const MODES_FILE_FORMAT = 1;
+export const MODES_FILE_FORMAT = 1 as const;
 export const ModesFileSchema = z.strictObject({
   format: z.literal(MODES_FILE_FORMAT),
   modes: z.record(z.string(), z.strictObject({ enabled: z.boolean(), at: InstantSchema })),
@@ -183,8 +183,8 @@ export class StateModeStore {
   /** A ferret that is archived or removed takes its row with it. */
   async forget(ferret: string): Promise<void> {
     const result = await this.state.update(this.file, current =>
-      current === undefined || !(ferret in current.modes)
-        ? current
+      current === undefined || current === null || !(ferret in current.modes)
+        ? (current ?? { format: MODES_FILE_FORMAT, modes: {} })
         : {
             format: MODES_FILE_FORMAT,
             modes: Object.fromEntries(Object.entries(current.modes).filter(([id]) => id !== ferret)),

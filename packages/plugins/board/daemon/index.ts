@@ -400,6 +400,12 @@ export default implementDaemon(manifest, {
         },
         // Ferrets: a ferret was archived (its steps go with it), started (its task) or said done (noted on that task).
         'ferret.changed': async payload => {
+          // An archived or removed ferret keeps no work switch; a revived one is on again.
+          const { ferret, change } = payload as { readonly ferret: string; readonly change?: string };
+          if (change === 'archived' || change === 'removed')
+            await workModes
+              .forget(ferret)
+              .catch(error => kernel.log.warn(`board could not forget the work switch of ${ferret}: ${String(error)}`));
           await world.ferretArchived(payload);
           kickPlanner();
         },
