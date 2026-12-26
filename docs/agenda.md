@@ -290,7 +290,9 @@ ferret's **Options › Agenda** (the first row of its settings) or `fy agenda mo
 
 - A running ferret hears it with its **next message**, whoever sends it: one line of Ferretry's stands under those words in the same delivery and
   starts no turn ([message-delivery.md](message-delivery.md#a-note-that-goes-with-the-next-message)). A ferret that starts with it off reads the
-  same line at the end of its instructions; the agenda's own text is chosen for the whole machine and still stands above it.
+  same line at the end of its instructions; the agenda's own text is chosen for the whole machine and still stands above it. A stopped ferret is
+  left the line too, so one from before the stop is never told as the newest. After a compaction the page of `fy agenda all` says how the switch
+  stands now (`agendaMode` of `GET /v1/agendas?ferret=`), because the words of the start stand again then.
 - From the press on, also in the middle of a turn, the ferret's **own new item is refused** (409 `agenda_off`) and it is told to say all of it in
   the chat. Its open items stay: they may be rewritten and finished. A notice, a value to type, an approval and a Request are never refused, and
   neither is anything the owner, the Warden or the machine raises.

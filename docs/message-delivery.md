@@ -1236,7 +1236,8 @@ under the next message to that ferret in the same delivery, whoever sends it.
 - **Only the known sentences** (`AGENDA_NOTES`) may be left, and only they come off again, word for word. A ferret or a pasted text may write the
   same opening with other words: that line stays in the chat, because the owner must see everything the agent was told.
 - It is no message of its own in the chat (`isCarriedNoteSend`); `fy queue` lists it.
-- Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands.
+- Of several waiting notes only the newest goes, and all count as told: a switch pressed three times says how it stands. It is left for a stopped
+  ferret too (it starts nobody), or a note from before the stop would be the newest.
 - A message that starts with `/` or `!` is a command the harness reads itself: it carries nothing, and the note goes on waiting.
 - A delivery that was withdrawn or never landed did not tell it: the note stands under the next one.
 - A build from before this rule types a waiting note once under the Warden's heading. Nothing else of the row is new.

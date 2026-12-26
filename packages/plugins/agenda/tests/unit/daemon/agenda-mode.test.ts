@@ -50,7 +50,7 @@ describe('AgendaModeService', () => {
     expect(await modes.get('f1')).toEqual({ enabled: true, restartRequired: false, note: 'Agenda mode is on.' });
   });
 
-  test('leaves a running ferret one line for its next message and needs no restart; a stopped one reads it when it starts', async () => {
+  test('leaves one line for the next message and needs no restart; a stopped one too, so no older line is told as the newest', async () => {
     const running = service({ enabled: true, running: true });
     const stopped = service({ enabled: true, running: false });
     expect(await running.modes.set('f1', false)).toEqual({
@@ -58,7 +58,9 @@ describe('AgendaModeService', () => {
       note: 'Agenda mode is off, from your next message on.',
     });
     expect((await stopped.modes.set('f1', false)).restartRequired).toBe(false);
-    expect([running.told, stopped.told]).toEqual([[modeLine(false)], []]);
+    expect([running.told, stopped.told]).toEqual([[modeLine(false)], [modeLine(false)]]);
+    const unsaid = service({ enabled: true, running: false }, false);
+    expect((await unsaid.modes.set('f1', false)).restartRequired, 'it starts anyway').toBe(false);
     expect(running.writes).toEqual([['f1', false, '2026-10-29T10:00:00.000Z']]);
   });
 

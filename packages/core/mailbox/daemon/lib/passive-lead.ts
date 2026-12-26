@@ -147,7 +147,7 @@ export async function keepForNext(
 }
 
 /** A slash or shell command is read by the harness itself: words under it would break it, so what waits goes on waiting. */
-export const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
+const carriesNotes = (words: string): boolean => !/^\s*[/!]/u.test(words);
 
 /**
  * The lead the passive route may write to, read again INSIDE Ferrets' lifecycle lock: a stop or a mode change while the
@@ -218,7 +218,8 @@ const carried = (row: SendRecord): boolean =>
  * the row apart from `message`, so a Warden notice is never recorded as the sender's own words. Read only by an
  * independently requested send; a row that did not carry them (withdrawn, cancelled, unaccounted) leaves them pending.
  */
-export function passiveBlock(rows: readonly SendRecord[]): { block: string; notices: string[] } {
+export function passiveBlock(rows: readonly SendRecord[], words = ''): { block: string; notices: string[] } {
+  if (!carriesNotes(words)) return { block: '', notices: [] };
   const taken = new Set(rows.filter(carried).flatMap(row => row.passiveNotices ?? []));
   const pending = rows.filter(row => row.passive === true && row.fate === 'delivered' && !taken.has(row.sendId));
   const partOf = (row: SendRecord): string =>

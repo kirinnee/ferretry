@@ -91,9 +91,21 @@ describe('agenda off for one ferret', () => {
     expect((await add(OFF, human, { subject: 'Written by the owner' })).status).toBe(200);
   });
 
-  test('a switch that cannot be read refuses nothing', async () => {
+  const own = async (ferret: string) =>
+    jsonBody(
+      (await call({ method: 'GET', path: `/v1/agendas?ferret=${ferret}`, headers: agentIn(ferret) as never })) as never,
+    ) as {
+      agendaMode?: string;
+    };
+  test('its own list says how the switch stands now, for the page it reads after a compaction', async () => {
+    expect((await own(OFF)).agendaMode).toBe('off');
+    expect((await own(ON)).agendaMode).toBe('on');
+  });
+
+  test('a switch that cannot be read refuses nothing, and is not guessed at', async () => {
     readable = false;
     try {
+      expect(await own(OFF)).not.toHaveProperty('agendaMode');
       expect((await item(agentIn(OFF), 'The fence')).status).toBe(200);
     } finally {
       readable = true;

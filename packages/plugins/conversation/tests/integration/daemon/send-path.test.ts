@@ -377,6 +377,30 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
     }
   });
 
+  test('turned off, stopped, turned on, started by a message: the line from before the stop is never told', async () => {
+    const w = await conversation(ferrets => ferrets.add({ id: F3 }));
+    try {
+      const note = async (words: string, sendId: string) =>
+        expect(
+          await w.agenda().send(F3, { kind: 'agenda', delivery: 'with-next' }, { message: words, sendId }),
+        ).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      await note(AGENDA_NOTES.off, 'm1');
+      w.ferrets.setState(F3, 'stopped');
+      await note(AGENDA_NOTES.on, 'm2');
+      expect(w.ferrets.resumed, 'a line starts nobody').toEqual([]);
+      await w.api().send(F3, { kind: 'owner' }, { message: 'wake up', sendId: 'wake' });
+      expect(w.ferrets.resumed.map(each => each.message)).toEqual(['wake up']);
+      w.ferrets.setState(F3, 'idle');
+      await w.api().send(F3, { kind: 'owner' }, { message: 'one more', sendId: 'more' });
+      expect(await w.stored('more', 'f3')).toMatchObject({ passiveNotices: ['m1', 'm2'] });
+      const typed = [...w.ferrets.typed, ...w.ferrets.documents.map(entry => entry.document)].join('\n');
+      expect(typed).toContain(AGENDA_NOTES.on);
+      expect(typed).not.toContain('Agenda is OFF');
+    } finally {
+      await w.host.stop();
+    }
+  });
+
   test('legacy accepted rows are uncertain rather than confirmed passive deliveries', async () => {
     const w = await conversation();
     await new StateSendLedger(w.state, { now: () => START as Instant }).accept(F1, {

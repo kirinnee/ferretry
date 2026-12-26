@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { AGENDA_NOTES } from '../../contract/index.ts';
 import {
   carriedFields,
-  carriesNotes,
   keepForNext,
   liveLeadTarget,
   passiveBlock,
@@ -81,8 +80,10 @@ describe('passive lead inbox', () => {
     expect(passiveBlock([...kept, carrier]).block).toBe('');
   });
   test('a slash or a shell command carries nothing', () => {
-    expect(['/model', '  /compact now', '!ls'].map(carriesNotes)).toEqual([false, false, false]);
-    expect(['hello', 'see /tmp/a', 'go!'].map(carriesNotes)).toEqual([true, true, true]);
+    for (const words of ['/model', '  /compact now', '!ls'])
+      expect(passiveBlock([receipt], words)).toEqual({ block: '', notices: [] });
+    for (const words of ['hello', 'see /tmp/a', 'go!'])
+      expect(passiveBlock([receipt], words).notices).toEqual(['incident']);
   });
   test('a legacy nonpassive row is never an inbox receipt', () => {
     expect(passiveBlock([{ ...receipt, passive: undefined }])).toEqual({ block: '', notices: [] });

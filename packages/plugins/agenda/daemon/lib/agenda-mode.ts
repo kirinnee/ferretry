@@ -22,7 +22,7 @@ export interface AgendaModePorts {
   /** Records the switch, stamped with `at`. */
   write(ferret: string, enabled: boolean, at: string): Promise<void>;
   now(): string;
-  /** Leaves the line for a running ferret's next message; whether it was kept. */
+  /** Leaves the line for the ferret's next message, running or not; whether it was kept. */
   tell(ferret: string, line: string, at: string): Promise<boolean>;
 }
 
@@ -77,12 +77,11 @@ export class AgendaModeService {
     const at = this.ports.now();
     await this.ports.write(ferret, enabled, at);
     const changed = facts.enabled !== enabled;
-    // Pressed twice at once, the last line must say how the switch stands: it is read again right before the line is left.
+    // Pressed twice at once, the last line must say how the switch stands: it is read again right before the line is left. A stopped ferret is
+    // left one too, though it reads the switch when it starts: a line that waits from before the stop would else be told as the newest.
     const told =
-      !changed ||
-      !facts.running ||
-      (await this.ports.tell(ferret, modeLine((await this.ports.facts(ferret))?.enabled ?? enabled), at));
-    return { restartRequired: !told, note: agendaModeNote(enabled, changed, facts.running, told) };
+      !changed || (await this.ports.tell(ferret, modeLine((await this.ports.facts(ferret))?.enabled ?? enabled), at));
+    return { restartRequired: facts.running && !told, note: agendaModeNote(enabled, changed, facts.running, told) };
   }
 
   private async require(ferret: string): Promise<AgendaModeFacts> {

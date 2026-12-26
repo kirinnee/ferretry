@@ -169,8 +169,11 @@ export function topicRoutes(
         const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
         // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
         // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
+        // The page of `fy agenda all` is printed after a compaction, where the words of the start stand again: it says how the switch is NOW.
+        const mode = await agendaOn?.(ferret).catch(() => undefined);
         return jsonResponse({
           agendas,
+          ...(mode === undefined ? {} : { agendaMode: mode ? 'on' : 'off' }),
           ...(own === undefined
             ? { topicsOff: true }
             : {
