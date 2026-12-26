@@ -1,5 +1,6 @@
 import { NeedsBoard, useNeedsTotal } from '@ferretry/app';
 import { InstantSchema } from '@ferretry/std';
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
@@ -164,7 +165,7 @@ describe('wardenHomeNeeds', () => {
       // notice path (tell: true), which raises the ferret notice. The vague line must not stand in front of it, and must not say it twice.
       const notice = {
         id: 'ferret-notice-1',
-        ferret: 'sess-1',
+        ferret: FerretIdSchema.parse('sess-1'),
         title: 'Zoe waits at a permission question',
         why: 'Open its terminal and answer it.',
         since: InstantSchema.parse('2026-07-31T10:00:00.000Z'),
