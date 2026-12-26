@@ -321,8 +321,8 @@ describe('the pure pieces', () => {
   });
 
   test('the makers file keeps nothing but path, etag and ferret id', () => {
-    const parsed = heldMakersFile.schema.safeParse({ makers: [{ path: 'a', etag: 'b', ferret: 'c', sentence: 'x' }] });
-    expect(parsed.success).toBe(false);
+    const parsed = heldMakersFile.schema?.safeParse({ makers: [{ path: 'a', etag: 'b', ferret: 'c', sentence: 'x' }] });
+    expect(parsed?.success).toBe(false);
     expect(heldMakersStore).toBeDefined();
   });
 });
