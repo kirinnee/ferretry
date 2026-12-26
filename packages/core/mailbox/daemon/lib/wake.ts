@@ -36,16 +36,22 @@ async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: s
 /**
  * A wake that was TYPED and not yet proved (`unconfirmed`, on the first try and on each repeat of its key) is neither refused
  * nor lost: it sits in the box (`typedNotSent`, still `queued`) or it was typed and the helper may answer it already
- * (`delivered`, at the instant it was typed). Taking it for a refusal made the judge ask again and again.
+ * (`delivered`, at the instant it was typed). Taking it for a refusal made the judge ask again and again. It always says
+ * `unproven` with the send path's own words, so a caller that must know the ferret is awake still takes it for a failed wake.
  */
-async function unconfirmedReceipt(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<WakeReceipt> {
+async function unconfirmedReceipt(
+  parts: () => MailboxParts,
+  ferret: FerretId,
+  key: string,
+  unproven: string,
+): Promise<WakeReceipt> {
   const row = await parts()
     .ledger.list(parseSessionId(ferret))
     .then(rows => rows.find(record => record.sendId === key))
     .catch((): undefined => undefined);
-  if (row?.typedNotSent === true) return { kind: 'accepted', sendId: key, state: 'queued' };
+  if (row?.typedNotSent === true) return { kind: 'accepted', sendId: key, state: 'queued', unproven };
   const at = row === undefined ? undefined : instantOf(row.attemptAt ?? row.fateAt);
-  return { kind: 'accepted', sendId: key, state: 'delivered', ...(at === undefined ? {} : { at }) };
+  return { kind: 'accepted', sendId: key, state: 'delivered', ...(at === undefined ? {} : { at }), unproven };
 }
 
 /** Where a wake stands once the Mailbox kept it: still waiting its turn, or typed into the pane. */
@@ -84,7 +90,7 @@ export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
         return { kind: 'accepted', sendId: request.key, state, ...(at === undefined ? {} : { at }) };
       } catch (error) {
         if (error instanceof SessionSendError && error.failure === 'unconfirmed')
-          return await unconfirmedReceipt(parts, ferret, request.key);
+          return await unconfirmedReceipt(parts, ferret, request.key, error.message);
         if (isRefusal(error)) return { kind: 'refused', reason: error.message };
         throw error;
       }

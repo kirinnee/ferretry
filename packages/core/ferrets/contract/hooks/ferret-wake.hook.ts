@@ -10,6 +10,9 @@ export const FERRET_WAKE_KEY = 'mailbox';
  * What the deliverer answers to a wake: it took it (and where it is now), or it said no, in a closed word. `at` is the
  * instant the message was DELIVERED, when `state` is `delivered` and the deliverer knows it: a caller that looks again later
  * (a poll) must not take its own clock for it. Absent: the deliverer does not know.
+ *
+ * `unproven` is there when the message was typed but nothing proves that it landed, and says so in the deliverer's words. A caller
+ * whose ferret would sleep on treats it as the failed wake it may be; only one that watches for the answer may take it for typed.
  */
 export type WakeReceipt =
   | {
@@ -17,6 +20,7 @@ export type WakeReceipt =
       readonly sendId: string;
       readonly state: 'queued' | 'typing' | 'delivered';
       readonly at?: Instant;
+      readonly unproven?: string;
     }
   | { readonly kind: 'refused'; readonly reason: string };
 

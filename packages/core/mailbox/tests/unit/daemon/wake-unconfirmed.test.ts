@@ -95,8 +95,18 @@ function world(deliver: 'unconfirmed' | 'stranded') {
   return { wake, typed, rows };
 }
 
-const ask = (w: ReturnType<typeof world>) =>
-  w.wake.wake('session-1' as never, { key: KEY, text: 'Your turn is over.' });
+const answer = async (w: ReturnType<typeof world>) =>
+  await w.wake.wake('session-1' as never, { key: KEY, text: 'Your turn is over.' });
+
+/** The receipt without the words of `unproven`, which every answer here that is not proved must carry (the first try's and a repeat's differ). */
+const ask = async (w: ReturnType<typeof world>) => {
+  const receipt = await answer(w);
+  if (receipt.kind === 'refused') return receipt;
+  const { unproven, ...rest } = receipt;
+  if (w.rows.get(KEY)?.fate === 'delivered') should(unproven).equal(undefined);
+  else should(unproven).be.a.String().and.not.be.empty();
+  return rest;
+};
 
 describe('a wake that was typed and not proved yet is not a refusal', () => {
   it('should answer delivered, at the instant it was typed, and the same at a repeat of its key', async () => {
