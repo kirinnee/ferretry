@@ -268,6 +268,7 @@ function Pages({
           tools={tools}
           restarted={place.restarted === true}
           from={place.from}
+          tidy={tidy}
           go={go}
           back={back}
           onRefused={words => {
@@ -321,6 +322,7 @@ function Ask({
   tools,
   restarted,
   from,
+  tidy,
   go,
   back,
   onRefused,
@@ -330,10 +332,14 @@ function Ask({
   readonly restarted: boolean;
   /** The page the person came from (the working page, after a late no or a restart); the way back and the way on. */
   readonly from: Place | undefined;
+  readonly tidy: Tidy;
   readonly go: (place: Place) => void;
   readonly back: () => void;
+  /** A refused press from the first question: back to it, with the sentence. */
   readonly onRefused: (words: string) => void;
 }): ReactNode {
+  /** The sentence of a refused press (the passkey was not given) that stays on this page when it was opened from the working page. */
+  const [said, setSaid] = useState<string | undefined>();
   const view = tools.view;
   // The plan of the press stays on the page while it waits: once the job runs, the machine's read has nothing more to install.
   const planned = planOf(view);
@@ -355,7 +361,7 @@ function Ask({
   const job = view?.job;
   const mine = pressed !== undefined && job?.id === pressed ? job : undefined;
   // sudo said yes (a tool is installing or here, or the job ended otherwise) or no (the job came back refused).
-  const said =
+  const answer =
     mine === undefined
       ? 'nothing'
       : mine.state === 'finished' && mine.refused !== undefined
@@ -366,11 +372,11 @@ function Ask({
   useEffect(() => {
     // The ten seconds start when the press is ACCEPTED, not while the person still answers the passkey question.
     if (!asking || pressed === undefined) return;
-    if (said === 'no') {
+    if (answer === 'no') {
       setAsking(false);
       return;
     }
-    if (said === 'yes') {
+    if (answer === 'yes') {
       acts.current.go(acts.current.onward);
       return;
     }
@@ -380,7 +386,7 @@ function Ask({
       clearInterval(poll);
       clearTimeout(limit);
     };
-  }, [asking, pressed, said]);
+  }, [asking, pressed, answer]);
   // Nothing (more) to install and no answer awaited: the question has no point, the flow goes on.
   useEffect(() => {
     if (view !== undefined && plan === undefined && !asking) acts.current.go(acts.current.onward);
@@ -401,7 +407,7 @@ function Ask({
     <AskPage
       view={shown}
       plan={plan}
-      words={{ restarted, said: undefined }}
+      words={{ restarted, said }}
       asking={asking}
       read={tools.read}
       onRead={next => {
@@ -415,6 +421,7 @@ function Ask({
       onInstall={password => {
         choose(daemon, 'pressed');
         setPressed(undefined);
+        setSaid(undefined);
         setAsking(true);
         void tools.press(plan.ids, password).then(result => {
           if (result.ok) {
@@ -423,14 +430,26 @@ function Ask({
           }
           choose(daemon, undefined);
           setAsking(false);
-          onRefused(result.words);
+          // From the working page the person stays here, at the field, with the sentence; from the first question it goes back there.
+          if (from === undefined) onRefused(result.words);
+          else setSaid(result.words);
         });
       }}
       onWithout={() => {
         choose(daemon, 'declined');
         go(onward);
       }}
-      onBack={back}
+      onBack={() => {
+        // From the working page, Back leaves the try as that page's own Back does: its login and key go, so no second login is made.
+        if (from?.at === 'ready') {
+          forgetRequest(daemon, from.login);
+          const id = crypto.randomUUID();
+          startTry(daemon, { id, ...(from.secret === undefined ? {} : { login: from.login, secret: from.secret }) });
+          leaveTry(id);
+          void tidy();
+        }
+        back();
+      }}
     />
   );
 }

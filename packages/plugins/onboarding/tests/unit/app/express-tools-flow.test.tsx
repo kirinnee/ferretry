@@ -12,7 +12,7 @@ import {
 import type { InstallJob, ToolsView } from '../../../contract/index.ts';
 import { ToolsViewSchema } from '../../../contract/index.ts';
 import { ExpressFlow } from '../../../app/features/express/express-flow.tsx';
-import { footNote, stillInstalling, tmuxOf } from '../../../app/features/express/express-tools.ts';
+import { footNote, installLine, planOf, stillInstalling, tmuxOf } from '../../../app/features/express/express-tools.ts';
 import { helloMachine } from '../../fixtures/express-machine.ts';
 
 ensureDom();
@@ -185,7 +185,7 @@ describe('the first question says what Express installs (E1)', () => {
     const { client } = machineWithTools(viewOf(MISSING, { password: PASSWORD }));
     await draw(client);
     expect(find('[data-express-tools-line]')?.textContent).toBe(
-      'Installs tmux, git and Chrome. A few minutes, 1.5 GB, your computer’s password once.',
+      'Installs tmux, git and Chrome with apt. A few minutes, 1.5 GB, your computer’s password once.',
     );
   });
 
@@ -194,7 +194,24 @@ describe('the first question says what Express installs (E1)', () => {
       viewOf([row('tmux', 'tmux', 'required', 'missing'), row('chrome', 'Google Chrome', 'recommended', 'present')]),
     );
     await draw(client);
-    expect(find('[data-express-tools-line]')?.textContent).toBe('Installs tmux. A minute or two.');
+    expect(find('[data-express-tools-line]')?.textContent).toBe('Installs tmux with apt. A minute or two.');
+  });
+
+  it('where sudo asks nothing the press is the consent: the card names ALL that is installed', async () => {
+    const { client } = machineWithTools(viewOf(MISSING));
+    await draw(client);
+    expect(find('[data-express-tools-line]')?.textContent).toBe(
+      'Installs tmux, git, Chrome, sign-in window and fonts with apt. A few minutes, 1.5 GB.',
+    );
+  });
+
+  it('the way is the system’s own word: dnf, Homebrew; none for one that is neither', async () => {
+    const withManager = (manager: 'dnf' | 'brew' | 'none') =>
+      ToolsViewSchema.parse({ ...viewOf([row('tmux', 'tmux', 'required', 'missing')]), manager });
+    const words = (manager: 'dnf' | 'brew' | 'none'): string | undefined => installLine(planOf(withManager(manager)));
+    expect(words('dnf')).toBe('Installs tmux with dnf. A minute or two.');
+    expect(words('brew')).toBe('Installs tmux with Homebrew. A minute or two.');
+    expect(words('none')).toBe('Installs tmux. A minute or two.');
   });
 
   it('no line when nothing is missing, and none when the machine did not answer: Express goes on as it always did', async () => {
@@ -642,5 +659,51 @@ describe('where tmux stands', () => {
       job: job('running', [{ id: 'tmux', state: 'here' }]),
     });
     expect(tmuxOf(old)).toBe('here');
+  });
+});
+
+describe('the password page opened from the working page (the place "ask" with "from")', () => {
+  const opened = () => {
+    sessionStorage.setItem(PLACE, JSON.stringify(READY));
+    return machineWithTools(viewOf(MISSING, { password: PASSWORD }));
+  };
+
+  it('a refused press (the passkey was not given) stays on the page, with the sentence, and keeps the company, the login and the key', async () => {
+    const { client, state, machine } = opened();
+    machine.logins.add('deepseek');
+    machine.secrets.add('DEEPSEEK_API_KEY');
+    state.onPress = () => {
+      throw new Error('A passkey is needed for this.');
+    };
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('Your computer’s password');
+    await typeInto('right');
+    await pressLabel('Install');
+    await wait(300);
+    expect(text()).toContain('Your computer’s password');
+    expect(find('[data-express-refused]')?.textContent).toBe('A passkey is needed for this.');
+    expect(JSON.parse(sessionStorage.getItem(PLACE) ?? '{}')).toMatchObject({ at: 'ask', from: READY });
+    expect(machine.logins.has('deepseek')).toBe(true);
+    expect(machine.secrets.has('DEEPSEEK_API_KEY')).toBe(true);
+    // a new press clears the sentence
+    state.onPress = () => installingJob('tools-2');
+    await typeInto('right');
+    await pressLabel('Install');
+    expect(find('[data-express-refused]')).toBeNull();
+  });
+
+  it('Back goes to "What do you have?" and leaves nothing of the try behind: its login and key are taken away, so no second login is made', async () => {
+    const { client, machine } = opened();
+    machine.logins.add('deepseek');
+    machine.secrets.add('DEEPSEEK_API_KEY');
+    await draw(client);
+    await wait(500);
+    expect(text()).toContain('Your computer’s password');
+    await press('[data-step-back]');
+    await wait(500);
+    expect(text()).toContain('What do you have?');
+    expect(machine.logins.has('deepseek')).toBe(false);
+    expect(machine.secrets.has('DEEPSEEK_API_KEY')).toBe(false);
   });
 });

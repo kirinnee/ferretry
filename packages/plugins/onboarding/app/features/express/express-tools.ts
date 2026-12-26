@@ -23,12 +23,25 @@ export interface ToolsPlan {
   readonly all: readonly string[];
   /** The names the first question says (tmux, git, Chrome; the sign-in window and the fonts are named on the password page). */
   readonly head: readonly string[];
+  /** Every name too, for the card when sudo asks nothing: the press IS the consent, so the card says all of it. */
+  readonly every: readonly string[];
+  /** How this system gets them, in one word for a person ("apt", "dnf", "Homebrew"); nothing when it is not one of those. */
+  readonly way: string | undefined;
   readonly chrome: boolean;
   /** sudo asks for a password. */
   readonly asks: boolean;
 }
 
 const QUIET: readonly ToolId[] = ['x11', 'fonts'];
+
+/** The way this system installs, as the first page says it: somebody who wants Nix sees it before the press and can take Advanced. */
+const WAYS: Readonly<Record<ToolsView['manager'], string | undefined>> = {
+  apt: 'apt',
+  dnf: 'dnf',
+  brew: 'Homebrew',
+  nix: undefined,
+  none: undefined,
+};
 
 export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
   if (view === undefined || view.job?.state === 'running') return undefined;
@@ -39,6 +52,8 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     ids,
     all: ids.map(id => label(view, id)),
     head: (loud.length === 0 ? ids : loud).map(id => named(view, id)),
+    every: ids.map(id => named(view, id)),
+    way: WAYS[view.manager],
     chrome: ids.includes('chrome'),
     asks: view.password !== undefined,
   };
@@ -48,7 +63,9 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
 export function installLine(plan: ToolsPlan | undefined): string | undefined {
   if (plan === undefined) return undefined;
   const time = plan.chrome ? 'A few minutes, 1.5 GB' : 'A minute or two';
-  return `Installs ${andList(plan.head)}. ${time}${plan.asks ? ', your computer’s password once' : ''}.`;
+  // Where sudo asks, the short names stay and the password page names the rest; where it asks nothing the press is the consent: all of it.
+  const names = plan.asks ? plan.head : plan.every;
+  return `Installs ${andList(names)}${plan.way === undefined ? '' : ` with ${plan.way}`}. ${time}${plan.asks ? ', your computer’s password once' : ''}.`;
 }
 
 /** The sentence under the password page's title. */
