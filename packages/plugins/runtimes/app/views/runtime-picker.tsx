@@ -110,7 +110,7 @@ export const createRuntimePicker = (
     const [ask, setAsk] = useState(0);
     // Set while a failed first read waits to be asked again.
     const askAgain = useRef<(() => void) | null>(null);
-    // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
+    // The runtime this ferret runs on, as the roster read it: its name ("Claude"), or "gone" when
     // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
     // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
     const [runsOn, setRunsOn] = useState<RunsOn | null>(null);

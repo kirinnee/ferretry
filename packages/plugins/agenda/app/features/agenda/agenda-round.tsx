@@ -149,7 +149,13 @@ export function AgendaRoundWords({
     })),
   );
   return (
-    <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
+    <div
+      className="fy-ask-parts"
+      data-agenda-action={round.action.type}
+      data-agenda-round=""
+      // An item's parts are a few sentences each by contract: side by side where there is room.
+      data-short-parts={page === undefined ? undefined : ''}
+    >
       {partShown(page, 'about') ? (
         <AskSection
           docKey={`agenda:${id}:premise`}

@@ -6,10 +6,11 @@ import {
   type RuntimeView,
 } from '../../../../../../contract/index.ts';
 import { launchHref, RuntimesTab } from '../../../../../../app/features/fleet/runtimes/runtimes-tab.tsx';
-import { runtimeWords } from '../../../../../../app/lib/runtime-words.ts';
+import { runtimeWords } from '../../../../../../contract/index.ts';
 import { conversationsHref } from '../../../../../../app/lib/conversations-link.ts';
 import type { RuntimesClient } from '../../../../../../app/lib/client.ts';
 import { interact, mount, must } from '../../../../support/dom.ts';
+import { scanOf } from '../../import-wizard/scans.ts';
 import {
   APPLIED,
   type Call,
@@ -153,6 +154,10 @@ describe('Runtimes tab list', () => {
     expect(rowNames(view.container)).toEqual(['claude-default', 'codex-work']);
     const row = must(view.container.querySelector<HTMLElement>('[data-runtime-card="codex-work"]'), 'the row');
     expect(text(row, '[data-runtime-reason]')).toBe('Signed out');
+    // The ONE short name of the login, its tool as the badge, and the state beside them: never a composed "tool · source".
+    expect(text(row, '[data-runtime-row] .sr-only')).toMatch(/^ChatGPT( \d+)?, Codex$/);
+    expect(text(row, '[data-runtime-harness]')).toBe('Codex');
+    expect(row.textContent).not.toContain('·');
     expect(row.querySelectorAll('[data-runtime-help]')).toHaveLength(1);
     expect(row.querySelector('[data-runtime-help="sign-in"]')?.getAttribute('href')).toBe(
       '/d/d1/settings/logins/logins#machines/studio-mac/sign-ins/codex-work',
@@ -160,6 +165,7 @@ describe('Runtimes tab list', () => {
     expect(row.querySelector('[data-disable-toggle]'), 'a switch is for what can start').toBeNull();
     const ready = must(view.container.querySelector<HTMLElement>('[data-runtime-card="claude-default"]'), 'ready');
     expect(ready.querySelector('[data-runtime-reason]')).toBeNull();
+    expect(text(ready, '[data-runtime-row] .sr-only')).toMatch(/^Claude.*, Claude Code$/);
     expect(ready.querySelector('[data-status-shape]')).toBeNull();
     await view.unmount();
   });
@@ -171,7 +177,11 @@ describe('Runtimes tab list', () => {
     });
     const view = await open({ routes: reads([orphan]) });
     expect(view.container.querySelectorAll('[data-runtime-row]')).toHaveLength(1);
-    expect(text(view.container, '[data-runtime-card="orphan"]')).toContain('Claude Code login');
+    // The login the list does not hold is named from the runtime itself: its account word alone, never "… login".
+    expect(runtimeWords([orphan], [], [orphan]).get('orphan')?.login).toBe('Claude');
+    const card = text(view.container, '[data-runtime-card="orphan"]');
+    expect(card).toContain('Claude');
+    expect(card).not.toMatch(/Claude Code login|Codex login/u);
     expect(view.container.textContent).not.toContain('Unknown login');
     expect(view.container.textContent).not.toContain('gone');
     await view.unmount();
@@ -203,14 +213,14 @@ describe('Runtimes tab list', () => {
     expect(text(row, '[data-runtime-reason]')).toBe('Not installed');
     // Install is an action on this page, never a link to a plugin Settings page the tool may not have.
     expect(row.querySelector('[data-disable-toggle]'), 'no switch for a tool that cannot start').toBeNull();
-    expect(row.querySelectorAll('[data-install-harness], [data-runtime-help]')).toHaveLength(1);
-    expect(row.querySelector('button[data-install-harness="codex"]')).not.toBeNull();
+    expect(row.querySelectorAll('[data-install-panel], [data-runtime-help]')).toHaveLength(1);
+    expect(row.querySelector('[data-install-panel="codex"]')).not.toBeNull();
     expect(view.container.querySelectorAll('[data-runtime-reason]')).toHaveLength(1);
     await view.unmount();
 
     const unknown = await open({ machine: null });
     expect(unknown.container.querySelector('[data-runtime-reason]')).toBeNull();
-    expect(unknown.container.querySelector('[data-install-harness]')).toBeNull();
+    expect(unknown.container.querySelector('[data-install-panel]')).toBeNull();
     await unknown.unmount();
   });
 
@@ -441,12 +451,28 @@ describe('a runtime’s own page', () => {
       machine: machine({
         tools: [{ harness: 'claude-code', label: 'Claude Code', installed: false }],
       }),
+      // The card reads the scan: with none scripted it could not look, and says so instead of "Not on this computer yet".
+      routes: {
+        ...reads(),
+        'GET /v1/runtimes/setup/scan': {
+          ...scanOf({ claude: 'absent', codex: 'absent' }),
+          tools: [
+            {
+              harness: 'claude-code',
+              label: 'Claude Code',
+              installed: false,
+              install: { kind: 'runnable', command: 'download Claude Code', pinned: true },
+            },
+          ],
+        },
+      },
     });
     const note = must(view.container.querySelector('[data-runtime-note="missing"]'), 'missing note');
-    expect(note.textContent).toContain('Claude Code isn’t installed here');
-    expect(note.textContent).toContain('Install it on studio-mac to launch this runtime.');
+    expect(note.textContent).toContain('Not on this computer yet');
     expect(note.querySelector('a')).toBeNull();
-    expect(note.querySelector('button[data-install-harness="claude-code"]')?.textContent).toBe('Install');
+    expect(note.querySelector('[data-install-panel="claude-code"]')).not.toBeNull();
+    // "with the button to install it": the one button of the card.
+    expect(note.querySelector('[data-install-run="claude-code"]')?.textContent).toBe('Install Claude Code');
     await view.unmount();
   });
 
@@ -492,18 +518,16 @@ describe('a runtime’s own page', () => {
         },
         calls,
       );
-      await click(view.container, '[data-runtime-note="missing"] [data-install-harness="dsh"]');
       await settle();
       expect(text(view.container, '[data-install-command]')).toBe(DSH_COMMAND);
-      // Looking installs nothing.
+      // Opening the card installs nothing.
       expect(calls.some(call => call.route === 'POST /v1/runtimes/machine/tools/install')).toBe(false);
-      await click(view.container, '[data-install-run="dsh"]');
+      await click(view.container, '[data-runtime-note="missing"] [data-install-run="dsh"]');
       await settle();
       expect(calls.find(call => call.route === 'POST /v1/runtimes/machine/tools/install')?.body).toEqual({
         harnesses: ['dsh'],
         shown: [{ harness: 'dsh', command: DSH_COMMAND }],
       });
-      expect(text(view.container, '[data-install-note]')).toContain(`Installed with: ${DSH_COMMAND}`);
       await view.unmount();
     });
 
@@ -523,7 +547,6 @@ describe('a runtime’s own page', () => {
         },
         [],
       );
-      await click(view.container, '[data-install-harness="dsh"]');
       await settle();
       expect(text(view.container, '[data-install-note]')).toBe(
         'No supported package manager. Run it yourself: npm i dsh',
@@ -537,9 +560,8 @@ describe('a runtime’s own page', () => {
         { 'GET /v1/runtimes/setup/scan': scan({ harness: 'dsh', label: 'dsh', installed: true }) },
         [],
       );
-      await click(installed.container, '[data-install-harness="dsh"]');
       await settle();
-      expect(text(installed.container, '[data-install-note]')).toBe('dsh is already installed.');
+      expect(installed.container.querySelector('[data-install-panel]')).toBeNull();
       await installed.unmount();
 
       const refused = await openDsh(
@@ -552,15 +574,13 @@ describe('a runtime’s own page', () => {
         },
         [],
       );
-      await click(refused.container, '[data-install-harness="dsh"]');
       await settle();
       await click(refused.container, '[data-install-run="dsh"]');
       await settle();
-      expect(text(refused.container, '[data-install-note]')).toContain('The install command changed');
+      expect(text(refused.container, '[data-install-failed]')).toContain('The install command changed');
       await refused.unmount();
 
       const unreadable = await openDsh({ 'GET /v1/runtimes/setup/scan': new Error('down') }, []);
-      await click(unreadable.container, '[data-install-harness="dsh"]');
       await settle();
       expect(text(unreadable.container, '[data-install-note]').length).toBeGreaterThan(0);
       await unreadable.unmount();

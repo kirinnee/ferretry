@@ -23,6 +23,7 @@
  * (`runtime-tiles.tsx`); the roster, the draft and what the page is told are the same code either way.
  */
 
+import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import { daemonSettingsHref, viewerClock, viewerTime } from '@ferretry/app';
 import { Loading, SelectBox, type SelectOption } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -50,9 +51,9 @@ import {
 } from '../lib/daemon-picker-model.ts';
 
 /** The harnesses a runtime can drive, in the order their groups are drawn; a harness it has no behaviour for follows, unusable. */
-const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] => [
-  ...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)]),
-];
+const harnessOrder = (options: readonly AccountPickerOption[]): readonly PickerAccount['kind'][] =>
+  // The one tool order (Logins' tool-order.ts); a harness it does not name follows, in the order it arrived.
+  inToolOrder([...new Set([...supportedHarnessKeys(), ...options.map(option => option.kind)])], kind => kind);
 
 const HEALTH_TONE = {
   ok: 'text-ok',
@@ -128,7 +129,7 @@ const harnessGroups = (options: readonly AccountPickerOption[]) =>
 
 /**
  * A runtime's closed select lets its value wrap (a second line) instead of cutting it with an ellipsis: two runtimes of one
- * kind differ only at the END of their words (`Claude · signed in on this machine — sam@example.com`), and a cut there
+ * kind differ only at the END of their words (`Claude (sam@example.com)`), and a cut there
  * would hide the one part that tells them apart.
  */
 export const WRAPPING_SELECT =

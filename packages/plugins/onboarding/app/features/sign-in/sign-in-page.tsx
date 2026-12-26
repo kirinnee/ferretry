@@ -14,7 +14,6 @@ import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { LOGIN_ACTION_LABEL, type LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
-import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import type { BuiltinRuntimesAnswer } from './builtin-runtimes.ts';
 import { MachineSignIn, programOf } from './machine-sign-in.tsx';
 import {
@@ -27,6 +26,7 @@ import {
   offersKey,
   offersSignIn,
   rowsOf,
+  BUILTIN_ROW,
 } from './sign-in-model.ts';
 
 type Read =
@@ -35,11 +35,18 @@ type Read =
   | { readonly kind: 'ready'; readonly tools: readonly HarnessView[]; readonly list: LoginList };
 
 /** What a row opens: that tool's own flow, or its keys. The page mounts what it is handed and holds no credential. */
-export type FlowOf = (row: SignInRow, way: Way, onAct: (spec: StepAct | null) => void) => ReactNode;
+export type FlowOf = (
+  row: SignInRow,
+  way: Way,
+  onAct: (spec: StepAct | null) => void,
+  /** Reads the tools and logins again, quietly: the row's tool was installed (or found here), so the row moves on. */
+  refresh: () => void,
+) => ReactNode;
 
 const STATUS = {
   ready: 'ready',
   checking: undefined,
+  missing: 'not-installed',
   'needs-sign-in': 'needs-sign-in',
   machine: 'needs-sign-in',
   fixed: 'needs-sign-in',
@@ -47,6 +54,7 @@ const STATUS = {
 
 /** The row's pill words: the pill says where the row stands, the button says what to do. */
 const PILL: Readonly<Record<string, string | undefined>> = {
+  missing: 'Not installed',
   'needs-sign-in': 'Sign in',
   machine: 'Sign in',
   fixed: 'Needs a login',
@@ -125,6 +133,30 @@ export function SignInPage({
       () => undefined,
     );
   }, [readTools, readLogins]);
+
+  /**
+   * A missing row's card says the tool is here, but the page's own fact (the daemon's view of the tools) can lag a moment: ask again a few
+   * times, with a short wait, for as long as a row still says "Not installed", so the row never stays behind the card.
+   */
+  const rowsNow = useRef(rows);
+  rowsNow.current = rows;
+  const laterChecks = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const checkUntilKnown = useCallback((): void => {
+    check();
+    for (const timer of laterChecks.current.splice(0)) clearTimeout(timer);
+    for (const wait of [1000, 3000, 8000])
+      laterChecks.current.push(
+        setTimeout(() => {
+          if (rowsNow.current.some(row => row.state.kind === 'missing')) check();
+        }, wait),
+      );
+  }, [check]);
+  useEffect(
+    () => () => {
+      for (const timer of laterChecks.current.splice(0)) clearTimeout(timer);
+    },
+    [],
+  );
 
   // A login that changed is read again; the rows follow it. A first read that failed is not retried by an event.
   useEffect(
@@ -211,18 +243,20 @@ export function SignInPage({
                     {row.refusal}
                   </p>
                 )}
-                {way === undefined ? null : state.kind === 'machine' ? (
+                {state.kind === 'missing' ? (
+                  flowOf(row, 'sign-in', onAct, checkUntilKnown)
+                ) : way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn
                       label={row.label}
                       program={programOf(row.key)}
                       command={commands[row.key] ?? undefined}
                       onCheck={check}
-                      driven={flowOf(row, way, onAct) ?? undefined}
+                      driven={flowOf(row, way, onAct, check) ?? undefined}
                     />
                   )
                 ) : (
-                  flowOf(row, way, onAct)
+                  flowOf(row, way, onAct, check)
                 )}
                 <div className="flex flex-wrap items-center gap-2" data-sign-in-ways={row.key}>
                   {idle && offersSignIn(row) && way !== 'sign-in' ? (

@@ -1,6 +1,6 @@
 /**
  * "WHAT CHANGED" on a topic's or an agenda's page: the control exists only when a previous stored version does, opens the
- * current words against it through the one Work prose renderer, and never takes the keyboard off itself.
+ * current words against it through the one Work prose renderer. On a page it is asked for in "…" on top and opens under the title.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -9,6 +9,7 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { askWorld, full, page, row, type AskWorld } from '../../../support/app/ask-world.ts';
 import { WhatChanged } from '../../../../app/features/changes/what-changed.tsx';
 import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
+import { offersChanges, openChanges } from '../../../support/app/item-changes.ts';
 
 ensureDom();
 
@@ -54,19 +55,19 @@ const asked = (w: AskWorld, route: string) => w.daemon.asked.filter(each => each
 describe('the control', () => {
   it('is not there for an object written once, for a task, or when the machine cannot say', async () => {
     const once = world('topic', { 'GET /v1/topics/:id': () => ({ etag: 'A1.v1', topic: topic('P') }) });
-    expect(control(await open(once))).toBeNull();
+    expect(await offersChanges(await open(once))).toBe(false);
     await mounted?.unmount();
     const task = world('task');
-    expect(control(await open(task))).toBeNull();
+    expect(await offersChanges(await open(task))).toBe(false);
     expect(asked(task, 'GET /v1/topics/:id')).toBe(0);
     await mounted?.unmount();
     const refused = world('agenda', {
       'GET /v1/agendas/:id': () => Object.assign(new Error('no'), { status: 500 }),
     });
-    expect(control(await open(refused))).toBeNull();
+    expect(await offersChanges(await open(refused))).toBe(false);
   });
 
-  it('opens a topic against its previous version, then closes, and the keyboard stays on the control', async () => {
+  it('opens a topic against its previous version over everything else, then closes, and the keyboard comes back to "…"', async () => {
     const w = world('topic', {
       'GET /v1/topics/:id': () => ({
         etag: 'A1.v2',
@@ -83,16 +84,16 @@ describe('the control', () => {
       }),
     });
     const root = await open(w);
-    const button = control(root) as HTMLButtonElement;
-    expect(button.textContent).toBe('What changed');
-    expect(button.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelector<HTMLElement>('.fy-changes__body')?.hidden).toBe(true);
+    // Nothing of it stands on the page until it is asked for.
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
+    expect(root.querySelector('.fy-ask-parts')?.textContent).not.toContain('What changed');
     expect(asked(w, 'GET /v1/topics/:id/previous')).toBe(0);
 
-    button.focus();
-    await click(root, '[data-what-changed] button');
-    expect(control(root)?.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(control(root));
+    await openChanges(root);
+    const box = root.querySelector('[data-what-changed]') as HTMLElement;
+    expect(box.querySelector('h2')?.textContent).toBe('What changed');
+    expect(document.activeElement).toBe(box);
+    expect(root.querySelector('.fy-ask-parts')?.firstElementChild).toBe(box);
     const body = root.querySelector('.fy-changes__body') as HTMLElement;
     expect(body.hidden).toBe(false);
     expect(body.querySelector('[data-changes-since]')?.textContent).toContain('Dec 18');
@@ -108,10 +109,10 @@ describe('the control', () => {
     expect(plan.querySelector('[data-side="before"]')).toBeNull();
     expect(plan.querySelector('[data-side="after"]')?.textContent).toContain('New plan');
 
-    await click(root, '[data-what-changed] button');
-    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(control(root));
-    expect((root.querySelector('.fy-changes__body') as HTMLElement).hidden).toBe(true);
+    (root.querySelector('[data-changes-close]') as HTMLElement).focus();
+    await click(root, '[data-changes-close]');
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
+    expect(document.activeElement).toBe(root.querySelector('[data-ask-more]'));
   });
 
   it('opens an agenda, counting the blocks that did not change', async () => {
@@ -128,7 +129,7 @@ describe('the control', () => {
       }),
     });
     const root = await open(w);
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     const part = root.querySelector('[data-change="where-we-are"]') as HTMLElement;
     expect(part.querySelector('.fy-changes__label')?.textContent).toBe('Where we are');
     expect(part.querySelector('.fy-changes__same')?.textContent).toBe('2 unchanged blocks');
@@ -142,7 +143,7 @@ describe('the control', () => {
       'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('P') }),
     });
     const root = await open(same);
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     expect(root.querySelector('.fy-changes__empty')?.textContent).toBe('Nothing in its words differs.');
     await mounted?.unmount();
 
@@ -157,10 +158,10 @@ describe('the control', () => {
       },
     });
     const again = await open(failing);
-    await click(again, '[data-what-changed] button');
+    await openChanges(again);
     expect(again.querySelector('.fy-changes__error')?.textContent).toBe('The daemon is busy');
-    await click(again, '[data-what-changed] button');
-    await click(again, '[data-what-changed] button');
+    await click(again, '[data-changes-close]');
+    await openChanges(again);
     expect(again.querySelector('.fy-changes__error')).toBeNull();
     expect(again.querySelector('[data-change="premise"]')).not.toBeNull();
   });
@@ -171,7 +172,7 @@ describe('the control', () => {
       'GET /v1/topics/:id/previous': () => new Error(''),
     });
     const root = await open(w);
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     expect(root.querySelector('.fy-changes__error')?.textContent).toBe('Couldn’t read what changed.');
   });
 
@@ -186,8 +187,8 @@ describe('the control', () => {
       },
     });
     const root = await open(w);
-    await click(root, '[data-what-changed] button');
-    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+    await openChanges(root);
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
   });
 });
 
@@ -213,9 +214,8 @@ describe('one object at a time', () => {
     const table = tableOf(w);
     mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
     const root = mounted.container;
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('Topic premise OLD');
-    expect(control(root)?.getAttribute('aria-expanded')).toBe('true');
 
     await mounted.render(
       <Shell>
@@ -223,12 +223,10 @@ describe('one object at a time', () => {
       </Shell>,
     );
     await spin();
-    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
-    expect(root.querySelector<HTMLElement>('.fy-changes__body')?.hidden).toBe(true);
-    expect(root.querySelector('[data-change]')).toBeNull();
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
     expect(asked(w, 'GET /v1/agendas/:id/previous')).toBe(0);
 
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     expect(asked(w, 'GET /v1/agendas/:id/previous')).toBe(1);
     expect(root.querySelector('[data-change="where-we-are"]')?.textContent).toContain('Agenda where we are OLD');
     expect(root.textContent).not.toContain('Topic premise');
@@ -266,6 +264,40 @@ describe('one object at a time', () => {
     expect(root.querySelector('[data-change="premise"]')?.textContent).not.toContain('Premise v1');
   });
 
+  it('a rewrite while it is open on a page closes it, and the keyboard stays in the field he types in', async () => {
+    let etag = 'A1.v2';
+    const w = askWorld({ '': page([]) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 2 });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () => ({ etag, previous: STAMP, topic: topic(`Premise of ${etag}`) }),
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: etag, topic: topic('Premise before') }),
+    };
+    const table = tableOf(w);
+    mounted = await mountShell(
+      <>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        <textarea data-typing="" />
+      </>,
+    );
+    const root = mounted.container;
+    await openChanges(root);
+    expect(root.querySelector('[data-change="premise"]')).not.toBeNull();
+    expect(asked(w, 'GET /v1/topics/:id/previous')).toBe(1);
+    const typing = root.querySelector('[data-typing]') as HTMLTextAreaElement;
+    typing.focus();
+
+    etag = 'A1.v3';
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 3 });
+    w.changed();
+    await spin();
+    expect(root.querySelector('[data-what-changed]')).toBeNull();
+    expect(document.activeElement).toBe(typing);
+    // Nothing was compared again by itself; the next press compares the new version.
+    expect(asked(w, 'GET /v1/topics/:id/previous')).toBe(1);
+    await openChanges(root);
+    expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('A1.v3');
+  });
+
   /** One page held open on a topic written once, rewritten while it stays mounted; `rows` is what the open list holds meanwhile. */
   const keptOpen = async (rows: ReturnType<typeof row>[], why: readonly [string, string] = ['Premise', 'Premise']) => {
     let rewritten = false;
@@ -281,7 +313,7 @@ describe('one object at a time', () => {
     const table = tableOf(w);
     mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
     const root = mounted.container;
-    expect(control(root)).toBeNull();
+    expect(await offersChanges(root)).toBe(false);
     rewritten = true;
     w.daemon.asks.A1 = full(1, { type: 'topic', why: why[1], version: 2 });
     w.changed();
@@ -295,17 +327,17 @@ describe('one object at a time', () => {
       [row(1, { type: 'topic', summary: lead.slice(0, 160) })],
       [`${lead} old ending`, `${lead} new ending`],
     );
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(await offersChanges(root)).toBe(true);
   });
 
   it('a first rewrite of the tabs or context alone, with the row untouched, shows the control', async () => {
     const root = await keptOpen([row(1, { type: 'topic', summary: 'Premise' })]);
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(await offersChanges(root)).toBe(true);
   });
 
   it('a first rewrite of a page whose ask is absent from the open list shows the control', async () => {
     const root = await keptOpen([]);
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(await offersChanges(root)).toBe(true);
   });
 
   it('a client with no event stream reads the ask again when the window gets focus', async () => {
@@ -323,12 +355,12 @@ describe('one object at a time', () => {
     delete (table.runtime.client as { subscribe?: unknown }).subscribe;
     mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
     const root = mounted.container;
-    expect(control(root)).toBeNull();
+    expect(await offersChanges(root)).toBe(false);
     rewritten = true;
     w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 2 });
     globalThis.dispatchEvent(new Event('focus'));
     await spin();
-    expect(control(root)?.textContent).toBe('What changed');
+    expect(await offersChanges(root)).toBe(true);
   });
 
   it('moving to an ask with no previous version takes the control away', async () => {
@@ -347,7 +379,7 @@ describe('one object at a time', () => {
     const table = tableOf(w);
     mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
     const root = mounted.container;
-    await click(root, '[data-what-changed] button');
+    await openChanges(root);
     expect(root.querySelector('[data-change="premise"]')).not.toBeNull();
     await mounted.render(
       <Shell>
@@ -356,11 +388,11 @@ describe('one object at a time', () => {
     );
     await spin();
     // While the new ask's own read is on its way, the old ask's diff is not drawn.
-    expect(control(root)).toBeNull();
+    expect(await offersChanges(root)).toBe(false);
     expect(root.textContent).not.toContain('Topic premise');
     release({ etag: 'A2.v1', topic: topic('Once') });
     await spin();
-    expect(control(root)).toBeNull();
+    expect(await offersChanges(root)).toBe(false);
   });
 
   it('the control itself leaves nothing of the last object behind, and drops a late answer for it', async () => {

@@ -8,6 +8,7 @@ import { interact, type Mounted, mount, noteClientDaemon } from '@ferretry/app/t
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { ComponentProps, ReactNode } from 'react';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
+import { NO_RETRY_TIMERS } from './outbox-no-retry.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { createAgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { AgendaAnswers } from '../../../app/lib/ask-answers.ts';
@@ -88,7 +89,7 @@ export const tableOf = (
     store,
     () => client,
     () => undefined,
-    { backend, locks: null },
+    { backend, locks: null, ...NO_RETRY_TIMERS },
   );
   const environment = { now: () => Date.now(), schedule: () => () => undefined };
   const runtime = createAgendaRuntime(client, store, answers, environment);

@@ -65,7 +65,7 @@ describe('fleetModels', () => {
 });
 
 describe('defaultPrompt', () => {
-  it('should name the strongest tier at its highest effort for planning, another family second, balanced for everyday and fast for chores', () => {
+  it('should name the balanced tier first for everyday work (the one --auto takes first), then the strongest at its highest effort for planning with another family second, and fast for chores', () => {
     // Act
     const prompt = defaultPrompt(fleetModels(ALL, []), 'fy');
 
@@ -73,8 +73,8 @@ describe('defaultPrompt', () => {
     should(prompt).equal(
       [
         "Pick each sub-task's model by the kind of work:",
-        '- Planning, review and the hardest or most critical code: opus at max; for a second opinion from another family, gpt-5 at xhigh.',
         '- Everyday coding: sonnet, then gpt-mid.',
+        '- Planning, review and the hardest or most critical code: opus at max; for a second opinion from another family, gpt-5 at xhigh.',
         '- Mechanical chores and bulk edits: haiku at low.',
         'Prefer a login with quota left. When a model is refused, take the next one named here.',
       ].join('\n'),
