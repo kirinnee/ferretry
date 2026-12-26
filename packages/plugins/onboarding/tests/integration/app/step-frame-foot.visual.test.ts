@@ -103,6 +103,7 @@ for (const cell of CELLS)
       scene.open(cell, async (page, run) => {
         await open(page, run, 'tall');
         const top = await foot(page);
+        if (cell.height !== 500) await run.shot(page, `${cell.width}-light-scroll`);
         expect(top.stuck, 'at the top of a long page the foot is stuck').toBe(true);
         expect(top.fillAlpha, 'a stuck foot lets the painting through (not a plain block)').toBeLessThan(1);
         expect(top.footerBottom, 'the foot is in view').toBeLessThanOrEqual(top.vh + 1);
