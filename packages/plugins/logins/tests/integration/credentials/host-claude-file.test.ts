@@ -52,6 +52,8 @@ test("reads the person's Claude sign-in file as expiry and shape only: no token 
   expect(read).toEqual({
     outcome: 'found',
     facts: { shape: { kind: 'tokens', hasAccess: true, hasRefresh: true, expiresAt: 1_786_000_000_000 } },
+    // Which sign-in it is, as sixteen hex characters of a digest: never a part of a token.
+    signIn: expect.stringMatching(/^[0-9a-f]{16}$/u),
   });
   expect(JSON.stringify(read)).not.toContain('fake-');
 });

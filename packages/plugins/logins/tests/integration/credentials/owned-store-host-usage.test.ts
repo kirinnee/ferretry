@@ -162,4 +162,72 @@ describe('the usage of a login shared with the terminal', () => {
       expect((await f.ports.passiveUsage(host('terminal-login')))?.fiveHour?.usedPercent).toBe(50);
     });
   });
+
+  describe('the number belongs to the sign-in it was taken under (hostPassiveUsage)', () => {
+    const reset = NOW + 3_600_000;
+    const seen = async (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
+      JSON.parse(await readFile(join(f.base, id, 'seen-sign-in.json'), 'utf8')) as unknown;
+
+    test('a sign-in nobody has recorded yet takes the old number away and keeps only the digest', async () => {
+      const f = await fixture();
+      await mkdir(join(f.base, 'terminal-login'));
+      await writeFile(
+        join(f.base, 'terminal-login', 'usage.json'),
+        `${JSON.stringify(reading(NOW - 1_000, 96, reset))}\n`,
+      );
+
+      expect(await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111')).toBeUndefined();
+
+      expect(await f.ports.passiveUsage(host('terminal-login'))).toBeUndefined();
+      expect(await seen(f, 'terminal-login')).toEqual({ format: 1, signIn: 'aaaa1111aaaa1111' });
+      expect(await readdir(join(f.base, 'terminal-login'))).toEqual(['seen-sign-in.json']);
+    });
+
+    test('the same sign-in shows the number, also in a new store over the same folder (a restart)', async () => {
+      const f = await fixture();
+      await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111');
+      const record = reading(NOW - 1_000, 64, reset);
+      await f.store.recordPassiveUsage(host('terminal-login'), record);
+
+      expect(await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111')).toEqual(record);
+      const again = new OwnedLoginStore(f.root, () => NOW);
+      expect(await again.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111')).toEqual(record);
+    });
+
+    test('another sign-in removes the old account\u2019s 96 and then takes a lower number of the new one', async () => {
+      const f = await fixture();
+      await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111');
+      await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 60_000, 96, reset));
+
+      expect(await f.store.hostPassiveUsage(host('terminal-login'), 'bbbb2222bbbb2222')).toBeUndefined();
+      await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 1_000, 12, reset));
+
+      expect((await f.store.hostPassiveUsage(host('terminal-login'), 'bbbb2222bbbb2222'))?.fiveHour?.usedPercent).toBe(
+        12,
+      );
+      expect(await seen(f, 'terminal-login')).toEqual({ format: 1, signIn: 'bbbb2222bbbb2222' });
+    });
+
+    test('a sign-in that cannot be named changes nothing and shows nothing', async () => {
+      const f = await fixture();
+      await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111');
+      await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 1_000, 96, reset));
+
+      expect(await f.store.hostPassiveUsage(host('terminal-login'), undefined)).toBeUndefined();
+
+      expect((await f.ports.passiveUsage(host('terminal-login')))?.fiveHour?.usedPercent).toBe(96);
+      expect(await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111')).toBeDefined();
+    });
+
+    test('keeps a digest only: no token, no address, a private file; and a login with no folder has none', async () => {
+      const f = await fixture();
+      await f.store.hostPassiveUsage(host('terminal-login'), 'aaaa1111aaaa1111');
+
+      const file = join(f.base, 'terminal-login', 'seen-sign-in.json');
+      expect(await readFile(file, 'utf8')).toBe('{"format":1,"signIn":"aaaa1111aaaa1111"}\n');
+      expect((await stat(file)).mode & 0o777).toBe(0o600);
+      expect(await f.store.hostPassiveUsage(host('../escape'), 'aaaa1111aaaa1111')).toBeUndefined();
+      expect(await readdir(f.base)).toEqual(['terminal-login']);
+    });
+  });
 });

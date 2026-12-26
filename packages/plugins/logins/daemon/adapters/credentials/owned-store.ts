@@ -424,6 +424,58 @@ export class OwnedLoginStore {
     }
   }
 
+  /**
+   * The status line's number for a login kept in the terminal, while the terminal holds the sign-in it was taken under. The
+   * digest of that sign-in (`signIn`, from the adapter that read its file) is kept beside `usage.json` as `seen-sign-in.json`
+   * (`{"format":1,"signIn":"<16 hex>"}`: a digest, never a token or an address). A digest that is not the kept one, or none kept
+   * yet, REMOVES `usage.json` and keeps the new digest: the old number belongs to a sign-in we cannot show it is the same as, and
+   * `growingPassiveUsage` would hold it over a lower new number. A `signIn` that is not known: no number, nothing changed.
+   */
+  async hostPassiveUsage(
+    subject: CredentialSubject,
+    signIn: string | undefined,
+  ): Promise<PassiveUsageRecord | undefined> {
+    const folder = this.#usageFolder(subject);
+    if (folder === undefined || subject.resolution.store !== 'host' || signIn === undefined) return undefined;
+    const seenFile = `${folder}/seen-sign-in.json`;
+    const usageFile = `${folder}/usage.json`;
+    const before = this.#passiveWrites.get(this.#path(usageFile)) ?? Promise.resolve();
+    let record: PassiveUsageRecord | undefined;
+    const turn = before.then(async () => {
+      const kept = await this.#readSeenSignIn(seenFile);
+      if (kept !== signIn) {
+        await this.root.ensurePrivateDirectory(this.#path(folder));
+        await this.root.remove(this.#path(usageFile)).catch(() => undefined);
+        await this.root.writeText(this.#path(seenFile), `${JSON.stringify({ format: 1, signIn })}\n`);
+        return;
+      }
+      record = await this.#readPassive(usageFile);
+    });
+    const settled = turn.catch(() => undefined);
+    this.#passiveWrites.set(this.#path(usageFile), settled);
+    try {
+      await turn;
+    } finally {
+      if (this.#passiveWrites.get(this.#path(usageFile)) === settled) this.#passiveWrites.delete(this.#path(usageFile));
+    }
+    return record;
+  }
+
+  /** The digest kept in `file` (inside the root), or `undefined` when there is none or it is not a format-1 record. */
+  async #readSeenSignIn(file: string): Promise<string | undefined> {
+    try {
+      const parsed = JSON.parse(await this.root.readText(this.#path(file))) as {
+        format?: unknown;
+        signIn?: unknown;
+      } | null;
+      return parsed?.format === 1 && typeof parsed.signIn === 'string' && parsed.signIn !== ''
+        ? parsed.signIn
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The reading persisted in `file` (inside the root), or `undefined` when there is none or it cannot be read. */
   async #readPassive(file: string): Promise<PassiveUsageRecord | undefined> {
     try {
@@ -456,6 +508,7 @@ export class OwnedLoginStore {
     return {
       local: resolution => this.local(resolution),
       rebasePassiveUsage: async (subject, record) => await this.rebasePassiveUsage(subject, record),
+      hostPassiveUsage: async (subject, signIn) => await this.hostPassiveUsage(subject, signIn),
       passiveUsage: async subject => {
         const folder = this.#usageFolder(subject);
         return folder === undefined ? undefined : await this.#readPassive(`${folder}/usage.json`);

@@ -838,7 +838,15 @@ export interface ActiveUsageRead {
 
 /** What reading a host login's file yields: facts with no token in them, or the reason there are none. */
 export type HostCredentialFacts =
-  | { readonly outcome: 'found'; readonly facts: LocalCredentialFacts }
+  | {
+      readonly outcome: 'found';
+      readonly facts: LocalCredentialFacts;
+      /**
+       * A short digest of the sign-in's own renewal token, computed by the adapter: it names WHICH sign-in the terminal holds, so a
+       * number taken under another one is not taken for this one. Absent when the file names none; never a token.
+       */
+      readonly signIn?: string;
+    }
   | { readonly outcome: 'absent' }
   | { readonly outcome: 'unreadable'; readonly reason: string };
 
@@ -874,6 +882,13 @@ export interface CredentialStatusPorts {
    * numbers by the adapter. Nothing when there are none. Called by {@link CredentialStatusService.readHostUsage} only.
    */
   hostUsage?(harness: HarnessKind): Promise<CredentialUsageReading | undefined>;
+  /**
+   * The passive number (the status line's `usage.json`) of a login kept in the terminal, ONLY while the terminal still holds the sign-in
+   * it was taken under: `signIn` is the digest of the sign-in now ({@link HostCredentialFacts}). The adapter keeps the digest the
+   * number was taken under; a different or unknown one (or none kept yet) removes the old number and keeps the new digest, so
+   * another account's 96% is never shown for this one and never held over a lower new number. `undefined` signIn: no number.
+   */
+  hostPassiveUsage?(subject: CredentialSubject, signIn: string | undefined): Promise<PassiveUsageRecord | undefined>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -1018,7 +1033,10 @@ export class CredentialStatusService {
       if (subject.resolution.store === 'host' && this.ports.hostUsage !== undefined) {
         const reading = await this.ports.hostUsage(harness).catch(() => undefined);
         if (reading === undefined) this.#hostRead.delete(harness);
-        else this.#hostRead.set(harness, reading);
+        else {
+          this.#hostRead.set(harness, reading);
+          await this.#lowerHostPassive(subject, reading);
+        }
       }
       return await this.#view(subject, false);
     });
@@ -1173,7 +1191,10 @@ export class CredentialStatusService {
         harness,
         status:
           (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
-        usage: chooseCredentialUsage([this.#hostUsage(subject)]),
+        usage: chooseCredentialUsage([
+          this.#hostUsage(subject),
+          usageStillRunning(await this.#hostPassive(subject), this.ports.now()),
+        ]),
       };
     }
     const head = (await this.ports.heads.read(subject.id)) ?? {};
@@ -1207,6 +1228,42 @@ export class CredentialStatusService {
   #hostUsage(subject: CredentialSubject): CredentialUsageReading | undefined {
     if (subject.resolution.store !== 'host') return undefined;
     return usageStillRunning(this.#hostRead.get(subject.resolution.harness), this.ports.now());
+  }
+
+  /**
+   * The status line's own number for a Claude sign-in kept in the terminal, while the terminal holds the sign-in it was taken
+   * under (see {@link CredentialStatusPorts.hostPassiveUsage}). Nothing reads the token and nothing goes out: the file's digest and the
+   * folder's own numbers only. Unknown whether it is the same sign-in: no number.
+   */
+  async #hostPassive(subject: CredentialSubject): Promise<CredentialUsageReading | undefined> {
+    if (
+      subject.resolution.store !== 'host' ||
+      !isKind(subject.resolution.harness, 'claude') ||
+      this.ports.hostFacts === undefined ||
+      this.ports.hostPassiveUsage === undefined
+    )
+      return undefined;
+    try {
+      const read = await this.ports.hostFacts('claude');
+      const record = await this.ports.hostPassiveUsage(subject, read.outcome === 'found' ? read.signIn : undefined);
+      return record === undefined ? undefined : passiveUsageReading(record);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** A real read of the terminal's sign-in that finds a window LOWER than the status line's stored number takes its place (as for a login of ours). */
+  async #lowerHostPassive(subject: CredentialSubject, real: CredentialUsageReading): Promise<void> {
+    if (this.ports.rebasePassiveUsage === undefined || !isKind(subject.resolution.harness, 'claude')) return;
+    try {
+      const read = await this.ports.hostFacts?.('claude');
+      if (read?.outcome !== 'found' || this.ports.hostPassiveUsage === undefined) return;
+      const kept = await this.ports.hostPassiveUsage(subject, read.signIn);
+      const rebased = kept === undefined ? undefined : rebasedPassiveUsage(kept, real);
+      if (rebased !== undefined) await this.ports.rebasePassiveUsage(subject, rebased);
+    } catch {
+      // a number that cannot be lowered stays as it was
+    }
   }
 
   /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */
