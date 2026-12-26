@@ -319,6 +319,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
     },
   });
+  // THROWAWAY RIG LINE (never merged): lets a real-chat look send as the Board.
+  (globalThis as { __rigBoard?: unknown }).__rigBoard = {
+    send: async (ferret: string, text: string, key: string) => await messages.send(ferret, text, key),
+  };
 
   // ── the search index: a trigger only MARKS a written task; this job (never waited for) masks and indexes it ────
   // The job masks every field's whole text with the vault's SAVED-secrets redaction before it writes it, and a search reads that set's durable version.
