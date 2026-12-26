@@ -145,7 +145,7 @@ export function nixWay(name: string, entry: string): StopWay {
  * restarts the daemon and makes NO copy of the data first, and the note says so beside the line. It needs `curl`, which the installer itself puts on a
  * computer that lacks it, so every computer it installed has it.
  */
-export function installerWay(name: string): StopWay {
+function installerWay(name: string): StopWay {
   return {
     id: 'installer',
     heading: 'You installed with the install line (curl or wget)',
