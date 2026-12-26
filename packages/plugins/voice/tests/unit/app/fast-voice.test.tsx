@@ -166,7 +166,7 @@ describe('the notice above the composer', () => {
       },
       socket: () => ({ send: () => undefined, close: () => undefined }),
     };
-    return { client: client as never, pressed };
+    return { client: client as never, raw: client, pressed };
   };
   const settle = () => interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
 
@@ -227,9 +227,9 @@ describe('the notice above the composer', () => {
           await gate;
           return replyOf();
         }
-        return await first.client.call(route);
+        return await first.raw.call(route);
       },
-      socket: first.client.socket,
+      socket: first.raw.socket,
     };
     mounted = await mount(<FastVoiceNotice client={late as never} />);
     await settle();
@@ -245,14 +245,35 @@ describe('the notice above the composer', () => {
     const refused = {
       call: async (route: string) => {
         if (route === 'GET /v1/voice/reply-voice') throw new Error('refused');
-        return await first.client.call(route);
+        return await first.raw.call(route);
       },
-      socket: first.client.socket,
+      socket: first.raw.socket,
     };
     mounted = await mount(<FastVoiceNotice client={refused as never} />);
     await settle();
     expect(q('[data-fast-voice-notice]')).not.toBeNull();
     expect(text()).toContain('(699 MB)');
+  });
+
+  test('the switch button and Not now stand in ONE row of buttons (side by side where the line is wide enough)', async () => {
+    const { client } = clientOf(engineOf(), replyOf());
+    mounted = await mount(<FastVoiceNotice client={client} />);
+    await settle();
+    const rows = mounted.container.querySelectorAll('.fy-voice-mode-notice__actions');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.querySelector('[data-fast-voice-switch]')).not.toBeNull();
+    expect(rows[0]?.querySelector('[data-fast-voice-not-now]')).not.toBeNull();
+  });
+
+  test('pressed during a call: the progress stands and no button is left to press twice', async () => {
+    const { client } = clientOf(engineOf(), replyOf());
+    mounted = await mount(<FastVoiceNotice client={client} />);
+    await settle();
+    await interact(() => (must(q('[data-fast-voice-switch]'), 'button') as HTMLButtonElement).click());
+    await settle();
+    expect(text()).toContain('Downloading the fast voice');
+    expect(q('[data-fast-voice-progress]')).not.toBeNull();
+    expect(q('[data-fast-voice-switch]')).toBeNull();
   });
 
   test('nothing is slow: no notice', async () => {
