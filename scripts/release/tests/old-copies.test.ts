@@ -60,6 +60,11 @@ const computer = (folder = '.ferretry') => {
     if (made.nix === true) writeFileSync(join(user, `${name}.nix-generation`), '7\n/nix/store/old\n');
     return name;
   };
+  /** The mark written again, as the last thing: what a row changed in the copy before counts as part of it. */
+  const markLast = (name: string): void => {
+    const mark = join(user, `${name}.update-copy`);
+    writeFileSync(mark, readFileSync(mark));
+  };
   // The `fy` of the version that runs now. `answers` are what it says to `update check --json`, the last one again and again; with
   // `off` there is no daemon, and any other question than `daemon status` would start one.
   const bin = mkdtempSync(join(tmpdir(), 'old-copies-bin-'));
@@ -102,7 +107,7 @@ esac\n`,
       .sort();
   const log = (): string =>
     existsSync(join(home, 'logs/old-copies.log')) ? readFileSync(join(home, 'logs/old-copies.log'), 'utf8') : '';
-  return { user, home, now, copy, run, beside, log, says, asked, path };
+  return { user, home, now, copy, markLast, run, beside, log, says, asked, path };
 };
 const withMarks = (...names: string[]): string[] => names.flatMap(name => [name, `${name}.update-copy`]).sort();
 
@@ -264,8 +269,9 @@ describe('what is never touched', () => {
       const { it, good } = crowded();
       const live = it.copy(1, 90 * DAY);
       mkdirSync(join(it.user, live, part), { recursive: true });
+      it.markLast(live);
       symlinkSync(join(it.user, live, part), join(it.home, part));
-      it.run();
+      expect(it.run().err).toContain(`Left alone: ${live} is not the copy its mark names`);
       expect(it.beside(), part).toEqual(withMarks(live, ...good));
     }
     // The home itself is a link into a copy, with copies of its own beside it.
@@ -274,7 +280,7 @@ describe('what is never touched', () => {
     for (const n of [2, 3, 4, 5]) it.copy(n, 2 * DAY);
     rmSync(it.home, { recursive: true });
     symlinkSync(join(it.user, live), it.home);
-    it.run();
+    expect(it.run().err).toContain(`Left alone: ${live} is not the copy its mark names`);
     expect(it.beside()).toContain(live);
     expect(readFileSync(join(it.user, live, 'state/board'), 'utf8')).toBe('old data');
   });
@@ -293,7 +299,8 @@ describe('what is never touched', () => {
     const { it, good } = crowded();
     const name = it.copy(1, 90 * DAY);
     rmSync(join(it.user, name, 'home.json'));
-    it.run();
+    it.markLast(name);
+    expect(it.run().err).toContain(`Left alone: ${name} is not the copy its mark names`);
     expect(it.beside()).toEqual(withMarks(name, ...good));
   });
 
@@ -318,6 +325,7 @@ describe('what is never touched', () => {
     mkdirSync(join(it.user, 'project'));
     writeFileSync(join(it.user, 'project/work.txt'), 'mine');
     symlinkSync(join(it.user, 'project'), join(it.user, `.ferretry${nameOf(10)}`, 'to-project'));
+    it.markLast(`.ferretry${nameOf(10)}`);
     it.run();
     expect(it.beside()).not.toContain(`.ferretry${nameOf(10)}`);
     expect(readFileSync(join(it.user, 'project/work.txt'), 'utf8')).toBe('mine');
