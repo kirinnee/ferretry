@@ -82,6 +82,8 @@ export interface ContextMenuItem {
 export interface MenuAnchor {
   readonly x: number;
   readonly y: number;
+  /** The trigger's right edge: a menu with no room to open rightwards ends there, under its button, and not at `x`. */
+  readonly end?: number;
 }
 
 export interface MenuSize {
@@ -117,7 +119,7 @@ export function clampMenuPosition(
 ): MenuPosition {
   let left = anchor.x;
   let top = anchor.y;
-  if (left + size.width + margin > viewport.width) left = anchor.x - size.width;
+  if (left + size.width + margin > viewport.width) left = (anchor.end ?? anchor.x) - size.width;
   if (top + size.height + margin > viewport.height) top = anchor.y - size.height;
   const maxLeft = Math.max(margin, viewport.width - size.width - margin);
   const maxTop = Math.max(margin, viewport.height - size.height - margin);

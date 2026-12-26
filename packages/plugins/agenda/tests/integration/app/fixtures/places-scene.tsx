@@ -1,16 +1,14 @@
 /**
- * The browser entry for the four places: the REAL `PlacesPage` under the REAL `ask-list.css` and `places.css` and the
- * design system, over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
+ * The browser entry for the one Inbox: the REAL `PlacesPage` under the app's own stylesheets IN THE APP'S ORDER (the scene builder loads
+ * every plugin's, then the design system; none is imported here again, that hid a rule the design system wins), over a scripted machine (fake rows only). The scene is a layout check, not the render check on a real daemon.
  *
- *   ?place=requests|inbox|topics|log   which place (default inbox)
+ *   ?norequests=1                     no open Request (the agenda items alone)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
- *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
+ *   ?cut=1                             the open read has more behind it (the group counts say "n+")
  *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
- *   ?theme=studio-light|studio-dark
+ *   ?theme=studio-light|studio-dark|watercolour-light|watercolour-dark (with ?style=paint for the Paint theme)
  */
 import { createRoot } from 'react-dom/client';
-import '../../../../app/features/agenda/ask-list.css';
-import '../../../../app/features/places/places.css';
 import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
 import { MemoryAgendaOutboxBackend } from '../../../../app/features/outbox/agenda-outbox.ts';
 import type { AgendaRuntime } from '../../../../app/lib/agenda-runtime.ts';
@@ -18,13 +16,20 @@ import { AgendaAnswers } from '../../../../app/lib/ask-answers.ts';
 import { AskStore } from '../../../../app/lib/ask-store.ts';
 import { FerretNames } from '../../../../app/lib/ferret-names.ts';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
-import { PLACES, type Place } from '../../../../app/lib/places.ts';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
-const asked = params.get('place');
-const place: Place = PLACES.find(each => each === asked) ?? 'inbox';
+const theme = params.get('theme') ?? 'studio-light';
+document.documentElement.dataset.theme = theme;
+// `?style=paint` draws it as the PAINT theme (the family before the dash is its palette): what the owner sees.
+const style = params.get('style');
+if (style !== null) {
+  document.documentElement.dataset.style = style;
+  document.documentElement.dataset.palette = theme.slice(0, theme.lastIndexOf('-'));
+}
 const empty = params.get('empty') === '1';
+const noRequests = params.get('norequests') === '1';
+/** `?full=1`: a full list for the pictures: two Requests, eight agenda items. */
+const full = params.get('full') === '1';
 const cut = params.get('cut') === '1';
 const stale = params.get('stale') === '1';
 /** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
@@ -47,7 +52,7 @@ const row = (n: number, over: Record<string, unknown>) => ({
   ...over,
 });
 
-const OPEN = [
+const OPEN_ALL = [
   row(1, {
     type: 'permission',
     title: 'Approve the spec: fast file listing on phone',
@@ -57,13 +62,26 @@ const OPEN = [
   row(3, { urgency: 3, title: 'The release login is full and no other login has the same model' }),
   row(4, { type: 'notice', urgency: 0, title: 'CI was red once; fixed by itself' }),
   row(5, { type: 'review', title: 'Look at the new Inbox and tell me if it works' }),
-  row(6, { type: 'agenda', title: 'Ship the phone file listing this week?', summary: 'It is built and proven.' }),
+  row(6, {
+    type: 'agenda',
+    title: 'The phone file listing shipped: read the note',
+    summary: 'It is built and proven.',
+  }),
   row(7, {
     type: 'agenda',
-    title: 'Which login should the release use?',
+    title: 'The release login was switched: read the note',
     summary: 'The first has the most room left.',
   }),
 ];
+// `?norequests=1`: nothing here stops work, so the Inbox is the agenda items alone.
+const MORE = [
+  row(8, { type: 'agenda', title: 'The Inbox filter was renamed to Needs you: read the note' }),
+  row(9, { type: 'review', title: 'Read the three-line summary of last night’s run' }),
+  row(10, { type: 'agenda', title: 'The shorter list at 390 is the default now: read the note' }),
+  row(11, { type: 'agenda', title: 'The swipe pill stays on the first row: read the note' }),
+];
+const OPEN_FULL = full ? [...OPEN_ALL, ...MORE] : OPEN_ALL;
+const OPEN = noRequests ? OPEN_FULL.filter(each => each.type !== 'input' && each.urgency !== 3) : OPEN_FULL;
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
   row(41, { type: 'topic', title: 'Release 5.0', from: 'lead', at: ago(600) }),
@@ -91,7 +109,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
               { id: 'A1', state: 'open' },
               { id: 'A5', state: 'open' },
               { id: 'A6', state: 'open', waiting: 'owner', action: 'got-it' },
-              { id: 'A7', state: 'open', waiting: 'owner', action: 'choice' },
+              { id: 'A7', state: 'open', waiting: 'owner', action: 'got-it' },
             ]
           : [],
     };
@@ -102,7 +120,7 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
     if (id === 'A7')
       return {
         etag: stale && seen > 1 ? 'A7.v2' : 'A7.v1',
-        action: { type: 'choice', recommended: stale && seen > 1 ? 'second' : 'first' },
+        action: { type: 'got-it' },
       };
     return { etag: 'A6.v1', action: { type: 'got-it' } };
   }
@@ -161,12 +179,4 @@ const runtime = {
 
 const root = document.getElementById('root');
 if (root !== null)
-  createRoot(root).render(
-    <PlacesPage
-      onOpen={() => undefined}
-      onOpenCard={() => undefined}
-      onPlace={() => undefined}
-      place={place}
-      runtime={runtime}
-    />,
-  );
+  createRoot(root).render(<PlacesPage onOpen={() => undefined} onOpenCard={() => undefined} runtime={runtime} />);
