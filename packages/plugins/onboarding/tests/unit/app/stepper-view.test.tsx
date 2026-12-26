@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { act } from 'react';
 import { StepperView } from '../../../app/features/stepper/stepper-view.tsx';
-import { deriveSteps, type StepperFacts } from '../../../app/features/stepper/stepper-model.ts';
+import { deriveSteps, lineSteps, type StepperFacts } from '../../../app/features/stepper/stepper-model.ts';
 import { StepperHarness } from './stepper-harness.tsx';
 import { mount, must } from '../support/dom.ts';
 
@@ -48,25 +48,28 @@ describe('the stepper view', () => {
     await view.unmount();
   });
 
-  it('is ONE line over Home once Setup is done: "Last step: add a passkey", the step’s button plain (not filled), and an x that skips', async () => {
+  it('is ONE line over Home once Setup is done: "Last step: add a project, …", the step’s button plain (not filled), and an x that skips', async () => {
     const ran: string[] = [];
     const skipped: string[] = [];
     const view = await mount(
       <StepperView
-        action={{ label: 'Add a passkey', run: () => ran.push('go') }}
+        action={{ label: 'Name this machine', run: () => ran.push('go') }}
         onDismiss={() => undefined}
         onSkip={() => skipped.push('x')}
-        steps={deriveSteps({ ...ALL, passkey: false })}
+        steps={lineSteps(deriveSteps({ ...ALL, passkey: false, name: false }))}
       />,
     );
     const root = view.container;
     expect(root.querySelector('[data-form="line"]')).not.toBeNull();
     expect(root.querySelector('h2')).toBeNull();
     expect(root.querySelector('p')?.textContent).toBe(
-      'Last step: add a passkey, so only you can open this computer from here',
+      'Last step: name this computer, so you can tell it apart on your devices',
     );
+    expect(root.querySelector('section')?.className).toContain('flex-nowrap');
+    expect(root.querySelector('p')?.className).toContain('truncate');
+    expect(root.textContent).not.toContain('passkey');
     expect(root.querySelectorAll('button[data-variant="primary"]')).toHaveLength(0);
-    must(root.querySelector<HTMLElement>('[data-first-run-stepper-action="passkey"]'), 'the button').click();
+    must(root.querySelector<HTMLElement>('[data-first-run-stepper-action="name"]'), 'the button').click();
     must(root.querySelector<HTMLElement>('[data-first-run-stepper-skip]'), 'the x').click();
     expect(ran).toEqual(['go']);
     expect(skipped).toEqual(['x']);
@@ -78,11 +81,11 @@ describe('the stepper view', () => {
       <StepperView
         action={{ label: 'Unlock', run: () => undefined }}
         onDismiss={() => undefined}
-        steps={deriveSteps({ ...ALL, passkey: false, project: false })}
+        steps={lineSteps(deriveSteps({ ...ALL, name: false, project: false }))}
       />,
     );
-    expect(view.container.querySelector('p')?.textContent).toContain('2 steps left: add a passkey');
-    expect(view.container.querySelector('[data-first-run-stepper-action="passkey"]')?.textContent).toBe('Unlock');
+    expect(view.container.querySelector('p')?.textContent).toContain('2 steps left: name this computer');
+    expect(view.container.querySelector('[data-first-run-stepper-action="name"]')?.textContent).toBe('Unlock');
     await view.unmount();
   });
 
@@ -361,5 +364,33 @@ describe('the stepper through a lock and a slow read', () => {
     await reloaded.settle();
     expect(after.container.querySelector('[data-state="current"]')?.getAttribute('data-step')).toBe('passkey');
     await after.unmount();
+  });
+
+  it('on a phone the line is short: "Last step: a project", the button "Create", and no second way', async () => {
+    const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      const view = await mount(
+        <StepperView
+          action={{
+            label: 'Create a project',
+            run: () => undefined,
+            alternative: { label: 'Continue a conversation', run: () => undefined },
+            note: 'Without a project, a ferret works in a folder you name.',
+          }}
+          onDismiss={() => undefined}
+          onSkip={() => undefined}
+          steps={lineSteps(deriveSteps({ ...ALL, passkey: false, project: false }))}
+        />,
+      );
+      const root = view.container;
+      expect(root.querySelector('p')?.textContent).toBe('Last step: a project');
+      expect(root.querySelector('[data-first-run-stepper-action="project"]')?.textContent).toBe('Create');
+      expect(root.querySelector('[data-first-run-stepper-alternative]')).toBeNull();
+      expect(root.querySelector('[data-first-run-stepper-skip]')?.className).toContain('min-h-[44px]');
+      await view.unmount();
+    } finally {
+      if (width !== undefined) Object.defineProperty(window, 'innerWidth', width);
+    }
   });
 });

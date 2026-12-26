@@ -60,15 +60,29 @@ function NotAnswering() {
 function Area({
   area,
   wide = false,
+  air,
   children,
 }: {
   readonly area: string;
   /** Takes the whole row of the head's grid (the line over the columns). */
   readonly wide?: boolean;
+  /** Extra room (px) above ('top') or under ('bottom') the line, on top of the head's own 2 px between rows. */
+  readonly air?: { readonly side: 'top' | 'bottom'; readonly px: number };
   readonly children: ReactNode;
 }) {
   return (
-    <div className="fy-home__area" data-area={area} style={wide ? { gridColumn: '1 / -1' } : undefined}>
+    <div
+      className="fy-home__area"
+      data-area={area}
+      style={
+        wide
+          ? {
+              gridColumn: '1 / -1',
+              ...(air === undefined ? {} : { [air.side === 'top' ? 'marginTop' : 'marginBottom']: air.px }),
+            }
+          : undefined
+      }
+    >
       {children}
     </div>
   );
@@ -144,7 +158,7 @@ export function HomePage({
   // The first-run steps: ONE line over the columns once Setup is done (a phone: above New ferret), or, while Setup holds the page, the card
   // that is all the page draws. One place for both, so the panel is never moved (and re-mounted) when the hold ends.
   const line = (
-    <Area area="more" wide>
+    <Area area="more" wide air={open ? { side: phone ? 'bottom' : 'top', px: 6 } : undefined}>
       <PanelSlot
         daemon={daemon}
         slot="daemon.status"

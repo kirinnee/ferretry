@@ -548,7 +548,6 @@ export {
   BannerQueueProvider,
   DEVICE_BANNER_SCOPE,
   useBanner,
-  useCurrentBanner,
   useSetupHold,
 } from './shell/banner-queue.ts';
 export { ScreenHrefProvider, type ScreenHrefOf, screenHref, useScreenHref } from './router/screen-href.ts';

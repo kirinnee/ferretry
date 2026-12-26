@@ -61,7 +61,7 @@ function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon:
         />
       );
     case 'screen':
-      if (inTheDrawer) return <DaemonHomePage daemon={route.daemon} />;
+      if (inTheDrawer && route.daemon !== undefined) return <DaemonHomePage daemon={route.daemon} />;
       return <ScreenView daemon={route.daemon} screen={route.screen} params={route.params} />;
     case 'not-found':
       return <NotFoundPage />;

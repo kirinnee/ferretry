@@ -58,6 +58,9 @@ function Mark({ state, index }: { readonly state: StepperState; readonly index: 
   );
 }
 
+/** What a phone's line says on a button: the words of the big screen, shorter. */
+const SHORT_LABEL: Readonly<Record<string, string>> = { 'Create a project': 'Create', 'Name this machine': 'Name' };
+
 function StepperCard({ steps, action, onSkip }: Omit<StepperViewProps, 'onDismiss'>): ReactNode {
   const current = steps.find(step => step.state === 'current');
   return (
@@ -130,20 +133,20 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
   return (
     <section
       aria-label={finished ? 'Setup is finished' : 'Setup is not finished'}
-      className="flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-panel border border-border-strong bg-surface-2 py-1 pl-3 pr-1 sm:min-h-9"
+      className="flex min-h-[44px] min-w-0 flex-nowrap items-center gap-x-2 rounded-panel border border-border-strong bg-surface-2 py-0 pl-3 pr-1 sm:min-h-9"
       data-first-run-stepper={finished ? 'done' : 'open'}
       data-form="line"
     >
       {/* The projectless words are the tooltip of the line and the accessible description of the second way (a phone has no tooltip): a sentence of their own would be a second line. */}
       <p
-        className="m-0 min-w-0 flex-1 basis-48 text-ui font-medium text-fg"
+        className="m-0 min-w-0 flex-1 truncate text-ui font-medium text-fg"
         title={finished ? undefined : action?.note}
       >
         {finished ? 'This computer is set up' : lineWords(steps, long)}
       </p>
       {finished || current === undefined || action === undefined ? null : (
         <>
-          {action.alternative === undefined ? null : (
+          {action.alternative === undefined || !long ? null : (
             <Button
               className="shrink-0"
               size="sm"
@@ -156,7 +159,7 @@ function StepperLine({ steps, action, onDismiss, onSkip }: StepperViewProps): Re
             </Button>
           )}
           <Button className="shrink-0" size="sm" onClick={action.run} data-first-run-stepper-action={current.id}>
-            {action.label}
+            {long ? action.label : (SHORT_LABEL[action.label] ?? action.label)}
           </Button>
         </>
       )}

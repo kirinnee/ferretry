@@ -8,7 +8,9 @@ import {
   UNKNOWN_FACTS,
   hasKnownOpenStep,
   holdsPage,
+  lineSteps,
   lineWords,
+  stepsForLine,
   withFact,
 } from '../../../app/features/stepper/stepper-model.ts';
 
@@ -123,14 +125,22 @@ describe('what holds the page, and what the line says', () => {
     expect(holdsPage(deriveSteps(ALL_HELD))).toBe(false);
   });
 
-  it('says "Last step: add a passkey" for one step, and counts for more; a short form leaves the reason out', () => {
-    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false }), true)).toBe(
-      'Last step: add a passkey, so only you can open this computer from here',
+  it('the line never speaks of the passkey: it counts the name and the project only', () => {
+    const line = (over: Partial<StepperFacts>) => lineSteps(deriveSteps({ ...ALL_HELD, ...over }));
+    // Only the passkey left: nothing open on the line.
+    expect(line({ passkey: false }).some(step => step.state === 'current' || step.state === 'next')).toBe(false);
+    expect(stepsForLine(deriveSteps({ ...ALL_HELD, passkey: false }))).toBeUndefined();
+    expect(stepsForLine(deriveSteps(ALL_HELD))).toHaveLength(5);
+    expect(line({ passkey: false }).map(step => step.id)).not.toContain('passkey');
+    // A passkey and a project left: the project is the last step, and the one to do.
+    expect(lineWords(line({ passkey: false, project: false }), true)).toBe(
+      'Last step: add a project, where your first ferret works',
     );
-    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false }), false)).toBe('Last step: add a passkey');
-    expect(lineWords(deriveSteps({ ...ALL_HELD, passkey: false, project: false }), false)).toBe(
-      '2 steps left: add a passkey',
+    expect(lineWords(line({ passkey: false, project: false }), false)).toBe('Last step: a project');
+    expect(lineWords(line({ name: false }), false)).toBe('Last step: a name');
+    expect(lineWords(line({ passkey: false, name: false, project: false }), false)).toBe('2 steps left: a name');
+    expect(line({ passkey: false, name: false, project: false }).find(step => step.state === 'current')?.id).toBe(
+      'name',
     );
-    expect(lineWords(deriveSteps({ ...ALL_HELD, project: false }), false)).toBe('Last step: add a project');
   });
 });

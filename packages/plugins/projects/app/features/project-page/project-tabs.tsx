@@ -18,7 +18,7 @@ export function ProjectTabList({
   return (
     <div
       aria-label="Project sections"
-      className="flex min-w-0 flex-1 gap-[6px] overflow-x-auto"
+      className="flex min-w-0 flex-1 gap-[6px] overflow-x-auto max-[359px]:gap-0 max-[359px]:[--fy-tab-px:5px]"
       data-project-tabs=""
       role="tablist"
       style={{ scrollbarWidth: 'none' }}
@@ -32,7 +32,7 @@ export function ProjectTabList({
           id={`project-tab-${tab}`}
           key={tab}
           role="tab"
-          style={{ paddingInline: 6 }}
+          style={{ paddingInline: 'var(--fy-tab-px, 6px)' }}
           type="button"
           onClick={() => onSelect(tab)}
         >
