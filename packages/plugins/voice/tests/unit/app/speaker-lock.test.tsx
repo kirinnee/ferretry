@@ -47,7 +47,8 @@ const words = (text: string, rev: number, final = false, turn = 0): Partial<Stre
 });
 const settle = (): Promise<void> => interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 
-function rig(settings: Partial<{ speakerLock: boolean; replyOnPhone: boolean }> = {}) {
+/** `settings` defaults to the lock ON (what most of these tests are about); the default of a fresh device is tested on its own below. */
+function rig(settings: Partial<{ lockToMyVoice: boolean; replyOnPhone: boolean }> = { lockToMyVoice: true }) {
   let listeners!: PluginSocketListeners;
   const sent: (string | Uint8Array)[] = [];
   const said: SpeakRequest[] = [];
@@ -121,16 +122,20 @@ const answers = (r: ReturnType<typeof rig>) =>
     .filter(one => one !== undefined);
 
 describe('the setting reaches the start record', () => {
-  test('on by default: the stream starts with speaker "on"', async () => {
-    const r = rig();
+  test('off by default (owner 2026-12-25): a fresh device starts the stream with speaker "off" and shows no lock mark, note or question', async () => {
+    const r = rig({});
     await begin(r);
-    expect(JSON.parse(r.sent[0] as string)).toMatchObject({ purpose: 'chat', speaker: 'on' });
+    expect(JSON.parse(r.sent[0] as string)).toMatchObject({ purpose: 'chat', speaker: 'off' });
+    await hear(r, { speaker: { lock: 'off' } });
+    expect(q('[data-speaker-mark]')).toBeNull();
+    expect(q('[data-speaker-note]')).toBeNull();
+    expect(q('[data-speaker-ask]')).toBeNull();
   });
 
-  test('turned off in Settings: the stream starts with speaker "off"', async () => {
-    const r = rig({ speakerLock: false });
+  test('turned on in Settings ("Only my voice"): the stream starts with speaker "on"', async () => {
+    const r = rig({ lockToMyVoice: true });
     await begin(r);
-    expect(JSON.parse(r.sent[0] as string)).toMatchObject({ speaker: 'off' });
+    expect(JSON.parse(r.sent[0] as string)).toMatchObject({ purpose: 'chat', speaker: 'on' });
   });
 });
 
