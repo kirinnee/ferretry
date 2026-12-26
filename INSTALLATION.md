@@ -349,7 +349,7 @@ On an Ubuntu desktop, which has `wget` and no `curl`, use this line; the install
 wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 ```
 
-It prints the commit it installed. It is **unsigned** (checksums only) and does not update itself: run the command again to take the next build.
+It prints the commit it installed. It is **unsigned** (checksums only). To take the next build, run `fy update`, or press **Update now** in the app; on a Mac run the command again.
 It is never GitHub's "latest", so no Ferretry 4 machine, package manager or updater is offered it, and it touches no Homebrew cask, apt or yum
 package. Use a fresh machine: nothing carries over from 4.x. The design is [docs/updating.md](docs/updating.md#the-rolling-preview-build).
 
