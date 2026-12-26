@@ -72,6 +72,7 @@ export {
   useOwnOverlayHead,
   useOptionalRouter,
   usePluginOff,
+  useNeedsAnswers,
   useRequestCardAsks,
   useRouter,
   useScreenHref,
