@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type PermissionParams, PermissionParamsSchema } from '../../contract/index.ts';
-import { allowOnce, choiceOf, holdRequest, outcomeOf, toolKeyOf } from '../../daemon/lib/permission.ts';
+import { allowOnce, choiceOf, holdRequest, outcomeOf } from '../../daemon/lib/permission.ts';
 
 const params = (kinds: readonly string[]): PermissionParams =>
   ({
@@ -8,7 +8,7 @@ const params = (kinds: readonly string[]): PermissionParams =>
     toolCall: { toolCallId: 't', title: 'Run ls', kind: 'execute', rawInput: { cmd: 'ls' } },
     options: kinds.map((kind, index) => ({ optionId: `o${index}`, name: kind, kind })),
   }) as PermissionParams;
-const held = (kinds: readonly string[]) => holdRequest(7, 'req-1', params(kinds), 'fake-acp', text => text);
+const held = (kinds: readonly string[]) => holdRequest(7, 'req-1', params(kinds), 'fake-acp', text => text, 'tool-key');
 
 describe('answering a held request', () => {
   test('a choice by number is the row the card showed; a number that is no row is invalid', () => {
@@ -41,12 +41,10 @@ describe('answering a held request', () => {
 });
 
 describe('the tool a held request is about', () => {
-  test('it keeps a fingerprint of the tool call id, never the id, and the same id gives the same one', () => {
-    const request = held(['allow_once', 'reject_once']);
-    expect(request.toolKey).toBe(toolKeyOf('t'));
-    expect(request.toolKey).toMatch(/^[0-9a-f]{16}$/u);
+  test("it keeps the opaque id it was given for the tool call, not the agent's own", () => {
+    const request = holdRequest(7, 'req-1', params(['allow_once']), 'fake-acp', text => text, 'opaque-9');
+    expect(request.toolKey).toBe('opaque-9');
     expect(JSON.stringify(request)).not.toContain('"t"');
-    expect(toolKeyOf('u')).not.toBe(toolKeyOf('t'));
   });
 });
 
@@ -57,7 +55,9 @@ describe('the kind of a request', () => {
         ...params(['allow_once']),
         toolCall: { toolCallId: 't', title: 'Plan', kind, rawInput: { a: 1 } },
       };
-      expect(holdRequest(7, 'req-1', asked as PermissionParams, 'fake-acp', text => text).view).toMatchObject({
+      expect(
+        holdRequest(7, 'req-1', asked as PermissionParams, 'fake-acp', text => text, 'tool-key').view,
+      ).toMatchObject({
         action: 'use',
         what: '{"a":1}',
       });
@@ -67,8 +67,8 @@ describe('the kind of a request', () => {
 
 describe('the card id', () => {
   test('is the one the caller gave this request, never a digest of what the request says', () => {
-    const first = holdRequest(7, 'req-a', params(['allow_once', 'reject_once']), 'fake-acp', text => text);
-    const same = holdRequest(7, 'req-b', params(['allow_once', 'reject_once']), 'fake-acp', text => text);
+    const first = holdRequest(7, 'req-a', params(['allow_once', 'reject_once']), 'fake-acp', text => text, 'tool-key');
+    const same = holdRequest(7, 'req-b', params(['allow_once', 'reject_once']), 'fake-acp', text => text, 'tool-key');
     expect(first.requestId).toBe('req-a');
     expect(same.requestId).toBe('req-b');
     expect((first.view as { id: string }).id).toBe('req-a');

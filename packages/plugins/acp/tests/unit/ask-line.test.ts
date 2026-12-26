@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PermissionParams } from '../../contract/index.ts';
-import { askLine, type AskLine, MAX_ASKS, MAX_REMEMBERED, type SavedAsk } from '../../daemon/lib/ask-line.ts';
+import { askLine, type AskLine, MAX_ASKS, type SavedAsk } from '../../daemon/lib/ask-line.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 
 const params = (title: string): PermissionParams =>
@@ -15,7 +15,7 @@ const params = (title: string): PermissionParams =>
 
 /** One question: the agent's id `rpc`, the card id `card-<rpc>`. */
 const ask = (rpc: string | number, over: Partial<SavedAsk> = {}): SavedAsk => ({
-  request: holdRequest(rpc, `card-${rpc}`, params(`run ${rpc}`), 'fake-acp', text => text),
+  request: holdRequest(rpc, `card-${rpc}`, params(`run ${rpc}`), 'fake-acp', text => text, `tool-${rpc}`),
   forExtension: false,
   answering: false,
   ...over,
@@ -52,13 +52,10 @@ describe('questions line up', () => {
     expect(line.add(ask(99))).toBe('full');
   });
 
-  test('the same request of the agent twice is known: no second card, whether it waits or was settled', () => {
+  test('the same request of the agent twice is known: no second card', () => {
     const line = lineOf(1, 2);
     expect(line.add(ask(1, { request: ask(1).request }))).toBe('known');
     expect(line.add({ ...ask(1), request: { ...ask(1).request, requestId: 'another-card' } })).toBe('known');
-    const settled = line.settle('card-1');
-    expect(settled.add(ask(1))).toBe('known');
-    expect(settled.clear().add(ask(2))).toBe('known');
   });
 
   test('the same card id is known too (a card id is never used twice)', () => {
@@ -136,30 +133,19 @@ describe('questions leave the line', () => {
     expect(empty.clear()).toBe(empty);
   });
 
-  test('what left is remembered, oldest first, bounded, and an id is kept once', () => {
-    const line = lineOf(1, 2, 3).settle('card-2').clear();
-    expect(line.remembered()).toEqual([2, 1, 3]);
-    let many = askLine();
-    for (let rpc = 1; rpc <= MAX_REMEMBERED + 10; rpc += 1) many = added(many, ask(rpc)).clear();
-    expect(many.remembered().length).toBe(MAX_REMEMBERED);
-    expect(many.remembered().at(-1)).toBe(MAX_REMEMBERED + 10);
-    expect(many.remembered()).not.toContain(1);
-  });
-
-  test('an id that was remembered and is settled again moves to the end, once', () => {
-    const line = askLine([ask(1)], [1, 2]).settle('card-1');
-    expect(line.remembered()).toEqual([2, 1]);
+  test('a request that left the line is not held back: the runner closes the message and moves the place, so it is not read again', () => {
+    const line = lineOf(1).settle('card-1');
+    expect(typeof line.add(ask(1))).toBe('object');
+    expect(typeof lineOf(1, 2).clear().add(ask(2))).toBe('object');
   });
 });
 
 describe('read again from the run file', () => {
-  test('the line comes back as saved, with what had left it, and the card keeps its id (no second card)', () => {
+  test('the line comes back as saved, and the card keeps its id (no second card)', () => {
     const saved = lineOf(1, 2).all();
-    const back = askLine(saved, [7]);
+    const back = askLine(saved);
     expect(cards(back)).toEqual(['card-1', 'card-2']);
-    expect(back.remembered()).toEqual([7]);
     expect(back.add(ask(1))).toBe('known');
-    expect(back.add(ask(7))).toBe('known');
   });
 
   test('an answer on its way is read as it was: the head is answering', () => {
@@ -175,12 +161,9 @@ describe('read again from the run file', () => {
     expect(cards(twice)).toEqual(['card-1', 'card-2']);
     expect(twice.all().map(open => open.answering)).toEqual([false, false]);
     expect(askLine([ask(1, { answering: true })]).head?.answering).toBe(true);
-    expect(
-      askLine(
-        [],
-        Array.from({ length: 100 }, (_, index) => index),
-      ).remembered().length,
-    ).toBe(MAX_REMEMBERED);
+    expect(askLine([]).length).toBe(0);
+    expect(askLine([]).all()).toEqual([]);
+    expect(askLine([]).settle('card-1')).toBe(askLine([]).clear());
   });
 
   test('an ask for an extension request keeps its mark over a restart', () => {

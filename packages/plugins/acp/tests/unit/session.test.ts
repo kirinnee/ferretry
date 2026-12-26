@@ -159,6 +159,7 @@ describe('what a look and an observation say', () => {
     },
     'fake-acp',
     mask,
+    'tool-key',
   );
 
   test('a busy session works, an idle one is at its prompt, and the frame moves with every change', () => {

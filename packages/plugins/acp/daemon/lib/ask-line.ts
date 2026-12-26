@@ -10,6 +10,9 @@ import type { HeldRequest } from './permission.ts';
  *
  * What a line never holds: an answer, a right, a key. A question is the card as the person sees it (masked), whether it was asked
  * for an extension request, and whether an answer to it is on its way (not WHICH answer).
+ *
+ * A request that has LEFT the line is not remembered here: the runner closes the message still merging in the step of every
+ * permission request it handles, so the place moves behind that line and a handled request is never read again.
  */
 
 /**
@@ -26,18 +29,14 @@ export interface SavedAsk {
 
 /** Sixteen questions at most wait in one line: the seventeenth is refused, as a second one was before the line existed. */
 export const MAX_ASKS = 16;
-/** How many answered or cleared requests the line still remembers, so the agent's own request read a second time makes no second card. */
-export const MAX_REMEMBERED = 64;
-
-export type RpcId = string | number;
 
 export interface AskLine {
   /** The question the person sees now. */
   readonly head: SavedAsk | undefined;
   readonly length: number;
   /**
-   * A question joins the end of the line. `known` = this agent request (same `rpcId`) was seen already in this run, waiting or settled:
-   * no second card and no second line in the chat. `full` = {@link MAX_ASKS} wait already.
+   * A question joins the end of the line. `known` = this agent request (same `rpcId`) waits already: no second card and no second
+   * line in the chat. `full` = {@link MAX_ASKS} wait already.
    */
   add(ask: SavedAsk): AskLine | 'full' | 'known';
   /** An answer to the card `requestId` is on its way. Only the head can be answered; any other card, or one already being answered, is `gone`. */
@@ -50,70 +49,59 @@ export interface AskLine {
   clear(): AskLine;
   /** The open questions in order, for Stop (each answered cancelled) and for the run file. */
   all(): readonly SavedAsk[];
-  /** The `rpcId`s that left the line, oldest first, at most {@link MAX_REMEMBERED}: kept beside the run file so `known` holds over a restart. */
-  remembered(): readonly RpcId[];
 }
 
 const sameRequest = (a: HeldRequest, b: HeldRequest): boolean => a.rpcId === b.rpcId || a.requestId === b.requestId;
 
-const remember = (done: readonly RpcId[], more: readonly RpcId[]): readonly RpcId[] =>
-  [...done.filter(id => !more.includes(id)), ...more].slice(-MAX_REMEMBERED);
+const EMPTY: AskLine = {
+  head: undefined,
+  length: 0,
+  add: ask => build([ask]),
+  answering: () => 'gone',
+  reopen: () => EMPTY,
+  settle: () => EMPTY,
+  clear: () => EMPTY,
+  all: () => [],
+};
 
-const build = (asks: readonly SavedAsk[], done: readonly RpcId[]): AskLine => {
+function build(asks: readonly SavedAsk[]): AskLine {
+  if (asks.length === 0) return EMPTY;
   const line: AskLine = {
     head: asks[0],
     length: asks.length,
     add(ask) {
-      if (done.includes(ask.request.rpcId) || asks.some(open => sameRequest(open.request, ask.request))) return 'known';
-      if (asks.length >= MAX_ASKS) return 'full';
-      return build([...asks, ask], done);
+      if (asks.some(open => sameRequest(open.request, ask.request))) return 'known';
+      return asks.length >= MAX_ASKS ? 'full' : build([...asks, ask]);
     },
     answering(requestId) {
       const head = asks[0];
       if (head === undefined || head.request.requestId !== requestId || head.answering) return 'gone';
-      return build([{ ...head, answering: true }, ...asks.slice(1)], done);
+      return build([{ ...head, answering: true }, ...asks.slice(1)]);
     },
     reopen() {
       const head = asks[0];
-      return head === undefined || !head.answering
-        ? line
-        : build([{ ...head, answering: false }, ...asks.slice(1)], done);
+      return head === undefined || !head.answering ? line : build([{ ...head, answering: false }, ...asks.slice(1)]);
     },
     settle(requestId) {
       const gone = asks.find(open => open.request.requestId === requestId);
-      if (gone === undefined) return line;
-      return build(
-        asks.filter(open => open !== gone),
-        remember(done, [gone.request.rpcId]),
-      );
+      return gone === undefined ? line : build(asks.filter(open => open !== gone));
     },
-    clear() {
-      return asks.length === 0
-        ? line
-        : build(
-            [],
-            remember(
-              done,
-              asks.map(open => open.request.rpcId),
-            ),
-          );
-    },
+    clear: () => EMPTY,
     all: () => asks,
-    remembered: () => done,
   };
   return line;
-};
+}
 
 /**
  * The line, empty or as the run file held it (at most {@link MAX_ASKS}, a request seen twice kept once, only the head can be
- * answering). `remembered` are the ids that had left it.
+ * answering).
  */
-export function askLine(saved: readonly SavedAsk[] = [], remembered: readonly RpcId[] = []): AskLine {
+export function askLine(saved: readonly SavedAsk[] = []): AskLine {
   const asks: SavedAsk[] = [];
   for (const ask of saved) {
     if (asks.length >= MAX_ASKS) break;
     if (asks.some(open => sameRequest(open.request, ask.request))) continue;
     asks.push(asks.length === 0 || !ask.answering ? ask : { ...ask, answering: false });
   }
-  return build(asks, remembered.slice(-MAX_REMEMBERED));
+  return asks.length === 0 ? EMPTY : build(asks);
 }
