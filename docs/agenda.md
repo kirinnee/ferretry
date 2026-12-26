@@ -279,7 +279,8 @@ next launch. With it off the ferret is told only the notify rule and the session
 items need the owner and how many have a new answer ("Agenda · 5 need you · 2 new answers"), and a tap opens the ferret's list upward out
 of the chip, over the dimmed messages and never over the message box. The chip counts the rows it hands that list
 (`app/lib/chip-count.ts`), so the two agree; items that rest stand in the list and are not counted on the chip; only a permission prompt or a dialog
-the chat itself shows is left out of the chip.
+the chat itself shows is left out of the chip. A topic is no item ([topics.md](topics.md#topic)): it is never counted or listed there.
+The box "What I need from you" is drawn only when something stands in it.
 
 **The machine default** is `agendaMode` in `machine.yaml`, on unless turned off in Settings › Machines, with
 `fy machine set agenda-mode on|off`. It only decides what a ferret records when it starts and has recorded
@@ -1160,7 +1161,10 @@ never removes a finished item. A bare `done` on a question nobody answered is re
 (`daemon/lib/topics/new-need.ts`), decided by the stored type of the round and never by what the ferret calls its write:
 
 - The new round asks something (a `choice`, a `form`, a `later`, a to-do with an open step): the item is open and waits on the owner again, on the SAME item.
-- It asks nothing (a `got-it`: a result, an update): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
+- It is a `got-it` that waits for a PRESS: the item is open and waits on the owner again, once; after the press it sleeps. (The owner, the same evening: "anything that requires user action
+  (including ack), should be (1)".) That is an answer to their typed words, or one whose file says `ack: true` (`done --result --ack`: it could not be done). It counts everywhere a question counts, stands
+  after the questions, and makes no extra buzz (`worthABuzz` in `plugins/agenda/daemon/lib/buzz-policy.ts`).
+- It is any other `got-it` (the result of what they decided by a press, or `ack: false`, `done --result --no-ack`): it is written, and the item is open and waits on its FERRET. It is shown under Updates and on its topic, never counted as
   "needs you", never rung for, and the ferret is not reminded of it. The owner's answer stands once, on the round it was given to.
 - The question already answered is refused, also after a `got-it` in between (compared with the words that stood when they answered; words no longer kept are no proof, so it passes).
 - A SECOND item beside it is refused too (the near check, `daemon/lib/near.ts`): one the owner answered in the last three days, or one that sleeps, is compared with a new item of its ferret or on its
