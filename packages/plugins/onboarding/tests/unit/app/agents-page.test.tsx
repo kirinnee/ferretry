@@ -1157,8 +1157,9 @@ describe('a tool the page knows nothing about yet is never passed over in silenc
     const { calls } = await mountPage({ list: async () => [CLAUDE, CHECKING], recheckMs: 600_000 });
     await interact(() => box('codex').click());
     const before = calls.filter(call => call === 'commit:hold').length;
-    await interact(() => box('codex').click());
-    await interact(() => box('codex').click());
+    // The pick changes twice (Claude Code off, on) and Next stays held by the same one registration.
+    await interact(() => box('claude-code').click());
+    await interact(() => box('claude-code').click());
     expect(calls.filter(call => call === 'commit:hold').length).toBe(before);
     expect(held.save).not.toBeNull();
   });

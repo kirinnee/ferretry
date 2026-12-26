@@ -489,7 +489,7 @@ describe('what each row says: one fact, never a package manager', () => {
     const tools = ['codex', 'agy', 'copilot'].map(key => ({
       key,
       label: key,
-      install: { found: false, reason: 'not here' },
+      install: { found: true, version: '1' },
       ...(key === 'agy' ? { signIn: 'machine' } : {}),
     })) as unknown as readonly Harness[];
     const needs = { stage: 'needs-sign-in', install: null };
@@ -497,6 +497,9 @@ describe('what each row says: one fact, never a package manager', () => {
     expect(statusLine({ ticked: ['codex', 'agy', 'copilot'], others: {} }, [], tools, hosts, signsInHere)).toBe(
       '3 selected · codex and agy sign in next',
     );
+    // A tool that is not here, with no plan to install it, does not sign in next.
+    const gone = tools.map(tool => ({ ...tool, install: { found: false as const, reason: 'not here' } }));
+    expect(statusLine({ ticked: ['codex', 'agy'], others: {} }, [], gone, hosts, signsInHere)).toBe('2 selected');
   });
 });
 
