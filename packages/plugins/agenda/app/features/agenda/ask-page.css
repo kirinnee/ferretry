@@ -425,6 +425,61 @@
   min-width: 0;
   margin-top: auto;
 }
+/* ONE TO THREE ANSWERS RIGHT ON THE BOX: a phone shares its width between them, a big screen gives each the width of its words, at the left. */
+.fy-dock-answers {
+  display: flex;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 6px;
+  border: 0;
+}
+.fy-dock-answers[data-measure] {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.kt-btn.fy-dock-answer {
+  flex: 0 1 auto;
+  gap: var(--gap-sm);
+  min-width: 7.5rem;
+  max-width: 20rem;
+  height: 36px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.fy-dock-answer__label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-strong);
+}
+.fy-dock-answer__pick {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fy-dock-note:not(:empty) {
+  padding-block: var(--gap-xs);
+}
+/* What each answer means, in the item, when its button stands on the box. */
+.fy-ask-said {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fy-ask-said > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* The box says itself whom the reply goes to ("Reply to <ferret>…"). The ferret's model, effort and quota stay under it as in the chat (the owner, 2026-12-26). */
 .fy-ask-reply [data-about-ask='on'] {
   display: none;
@@ -459,6 +514,17 @@
   }
   .fy-ask-reply {
     padding: var(--gap-xs) var(--gap-sm);
+  }
+  /* 8 px between an answer and the box, so that nobody answers who means Send. */
+  .fy-dock-answers:not([data-measure]) {
+    padding-bottom: 8px;
+  }
+  .kt-btn.fy-dock-answer {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    height: 44px;
+    min-height: 44px;
   }
   /* THE MESSAGE BOX IS ONE LINE until somebody types: attach, the mic, the words and send in one row, however narrow the row. */
   .fy-ask-reply

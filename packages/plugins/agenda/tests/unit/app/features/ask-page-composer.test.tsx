@@ -157,6 +157,62 @@ const askAbout = async (root: HTMLElement): Promise<void> => {
   await interact(() => entry?.click());
 };
 
+describe('one to three answers stand on the message box', () => {
+  const dock = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-ask-reply] [data-dock-place="answers"]');
+  const inItem = (root: HTMLElement) => root.querySelectorAll('.fy-ask-sheet [data-answer]').length;
+
+  it('the buttons are there, my pick marked; the item says what each one means and has no button', async () => {
+    const { root } = await open(CHOICE);
+    expect([...(dock(root)?.querySelectorAll('button') ?? [])].map(each => each.textContent)).toEqual([
+      'Cloud',
+      'Home server, my pick',
+    ]);
+    expect(inItem(root)).toBe(0);
+    const said = [...root.querySelectorAll('[data-ask-said] > li')].map(each => each.textContent);
+    expect(said).toEqual(['CloudCosts 3 dollars.', 'Home serverMy pickIt is free.']);
+  });
+
+  it('one press answers, with the words in the box, exactly once', async () => {
+    const { root, posts, type } = await open(CHOICE);
+    await type('And please this week');
+    await click(root, '[data-dock-place="answers"] [data-answer="choice-1"]');
+    await spin();
+    expect(posts()).toHaveLength(1);
+    expect(JSON.stringify(posts()[0])).toContain('And please this week');
+  });
+
+  it('answers with nothing more to say than their label are not said twice', async () => {
+    const { root } = await open({ ...CHOICE, options: [{ label: 'Cloud' }, { label: 'Home server' }] });
+    expect(dock(root)).not.toBeNull();
+    expect(root.querySelector('[data-ask-said]')).toBeNull();
+    expect(root.querySelector('.fy-ask-sheet [data-ask-recommend]')?.textContent).toContain('Home server');
+  });
+
+  it('NEVER there: a permission, four answers, an answer that needs words, an item without its message box', async () => {
+    const cases: Record<string, Parameters<typeof full>[1]> = {
+      permission: { type: 'permission', title: 'Install the photo tool' },
+      four: { ...CHOICE, options: ['One', 'Two', 'Three', 'Four'].map(label => ({ label })) },
+      review: { type: 'review', title: 'Is the album right' },
+    };
+    for (const [name, over] of Object.entries(cases)) {
+      const { root } = await open(over);
+      expect(dock(root), name).toBeNull();
+      expect(inItem(root), name).toBeGreaterThan(1);
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+    }
+    const { root } = await open(CHOICE, undefined, { usable: false });
+    expect(dock(root)).toBeNull();
+    expect(inItem(root)).toBe(2);
+  });
+
+  it('gone when the item is answered', async () => {
+    const { root } = await open({ ...CHOICE, state: 'answered' });
+    expect(dock(root)).toBeNull();
+  });
+});
+
 describe('the composer under an open ask', () => {
   it('is that ferret’s own, for this ask, below the words, and there is no second text box', async () => {
     const { root, box } = await open(CHOICE);
