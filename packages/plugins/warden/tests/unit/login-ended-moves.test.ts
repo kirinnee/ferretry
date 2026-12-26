@@ -62,7 +62,7 @@ interface ApprovalRow {
   readonly askId: string;
   readonly raiseKey: string;
   readonly at: string;
-  readonly trigger: 'login_ended';
+  readonly trigger: 'login_ended' | 'rate_limited';
   rejected?: true;
   rejectedAt?: string;
 }
@@ -1987,18 +1987,53 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
       row.rejected = true;
       row.rejectedAt = iso(nowMs);
     };
-    return { rows, step, yes, answerYes, no, moves, told, last: () => last as Rig };
+    /** The owner's Yes to a question about `sessionId` that Asks holds for this end (made here when the Warden asked nothing: a question stood open). */
+    const yesToNewQuestion = async (sessionId: string, episode: string, nowMs: number) => {
+      const proposal: MoveProposal = {
+        sessionId,
+        from: 'claude-4-wrapper',
+        to: 'claude-2-wrapper',
+        trigger: 'login_ended',
+        episode,
+      };
+      const askId = `Y${String(rows.length + 1)}`;
+      rows.push({
+        sessionId,
+        from: proposal.from,
+        askId,
+        raiseKey: proposalKey(proposal) ?? '',
+        at: iso(nowMs - 1_000),
+        trigger: 'login_ended',
+      });
+      return await answerYes(proposal, askId, nowMs);
+    };
+    return { rows, step, yes, yesToNewQuestion, answerYes, no, moves, told, last: () => last as Rig };
   }
 
   /** The order faiga saw: the login ends, A is asked and the answer is No; it is signed in again and ends AGAIN; B is asked and the answer is Yes. */
-  async function faigasOrder() {
+  async function faigasOrder(options: { limit?: 'early' | 'late' | 'untimed' } = {}) {
     const s = scene();
     const first = await s.step(world(), NOW);
-    s.no('f0', NOW + 30_000);
+    if (options.limit !== undefined) {
+      // the question about A was about a usage LIMIT of this ferret, not about the end of the login
+      const row = s.rows.find(each => each.sessionId === 'f0') as { raiseKey: string; trigger: string };
+      row.raiseKey =
+        proposalKey({
+          sessionId: 'f0',
+          from: 'claude-4-wrapper',
+          to: 'claude-2-wrapper',
+          trigger: 'rate_limited',
+          episode: 'r1765200000',
+        }) ?? '';
+      row.trigger = 'rate_limited';
+    }
+    if (options.limit !== 'late') s.no('f0', NOW + 30_000);
+    if (options.limit === 'untimed')
+      delete (s.rows.find(each => each.sessionId === 'f0') as { rejectedAt?: string }).rejectedAt;
     await s.step(world(), NOW + 60_000);
     await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
     const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
-    return { s, first, again };
+    return { s, again, first };
   }
 
   it('should move A onto the login B was moved to, after "No" for end 1 and "Yes" for end 2', async () => {
@@ -2013,6 +2048,37 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
     should(new Set(s.moves.map(move => move.agent))).deepEqual(new Set([target]));
     // nobody was asked a second time
     should(s.rows.filter(row => row.raiseKey.includes('.e4')).map(row => row.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should let an EARLIER No to a usage-limit question give way: the login ends, B answers Yes, A moves too', async () => {
+    const { s, again } = await faigasOrder({ limit: 'early' });
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId).sort()).deepEqual(['f0', 'f1', 'f2']);
+  });
+
+  it('should keep a No to a usage-limit question given AFTER the Yes (the question stood open when the login ended)', async () => {
+    const { s } = await faigasOrder({ limit: 'late' });
+    await s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    s.no('f0', NOW + DAY + 45_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    // the one line under Recent actions was told for this end (while the question stood open), never silence
+    should(s.told.some(line => line.startsWith('f0|held|'))).be.true();
+  });
+
+  it('should keep a No to a usage-limit question whose time cannot be read, or is the very time of the Yes', async () => {
+    const untimed = await faigasOrder({ limit: 'untimed' });
+    await untimed.s.yes(untimed.again, 'f1', NOW + DAY + 30_000);
+    await untimed.s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(untimed.s.moves.map(move => move.sessionId)).not.containEql('f0');
+    const same = await faigasOrder({ limit: 'late' });
+    await same.s.yesToNewQuestion('f1', 'e4', NOW + DAY + 30_000);
+    same.s.no('f0', NOW + DAY + 30_000);
+    await same.s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    should(same.s.moves.map(move => move.sessionId)).not.containEql('f0');
   });
 
   it('should ask and move nothing when end 2 was not answered at all (the old No is not an answer)', async () => {
