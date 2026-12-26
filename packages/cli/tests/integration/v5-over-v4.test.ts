@@ -238,9 +238,13 @@ describe('the way back, per way of installing', () => {
   });
   it('should say, for a nix profile, rollback first and else remove and install the v4 tag', () => {
     const said = lines({ kind: 'nix-profile', element: 'ferretry' });
-    should(wayBackNote({ kind: 'nix-profile', element: 'ferretry' })).containEql('nix profile rollback');
-    should(said).containEql('nix profile remove ferretry');
-    should(said).containEql('nix profile install github:kirinnee/ferretry/v4.297.4');
+    should(wayBackNote({ kind: 'nix-profile', element: 'ferretry' })).containEql(
+      'nix --extra-experimental-features "nix-command flakes" profile rollback',
+    );
+    should(said).containEql('nix --extra-experimental-features "nix-command flakes" profile remove ferretry');
+    should(said).containEql(
+      'nix --extra-experimental-features "nix-command flakes" profile install github:kirinnee/ferretry/v4.297.4',
+    );
   });
   it('should say, for apt, to downgrade to the 4.297.4 deb (the way back seen to work), for dnf to downgrade to the rpm', () => {
     should(lines({ kind: 'system-package', manager: 'apt' })).containEql(
@@ -250,7 +254,9 @@ describe('the way back, per way of installing', () => {
   });
   it('should put the nix shell restart INSIDE the one command (a pasted second line would run outside that shell)', () => {
     const said = foreignHomeAnswer('S', { kind: 'nix-shell' } as Parameters<typeof wayBackLines>[0], 'fy');
-    should(said).containEql('  nix shell github:kirinnee/ferretry/v4.297.4 --command fy daemon restart');
+    should(said).containEql(
+      '  nix --extra-experimental-features "nix-command flakes" shell github:kirinnee/ferretry/v4.297.4 --command fy daemon restart',
+    );
     should(said.split('\n')).not.containEql('  fy daemon restart');
     should(said).containEql('end that line with `fy daemon install` instead of `fy daemon restart`');
   });
