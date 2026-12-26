@@ -86,6 +86,8 @@ export function InstallHarness({
   /** Pressed while the installer was busy: it starts by itself when the daemon is free, at most every {@link RETRY_MS}. */
   const [queued, setQueued] = useState(false);
   const lastTry = useRef(0);
+  /** The install ended well, or ended elsewhere: until the scan has answered again nothing says "Not on this computer yet" (the tool may be here). */
+  const [settling, setSettling] = useState(false);
   /** A refusal that is not an install ending (the machine changed, the connection said no): said above the button. */
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const onDone = useRef(onInstalled);
@@ -178,10 +180,11 @@ export function InstallHarness({
   useEffect(() => {
     // An install this card did not start has ended: the tool may be here now, and then the caller goes on.
     if (wasRunning.current && !mineRunning && ownRun.current) ownRun.current = false;
-    else if (wasRunning.current && !mineRunning)
-      void readPlan(true).then(next => {
-        if (next.kind === 'here') onDone.current(true);
-      });
+    else if (wasRunning.current && !mineRunning) setSettling(true);
+    void readPlan(true).then(next => {
+      setSettling(false);
+      if (next.kind === 'here') onDone.current(true);
+    });
     wasRunning.current = mineRunning;
   }, [mineRunning, readPlan]);
 
@@ -220,11 +223,14 @@ export function InstallHarness({
       }
     }
     barrier.current = feed?.sent() ?? 0;
+    // After a good answer the card keeps quiet until the scan has said whether the tool is here; a failure says its reason at once.
+    if (answer.kind === 'done') setSettling(true);
     fire({ type: 'answered', answer, now: Date.now() });
     inFlight.current = false;
     await feed?.poke();
     readSetupScanAhead(client);
     const now = await readPlan(true);
+    setSettling(false);
     onDone.current(now.kind === 'here');
   }, [client, feed, fire, harness, label, plan, readPlan]);
 
@@ -257,6 +263,12 @@ export function InstallHarness({
         role="status"
         data-install-reading=""
       >{`Looking at how to install ${label}…`}</p>
+    );
+  if (settling && plan.kind === 'runnable')
+    return (
+      <p className="m-0 text-cell text-muted" role="status" data-install-settling="">
+        Looking at this computer…
+      </p>
     );
   // Nothing to say about a tool that is here: a card draws only for a tool that is not (the caller is told when an install made it so).
   if (plan.kind === 'here') return null;
