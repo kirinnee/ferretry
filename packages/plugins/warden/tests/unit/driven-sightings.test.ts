@@ -354,6 +354,33 @@ describe('telling the owner and taking it back', () => {
     should(raised[0]).match(/\[masked\]/u);
   });
 
+  it('should mask a secret of two lines whole: the mask gets the raw words, not words with the line break turned into a space', async () => {
+    // Arrange: a made-up key file of two lines; the mask knows it only as it was written
+    const secret = 'FAKE-KEY-LINE-ONE-0123456789\nFAKE-KEY-LINE-TWO-0123456789';
+    const condition = `the deploy, with ${secret} in its env`;
+    const sessions = [view('d1', { status: 'waiting', waiting: { since: ago(120), until: ago(30), condition } })];
+    const raised: string[] = [];
+    const h = ports({}, []);
+
+    // Act
+    await tellDriven(
+      {
+        ...h.ports,
+        raise: async (_sessionId, notice) => {
+          raised.push(notice.why);
+          return true;
+        },
+        mask: async text => text.split(secret).join('[masked]'),
+      },
+      drivenSightings(sessions, NOW, options),
+    );
+
+    // Assert
+    should(raised).have.length(1);
+    should(raised[0]).not.match(/FAKE-KEY/u);
+    should(raised[0]).match(/\[masked\]/u);
+  });
+
   it('should leave the ferret own words out, and still tell, when the mask fails: nothing unmasked is ever told', async () => {
     // Arrange
     const sessions = [

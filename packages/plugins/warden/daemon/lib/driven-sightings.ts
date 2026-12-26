@@ -118,7 +118,7 @@ export function drivenSightings(
         kind,
         ...(wait?.since === undefined ? {} : { since: wait.since }),
         ...(wait?.until === undefined ? {} : { until: wait.until }),
-        ...(wait?.condition === undefined || wait.condition === '' ? {} : { condition: squeezed(wait.condition) }),
+        ...(wait?.condition === undefined || wait.condition === '' ? {} : { condition: wait.condition.slice(0, KEPT_BEFORE_MASK) }),
         ...(kind === 'peer_wait_unanswerable'
           ? {
               peer: wait?.peerName ?? wait?.peer ?? 'another ferret',
@@ -150,9 +150,6 @@ const REVIVE_STILL_TRYING_MS = 10 * 60_000;
 
 /** The most of the ferret's own words kept before they are masked: far past what is shown, so a cut here never reaches the shown part. */
 const KEPT_BEFORE_MASK = 4000;
-
-/** The ferret's own words for what it waits for, on one line and bounded. They are masked next, and only then cut for the notice. */
-const squeezed = (text: string): string => text.replace(/\s+/gu, ' ').trim().slice(0, KEPT_BEFORE_MASK);
 
 /** The words kept to a line, cut AFTER they are masked: a secret is masked whole, never cut first with its first part left standing. */
 const shortened = (text: string): string => {
