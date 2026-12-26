@@ -49,9 +49,9 @@ export function lineOf(view: ToolsView): string {
   const tickable = view.tools.some(row => isTickable(row) && row.need !== 'extra');
   const byHand = view.tools.some(row => row.state === 'missing' && !isTickable(row));
   if (tickable && byHand)
-    return 'Ferretry can get some of them for you. For the rest it shows the line to run in your own terminal.';
+    return 'Ferretry can get some of them for you. For the rest it shows one line to run in your own terminal.';
   if (tickable) return 'Ferretry gets them for you.';
-  return 'Ferretry cannot get these for you here. Each one has the line to run in your own terminal.';
+  return 'Ferretry cannot get these for you here. Copy the line below and run it in your own terminal.';
 }
 
 export const NEED_WORDS: Readonly<Record<ToolNeed, string>> = {
