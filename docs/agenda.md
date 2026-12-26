@@ -67,7 +67,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
   `lib/row-state.ts`), **and has a menu**: "…" at its end, a right-click or a held finger, the same in the Inbox, in a ferret's list and in the
   list above the message box (`features/agenda/row-menu.tsx`). It offers Open, the one-press answer where the row does not show it already,
   Later or Bring back now, Copy reference, Copy link and Not needed, and only what works for that row (`lib/row-acts.ts`). Nothing is read until
-  something is chosen. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
+  something is chosen. A list the device only holds (a locked machine) is read-only and its rows have no menu. Not needed asks once more with the title the item has at that moment, and closes only the version it read.
   A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
   "All done". While a ferret's own question is in its first minute (it becomes an item only after it) an empty **Needs an answer** says
   "A ferret just asked something. If it still needs you in a minute, it shows here." instead, and "Checking what needs you…" while that

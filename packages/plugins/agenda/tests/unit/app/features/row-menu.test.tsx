@@ -162,14 +162,20 @@ describe('what the menu offers', () => {
     expect(await offered('A5'), 'its own card has its own No').toEqual(['open', 'reference', 'link']);
   });
 
-  it('sends nothing for a list this device only held', async () => {
+  it('is nothing at all for a list this device only held: it is read-only, and a tap still opens an item', async () => {
     const first = await draw([row(1)]);
     await mounted?.unmount();
     first.world.daemon.hang = true;
     const Panel = createAgendaPanel(tableOf(first.world, DAEMON).runtime);
     mounted = await mountShell(<Panel {...({ subject: 'ferret-1' } as unknown as PanelProps)} />, AGENDA_SCREENS);
-    await more(mounted.container, 'A1');
-    expect(keys()).toEqual(['open', 'reference', 'link']);
+    const held = mounted.container.querySelector('[data-ask="A1"][data-held]');
+    expect(held?.querySelectorAll('button')).toHaveLength(1);
+    await interact(() =>
+      held?.querySelector('button')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+    );
+    expect(keys()).toEqual([]);
+    await click(mounted.container, '[data-ask="A1"] .fy-ask-row__open');
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-1/A1?from=chat`);
   });
 });
 

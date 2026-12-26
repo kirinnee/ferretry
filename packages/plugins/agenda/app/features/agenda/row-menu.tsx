@@ -9,6 +9,7 @@
  *   an agenda that has another title than its row by then is not put off: the owner has not seen it.
  * - **Not needed** is asked once more, under the row, with the title the item has NOW: it is read at the press, and closing it names the version
  *   that was read, so an item rewritten since refuses instead of being closed unseen.
+ * - A list this device only HELD (a locked machine) is read-only: its rows have no menu at all, a tap still opens one (owner ruling, 5.0).
  * - What the machine refuses, or nobody knows it took, is said under the row.
  */
 
@@ -62,12 +63,12 @@ export function useRowMenu({
   answerOf,
 }: {
   readonly runtime: AgendaRuntime;
-  /** The list is what this device held: nothing is sent for it until the machine has answered. */
+  /** The list is what this device held: its rows have no menu until the machine has answered. */
   readonly held: boolean;
   readonly onOpen: (row: AskRow) => void;
   /** The one-tap answer of a row, for a list whose rows do not carry it on their face. */
   readonly answerOf?: ((row: AskRow) => AskAnswer | undefined) | undefined;
-}): { readonly doorOf: (row: AskRow) => RowMenuDoor; readonly menu: ReactNode } {
+}): { readonly doorOf: (row: AskRow) => RowMenuDoor | undefined; readonly menu: ReactNode } {
   const daemon = runtime.connection.daemonId;
   const links = useAgendaLinks();
   const { touchAffected } = useInputModality();
@@ -142,8 +143,8 @@ export function useRowMenu({
     });
 
   const itemsFor = (row: AskRow): readonly ContextMenuItem[] => {
-    const acts = held ? undefined : rowActs(row);
-    const answer = held ? undefined : answerOf?.(row);
+    const acts = rowActs(row);
+    const answer = answerOf?.(row);
     const link = (): string => new URL(links.ask(daemon, boardOf(row), row.id), window.location.origin).href;
     return [
       { key: 'open', label: 'Open', onSelect: () => onOpen(row) },
@@ -156,8 +157,8 @@ export function useRowMenu({
               onSelect: () => void act(row, () => runtime.answers.give(daemon, row, answer.body(''))),
             },
           ]),
-      ...(acts?.back === true ? [{ key: 'back', label: 'Bring back now', onSelect: () => void later(row, null) }] : []),
-      ...(acts?.later === true
+      ...(acts.back ? [{ key: 'back', label: 'Bring back now', onSelect: () => void later(row, null) }] : []),
+      ...(acts.later
         ? [
             ...LATER_CHOICES.map((choice, index) => ({
               key: choice.key,
@@ -183,7 +184,7 @@ export function useRowMenu({
         onSelect: () => void copy(row, row.ref, `Copied ${row.ref}.`),
       },
       { key: 'link', label: 'Copy link', onSelect: () => void copy(row, link(), 'Link copied.') },
-      ...(acts?.notNeeded === true
+      ...(acts.notNeeded
         ? [
             {
               key: 'not-needed',
@@ -235,6 +236,7 @@ export function useRowMenu({
 
   return {
     doorOf: row => {
+      if (held) return undefined;
       rows.current.set(row.id, row);
       const isOpen = at?.row.id === row.id;
       return {
@@ -267,7 +269,7 @@ export function useRowMenu({
         ariaLabel="What to do with this item"
         items={at === null ? [] : itemsFor(at.row)}
         onClose={() => setAt(null)}
-        open={at !== null}
+        open={at !== null && !held}
         touch={touchAffected}
         triggerRef={trigger}
       />
