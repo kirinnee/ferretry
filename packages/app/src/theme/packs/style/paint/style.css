@@ -105,11 +105,16 @@
   background: transparent;
 }
 
-/* The step pages' stuck foot (a page taller than the window, as with the keyboard open) fills the page colour inside the column, a
-   flat block with hard edges on the painted page. The same fill and the line above it, carried out to the window's edges at any
-   width (an image border 100vw wide on each side; it paints, it takes no room, so nothing scrolls sideways). */
+/* The step pages' stuck foot (only while the body really reaches under it) is a veil over the painting, never a plain block: the page colour
+   at 84% and the line above it, carried out to the window's edges at any width (an image border 100vw wide on each side; it paints, it
+   takes no room, so nothing scrolls sideways). The painting goes on under it, as under the text veil of the chat. */
 [data-style='paint'] .fy-spf__footer[data-stuck='true']:where(:not([data-swatch]:not([data-style='paint']) *)) {
-  border-image: linear-gradient(var(--border) 0 1px, var(--spf-fill, var(--bg)) 1px) 0 fill / 0 / 0 100vw;
+  /* ONE veil, from edge to edge: only the border image paints it (the frame's own fill, inside the column, would lay a second half-clear
+     layer there and leave the column a paler block). */
+  background: transparent;
+  border-image:
+    linear-gradient(var(--border) 0 1px, color-mix(in srgb, var(--spf-fill, var(--bg)) 84%, transparent) 1px) 0 fill /
+    0 / 0 100vw;
 }
 
 /* The message above Next on a phone lies OVER the page: in Paint it is a card like the choices above it (their ground, edge and
