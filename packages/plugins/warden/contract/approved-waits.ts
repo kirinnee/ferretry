@@ -8,7 +8,7 @@ import { z } from 'zod';
 export const APPROVED_WAIT_MINUTES = 60;
 
 /** One owner's Yes that waits for the jobs of a ferret to end: what the move is, and which step it has reached. */
-export const ApprovedWaitSchema = z.strictObject({
+const ApprovedWaitSchema = z.strictObject({
   /** When the owner pressed Yes (epoch ms): the 60 minutes count from here. */
   at: z.number().int().nonnegative(),
   /** The approval that was answered: it is closed once the Yes has been taken, so the move is checked against THIS one. */
@@ -26,7 +26,7 @@ export const ApprovedWaitSchema = z.strictObject({
 export type ApprovedWait = z.infer<typeof ApprovedWaitSchema>;
 
 /** A Yes that ran out without a move: the next question about the same episode is a NEW one (a closed one is never asked again). */
-export const WaitRanOutSchema = z.strictObject({
+const WaitRanOutSchema = z.strictObject({
   /** The episode the Yes was given for, without the counter. */
   episode: z.string().min(1),
   /** When it ran out (epoch ms): the next question says so for a day, then forgets it. */
@@ -36,9 +36,8 @@ export const WaitRanOutSchema = z.strictObject({
   /** The jobs that were still running, in the words the owner reads. */
   jobs: z.string().max(240).optional(),
 });
-export type WaitRanOut = z.infer<typeof WaitRanOutSchema>;
 
-export const ApprovedWaitsFileSchema = z.strictObject({
+const ApprovedWaitsFileSchema = z.strictObject({
   format: z.literal(1),
   /** By ferret id. */
   waits: z.record(z.string(), ApprovedWaitSchema),

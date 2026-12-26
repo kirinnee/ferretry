@@ -219,15 +219,12 @@ const withMove = (memory: AutoMoveMemory, sessionId: string, atMs: number): Auto
   }));
 
 /** The same without ONE count made at `at` (the last such), everything else of the entry as it is. */
-const withoutMove = (memory: AutoMoveMemory, sessionId: string, at: string): AutoMoveMemory => {
-  const place = sessionMemory(memory, sessionId).moves.lastIndexOf(at);
-  return place < 0
-    ? memory
-    : withSession(memory, sessionId, entry => ({
-        ...entry,
-        moves: entry.moves.filter((_each, index) => index !== place),
-      }));
-};
+const withoutMove = (memory: AutoMoveMemory, sessionId: string, at: string): AutoMoveMemory =>
+  withSession(memory, sessionId, entry => {
+    // No such count (-1) takes nothing out.
+    const place = entry.moves.lastIndexOf(at);
+    return { ...entry, moves: entry.moves.filter((_each, index) => index !== place) };
+  });
 
 /**
  * What this carry-out answers is written by its caller over the whole ledger, so the answer must hold what is stored NOW for every
@@ -1765,7 +1762,7 @@ export class WardenAutoMoveService {
    * The owner's Yes met a running background job: it is written to the file of waiting Yes BEFORE the Yes is answered (a Yes that cannot
    * be written is refused as ever, and the approval stays open), and the move is made by a later look once the jobs are gone.
    */
-  private async waitForJobs(
+  private async holdYesForJobs(
     subject: AutoMoveSubject,
     memory: AutoMoveMemory,
     nowMs: number,
@@ -2319,7 +2316,7 @@ export class WardenAutoMoveService {
       if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false) {
         // The owner's Yes is not thrown away: it waits for the jobs, for a fixed time counted from the click.
         if (approved && yes !== undefined && askId !== undefined && this.ports.waits !== undefined)
-          return await this.waitForJobs(subject, memory, nowMs, target, because, askId, jobs, yes);
+          return await this.holdYesForJobs(subject, memory, nowMs, target, because, askId, jobs, yes);
         return await heldCause(
           'jobs',
           `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
