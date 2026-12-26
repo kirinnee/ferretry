@@ -5,7 +5,7 @@ import { ticksComment } from '../../../cli/lib/agenda-doc.ts';
 import { ItemDocumentSchema, pageOf, projectItem } from '../../../contract/v2/index.ts';
 import manifest from '../../../manifest.ts';
 
-const FILE = `topic: A12
+const FILE = `topic: T12
 title: Three jobs on the frame
 type: todo
 about: The frame needs three jobs.
@@ -68,7 +68,7 @@ describe('fy agenda add --file (one door)', () => {
     expect(t.err.join('')).toContain('needs `type:`');
     // An item names no topic of necessity (with topics off there is none): the refusal sends no ferret after one.
     expect(t.err.join('')).not.toContain('newTopic');
-    expect(t.err.join('')).not.toContain('topic: A12');
+    expect(t.err.join('')).not.toContain('topic: T12');
     expect(t.err.join('')).toContain('under 45 characters');
     expect(t.calls).toEqual([]);
   });
@@ -184,7 +184,7 @@ describe('fy agenda show --yaml of an item', () => {
       reply: route => (route === 'GET /v1/agendas/:id' ? read : undefined),
     });
     expect(await named.verb('agenda show <id>', ['A13'], { yaml: true })).toBe(0);
-    expect(named.out.join('')).toMatch(/^topic: A12$/mu);
+    expect(named.out.join('')).toMatch(/^topic: T12$/mu);
   });
 
   test("the ferret gets the item file with his ticks as a comment, when today's document read refuses an agenda", async () => {
@@ -238,9 +238,15 @@ describe('fy agenda show --yaml of an item', () => {
 });
 
 describe('a topic in an item’s file', () => {
-  test('topic: T12, "#T12" and ^A12 are the topic kept as A12', async () => {
-    for (const typed of ['T12', '"#T12"', '^A12', 'A12']) {
-      const t = rig({ file: FILE.replace('topic: A12', `topic: ${typed}`) });
+  test('topic: T12 and "#T12" are the topic kept as A12; A12 and ^A12 are none, and the cure is said', async () => {
+    for (const typed of ['A12', '^A12']) {
+      const t = rig({ file: FILE.replace('topic: T12', `topic: ${typed}`) });
+      expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(1);
+      expect(t.err.join('')).toContain(`"${typed}" is no topic: write it like T12`);
+      expect(t.calls).toEqual([]);
+    }
+    for (const typed of ['T12', '"#T12"']) {
+      const t = rig({ file: FILE.replace('topic: T12', `topic: ${typed}`) });
       expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(0);
       expect(t.calls[0]?.body).toMatchObject({ item: { topic: 'A12' } });
     }

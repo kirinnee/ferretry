@@ -65,7 +65,7 @@ describe('fy topic tasks', () => {
     expect(out[0]).toContain('2 open · 0 closed · 2 in all');
     expect(out[0]).toContain('&F1 [work] First — helper  waits: build-after &F9, which?, access');
     expect(out[0]).toContain('&F2 [new] Second');
-    await controller.tasks('A1', true);
+    await controller.tasks('T1', true);
     expect(JSON.parse(out[1]!).top).toEqual(['F1', 'F2']);
     expect(await refusal(controller.tasks('topic', false))).toContain('"topic" is no topic: write it like T12');
   });
@@ -104,8 +104,8 @@ describe('fy board decisions', () => {
   test('says when there are none, on a topic or not', async () => {
     const { controller, out } = rig();
     await controller.decisions(undefined, false);
-    await controller.decisions('A1', false);
-    await controller.decisions('A1', true);
+    await controller.decisions('T1', false);
+    await controller.decisions('T1', true);
     expect(out).toEqual([
       'no owner decisions are open',
       'no owner decisions are open on #T1',
@@ -118,7 +118,7 @@ describe('fy board decisions', () => {
 describe('fy topic split', () => {
   test('raises ONE agenda: the title, the tasks that would move, Split / Not now and a recommendation', async () => {
     const { controller, raised, out } = rig();
-    await controller.split('A1', ['&F1', 'f2', 'F1'], {
+    await controller.split('T1', ['&F1', 'f2', 'F1'], {
       title: 'Small topic',
       why: 'It has grown two themes.',
       json: false,
@@ -142,12 +142,12 @@ describe('fy topic split', () => {
     expect(agenda.whereWeAre).toContain('2 tasks are open');
     expect(out[0]).toContain('asked the owner (^A5)');
     expect(out[0]).toContain('fy topic move T1 &F1 &F2 --to <new topic> --agenda A5');
-    await rig().controller.split('A1', ['F1'], { title: 'Small topic', why: 'x', json: true });
+    await rig().controller.split('T1', ['F1'], { title: 'Small topic', why: 'x', json: true });
   });
 
   test('prints JSON when asked', async () => {
     const { controller, out } = rig();
-    await controller.split('A1', ['F1'], { title: 'Small topic', why: 'x', json: true });
+    await controller.split('T1', ['F1'], { title: 'Small topic', why: 'x', json: true });
     expect(JSON.parse(out[0]!)).toEqual({
       agenda: 'A5',
       title: splitAgendaTitle('Big topic', 'Small topic'),
@@ -157,7 +157,7 @@ describe('fy topic split', () => {
 
   test('asks the owner once: the same suggestion still open is not raised again', async () => {
     const { controller, raised, out } = rig({ open: [splitAgendaTitle('Big topic', 'Small topic')] });
-    await controller.split('A1', ['F1'], { title: 'Small topic', why: 'x', json: false });
+    await controller.split('T1', ['F1'], { title: 'Small topic', why: 'x', json: false });
     expect(raised).toEqual([]);
     expect(out[0]).toContain('already asked');
   });
@@ -165,14 +165,14 @@ describe('fy topic split', () => {
   test('refuses before it asks: no tasks, no title, no reason, a task that is not a top task, a suggestion the daemon would refuse', async () => {
     const { controller, raised } = rig();
     const words = { title: 'Small topic', why: 'x', json: false };
-    expect(await refusal(controller.split('A1', [], words))).toContain('name the top tasks');
-    expect(await refusal(controller.split('A1', ['F1'], { ...words, title: undefined }))).toContain('--title');
-    expect(await refusal(controller.split('A1', ['F1'], { ...words, title: '  ' }))).toContain('--title');
-    expect(await refusal(controller.split('A1', ['F1'], { ...words, why: undefined }))).toContain('--why');
-    expect(await refusal(controller.split('A1', ['F1'], { ...words, why: ' ' }))).toContain('--why');
-    expect(await refusal(controller.split('A1', ['F7'], words))).toContain('&F7 is not a top task of #T1');
-    expect(await refusal(controller.split('A1', ['nonsense'], words))).toContain('expected a task id');
-    expect(await refusal(controller.split('A1', ['F1'], { ...words, why: 'x'.repeat(3000) }))).toContain('not usable');
+    expect(await refusal(controller.split('T1', [], words))).toContain('name the top tasks');
+    expect(await refusal(controller.split('T1', ['F1'], { ...words, title: undefined }))).toContain('--title');
+    expect(await refusal(controller.split('T1', ['F1'], { ...words, title: '  ' }))).toContain('--title');
+    expect(await refusal(controller.split('T1', ['F1'], { ...words, why: undefined }))).toContain('--why');
+    expect(await refusal(controller.split('T1', ['F1'], { ...words, why: ' ' }))).toContain('--why');
+    expect(await refusal(controller.split('T1', ['F7'], words))).toContain('&F7 is not a top task of #T1');
+    expect(await refusal(controller.split('T1', ['nonsense'], words))).toContain('expected a task id');
+    expect(await refusal(controller.split('T1', ['F1'], { ...words, why: 'x'.repeat(3000) }))).toContain('not usable');
     expect(raised).toEqual([]);
   });
 });
@@ -180,15 +180,15 @@ describe('fy topic split', () => {
 describe('fy topic move', () => {
   test('moves the tasks to --to, naming the agenda when a ferret does it', async () => {
     const { controller, moved, out } = rig();
-    await controller.move('A1', ['F1', 'F2'], { to: 'a2', agenda: 'A5', json: false });
-    await controller.move('A1', ['F1'], { to: 'A2', agenda: undefined, json: true });
+    await controller.move('T1', ['F1', 'F2'], { to: 't2', agenda: 'A5', json: false });
+    await controller.move('T1', ['F1'], { to: 'T2', agenda: undefined, json: true });
     expect(moved).toEqual([
       ['A1', { to: 'A2', tasks: ['F1', 'F2'], agenda: 'A5' }],
       ['A1', { to: 'A2', tasks: ['F1'] }],
     ]);
     expect(out[0]).toBe('moved &F1 &F2 from #T1 to #T2');
     expect(JSON.parse(out[1]!).moved).toEqual(['F1']);
-    expect(await refusal(controller.move('A1', ['F1'], { to: undefined, agenda: undefined, json: false }))).toContain(
+    expect(await refusal(controller.move('T1', ['F1'], { to: undefined, agenda: undefined, json: false }))).toContain(
       '--to T13',
     );
   });

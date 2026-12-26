@@ -83,7 +83,7 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
 }
 
 const AGENDA_FILE =
-  'title: Spec ready\ntopic: A1\npremise: Done.\nwhereWeAre: Waiting.\nrounds:\n  - { action: { type: got-it }, after: Closed. }\n';
+  'title: Spec ready\ntopic: T1\npremise: Done.\nwhereWeAre: Waiting.\nrounds:\n  - { action: { type: got-it }, after: Closed. }\n';
 
 describe('the agenda put of a file made by hand', () => {
   test('agenda put strips only the read-only reply and refuses a misspelled round field by name', async () => {
@@ -99,10 +99,10 @@ describe('the agenda put of a file made by hand', () => {
 
 describe('fy topic agenda', () => {
   test('new, show and put', async () => {
-    const put = `etag: A2.v1\nagenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds:\n    - action: { type: got-it }\n      after: x\n      reply: { at: "2026-12-17T00:00:00.000Z", by: host, answer: { effect: done } }\n    - action: { type: got-it }\n      after: y\n`;
+    const put = `etag: A2.v1\nagenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAre: W\n  rounds:\n    - action: { type: got-it }\n      after: x\n      reply: { at: "2026-12-17T00:00:00.000Z", by: host, answer: { effect: done } }\n    - action: { type: got-it }\n      after: y\n`;
     const r = run({
       'a.yaml': AGENDA_FILE,
-      'w.yaml': `agenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n`,
+      'w.yaml': `agenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n`,
       'p.yaml': put,
     });
     expect(await r.verb('topic agenda new', [], { file: 'a.yaml' })).toBe(0);
@@ -125,7 +125,7 @@ describe('fy topic agenda', () => {
     expect(await r.verb('topic agenda put <id>', ['A2'], { file: 'p.yaml' })).toBe(1);
     expect(r.err[0]).toContain('not a valid document');
     const other = run({
-      'p.yaml': 'etag: A2.v1\nagenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ 3 ]\n',
+      'p.yaml': 'etag: A2.v1\nagenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAre: W\n  rounds: [ 3 ]\n',
     });
     expect(await other.verb('topic agenda put <id>', ['A2'], { file: 'p.yaml' })).toBe(1);
   });
@@ -139,6 +139,13 @@ describe('fy topic agenda', () => {
     );
     const bodies = r.calls.map(call => (call.init as { body: { reply: unknown } }).body.reply);
     expect(bodies).toEqual([{ type: 'later' }, { type: 'later', until: '2027-02-01T00:00:00.000Z' }]);
+  });
+
+  test('a form’s own field may be called topic: its value is an answer, never read as a topic', async () => {
+    const r = run({ 'v.yaml': 'topic: Cars\n' });
+    expect(await r.verb('topic agenda answer <id>', ['A2'], { etag: 'A2.v1', values: 'v.yaml' })).toBe(0);
+    const reply = (r.calls.at(-1) as { init: { body: { reply: unknown } } }).init.body.reply;
+    expect(reply).toEqual({ type: 'form', values: { topic: 'Cars' } });
   });
 
   test('a pick-many reply is a list of the options picked, sent as a list', async () => {
@@ -181,7 +188,7 @@ describe('fy topic agenda', () => {
 /** `fy agenda doc …`: the same five verbs under `fy agenda`, for when `fy topic` is off; each says the name it was run by. */
 describe('fy agenda doc', () => {
   const put =
-    'etag: A2.v1\nagenda:\n  title: A\n  topic: A1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n';
+    'etag: A2.v1\nagenda:\n  title: A\n  topic: T1\n  premise: P\n  whereWeAre: W\n  rounds: [ { action: { type: got-it }, after: x } ]\n';
 
   test('runs the same calls as fy topic agenda and prints its own name in what it says', async () => {
     const r = run({ 'a.yaml': AGENDA_FILE, 'p.yaml': put });

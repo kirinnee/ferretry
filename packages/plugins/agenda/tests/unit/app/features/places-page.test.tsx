@@ -297,6 +297,20 @@ describe('Requests', () => {
     expect(calledOn(world, 'POST /v1/requests/:id/later')).toEqual([]);
   });
 
+  it('says which ferret a Request is for when the machine raised it ABOUT that ferret and named no other', async () => {
+    const about = { kind: 'ferret', ref: 'ferret-1' } as const;
+    const { root } = await draw({
+      open: [
+        row(7, { title: 'Use the secret once?', raisedBy: 'daemon', from: undefined, about, request: 'own' }),
+        row(8, { title: 'A note about it', type: 'agenda', raisedBy: 'daemon', from: undefined, about }),
+      ],
+    });
+    expect(root.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(
+      /^Ferret-1 · (now|\d+[smhd])$/u,
+    );
+    expect(root.querySelector('[data-ask="A8"] .fy-ask-row__from')?.textContent).toBe('Ferret-1');
+  });
+
   it('puts one off, takes it back and puts it away by its own doors, whatever kind of ask it is', async () => {
     const ended = row(7, { title: 'Sign in Work again', type: 'notice', request: 'own', putAway: true });
     const lists = { open: [ended] as readonly AskRow[] };
@@ -381,6 +395,9 @@ describe('Requests', () => {
     expect(fold?.querySelector('[data-ask="A7"]')).not.toBeNull();
     expect(fold?.querySelector('[data-ask="A7"] [data-request-clock]')?.textContent).toMatch(/(^|· )Back \d/u);
     expect(titles(root, 'inbox')).toEqual([]);
+    // Later's number counts it, and the list under it does not say nothing is put away while it is.
+    expect(root.querySelector('[data-inbox-filter="later"]')?.textContent).toBe('Later 1');
+    expect(root.textContent).not.toContain('Nothing is put away for later.');
   });
 });
 

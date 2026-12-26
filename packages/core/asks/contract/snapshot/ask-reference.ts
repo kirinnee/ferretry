@@ -27,7 +27,7 @@ const LEADING_SIGIL = new RegExp(`^(?:\\?|${ASK_REFERENCE_SIGIL_CLASS})`, 'u');
 
 /**
  * How a TOPIC is cited: `#T12` (owner, 26 Dec 2026: "topic should use a different sigil"). A topic is kept among the asks under an ask's
- * number, so `#T12` IS `A12`: nothing is stored or sent differently, and an old `^A12` in a text still names the same topic.
+ * number, so `#T12` IS `A12` in the store and on the wire. In a text and in a command only `#T12` names it: `^A12` is an item's sign.
  */
 export const TOPIC_REFERENCE_SIGIL = '#';
 
@@ -49,14 +49,13 @@ export const askIdOfTopicReference = (value: string): string | undefined => {
 const TOPIC_WORD_HELP =
   'write it like T12, without the sign, or put it in quotes: "#T12" (a shell drops a bare # and all behind it)';
 
-/** What a person typed as an ask id, minus its sigil: `^A3`, the legacy `!A3` or the older `?A3` all read as `A3`, and a topic's `#T3` or `T3` too. */
-export const stripAskReferenceSigil = (value: string): string =>
-  askIdOfTopicReference(value) ?? value.trim().replace(LEADING_SIGIL, '');
+/** What a person typed as an ask id, minus its sigil: `^A3`, the legacy `!A3` or the older `?A3` all read as `A3`. */
+export const stripAskReferenceSigil = (value: string): string => value.trim().replace(LEADING_SIGIL, '');
 
-/** The topic a command names (`T12`, `"#T12"`, `A12`, `^A12`, small letters too) as its id. None, or another word, is refused: it is never guessed. */
+/** The topic a command names (`T12`, `"#T12"`, small letters too) as its id. None, or another word (also `A12`), is refused: it is never guessed. */
 export const requireTopicId = (word: string | undefined): string => {
   const said = word?.trim() ?? '';
-  const id = stripAskReferenceSigil(said.toUpperCase());
-  if (/^A[1-9][0-9]{0,14}$/u.test(id)) return id;
+  const id = askIdOfTopicReference(said.toUpperCase());
+  if (id !== undefined && id.length <= 16) return id;
   throw new Error(`${said === '' ? 'no topic is named' : `"${said}" is no topic`}: ${TOPIC_WORD_HELP}`);
 };

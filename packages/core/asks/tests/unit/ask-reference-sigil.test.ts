@@ -64,20 +64,19 @@ describe('every source file under packages/', () => {
 });
 
 describe('a topic’s own sign', () => {
-  it('should write #T12 for the topic kept as A12, and read it back with or without the sign', () => {
+  it('should write #T12 for the topic kept as A12, and be no other spelling of an ask', () => {
     should(topicReference('A12')).equal('#T12');
-    for (const typed of ['#T12', 'T12', ' #T12 ', 'A12', '^A12', '!A12'])
-      should(stripAskReferenceSigil(typed)).equal('A12');
+    should(stripAskReferenceSigil('T12')).equal('T12');
     should(askIdOfTopicReference('T12')).equal('A12');
     for (const other of ['A12', '#A12', '#t12', '#T0', '#T012', 'T', '#F12'])
       should(askIdOfTopicReference(other)).be.undefined();
   });
 
   it('should take a topic in a command in every spelling, small letters too, and refuse none and nonsense with the cure', () => {
-    for (const typed of ['T12', '#T12', 't12', 'A12', 'a12', '^A12']) should(requireTopicId(typed)).equal('A12');
+    for (const typed of ['T12', '#T12', 't12', ' #T12 ']) should(requireTopicId(typed)).equal('A12');
     for (const none of [undefined, '', '  '])
       should(() => requireTopicId(none)).throw(/^no topic is named: write it like T12, without the sign/u);
-    for (const wrong of ['F12', 'topic', 'T0', 'T12x'])
+    for (const wrong of ['A12', 'a12', '^A12', '!A12', 'F12', 'topic', 'T0', 'T12x', `T${'1'.repeat(16)}`])
       should(() => requireTopicId(wrong)).throw(/is no topic: write it like T12/u);
   });
 });

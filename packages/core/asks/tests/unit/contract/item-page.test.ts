@@ -295,7 +295,7 @@ describe('what a ferret is refused for, in a sentence that names the field and t
   test('the topic is named at most once; whether one must be named is the daemon\u2019s to say, and a page of a topic needs one', () => {
     expect(problem({ topic: undefined })).toBe('ACCEPTED');
     expect(problem({ topic: undefined, tabs: [{ id: 'plan', 'from-topic': 'plan' }] })).toContain(
-      'it needs `topic: A12`',
+      'it needs `topic: T12`',
     );
     expect(problem({ newTopic: 'Another' })).toContain('not both');
   });

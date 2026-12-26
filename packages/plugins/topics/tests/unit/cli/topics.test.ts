@@ -98,22 +98,22 @@ describe('fy topic', () => {
 
   test('show prints the topic, or the very file put takes back', async () => {
     const r = run();
-    expect(await r.verb('topic show <id>', ['A1'], {})).toBe(0);
+    expect(await r.verb('topic show <id>', ['T1'], {})).toBe(0);
     expect(JSON.parse(r.out[0] as string)).toMatchObject({ id: 'A1' });
-    expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
+    expect(await r.verb('topic show <id>', ['T1'], { yaml: true })).toBe(0);
     expect(r.out[1]).toContain('etag: A1.v1');
     expect(r.out[1]).toContain('fy topic put T1 --file');
   });
 
   test('put sends the whole document and says whether anything changed', async () => {
     const r = run({ 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' }, {});
-    expect(await r.verb('topic put <id>', ['A1'], { file: 'p.yaml' })).toBe(0);
+    expect(await r.verb('topic put <id>', ['T1'], { file: 'p.yaml' })).toBe(0);
     expect(r.out[0]).toContain('#T1 written (A1.v2)');
     const quiet = run(
       { 'p.yaml': 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n' },
       { 'PUT /v1/topics/:id': { etag: 'A1.v1', changed: false } },
     );
-    await quiet.verb('topic put <id>', ['A1'], { file: 'p.yaml' });
+    await quiet.verb('topic put <id>', ['T1'], { file: 'p.yaml' });
     expect(quiet.out[0]).toBe('#T1: no change');
   });
 
@@ -256,11 +256,11 @@ describe('fy topic ls inside a ferret', () => {
 describe('fy topic items', () => {
   test('lists what is on a topic, only in the state asked for', async () => {
     const r = run();
-    expect(await r.verb('topic items <id>', ['A1'], { state: 'open' })).toBe(0);
+    expect(await r.verb('topic items <id>', ['T1'], { state: 'open' })).toBe(0);
     expect(r.out[0]).toBe('A2  [open, got-it]  Spec');
     expect(r.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'open' });
     const empty = run({}, { 'GET /v1/agendas': { agendas: [] } });
-    await empty.verb('topic items <id>', ['A1'], {});
+    await empty.verb('topic items <id>', ['T1'], {});
     expect(empty.out[0]).toBe('no items');
     expect(empty.calls[0]?.init?.query).toEqual({ topic: 'A1' });
   });
@@ -270,14 +270,14 @@ describe('fy topic items', () => {
       {},
       { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'answered', action: 'got-it' }], next: 'A9' } },
     );
-    expect(await paged.verb('topic items <id>', ['A1'], { state: 'closed', before: 'A20' })).toBe(0);
+    expect(await paged.verb('topic items <id>', ['T1'], { state: 'closed', before: 'A20' })).toBe(0);
     expect(paged.calls[0]?.init?.query).toEqual({ topic: 'A1', state: 'closed', before: 'A20' });
     expect(paged.out[0]).toBe('A9  [answered, got-it]  Old\nmore: fy topic items T1 --state closed --before A9');
     const open = run(
       {},
       { 'GET /v1/agendas': { agendas: [{ id: 'A9', title: 'Old', state: 'open', action: 'got-it' }], next: 'A9' } },
     );
-    await open.verb('topic items <id>', ['A1'], {});
+    await open.verb('topic items <id>', ['T1'], {});
     // a walk with no state goes on with no state: a state added here would skip every item that is not in it
     expect(open.out[0]).toBe('A9  [open, got-it]  Old\nmore: fy topic items T1 --before A9');
   });
@@ -320,7 +320,7 @@ describe('fy topic show --changes', () => {
 
   test('says a topic written once has no earlier version, and reads nothing more', async () => {
     const r = run();
-    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
+    expect(await r.verb('topic show <id>', ['T1'], { changes: true })).toBe(0);
     expect(r.out.join('\n')).toBe('#T1 has no earlier version: it has been written once');
     expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics/:id']);
   });
@@ -333,7 +333,7 @@ describe('fy topic show --changes', () => {
         'GET /v1/topics/:id/previous': PREVIOUS,
       },
     );
-    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
+    expect(await r.verb('topic show <id>', ['T1'], { changes: true })).toBe(0);
     expect(r.out.join('\n')).toContain('#T1: changed since 2026-12-18T10:00:00.000Z');
     expect(r.out.join('\n')).toContain('## Premise\n\n- Old premise\n\n+ P');
   });
@@ -394,25 +394,25 @@ describe('fy topic show --changes', () => {
 test('owner shortcuts PUT the whole topic and preserve all other fields; ferrets are refused', async () => {
   const topic = { ...TOPIC_READ.topic, autonomy: 'ask', pinned: [{ id: 'idea', text: 'Keep it' }] };
   const owner = run({}, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } }, true);
-  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'own'])).toBe(0);
+  expect(await owner.verb('topic autonomy <id> <value>', ['T1', 'own'])).toBe(0);
   expect(owner.calls.at(-1)?.init?.headers?.['x-fy-topic-owner-write']).toBe('1');
   expect(owner.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic: { ...topic, autonomy: 'own' } });
-  expect(await owner.verb('topic pin <id> <text>', ['A1', 'Another idea'])).toBe(0);
+  expect(await owner.verb('topic pin <id> <text>', ['T1', 'Another idea'])).toBe(0);
   expect(owner.calls.at(-1)?.init?.body).toMatchObject({
     topic: { pinned: [topic.pinned[0], { text: 'Another idea' }] },
   });
-  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'idea'])).toBe(0);
+  expect(await owner.verb('topic unpin <id> <pin-id>', ['T1', 'idea'])).toBe(0);
   expect(owner.calls.at(-1)?.init?.body).toMatchObject({ topic: { pinned: [], autonomy: 'ask' } });
-  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'missing'])).toBe(1);
+  expect(await owner.verb('topic unpin <id> <pin-id>', ['T1', 'missing'])).toBe(1);
   expect(owner.err.at(-1)).toContain('no pinned suggestion');
-  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'yes'])).toBe(1);
+  expect(await owner.verb('topic autonomy <id> <value>', ['T1', 'yes'])).toBe(1);
   const agent = run();
   for (const [verb, value] of [
     ['topic autonomy <id> <value>', 'own'],
     ['topic pin <id> <text>', 'text'],
     ['topic unpin <id> <pin-id>', 'idea'],
   ])
-    expect(await agent.verb(verb as string, ['A1', value as string])).toBe(1);
+    expect(await agent.verb(verb as string, ['T1', value as string])).toBe(1);
   expect(agent.err.join(' ')).toContain("owner's");
   expect(agent.calls).toEqual([]);
 });
@@ -422,9 +422,9 @@ test('topic YAML carries answered autonomy and pins, and old topics stay unanswe
     const topic = { ...TOPIC_READ.topic, pinned: [], ...fields };
     const files: Record<string, string> = {};
     const r = run(files, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } });
-    expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
+    expect(await r.verb('topic show <id>', ['T1'], { yaml: true })).toBe(0);
     files['roundtrip.yaml'] = r.out[0] as string;
-    expect(await r.verb('topic put <id>', ['A1'], { file: 'roundtrip.yaml' })).toBe(0);
+    expect(await r.verb('topic put <id>', ['T1'], { file: 'roundtrip.yaml' })).toBe(0);
     expect(r.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic });
     if (!('autonomy' in fields)) expect(files['roundtrip.yaml']).not.toContain('autonomy:');
   }
@@ -459,8 +459,14 @@ describe('--new and --reason on fy topic new', () => {
 
 describe('how a command names a topic', () => {
   const FILE = 'etag: A1.v1\ntopic:\n  title: T\n  premise: P\n  tabs: []\n';
-  test('T1, "#T1" in quotes, A1 and ^A1 are the same topic', async () => {
-    for (const typed of ['T1', '#T1', 't1', 'A1', '^A1']) {
+  test('T1 and "#T1" in quotes are the same topic; A1 and ^A1 are none, and nothing is sent', async () => {
+    for (const typed of ['A1', '^A1']) {
+      const r = run({ 'p.yaml': FILE });
+      expect(await r.verb('topic put <id>', [typed], { file: 'p.yaml' })).toBe(1);
+      expect(r.err.join('')).toContain(`"${typed}" is no topic: write it like T12`);
+      expect(r.calls).toEqual([]);
+    }
+    for (const typed of ['T1', '#T1', 't1']) {
       const r = run({ 'p.yaml': FILE });
       expect(await r.verb('topic put <id>', [typed], { file: 'p.yaml' })).toBe(0);
       expect(r.calls.at(-1)?.init?.params).toEqual({ id: 'A1' });
