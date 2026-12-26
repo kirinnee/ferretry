@@ -6,7 +6,7 @@
 import type { InstallJob, ToolId, ToolsView, ToolWay } from '../../../contract/index.ts';
 import { nixFootWords, nixRow, passwordInstallLine } from '../host-tools/nix-words.ts';
 import type { Task } from './express-model.ts';
-import { initialTicks, sentenceNames } from '../host-tools/tools-model.ts';
+import { initialTicks, needsPassword, sentenceNames } from '../host-tools/tools-model.ts';
 
 /** "tmux, git and Chrome": a list in running text. */
 function andList(names: readonly string[]): string {
@@ -50,7 +50,7 @@ const WAYS: Readonly<Record<ToolsView['manager'], string | undefined>> = {
 };
 
 /** The way the read recommends, or the person's own choice; the system's manager where the read has no Nix part. */
-const viaOf = (view: ToolsView): ToolWay => {
+export const viaOf = (view: ToolsView): ToolWay => {
   // Follow the read's own `way` (a Mac says system there), never `fits` alone.
   const look = view.nix;
   return look === undefined ? 'system' : (look.chosen ?? look.way);
@@ -70,7 +70,7 @@ export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {
     via: viaOf(view),
     nixThere: view.nix?.there === true,
     chrome: ids.includes('chrome'),
-    asks: view.password !== undefined,
+    asks: needsPassword(view, ids, viaOf(view)),
   };
 }
 

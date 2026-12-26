@@ -78,7 +78,7 @@ export function AskPage({
     if (wasAsking.current && !asking && fieldOpen) fieldRef.current?.focus();
     wasAsking.current = asking;
   }, [asking, fieldOpen, fieldRef]);
-  const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
+  const runs = useMemo(() => whatRuns(view, plan.ids, plan.via), [view, plan.ids, plan.via]);
   const fromLine =
     plan.via === 'nix'
       ? passwordFromLine(

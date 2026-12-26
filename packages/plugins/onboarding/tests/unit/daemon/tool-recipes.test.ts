@@ -13,17 +13,15 @@ import {
 const RUNNABLE: readonly ToolManager[] = ['apt', 'dnf', 'brew'];
 
 describe('managerFor', () => {
-  test('apt first, then dnf; Homebrew only on a Mac; Nix only names a line; anything else is none', () => {
+  test('apt first, then dnf; Homebrew only on a Mac; Nix is a way beside them, not a manager; anything else is none', () => {
     expect(managerFor('linux', new Set(['apt-get', 'dnf']))).toBe('apt');
     expect(managerFor('linux', new Set(['dnf']))).toBe('dnf');
-    // NIX WINS: where Nix is there, apt, dnf and Homebrew are not used (Ubuntu with Nix, a Mac with Nix and brew)
-    expect(managerFor('linux', new Set(['apt-get', 'nix']))).toBe('nix');
-    expect(managerFor('linux', new Set(['dnf', 'nix']))).toBe('nix');
-    expect(managerFor('linux', new Set(['brew', 'nix']))).toBe('nix');
+    expect(managerFor('linux', new Set(['apt-get', 'nix']))).toBe('apt');
+    expect(managerFor('linux', new Set(['dnf', 'nix']))).toBe('dnf');
     expect(managerFor('linux', new Set())).toBe('none');
-    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('nix');
+    expect(managerFor('darwin', new Set(['brew', 'nix']))).toBe('brew');
     expect(managerFor('darwin', new Set(['brew']))).toBe('brew');
-    expect(managerFor('darwin', new Set(['nix']))).toBe('nix');
+    expect(managerFor('darwin', new Set(['nix']))).toBe('none');
     expect(managerFor('other', new Set(['apt-get']))).toBe('none');
   });
   test('only apt and dnf need root', () => {
@@ -119,7 +117,9 @@ describe('what a person runs by hand', () => {
     expect(byHandOf('none', 'tmux')).not.toContain('apt');
   });
   test('Nix gets a nix profile line and nothing is run for it', () => {
-    expect(byHandOf('nix', 'tmux')).toBe('nix profile install nixpkgs#tmux');
+    expect(byHandOf('nix', 'tmux')).toBe(
+      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux',
+    );
     expect(commandOf('nix', 'tmux')).toBeUndefined();
   });
   test('fonts: the package of each system, and by Nix the link that shows Chrome the profile’s fonts', () => {
@@ -128,7 +128,7 @@ describe('what a person runs by hand', () => {
     expect(byHandOf('apt', 'fonts')).toBe('sudo apt-get install -y fonts-liberation');
     expect(byHandOf('dnf', 'fonts')).toBe('sudo dnf install -y liberation-fonts');
     expect(byHandOf('nix', 'fonts')).toBe(
-      'nix profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix',
+      'nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#liberation_ttf && mkdir -p ~/.local/share/fonts && ln -sfn ~/.nix-profile/share/fonts ~/.local/share/fonts/nix',
     );
   });
   test('every tool has a non-empty line on every manager', () => {

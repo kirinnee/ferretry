@@ -65,8 +65,10 @@ import {
   planOf,
   stillInstalling,
   tmuxOf,
+  viaOf,
   workingIds,
 } from './express-tools.ts';
+import { needsPassword } from '../host-tools/tools-model.ts';
 import { AskPage, LinePage } from './tools-pages.tsx';
 import { type ExpressTools, useExpressTools } from './use-express-tools.ts';
 import { CHECKING, type StandingRow } from '../permissions/permissions-model.ts';
@@ -796,7 +798,7 @@ function Ready({
         }
         const job = read?.job;
         const refusedBy = job?.state === 'finished' ? job.refused : undefined;
-        const canAsk = read?.password !== undefined;
+        const canAsk = read !== undefined && needsPassword(read, ['tmux'], viaOf(read));
         const chosen = chosenOf(daemon);
         // Where a password would do, the person is asked for it (also after a late no or a restart, and in another tab):
         // the one line stands only after "Go on without it", a failure, a pause that still stands, or where no command exists.

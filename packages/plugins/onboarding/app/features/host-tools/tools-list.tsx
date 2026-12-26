@@ -47,6 +47,7 @@ import {
   listedRows,
   sourceOf,
   lineOf,
+  needsPassword,
   mainLabel,
   type Phase,
   phaseOf,
@@ -289,8 +290,10 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     return failedIds(finished).filter(hasCommand);
   }, [finished, pick, view]);
   /** The field (and its words and its two minutes) exist only where there is something to press. */
+  const askNeeded = view !== undefined && needsPassword(view, sendable, way);
   const fieldPossible =
     view?.password !== undefined &&
+    askNeeded &&
     !paused &&
     sendable.length > 0 &&
     (job === undefined || finished !== undefined) &&
@@ -299,6 +302,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The password is asked on a view of its own, AFTER the press (and again after a wrong password), in the same place as the list. */
   const askView =
     view?.password !== undefined &&
+    askNeeded &&
     !running &&
     !pressing &&
     sendable.length > 0 &&
@@ -377,14 +381,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The press: where sudo asks, it first shows the password view (the list stays as it was); where it asks nothing, it installs at once. */
   const request = useCallback(
     (ids: readonly ToolId[]): void => {
-      if (view?.password !== undefined && !askView) {
+      if (askNeeded && !askView) {
         setAsking(true);
         return;
       }
       setAsking(false);
       press(ids);
     },
-    [view, askView, press],
+    [askNeeded, askView, press],
   );
   // The words in the frame's heading (first run only).
   useEffect(() => {
@@ -468,7 +472,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     );
 
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked);
+  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked, way);
   /** The one line for the person's own terminal that does the same as the press. */
   const ownLine = byHandAll(view, pick);
   const missingAny = view.tools.some(row => row.state === 'missing');

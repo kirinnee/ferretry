@@ -6,8 +6,10 @@
  * Whether a tool is present is the SAME reading as the older `GET /v1/onboarding/host-tools` makes (`readHostTools`), so the two
  * never disagree; `gh` and `jq` are looked up by name in addition, and `fonts` is asked of the machine (`ToolsEnvironment.fonts`).
  */
-import type { ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
+import type { NixLook, ToolGet, ToolId, ToolManager, ToolRow, ToolState, ToolsView } from '../../contract/index.ts';
 import { type HostProbe, readHostTools } from './host-tools.ts';
+import { NIX_INSTALLERS } from './nix-pin.ts';
+import { fromOf, NIX_CHROMIUM_MB, NIX_PACKAGES, nixCarries, nixLinesOf, rootTextOf } from './nix-recipes.ts';
 import {
   byHandOf,
   commandOf,
@@ -41,6 +43,8 @@ export interface ToolsEnvironment {
   privilege(): Promise<Privilege>;
   /** The name of this computer and the user an install would run as: said above the password field, when there is one. */
   who?(): Promise<{ readonly computer: string; readonly user?: string }>;
+  /** What this computer says about Nix (Linux and Mac); absent where Nix has no part. Asked again at every read ("Check again"). */
+  nix?(chromeMissing: boolean): Promise<{ readonly look: NixLook; readonly download?: string } | undefined>;
   /** Linux only: whether this machine has any font a browser could draw text with. */
   fonts(): Promise<ToolState>;
 }
@@ -54,16 +58,11 @@ const HOST_ROW: Readonly<Partial<Record<ToolId, string>>> = {
   cloudflared: 'cloudflared',
 };
 
-/** The folder every Nix machine has: Nix counts as there even when the daemon's search path does not name its programs. */
-const NIX_STORE = '/nix/store';
-
 async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
   const found = await Promise.all(
     MANAGER_PROGRAMS.map(async program => ({ program, path: await probe.which(program).catch(() => undefined) })),
   );
-  const there = new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
-  if (await probe.isDirectory(NIX_STORE).catch(() => false)) there.add('nix');
-  return there;
+  return new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
 }
 
 /**
@@ -99,12 +98,66 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
   // sudo is asked about only when a root-needing install could run and something is missing: a read of a complete machine asks nothing.
   const privilege: Privilege =
     anyMissing && needsRoot(manager) ? await env.privilege().catch(() => 'unknown') : 'unknown';
+  const chromeMissing = states.some(entry => entry.id === 'chrome' && entry.state === 'missing');
+  const seen = anyMissing ? await env.nix?.(chromeMissing).catch(() => undefined) : undefined;
+  // The root lines of the way nix (for "What runs"): only where Nix has still to be installed, by apt or dnf; empty while Nix is there.
+  const rootText =
+    seen !== undefined &&
+    !seen.look.there &&
+    seen.look.fits &&
+    seen.download !== undefined &&
+    (manager === 'apt' || manager === 'dnf')
+      ? rootTextOf(manager, seen.download, NIX_INSTALLERS['linux-x64'])
+      : undefined;
+  const nix =
+    seen === undefined
+      ? undefined
+      : { ...seen.look, prelude: [...(rootText?.prelude ?? [])], end: [...(rootText?.end ?? [])] };
+  // Nix was THERE before: Chrome is then only OFFERED (never by itself). Where no system manager has Chrome, Chromium from Nix is offered.
+  const nixWay = nix?.way === 'nix';
   const tools: ToolRow[] = states.map(({ id, state }) => {
     const info = TOOL_INFO[id];
     const row = { id, label: info.label, use: info.use, need: info.need, state } as const;
-    return state === 'missing'
-      ? { ...row, get: getFor(manager, id, privilege), ...(manager === 'none' ? {} : { hand: byHandOf(manager, id) }) }
-      : row;
+    if (state !== 'missing') return row;
+    const from = fromOf(id, manager);
+    const sizeMb = id === 'chrome' && from.system === undefined ? { nix: NIX_CHROMIUM_MB } : undefined;
+    const offered = id === 'chrome' && ((nix?.there === true && nixWay) || from.system === undefined);
+    // Through Nix the command is the Nix lines of that tool (the same text that runs); a tool Nix does not carry keeps its system way.
+    const viaNix = nixWay && nixCarries(id) ? nixLinesOf(id) : undefined;
+    const nixGet =
+      nix === undefined
+        ? undefined
+        : viaNix !== undefined
+          ? {
+              command: viaNix.join('\n'),
+              from: [`${(NIX_PACKAGES[id] ?? []).join(' + ')} from Nix (nixpkgs, pinned by Ferretry)`],
+              // Nix itself still has to be installed: that is root work (a password where sudo asks).
+              root: nix.there !== true,
+            }
+          : (() => {
+              const sys = getFor(manager, id, privilege);
+              return 'command' in sys ? { command: sys.command, from: sys.from, root: needsRoot(manager) } : undefined;
+            })();
+    return {
+      ...row,
+      ...(nixGet === undefined ? {} : { nixGet }),
+      get:
+        viaNix === undefined
+          ? getFor(manager, id, privilege)
+          : {
+              command: viaNix.join('\n'),
+              from: [`${(NIX_PACKAGES[id] ?? []).join(' + ')} from Nix (nixpkgs, pinned by Ferretry)`],
+            },
+      // Nix there before us: the line to run by hand is the Nix line, never apt.
+      ...(nix?.there === true
+        ? { hand: byHandOf('nix', id) }
+        : manager === 'none'
+          ? {}
+          : { hand: byHandOf(manager, id) }),
+      from,
+      ...(sizeMb === undefined ? {} : { sizeMb }),
+      ...(offered ? { offered: true as const } : {}),
+    };
   });
   const handFirst = handFirstOf(manager);
   const asks =
@@ -116,6 +169,7 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
     ...(handFirst === undefined ? {} : { handFirst }),
     prelude: [...preludeOf(manager)],
     end: [...endOf(manager)],
+    ...(nix === undefined ? {} : { nix }),
     ...(asks ? { password: (await env.who?.()) ?? { computer: 'this computer' } } : {}),
   };
 }

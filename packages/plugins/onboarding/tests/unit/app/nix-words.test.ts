@@ -10,7 +10,7 @@ import {
   offLine,
   passwordFromLine,
 } from '../../../app/features/host-tools/nix-words.ts';
-import { initialTicks } from '../../../app/features/host-tools/tools-model.ts';
+import { initialTicks, needsPassword, whatRuns } from '../../../app/features/host-tools/tools-model.ts';
 
 const look = (more: Partial<NixLook> = {}): NixLook => ({
   there: false,
@@ -118,5 +118,25 @@ describe('nix words, a row that is only offered', () => {
     expect(passwordFromLine([row('git')], 'nix')).toBeUndefined();
     expect(nixRow('left-out', undefined).words).toBe('Nix was left out');
     expect(nixRow('left-out', 'apt').words).toBe('Nix was left out, so we use apt');
+  });
+});
+
+describe('the password is asked only where something runs as root', () => {
+  const pw = { computer: 'studio', user: 'anna' };
+  const nixRow = (id: string, root: boolean): ToolRow =>
+    row(id, { nixGet: { command: `nix ${id}`, from: [id], root } });
+  const v = (more: Partial<NixLook>, tools: ToolRow[]): ToolsView =>
+    view(look({ prelude: [], end: [], ...more } as Partial<NixLook>), tools, { password: pw } as Partial<ToolsView>);
+  it('asks for the system way, for Nix not there, and for a root row; not for Nix there with nothing as root', () => {
+    expect(needsPassword(v({}, [nixRow('git', false)]), ['git'], 'system')).toBe(true);
+    expect(needsPassword(v({ prelude: ['flock'] }, [nixRow('git', false)]), ['git'], 'nix')).toBe(true);
+    expect(needsPassword(v({ there: true }, [nixRow('git', false)]), ['git'], 'nix')).toBe(false);
+    expect(needsPassword(v({ there: true }, [nixRow('chrome', true)]), ['chrome'], 'nix')).toBe(true);
+    expect(needsPassword(view(look(), [row('git')]), ['git'], 'system')).toBe(false);
+  });
+  it('shows the Nix lines in What runs, empty before and after where Nix is there', () => {
+    const lines = whatRuns(v({ prelude: ['A'], end: ['Z'] }, [nixRow('git', false)]), ['git'], 'nix');
+    expect(lines?.lines).toBe('A\nnix git\nZ');
+    expect(whatRuns(v({ there: true }, [nixRow('git', false)]), ['git'], 'nix')?.lines).toBe('nix git');
   });
 });

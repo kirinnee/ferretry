@@ -66,6 +66,14 @@ export const ToolRowSchema = z.strictObject({
   get: ToolGetSchema.optional(),
   /** The ONE line for the person's own terminal that gets this tool (present on every missing tool); the page joins the ticked ones. */
   hand: z.string().min(1).optional(),
+  /**
+   * How this program is got in the way `nix`: the fixed command, where it comes from, and whether that needs root (and so a password).
+   * Present on every missing tool when the read has a `nix` look; the page decides what runs and whether to ask from THIS, never from `get`
+   * (which is the system way).
+   */
+  nixGet: z
+    .strictObject({ command: z.string().min(1), from: z.array(z.string().min(1)).min(1), root: z.boolean() })
+    .optional(),
   /** Where this program comes from under each way (Nix first). Present on every missing tool. */
   from: ToolFromSchema.optional(),
   /** Megabytes the program needs under each way, for the words ("about 2 GB"). Absent where not known. */
@@ -102,9 +110,15 @@ export const NixLookSchema = z.strictObject({
   half: z.strictObject({ began: z.boolean() }).optional(),
   fits: z.boolean(),
   reason: z.string().min(1).optional(),
+  /**
+   * The fixed lines of the ROOT part of the way `nix`, for "What runs": the lines before the tools' own lines (lock, own look, copy,
+   * checksum, installer, clean-up) and after them. BOTH EMPTY when Nix is there already: nothing then runs as root for it.
+   */
+  prelude: z.array(z.string()),
+  end: z.array(z.string()),
   /** What Ferretry would install: the pinned version and about how many megabytes (Nix itself plus its programs). */
   install: z.strictObject({ version: z.string().min(1), sizeMb: z.number().int().min(0) }),
-  /** The way a press uses unless the person unticks Nix: `nix` when it fits or is there, else `system`. */
+  /** The way a press uses unless the person changes it: `nix` where Nix is there already, or fits on Linux; `system` otherwise (a Mac too, until the person chooses `nix`). */
   way: ToolWaySchema,
   /** The person's own choice (the tick box), kept on this computer; absent until made. */
   chosen: ToolWaySchema.optional(),
@@ -192,10 +206,12 @@ export const byHandAll = (view: ToolsView, ids: readonly ToolId[]): string => {
   return lines.length === 0 ? '' : [...(view.handFirst === undefined ? [] : [view.handFirst]), ...lines].join(' ; ');
 };
 
-/** The tools the page ticks by itself: every required and recommended one that is missing, never an extra. */
+/** The tools the page ticks by itself: every required and recommended one that is missing, never an extra and never one that is only OFFERED. */
 export const preTicked = (view: ToolsView): readonly ToolId[] =>
   view.tools
-    .filter(row => row.state === 'missing' && row.need !== 'extra' && 'command' in (row.get ?? {}))
+    .filter(
+      row => row.state === 'missing' && row.need !== 'extra' && row.offered !== true && 'command' in (row.get ?? {}),
+    )
     .map(row => row.id);
 
 /** Whether the page shows itself in the first run: a required or recommended tool is missing. */

@@ -127,6 +127,23 @@ that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a devic
 says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
 turning it off asks for the passkey.
 
+**`fy pair` at a terminal asks ONE question and prints only the answer** (owner decision 2026-12-26: "it should ask do they need the
+code, QR or link and print accordingly"). The question is asked BEFORE the code is minted (it lives two minutes), so Ctrl-C leaves nothing
+behind: **1** a link, for a browser on this computer (Enter), **2** a QR code, for a phone's camera; another answer is asked once more, then
+the link. It asks only when stdin AND stdout are terminals and none of `--link --qr --code --open --large --host --worker` was given. The
+screen is then the link alone (or the QR with one line above it), ONE live line that says the code is a key (`Works once, and only for you.
+Waiting, 1:58 left`; with `--no-wait`: `Works once, and only for you, for 1:58.`), and the ending, which keeps the NAME the device chose
+(`<device> is paired with <computer>.`) because that is how the owner sees that a stranger used it. `--phone` and `--limited` keep ONE
+line, decided by what the daemon applied: "This device will not ask for a passkey." / "This device may only read and chat." Choosing QR
+never makes it a phone (that would take the unlock away). A problem is one line, said INSTEAD of the thing that cannot work: a QR when no
+other device can reach this computer (the link is given for this computer), a window too narrow (the columns needed, or `fy pair --link`),
+no address at all, and a daemon that did not apply `--limited`: when `--limited` was asked and the mint does not answer `grants: "limited"`, the screen stops FIRST, before anything else is written, with exactly "Read and chat only was asked, but this daemon gave full access. No link is shown. Update Ferretry, then try again." (no link, no QR, `--open` opens nothing, exit 1; the same for `--link`, `--qr`, `--code` and the question). The long screen of a pipe is as it was. The relay explanation, the spelled-out code and the rights text live in
+`fy pair --help` and here, not on the screen. `--code` says "A code alone cannot connect a browser. Use this link, or --qr:" and gives the
+link (a line that already leads to the link takes the place of "Open this link:", which is then not said twice): the app's page takes a pasted link or a QR, never a typed code, and a code is typed only by `fy pair --host` on another machine, which
+stays as it was and is not in the question. `--open` at a terminal ALWAYS shows the link ("Opening your browser. If nothing opens, use this link:"): the opener answers "opened" before its launcher has failed, so a computer with no browser would otherwise say "opened" and show nothing; when the opener itself says no, "No browser could be opened here. Use this link:". A QR is judged for the window only after the mint (its size depends on the link), so a window too narrow ends with exit 1 and a code that lives on unused. **Without a terminal nothing is asked and the screen is byte for byte the full one** (scripts read
+it: `scripts/local/try/lib.ts`, `install.sh` without a terminal, `fy setup` in a pipe); `--link`, `--qr` and `--code` in a pipe print the
+short form without a question. `install.sh` hands the keyboard to `fy pair` at a terminal, and runs `fy pair --link` under `FY_INSTALL_YES=1`.
+
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
 the warden, pairing and every `configure` axis start off — so it cannot start, fork, move, hand over, revoke or restart a ferret
