@@ -55,12 +55,13 @@ import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { RetryNote, type RetryWait } from './retry-note.tsx';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { LineOutcome, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useClassSwitch } from '../hooks/use-class-switch.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { FastVoiceNotice } from '../features/settings/fast-voice.tsx';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
 import { useSessionVoice } from '../hooks/use-session-voice.ts';
 import { READ_LIMIT_MS } from '../lib/voice-mode/session-voice.ts';
@@ -160,6 +161,20 @@ export function VoiceModeSlot({
   const state = useVoiceMode(store, ferretId);
   // With a call host on this machine the call is the host's, and goes on when this chat leaves the screen.
   const hosted = useCall(call?.board, board => board?.held(call?.daemon ?? '') ?? false);
+  // VOICE MODE BELONGS TO ONE FERRET (owner 2026-12-25): this slot is mounted ONLY by a ferret's own chat page (Conversation draws it in
+  // `conversation.composer`, never under an agenda item's reply box, a preview or a side pane), so its mounting IS "this ferret's chat was
+  // opened". A call with another ferret ends here, before this chat seats itself, and what the device was still saying goes quiet.
+  // Once per opening: a re-seat (a new client) or a re-render never asks again.
+  const reader = useReadAloudController();
+  // One object for as long as the client is the same: the notice reads the machine once per call, not once per render.
+  const callClient = useMemo(
+    () => (client.call === undefined ? undefined : { call: client.call, socket: client.socket }),
+    [client.call, client.socket],
+  );
+  const board = call?.board;
+  useLayoutEffect(() => {
+    if (board?.opened(ferretId) === true) reader.stop('person');
+  }, [board, ferretId, reader]);
   useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
@@ -184,7 +199,6 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -193,7 +207,6 @@ export function VoiceModeSlot({
           ) : null}
           {state.retry === true && client.call !== undefined ? (
             <RetryTalkButton
-              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -205,6 +218,10 @@ export function VoiceModeSlot({
           </button>
         </p>
       )}
+      {state.active && callClient !== undefined ? (
+        // The first Talk with the slow voice: ONE notice with ONE press for both parts (nothing is downloaded without it).
+        <FastVoiceNotice client={callClient} />
+      ) : null}
       {hosted && call !== undefined ? (
         // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
         state.active || state.notice !== null ? (
