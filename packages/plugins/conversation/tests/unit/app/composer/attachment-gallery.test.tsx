@@ -472,9 +472,11 @@ describe('the image thumbnail', () => {
           <TranscriptAttachmentGallery daemon={daemon} images={[attachment()]} />
         </ConversationClientProvider>,
       );
-      expect(client.calls.map(call => [call.route, call.params])).toEqual([
-        ['GET /v1/ferrets/:ferretId/attachments/:attachmentId', { ferretId: 'gallery-session', attachmentId: 'att-1' }],
+      // The picture is read once by its own route; the chat's list of files (shared, one per chat) is the only other read.
+      expect(client.callsTo('GET /v1/ferrets/:ferretId/attachments/:attachmentId').map(call => call.params)).toEqual([
+        { ferretId: 'gallery-session', attachmentId: 'att-1' },
       ]);
+      expect(client.calls.filter(call => call.route !== 'GET /v1/ferrets/:ferretId/attachments')).toHaveLength(1);
       expect(created).toEqual(['blob:standalone/1']);
       expect(must(view.container.querySelector('img'), 'the thumbnail').getAttribute('src')).toBe('blob:standalone/1');
       await view.unmount();

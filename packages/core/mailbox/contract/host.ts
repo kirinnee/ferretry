@@ -20,6 +20,11 @@ export interface AttachmentSource {
     readonly attachment: { readonly id: string; readonly filename: string; readonly mime: string };
     readonly bytes: Uint8Array;
   }>;
+  /**
+   * Every stored file of THIS ferret (manifest metadata only), read once: where a short `%attachment:` token in the words of a send
+   * is looked up. Absent: no file is only named, the words stay as they are.
+   */
+  list?(ferret: string): Promise<readonly { readonly id: string; readonly filename: string }[]>;
 }
 
 /**

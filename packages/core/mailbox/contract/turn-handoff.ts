@@ -216,3 +216,28 @@ export function deliveredFilename(filename: string): string {
   const extension = dot > 0 && bare.length - dot <= 16 ? bare.slice(dot) : '';
   return `${bare.slice(0, MAX_DELIVERED_NAME - extension.length)}${extension}`;
 }
+
+/** What a stored file is known by for a short token: its id and the name the person called it. */
+export interface StoredFileName {
+  readonly id: string;
+  readonly filename: string;
+}
+
+/**
+ * THE ONE RULE FOR READING `%attachment:<digits>/<name>`, for the app (which proves a token) and the send (which hands a file named
+ * only by a token over): `att_` may stand or not, at least 8 hex digits, and the digits are the START of the id (after `att_`)
+ * of exactly ONE file of THIS ferret whose delivered name is `name`. None, or two, prove nothing: the token stays as written.
+ * The app writes the first 10 digits; a ferret that writes the whole folder name fits the same rule.
+ */
+export function fileOfToken<File extends StoredFileName>(
+  list: readonly File[],
+  digits: string,
+  name: string,
+): File | undefined {
+  const start = digits.replace(/^att_/iu, '').toLowerCase();
+  if (!/^[0-9a-f]{8,64}$/u.test(start)) return undefined;
+  const fits = list.filter(
+    file => file.id.replace(/^att_/u, '').toLowerCase().startsWith(start) && deliveredFilename(file.filename) === name,
+  );
+  return fits.length === 1 ? fits[0] : undefined;
+}

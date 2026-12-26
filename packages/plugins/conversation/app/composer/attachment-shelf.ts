@@ -121,6 +121,8 @@ export class AttachmentShelf {
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
+    // An empty shelf leaves the map when its last watcher goes; the same watcher coming back (React does, in strict mode) puts it back.
+    if (!shelves.has(this.key)) shelves.set(this.key, this);
     return () => {
       this.listeners.delete(listener);
       this.leaveWhenEmpty();

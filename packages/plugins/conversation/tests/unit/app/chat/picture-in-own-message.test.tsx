@@ -193,10 +193,21 @@ describe('a picture in my message is a picture', () => {
       await view.unmount();
     });
 
-    it('with a send record, a folder the send does not name stays words', async () => {
+    it('with a send record, a folder the send does not name stays words when it is not this ferret’s own', async () => {
+      const elsewhere = withFiles(
+        'Moved chat',
+        '- /home/owner/.ferretry/state/sessions/OTHER/attachments/att_1/old.png (image/png)',
+      );
+      const view = await mount(row(landedWith(record(elsewhere, ['att_other'], { fate: 'delivered' }))));
+      expect(view.container.textContent).toContain('/sessions/OTHER/attachments/att_1/old.png');
+      expect(view.container.querySelector(`${PICTURES}, .fy-handoff-chip`)).toBeNull();
+      await view.unmount();
+    });
+
+    it('with a send record, a file only NAMED by a token (this ferret’s own folder) is drawn too', async () => {
       const view = await mount(row(landedWith(record(ONE, ['att_other'], { fate: 'delivered' }))));
-      expect(view.container.textContent).toContain('/sessions/s1/attachments/att_1/onboarding.png');
-      expect(view.container.querySelector(PICTURES)).toBeNull();
+      expect(view.container.textContent).not.toContain('/sessions/');
+      expect(view.container.textContent).not.toContain('Attached files');
       await view.unmount();
     });
   });

@@ -9,6 +9,7 @@ import {
   resolveReference,
   revalidateReference,
   surfaceReferenceClosed,
+  closedSurfaceText,
 } from '@ferretry/app';
 import type { ReferenceData } from './with-references.ts';
 import { referenceClick, useReferenceProof } from './reference-proof.tsx';
@@ -24,6 +25,8 @@ import { referenceClick, useReferenceProof } from './reference-proof.tsx';
  *  - RE-PROVED AT PAINT AND AT CLICK: the chip asks again with the trusted resolvers (an `@file` only for the path the
  *    folder listing returned), and a click whose proof has gone does nothing.
  *  - A CLOSED SURFACE is an inert `<del>` with its own sentence, never a link and never plain prose.
+ *  - A FILE SAYS ITS NAME, not its token: a proved attachment shows the label the proof gave (the file's own name), a struck-through
+ *    one shows the name part of the token, with the sentence as its title. The long id never reaches the chat.
  */
 export function ReferenceChip({ text, data }: { readonly text: string; readonly data: unknown }) {
   const proof = useReferenceProof();
@@ -37,7 +40,7 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
         {...{ [REFERENCE_CLOSED_ATTRIBUTE]: `${reference.surface}:${reference.key}` }}
         title={tombstoneTitle(text, proof.resolvers)}
       >
-        {text}
+        {closedSurfaceText(reference, text)}
       </del>
     );
   }
@@ -52,7 +55,7 @@ export function ReferenceChip({ text, data }: { readonly text: string; readonly 
       onClick={referenceClick(proof, target, stillProved)}
       title={referenceTitle(target)}
     >
-      {text}
+      {target.kind === 'surface' && target.label !== undefined ? target.label : text}
     </a>
   );
 }

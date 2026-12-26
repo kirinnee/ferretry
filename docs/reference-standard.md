@@ -100,11 +100,15 @@ The key grammar below is unchanged — a name is already a valid key.
 
 **An attachment is named by the folder and file name the agent was handed it under.** A file sent with a
 message is copied into the ferret's own `attachments/<attachment id>/<name>` folder, and the message lists that
-path, so `%attachment:<attachment id>/<name>` is the last two parts of that path and points at exactly that copy:
-two delivered files both called `report.pdf` are two tokens (`%attachment:att_aa…/report.pdf`,
-`%attachment:att_bb…/report.pdf`), the composer never calls the second "already there", and the agent resolves
-the token by joining it onto the attachments folder. The id is the attachment's own (`att_` and 64 hex digits; the
-grammar takes any run of up to 80 letters, digits, `_` and `-` that starts on a letter or digit). The name is
+path, so `%attachment:<digits>/<name>` names that copy: two delivered files both called `report.pdf` are two tokens
+(`%attachment:aaaaaaaaaa/report.pdf`, `%attachment:bbbbbbbbbb/report.pdf`), the composer never calls the second "already there".
+**The app writes the FIRST 10 DIGITS of the attachment's id** (the id is `att_` and 64 hex digits), because a whole id takes five
+lines in a phone's message box. **One rule reads a token, in the app and in the send (`fileOfToken` in
+`@ferretry/core-mailbox/contract`):** `att_` may stand or not, at least 8 hex digits, and the digits must be the start of the id of
+EXACTLY ONE of this ferret's files whose delivered name is the token's name. None, or two, prove nothing: the token stays as
+written and no path is added. A ferret that writes the whole folder name `att_<64 digits>/<name>` fits the same rule (a whole id
+the complete list lacks is the one case proved gone). The answer keeps the key as asked. The grammar takes any run of up to 80
+letters, digits, `_` and `-` that starts on a letter or digit. The name is
 `deliveredFilename` (`@ferretry/core-mailbox/contract`, one owner for the daemon that writes the copy and the app that
 writes the token): the base name with every character outside letters, digits, `_`, `.` and `-` turned into `-`.
 Unlike a terminal key it may contain dots, because file names do; it starts and ends on a letter, digit or `_` (a
@@ -117,7 +121,7 @@ The plus on a stored attachment's tile in the chat inserts this token through th
 the daemon's list of the ferret's stored files** (`GET /v1/ferrets/:ferretId/attachments`, every file the person sent, of any
 size or kind): Conversation gives the `attachment` proof itself (`conversation.reference-proof.attachment`,
 `app/files/attachment-proof.ts`). A proved token draws as a chip with **the file's own name** (the name the person
-gave it, never the delivered one), and a press opens the file beside the chat (`app/files/file-viewer-host.tsx`: a
+gave it, never the delivered one; in the chat a long id never shows: a struck-through token shows the name part of the token), and a press opens the file beside the chat (`app/files/file-viewer-host.tsx`: a
 picture, a clip, a song, a PDF or a text file is loaded first, with its progress, and then shown; every other kind,
 an HTML page included, is offered for Download and never drawn or run). A token whose file the list lacks, or lists as
 not on this computer (a file above 32 MiB the ferret was moved away from, or one that was deleted), is a struck-through

@@ -1,6 +1,7 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AttachmentSource } from '../../contract/host.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
+import { fileOfToken, type StoredFileName } from '../../contract/turn-handoff.ts';
 import { type DeliveredAttachment, deliveredFilename } from './attachments-delivery.ts';
 
 /**
@@ -48,13 +49,12 @@ export async function splitLarge(
  */
 export function inTheOrderGiven(
   wanted: readonly string[],
-  byId: ReadonlyMap<string, DeliveredAttachment>,
-  restIds: readonly string[],
+  big: Pick<Awaited<ReturnType<typeof splitLarge>>, 'byId' | 'rest'>,
   written: readonly DeliveredAttachment[],
 ): readonly DeliveredAttachment[] {
-  const copies = new Map(restIds.map((id, at) => [id, written[at]] as const));
+  const copies = new Map(big.rest.map((id, at) => [id, written[at]] as const));
   return wanted.flatMap(id => {
-    const file = byId.get(id) ?? copies.get(id);
+    const file = big.byId.get(id) ?? copies.get(id);
     return file === undefined ? [] : [file];
   });
 }
@@ -62,37 +62,81 @@ export function inTheOrderGiven(
 /** The most files a send adds because its words name them (the ones attached are not counted). */
 export const NAMED_FILES_MOST = 20;
 
-const NAMED_TOKEN = /%attachment:(att_[a-f0-9]{64})\/[^\s]+/gu;
+/** The most different tokens of one text looked at: a text of thousands of made-up tokens costs memory for this many, no more. */
+export const NAMED_TOKENS_MOST = 500;
 
-/** The ids of the different files the words name by an `%attachment:` token, in the order named, without the `already` ones. */
-export function namedFileIds(words: string, already: readonly string[]): readonly string[] {
-  const seen = new Set(already);
-  const found: string[] = [];
+/**
+ * `%attachment:<id>/<name>`: the id is `att_` (it may stand or not) and 8 to 64 hex digits, the name is the grammar's own (starts and
+ * ends on a word character, so a full stop that ends a sentence is not the name's). The app writes the first 10 digits.
+ */
+const NAMED_TOKEN =
+  /%attachment:(?:att_)?([0-9a-f]{8,64})\/([A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,126}[A-Za-z0-9_])?)(?![A-Za-z0-9_])/giu;
+
+type Listed = StoredFileName;
+
+/** The distinct `[digits, name]` of every token in the words, in the order named (at most {@link NAMED_TOKENS_MOST}). */
+export function namedTokens(words: string): readonly (readonly [string, string])[] {
+  const seen = new Set<string>();
+  const found: [string, string][] = [];
   for (const match of words.matchAll(NAMED_TOKEN)) {
-    const id = match[1] as string;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    found.push(id);
+    const digits = (match[1] as string).toLowerCase();
+    const name = match[2] as string;
+    const key = `${digits}/${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push([digits, name]);
+    if (found.length >= NAMED_TOKENS_MOST) break;
   }
   return found;
 }
 
 /**
  * The files only NAMED in the words, handed over like attached ones: one per different file, never one already attached, at most
- * {@link NAMED_FILES_MOST}, only files `lookup` finds (this ferret's own, really there). Nothing here ever refuses: a token that
- * finds nothing, or a file that cannot be handed over, is left as plain text and the send goes on without it.
+ * {@link NAMED_FILES_MOST}. The list of THIS ferret's files is read ONCE, and only when the words hold a token; a token is looked up
+ * there and nowhere else (never one read of the disk per token). Nothing here ever refuses: a token that fits none or two files, or a
+ * file that cannot be handed over, is left as plain text and the send goes on without it.
  */
 export async function deliverNamed(input: {
   readonly words: string;
   readonly attached: readonly string[];
-  readonly lookup: (id: string) => Promise<unknown>;
+  readonly list: () => Promise<readonly Listed[]>;
   readonly deliver: (ids: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
 }): Promise<readonly DeliveredAttachment[]> {
+  const tokens = namedTokens(input.words);
+  if (tokens.length === 0) return [];
+  const listed = await input.list().catch(() => [] as readonly Listed[]);
+  const taken = new Set(input.attached);
   const named: string[] = [];
-  for (const id of namedFileIds(input.words, input.attached)) {
+  for (const [digits, name] of tokens) {
     if (named.length >= NAMED_FILES_MOST) break;
-    if ((await input.lookup(id).catch(() => undefined)) !== undefined) named.push(id);
+    const file = fileOfToken(listed, digits, name);
+    if (file === undefined || taken.has(file.id)) continue;
+    taken.add(file.id);
+    named.push(file.id);
   }
   if (named.length === 0) return [];
-  return await input.deliver(named).catch(() => []);
+  const together = await input.deliver(named).then(
+    files => files,
+    () => undefined,
+  );
+  if (together !== undefined) return together;
+  // One file that cannot be handed over (a large one gone from the disk) must not take the others with it.
+  const each: DeliveredAttachment[] = [];
+  for (const id of named) each.push(...(await input.deliver([id]).catch(() => [])));
+  return each;
+}
+
+/**
+ * The files a send hands over: `attached` first (what `deliver` refuses, refuses the send), then the files only named in the words.
+ * No words, no extra read.
+ */
+export async function withNamedFiles(input: {
+  readonly attached: readonly string[];
+  readonly words?: string;
+  readonly list: () => Promise<readonly Listed[]>;
+  readonly deliver: (ids: readonly string[]) => Promise<readonly DeliveredAttachment[]>;
+}): Promise<readonly DeliveredAttachment[]> {
+  const delivered = await input.deliver(input.attached);
+  if (input.words === undefined) return delivered;
+  return [...delivered, ...(await deliverNamed({ ...input, words: input.words }))];
 }

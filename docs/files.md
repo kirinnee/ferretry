@@ -94,6 +94,9 @@ at the pace above. The service worker is not touched: a range request from a med
 A clip or a song the **browser cannot play** (an iPhone's HEVC in many browsers) says "This browser cannot show this file." with
 **Download**, never a black box; a picture the browser cannot draw says the same.
 
+Every stored file that is there has **Open** on its card, which shows it beside the chat, and its line says "Video · 4.7 KB"
+(every video is Video, every audio Audio recording; the raw kind only when nothing better is known, never twice).
+
 **A break** asks for the same piece again after a wait (five times in a row on one piece), then the panel says why and offers
 **Try again**, which goes on from what is already loaded. Closing the panel stops the load and makes no address for it.
 
@@ -109,10 +112,14 @@ connection. Only an answer of the daemon itself with a reason is final.
 
 ## A file that is only named
 
-A message that names a stored file with `%attachment:<id>/<name>` but did not attach it carries no path, so an agent that lost the
+A message that names a stored file with `%attachment:<digits>/<name>` but did not attach it carries no path, so an agent that lost the
 chat to a summary could not find the file again. The send therefore adds, to the list of files under the message, **one line per
-different file the words name and that is not attached** — at most 20, only files of THIS ferret that are really there. A token that
-finds nothing stays plain text and refuses nothing. The app draws such a path as a card when it is the ferret's own stored file.
+different file the words name and that is not attached** — at most 20, only files of THIS ferret that are really there. The app
+writes the first 10 digits of the id; ONE rule reads a token (`fileOfToken`, shared by the app and the send): `att_` may stand or
+not, at least 8 digits, and they must be the start of the id of exactly one of this ferret's files with that name. A token that fits
+none or two stays plain text and refuses nothing. **The list of the ferret's files is read once** per send, and only when the words
+hold a token (at most 500 different tokens are looked at): never one read of the disk per token. The app draws such a path as a
+card when it is the ferret's own stored file.
 
 ## Declared gaps
 

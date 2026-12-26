@@ -7,7 +7,7 @@
  * handed the file at. A file's NAME is shown as the person called it, never the delivered one.
  */
 
-import { deliveredFilename } from '@ferretry/core-mailbox/contract';
+import { deliveredFilename, fileOfToken } from '@ferretry/core-mailbox/contract';
 import { type StoredFile, StoredFilesSchema } from '../../contract/index.ts';
 import { referenceToken } from '../composer/composer-references.ts';
 import { type ConversationCaller, DaemonCallError } from '../composer/seam.ts';
@@ -30,13 +30,43 @@ export const listStoredFiles = async (
   return parsed.data.files;
 };
 
-/** The key a reference names a file by: `<id>/<delivered name>`. */
+/**
+ * The key the app WRITES for a file: the first ten digits of its id and the delivered name. A token is read for a phone's message
+ * box, where a whole id takes five lines; it is read back by ONE rule (`fileOfToken`, shared with the send): the digits must fit
+ * exactly one file of this chat.
+ */
+export const SHORT_ID_DIGITS = 10;
 export const fileKey = (file: Pick<StoredFile, 'id' | 'filename'>): string =>
-  `${file.id}/${deliveredFilename(file.filename)}`;
+  `${file.id.replace(/^att_/u, '').slice(0, SHORT_ID_DIGITS)}/${deliveredFilename(file.filename)}`;
 
 /** The canonical `%attachment:` token of a file, or `null` when its delivered name cannot be written as one. */
 export const fileToken = (file: Pick<StoredFile, 'id' | 'filename'>): string | null =>
   referenceToken({ kind: 'surface', surface: 'attachment', key: fileKey(file) });
+
+/** A file as the viewer needs it, from what a message's card already knows (the list had no answer, or has not come yet). */
+export const storedFileOf = (attachment: {
+  readonly attachmentId: string;
+  readonly filename: string;
+  readonly mime?: string | undefined;
+  readonly size?: number | undefined;
+}): StoredFile => ({
+  id: attachment.attachmentId,
+  filename: attachment.filename,
+  mime: attachment.mime || 'application/octet-stream',
+  size: attachment.size ?? 0,
+  createdAt: new Date(0).toISOString() as StoredFile['createdAt'],
+  large: false,
+  present: true,
+});
+
+/** The one file of `list` a key (`<digits>/<name>`, `att_` optional) names, or none: no file fits it, or two do. */
+export const storedFileOfKey = (list: readonly StoredFile[], key: string): StoredFile | undefined => {
+  const at = key.indexOf('/');
+  return at < 1 ? undefined : fileOfToken(list, key.slice(0, at), key.slice(at + 1));
+};
+
+/** Whether a key names a whole id (64 digits): a list that lacks it proves the file gone, which a short start never does. */
+export const keyIsWholeId = (key: string): boolean => /^(?:att_)?[0-9a-f]{64}\//iu.test(key);
 
 export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'other';
 

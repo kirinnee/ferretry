@@ -51,7 +51,9 @@ import {
 } from './attachments.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { LargeFileCard } from '../files/large-file-card.tsx';
+import { openFileViewer } from '../files/file-viewer-store.ts';
 import { useStoredFileOf } from '../files/stored-file-lookup.ts';
+import { storedFileOf } from '../files/stored-files.ts';
 import { type ConversationCaller, type DaemonConnection, daemonFerretScope } from './seam.ts';
 import {
   loadTranscriptImageBlob,
@@ -227,8 +229,11 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
     };
   }, [attachment.attachmentId, attachment.ferretId, cache, daemon, load, visible]);
 
-  const type = attachmentTypeLabel(attachment.mime);
-  const metadata = [attachment.mime, formatAttachmentSize(attachment.size)].filter(Boolean).join(' · ');
+  // The kind in words, then the size: the raw type only when nothing better is known, and never twice.
+  const metadata = [attachmentTypeLabel(attachment.mime), formatAttachmentSize(attachment.size)]
+    .filter(Boolean)
+    .join(' · ');
+  const stored = useStoredFileOf(attachment.ferretId, attachment.attachmentId);
   return (
     <div
       ref={host}
@@ -240,8 +245,7 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
           {attachment.filename}
         </span>
         <span className="block truncate text-faint" title={metadata}>
-          {type}
-          {metadata ? ` · ${metadata}` : ''}
+          {metadata}
         </span>
         {attachment.textExtraction && (
           <span className="block text-faint">
@@ -263,6 +267,23 @@ const AttachmentDocumentCard = ({ daemon, attachment }: AttachmentCardProps) => 
               </span>
             )}
             <span className="mt-1 flex flex-wrap gap-1">
+              {/* A kind the browser does not open itself (a clip, a song, a text) is shown beside the chat. */}
+              {!isBrowserOpenableAttachment(attachment.mime) && (
+                <button
+                  type="button"
+                  className={ACTION_CLASS}
+                  aria-label={`Open ${attachment.filename}`}
+                  onClick={() =>
+                    openFileViewer({
+                      daemon: daemon.daemonId,
+                      ferret: attachment.ferretId,
+                      file: (stored.state === 'ready' ? stored.file : undefined) ?? storedFileOf(attachment),
+                    })
+                  }
+                >
+                  <ExternalLink size={14} aria-hidden="true" /> Open
+                </button>
+              )}
               {isBrowserOpenableAttachment(attachment.mime) &&
                 (src ? (
                   <ExternalAnchor href={src} className={ACTION_CLASS} aria-label={`Open ${attachment.filename}`}>

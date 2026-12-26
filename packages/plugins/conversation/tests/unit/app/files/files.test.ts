@@ -50,7 +50,7 @@ describe('what a stored file is to look at', () => {
 
   test('the key and the token are the id and the name the agent was handed it under', () => {
     expect(fileKey(file())).toBe(`${ID}/My-clip-1-.mov`);
-    expect(fileToken(file({ filename: 'clip.mov' }))).toBe(`%attachment:${ID}/clip.mov`);
+    expect(fileToken(file({ filename: 'clip.mov' }))).toBe('%attachment:ababababab/clip.mov');
   });
 
   test('"Files in this chat" finds a file by part of its name, every word of it', () => {
@@ -190,6 +190,38 @@ describe('Conversation proves its own %attachment: tokens from the list of store
     proof.open?.(fileKey(list[1] as StoredFile), scope);
     await flush();
     expect(shown).toEqual([{ daemon: 'd1', ferret: 'F1', file: list[0] }]);
+    stop();
+  });
+
+  test('a token is read by ONE rule: att_ may stand or not, 8 digits or more, and it must fit exactly one file', async () => {
+    const twinA = file({ id: `att_abababab${'0'.repeat(56)}`, filename: 'twin.mov' });
+    const twinB = file({ id: `att_abababab${'1'.repeat(56)}`, filename: 'twin.mov' });
+    const client = fakeClient({ [route]: () => ({ files: [file(), twinA, twinB] }) });
+    const proof = attachmentProof(client, 'd1');
+    const scope = { ferret: 'F1' };
+    const stop = proof.watch(scope);
+    const keys = [
+      'abababababab/My-clip-1-.mov',
+      `att_${'ab'.repeat(32)}/My-clip-1-.mov`,
+      'ababab/My-clip-1-.mov',
+      'abababab/twin.mov',
+      'abababab0/twin.mov',
+      `${'ee'.repeat(5)}/My-clip-1-.mov`,
+      `att_${'ee'.repeat(32)}/My-clip-1-.mov`,
+    ] as const;
+    proof.want?.(keys, scope);
+    await flush();
+    const state = (key: string) => proof.prove(key, scope)?.state;
+    // 12 digits, and the whole id: the same one file; the answer keeps the key as asked.
+    expect(proof.prove(keys[0], scope)).toMatchObject({ key: keys[0], state: 'open', title: 'My clip (1).mov' });
+    expect(state(keys[1])).toBe('open');
+    // Fewer than eight digits, two files that fit, or none that fit: not proved, the token stays as written.
+    expect(state(keys[2])).toBeUndefined();
+    expect(state(keys[3])).toBeUndefined();
+    expect(state(keys[5])).toBeUndefined();
+    // A longer start tells the twins apart; a WHOLE id the complete list lacks is proved gone.
+    expect(state(keys[4])).toBe('open');
+    expect(state(keys[6])).toBe('closed');
     stop();
   });
 

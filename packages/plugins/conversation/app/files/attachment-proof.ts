@@ -15,7 +15,7 @@ import { createListedProof, type ReferenceProof, whenFeedReturns } from '@ferret
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { StoredFile } from '../../contract/index.ts';
 import { openFileViewer } from './file-viewer-store.ts';
-import { fileKey, listStoredFiles, onFilesChanged } from './stored-files.ts';
+import { keyIsWholeId, listStoredFiles, onFilesChanged, storedFileOfKey } from './stored-files.ts';
 
 export const attachmentProof = (
   client: PluginClient,
@@ -25,7 +25,7 @@ export const attachmentProof = (
   const held = new Map<string, readonly StoredFile[]>();
   const watched = new Map<string, number>();
   const fileOf = (ferret: string | undefined, key: string): StoredFile | undefined =>
-    ferret === undefined ? undefined : held.get(ferret)?.find(file => fileKey(file) === key);
+    ferret === undefined ? undefined : storedFileOfKey(held.get(ferret) ?? [], key);
   const listed = createListedProof<readonly StoredFile[]>({
     read: async (ferret, quiet) => {
       const list = await listStoredFiles(client, ferret, undefined, quiet);
@@ -33,8 +33,10 @@ export const attachmentProof = (
       return list;
     },
     judge: (list, _ferret, key) => {
-      const found = list.find(file => fileKey(file) === key);
-      return found === undefined || !found.present ? 'absent' : 'open';
+      const found = storedFileOfKey(list, key);
+      if (found !== undefined) return found.present ? 'open' : 'absent';
+      // A whole id the complete list lacks is gone; a short start that fits none, or two, proves nothing (it stays as written).
+      return keyIsWholeId(key) ? 'absent' : 'unknown';
     },
     changes: onChange =>
       onFilesChanged(() => {

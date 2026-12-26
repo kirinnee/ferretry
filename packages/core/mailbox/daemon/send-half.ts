@@ -81,7 +81,7 @@ import {
 } from '../contract/lib/send/harness-seam.ts';
 import { startupParkedPending } from './lib/delivery/service.ts';
 import { type DeliveredAttachment, deliveredFilename } from './lib/attachments-delivery.ts';
-import { deliverNamed, inTheOrderGiven, splitLarge } from './lib/large-delivery.ts';
+import { inTheOrderGiven, splitLarge, withNamedFiles } from './lib/large-delivery.ts';
 import { harnessSendTerminal } from './send-terminal.ts';
 import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
@@ -544,7 +544,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * could alias two ids) and the same file twice is one path. Answers
    * the paths and types the message then lists. A file that is not this ferret's, or cannot be handed over, refuses the
    * whole send (400 `invalid`) BEFORE anything is typed, because "see the screenshot" with no screenshot is the worse
-   * outcome. Nothing of the file but its path and type reaches the pane or the log.
+   * outcome. Nothing of the file but its path and type reaches the pane or the log. {@link deliverAttachments} adds the files only NAMED by a token (never a refusal).
    */
   const deliverIds = async (ferret: SessionId, wanted: readonly string[]): Promise<readonly DeliveredAttachment[]> => {
     if (wanted.length === 0) return [];
@@ -571,39 +571,19 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const paths = await harness
       .deliverFiles(files.map(({ name, folder, contents }) => ({ name, folder, contents })))
       .catch(() => refuse('they could not be written'));
-    // The person's order: each file where it was named.
     return inTheOrderGiven(
       wanted,
-      big.byId,
-      big.rest,
+      big,
       files.map((file, at) => ({ path: paths[at] as string, mime: file.mime })),
     );
   };
-  /**
-   * THE FILES OF A SEND: the attached ones (a refusal refuses the send), then, from the words, each DIFFERENT file this ferret
-   * holds that the words name by an `%attachment:` token and that is not attached already (at most {@link NAMED_FILES_MOST}).
-   * A file that is only named is handed over the same way (its path joins the list under the message) but never refuses
-   * anything: a token that finds nothing, or a file that cannot be handed over, stays plain text. This is how an agent still
-   * finds a file after its chat was summarised: the token alone carries no path.
-   */
-  const deliverAttachments = async (
-    ferret: SessionId,
-    ids: readonly string[] | undefined,
-    words?: string,
-  ): Promise<readonly DeliveredAttachment[]> => {
-    const attached = [...new Set(ids ?? [])];
-    const delivered = await deliverIds(ferret, attached);
-    const source = deps.attachments;
-    if (words === undefined || source === undefined) return delivered;
-    const extra = await deliverNamed({
-      words,
-      attached,
-      // Only this ferret's own files that are really there; anything else is no file at all.
-      lookup: async id => await source.lookup(ferret, id),
-      deliver: async named => await deliverIds(ferret, named),
+  const deliverAttachments = async (ferret: SessionId, ids: readonly string[] | undefined, words?: string) =>
+    await withNamedFiles({
+      attached: [...new Set(ids ?? [])],
+      ...(words === undefined ? {} : { words }),
+      list: async () => (await deps.attachments?.list?.(ferret)) ?? [],
+      deliver: async wanted => await deliverIds(ferret, wanted),
     });
-    return [...delivered, ...extra];
-  };
   /**
    * THE TEXT THE AGENT READS (today's `payload()`): the message, trimmed, and — when a FERRET sent it — the protocol's
    * peer banner first, naming the sender and its label. A ferret reads only the message text, so attribution must live

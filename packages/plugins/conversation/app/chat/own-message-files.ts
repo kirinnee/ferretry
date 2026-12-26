@@ -89,7 +89,11 @@ const readListed = (
         continue;
       }
       // A path the record does not name: a file only NAMED by a token in the words, which the send handed over beside the attached
-      // ones. It is drawn when it is this ferret's own (the stored tail below), and gives up otherwise, as before.
+      // ones. It is drawn when it is this ferret's own stored file, and the words stay whole otherwise.
+      const own = STORED_TAIL.exec(path);
+      if (own === null || own[1] !== whose.ferretId) return null;
+      attachments.push({ filename, mime, attachmentId: own[2] as string });
+      continue;
     }
     const tail = STORED_TAIL.exec(path);
     if (tail === null || whose.ferretId === undefined) return null;

@@ -250,8 +250,12 @@ export const normalizeAttachmentMime = (mime: string | undefined): string => {
 export const isImageMime = (mime: string | undefined): boolean =>
   (IMAGE_MIME_TYPES as readonly string[]).includes(normalizeAttachmentMime(mime));
 
+/** What a file is, in words: every video is Video and every audio is Audio recording; the raw kind only when nothing better is known. */
 export const attachmentTypeLabel = (mime: string | undefined): string => {
-  switch (normalizeAttachmentMime(mime)) {
+  const kind = normalizeAttachmentMime(mime);
+  if (kind.startsWith('video/')) return 'Video';
+  if (kind.startsWith('audio/')) return 'Audio recording';
+  switch (kind) {
     case 'application/pdf':
       return 'PDF document';
     case 'text/plain':
@@ -264,12 +268,6 @@ export const attachmentTypeLabel = (mime: string | undefined): string => {
       return 'JSON file';
     case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
       return 'Word document';
-    case 'audio/mpeg':
-    case 'audio/mp4':
-    case 'audio/wav':
-    case 'audio/webm':
-    case 'audio/ogg':
-      return 'Audio recording';
     default:
       return mime || 'File';
   }

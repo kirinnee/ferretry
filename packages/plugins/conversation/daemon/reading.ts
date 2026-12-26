@@ -169,6 +169,8 @@ export interface ReadingHalf {
     ferret: string,
     id: string,
   ): Promise<{ readonly id: string; readonly filename: string; readonly mime: string }>;
+  /** Every stored file of THIS ferret, by metadata only (where a short token in a send's words is looked up). */
+  listAttachments(ferret: string): Promise<readonly { readonly id: string; readonly filename: string }[]>;
   /**
    * A stored original of THIS ferret, its digest re-checked: what a send hands to the agent. Rejects with an
    * {@link AttachmentError} for an id that is not this ferret's, a missing or altered original, or an unknown ferret.
@@ -517,6 +519,7 @@ export function buildReading(deps: {
     api,
     stage: async ({ harness, conversation, source }) => await links.service.stage(harness, conversation, source),
     lookupAttachment: async (ferret, id) => await attachments.lookup(ferret, id),
+    listAttachments: async ferret => await attachments.list(ferret),
     download: async (ferret, id) => await attachments.scoped.download(ferret, id),
     forkTurn: async (ferret, point, binding) => await reader.reads.forkTurn(ferret, point, binding),
     copyAttachments: async (from, to) => await attachments.scoped.copy(from, to),

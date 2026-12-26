@@ -664,7 +664,7 @@ describe('@ finds the files sent in this chat beside the folder’s files', () =
     expect(chat).toHaveLength(1);
     expect(chat[0]).toMatchObject({
       label: 'Holiday film.mov',
-      replacement: `%attachment:${ID}/Holiday-film.mov`,
+      replacement: '%attachment:ababababab/Holiday-film.mov',
       kind: 'surface',
       append: 'space',
     });

@@ -56,6 +56,11 @@ export function buildAttachments(needs: AttachmentsNeeds) {
       const files = (await large.uploads.list(ferret)).filter(file => file.large);
       return { count: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) };
     },
+    /** Every stored file of a ferret (small and large), by metadata only. */
+    list: async (ferret: string) => {
+      await scoped.exists(ferret);
+      return await large.uploads.list(ferret);
+    },
     /** One file's facts by id, large ones included (`large: true`): the send hands those over by path, never by a copy. */
     lookup: async (ferret: string, id: string) => {
       await scoped.exists(ferret);

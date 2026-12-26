@@ -15,7 +15,7 @@ import {
   useComposerAttachments,
 } from '../../../../app/composer/composer-attachments.ts';
 import { PendingAttachmentStrip } from '../../../../app/composer/pending-attachments.tsx';
-import { forgetAttachmentShelves, shelfCount } from '../../../../app/composer/attachment-shelf.ts';
+import { forgetAttachmentShelves, shelfCount, shelfFor } from '../../../../app/composer/attachment-shelf.ts';
 import { UPLOAD_CANCEL } from '../../../../app/composer/upload-pieces.ts';
 import {
   UPLOAD_CONNECTION_DROPPED_COPY,
@@ -814,6 +814,19 @@ describe('the shelf: leaving a chat keeps its files', () => {
     expect(kept.state().readyIds).toEqual(['att_k']);
     run(() => again.rendered.unmount());
     run(() => kept.rendered.unmount());
+  });
+
+  test('the same watcher subscribing again (strict mode) finds the shelf in the map, so leaving the chat keeps the files', async () => {
+    forgetAttachmentShelves();
+    const shelf = shelfFor('["d1","F8"]');
+    const listener = () => undefined;
+    // The first watcher goes while the shelf is empty: it leaves the map. The same watcher comes back.
+    shelf.subscribe(listener)();
+    expect(shelfCount()).toBe(0);
+    const stop = shelf.subscribe(listener);
+    expect(shelfCount()).toBe(1);
+    expect(shelfFor('["d1","F8"]')).toBe(shelf);
+    stop();
   });
 
   test('an empty shelf nobody watches leaves the map', () => {

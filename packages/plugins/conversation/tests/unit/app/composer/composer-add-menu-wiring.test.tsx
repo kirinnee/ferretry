@@ -208,7 +208,7 @@ describe('the composer plus menu on a tap', () => {
     await interact(() => button.click());
     expect(
       [...document.querySelectorAll('[role="menuitem"]')].map(
-        item => item.textContent?.split(/(?=From|Documents)/u)[0],
+        item => item.textContent?.split(/(?=From|Documents|Pick one)/u)[0],
       ),
     ).toEqual(['Photos & screenshots', 'Files', 'Files in this chat']);
     await view.unmount();

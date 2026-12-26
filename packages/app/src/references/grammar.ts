@@ -928,6 +928,13 @@ export function referenceTitle(reference: ResolvedReference): string {
   }
 }
 
+/** What a tombstone SAYS: a file its name (the token carries a digit run of its id), anything else the token as written. */
+export function closedSurfaceText(reference: SurfaceReference, raw: string): string {
+  if (reference.surface !== 'attachment') return raw;
+  const name = reference.key.slice(reference.key.indexOf('/') + 1);
+  return name === '' ? raw : name;
+}
+
 /** The tombstone's own hover text. It names the SESSION, because that is the
  *  scope in which the surface no longer exists. */
 function closedSurfaceTitle(reference: SurfaceReference): string {
@@ -1065,7 +1072,7 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
             title: closedSurfaceTitle(match.reference),
           },
         },
-        children: [{ type: 'text', value: match.raw }],
+        children: [{ type: 'text', value: closedSurfaceText(match.reference, match.raw) }],
       });
       cursor = match.end;
       changed = true;
