@@ -67,7 +67,7 @@ const item = (topic: string, title: string, over: Record<string, unknown> = {}) 
   type: 'got-it',
   about: 'Why it matters.',
   where: 'Where it stands.',
-  need: 'not-needed',
+  need: 'Press Got it.',
   tabs: 'not-needed',
   after: 'It will be done.',
   ...over,

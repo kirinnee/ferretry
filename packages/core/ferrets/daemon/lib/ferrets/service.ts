@@ -2108,7 +2108,8 @@ export class FerretsService
     ).flat();
     const blockers = await this.ports.asks
       .find({ in: `ferret:${ferret}`, state: ['open'], limit: SITREP_BLOCKERS_MAX })
-      .then(page => page.rows.map(ask => ask.id as string))
+      // A topic is what stays true, not something the ferret waits for.
+      .then(page => page.rows.filter(ask => ask.type !== 'topic').map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
   }
