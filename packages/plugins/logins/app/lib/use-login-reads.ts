@@ -3,6 +3,9 @@ import { keyRefused, LoginChanged } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from './client.ts';
 import { readLogins } from './logins-api.ts';
 
+/** The default `holding`: one object for every render, so no hook below sees a new dependency each time. */
+const NOTHING_HELD: { readonly current: ReadonlySet<string> } = { current: new Set() };
+
 type LoginRead = Awaited<ReturnType<typeof readLogins>>;
 
 type LoginReadState =
@@ -42,7 +45,7 @@ const withUsageOf = (shown: LoginRead, fresh: LoginRead, hold: boolean, holding:
 export function useLoginReads(
   client: LoginsClient,
   /** The ids whose page or a box of whose card is open now: the background never takes such a login away. */
-  holding: { readonly current: ReadonlySet<string> } = { current: new Set() },
+  holding: { readonly current: ReadonlySet<string> } = NOTHING_HELD,
 ): readonly [state: LoginReadState, reload: () => Promise<void>, settle: () => void] {
   const [state, setState] = useState<LoginReadState>({ kind: 'loading' });
   const started = useRef(0);

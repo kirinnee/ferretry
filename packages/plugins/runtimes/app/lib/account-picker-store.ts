@@ -70,6 +70,9 @@ export class AccountPickerStore {
   /** Said while a read was on its way: that answer may not hold it, so exactly one more read follows (never one per saying). */
   #catalogAgain = false;
   #healthAgain = false;
+  /** Set while the read that `reread` just started is still in the turn it was asked in: a saying heard in that same turn came before the question was sent. */
+  #catalogAskedNow = false;
+  #healthAskedNow = false;
 
   constructor(port: AccountPickerPort) {
     this.#port = port;
@@ -120,15 +123,26 @@ export class AccountPickerStore {
   /**
    * Read the roster and the stored verdicts again, keeping the rows on screen until the answers land: the machine
    * said its runtimes or logins moved. A read already on its way may have been asked BEFORE the change, so it is not
-   * taken for the answer: exactly one more read waits behind it, however many times the machine says so meanwhile.
+   * taken for the answer: exactly one more read waits behind it, however many times the machine says so meanwhile. A
+   * saying heard in the very turn the read was asked in (one event reaching several listeners) came before the question
+   * was sent, so that read already holds it.
    */
   reread(): void {
-    if (this.#catalogRequest === null) void this.#readCatalog().catch(() => undefined);
-    else this.#catalogAgain = true;
+    if (this.#catalogRequest === null) {
+      void this.#readCatalog().catch(() => undefined);
+      this.#catalogAskedNow = true;
+      queueMicrotask(() => {
+        this.#catalogAskedNow = false;
+      });
+    } else if (!this.#catalogAskedNow) this.#catalogAgain = true;
     if (this.#healthRequest === null) {
       this.#healthAttempted = true;
       void this.#readHealth(() => this.#port.health()).catch(() => undefined);
-    } else this.#healthAgain = true;
+      this.#healthAskedNow = true;
+      queueMicrotask(() => {
+        this.#healthAskedNow = false;
+      });
+    } else if (!this.#healthAskedNow) this.#healthAgain = true;
   }
 
   #readCatalog(): Promise<AccountPickerCatalog> {

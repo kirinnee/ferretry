@@ -534,7 +534,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           expiredUpTo = now;
           const back = runtimesBackOn(config.collection(runtimeItems), armedLogins, after, now);
           if (back.length > 0) events.publish(RuntimesChanged, { runtimes: [...back], profiles: [], modelSets: [] });
-          await told.after();
+          void told.after(back);
         },
         setTimer: (run, ms) => clock.after(milliseconds(ms), run),
       });
@@ -579,7 +579,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         republish: async () => {
           watchOwners();
           const outcome = await assembly.catalog.publishFromFiles?.();
-          await told.after();
+          void told.after();
           return outcome;
         },
         warn: message => {
@@ -594,7 +594,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             `a runtime whose tool is here now could not be published: ${error instanceof Error ? error.message : String(error)}`,
           );
         });
-        await told.after();
+        void told.after();
       };
       // Asked again while it runs, it is the same one: whoever still misses a runtime asks again.
       let asked: Promise<void> | undefined;
@@ -666,7 +666,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             );
           },
         );
-        await told.after();
+        void told.after();
       };
       const unwatchExpiry = config.watch(RUNTIME_ITEMS, () => void expiry.rearm());
       ctx.kernel.lifecycle.onStop(() => {
