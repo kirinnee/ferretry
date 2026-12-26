@@ -34,7 +34,7 @@ export const isWhereTab = (tab: AskTabText): boolean => /^where we are\b/iu.test
 /** The tab of the links the text does not hold: drawn open under where things stand, never among the folded ones. */
 export const isLinksTab = (tab: AskTabText): boolean => tab.name.trim().toLowerCase() === LINKS_TAB_NAME.toLowerCase();
 
-export const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
 
 /** Words as they are compared: without case, backticks, spaces and the marks at their end. */
 const bare = (text: string): string => squash(text.replaceAll('`', '')).replace(/[\s.,;:!?…]+$/u, '');

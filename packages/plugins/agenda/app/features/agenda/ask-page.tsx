@@ -30,7 +30,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { yesOf } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
@@ -818,7 +817,9 @@ export function AskPage({
   const match = readyRound === undefined ? undefined : roundMatch(readyRound);
   /** What the owner ALLOWS with a press (a permission, a Request's yes, a yes with a word to type) is never behind "More" while the press is in sight. */
   const allows =
-    shown?.type === 'permission' || (readyRound?.request !== undefined && yesOf(readyRound.request).length > 0);
+    shown?.type === 'permission' ||
+    (readyRound?.request !== undefined &&
+      (readyRound.request.match !== undefined || readyRound.request.yes.length > 0));
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
