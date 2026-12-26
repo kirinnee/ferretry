@@ -1,0 +1,152 @@
+/**
+ * The landing page fits every screen, measured in a real browser (owner, 25 Dec: "improve the readability, make sure it works
+ * on mobile"). At each width, light and dark, with the ferrets standing still (reduced motion shows the finished pack):
+ *  - nothing is wider than the screen (no sideways scrolling);
+ *  - no heading, sentence or button in the opening touches a ferret's box;
+ *  - the headline is two lines on a laptop, at most four on a phone, and at most 60 px;
+ *  - the opening's headline, sentence and first button are on screen without scrolling at the three reference windows;
+ *  - every button is at least 44 px high; reading text is 17 px or more.
+ */
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { sharedChromium } from '../support/browser/index.ts';
+
+setDefaultTimeout(120_000);
+const appDir = resolve(import.meta.dir, '../..');
+const types: Record<string, string> = {
+  '.html': 'text/html',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
+};
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch: request => {
+    const path = new URL(request.url).pathname;
+    if (path === '/' || path === '/index.html')
+      return new Response(
+        readFileSync(join(appDir, 'index.html'), 'utf8')
+          .replaceAll('%FY_RELEASE_VERSION%', '5.0')
+          .replaceAll('%FY_REPO_URL%', 'https://example.test/repo'),
+        { headers: { 'content-type': 'text/html' } },
+      );
+    const file = join(appDir, 'public', path);
+    if (existsSync(file) && file.startsWith(join(appDir, 'public')))
+      return new Response(Bun.file(file), {
+        headers: { 'content-type': types[path.slice(path.lastIndexOf('.'))] ?? 'application/octet-stream' },
+      });
+    return new Response('no', { status: 404 });
+  },
+});
+
+const WIDTHS = [320, 360, 390, 430, 690, 768, 1024, 1280, 1440];
+const WINDOWS: readonly (readonly [number, number])[] = [
+  [390, 660],
+  [690, 640],
+  [1280, 720],
+];
+
+interface Rect {
+  readonly l: number;
+  readonly t: number;
+  readonly r: number;
+  readonly b: number;
+}
+interface Opening {
+  readonly scrollWidth: number;
+  readonly innerWidth: number;
+  readonly text: readonly { readonly what: string; readonly box: Rect }[];
+  readonly ferrets: readonly Rect[];
+  readonly h1Lines: number;
+  readonly h1Size: number;
+  readonly paragraphSize: number;
+  readonly firstButtonBottom: number;
+  readonly buttonHeights: readonly number[];
+  readonly overflowing: readonly string[];
+}
+
+/** Runs inside the page: the boxes of the opening's words and buttons, and of every ferret that is shown. */
+const measure = (): Opening => {
+  const box = (el: Element): Rect => {
+    const r = el.getBoundingClientRect();
+    return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  };
+  const shown = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
+  };
+  const hero = document.querySelector('.hero');
+  const h1 = hero?.querySelector('h1');
+  const paragraph = hero?.querySelector('.t p');
+  const words = hero ? Array.from(hero.querySelectorAll('h1, .t p, .btn')) : [];
+  const lineHeight = h1 ? Number.parseFloat(getComputedStyle(h1).lineHeight) : 1;
+  const wide = Array.from(document.querySelectorAll('body *'))
+    .filter(el => el.getBoundingClientRect().right > window.innerWidth + 1 && shown(el))
+    .filter(el => !el.closest('.hill, .herd, .stage, .sc, svg, [aria-hidden="true"]'))
+    .slice(0, 5)
+    .map(el => `${el.tagName.toLowerCase()}.${el.className}`);
+  return {
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+    text: words.filter(shown).map(el => ({ what: el.textContent?.trim().slice(0, 30) ?? '', box: box(el) })),
+    ferrets: hero ? Array.from(hero.querySelectorAll('.pop img')).filter(shown).map(box) : [],
+    h1Lines: h1 ? Math.round(h1.getBoundingClientRect().height / lineHeight) : 0,
+    h1Size: h1 ? Number.parseFloat(getComputedStyle(h1).fontSize) : 0,
+    paragraphSize: paragraph ? Number.parseFloat(getComputedStyle(paragraph).fontSize) : 0,
+    firstButtonBottom: hero?.querySelector('.btn')?.getBoundingClientRect().bottom ?? 0,
+    buttonHeights: Array.from(document.querySelectorAll('.btn')).filter(shown).map(el => el.getBoundingClientRect().height),
+    overflowing: wide,
+  };
+};
+
+const touches = (a: Rect, b: Rect): boolean => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+const look = async (width: number, height: number, scheme: 'light' | 'dark'): Promise<Opening> => {
+  const browser = await sharedChromium();
+  const context = await browser.newContext({
+    viewport: { width, height },
+    colorScheme: scheme,
+    reducedMotion: 'reduce',
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${server.url.origin}/`);
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(400);
+    return await page.evaluate(measure);
+  } finally {
+    await context.close();
+  }
+};
+
+describe('the opening fits every screen', () => {
+  for (const scheme of ['light', 'dark'] as const) {
+    for (const width of WIDTHS) {
+      test(`${width} wide, ${scheme}: nothing wider than the screen, no word or button on a ferret`, async () => {
+        const seen = await look(width, 800, scheme);
+        expect(seen.scrollWidth, 'sideways scrolling').toBeLessThanOrEqual(seen.innerWidth);
+        expect(seen.overflowing, 'a box wider than the screen').toEqual([]);
+        expect(seen.text.length).toBeGreaterThanOrEqual(4);
+        expect(seen.ferrets.length).toBeGreaterThan(2);
+        for (const word of seen.text)
+          for (const ferret of seen.ferrets)
+            expect(touches(word.box, ferret), `${word.what} lies on a ferret at ${width}`).toBe(false);
+        expect(seen.h1Size).toBeLessThanOrEqual(60);
+        expect(seen.h1Lines).toBeLessThanOrEqual(width >= 1024 ? 2 : 4);
+        expect(seen.paragraphSize).toBeGreaterThanOrEqual(17);
+        for (const high of seen.buttonHeights) expect(high).toBeGreaterThanOrEqual(44);
+      });
+    }
+  }
+
+  for (const [width, height] of WINDOWS)
+    test(`${width} x ${height}: headline, sentence and first button are seen without scrolling`, async () => {
+      const seen = await look(width, height, 'light');
+      expect(seen.firstButtonBottom).toBeLessThanOrEqual(height);
+    });
+});

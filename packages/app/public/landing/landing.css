@@ -1175,3 +1175,110 @@ footer {
     width: 250px;
   }
 }
+
+/* ===== Reading and the opening (owner, 25 Dec: "improve the readability, make sure it works on mobile").
+   Rules: no text or button ever lies on a ferret or a busy picture; the words have their own quiet zone and the ferrets stand
+   below it, in their own band with its own height. Longer text is a plain sans face; the display face is for headlines and
+   buttons only. Body text is 17 px or more with a line height of about 1.6. ===== */
+body {
+  font:
+    400 19px / 1.6 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+}
+h1,
+h2,
+h3,
+h4,
+.btn,
+.brand,
+.pain,
+.tag {
+  font-family: Av, Georgia, serif;
+}
+.hero {
+  height: auto;
+  display: block;
+  background: var(--paper) url(paper.webp);
+}
+.hero .t {
+  max-width: 820px;
+  padding: clamp(28px, 7vh, 76px) 20px clamp(28px, 5vh, 44px);
+}
+.hero h1 {
+  font-size: clamp(34px, 5.4vw, 60px);
+  line-height: 1.1;
+  max-width: 16em;
+  margin: 0 auto;
+}
+.hero p {
+  margin: 18px auto 24px;
+  max-width: 30em;
+  font-size: clamp(18px, 2.2vw, 21px);
+  line-height: 1.6;
+}
+.hero .cta {
+  gap: 14px;
+}
+.hero .btn {
+  min-height: 52px;
+}
+.btn.alt {
+  background: var(--paper);
+  color: var(--ink);
+}
+/* The ferrets' own band: a fixed height under the words, never over them. */
+.herd {
+  --h: 0px;
+  position: relative;
+  height: 506px;
+  overflow: hidden;
+  background: url(sky.webp) center -382px / max(1600px, 100%) 888px no-repeat;
+}
+.herd::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 64px;
+  z-index: 5;
+  pointer-events: none;
+  background: linear-gradient(var(--paper), transparent);
+}
+@media (max-width: 760px) {
+  .hero {
+    --h: 0px;
+    height: auto;
+    background: var(--paper) url(paper.webp);
+  }
+  .hero .t {
+    padding-top: 24px;
+  }
+  .herd {
+    height: 440px;
+    background-position: center -411px;
+    background-size: 1100px 850px;
+  }
+}
+@media (max-width: 560px) {
+  /* Room is short: fewer, smaller ferrets. The far ones stay home. */
+  .herd .pop.far {
+    display: none;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .hero {
+    background: var(--paper);
+  }
+  .herd {
+    background-color: #343873;
+    background-blend-mode: multiply;
+  }
+  .btn.alt {
+    background: var(--paper);
+    color: var(--ink);
+  }
+}
