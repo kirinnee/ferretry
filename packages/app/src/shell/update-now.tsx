@@ -6,7 +6,10 @@ import './update-now.css';
 
 /** The two calls of a machine's update door, over whichever client the caller has. */
 export interface UpdateDoorCalls {
-  call(route: string, init?: { readonly body?: unknown; readonly quiet?: boolean }): Promise<unknown>;
+  call(
+    route: string,
+    init?: { readonly body?: unknown; readonly quiet?: boolean; readonly signal?: AbortSignal },
+  ): Promise<unknown>;
 }
 
 export interface UpdateDoorHold {
@@ -23,9 +26,9 @@ export function useUpdateDoor(calls: UpdateDoorCalls | undefined): UpdateDoorHol
           if (calls === undefined) throw new Error('no machine');
           return await calls.call('GET /v1/update-door', { quiet: true });
         },
-        press: async () => {
+        press: async signal => {
           if (calls === undefined) throw new Error('no machine');
-          return await calls.call('POST /v1/update-door', { body: {} });
+          return await calls.call('POST /v1/update-door', { body: {}, signal });
         },
         later: (work, milliseconds) => {
           const timer = setTimeout(work, milliseconds);
@@ -46,7 +49,10 @@ export function updateNowWords(view: UpdateDoorView): string {
     case 'closed':
       return 'Looking for a newer version…';
     case 'asking':
-      return 'Confirm that it is you.';
+      // Only a computer of an older build asks for the passkey here.
+      return view.slow
+        ? `Does nothing ask you here? Then run ${UPDATE_DAEMON_COMMAND} in a terminal on the computer.`
+        : 'Starting. If this device asks, confirm that it is you.';
     case 'open':
       return view.door?.behind === true
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
@@ -66,6 +72,10 @@ export function updateNowWords(view: UpdateDoorView): string {
   }
 }
 
+/** Whether what stands beside the button sends the person to the computer itself: the page then shows the command, ready to copy. */
+export const sendsToTerminal = (view: UpdateDoorView): boolean =>
+  view.note !== undefined || view.phase === 'failed' || (view.phase === 'asking' && view.slow);
+
 /** THE ONE PRESS: a machine on the preview takes the newest version. Drawn on the page of a machine that is behind and in Settings. */
 export function UpdateNow({ hold }: { readonly hold: UpdateDoorHold }) {
   const { view, press } = hold;
@@ -79,7 +89,7 @@ export function UpdateNow({ hold }: { readonly hold: UpdateDoorHold }) {
       {can || busy ? (
         <Button variant="primary" disabled={busy} onClick={press}>
           {view.phase === 'asking'
-            ? 'Waiting for you…'
+            ? 'Starting…'
             : busy
               ? 'Updating…'
               : view.phase === 'failed'

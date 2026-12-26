@@ -398,7 +398,7 @@ export function BoardPage({
     const page = pageRef.current;
     if (page === null || highlight === null || highlight === '') return;
     const tasks = [...page.querySelectorAll<HTMLElement>('[data-task]')].filter(
-      task => task.dataset['task'] === highlight,
+      task => task.getAttribute('data-task') === highlight,
     );
     for (const task of tasks) task.setAttribute('data-highlighted', '');
     tasks[0]?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
@@ -428,7 +428,8 @@ export function BoardPage({
   return (
     <section aria-label="Board" className="fy-board" data-phone={phone ? '' : undefined} data-view={view} ref={pageRef}>
       <header className="fy-board__head">
-        {phone ? null : <h1 className="fy-board__title">Board</h1>}
+        {/* Inside a project the project page's own tab already says "Board" (J1): the title is for screen readers only there. */}
+        {phone ? null : <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>}
         <nav aria-label="Board views" className="fy-board__views">
           {BOARD_VIEWS.map(option => (
             <button
@@ -446,9 +447,12 @@ export function BoardPage({
         </nav>
         {phone ? null : <div className="fy-board__tools">{scopeToggle}</div>}
       </header>
-      <p className="fy-board__hint" data-board-hint={view}>
-        {BOARD_VIEW_HINT[view]}
-      </p>
+      {/* Inside a project its sentence goes too (each view's words stay in its tab's tooltip). */}
+      {pinProject === null ? (
+        <p className="fy-board__hint" data-board-hint={view}>
+          {BOARD_VIEW_HINT[view]}
+        </p>
+      ) : null}
       {phone ? (
         <div className="fy-board__phone-bar">
           <BoardFilterSheet

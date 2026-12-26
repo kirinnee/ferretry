@@ -14,6 +14,7 @@
  *     next; "must unlock", "may not" and "no answer" stop it at once); the words are
  *     the ones the caller's own refusal sentence gives, so the button says what the Logins button says.
  */
+import { chipNames } from './login-names.ts';
 import { quotaTogether } from './quota-together.ts';
 import type { LoginView } from './wire.ts';
 
@@ -23,9 +24,16 @@ import type { LoginView } from './wire.ts';
  */
 export const NO_NUMBER_WORDS = 'No number came. Try again later, or sign in again in Logins.';
 
+/**
+ * The same, where a login of the kind is KNOWN signed out: its own line already says to sign in, so the sentence does not send a person
+ * to Logins a second time.
+ */
+export const NO_NUMBER_WORDS_SIGNED_OUT = 'No number came. Try again later.';
+
 export type QuotaCheckSaid =
   | { readonly kind: 'number' }
-  | { readonly kind: 'no-number'; readonly words: string }
+  /** `linked: false`: the words name no place, so no link to Logins is added at their end. */
+  | { readonly kind: 'no-number'; readonly words: string; readonly linked?: false }
   | { readonly kind: 'failed'; readonly words: string };
 
 export interface QuotaCheckHands {
@@ -53,7 +61,12 @@ export const aboutThisLoginOnly = (error: unknown): boolean => {
  * a failure that would be the same for every login (must unlock, may not, no answer) stops the press at once. A number from any is
  * a number; else the first failure's sentence; else no number. An empty list checks nothing and says there is no number.
  */
-export async function checkTogetherKind(loginIds: readonly string[], hands: QuotaCheckHands): Promise<QuotaCheckSaid> {
+export async function checkTogetherKind(
+  loginIds: readonly string[],
+  hands: QuotaCheckHands,
+  /** `signedOut`: a login of this kind is known signed out (its own line says so). */
+  options: { readonly signedOut?: boolean } = {},
+): Promise<QuotaCheckSaid> {
   const checked: LoginView[] = [];
   let failure: string | undefined;
   for (const loginId of loginIds) {
@@ -66,7 +79,29 @@ export async function checkTogetherKind(loginIds: readonly string[], hands: Quot
   }
   if (quotaTogether(checked, hands.now()).kinds.some(kind => kind.percent !== undefined)) return { kind: 'number' };
   if (failure !== undefined) return { kind: 'failed', words: failure };
-  // The reason the program knows: a login that is not ready says why in Logins' own words.
-  const known = checked.find(login => login.status.word !== 'ready' && login.status.explanation.trim() !== '');
-  return { kind: 'no-number', words: known === undefined ? NO_NUMBER_WORDS : known.status.explanation };
+  const known = checked.flatMap(login => {
+    // Another login was checked besides this signed-out one: its own line says so (after the list is read again), not the answer too.
+    if (isSignedOut(login) && checked.length > 1) return [];
+    const why = knownReason(login);
+    return why === undefined ? [] : [`${chipNames([login])[0] ?? ''}: ${why}`];
+  });
+  if (known.length > 0) return { kind: 'no-number', words: known.join(' ') };
+  // A login the press found signed out has its own line now: the sentence does not say it again, nor send a person to Logins for it.
+  return options.signedOut === true || checked.some(isSignedOut)
+    ? { kind: 'no-number', words: NO_NUMBER_WORDS_SIGNED_OUT, linked: false }
+    : { kind: 'no-number', words: NO_NUMBER_WORDS };
+}
+
+const isSignedOut = (login: LoginView): boolean => login.status.word === 'needs_sign_in';
+
+/**
+ * The reason the program KNOWS for a login that answered with no number, in easy words, or nothing where it does not know (the caller
+ * then says what to do). Never a guess: only what the login's own status says.
+ */
+function knownReason(login: LoginView): string | undefined {
+  if (login.status.reason === 'usage_scope_unavailable') return 'it works, but its kind gives no usage numbers.';
+  if (login.status.reason === 'access_expired_refreshable') return 'no number until it is used again.';
+  if (login.status.word === 'ready') return undefined;
+  const said = login.status.explanation.trim();
+  return said === '' ? undefined : said;
 }
