@@ -1,0 +1,57 @@
+name: The sign-in window on ARM, one try
+on:
+  push:
+    branches: [nixreal/arm-window]
+permissions: {}
+jobs:
+  try:
+    name: One press for the tools on linux arm64, no Nix
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      FY_RELAY_DIRECTORY_ORIGIN: 'off'
+      X: 932064a5d0c8b2a4823bf10ecc15c40e3c44d570
+    steps:
+      - name: Build the programs
+        run: |
+          uname -m
+          ls -d /nix 2>/dev/null || echo "no Nix here"
+          curl -fsSL -o /tmp/bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-aarch64.zip
+          unzip -q /tmp/bun.zip -d /tmp/bun
+          echo "/tmp/bun/bun-linux-aarch64" >>"$GITHUB_PATH"
+          export PATH=/tmp/bun/bun-linux-aarch64:$PATH
+          git init -q ~/src
+          cd ~/src
+          git fetch -q --depth 50 https://github.com/kirinnee/ferretry "$X"
+          git checkout -q --detach "$X"
+          FY_RELEASE_TAG=v5-preview COMPILE_TARGETS=linux-arm64 bash ./scripts/release/compile.sh 2>&1 | tail -12
+          mkdir -p ~/.local/bin
+          for p in fy fyd fyd-browser-worker fyw; do install -m755 dist/bin/$p-linux-arm64 ~/.local/bin/$p; done
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+      - name: Start, the relay off
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sleep 3
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          systemctl --user set-environment FY_RELAY_DIRECTORY_ORIGIN=off
+          fy setup --yes 2>&1 | tail -3 || true
+          fy daemon install 2>&1 | tail -3 || true
+          fy daemon status | head -6
+          for p in tmux git google-chrome google-chrome-stable chromium Xvfb x11vnc gh jq; do printf '%s: ' $p; command -v $p || echo -; done
+      - name: Google Chrome from its own source
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          sudo curl -fsSL -o /etc/apt/keyrings/google-chrome.asc https://dl.google.com/linux/linux_signing_key.pub
+          echo "deb [arch=arm64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" | sudo tee /etc/apt/sources.list.d/google-chrome.list
+          sudo apt-get update >/dev/null 2>&1; sudo apt-get install -y google-chrome-stable xvfb x11vnc 2>&1 | tail -1
+          google-chrome --version
+      - name: The sign-in window
+        run: |
+          A=~/.ferretry/state/browsers/data/agent
+          open() { B=$(date +%s%N); timeout 45 fy browser login start --minutes 2 >/tmp/l.txt 2>&1 || true; echo "after $(( ($(date +%s%N) - B) / 1000000 )) ms: $(head -1 /tmp/l.txt | cut -c1-120) | x11vnc $(pgrep -c x11vnc) | lock $(readlink $A/SingletonLock)"; }
+          shut() { echo "$(fy browser login stop 2>&1 | head -1) | x11vnc $(pgrep -c x11vnc)"; }
+          echo "== 1 first"; open; shut
+          echo "== 2 again"; open; shut
+          echo "== 3 a stale lock"; ln -sfn "$(hostname)-999999" $A/SingletonLock; open; shut
+          fy daemon logs 2>/dev/null | tail -200 | grep -c '"level":"error"' || true
