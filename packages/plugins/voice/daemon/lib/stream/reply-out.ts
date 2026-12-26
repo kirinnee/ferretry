@@ -360,6 +360,7 @@ export class ReplyOut {
   private load(reply: ReplySpeakerApi): void {
     this.replyState = 'loading';
     this.loading = true;
+    this.mayRetry = true;
     const began = this.host.clock.nowMs();
     let settled = false;
     /** Says what happened to the load, once, whichever way it went. */
@@ -383,8 +384,11 @@ export class ReplyOut {
     this.stopStep = this.host.clock.after(milliseconds(FREE_DEADLINE_MS), giveUp);
     void (async () => {
       try {
-        if ((await reply.view()).state !== 'ready') {
-          this.mayRetry = false; // nothing is installed: a line brings no load
+        const { state } = await reply.view();
+        if (state !== 'ready') {
+          // Only a voice that is NOT installed brings no load with a line: one that is installing (a computer switching from the slow
+          // voice to the fast one, also during a call) or that failed may be ready by the next line.
+          this.mayRetry = state !== 'not_installed';
           throw new Error('not installed');
         }
         await reply.freed?.();

@@ -16,14 +16,20 @@ const settle = async (): Promise<void> => {
 
 type Warm = () => Promise<void>;
 
-const rig = (options: { installed?: boolean; warm: Warm }) => {
+const rig = (options: {
+  installed?: boolean;
+  looks?: ('not_installed' | 'installing' | 'failed' | 'ready')[];
+  warm: Warm;
+}) => {
   const clock = fixedClock();
   const logs: { message: string; fields?: Record<string, string | number | boolean> }[] = [];
   const spoken: string[] = [];
   const counts = { warm: 0 };
   const reply: ReplySpeakerApi = {
     view: async () =>
-      ({ state: options.installed === false ? 'absent' : 'ready' }) as Awaited<ReturnType<ReplySpeakerApi['view']>>,
+      ({
+        state: options.looks?.shift() ?? (options.installed === false ? 'not_installed' : 'ready'),
+      }) as Awaited<ReturnType<ReplySpeakerApi['view']>>,
     warm: async () => {
       counts.warm += 1;
       await options.warm();
@@ -115,6 +121,32 @@ describe('a reply voice that is late or that failed once', () => {
     expect(r.counts.warm).toBe(0);
     expect(r.spoken).toEqual([]);
     expect(r.out.nextSound()?.audio.failed).toBe('reply_voice_absent');
+  });
+
+  test('(f) a voice that is installing at the first look and ready at the second line: that line is spoken', async () => {
+    const r = rig({ looks: ['installing', 'ready'], warm: async () => undefined });
+    r.out.begin();
+    await settle();
+    expect(r.out.state).toBe('absent');
+    expect(r.counts.warm).toBe(0);
+    await r.line(0, 'Hello there.');
+    expect(r.counts.warm).toBe(1);
+    expect(r.out.state).toBe('ready');
+    expect(r.spoken).toEqual(['Hello there.']);
+  });
+
+  test('(f2) a voice that FAILED at the first look is tried again by the next line too, and a not installed one is not', async () => {
+    const failed = rig({ looks: ['failed', 'ready'], warm: async () => undefined });
+    failed.out.begin();
+    await settle();
+    await failed.line(0, 'Hello there.');
+    expect(failed.spoken).toEqual(['Hello there.']);
+    const none = rig({ looks: ['not_installed', 'ready'], warm: async () => undefined });
+    none.out.begin();
+    await settle();
+    await none.line(0, 'Hello there.');
+    expect(none.spoken).toEqual([]);
+    expect(none.out.state).toBe('absent');
   });
 
   test('(d) a line that comes while the late load still runs waits for it (one load at a time) and is spoken when it ends', async () => {
