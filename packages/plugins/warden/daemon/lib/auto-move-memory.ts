@@ -119,7 +119,8 @@ export function episodeOf(subject: AutoMoveSubject, nowMs: number): string {
  * Whether the owner's Yes of THIS end of the login lets a ferret move although it still holds an OLDER No. A No is tied to its own end
  * (the login and its sign-in number, read from the raise key of the row that holds it): a No of an earlier end counts for nothing in a later
  * one, and a Yes counts only for the end it was given for. Goes by the end, never by the clock. It never passes: a No of THIS end (the
- * ferret's own row, or the login's `loginNo`), a No that names no end or another login (it cannot be checked), a Yes for another target, or
+ * ferret's own row, or the login's `loginNo`), a No that names no END of this login (a question about a usage limit, a budget or a verdict, or
+ * no raise key: it cannot be tied to an end), a Yes for another target, or
  * no Yes at all. `to` absent: the Yes names the target.
  */
 export function yesOverOlderNo(
@@ -135,7 +136,14 @@ export function yesOverOlderNo(
   if (yes === undefined || (to !== undefined && yes.to !== to)) return false;
   if (memory.loginNo?.[key] !== undefined) return false;
   const given = proposalOfKey(no.raiseKey);
-  return given !== undefined && given.from === subject.agent && given.episode.replace(/-s\d+$/, '') !== here;
+  // Only a No to a question about an ENDED login of this login can be an older end's: a No to a limit, a budget or a verdict says "stay" for
+  // another reason and names no end. Both ends are read by the one helper that tells ends apart.
+  return (
+    given !== undefined &&
+    given.trigger === 'login_ended' &&
+    given.from === subject.agent &&
+    loginYesKey(given.from, given.episode) !== key
+  );
 }
 
 /** A return to the same login within an hour/reset must not replay that earlier stay's Asks raise key. */

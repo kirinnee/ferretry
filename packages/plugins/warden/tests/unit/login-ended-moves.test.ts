@@ -62,7 +62,7 @@ interface ApprovalRow {
   readonly askId: string;
   readonly raiseKey: string;
   readonly at: string;
-  readonly trigger: 'login_ended';
+  readonly trigger: 'login_ended' | 'rate_limited';
   rejected?: true;
   rejectedAt?: string;
 }
@@ -1991,10 +1991,17 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
   }
 
   /** The order faiga saw: the login ends, A is asked and the answer is No; it is signed in again and ends AGAIN; B is asked and the answer is Yes. */
-  async function faigasOrder() {
+  async function faigasOrder(options: { limitNo?: true } = {}) {
     const s = scene();
     const first = await s.step(world(), NOW);
     s.no('f0', NOW + 30_000);
+    if (options.limitNo === true) {
+      // the No was given to a question about a usage LIMIT of this ferret, not about the end of the login
+      const row = s.rows.find(each => each.sessionId === 'f0') as { raiseKey: string; trigger: string };
+      row.raiseKey =
+        proposalKey({ sessionId: 'f0', from: 'claude-4-wrapper', to: 'claude-2-wrapper', trigger: 'rate_limited', episode: 'r1765200000' }) ?? '';
+      row.trigger = 'rate_limited';
+    }
     await s.step(world(), NOW + 60_000);
     await s.step(world({ dead: { ended: undefined } }), NOW + 2 * 3_600_000);
     const again = await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY);
@@ -2013,6 +2020,15 @@ describe("the owner's Yes of THIS end moves a ferret that holds an OLDER end's N
     should(new Set(s.moves.map(move => move.agent))).deepEqual(new Set([target]));
     // nobody was asked a second time
     should(s.rows.filter(row => row.raiseKey.includes('.e4')).map(row => row.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should keep a No given at a usage LIMIT: it names no end, so a Yes for the end of the login does not pass it', async () => {
+    const { s, again } = await faigasOrder({ limitNo: true });
+    await s.yes(again, 'f1', NOW + DAY + 30_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 60_000);
+    await s.step(endedAt(4, NOW + DAY - 3_600_000), NOW + DAY + 120_000);
+    should(s.moves.map(move => move.sessionId)).not.containEql('f0');
+    should(s.told.some(line => line.startsWith('f0|held|') && line.includes('No'))).be.true();
   });
 
   it('should ask and move nothing when end 2 was not answered at all (the old No is not an answer)', async () => {
