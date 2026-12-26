@@ -626,10 +626,7 @@ export class ShellRuntime {
    * passkey: then it is the client that lets the frozen routes through and nothing else (`client/frozen-routes.ts`).
    */
   passkeyClient(daemon: string, packageId: string): ShellPluginClient | undefined {
-    const allowed = this.client(daemon, packageId);
-    if (allowed !== undefined) return allowed;
-    const connection = this.connection(daemon);
-    return connection.kind === 'connected' ? connection.client.forPackage(packageId) : undefined;
+    return this.client(daemon, packageId) ?? this.#clientFor(daemon, packageId, 'ordinary');
   }
 
   /**
