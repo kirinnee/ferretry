@@ -156,6 +156,7 @@ describe('the app half the shell builds', () => {
 
   it('S-0129 LeanGroupPanel: a ferret’s cards are a panel beside the ferret, drawing that ferret’s cards', async () => {
     expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'board-press',
       'card-progress',
       'cards-of-ferret',
       'decision-action',
