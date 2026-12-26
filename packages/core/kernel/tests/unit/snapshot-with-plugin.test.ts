@@ -20,3 +20,28 @@ describe('an instruction that speaks of another plugin', () => {
     expect(textsOf([BOARD])).toEqual(['without.md', 'helper.md']);
   });
 });
+
+describe('the order of the texts', () => {
+  const last = plugin('last', [{ id: 'last', text: 'last.md', order: 90 }]);
+  const plain = plugin('plain', [
+    { id: 'one', text: 'one.md' },
+    { id: 'fifty', text: 'fifty.md', order: 50 },
+  ]);
+  const first = plugin('first', [{ id: 'first', text: 'first.md', order: 0 }]);
+  const data = [{ id: 'data', title: 'data', version: '1.0.0', instructions: [{ id: 'data', text: 'data.md' }] }];
+  const all = (started: readonly Manifest[]): readonly string[] =>
+    buildSnapshot(started, data, (_plugin, path) => path).instructions.map(entry => entry.text);
+
+  test('with no order it is the start order of the plugins, the data plugins last', () => {
+    expect(all([plain, BOARD])).toEqual(['one.md', 'fifty.md', 'without.md', 'helper.md', 'data.md']);
+  });
+
+  test('a lower order stands before all of them, a higher one behind them, data plugins too', () => {
+    expect(all([last, plain, first])).toEqual(['first.md', 'one.md', 'fifty.md', 'data.md', 'last.md']);
+  });
+
+  test('the order is not handed on: an entry is what it was', () => {
+    const entry = buildSnapshot([first], [], (_plugin, path) => path).instructions[0];
+    expect(Object.keys(entry ?? {})).toEqual(['plugin', 'id', 'text', 'when']);
+  });
+});

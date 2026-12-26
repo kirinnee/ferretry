@@ -93,8 +93,8 @@ mkdir -p "${proof_home}/work"
 
 # 4. What each section is, from its own file: its first line is the marker, `when` is read off the manifest.
 board_marker="$(head -n1 packages/plugins/board/instructions/board.md)"
-notify_marker="$(head -n1 packages/plugins/agenda/instructions/notify.md)"
-asks_marker="$(head -n1 packages/core/asks/instructions/agenda.md)"
+notify_marker="$(head -n1 packages/core/asks/instructions/notify.md)"
+asks_marker="$(head -n1 packages/plugins/agenda/instructions/agenda.md)"
 rm_marker="$(head -n1 packages/plugins/claude-code/instructions/rm.md)"
 jobs_marker=""
 [ -f packages/plugins/terminals/instructions/jobs.md ] && jobs_marker="$(head -n1 packages/plugins/terminals/instructions/jobs.md)"
@@ -123,7 +123,8 @@ for harness in claude codex; do
         failures=$((failures + 1))
         continue
       }
-      # Expected: board, notify and asks for a lead on either harness; the rm rule for any Claude ferret; jobs for all.
+      # Expected: board and the agenda text for a lead on either harness; the rm rule for any Claude ferret; jobs for all.
+      # The words of a notice are for a lead with the Agenda OFF, and it is on here: nobody has them.
       expect_board=no
       expect_rm=no
       [ "${who}" = lead ] && expect_board=yes
@@ -132,7 +133,7 @@ for harness in claude codex; do
       for section in board notify asks rm jobs; do
         case "${section}" in
         board) marker="${board_marker}" expected="${expect_board}" ;;
-        notify) marker="${notify_marker}" expected="${expect_board}" ;;
+        notify) marker="${notify_marker}" expected=no ;;
         asks) marker="${asks_marker}" expected="${expect_board}" ;;
         rm) marker="${rm_marker}" expected="${expect_rm}" ;;
         jobs) marker="${jobs_marker}" expected=yes ;;
