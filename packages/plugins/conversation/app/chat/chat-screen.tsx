@@ -39,6 +39,7 @@ import {
 import { useSendOutbox } from '../composer/send-outbox-wiring.ts';
 import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
+import { takenBackIds } from '../queue/taken-back.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
@@ -281,7 +282,7 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     () => outboxAll.filter(entry => entry.daemonId === daemonId && entry.ferretId === ferretId),
     [outboxAll, daemonId, ferretId],
   );
-  const machineSends = useMemo(() => joinQueue(sends, queue), [sends, queue]);
+  const machineSends = useMemo(() => joinQueue(sends, queue, takenBackIds()), [sends, queue]);
   // What the machine's rows alone would show: this device's row stays, under the send id, until then.
   const machineShown = useMemo(() => machineShownIds(entries, machineSends, Date.now()), [entries, machineSends]);
   const joinedSends = useMemo(

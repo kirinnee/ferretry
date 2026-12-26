@@ -108,6 +108,25 @@ export function autoSentence(
   };
 }
 
+/** The models the prompt names BEFORE this one that could not run, and why: ` Passed over: A (reason); B (reason).` */
+function passedOver(offers: readonly PackModelOption[], chosen: PackModelOption): string {
+  const earlier = offers
+    .filter(
+      option =>
+        !option.ready &&
+        option.forbidden !== true &&
+        option.named !== undefined &&
+        chosen.named !== undefined &&
+        option.named < chosen.named,
+    )
+    .toSorted((left, right) => (left.named ?? 0) - (right.named ?? 0));
+  if (earlier.length === 0) return '';
+  const each = earlier.map(
+    option => `${option.modelLabel} (${(option.refusal?.message ?? 'not ready').replace(/[.\s]+$/u, '')})`,
+  );
+  return ` Passed over: ${each.join('; ')}.`;
+}
+
 /**
  * @param loginOf the login a runtime signs in with, by runtime name (said in the answer, never used to start).
  */
@@ -128,7 +147,7 @@ export function chooseModel(
       ...(effort === undefined ? {} : { effort }),
       why: `Chosen: ${option.modelLabel} on ${option.runtime}${login === undefined ? '' : ` (login ${login})`}: the ${
         option === order[0] ? 'first' : 'next'
-      } ready model the routing prompt names.`,
+      } ready model the routing prompt names.${passedOver(offers, option)}`,
     };
   });
   const [first, ...alternatives] = candidates;

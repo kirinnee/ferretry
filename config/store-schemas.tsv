@@ -118,6 +118,7 @@ git-accounts:project-keys.json	json	1	0	258e8ff4b241d363d4eaa4cfcc8fc573200a4596
 kernel:accepted-config/*.json	json	1	0	f872404e9aff4a37cc794b8efc6da417b2852647ec63fce4fae8283dab5373ed	initial
 kernel:config-first-look.json	json	1	0	521aeaba5a3c44b996f37963cd56ae8cf9e191c2069d786684c6d4913cb4aa41	initial
 kernel:config-write-set.json	json	1	0	a4432cc3351655f15461fd6884d35c1f21dabfaae9f5a4604c47357e3004b4ec	initial
+kernel:held-makers.json	json	1	0	c2040344c06455adf4a34dfed476708b7f508a6f2475eff7cb8a8f8a0f55d99e	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
 lessons:digests/*.json	json	1	0	ab731968378014a0a72551788ad600fe92ba2ea8ec70fe66077fbbbe500e9e34	initial
@@ -182,6 +183,7 @@ tidy:housekeeping.json	json	1	0	f89f21ec9a7491c5789e1f434d456c093f03e3205f09030f
 tools:approvals.json	json	1	0	900fd87cbcb85c3d6226e29aa4d9a23036ffc84241438794a1551969c9d8c8c5	initial
 tools:builds.json	json	1	0	ee23d872a6e6710322a2cdd30d80fe8a0745b5edebe1b155cb3f0d1d3801bc98	initial
 updates:update/latest.json	json	1	0	7218f86d50a9ba677ba81d21d4714271abe4f6d8c9c513f829c3a5c4a1a3de07	initial
+updates:update/presses.json	json	1	0	79356ab40863d111b116bf2c39a33bf237a23a1982404765015f2b3e41ced6e9	initial
 updates:update/report.json	json	1	0	95fe4b4e3b27abb6b6f64d0b69777368f9eb14899b735951fc9fa09874aebb92	initial
 usage:compaction-history.json	json	1	0	aacb15a7fdbb0eb8b3dc445eaef459cb0ac64e298ae16f17347f11b20ca2d265	initial
 usage:pause-told.json	json	1	0	eb30ff4eb6ba8c49c9604c0b2478c38a38411c1304092a5289bed411169cc634	initial
@@ -192,11 +194,13 @@ usage:reminder-zone.json	json	1	0	0ab5eddf4ba59f2749a73b8a1852a068a8de4e1e761fcf
 vault:every-terminal.json	json	1	0	8338d22dfe775a98d973a3bbd4473977aafe2d20eee741dde099c116b9c2fd21	initial
 vault:input-answers-cursor.json	json	1	0	daaa2d040b1ccdd4064f458a007a8aed5e1453b51b90dda77b5f0a4e81bce561	initial
 vault:input-requests/*.json	json	1	0	f33096476d94a3053e3d56924ec65ea5273553ff1c00cd7c965b71a9b815d418	initial
+vault:input-set-requests/*.json	json	1	0	cc3da0f5eef9e14f68eb24cd5a11bf6b0b912e5cec00a0e3049f2b80b82ee516	initial
 vault:mints.json	json	1	0	c037274a2e07c0fabd742382ad7e3c5ea98400ff97f251125d19d5026d380ef0	initial
 vault:script-record.json	json	1	0	2819f4bd2f0e95aeb8b6714c4ae7a8ccfa8959cc2d132b029b4bf175a9d4fa42	initial
 voice:reply-spend.json	json	1	0	9b8d33669899d83bb69f3666db338397b2a6db2063fce42c78e5acc22b66c776	initial
 voice:speedup-tests.json	json	1	0	4a4d72791778b39b69f1eaadbd32f15a06f91ae0db8c615a3b7b649d8847ff9f	initial
 voice:verified.json	json	1	0	1af677744ed9a7e8adc85bf2d2f644f14d384547a2768daf709b78e7f77f76d0	initial
+warden:approved-waits.json	json	1	0	c6622a95891d5132244125066e256a17a10abb800e5a4d27320a5d26c996b70c	initial
 warden:boot-recovery.json	json	1	0	8f0e77ca28e974ccc241356ed0e7f8279efc59a92bb11d9dbfa8fa8e44c709f5	initial
 warden:episode-key.json	json	1	0	e3175f37d8ead5b3d5d8e20f61cca04800828877e17663047676ad057223daf4	initial
 warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd4770729f220024f04775	initial

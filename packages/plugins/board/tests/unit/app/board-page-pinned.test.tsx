@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { useWayBack } from '../../../app/hooks/use-way-back.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
@@ -52,6 +53,22 @@ const draw = async (search: string, searches: string[], phone = false, empty = f
   await settleUntil(() => queries.length > 0, 'the first read', interact);
   return { root: view.container, queries };
 };
+
+describe('the way out of a card', () => {
+  it('is the Board where no router is mounted (a harness): a new address, never a step of a history it does not know', async () => {
+    const WayOut = () => (
+      <button onClick={useWayBack()} type="button">
+        Out
+      </button>
+    );
+    window.history.pushState(null, '', '/d/box/task/F1');
+    const before = window.history.length;
+    view = await mount(<WayOut />);
+    await interact(() => must(view?.container.querySelector('button'), 'the button').click());
+    expect(window.location.pathname).toBe('/d/box/board');
+    expect(window.history.length).toBe(before + 1);
+  });
+});
 
 describe('a board with nothing on it', () => {
   it('has a thinking ferret above its line', async () => {

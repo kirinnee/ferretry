@@ -153,12 +153,18 @@ describe('what does not count is named, never 0', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { used: 0, reset: NOW + DAY }, { status: SIGNED_OUT })], 'claude');
     expect(kind.percent).toBe(50);
     expect(kind).toMatchObject({ counted: 1, of: 2 });
-    expect(kind.leftOut).toEqual([{ id: 'bea', name: 'bea', reason: 'signed-out', words: 'signed out' }]);
+    expect(kind.leftOut).toEqual([
+      { id: 'bea', name: 'bea', reason: 'signed-out', words: 'signed out', needs: 'sign-in' },
+    ]);
   });
 
   it('a login that is a key says "needs a key", as the signed-out lines do', () => {
     const key = envLogin('glm-one', 'Z.AI GLM', 'zai-coding-plan', [], { status: SIGNED_OUT });
-    expect(kindOf([key], 'glm').leftOut[0]).toMatchObject({ reason: 'signed-out', words: 'needs a key' });
+    expect(kindOf([key], 'glm').leftOut[0]).toMatchObject({
+      reason: 'signed-out',
+      words: 'needs a key',
+      needs: 'key',
+    });
   });
 
   it('a login that is switched off', () => {
@@ -168,10 +174,19 @@ describe('what does not count is named, never 0', () => {
     expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'switched-off', words: 'switched off' });
   });
 
-  it('a login whose week was not measured, even with a five-hour number', () => {
+  it('a login that was read but has no week says so, and a press could not change that: no button for it', () => {
     const kind = kindOf([ok, claude('bea', 'bea', { five: 10, fiveReset: NOW + HOUR })], 'claude');
     expect(kind.percent).toBe(50);
-    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'not-measured', words: 'not known yet' });
+    expect(kind.leftOut[0]).toMatchObject({ id: 'bea', reason: 'no-week', words: 'no weekly number' });
+    expect(kind.missing).toBe('1 no weekly number');
+    const alone = kindOf([claude('bea', 'bea', { five: 10, fiveReset: NOW + HOUR })], 'claude');
+    expect(alone.checkIds).toEqual([]);
+    expect(alone.nothing).toBe('other');
+  });
+
+  it('a login with nothing read at all is not known yet, and a press can read it', () => {
+    const alone = kindOf([claude('bea', 'bea', {})], 'claude');
+    expect(alone.leftOut[0]).toMatchObject({ reason: 'not-measured', words: 'not known yet' });
   });
 
   it('a week whose reset has passed since the last reading', () => {
@@ -200,7 +215,7 @@ describe('what does not count is named, never 0', () => {
     );
     expect(kind.percent).toBeUndefined();
     expect(kind).toMatchObject({ counted: 0, of: 3, refreshes: [] });
-    expect(kind.leftOut.map(l => l.reason)).toEqual(['signed-out', 'not-measured', 'refilled-not-read']);
+    expect(kind.leftOut.map(l => l.reason)).toEqual(['signed-out', 'no-week', 'refilled-not-read']);
     expect(kind.next).toBeUndefined();
   });
 
@@ -374,7 +389,7 @@ describe('the points of a refresh', () => {
 
   it('say the line as the person reads it', () => {
     const kind = kindOf([claude('ada', 'ada', { used: 83, reset: NOW + DAY })], 'claude');
-    expect(kind.next?.words).toBe('Monday 10:00 AM · Claude · ada · gives back 83%');
+    expect(kind.next?.words).toBe('Monday 10:00 AM · Claude · ada · room back 83%');
   });
 });
 
@@ -529,9 +544,34 @@ describe('no number yet (right after an update every login of the computer itsel
     expect(result.note).toBe('');
   });
 
-  it('something else in the kind (a login signed out) says it is not only unknown', () => {
+  it('one login not known yet is enough for "Not known yet", with a login signed out beside it', () => {
     const kind = kindOf([hostOf('main', 'claude'), claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
-    expect(kind.nothing).toBe('other');
+    expect(kind.nothing).toBe('not-known');
+    expect(kind.leftOut.map(out => out.reason)).toEqual(['not-measured', 'signed-out']);
+  });
+
+  it('one login refilled and not read since, or not read lately, is "not known" too: a press can read it', () => {
+    const refilled = kindOf([claude('ada', 'ada', { used: 90, reset: NOW - 3 * HOUR })], 'claude');
+    expect(refilled).toMatchObject({ nothing: 'not-known', checkIds: ['ada'] });
+    expect(refilled.leftOut[0]?.reason).toBe('refilled-not-read');
+    const old = kindOf([claude('ada', 'ada', { used: 10, at: NOW - 9 * DAY - HOUR })], 'claude');
+    expect(old).toMatchObject({ nothing: 'not-known', checkIds: ['ada'] });
+    expect(old.leftOut[0]?.reason).toBe('not-read-recently');
+  });
+
+  it('signed out alone, switched off alone and no weekly number alone stay "other": nothing a press could bring', () => {
+    expect(kindOf([claude('ada', 'ada', {}, { status: SIGNED_OUT })], 'claude').nothing).toBe('other');
+    expect(
+      kindOf([claude('ada', 'ada', { used: 0, reset: NOW + DAY }, { disabled: { source: 'login' } })], 'claude')
+        .nothing,
+    ).toBe('other');
+    expect(kindOf([claude('ada', 'ada', { five: 10, fiveReset: NOW + HOUR })], 'claude').nothing).toBe('other');
+  });
+
+  it('no login of the kind is not known yet: no "Not known yet" (nothing), the rows say why', () => {
+    const signedOnly = kindOf([claude('bea', 'bea', {}, { status: SIGNED_OUT })], 'claude');
+    expect(signedOnly.nothing).toBe('other');
+    expect(signedOnly.leftOut).toHaveLength(1);
   });
 
   it('a kind with a number says no reason, and the note stands again', () => {
@@ -623,5 +663,63 @@ describe('plan size', () => {
 describe('the words of the card (josey, pictures2)', () => {
   it('says a login its own limit holds still counts', () => {
     expect(PAUSED_COUNTED).toBe('Paused by your limit, counted');
+  });
+});
+
+describe('Check now and who is missing (NOON round)', () => {
+  const signedOut = (id: string) => claude(id, id, {}, { status: SIGNED_OUT });
+
+  it('names who is missing from the count, the signed-out first', () => {
+    const kind = kindOf(
+      [claude('ada', 'ada', { used: 60, reset: NOW + DAY }), claude('cy', 'cy', {}), signedOut('bea')],
+      'claude',
+    );
+    expect(kind).toMatchObject({ counted: 1, of: 3, missing: '1 signed out, 1 not known yet' });
+    // The kind has a number, so there is nothing for a press to bring.
+    expect(kind.checkIds).toEqual([]);
+  });
+
+  it('says nobody is missing when everyone counts', () => {
+    expect(kindOf([claude('ada', 'ada', { used: 60, reset: NOW + DAY })], 'claude').missing).toBe('');
+  });
+
+  it('lists the logins a press reads: those of a kind with no number that nobody has measured', () => {
+    const kind = kindOf([claude('ada', 'ada', {}), claude('cy', 'cy', {}), signedOut('bea')], 'claude');
+    expect(kind.percent).toBeUndefined();
+    expect(kind.checkIds).toEqual(['ada', 'cy']);
+  });
+
+  it('never lists a key: an environment login can not be checked, so no button and nothing asked', () => {
+    const key = (id: string) => envLogin(id, 'GLM', 'zai-coding-plan', []);
+    const glm = kindOf([key('glm-a')], 'glm');
+    expect(glm.percent).toBeUndefined();
+    expect(glm.checkIds).toEqual([]);
+    // One key and one signed-in login of one kind: only the signed-in one is checked.
+    const claudeKind = kindOf(
+      [claude('ada', 'ada', {}), sampleLogin('api', { store: 'environment', provider: 'anthropic', label: 'api' })],
+      'claude',
+    );
+    expect(claudeKind.checkIds).toEqual(['ada']);
+  });
+
+  it('lists a login its own act says can not be checked as not checkable', () => {
+    const refused = claude('ada', 'ada', {}, { checkNow: { available: false, reason: 'nothing to check' } });
+    expect(kindOf([refused], 'claude').checkIds).toEqual([]);
+  });
+
+  it('lists none for a kind where only signed-out logins stand', () => {
+    expect(kindOf([signedOut('bea')], 'claude').checkIds).toEqual([]);
+  });
+
+  it('says two logins that refill in the same minute stand together, and why', () => {
+    const kind = kindOf(
+      [claude('ada', 'ada', { used: 60, reset: NOW + DAY }), claude('bea', 'bea', { used: 40, reset: NOW + DAY })],
+      'claude',
+    );
+    const first = kind.refreshes[0];
+    expect(first?.names).toEqual(['ada', 'bea']);
+    expect(first?.words).toContain('refill at the same time');
+    expect(first?.words).toContain(' and ');
+    expect(first?.words).not.toContain(' + ');
   });
 });
