@@ -489,7 +489,16 @@ describe('the first run, end to end', () => {
         await tab.locator('[data-sign-in-way="sign-in"]').click();
         await tab.locator('[data-codex-login-user-code]').waitFor({ state: 'visible' });
         await signShot(tab, variant, '5-codex-device-code');
-        // Codex's device grant is polled on the page's own clock: the clock is moved on while waiting, so the wait is the work, not the poll interval.
+        // The device code is one way; the link is the other: the address it ends on is pasted back and checked with Check.
+        await tab.getByRole('button', { name: 'Sign in with a link instead' }).click();
+        await tab.locator('[data-codex-login="awaiting-callback"]').waitFor();
+        expect(await tab.locator('[data-sign-in-copy-link]').count(), 'the link has Copy link beside Open').toBe(1);
+        await signShot(tab, variant, '6-chatgpt-link');
+        await tab
+          .locator('[data-sign-in-code] input')
+          .fill('http://localhost:1455/auth/callback?code=FAKE-CODE-0002&state=fake-state');
+        await tab.locator('[data-sign-in-check]').click();
+        // The page's own clock is moved on while waiting, so the wait is the work, not a poll interval.
         await movingUntil(
           tab,
           30_000,

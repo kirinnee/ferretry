@@ -15,6 +15,8 @@ interface FakeLogin {
   readonly harness: Harness;
   readonly label: string;
   ready: boolean;
+  /** Codex only: the person chose the link (an address to paste back) instead of the device code. */
+  link?: boolean;
 }
 
 const NOW = '2026-11-23T09:00:00.000Z';
@@ -94,6 +96,13 @@ export class FakeAccounts {
             state: 'awaiting-code',
             verificationUrl: 'https://claude.example.test/oauth/authorize?code=true',
           };
+    if (login.link === true && state !== 'complete')
+      return {
+        harness: 'codex',
+        ...base,
+        state: 'awaiting-callback',
+        verificationUrl: 'https://auth.example.test/oauth/authorize?response_type=code&state=fake-state',
+      };
     return state === 'complete'
       ? { harness: 'codex', ...base, state: 'complete' }
       : {
@@ -163,6 +172,7 @@ export class FakeAccounts {
     }
     if (method === 'POST' && path === '/v1/logins/sign-in') {
       const login = this.logins.find(candidate => candidate.id === (request.body as { loginId?: string }).loginId);
+      if (login !== undefined) login.link = (request.body as { method?: string }).method === 'link';
       return login === undefined ? undefined : json(this.flowOf(login, 'awaiting'));
     }
     const flow = /^\/v1\/logins\/sign-in\/flow-([^/]+)$/u.exec(path);
@@ -173,7 +183,7 @@ export class FakeAccounts {
         const count = (this.reads.get(login.id) ?? 0) + 1;
         this.reads.set(login.id, count);
         // Codex: the person approves the device grant elsewhere, and the second poll finds it done.
-        if (login.harness === 'codex' && count >= 2) this.signIn(login);
+        if (login.harness === 'codex' && login.link !== true && count >= 2) this.signIn(login);
         return json(this.flowOf(login, login.ready ? 'complete' : 'awaiting'));
       }
       if (method === 'POST') {
