@@ -385,8 +385,9 @@ export function RuntimeModelControls({
       )}
       {promptRefused ? (
         <p className="mt-2 text-meta text-warn leading-base">
-          Wait for an idle prompt before switching model. The daemon refuses a busy pane instead of queueing this
-          command.
+          {picker === 'direct'
+            ? 'The agent is in the middle of a turn. Choose again when this turn has ended.'
+            : 'Wait for an idle prompt before switching model. The daemon refuses a busy pane instead of queueing this command.'}
         </p>
       ) : null}
 
@@ -1123,8 +1124,9 @@ export function RuntimeEffortControls({
       {popover ? null : <h3 className="m-0 font-semibold text-fg text-ui">{title}</h3>}
       {promptRefused ? (
         <p className="mt-2 text-meta text-warn leading-base">
-          Wait for an idle prompt before changing the reasoning level. The daemon refuses a busy pane instead of
-          queueing this command.
+          {picker === 'direct'
+            ? 'The agent is in the middle of a turn. Choose again when this turn has ended.'
+            : 'Wait for an idle prompt before changing the reasoning level. The daemon refuses a busy pane instead of queueing this command.'}
         </p>
       ) : null}
 
