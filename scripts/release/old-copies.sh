@@ -5,14 +5,17 @@ set -euo pipefail
 #
 #   FY_HOME=<the folder> bash old-copies.sh
 #
-# `fy update` runs it after an update that ended well, and ONLY when the owner turned it on (`removeOldCopies` in
-# config/updates.yaml, asked of the daemon that ran before the update). Nothing else runs it.
+# `fy update` runs it after an update that ended well, when the owner turned it on (`removeOldCopies` in config/updates.yaml) and the
+# version from before had run for ten minutes. Nothing else runs it.
 #
 # WHAT HOLDS (scripts/release/tests/old-copies.test.ts):
 #   - Only a folder an update marked is ever touched: `<copy>.update-copy` beside it, written by `update.sh` and `nix-update.sh`,
 #     holds a running number, the inode of the folder and the time. No mark, or one that does not fit: left alone.
 #   - These stay: the three highest NUMBERS (a clock can be turned back, a number cannot), the newest one at least a day old, one
 #     with a time in the future, and the one `nix-update.sh back` would take.
+#   - The yes of the owner is asked again before EACH delete, of the daemon that runs now: turned off meanwhile, off, or no answer
+#     means nothing more is deleted.
+#   - The home itself, and a folder its state or config lives in, is never deleted, whatever its name.
 #   - `-newer-` and `-back-` folders are never looked at: what a person did since an update is not a copy.
 #   - It holds the lock of both update scripts, so no update and no way back runs beside it.
 #   - A copy that is only half deleted never looks like a good one, and the next run finishes it.
@@ -65,9 +68,27 @@ read_mark() {
   echo "${lines[*]}"
 }
 
-# Whether the folder $1 is the one of inode $2: a real folder of this person on the home's own disk, a Ferretry folder.
+# Whether the folder $1 is the one of inode $2: a real folder of this person, on the disk of the folder it stands in.
 is_marked_folder() {
-  [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && ! mountpoint -q "$1" && [ "$(stat -c %i "$1")" = "$2" ]
+  [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] && [ "$(stat -c %d:%i "$1")" = "$(stat -c %d "$(dirname "$1")"):$2" ]
+}
+
+# Whether the home, its state or its config is the folder $1 or lives in it. One that cannot be told counts as a yes.
+is_live() {
+  for part in "${home}" "${home}/state" "${home}/config"; do
+    if [ "${part}" -ef "$1" ]; then return 0; fi
+    real="$(readlink -f "${part}")" || return 0
+    case "${real}/" in "$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# The owner's yes, of the daemon that runs now and by its own `fy`. `daemon status` first: any other fy command would start a Ferretry
+# that is off.
+is_wanted() {
+  fy daemon status </dev/null >/dev/null 2>&1 9<&- || return 1
+  answer="$(timeout 30 fy update check --json </dev/null 2>/dev/null 9<&-)" || return 1
+  grep -q '"removeOldCopies":true' <<<"${answer}"
 }
 
 # "number made folder" of the mark $1 when its copy is whole and really the one that was marked. Anything else is left alone, and
@@ -78,7 +99,7 @@ whole_copy() {
   [ -e "${folder}" ] || [ -L "${folder}" ] || return 0
   if mark="$(read_mark "$1")"; then
     read -r number inode made <<<"${mark}"
-    if is_marked_folder "${folder}" "${inode}" && [ -f "${folder}/home.json" ]; then
+    if is_marked_folder "${folder}" "${inode}" && [ -f "${folder}/home.json" ] && ! is_live "${folder}"; then
       echo "${number} ${made} ${folder}"
       return 0
     fi
@@ -102,12 +123,24 @@ finish_cut_off() {
     [[ ${folder#"${home}"} =~ ^-before-[0-9]{8}-[0-9]{6}$ ]] || continue
     [ ! -e "${folder}" ] && [ ! -L "${folder}" ] || continue
     if found="$(read_mark "${mark}")" && read -r _ inode _ <<<"${found}" && is_marked_folder "${folder}.part" "${inode}"; then
+      if is_live "${folder}.part"; then continue; fi
+      ask_or_stop
       remove_part "${folder}"
     fi
   done
 }
 
+# Asked before each delete, and the last word: without a yes the whole clean-up ends here.
+ask_or_stop() {
+  if ! is_wanted; then
+    say "📝 No old copy is deleted: Ferretry does not say that you want it"
+    exit 0
+  fi
+}
+
 delete_copy() {
+  ask_or_stop
+  if is_live "$1"; then return 0; fi
   # First what makes it a way back, then its good name: from here on it is an unfinished copy to everybody.
   rm -f "$1.nix-generation"
   if [ -e "$1.part" ] || [ -L "$1.part" ] || ! mv -T "$1" "$1.part"; then

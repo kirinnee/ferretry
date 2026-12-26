@@ -219,6 +219,17 @@ describe('fy update on a preview build', () => {
     expect(previewWayFor({ to: '5.1.0' }, facts, method, true)).toBeUndefined();
   });
 
+  test('copies of an older version are named with their size when the others go: nothing deletes them', () => {
+    const all = { count: 5, kilobytes: 5 * 1024 };
+    expect(copiesSentence({ ...all, unmarked: { count: 2, kilobytes: 2 * 1024 } }, true)).toEndWith(
+      'one at least a day old. 2 copies, 2 MB together, are from an older version: they stay until you delete them.',
+    );
+    expect(copiesSentence({ ...all, unmarked: { count: 1, kilobytes: 1024 } }, true)).toEndWith(
+      '1 copy, 1 MB, is from an older version: it stays until you delete it.',
+    );
+    expect(copiesSentence({ ...all, unmarked: { count: 0, kilobytes: 0 } }, true)).toEndWith('one at least a day old.');
+  });
+
   test('the copies are counted in words', () => {
     expect(copiesSentence({ count: 1, kilobytes: 5 * 1024 })).toBe(
       'There is 1 copy of your data now, 5 MB. Nothing deletes it.',

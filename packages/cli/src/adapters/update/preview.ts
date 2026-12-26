@@ -9,7 +9,13 @@ import OLD_COPIES from '../../../../../scripts/release/old-copies.sh' with { typ
 import UPDATE from '../../../../../scripts/release/update.sh' with { type: 'text' };
 import type { Environment } from '../../lib/credential.ts';
 import { classifyInstallMethod, parsePreviewText, type PreviewBuild, previewTextUrl } from '../../lib/update/ports.ts';
-import { type PreviewJob, type PreviewUpdateDeps, previewWayFor, updatePreview } from '../../lib/update/preview.ts';
+import {
+  type Copies,
+  type PreviewJob,
+  type PreviewUpdateDeps,
+  previewWayFor,
+  updatePreview,
+} from '../../lib/update/preview.ts';
 import type { DaemonUpdateOptions, DaemonUpdaterDeps } from '../../lib/update/updater.ts';
 import type { Fetcher } from '../daemon/http-transport.ts';
 
@@ -65,6 +71,8 @@ function previewDepsOf(machine: PreviewMachine, inputs: PreviewInputs): PreviewU
     run: (job, say) => runPreviewScript(job, inputs.environment, say),
     copies: () => homeCopies(inputs.home),
     mayRemoveOldCopies: async () => {
+      // Looked at first: the question itself would start a Ferretry that is off, and the update would then not know that it was.
+      if ((await machine.lifecycle.probe()) === undefined) return false;
       const view = await machine.updateView.view();
       return view?.removeOldCopies === true && view.settled === true;
     },
@@ -129,13 +137,20 @@ export async function runPreviewScript(
 }
 
 /** The copies the scripts made beside `home` (`<home>-before-<date>`), and what `du` says they take. */
-export async function homeCopies(home: string): Promise<{ readonly count: number; readonly kilobytes: number }> {
+export async function homeCopies(home: string): Promise<Copies> {
   const parent = dirname(home);
   const copy = new RegExp(`^${RegExp.escape(basename(home))}-before-[0-9]{8}-[0-9]{6}$`, 'u');
   const found = (await readdir(parent)).filter(name => copy.test(name)).map(name => join(parent, name));
-  if (found.length === 0) return { count: 0, kilobytes: 0 };
-  const du = Bun.spawn(['du', '-skc', ...found], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
-  const total = (await new Response(du.stdout).text()).trim().split('\n').at(-1) ?? '';
-  await du.exited;
-  return { count: found.length, kilobytes: Number.parseInt(total, 10) || 0 };
+  const sizeOf = async (
+    folders: readonly string[],
+  ): Promise<{ readonly count: number; readonly kilobytes: number }> => {
+    if (folders.length === 0) return { count: 0, kilobytes: 0 };
+    const du = Bun.spawn(['du', '-skc', ...folders], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
+    const total = (await new Response(du.stdout).text()).trim().split('\n').at(-1) ?? '';
+    await du.exited;
+    return { count: folders.length, kilobytes: Number.parseInt(total, 10) || 0 };
+  };
+  const marked = new Set(await readdir(parent));
+  const unmarked = found.filter(folder => !marked.has(`${basename(folder)}.update-copy`));
+  return { ...(await sizeOf(found)), unmarked: await sizeOf(unmarked) };
 }

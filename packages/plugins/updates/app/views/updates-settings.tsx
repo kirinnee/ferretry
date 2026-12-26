@@ -255,8 +255,7 @@ export function UpdatesView({
             )}
           >
             <p className="m-0 pb-3 pl-panel pr-1 text-cell leading-base text-muted">
-              Every update keeps a full copy of your data first. Copies from before this setting existed are never
-              deleted.
+              Every update keeps a full copy of your data first. Copies made by an older version are never deleted.
             </p>
           </SettingRow>
         </SettingGroup>

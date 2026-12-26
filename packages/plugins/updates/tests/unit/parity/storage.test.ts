@@ -82,7 +82,7 @@ describe('the update files', () => {
 
   test('F-0087 the setting moves from config.json to config/updates.yaml, off until the owner turns it on', () => {
     expect(UPDATES_CONFIG.file).toBe('updates.yaml');
-    expect(UpdatesConfigSchema.parse({})).toEqual({ autoInstall: false });
+    expect(UpdatesConfigSchema.parse({})).toEqual({ autoInstall: false, removeOldCopies: false });
     expect(manifest.data.config.map(config => (config.shape === 'file' ? config.file : config.collection))).toEqual([
       'updates.yaml',
     ]);

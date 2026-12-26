@@ -142,6 +142,11 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
+`GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
+(`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
+so the page of such a computer has the button too. Fields may be added; none may go. The read is answered while the computer is locked and holds no path;
+the press needs what every update needs, a person with `fleet.configure` and a fresh passkey.
+
 #### Old copies of your data
 
 Each update keeps a full copy of the Ferretry folder, so they fill the disk one day; an update then refuses, because it needs twice the
@@ -149,19 +154,16 @@ size of the folder free. Settings › Updates has a switch, **Delete old copies 
 `config/updates.yaml`). It is off, and turning it on waits for the owner's confirmation like every loosening.
 
 When it is on, `fy update` runs `scripts/release/old-copies.sh` after an update that ended well, and only when the version from before had run
-for ten minutes. It asks the running daemon for the setting in effect; no answer means no.
+for ten minutes. The setting in effect is asked of the running daemon before the update, and of the new one again before each delete, so
+turning it off counts at once. A Ferretry that is off is not started for the question, and no answer means no.
 
 - **What stays:** the three newest copies, the newest one at least a day old, and the one the way back of Nix takes.
 - **What it may touch:** only a copy with the mark an update wrote beside it (`<copy>.update-copy`: a running number, the folder's inode, the
   time). "Newest" is the number, so a clock that was turned back changes nothing. A copy from before Dec 26, 2026 has no mark and is never deleted.
-- **What it never touches:** `-newer-` and `-back-` folders, a link, a folder a person made or named.
+- **What it never touches:** the folder the home, its state or its config lives in, `-newer-` and `-back-` folders, a link, a folder a
+  person made or named.
 - **Beside an update or a way back** it does nothing: all three scripts take one lock.
 - Each delete is two lines, before and after, with the name and the size, in `logs/old-copies.log` of the Ferretry folder.
-
-`GET` and `POST /v1/update-door` are the press. **Their form is frozen**, and so are the unlock and step-up routes it needs
-(`packages/app/src/client/frozen-routes.ts`): an app of a newer build may call those six on a computer that is behind, where everything else is blocked,
-so the page of such a computer has the button too. Fields may be added; none may go. The read is answered while the computer is locked and holds no path;
-the press needs what every update needs, a person with `fleet.configure` and a fresh passkey.
 
 ## The real 5.0 by Nix
 

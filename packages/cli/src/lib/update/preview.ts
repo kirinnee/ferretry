@@ -29,6 +29,15 @@ export interface PreviewJob {
   readonly variables: Readonly<Record<string, string>>;
 }
 
+interface Folders {
+  readonly count: number;
+  readonly kilobytes: number;
+}
+/** The copies of the data beside the folder; `unmarked` are the ones an older version made, which no clean-up ever deletes. */
+export interface Copies extends Folders {
+  readonly unmarked?: Folders;
+}
+
 export interface PreviewUpdateDeps {
   /** This program's own build. */
   readonly own: { readonly stamp: number; readonly version: string };
@@ -39,7 +48,7 @@ export interface PreviewUpdateDeps {
   /** Runs the script to its end, each line of its output to `say` as it comes, and answers its exit code. */
   run(job: PreviewJob, say: (line: string) => void): Promise<number>;
   /** How many copies of the data stand beside the folder, and how big they are. */
-  copies(): Promise<{ readonly count: number; readonly kilobytes: number }>;
+  copies(): Promise<Copies>;
   /**
    * Whether the owner lets an update delete old copies, and the daemon that runs now has run long enough to be a good one. Asked of that
    * daemon, which knows the setting in effect: the file can hold an edit that still waits for the owner.
@@ -89,14 +98,19 @@ const size = (kilobytes: number): string =>
 /** Said by the script instead of "It deletes nothing", and by the last line, when the owner turned the clean-up on. */
 const OLD_COPIES_GO = 'Old copies are deleted after an update: the newest 3 stay, and one at least a day old.';
 
+/** " 2 copies, 2.4 GB together, are from an older version: they stay until you delete them." */
+const unmarkedWords = (unmarked: Folders | undefined): string =>
+  unmarked === undefined || unmarked.count === 0
+    ? ''
+    : unmarked.count === 1
+      ? ` 1 copy, ${size(unmarked.kilobytes)}, is from an older version: it stays until you delete it.`
+      : ` ${String(unmarked.count)} copies, ${size(unmarked.kilobytes)} together, are from an older version: they stay until you delete them.`;
+
 /** "There are 3 copies of your data now, 4.1 GB together. Nothing deletes them." */
-export const copiesSentence = (
-  copies: { readonly count: number; readonly kilobytes: number },
-  go = false,
-): string | undefined =>
+export const copiesSentence = (copies: Copies, go = false): string | undefined =>
   copies.count === 0
     ? undefined
-    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. ${go ? OLD_COPIES_GO : `Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`}`;
+    : `${copies.count === 1 ? 'There is 1 copy' : `There are ${String(copies.count)} copies`} of your data now, ${size(copies.kilobytes)}${copies.count === 1 ? '' : ' together'}. ${go ? `${OLD_COPIES_GO}${unmarkedWords(copies.unmarked)}` : `Nothing deletes ${copies.count === 1 ? 'it' : 'them'}.`}`;
 
 /**
  * What both scripts say at their end: `✅ <what is true now>`, or `❌ NOT done. <what is true now>` after a `❌ <why>`. The report holds

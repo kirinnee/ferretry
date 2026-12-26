@@ -22,6 +22,8 @@ import { join } from 'node:path';
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
 const test = testAnywhere.skipIf(process.platform !== 'linux');
 const SCRIPT = join(import.meta.dir, '..', 'old-copies.sh');
+/** What `fy update check --json` prints of a computer whose owner turned it on. */
+const ON = '{"current":"5.0.0","autoInstall":false,"removeOldCopies":true,"settled":false,"job":null}\n';
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 
@@ -57,9 +59,35 @@ const computer = (folder = '.ferretry') => {
     if (made.nix === true) writeFileSync(join(user, `${name}.nix-generation`), '7\n/nix/store/old\n');
     return name;
   };
+  // The `fy` of the version that runs now. `answers` are what it says to `update check --json`, the last one again and again; with
+  // `off` there is no daemon, and any other question than `daemon status` would start one.
+  const bin = mkdtempSync(join(tmpdir(), 'old-copies-bin-'));
+  dirs.push(bin);
+  const says = (made: { off?: boolean; answers?: readonly string[] }): void => {
+    const answers = made.answers ?? [ON];
+    answers.forEach((answer, at) => writeFileSync(join(bin, `answer-${String(at + 1)}`), answer));
+    rmSync(join(bin, 'asked'), { force: true });
+    writeFileSync(
+      join(bin, 'fy'),
+      `#!/bin/bash
+echo "$*" >>'${bin}/asked'
+case "$*" in
+  'daemon status') exit ${made.off === true ? '3' : '0'} ;;
+  'update check --json')
+    n="$(grep -c 'update check' '${bin}/asked')"
+    [ "$n" -le ${String(answers.length)} ] || n=${String(answers.length)}
+    cat '${bin}/answer-'"$n" ;;
+esac\n`,
+    );
+    chmodSync(join(bin, 'fy'), 0o755);
+  };
+  says({});
+  const asked = (): string[] =>
+    existsSync(join(bin, 'asked')) ? readFileSync(join(bin, 'asked'), 'utf8').trim().split('\n') : [];
+  const path = `${bin}:${process.env.PATH ?? '/usr/bin:/bin'}`;
   const run = (env: Readonly<Record<string, string>> = {}) => {
     const ran = Bun.spawnSync(['bash', '-p', SCRIPT], {
-      env: { HOME: user, PATH: process.env.PATH ?? '/usr/bin:/bin', FY_HOME: home, ...env },
+      env: { HOME: user, PATH: path, FY_HOME: home, ...env },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -72,7 +100,7 @@ const computer = (folder = '.ferretry') => {
       .sort();
   const log = (): string =>
     existsSync(join(home, 'logs/old-copies.log')) ? readFileSync(join(home, 'logs/old-copies.log'), 'utf8') : '';
-  return { user, home, now, copy, run, beside, log };
+  return { user, home, now, copy, run, beside, log, says, asked, path };
 };
 const withMarks = (...names: string[]): string[] => names.flatMap(name => [name, `${name}.update-copy`]).sort();
 
@@ -139,6 +167,63 @@ describe('what stays', () => {
   });
 });
 
+describe('the yes of the owner', () => {
+  const four = () => {
+    const it = computer();
+    const names = [1, 2, 3, 4, 5].map(n => it.copy(n, 2 * DAY));
+    return { it, names };
+  };
+
+  test('is asked of the daemon that runs now, again before each delete', () => {
+    const { it, names } = four();
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...names.slice(2)));
+    expect(it.asked()).toEqual(['daemon status', 'update check --json', 'daemon status', 'update check --json']);
+  });
+
+  test('turned off while the update ran: nothing goes, and one line says so', () => {
+    const { it, names } = four();
+    it.says({ answers: [ON.replace('"removeOldCopies":true', '"removeOldCopies":false')] });
+    const ran = it.run();
+    expect(ran.code).toBe(0);
+    expect(ran.out).toBe('📝 No old copy is deleted: Ferretry does not say that you want it\n');
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('turned off after the first delete: the second one stays', () => {
+    const { it, names } = four();
+    it.says({ answers: [ON, ON.replace('"removeOldCopies":true', '"removeOldCopies":false')] });
+    it.run();
+    expect(it.beside()).toEqual(withMarks(...names.filter((_, at) => at !== 1)));
+  });
+
+  test('an older version that knows no such setting, an answer that cannot be read, and none at all: nothing goes', () => {
+    for (const answer of ['{"current":"5.0.0","autoInstall":true}\n', 'Not signed in\n', '']) {
+      const { it, names } = four();
+      it.says({ answers: [answer] });
+      expect(it.run().code).toBe(0);
+      expect(it.beside(), answer).toEqual(withMarks(...names));
+    }
+  });
+
+  test('Ferretry is off: it is not started by the question, and nothing goes', () => {
+    const { it, names } = four();
+    it.says({ off: true });
+    it.run();
+    expect(it.asked()).toEqual(['daemon status']);
+    expect(it.beside()).toEqual(withMarks(...names));
+  });
+
+  test('a delete that was cut off is not finished without it either', () => {
+    const it = computer();
+    const cut = it.copy(1, 9 * DAY);
+    renameSync(join(it.user, cut), join(it.user, `${cut}.part`));
+    it.says({ off: true });
+    it.run();
+    expect(it.beside()).toEqual([`${cut}.part`, `${cut}.update-copy`]);
+  });
+});
+
 describe('what is never touched', () => {
   /** Four newer copies with good marks, so that anything beside them would go if it counted. */
   const crowded = () => {
@@ -170,6 +255,26 @@ describe('what is never touched', () => {
     expect(it.beside()).toEqual(expect.arrayContaining([other, half, words, linked, ...good]));
     for (const name of [other, half, words, linked])
       expect(ran.err).toContain(`Left alone: ${name} is not the copy its mark names`);
+  });
+
+  test('the copy the home, its state or its config lives in: it is the live data, whatever its name and mark', () => {
+    for (const part of ['state', 'config']) {
+      const { it, good } = crowded();
+      const live = it.copy(1, 90 * DAY);
+      mkdirSync(join(it.user, live, part), { recursive: true });
+      symlinkSync(join(it.user, live, part), join(it.home, part));
+      it.run();
+      expect(it.beside(), part).toEqual(withMarks(live, ...good));
+    }
+    // The home itself is a link into a copy, with copies of its own beside it.
+    const it = computer();
+    const live = it.copy(1, 90 * DAY);
+    for (const n of [2, 3, 4, 5]) it.copy(n, 2 * DAY);
+    rmSync(it.home, { recursive: true });
+    symlinkSync(join(it.user, live), it.home);
+    it.run();
+    expect(it.beside()).toContain(live);
+    expect(readFileSync(join(it.user, live, 'state/board'), 'utf8')).toBe('old data');
   });
 
   test('a link in the place of a copy: neither the link nor what it points to', () => {
@@ -222,7 +327,7 @@ describe('what is never touched', () => {
     const held = Bun.spawnSync(
       ['bash', '-c', 'exec 8<"$FY_HOME/home.json"; flock -n 8 || exit 9; bash -p "$1" 8<&-', 'bash', SCRIPT],
       {
-        env: { HOME: it.user, PATH: process.env.PATH ?? '/usr/bin:/bin', FY_HOME: it.home },
+        env: { HOME: it.user, PATH: it.path, FY_HOME: it.home },
         stdout: 'pipe',
         stderr: 'pipe',
       },

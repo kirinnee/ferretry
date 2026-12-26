@@ -59,7 +59,7 @@ describe('runPreviewScript', () => {
 describe('previewUpdate', () => {
   const COMMIT = 'a'.repeat(40);
   /** A computer whose installed programs stand in a folder of this test, and a GitHub that answers what the case says. */
-  async function computer(answer: () => Promise<Response>, platform = 'linux') {
+  async function computer(answer: () => Promise<Response>, platform = 'linux', daemon: DaemonAnswer = {}) {
     const home = await scratch();
     const bin = join(home, '.local/bin');
     await mkdir(bin, { recursive: true });
@@ -68,6 +68,7 @@ describe('previewUpdate', () => {
     await chmod(join(bin, 'uname'), 0o755);
     const said: string[] = [];
     const reports: string[] = [];
+    const asked: string[] = [];
     const facts = {
       product: 'ferretry',
       compiled: true,
@@ -83,8 +84,16 @@ describe('previewUpdate', () => {
       reports: { writePrivate: async (_path: string, body: string) => void reports.push(body) },
       clock: { now: () => Date.parse('2026-12-26T16:00:00.000Z') },
       facts: { facts: async () => facts },
-      lifecycle: { installed: () => ({}) },
-      updateView: { view: async () => undefined },
+      lifecycle: {
+        installed: () => ({}),
+        probe: async () => (daemon.runs === true ? { version: '5.0.0' } : undefined),
+      },
+      updateView: {
+        view: async () => {
+          asked.push('view');
+          return daemon.view;
+        },
+      },
     } as unknown as DaemonUpdaterDeps;
     const io = {
       out: (text: string) => said.push(text),
@@ -98,7 +107,12 @@ describe('previewUpdate', () => {
     };
     const update = async (options: DaemonUpdateOptions, previewBuild = true) =>
       await previewUpdate(options, machine, { ...inputs, fetcher: answer }, previewBuild);
-    return { update, said, reports };
+    return { update, said, reports, asked, bin, home };
+  }
+  /** The daemon that runs before the update, and its view; none runs when absent. */
+  interface DaemonAnswer {
+    readonly runs?: boolean;
+    readonly view?: { readonly removeOldCopies?: boolean; readonly settled?: boolean };
   }
   const there = async () => new Response(`commit=${COMMIT}\nstamp=9999999999\n`);
 
@@ -130,6 +144,23 @@ describe('previewUpdate', () => {
     });
   });
 
+  test('old copies go only when the daemon that runs says so and has run for ten minutes; one that is off is not asked', async () => {
+    const wants = { removeOldCopies: true, settled: true };
+    const announced = async (daemon: DaemonAnswer) => {
+      // This `uname` lets the script say its steps' variable before it ends.
+      const it = await computer(there, 'linux', daemon);
+      await writeFile(join(it.bin, 'uname'), '#!/bin/bash\necho "$FY_UPDATE_OLD_COPIES" >"$HOME/told"\necho Plan9\n');
+      expect(await it.update({ yes: true })).toBe(1);
+      return [(await readFile(join(it.home, 'told'), 'utf8')).trim() !== '', it.asked.length];
+    };
+    expect(await announced({ runs: true, view: wants })).toEqual([true, 1]);
+    expect(await announced({ runs: true, view: { ...wants, settled: false } })).toEqual([false, 1]);
+    expect(await announced({ runs: true, view: { ...wants, removeOldCopies: false } })).toEqual([false, 1]);
+    expect(await announced({ runs: true, view: { settled: true } })).toEqual([false, 1]);
+    expect(await announced({ runs: true })).toEqual([false, 1]);
+    expect(await announced({ view: wants })).toEqual([false, 0]);
+  });
+
   test('a Mac gets its line on the error side', async () => {
     const it = await computer(there, 'darwin');
     expect(await it.update({ yes: true })).toBe(69);
@@ -155,7 +186,13 @@ describe('homeCopies', () => {
     expect(copies.count).toBe(2);
     expect(copies.kilobytes).toBeGreaterThanOrEqual(580);
     expect(copies.kilobytes).toBeLessThan(700);
-    expect(await homeCopies(join(await scratch(), '.ferretry'))).toEqual({ count: 0, kilobytes: 0 });
+    expect(copies.unmarked).toEqual({ count: copies.count, kilobytes: copies.kilobytes });
     expect((await readdir(parent)).length).toBe(5);
+    // The mark a newer update writes beside its copy: only the other one is from an older version.
+    await writeFile(join(parent, '.ferretry-before-20261227-080000.update-copy'), '1\n1\n1\n');
+    const marked = await homeCopies(home);
+    expect([marked.count, marked.unmarked?.count]).toEqual([2, 1]);
+    const none = { count: 0, kilobytes: 0 };
+    expect(await homeCopies(join(await scratch(), '.ferretry'))).toEqual({ ...none, unmarked: none });
   });
 });

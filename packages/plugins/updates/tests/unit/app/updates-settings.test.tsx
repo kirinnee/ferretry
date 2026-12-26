@@ -104,7 +104,7 @@ describe('Settings › Updates › Copies of your data', () => {
     const markup = html({ previewBehind: false, removeOldCopies: true });
     expect(markup).toContain('Delete old copies after an update');
     expect(markup).toContain('The newest 3 stay, and one at least a day old');
-    expect(markup).toContain('Copies from before this setting existed are never deleted.');
+    expect(markup).toContain('Copies made by an older version are never deleted.');
     expect(markup).toContain('aria-checked="true"');
   });
   test('a release makes no copies, so there is no such switch', () => {
