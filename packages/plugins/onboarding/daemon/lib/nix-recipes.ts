@@ -1,0 +1,226 @@
+/**
+ * THE NIX WAY OF GETTING TOOLS: the fixed table of which tool Nix carries, where each program comes from under each way, and the
+ * two fixed shell texts of a press that goes by Nix: the ROOT text (look, lock, copy and check the installer, install, clean up,
+ * the system manager for what Nix does not carry, or for everything when Nix is left out) and the PERSON text (programs into
+ * Ferretry's own profile, no root). Pure: nothing is touched here. A request names a way and tool ids; nothing of it becomes text.
+ *
+ * Every call of Nix carries the switches for the new commands: an official Nix has `nix-command` and `flakes` OFF.
+ */
+import type { ToolFrom, ToolId, ToolManager, ToolSource } from '../../contract/index.ts';
+import { TOOL_IDS } from '../../contract/index.ts';
+import { type NixInstaller, nixpkgsAddress, pinFolder } from './nix-pin.ts';
+import { preludeOf, recipeLinesOf } from './tool-recipes.ts';
+
+/** The one set of switches every Nix call carries (an official Nix has the new commands off). */
+export const NIX_SWITCHES = "--extra-experimental-features 'nix-command flakes'";
+
+/** The nixpkgs attributes of the tools Nix carries. git is the SMALL build (gitMinimal): both in one profile clash. */
+export const NIX_PACKAGES: Readonly<Partial<Record<ToolId, readonly string[]>>> = {
+  tmux: ['tmux'],
+  git: ['gitMinimal'],
+  x11: ['xvfb', 'x11vnc'],
+  fonts: ['liberation_ttf'],
+  gh: ['gh'],
+  jq: ['jq'],
+};
+
+/** Chrome stays Google's own; where Google has none, Chromium from Nix is OFFERED (never ticked by itself). */
+export const NIX_CHROMIUM = ['chromium'] as const;
+/** About how big, in megabytes: Chromium through our pin (measured 1450, 2900 with the pin: said as "about 2 GB"). */
+export const NIX_CHROMIUM_MB = 2000;
+
+export const nixCarries = (id: ToolId): boolean => NIX_PACKAGES[id] !== undefined;
+
+/** The ids of `ids` that go through Nix, in the page's order. */
+export const nixIdsOf = (ids: readonly ToolId[]): readonly ToolId[] =>
+  TOOL_IDS.filter(id => ids.includes(id) && nixCarries(id));
+
+/** Where a tool comes from under each way, for the words in its row. `undefined` for a way that does not carry it. */
+export function fromOf(id: ToolId, system: ToolManager): ToolFrom {
+  const hasSystem =
+    (system === 'apt' || system === 'dnf' || system === 'brew') && recipeLinesOf(system, id) !== undefined;
+  // Chrome is Google's own through apt or dnf; Homebrew's cask is its own word.
+  const systemSource: ToolSource | undefined = !hasSystem
+    ? undefined
+    : id === 'chrome' && system !== 'brew'
+      ? 'google'
+      : (system as ToolSource);
+  // Nix carries the small set; for Chrome the Nix way is Google's own too where the system has it, else Chromium from Nix (offered).
+  const nix: ToolSource | undefined = nixCarries(id) ? 'nix' : id === 'chrome' ? (systemSource ?? 'nix') : undefined;
+  return { ...(nix === undefined ? {} : { nix }), ...(systemSource === undefined ? {} : { system: systemSource }) };
+}
+
+// ─── the PERSON text ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/u;
+
+/** The one sentence when Ferretry's home has a name our fixed text cannot hold: the Nix way is not offered. */
+export const ODD_HOME =
+  'The folder Ferretry lives in has a name Nix cannot use here, so the system’s own packages are used.';
+
+/** The one sentence when this daemon's home is not the default folder: the Nix way is not offered (it would write into another's). */
+export const HOME_ELSEWHERE =
+  'This Ferretry keeps its files in a folder of its own, so the system’s own packages are used.';
+
+/** Whether a folder or file name can stand inside our fixed text (a home with a blank or an @ cannot: that is the system way). */
+export const isPlainPath = (path: string): boolean => SAFE_PATH.test(path);
+
+/** A folder or file we name inside text: absolute, plain characters only (it is ours, never a request's), single-quoted. */
+export function quoted(path: string): string {
+  if (!SAFE_PATH.test(path)) throw new Error('A path in the install text must be plain.');
+  return `'${path}'`;
+}
+
+const NIX_BIN = '/nix/var/nix/profiles/default/bin';
+
+/**
+ * THE ONE SEARCH PATH for Nix: the look at the computer and the person text use this very constant (the person's own profile, the
+ * default one of a multi-user Nix, and NixOS's system folder). "install" is the word that works in every Nix: from 2.30 it is an alias of "add".
+ */
+export const NIX_SEARCH_PATH = `$HOME/.nix-profile/bin:${NIX_BIN}:/run/current-system/sw/bin`;
+
+/** The profile of this pin: a link a `nix profile install --profile` makes; `now` will name it. */
+export const profileOf = (fyHome: string): string => `${fyHome}/nix/${pinFolder()}/profile`;
+
+/** What each carried tool must answer before the link is switched. */
+const ANSWERS: Readonly<Record<string, string>> = {
+  tmux: '"$P/bin/tmux" -V',
+  git: '"$P/bin/git" --version',
+  gh: '"$P/bin/gh" --version',
+  jq: '"$P/bin/jq" --version',
+  x11: '[ -x "$P/bin/Xvfb" ] && [ -x "$P/bin/x11vnc" ]',
+  fonts: '[ -d "$P/share/fonts" ]',
+};
+
+const nixAdd = (attrs: readonly string[]): string =>
+  `nix ${NIX_SWITCHES} profile install --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;
+
+/** The shell lines of one tool through Nix, exactly as run and as shown ("What runs"). */
+export function nixLinesOf(id: ToolId): readonly string[] | undefined {
+  const attrs = NIX_PACKAGES[id];
+  // twice: the FIRST call unpacks a big archive with many threads and broke under a low task limit; one more try cures it.
+  return attrs === undefined ? undefined : [`one ${id} twice ${nixAdd(attrs)}`];
+}
+
+/**
+ * The person text: no root. tmux first and alone, the rest after it; then each program is asked, and `@@built` says every one
+ * answered (the daemon then switches the link). A program already there is never added a second time (the daemon leaves it out).
+ */
+export function personScriptFor(fyHome: string, ids: readonly ToolId[]): string | undefined {
+  const wanted = nixIdsOf(ids);
+  if (wanted.length === 0) return undefined;
+  const first = wanted.filter(id => id === 'tmux');
+  const rest = wanted.filter(id => id !== 'tmux');
+  const profile = profileOf(fyHome);
+  const lines = [
+    'exec </dev/null',
+    "trap '' PIPE",
+    "echo '@@begin'",
+    // The same constant the look uses (a Nix for one person only and NixOS are found here as well).
+    `export LC_ALL=C PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`,
+    `P=${quoted(profile)}`,
+    'mkdir -p "$(dirname "$P")"',
+    'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
+    'twice() { "$@" || "$@"; }',
+    ...[...first, ...rest].flatMap(id => nixLinesOf(id) ?? []),
+    ...wanted.map(id => `( ${ANSWERS[id] ?? 'false'} ) >/dev/null 2>&1 && echo '@@answers ${id}'`),
+    "echo '@@built'",
+    "echo '@@end'",
+  ];
+  return `${lines.join('\n')}\n`;
+}
+
+// ─── the ROOT text ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The one reason word the root text prints with `@@nix left-out`; the daemon maps each to ONE fixed sentence of ours. */
+export const NIX_LEFT_OUT_WORDS = ['there', 'nixos', 'systemd', 'sha', 'installer', 'half'] as const;
+export type NixLeftOutWord = (typeof NIX_LEFT_OUT_WORDS)[number];
+
+export interface RootNixInput {
+  readonly manager: 'apt' | 'dnf';
+  /** Every tool the press wants through root (all of them when Nix is left out; the rest when it works). */
+  readonly ids: readonly ToolId[];
+  /** True: try Nix first for `nixIdsOf(ids)`; false: the system manager only. */
+  readonly nix: boolean;
+  /** The installer the DAEMON downloaded as the person: root copies it, checks it there, runs the copy. */
+  readonly downloaded: string;
+  /** The installer of THIS computer's system (the one the daemon downloaded): there is no default. */
+  readonly installer: NixInstaller;
+}
+
+const idLines = (manager: 'apt' | 'dnf', ids: readonly ToolId[]): readonly string[] =>
+  TOOL_IDS.filter(id => ids.includes(id)).flatMap(id => recipeLinesOf(manager, id) ?? []);
+
+/** The Nix block of the root text. root LOOKS ITSELF first; /nix there at the start = no installer, no uninstall, no deletion. */
+function nixBlock(file: string, installer: NixInstaller): readonly string[] {
+  const src = quoted(file);
+  return [
+    'nixok=',
+    'nixgo() {',
+    '  d=$(mktemp -d /var/lib/ferretry/nix.XXXXXX) || { echo "@@nix left-out sha"; return; }',
+    '  chmod 700 "$d"',
+    '  f=$d/installer',
+    // An ordinary file, no link, at most the known number of bytes; bytes AND sha256 are checked on OUR copy, which is what runs.
+    `  if [ -f ${src} ] && [ ! -L ${src} ] && timeout 60 head -c ${installer.bytes + 1} <${src} >"$f" 2>/dev/null && [ "$(wc -c <"$f")" -eq ${installer.bytes} ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = ${installer.sha256} ]; then :; else echo "@@nix left-out sha"; rm -rf "$d"; return; fi`,
+    '  chmod 700 "$f"',
+    // /nix once more, right before the installer: a person who started their own install while we copied wins, and we touch nothing.
+    '  if [ -e /nix ] || [ -L /nix ]; then echo "@@nix left-out there"; rm -rf "$d"; return; fi',
+    // No trusted-users and no extra settings: a trusted user of Nix is as good as root.
+    '  if "$f" install linux --no-confirm </dev/null >/dev/null 2>&1 || "$f" install linux --no-confirm </dev/null >/dev/null 2>&1; then',
+    `    if [ -x ${NIX_BIN}/nix ]; then nixok=1; echo "@@nix ready"; else echo "@@nix left-out installer"; fi`,
+    '  else',
+    '    echo "@@nix left-out installer"',
+    // Cleaned ONLY because THIS run saw no /nix at its start (we are in this function only then).
+    '    if [ -e /nix/receipt.json ]; then',
+    '      "$f" uninstall --no-confirm </dev/null >/dev/null 2>&1',
+    '    elif [ -d /nix ] && [ ! -L /nix ] && [ ! -e /nix/var/nix/db/db.sqlite ] && [ "$(awk \'$5=="/nix"||index($5,"/nix/")==1{m=1} END{print m?"m":"c"}\' /proc/self/mountinfo 2>/dev/null)" = c ]; then',
+    '      rm -rf --one-file-system /nix',
+    '    fi',
+    '  fi',
+    '  rm -rf "$d"',
+    '}',
+    'if [ -e /nix ] || [ -L /nix ]; then echo "@@nix left-out there"',
+    'elif [ -e /etc/NIXOS ]; then echo "@@nix left-out nixos"',
+    'elif [ ! -d /run/systemd/system ]; then echo "@@nix left-out systemd"',
+    'else nixgo; fi',
+  ];
+}
+
+/** The fixed lines of the root part for "What runs": before the tools' own lines and after them. */
+export function rootTextOf(
+  manager: 'apt' | 'dnf',
+  downloaded: string,
+  installer: NixInstaller,
+): { readonly prelude: readonly string[]; readonly end: readonly string[] } {
+  return {
+    prelude: [...preludeOf(manager), ...nixBlock(downloaded, installer)],
+    end: ["echo '@@end'"],
+  };
+}
+
+/** The root text of a press: prelude with the lock, then (Nix first when asked) the system manager's lines. `undefined`: nothing to run as root. */
+export function rootScriptFor(input: RootNixInput): string | undefined {
+  const { manager, ids } = input;
+  if (ids.length === 0) return undefined;
+  const carried = input.nix ? nixIdsOf(ids) : [];
+  const { installer } = input;
+  const all = idLines(manager, ids);
+  const lines =
+    carried.length === 0
+      ? [...preludeOf(manager), ...all, "echo '@@end'"]
+      : [
+          ...preludeOf(manager),
+          ...nixBlock(input.downloaded, installer),
+          'if [ -n "$nixok" ]; then',
+          ':',
+          ...idLines(
+            manager,
+            ids.filter(id => !carried.includes(id)),
+          ),
+          'else',
+          ...all,
+          'fi',
+          "echo '@@end'",
+        ];
+  return `${lines.join('\n')}\n`;
+}

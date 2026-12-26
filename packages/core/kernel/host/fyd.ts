@@ -16,6 +16,7 @@ import { runCheck } from './check-run.ts';
 import { bootLog } from './boot-log.ts';
 import { drainOnExit, fileLogWriter } from './log-writer.ts';
 import { bootHost } from './host.ts';
+import { withNixFolders } from './nix-path.ts';
 import { refuseTryBoot } from './try-boot.ts';
 import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
@@ -97,6 +98,8 @@ async function main(): Promise<number> {
     return 78;
   }
   // Written by `scripts/gen/registries.ts` (git-ignored). A LITERAL path: `bun build --compile` bundles only what it can read.
+  // Nix's folders go at the END of the daemon's own path, and so of every ferret's, when they exist (a Nix put in later: next start).
+  process.env.PATH = withNixFolders(process.env.PATH ?? '/usr/bin:/bin', home, homedir());
   const registry = (await import('../src/generated/plugins.ts')) as unknown as GeneratedRegistry;
   const starting = bootHost({
     home,
