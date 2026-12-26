@@ -283,6 +283,7 @@ export default implementCli(manifest, {
             request = composeNoticeRequest(invocation.args, {
               body: text(invocation.options.body),
               buzz: buzzes,
+              noAck: invocation.options.ack === false,
             });
           } catch (error) {
             return fail(error instanceof Error ? error.message : String(error));

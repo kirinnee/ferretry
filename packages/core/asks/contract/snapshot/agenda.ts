@@ -1689,6 +1689,8 @@ const AddAgendaRequestSchema = z.strictObject({
   notice: z.literal(true).optional(),
   /** The ferret asked for the phone to buzz for this notice; only a notice can ask. */
   ping: z.literal(true).optional(),
+  /** `fy notify --no-ack`: this notice only tells, so the owner has nothing to press and it does not count. Only a notice can say it. */
+  ack: z.literal(false).optional(),
   /**
    * 4.x only (5.0 answers 410). The configuration file whose HELD change this item asks the owner to confirm (`--confirms`). The daemon
    * records the held edit's digest and words and writes the task's ask and answers; refused when the file has

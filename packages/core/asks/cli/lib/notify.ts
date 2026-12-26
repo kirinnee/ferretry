@@ -25,6 +25,8 @@ const NoticeRequestSchema = z.strictObject({
   notice: z.literal(true),
   /** The ferret asked for the phone to buzz. */
   ping: z.literal(true).optional(),
+  /** The owner has nothing to press: it only tells. */
+  ack: z.literal(false).optional(),
   body: z.string().min(1).max(MAX_BODY_LENGTH).optional(),
 });
 export type NoticeRequest = z.infer<typeof NoticeRequestSchema>;
@@ -32,6 +34,8 @@ export type NoticeRequest = z.infer<typeof NoticeRequestSchema>;
 export interface NoticeFlags {
   readonly body?: string | undefined;
   readonly buzz?: boolean | undefined;
+  /** `--no-ack`: nothing to press, it does not count and goes once the owner has seen it. */
+  readonly noAck?: boolean | undefined;
 }
 
 /** What a notice's `howToResolve` says: reading it is all it asks. */
@@ -56,6 +60,8 @@ function clip(line: string, limit: number): string {
  * behind it. A summary is one line, so a second line is refused rather than lost.
  */
 export function composeNoticeRequest(words: readonly string[], flags: NoticeFlags): NoticeRequest {
+  if (flags.buzz === true && flags.noAck === true)
+    throw new Error('say --buzz or --no-ack, not both: what is worth a buzz waits for a Got it');
   const summary = text(words.join(' '));
   if (summary === undefined) throw new Error('notify needs a summary: one line saying what the owner should know');
   if (/[\r\n]/u.test(summary)) throw new Error('the summary is one line — put the rest in --body');
@@ -80,6 +86,7 @@ export function composeNoticeRequest(words: readonly string[], flags: NoticeFlag
     surface: true,
     notice: true,
     ...(flags.buzz === true ? { ping: true } : {}),
+    ...(flags.noAck === true ? { ack: false } : {}),
     ...(body === undefined ? {} : { body }),
   });
 }

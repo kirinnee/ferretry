@@ -103,6 +103,8 @@ export const AskRowSchema = z.strictObject({
     .optional(),
   /** Present only on an agenda item whose round is a Got it: `first` on one never answered, `again` on one that came back after an answer. */
   gotIt: z.enum(['first', 'again']).optional(),
+  /** Present (`true`) only on an open notice that only tells: nothing to do and nothing to press (`toldFlag`). Absent: it waits for a Got it. */
+  told: z.literal(true).optional(),
   /** Present only on an ask that is over and was answered: who answered it, as {@link AskFull} says it (`host`, `device:<holder>`, or a ferret's id). A dismissal is no answer. */
   answeredBy: z.string().min(1).max(256).optional(),
 });

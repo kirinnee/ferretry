@@ -22,6 +22,7 @@ import {
   AsksDbFile,
   OWNER_WORDS_KEY,
   OwnerWordsReads,
+  RaiseKeySchema,
   TopicActivity,
   TopicsLive,
   type AskRef,
@@ -274,7 +275,8 @@ export default implementDaemon(manifest, {
               about: { kind: 'ferret', ref: notice.ferret },
               raisedBy: 'daemon',
             },
-            { requestId: `rule-notice:${notice.key}` },
+            // The key says that it only tells (`told-rows.ts`).
+            { requestId: `rule-notice:${notice.key}`, raiseKey: RaiseKeySchema.parse(`rule-notice:${notice.key}`) },
           )),
       },
     });

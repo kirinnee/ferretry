@@ -10,6 +10,7 @@ export default manifestFragment({
         { flag: '--ferret <id>', help: 'the same as --session', hidden: true },
         { flag: '--body <markdown>', help: 'the longer reading behind the summary, as Markdown' },
         { flag: '--buzz', help: "also buzz the owner's phone" },
+        { flag: '--no-ack', help: 'it only tells: the owner has nothing to press, and it goes once they have seen it' },
         {
           flag: '-s, --session <id>',
           help: 'target another session; an agent may notify only for its own (defaults to the current session)',

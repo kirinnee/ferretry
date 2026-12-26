@@ -40,6 +40,7 @@ import {
   fitRow,
   harnessPromptFlag,
   requestFlag,
+  toldFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -521,6 +522,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(summary === undefined ? {} : { summary }),
             ...harnessPromptFlag(full.raisedBy, full.raiseKey),
             ...requestFlag({ type, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
+            ...toldFlag({ type, state, raisedBy, raiser: raiser ?? '', raiseKey: full.raiseKey ?? null }),
             ...(state === 'open' || full.answeredBy === undefined ? {} : { answeredBy: full.answeredBy }),
           });
         }),

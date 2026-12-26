@@ -1125,6 +1125,50 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
     expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
     expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
   });
+
+  test('sent with --no-ack its row says that it only tells; without it the row waits for a Got it', async () => {
+    const rows = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${FERRET}`, type: ['notice'], limit: 100 })
+      ).rows;
+    await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Only so you know', ack: false });
+    await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Please see this' });
+    const all = await rows();
+    expect(all.find(row => row.title === 'Only so you know')?.told).toBe(true);
+    expect(all.find(row => row.title === 'Please see this')).not.toHaveProperty('told');
+  });
+
+  test('a --no-ack notice sent again under the same request id stays one row', async () => {
+    const again = { ...(agentIn(FERRET) as object), 'x-fy-request-id': 'told-twice' } as never;
+    await send(FERRET, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    await send(FERRET, again, { ...NOTICE, subject: 'Sent two times', ack: false });
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .find({ in: `ferret:${FERRET}`, limit: 100 });
+    expect(rows.filter(row => row.title === 'Sent two times')).toHaveLength(1);
+  });
+
+  test('--no-ack is refused in words on anything but a notice, and together with --buzz; nothing is raised', async () => {
+    const titles = async () =>
+      (
+        await rig
+          .service()
+          .view('asks')
+          .find({ in: `ferret:${FERRET}`, limit: 100 })
+      ).rows.map(row => row.title);
+    const { notice: _notice, ...plain } = NOTICE;
+    const task = await send(FERRET, agentIn(FERRET), { ...plain, subject: 'No notice at all', ack: false });
+    const both = await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Ring and go', ping: true, ack: false });
+    expect([task.status, both.status]).toEqual([400, 400]);
+    expect(JSON.stringify(jsonBody(task))).toContain('only a notice');
+    expect(JSON.stringify(jsonBody(both))).toContain('waits for a Got it');
+    expect(await titles()).not.toContain('No notice at all');
+    expect(await titles()).not.toContain('Ring and go');
+  });
 });
 
 describe('R1 M1: an archived ask (closed, then old) is still read by the per-ferret routes, and still refuses acts', () => {

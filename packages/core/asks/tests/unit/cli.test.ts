@@ -57,6 +57,21 @@ describe('fy notify', () => {
     expect(loud.out.join('')).toMatch(/phone buzzes/u);
   });
 
+  test('--no-ack says that the owner has nothing to press; with --buzz it is refused before anything is sent', async () => {
+    const told = world({ 'POST /v1/ferrets/:ferretId/agenda': {} });
+    expect(await told.verb('notify', { args: ['Build is green'], options: { ferret: 'f1', ack: false } })).toBe(0);
+    expect(told.calls[0]?.init?.body).toMatchObject({ notice: true, ack: false });
+    const plain = world({ 'POST /v1/ferrets/:ferretId/agenda': {} });
+    await plain.verb('notify', { args: ['Build is green'], options: { ferret: 'f1' } });
+    expect(plain.calls[0]?.init?.body).not.toHaveProperty('ack');
+    const both = world({ 'POST /v1/ferrets/:ferretId/agenda': {} });
+    expect(
+      await both.verb('notify', { args: ['Build is green'], options: { ferret: 'f1', ack: false, buzz: true } }),
+    ).toBe(1);
+    expect(both.calls).toHaveLength(0);
+    expect(both.err.join('')).toContain('--buzz or --no-ack');
+  });
+
   test('a 409 outcome_unknown on a notice reads the board and says it may have gone through, sending no new id', async () => {
     const refused = Object.assign(new Error('may have happened'), { status: 409, code: 'outcome_unknown' });
     const w = world({
