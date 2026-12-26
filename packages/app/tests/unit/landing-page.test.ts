@@ -122,12 +122,13 @@ describe('the landing page', () => {
       'supercharge',
     ])
       expect(words).not.toMatch(new RegExp(`\\b${never}\\b`, 'i'));
-    // what is not built yet wears a small "coming" mark; the mosh idea is said the approved way
-    expect(words).toContain('iPhone: coming');
-    expect(words).toContain(
-      'It works the way mosh does: you see what you typed at once, and after a drop you get the newest state, not everything you missed.',
-    );
-    expect(words).toContain('Adding a device always asks for your passkey');
+    // what the page promises about the phone and the passkey is the checked wording (WEBSITE-CLAIMS rows 17 and 18)
+    expect(words).toContain('A new device needs a code from your computer. It works once, for two minutes.');
+    expect(words).toContain('Adding a device asks for your passkey, and that confirmation covers this one change.');
+    expect(words).toContain('The relay carries your data and cannot read it.');
+    // nothing the program does not do as delivered: no Jev (it is off), no model that is not on offer today
+    expect(words).not.toMatch(/\bJev\b/);
+    expect(words).not.toMatch(/gpt-6\.1|Opus 5\.5|claude-opus-5-5/);
   });
 
   it('keeps every ferret from spinning: the stylesheets turn nothing a full turn or tip it over', () => {
