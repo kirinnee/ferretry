@@ -81,7 +81,9 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
           (await deps.catalog.entries()).entries
             .filter(terminalClaudeStore)
             .map(entry => ({ id: entry.id, harness: entry.resolution.harness })),
-        look: async () => await deps.status.hostClaudeHealth(),
+        // On a Mac the real sign-in is in the keychain and an old file can lie beside it: the file proves nothing there.
+        look: async () =>
+          kernel.selfCounters.platform === 'darwin' ? { kind: 'unseen' } : await deps.status.hostClaudeHealth(),
       },
       read: async (id): Promise<HealthReading | undefined> => {
         const entry = await entryOf(id);

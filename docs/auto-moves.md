@@ -94,3 +94,9 @@ would move every ferret off a good login:
 
 **GAP (declared).** An ended **Codex** login kept in the terminal's folder is not seen: Ferretry never refreshes it, so the only
 signal of its end (a refused refresh of its own) never exists. It always reads as ready.
+
+**GAP (declared).** **On macOS the mark is never made.** The real Claude sign-in lives in the keychain, and an old
+`.credentials.json` (an earlier version, a copied home) can still lie beside it, dead for ever: two looks would agree on it and
+mark a good login ended, and it would never clear. So the look reads nothing there (`kernel.selfCounters.platform` is `darwin`),
+and a mark that stands from before (a home carried over) is cleared at the next pass. The same old file still shows
+"Needs sign-in" on such a Mac in the Settings row; that is the same cure in the same place, later.

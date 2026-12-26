@@ -96,7 +96,9 @@ export interface RenewalGroup {
 export type TerminalLook =
   | { readonly kind: 'alive' }
   | { readonly kind: 'ended'; readonly reason: LoginEndedReason; readonly proof: string }
-  | { readonly kind: 'unknown' };
+  | { readonly kind: 'unknown' }
+  /** A machine where that file cannot say (macOS keeps the real sign-in in the keychain; an old file may lie beside it): never marked, and a mark that stands from before is cleared. */
+  | { readonly kind: 'unseen' };
 
 /** The two looks of the same proof must stand at least this far apart: a sign-in in the terminal writes the file anew, and one look can fall into the middle. */
 export const TERMINAL_LOOKS_APART_MS = 60 * 1_000;
@@ -341,9 +343,10 @@ export class LoginHealth {
       await this.#flight.run(login.id, async () => {
         const held = this.#held?.[login.id];
         let observation: Observation = { kind: 'unknown' };
-        if (look.kind === 'alive') {
+        if (look.kind === 'alive' || look.kind === 'unseen') {
           this.#terminalSeen.delete(login.id);
-          // A login that was never marked has nothing to clear and nothing is stored for it.
+          // A login that was never marked has nothing to clear and nothing is stored for it. (An unseen file clears a mark that stands
+          // from before, a home carried over from another machine: that mark could never be proved here, so it cannot be kept.)
           if (held?.ended === undefined) return false;
           observation = { kind: 'alive' };
         } else if (look.kind === 'ended') {
