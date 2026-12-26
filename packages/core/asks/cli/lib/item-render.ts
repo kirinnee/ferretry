@@ -262,7 +262,7 @@ function parseErrorWarning(snapshot: AgendaListSnapshot): string | undefined {
 }
 
 /** The line under an empty list: the items a ferret raised itself are read by fy agenda all, with Topics on or off. */
-export const EMPTY_LIST_POINTER = 'Items you raised yourself are listed by fy agenda all.';
+const EMPTY_LIST_POINTER = 'Items you raised yourself are listed by fy agenda all.';
 
 /** The open agenda as a human reads it. */
 export function renderAgendaList(snapshot: AgendaListSnapshot, now?: string): string {
