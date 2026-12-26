@@ -53,7 +53,9 @@ const WAYS: Readonly<Record<ToolsView['manager'], string | undefined>> = {
 export const viaOf = (view: ToolsView): ToolWay => {
   // Follow the read's own `way` (a Mac says system there), never `fits` alone.
   const look = view.nix;
-  return look === undefined ? 'system' : (look.chosen ?? look.way);
+  // A kept choice of Nix never outlives a computer where Nix does not fit (or is there) any more.
+  if (look === undefined || (!look.fits && !look.there)) return 'system';
+  return look.chosen ?? look.way;
 };
 
 export function planOf(view: ToolsView | undefined): ToolsPlan | undefined {

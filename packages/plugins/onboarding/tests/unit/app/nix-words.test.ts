@@ -75,6 +75,9 @@ describe('nix words, Express', () => {
     );
     expect(planOf(view(look({ way: 'system' }), [row('tmux')]))?.via).toBe('system');
   });
+  it('does not promise Nix from a kept choice where Nix fits no more', () => {
+    expect(planOf(view(look({ chosen: 'nix', fits: false, reason: 'No room.' }), [row('tmux')]))?.via).toBe('system');
+  });
   it('draws the Nix rows of the working list, left out with its reason as a neutral dash', () => {
     const job = (nix: NonNullable<ToolsView['job']>['nix']): ToolsView['job'] =>
       ({ id: 'j', state: 'running', tools: [{ id: 'tmux', state: 'installing' }], nix }) as ToolsView['job'];
