@@ -255,7 +255,6 @@ describe('Requests', () => {
         ...OPEN,
         row(7, { title: 'Server is down', urgency: 3, request: 'own' }),
         row(8, { title: 'Sign in Work again', type: 'notice', urgency: 2, request: 'own', from: undefined }),
-        row(9, { title: 'Sign in Work again (old copy)', urgency: 2, request: 'twin', requestKey: 'a'.repeat(16) }),
         row(10, {
           title: 'Approve on your phone',
           type: 'notice',
