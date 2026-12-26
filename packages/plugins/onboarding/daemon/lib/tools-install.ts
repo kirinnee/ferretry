@@ -18,7 +18,7 @@ import type { InstallJob, JobTool, ToolId, ToolsView } from '../../contract/inde
 import { TOOL_IDS } from '../../contract/index.ts';
 import { addDuration, epochMs, type Instant, isBefore, minutes } from '@ferretry/std';
 import { byHandOf, commandOf, needsRoot, scriptFor } from './tool-recipes.ts';
-import type { Privilege } from './tools-read.ts';
+import { type Privilege, SUDO_FILE } from './tools-read.ts';
 
 /** The child as the job sees it: its output lines and its end. Nothing else of it is touched. */
 export interface InstallChild {
@@ -41,6 +41,8 @@ export interface ToolsInstallDeps {
   start(program: string, args: readonly string[], stdin?: Uint8Array): InstallChild;
   /** The daemon's clock: the pause after three wrong passwords is counted here, not in the page. */
   now(): Instant;
+  /** For tests only: the file started as sudo (default the fixed `/usr/bin/sudo`; never a setting or a variable). */
+  sudo?: string;
   /** Reads the machine again (the same reading `GET /v1/onboarding/tools` makes). */
   read(): Promise<ToolsView>;
   privilege(): Promise<Privilege>;
@@ -64,9 +66,12 @@ const WRONG_PASSWORD_LIMIT = 3;
 const PASSWORD_PAUSE = minutes(15);
 const PAUSED = (until: Instant, now: Instant): string =>
   `Too many wrong passwords. Try again in ${Math.max(1, Math.ceil((epochMs(until) - epochMs(now)) / 60_000))} minutes.`;
-/** What sudo says (LC_ALL=C) when the password it was given is wrong; any other refusal is not counted. */
-const WRONG_PASSWORD_SAID =
-  /incorrect password attempt|incorrect authentication attempt|Sorry, try again|Authentication failed/i;
+/**
+ * What sudo says (LC_ALL=C) when it refuses for a reason that is NOT a wrong password: no guess was made, so none is counted. EVERY other
+ * press with a password that did not reach the first marker counts as a guess (sudo and sudo-rs word a wrong password differently, and a
+ * word we do not know must not give an unlimited number of tries).
+ */
+const NOT_A_GUESS_SAID = /not in the sudoers file|I'm sorry .*I'm afraid I can't do that|not allowed to/i;
 const SUDO_REFUSED = 'The system did not let the install start. Nothing was changed.';
 const COULD_NOT_TELL = 'Ferretry could not tell whether it is here.';
 
@@ -217,7 +222,7 @@ export class ToolsInstaller {
         ? ['-k', '-S', '-p', '', '--', '/bin/sh', '-c', script]
         : ['-n', '-k', '--', '/bin/sh', '-c', script];
     const stdin = usePassword && password !== undefined ? new TextEncoder().encode(`${password}\n`) : undefined;
-    void this.run(job, view.manager, runnable, direct ? '/bin/sh' : 'sudo', args, by, stdin);
+    void this.run(job, view.manager, runnable, direct ? '/bin/sh' : (this.deps.sudo ?? SUDO_FILE), args, by, stdin);
     return this.snapshot(job);
   }
 
@@ -308,7 +313,7 @@ export class ToolsInstaller {
       this.wrong = 0;
       return;
     }
-    if (!WRONG_PASSWORD_SAID.test(said)) return;
+    if (NOT_A_GUESS_SAID.test(said)) return;
     this.wrong += 1;
     if (this.wrong >= WRONG_PASSWORD_LIMIT) {
       this.wrong = 0;

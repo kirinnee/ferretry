@@ -8,7 +8,7 @@ import type { SpawnPort } from '@ferretry/kernel/contract';
 import { hours, seconds } from '@ferretry/std';
 import type { ToolState } from '../../contract/index.ts';
 import type { InstallChild } from '../lib/tools-install.ts';
-import type { Privilege } from '../lib/tools-read.ts';
+import { ID_FILE, type Privilege, SUDO_FILE } from '../lib/tools-read.ts';
 
 const LOCALE = { LC_ALL: 'C' } as const;
 
@@ -36,6 +36,8 @@ export interface ToolsSystemDeps {
   readonly spawn: Pick<SpawnPort, 'run' | 'start'>;
   /** The owner's home folder, for the fonts kept there. */
   readonly home: () => string;
+  /** For tests only: the files started for `id` and `sudo` (default the fixed `/usr/bin` files; never a setting or a variable). */
+  readonly files?: { readonly id?: string; readonly sudo?: string };
 }
 
 export function toolsSystem(deps: ToolsSystemDeps): {
@@ -44,13 +46,15 @@ export function toolsSystem(deps: ToolsSystemDeps): {
   readonly who: () => Promise<{ readonly computer: string; readonly user?: string }>;
   readonly fonts: () => Promise<ToolState>;
 } {
+  const idFile = deps.files?.id ?? ID_FILE;
+  const sudoFile = deps.files?.sudo ?? SUDO_FILE;
   return {
     // The account name is ASKED of the system (`id -un`, as `id -u` is): the runtime's own `userInfo()` only repeats the USER variable and
     // says "unknown" when it is not set. No answer: no name at all (the page then says "your password", never a made-up name).
     who: async () => {
       let user = '';
       try {
-        const asked = await deps.spawn.run('id', ['-un'], { timeout: seconds(5), sealed: true, env: LOCALE });
+        const asked = await deps.spawn.run(idFile, ['-un'], { timeout: seconds(5), sealed: true, env: LOCALE });
         user = asked.exitCode === 0 ? asked.stdout.trim() : '';
       } catch {
         // the system gave no name: said by saying nothing of it
@@ -59,10 +63,10 @@ export function toolsSystem(deps: ToolsSystemDeps): {
     },
     privilege: async () => {
       try {
-        const id = await deps.spawn.run('id', ['-u'], { timeout: seconds(5), sealed: true, env: LOCALE });
+        const id = await deps.spawn.run(idFile, ['-u'], { timeout: seconds(5), sealed: true, env: LOCALE });
         if (id.exitCode === 0 && id.stdout.trim() === '0') return 'root';
         // `-k` ignores any remembered password, `-n` never asks: exit 0 means sudo needs no password at all.
-        const sudo = await deps.spawn.run('sudo', ['-n', '-k', 'true'], {
+        const sudo = await deps.spawn.run(sudoFile, ['-n', '-k', 'true'], {
           timeout: seconds(10),
           sealed: true,
           env: LOCALE,

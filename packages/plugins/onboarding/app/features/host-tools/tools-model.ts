@@ -186,7 +186,7 @@ export const wrongPasswordWords = (triesLeft: number | undefined): string =>
     ? 'That password was not accepted. Nothing was changed.'
     : `That password was not accepted. Nothing was changed. ${triesLeft === 1 ? '1 try' : `${triesLeft} tries`} left.`;
 /** The program line that is shown above the commands when a password is given: the commands run through this one sudo. */
-export const SUDO_LINE = "sudo -k -S -p '' -- /bin/sh -c <the commands below>";
+export const SUDO_LINE = "/usr/bin/sudo -k -S -p '' -- /bin/sh -c <the commands below>";
 
 /** Said when the daemon was restarted while an install ran and something is still missing. */
 export const RESTARTED_WORDS = 'Ferretry was restarted while it installed. These are still missing.';

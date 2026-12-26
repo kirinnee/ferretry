@@ -21,8 +21,12 @@ press**.
   sudo has begun (or at the child's end). **Declared GAP:** the request body's JavaScript string cannot be overwritten; it
   lives in the daemon's memory until the garbage collector frees it, as any request body does.
 - **One line is one guess.** A password with a line break, a carriage return or a NUL is refused before anything starts (it would give sudo several tries in one press).
+- **Which sudo.** The daemon starts the FIXED files `/usr/bin/sudo` and `/usr/bin/id`, never the bare names: its search path has `~/.local/bin`
+  first, where a ferret may write, and a planted `sudo` there would be handed the password. A computer without those files (NixOS keeps sudo
+  elsewhere) gets no field, only the line. This stops a planted `sudo`; it does **not** stop a program that already runs as you and changes
+  Ferretry itself.
 - **Wrong passwords.** Said plainly (sudo and sudo-rs words both); three wrong ones start a 15-minute pause counted in the daemon, which the page states as a clock time and ends by reading the machine again. Another refusal (not
-  in the sudoers file, a password is not wanted) is not counted and shows only the line for the person's own terminal.
+  in the sudoers file, a password is not wanted) is not counted and shows only the line for the person's own terminal; any OTHER press with a password that did not reach the first marker counts as one guess, whatever sudo said.
 - **The field.** Uncontrolled (the page never holds the text), emptied on Send, when the page goes to the background, when
   it goes away and after two minutes without an answer.
 - **The other way.** Beside the field, always: "Or paste this into your own terminal" with the one line and Copy.

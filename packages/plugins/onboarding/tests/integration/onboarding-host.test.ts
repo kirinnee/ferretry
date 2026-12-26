@@ -269,7 +269,7 @@ describe('onboarding daemon half', () => {
         searchPath: '/usr/bin',
         spawn: async (program: string, args: readonly string[]) => {
           ran.push(`${program} ${args.join(' ')}`);
-          return program === 'id'
+          return program === '/usr/bin/id'
             ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
             : { exitCode: sudoExit, signal: null, stdout: '', stderr: '' };
         },
@@ -289,7 +289,7 @@ describe('onboarding daemon half', () => {
       expect(view.password?.computer).toBeTruthy();
       expect(view.job).toBeUndefined();
       // nothing was installed and sudo was only asked, never given a password or a command
-      expect(ran.filter(line => line.startsWith('sudo'))).toEqual(['sudo -n -k true']);
+      expect(ran.filter(line => line.includes('sudo'))).toEqual(['/usr/bin/sudo -n -k true']);
     });
 
     test('where sudo needs no password the rows carry the command that runs and where it comes from, and there is no field', async () => {
@@ -326,7 +326,7 @@ describe('onboarding daemon half', () => {
         executables: ['/usr/bin/apt-get'],
         searchPath: '/usr/bin',
         spawn: async (program: string) =>
-          program === 'id'
+          program === '/usr/bin/id'
             ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
             : { exitCode: 0, signal: null, stdout: '', stderr: '' },
         start: (program, args, options) => {
@@ -347,7 +347,7 @@ describe('onboarding daemon half', () => {
       const response = await host.request('POST', '/v1/onboarding/tools/install', { body: { tools: ['tmux'] } });
       expect(response.status).toBe(200);
       expect(started).toHaveLength(1);
-      expect(started[0]?.program).toBe('sudo');
+      expect(started[0]?.program).toBe('/usr/bin/sudo');
       expect(started[0]?.args.slice(0, 5)).toEqual(['-n', '-k', '--', '/bin/sh', '-c']);
       expect(started[0]?.options).toMatchObject({ sealed: true, stdin: '' });
     });
@@ -361,7 +361,7 @@ describe('onboarding daemon half', () => {
         executables: ['/usr/bin/apt-get'],
         searchPath: '/usr/bin',
         spawn: async (program: string) =>
-          program === 'id'
+          program === '/usr/bin/id'
             ? { exitCode: 0, signal: null, stdout: '1000\n', stderr: '' }
             : { exitCode: 1, signal: null, stdout: '', stderr: '' },
         start: (program, args, options) => {
@@ -391,7 +391,7 @@ describe('onboarding daemon half', () => {
       expect(response.status).toBe(200);
       expect(JSON.stringify(response.json())).not.toContain('MARKER-pw');
       expect(started).toHaveLength(1);
-      expect(started[0]?.program).toBe('sudo');
+      expect(started[0]?.program).toBe('/usr/bin/sudo');
       expect(started[0]?.args.slice(0, 5)).toEqual(['-k', '-S', '-p', '', '--']);
       expect(JSON.stringify(started[0]?.args)).not.toContain('MARKER-pw');
       expect(started[0]?.stdin).toBe('MARKER-pw\n');
@@ -407,7 +407,7 @@ describe('onboarding daemon half', () => {
       });
       expect(twoLines.status).toBe(400);
       expect(JSON.stringify(twoLines.json())).not.toContain('MARKER');
-      expect(ran.filter(line => line.startsWith('sudo'))).toEqual([]);
+      expect(ran.filter(line => line.includes('sudo'))).toEqual([]);
     });
 
     test('a press where sudo would ask for a password and none came starts nothing: the job is finished, each tool says why and gives its line', async () => {

@@ -120,7 +120,7 @@ describe('the install job', () => {
     const job = await finished(installer, first);
     expect(states(job)).toEqual({ tmux: 'here', git: 'here' });
     expect(runs).toHaveLength(1);
-    expect(runs[0]?.program).toBe('sudo');
+    expect(runs[0]?.program).toBe('/usr/bin/sudo');
     expect(runs[0]?.args.slice(0, 5)).toEqual(['-n', '-k', '--', '/bin/sh', '-c']);
     expect(runs[0]?.args[5]).toBe(scriptFor('apt', ['tmux', 'git']) ?? 'NOT-A-SCRIPT');
     expect(JSON.stringify(audits)).toContain('"tools":"tmux,git"');
@@ -211,7 +211,7 @@ describe('the install job', () => {
       const job = await finished(installer, first);
       expect(states(job)).toEqual({ tmux: 'here' });
       expect(runs).toHaveLength(1);
-      expect(runs[0]?.program).toBe('sudo');
+      expect(runs[0]?.program).toBe('/usr/bin/sudo');
       expect(runs[0]?.args.slice(0, 8)).toEqual([
         '-k',
         '-S',
@@ -312,6 +312,22 @@ describe('the install job', () => {
         expect(JSON.stringify(parsed.error?.issues)).not.toContain('second-guess');
       }
       expect(ToolsInstallRequestSchema.safeParse({ tools: ['tmux'], password: ' spaced pass ' }).success).toBe(true);
+    });
+
+    test('words we do not know count as a guess (a count that skipped them would give unlimited tries); only the known non-guesses do not', async () => {
+      for (const said of ['sudo: something new and unheard of\n', '']) {
+        const { installer } = setup({ privilege: 'asks', script: () => [], stderr: said, exit: 1 });
+        const job = await finished(installer, await installer.start(['tmux'], BY, 'x'));
+        expect(job.refused).toBe('wrong-password');
+        expect(job.tools[0]?.why).toContain('That password was not accepted');
+      }
+      const { installer } = setup({
+        privilege: 'asks',
+        script: () => [],
+        stderr: 'kim is not allowed to run sudo on box.\n',
+        exit: 1,
+      });
+      expect((await finished(installer, await installer.start(['tmux'], BY, 'x'))).refused).toBeUndefined();
     });
 
     test('sudo said no for another reason (not in the sudoers file): no "wrong password", no count, only the line', async () => {

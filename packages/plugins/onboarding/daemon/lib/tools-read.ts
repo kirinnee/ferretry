@@ -27,6 +27,14 @@ import {
  */
 export type Privilege = 'root' | 'free' | 'asks' | 'unknown';
 
+/**
+ * The fixed files Ferretry starts to ask who runs it and whether sudo wants a password, and that start the install through sudo. NEVER by
+ * name: the daemon's search path has `~/.local/bin` first, where any ferret may write, and a planted `sudo` would be handed the password.
+ * A computer without them (NixOS keeps sudo elsewhere) gets no field and only the line.
+ */
+export const SUDO_FILE = '/usr/bin/sudo';
+export const ID_FILE = '/usr/bin/id';
+
 export interface ToolsEnvironment {
   readonly probe: HostProbe;
   /** Asked only when a package manager that needs root applies and something is missing. */

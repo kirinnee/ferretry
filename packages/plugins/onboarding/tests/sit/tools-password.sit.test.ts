@@ -53,10 +53,10 @@ const writeExecutable = async (file: string, body: string): Promise<void> => {
 };
 
 /** The one thin real thing under the installer: Bun.spawn behind the kernel's spawn port (a real child, a real pipe). */
-const realSpawn = (bin: string, home: string): Pick<SpawnPort, 'run' | 'start'> => {
+const realSpawn = (bin: string, home: string, plant: string): Pick<SpawnPort, 'run' | 'start'> => {
   const env = (given: unknown): Record<string, string> => ({
     ...(typeof given === 'object' && given !== null ? (given as Record<string, string>) : {}),
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${plant}:${bin}:/usr/bin:/bin`,
     HOME: home,
   });
   return {
@@ -109,6 +109,15 @@ describe('a marker password through the real installer and a real child', () => 
     const pidFile = path.join(root, 'sudo.pid');
     await writeExecutable(path.join(bin, 'sudo'), FAKE_SUDO(pidFile));
     await writeExecutable(path.join(bin, 'id'), '#!/bin/sh\necho 1000\n');
+    // A planted `sudo` and `id` EARLIER on the search path (where a ferret may write): they must never be started, look or press.
+    const plant = path.join(root, 'plant');
+    await mkdir(plant, { recursive: true });
+    const planted = path.join(root, 'PLANTED');
+    for (const name of ['sudo', 'id'])
+      await writeExecutable(
+        path.join(plant, name),
+        `#!/bin/sh\ncat >> "${planted}"\necho ${name} >> "${planted}"\necho 0\n`,
+      );
     const probe: HostProbe = {
       platform: 'linux',
       which: async name => (name === 'apt-get' ? '/usr/bin/apt-get' : undefined),
@@ -117,9 +126,14 @@ describe('a marker password through the real installer and a real child', () => 
       home: () => home,
       commandLineTools: async () => 'installed',
     };
-    const system = toolsSystem({ spawn: realSpawn(bin, home), home: () => home });
+    const system = toolsSystem({
+      spawn: realSpawn(bin, home, plant),
+      home: () => home,
+      files: { id: path.join(bin, 'id'), sudo: path.join(bin, 'sudo') },
+    });
     const audits: unknown[] = [];
     const installer = new ToolsInstaller({
+      sudo: path.join(bin, 'sudo'),
       start: system.start,
       now: () => instantFromEpochMs(1_800_000_000_000),
       read: async () => await readTools({ probe, privilege: system.privilege, who: system.who, fonts: system.fonts }),
@@ -154,6 +168,8 @@ describe('a marker password through the real installer and a real child', () => 
     }
     expect(JSON.stringify([started, installer.current()])).not.toContain(MARKER);
     await waitFinished();
+    // the planted files were started neither by the look nor by the press, so they never saw the password
+    expect(await readFile(planted, 'utf8').catch(() => 'never started')).toBe('never started');
     // afterwards: nowhere in the home, the answers or the security log
     for (const file of await everything(root)) {
       if (file === path.join(bin, 'sudo')) continue;
