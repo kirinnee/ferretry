@@ -129,6 +129,19 @@ describe('the ended notice', () => {
     expect(items[0]?.type).toBe('notice');
   });
 
+  it("a login kept in the person's terminal is ONE item that says to sign in THERE, not from Settings, and closes by itself when it works", async () => {
+    const w = world([dead({ terminal: true, waiting: 3 })]);
+    await w.notices.reconcile();
+    await w.notices.reconcile();
+    const items = await w.items();
+    expect(items).toHaveLength(1);
+    expect(items[0]?.why).toBe('Sign in again in your terminal: run claude there and sign in. 3 ferrets are waiting for it.');
+    expect(items[0]?.why).not.toContain('Settings');
+    w.set([alive({ terminal: true })]);
+    await w.notices.reconcile();
+    expect(await w.items()).toHaveLength(0);
+  });
+
   it('is edited in place when the counts change, never duplicated', async () => {
     const w = world([dead({ waiting: 4 })]);
     await w.notices.reconcile();
