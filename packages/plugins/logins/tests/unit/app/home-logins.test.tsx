@@ -125,7 +125,7 @@ describe('the shared read', () => {
     await settle();
     expect(calls).toBe(1);
     expect(view.container.textContent).toContain('claude is signed out');
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     expect([...heard.keys()].sort()).toEqual(['logins.changed', 'logins.signed-in']);
     heard.get('logins.changed')?.();
     await settle();
@@ -145,17 +145,17 @@ describe('the shared read', () => {
     const client = {
       call: async () => {
         if (fail) throw new Error('down');
-        return loginList(used('glm', 20));
+        return loginList(used('glm', 20, 30));
       },
     } as never;
     const store = new HomeLogins(client, env, undefined);
     const view = await mount(<HomeLeftPanel client={client} now={() => NOW} store={store} />);
     await settle();
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     fail = true;
     await interact(() => store.watch());
     await store.snapshot();
-    expect(view.container.textContent).toContain('glm');
+    expect(view.container.textContent).toContain('70%');
     await view.unmount();
   });
 });
@@ -271,26 +271,6 @@ describe('The Status card (home.left)', () => {
     expect(text()).toContain('36%');
     expect(view.container.querySelector('[data-status-glance]')).not.toBeNull();
     expect(view.container.querySelector('a.fy-status__link')?.getAttribute('href')).toEndWith('/status');
-    await view.unmount();
-  });
-
-  it('says what is not in the number and draws no bar for a program that does not tell us', async () => {
-    const { view, text } = await left(
-      loginList(
-        login({
-          id: 'agy',
-          email: undefined,
-          label: 'agy',
-          harness: 'antigravity',
-          harnesses: ['antigravity'],
-          store: 'host',
-        }),
-      ),
-    );
-    await settle();
-    expect(text()).toContain('No login has told us yet');
-    expect(text()).toContain('1 do not tell us');
-    expect(view.container.querySelector('.fy-status__track')).toBeNull();
     await view.unmount();
   });
 

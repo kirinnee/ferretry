@@ -1,9 +1,10 @@
 import type { Instant } from '@ferretry/std';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { render, runAsync } from '@ferretry/app/testing';
-import { LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
+import { type LoginList, LoginListSchema, type LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { act, type ReactTestRenderer } from 'react-test-renderer';
+import manifest from '../../../../manifest.ts';
 import { StatusSection, type StatusSectionProps } from '../../../../app/features/status/status-section.tsx';
 import { daemonConnection } from '../support/shell.ts';
 
@@ -19,7 +20,7 @@ const claude = (id: string, used: number, extra: Partial<LoginView> = {}): Login
     usage: { fiveHour: {}, weekly: { usedPercent: used, resetsAt: new Date(NOW + DAY).toISOString() as Instant } },
     ...extra,
   });
-const list = (...logins: LoginView[]) => LoginListSchema.parse({ format: 1, machine: 'x', logins });
+const list = (...logins: LoginView[]): LoginList => ({ format: 1, machine: 'x', logins }) as LoginList;
 
 const renderers: ReactTestRenderer[] = [];
 afterEach(() => {
@@ -64,7 +65,8 @@ describe('Status: what is left, over all logins', () => {
     const text = await mount(async () =>
       list(
         claude('ada', 60, { email: 'ada@studio.example' }),
-        sampleLogin('agy', { harness: 'antigravity', harnesses: ['antigravity'], store: 'host' }),
+        // the wire refuses a harness Logins has no behaviour for, so this row skips the schema
+        { ...sampleLogin('agy', { store: 'host' }), harness: 'antigravity', harnesses: ['antigravity'] } as never,
       ),
     );
     expect(text).toContain('40%');
@@ -92,5 +94,15 @@ describe('Status: what is left, over all logins', () => {
     const waiting = await mount(async () => list(sampleLogin('main', { store: 'ferretry', label: 'main' })));
     expect(waiting).toContain('Check now');
     expect(waiting).toContain('Not known yet');
+  });
+});
+
+describe('Status in the menu', () => {
+  it('is its own entry, just before Insights, and Insights keeps its address', () => {
+    const status = manifest.ui.screens.find(entry => entry.id === 'status');
+    const insights = manifest.ui.screens.find(entry => entry.id === 'insights');
+    expect(status).toMatchObject({ path: 'status', nav: { label: 'Status', icon: 'gauge' } });
+    expect(insights).toMatchObject({ path: 'insights', nav: { label: 'Insights' } });
+    expect(status?.nav?.order).toBeLessThan(insights?.nav?.order ?? 0);
   });
 });

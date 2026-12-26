@@ -725,8 +725,14 @@ describe('Check now and who is missing (NOON round)', () => {
 });
 
 describe('the one total (Status)', () => {
-  const agy = (id: string, extra: Partial<LoginView> = {}): LoginView =>
-    sampleLogin(id, { harness: 'antigravity', harnesses: ['antigravity'], store: 'host', ...extra });
+  // The wire refuses a harness Logins has no behaviour for (`harness-words.ts`), so the row is built past the schema: the contract
+  // is ready for the day a third program is listed, and says "does not tell us" for it.
+  const agy = (id: string): LoginView =>
+    ({
+      ...sampleLogin(id, { store: 'host' }),
+      harness: 'antigravity',
+      harnesses: ['antigravity'],
+    }) as unknown as LoginView;
 
   it('is the mean over every login that counts, each the same, whatever its plan', () => {
     const { total } = quotaTogether(
