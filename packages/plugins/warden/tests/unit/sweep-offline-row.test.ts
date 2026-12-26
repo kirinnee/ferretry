@@ -252,10 +252,15 @@ describe('the waiting row, while the internet is away', () => {
   it('should write no second row when the internet goes a second time before the ferret started', async () => {
     const w = await world({ ledger: true });
     await w.rounds(2);
+    should(w.waiting()).have.length(2);
+    // The link is back for one pass in which the service still holds starts (nothing started), then it goes again.
     w.n.w.up = true;
     await w.n.c.retest();
+    w.force.held = true;
+    await w.rounds(1);
     w.n.w.up = false;
     await w.n.c.retest();
+    w.force.held = false;
     await w.rounds(3);
     should(w.waiting()).have.length(2);
     should(w.resumed).eql([]);
