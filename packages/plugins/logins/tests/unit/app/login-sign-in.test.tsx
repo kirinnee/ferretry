@@ -83,9 +83,9 @@ const click = async (element: Element | null, what: string): Promise<void> => {
   await interact(() => target.click());
 };
 
-const button = (container: HTMLElement, label: string): HTMLButtonElement =>
+const button = (container: HTMLElement, label: string): HTMLElement =>
   must(
-    Array.from(container.querySelectorAll('button, a[data-sign-in-open]')).find(
+    Array.from(container.querySelectorAll<HTMLElement>('button, a[data-sign-in-open]')).find(
       candidate => candidate.textContent?.trim() === label,
     ),
     `the "${label}" button`,

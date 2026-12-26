@@ -172,6 +172,28 @@ describe('CodexLoginPanel', () => {
   });
 });
 
+describe('CodexLoginPanel device code copy', () => {
+  it('says "Copy was blocked, select the text instead." when the browser refuses to copy it, and leaves the code readable', async () => {
+    const view = mount({
+      flow: codexFlow('awaiting-approval'),
+      copy: async () => {
+        throw new Error('no clipboard');
+      },
+      // setup: the device code page of the sign-in step
+      setup: true,
+    });
+    expect(textOf(view.root)).not.toContain('Copy was blocked, select the text instead.');
+    await run(() =>
+      view.root
+        .findAll(node => node.type === 'button' && node.props['aria-label'] === 'Copy the Codex device code')[0]
+        ?.props.onClick(),
+    );
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(textOf(view.root)).toContain('Copy was blocked, select the text instead.');
+    expect(view.root.findByProps({ 'data-codex-login-user-code': '' }).children.join('')).toBe(CODEX_CODE);
+  });
+});
+
 describe('CodexLoginPanel when the one-time code expired', () => {
   it('says the code expired — never that it was rejected — and offers a new one', () => {
     let starts = 0;
