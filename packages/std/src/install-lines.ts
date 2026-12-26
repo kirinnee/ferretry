@@ -58,7 +58,7 @@ const installationUrl = (tag: string | undefined): string =>
  *
  * It is the one place that names the commit.
  */
-export const NIX_UPDATE_SCRIPT_COMMIT = '0ec8e22559e55be4e671355d302b4dfb7f95a875';
+export const NIX_UPDATE_SCRIPT_COMMIT = '881d52c32f0e6058e6b944e0380fbf0d2c06d59f';
 
 /** The script's address at that commit, on the repository the other lines of this file already name. */
 const nixUpdateScript = (): string =>
@@ -88,7 +88,7 @@ export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('updat
 export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
 
 /** The commit of `scripts/release/update.sh` that {@link UPDATE_LINE} runs, as {@link NIX_UPDATE_SCRIPT_COMMIT} is for the Nix script. */
-export const UPDATE_SCRIPT_COMMIT = '13f670224b65bd6fa922d79e76e9e96b63cafc4c';
+export const UPDATE_SCRIPT_COMMIT = 'e3ebe48fea3397cc1464566ab658c7ea6a73efe9';
 
 /**
  * THE ONE LINE that updates a Ferretry 5 on Linux, whichever way it was installed: the script finds the way itself, keeps a copy of the
