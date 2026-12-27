@@ -225,9 +225,7 @@ describe('one press on a machine that is behind', () => {
     await settle();
     expect(updateNowWords(store.view())).toStartWith('This computer has the newest version.');
     // On the full page of a computer this app is newer than, the same state is "not published yet", never "the newest".
-    expect(updateNowWords(store.view(), true)).toBe(
-      'The new version is being made ready. The button shows here in a few minutes.',
-    );
+    expect(updateNowWords(store.view(), true)).toBe('The button shows here in a few minutes.');
     world.answer = door();
     await look(30_000);
     expect(store.view().door?.behind).toBe(true);
