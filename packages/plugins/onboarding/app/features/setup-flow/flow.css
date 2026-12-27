@@ -173,3 +173,10 @@
   border-radius: var(--radius-control);
   text-decoration: none;
 }
+
+/* A short window (1280x720, a phone on its side): the open sign-in row keeps its lines a little closer, so the card ends above the foot. */
+@media (max-height: 780px) {
+  [data-sign-in-detail] {
+    gap: 6px;
+  }
+}

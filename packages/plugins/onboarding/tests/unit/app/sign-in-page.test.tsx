@@ -295,7 +295,7 @@ describe('Next', () => {
     expect(held.save).toBeNull();
     expect(calls.at(-1)).toBe('commit:clear');
     expect(calls).not.toContain('notNeeded');
-    expect(acts.findLast(spec => spec !== null) ?? null).toBeNull();
+    expect(acts.at(-1) ?? null).toBeNull();
     expect(row('claude-code')).toContain('Ready');
     expect(view?.container.querySelector('[data-sign-in-later]')?.textContent).toBe(
       'Codex can be signed in later in Settings.',
