@@ -166,6 +166,8 @@ export function world(options: WorldOptions = {}) {
     /** Runs while the attempt is journalled as delivering, before the target's turn (fix2, R4). */
     onDelivering: undefined as (() => void) | undefined,
     journalFails: false,
+    /** The listener of "the list moved" throws: it must never undo the request. */
+    listenerFails: false,
     /** Runs before the journal writes a line: a slow journal, so the request is held later than the ask is raised. */
     beforeJournal: undefined as (() => Promise<void>) | undefined,
     agendaFails: false,
@@ -314,7 +316,10 @@ export function world(options: WorldOptions = {}) {
   /** What the list held each time the service said "the list moved": read at that moment, never a value. */
   const moves: Promise<readonly InputRequest[]>[] = [];
   const service = new InputRequestService({
-    changed: () => void moves.push(service.list(OWNER, SESSION)),
+    changed: () => {
+      if (state.listenerFails) throw new Error('a listener fell over');
+      moves.push(service.list(OWNER, SESSION));
+    },
     target: options.route ?? target,
     agenda: {
       raise: async (_session, raised) => {

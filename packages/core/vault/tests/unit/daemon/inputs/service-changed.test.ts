@@ -45,6 +45,14 @@ describe('the wake-up that the list of requests moved', () => {
     should(await last()).eql(['pending']);
   });
 
+  it('is never allowed to undo a request: a listener that throws leaves it raised and waiting', async () => {
+    const w = world();
+    w.state.listenerFails = true;
+    const view = await w.service.raise(SESSION, SUDO_RAISE);
+    should(view.state).equal('pending');
+    should((await w.service.list(OWNER, SESSION)).map(request => request.state)).eql(['pending']);
+  });
+
   it('comes again when a request ends, so a bar never stays for one already answered', async () => {
     const w = world();
     await w.service.raise(SESSION, SUDO_RAISE);
