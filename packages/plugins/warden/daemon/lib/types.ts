@@ -94,6 +94,8 @@ export interface WardenSessionConfig {
    * it.
    */
   readonly wardenLineage?: boolean;
+  /** It works in the background (Ferrets' `isBackground`): it may put nothing before the owner, so it is never told to. */
+  readonly background?: boolean;
   /** A person cut this session off (`fy session revoke-credential`): the Warden never revives it. */
   readonly credentialRevoked?: boolean;
   readonly agent?: string;

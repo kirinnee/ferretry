@@ -110,6 +110,7 @@ export default implementDaemon(manifest, {
     const clearer = new AgendaAgentClearer(
       {
         // A ferret that works on its own, but for one a person started: the New ferret page starts there by default, and its items are the owner's to answer.
+        // Wider than the refusal of a new item (`isBackground`) on purpose: a record that does not say who started it may still ask, and its old items may be cleared.
         agentFerrets: async () =>
           (await ferrets.list())
             .filter(ferret => ferret.mode === 'auto' && ferret.birth !== 'person')

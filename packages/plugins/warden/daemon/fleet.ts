@@ -5,6 +5,7 @@ import {
   type FerretId,
   type FerretsApi,
   type FerretSummary,
+  isBackground,
   recordedFamilyOfKey,
 } from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -151,6 +152,7 @@ export function wardenFleetSession(
       ...(ferret.parent === undefined ? {} : { parent: ferret.parent }),
       // A projection of the spawn stamp: the detector's lineage shield survives the warden being pruned first.
       ...(ferret.provenance === undefined ? {} : { wardenLineage: ferret.provenance.wardenLineage }),
+      ...(isBackground(ferret) ? { background: true } : {}),
       agent: ferret.runtime ?? ferret.harness,
       ...(family === undefined ? {} : { harness: family }),
       ...(ferret.model === undefined ? {} : { model: ferret.model }),

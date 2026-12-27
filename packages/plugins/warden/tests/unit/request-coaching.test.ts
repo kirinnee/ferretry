@@ -101,6 +101,11 @@ describe('coachCandidate', () => {
     should(coachCandidate(child, fleetOf(child), {}, NOW)).eql({ kind: 'skip', why: 'has_lead' });
   });
 
+  it('should leave a ferret in the background alone: it may raise nothing, so it would be told so once a turn without an end', () => {
+    const job = { ...idle(), config: { ...idle().config, background: true } };
+    should(verdictOf(job)).eql({ kind: 'skip', why: 'background' });
+  });
+
   it('should judge no turn that has no readable end instant', () => {
     should(verdictOf(idle({ turnStateAt: undefined }))).eql({ kind: 'skip', why: 'turn_unknown' });
     should(verdictOf(idle({ turnStateAt: 'not a date' }))).eql({ kind: 'skip', why: 'turn_unknown' });

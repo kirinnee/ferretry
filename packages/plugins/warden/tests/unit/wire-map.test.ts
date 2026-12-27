@@ -187,6 +187,9 @@ describe('a ferret as the sweep reads it', () => {
     // Assert
     should(warden.config.label).equal('fleet-warden');
     should(child.config.wardenLineage).equal(true);
+    should(child.config.background).be.undefined();
+    const job = wardenFleetSession(ferret({ name: 'job', mode: 'auto', birth: 'daemon' }), 1, undefined, 'd');
+    should(job.config.background).equal(true);
     should(child.config.label).be.undefined();
   });
 

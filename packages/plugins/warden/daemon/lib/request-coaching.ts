@@ -59,6 +59,7 @@ export type CoachSkip =
   | 'declared_wait'
   | 'declared_work'
   | 'has_lead'
+  | 'background'
   | 'turn_unknown'
   | 'settling'
   | 'already_judged';
@@ -82,6 +83,8 @@ export function coachCandidate(
   if (session.state.working !== undefined) return skip('declared_work');
   // A ferret with a lead asks its lead, not the owner: a question it ends on is the lead's to hear.
   if (leadOf(session.config.id, fleet) !== undefined || session.config.parent !== undefined) return skip('has_lead');
+  // It would be told to raise an item, be refused, say its question at the end of the turn, and be told again: once a turn without an end.
+  if (session.config.background === true) return skip('background');
   const turnKey = session.state.turnStateAt;
   const endedAt = turnKey === undefined ? Number.NaN : Date.parse(turnKey);
   if (turnKey === undefined || !Number.isFinite(endedAt)) return skip('turn_unknown');
