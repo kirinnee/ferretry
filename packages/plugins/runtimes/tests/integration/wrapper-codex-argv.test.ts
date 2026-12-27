@@ -7,9 +7,11 @@ import { describe, expect, it } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_NO_QUESTIONS_FLAG } from '../../daemon/lib/account/fixed-layer.ts';
 import { renderRuntimeWrapperScript } from '../../daemon/lib/wrappers.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
+
+/** The question tool's flag as the Claude plugin spells it (a runtimes test never imports another plugin's daemon code). */
+const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
 
 const FLAGS = ['--keep-a', CLAUDE_NO_QUESTIONS_FLAG, '--keep-b'];
 

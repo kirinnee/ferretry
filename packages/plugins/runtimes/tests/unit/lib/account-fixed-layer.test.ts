@@ -10,7 +10,6 @@ import {
   applyFixedLayer,
   BROWSER_INSTRUCTION,
   BROWSER_STEALTH_ENV,
-  CLAUDE_NO_QUESTIONS_FLAG,
   CLAUDE_PROMPTS_SEEN,
   CODEX_NO_ALT_SCREEN_FLAG,
   FERRET_SECTIONS,
@@ -31,11 +30,15 @@ import {
   SUB_FERRET_INSTRUCTION,
   tomlString,
 } from '../../../daemon/lib/account/fixed-layer.ts';
+
 import { type ResolvedProfile, resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
 import { REAL_KITS } from '../../support/real-kits.ts';
 import { FERRETRY_MCP_ENV_VARS } from '../../../contract/index.ts';
+
+/** The question tool's flag as the Claude plugin spells it (a runtimes test never imports another plugin's daemon code). */
+const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
 
 /** What every lead agent is told (a lead's notify, board and lessons rules come from the plugins, not the wrapper): the always-on sections, in order, joined as the wrapper joins them. */
 const leadInstruction = (fy: string): string =>
