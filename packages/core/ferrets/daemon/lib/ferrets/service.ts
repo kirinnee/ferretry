@@ -1454,7 +1454,12 @@ export class FerretsService
           if (request.options !== undefined) {
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
             const { title, initialAttachments: _attached, allowScratch: _scratch, modes, ...options } = request.options;
-            if (modes !== undefined && Object.keys(modes).length > 0 && request.parent === undefined) {
+            if (
+              modes !== undefined &&
+              Object.keys(modes).length > 0 &&
+              request.parent === undefined &&
+              admission.released === undefined
+            ) {
               try {
                 await this.ports.adoptModes?.(id, modes as Readonly<Record<string, boolean>>);
               } catch {

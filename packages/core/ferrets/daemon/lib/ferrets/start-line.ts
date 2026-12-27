@@ -333,7 +333,10 @@ export function queuedOf(
   now: string,
   notice: string | undefined,
 ): QueuedStart {
-  const { machine: _machine, relocated: _relocated, conversationSource: _source, detach: _detach, ...kept } = request;
+  const { machine: _machine, relocated: _relocated, conversationSource: _source, detach: _detach, ...asked } = request;
+  // The ticks were kept at acceptance: the waiting request holds none, so a release can never write them over a press made while it waited.
+  const { modes: _ticks, ...options } = asked.options ?? {};
+  const kept = asked.options === undefined ? asked : { ...asked, options };
   return {
     since: now as QueuedStart['since'],
     waitingFor,

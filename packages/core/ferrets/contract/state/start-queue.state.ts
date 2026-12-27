@@ -25,7 +25,8 @@ const QueuedRequestSchema = z.strictObject({
   harnessConversation: z.string().min(1).max(256).optional(),
   by: z.enum(['owner', 'ferret', 'pack', 'board', 'warden', 'loop']),
   detach: z.boolean().optional(),
-  options: StartOptionsSchema.optional(),
+  // The New ferret ticks are handed to the plugins when a start is ACCEPTED, once; a queue keeps none (a release would write them again over a press made meanwhile).
+  options: StartOptionsSchema.omit({ modes: true }).optional(),
 });
 
 /**
@@ -52,9 +53,7 @@ export const FerretStartQueueFile = defineState({
   name: 'start-queue',
   path: '*/start-queue.json',
   store: 'json',
-  // 2: the start options a queued request keeps may now name `modes` (New ferret's ticks). An optional member: an old file reads as it was, so the step changes nothing.
-  format: 2,
-  upgrade: { from: 1, run: old => old },
+  format: 1,
   schema: QueuedStartSchema,
   mode: 0o600,
   // One request: the brief, the start options and at most the opening attachments (the attachment owner bounds those).
