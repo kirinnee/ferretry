@@ -2434,7 +2434,8 @@ body {
 .fy-chat-input {
   flex-shrink: 0;
   min-width: 0;
-  padding-top: 0.5rem;
+  /* Nothing between the messages and the foot's first place: the dock's places touch (chat.css, THE DOCK). */
+  padding-top: 0;
   padding-right: var(--fy-chat-gutter, 0px);
   /* Its resting bottom padding. On a phone it is the screen's bottom-inset owner (`data-safe-bottom`) and
      pays max(this, the inset) — see THE BOTTOM INSET in the MOBILE / TOUCH section. */
