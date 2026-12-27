@@ -827,6 +827,27 @@ describe('the composer under an open ask', () => {
     expect(long.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('Which of the three names');
   });
 
+  it('a closed permission and a closed merge question still show the command, or the repository and the number, that the Yes was for', async () => {
+    const permission = await open({
+      type: 'permission',
+      state: 'answered',
+      title: 'Run a command',
+      howToResolve: 'Allow: git push origin release/5.0 in /work/garden',
+    });
+    expect(permission.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain(
+      'git push origin release/5.0 in /work/garden',
+    );
+    await mounted?.unmount();
+    const merge = await open({
+      type: 'choice',
+      state: 'answered',
+      title: 'Merge it?',
+      howToResolve: 'Merge pull request 41 of kirinnee/garden into main?',
+      options: [{ label: 'Merge' }, { label: 'Not now' }],
+    });
+    expect(merge.root.querySelector('[data-ask-part="needed"]')?.textContent).toContain('pull request 41 of kirinnee/garden into main');
+  });
+
   it('never answers past a file in the box: it says so, and nothing is sent', async () => {
     const question = await open({ type: 'reply' });
     question.box.draft = 'See the file';
