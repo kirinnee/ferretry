@@ -938,6 +938,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelectorAll('[data-got-it]'), 'one Got it on the page').toHaveLength(1);
   });
 
+  it('says the title once when the question has no words of its own beyond it', async () => {
+    const world = askWorld();
+    world.daemon.asks.A4 = full(4, { title: 'Push to main?', why: 'The bench is done.', howToResolve: undefined });
+    const root = await open(tableOf(world), 'A4');
+    expect(root.querySelector('h1')?.textContent).toContain('Push to main?');
+    expect(root.textContent?.split('Push to main?').length, 'the title stands once in the whole page').toBe(2);
+  });
+
   it('says nothing of what follows when nothing does', async () => {
     const world = askWorld();
     world.daemon.asks.A9 = full(9, { type: 'agenda' });

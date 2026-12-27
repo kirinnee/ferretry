@@ -1487,7 +1487,8 @@ export function AskPage({
         whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
         why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
       >
-        {once.need === undefined || itemAnswers || cardHere ? null : (
+        {/* A need that is only the title again ("Push to main?" over "What I need from you: Push to main?") is not drawn a second time. */}
+        {once.need === undefined || itemAnswers || cardHere || once.need === title ? null : (
           <div className="fy-ask-need__words">
             <WorkProse docKey={`agenda:${id}:need`} text={once.need} />
           </div>
