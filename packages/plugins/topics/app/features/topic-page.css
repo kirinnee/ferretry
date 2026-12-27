@@ -134,28 +134,32 @@
     padding: 14px 14px 24px;
   }
 }
-/* THE SEGMENTS: the same four as an item has, each with its colour edge, faint ground, sign and name. */
+/* THE CARDS: the same as an item has (ask-page.css): its own ground in the role, a border all round, corner 14 px, no stripe at the left, the name over the words. */
 .fy-topic__section[data-seg] {
-  gap: 2px;
-  padding: 8px 14px 10px 13px;
-  border-inline-start: 3px solid var(--seg);
-  border-radius: 6px 10px 10px 6px;
-  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+  gap: 5px;
+  padding: 12px 14px 13px;
+  border: 1px solid color-mix(in srgb, var(--seg) 38%, var(--surface));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--seg) 14%, var(--surface));
+}
+:root[data-mode='light'] .fy-topic__section[data-seg] {
+  background: color-mix(in srgb, var(--seg) 9%, var(--surface));
 }
 .fy-topic__section[data-seg] .fy-topic__label {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+  color: color-mix(in srgb, var(--seg) 70%, var(--fg));
   font-size: 13px;
-  line-height: 18px;
+  font-weight: 650;
+  line-height: 1.4;
   text-transform: none;
   letter-spacing: 0;
 }
 .fy-topic__label svg {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 /* The page's own width is what the air follows: the wrapper is the container, the page is what it measures. */
 .fy-topic-box {

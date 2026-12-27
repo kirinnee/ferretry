@@ -14,11 +14,7 @@ interface Reply {
 }
 
 /** The option's label even if the machine kept its id. */
-const labelOf = (
-  round: AgendaRound,
-  id: string,
-  options: readonly { readonly id?: unknown; readonly label?: unknown }[],
-): string => {
+const labelOf = (id: string, options: readonly { readonly id?: unknown; readonly label?: unknown }[]): string => {
   const hit = options.find(option => option.id === id);
   return typeof hit?.label === 'string' ? hit.label : id;
 };
@@ -74,7 +70,7 @@ export function YourAnswer({ round, lead, question, facts }: YourAnswerProps) {
   } else if (answer?.choice !== undefined) {
     lines.push({
       key: 'choice',
-      words: labelOf(round, answer.choice, action.type === 'choice' ? action.options : []),
+      words: labelOf(answer.choice, action.type === 'choice' ? action.options : []),
     });
   }
   if (answer?.text !== undefined && action.type !== 'form') lines.push({ key: 'text', words: answer.text });
