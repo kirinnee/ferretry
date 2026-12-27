@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { instantFromEpochMs } from '@ferretry/std';
-import { decideHome } from '../../../contract/home.ts';
+import { decideHome, HOME_PLUGINS_TEXT } from '../../../contract/home.ts';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
 import { openHome, probeHome } from '../../../host/home.ts';
 
@@ -228,5 +228,88 @@ describe('decideHome on facts alone', () => {
     ])
       expect(decideHome('/h', { kind: 'no-home-json', entries: [folder('run'), entry] }).kind).toBe('refuse');
     expect(decideHome('/h', { kind: 'no-home-json', entries: 'too-many' }).kind).toBe('refuse');
+  });
+});
+
+describe('a NEW home is given work: on right after home.json, an existing one is not', () => {
+  const PLUGINS = 'config/plugins.yaml';
+  const read = async (home: string): Promise<string | undefined> =>
+    await readFile(join(home, PLUGINS), 'utf8').catch(() => undefined);
+  const STAMP = JSON.stringify({ format: 1, createdBy: 'fyd 5.0.0', createdAt: '2026-12-23T09:00:00Z' });
+
+  test('the text is a comment and one line, work: on, and says nothing of Loops', () => {
+    expect(HOME_PLUGINS_TEXT.split('\n')).toEqual([expect.stringMatching(/^# /u), 'work: on', '']);
+    expect(HOME_PLUGINS_TEXT).not.toContain('loops');
+  });
+
+  test('a missing, an empty and a scaffolding-only home each get it, with home.json beside it', async () => {
+    const missing = await homeWith([]);
+    await rm(missing, { recursive: true });
+    for (const home of [await homeWith([]), missing, await homeWith(SCAFFOLDING)]) {
+      const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
+      expect(outcome.kind === 'ready' && outcome.created).toBe(true);
+      expect(outcome.kind === 'ready' && outcome.pluginsFileFailed).toBeUndefined();
+      expect(await read(home)).toBe(HOME_PLUGINS_TEXT);
+      expect((await decide(home)).kind).toBe('start');
+    }
+  });
+
+  test('a kill before home.json: the next start makes the home anew, with the three on', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, 'home.json.5f1c-a2.tmp'), '{\n  "format": 1,');
+    expect((await decide(home)).kind).toBe('create');
+    await openHome(fs, home, 'fyd 5.0.0', NOW);
+    expect(await read(home)).toBe(HOME_PLUGINS_TEXT);
+  });
+
+  test('a kill between the two writes: the next start finds a home that exists, with the three off, and writes nothing', async () => {
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, 'home.json'), STAMP);
+    expect((await decide(home)).kind).toBe('start');
+    const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
+    expect(outcome.kind === 'ready' && outcome.created).toBe(false);
+    expect(await read(home)).toBeUndefined();
+  });
+
+  test('a kill after both: the next start leaves the file as it is', async () => {
+    const home = await homeWith([]);
+    await openHome(fs, home, 'fyd 5.0.0', NOW);
+    const again = await openHome(fs, home, 'fyd 5.0.0', NOW);
+    expect(again.kind === 'ready' && again.created).toBe(false);
+    expect(await read(home)).toBe(HOME_PLUGINS_TEXT);
+  });
+
+  test('a home that exists is left as it is: no file, no work line, work: off', async () => {
+    for (const file of [undefined, 'plugins:\n  loops: on\n', 'work: off\n']) {
+      const home = await homeWith(['config']);
+      await writeFile(join(home, 'home.json'), STAMP);
+      if (file !== undefined) await writeFile(join(home, PLUGINS), file);
+      const outcome = await openHome(fs, home, 'fyd 5.0.0', NOW);
+      expect(outcome.kind === 'ready' && outcome.created).toBe(false);
+      expect(await read(home)).toBe(file);
+    }
+  });
+
+  test('a file that is there in a home made now is never written over', async () => {
+    // only reachable through scaffolding that holds a plugins.yaml: refused as today, so nothing is written
+    const home = await homeWith(SCAFFOLDING);
+    await writeFile(join(home, PLUGINS), 'work: off\n');
+    expect((await openHome(fs, home, 'fyd 5.0.0', NOW)).kind).toBe('refused');
+    expect(await read(home)).toBe('work: off\n');
+  });
+
+  test('a write that fails (a file where config/ should be a folder) is reported, and the start goes on', async () => {
+    const home = await homeWith(['state', 'state/kernel', 'run', 'logs']);
+    const failing = {
+      ...fs,
+      writeAtomic: async (path: string, data: string | Uint8Array, mode?: number) => {
+        if (path.endsWith('plugins.yaml')) throw new Error('no space left on device');
+        return fs.writeAtomic(path, data, mode);
+      },
+    } as typeof fs;
+    const outcome = await openHome(failing, home, 'fyd 5.0.0', NOW);
+    expect(outcome.kind).toBe('ready');
+    expect(outcome.kind === 'ready' && outcome.pluginsFileFailed).toBe('no space left on device');
+    expect((await decide(home)).kind).toBe('start');
   });
 });

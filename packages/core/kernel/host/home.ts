@@ -3,6 +3,8 @@ import {
   BEFORE_SUFFIX,
   decideHome,
   HOME_FORMAT,
+  HOME_PLUGINS_FILE,
+  HOME_PLUGINS_TEXT,
   HOME_SCAFFOLDING_FOLDERS,
   type HomeDecision,
   type HomeProbe,
@@ -28,7 +30,13 @@ export async function probeHome(fs: HostFs, home: string): Promise<HomeProbe> {
 }
 
 export type HomeOutcome =
-  | { readonly kind: 'ready'; readonly created: boolean; readonly logs?: 'made' | 'tightened' }
+  | {
+      readonly kind: 'ready';
+      readonly created: boolean;
+      readonly logs?: 'made' | 'tightened';
+      /** A new home whose `config/plugins.yaml` could not be written: the start goes on with the three off, and says why. */
+      readonly pluginsFileFailed?: string;
+    }
   | { readonly kind: 'refused'; readonly decision: Extract<HomeDecision, { kind: 'refuse' }> }
   /** `logs/` is there but is not a folder of ours, or cannot be made: the daemon would log nothing, so it does not start. */
   | { readonly kind: 'logs-refused'; readonly sentence: string };
@@ -101,11 +109,33 @@ export async function openHome(fs: HostFs, home: string, createdBy: string, now:
       0o600,
     );
   }
+  // A NEW home starts with Agenda, Board and Topics on. AFTER home.json, the very next write: a start killed between the two
+  // leaves a home with the three off, like every home from before, never one that a reader of a half-made home must understand.
+  const pluginsFileFailed = created ? await givePluginsFile(fs, home) : undefined;
   await fs.chmod(home, 0o700);
   await fenceFolders(fs, home);
   const logs = await ensureLogs(fs, home);
   if (typeof logs === 'object') return { kind: 'logs-refused', sentence: logs.sentence };
-  return { kind: 'ready', created, ...(logs === 'present' ? {} : { logs }) };
+  return {
+    kind: 'ready',
+    created,
+    ...(logs === 'present' ? {} : { logs }),
+    ...(pluginsFileFailed === undefined ? {} : { pluginsFileFailed }),
+  };
+}
+
+/**
+ * `config/plugins.yaml` with `work: on` for a home this start just made, unless a file of that name is already there (never
+ * written over). A failure (a full disk) is returned as its reason, not thrown: the start goes on with the three off.
+ */
+async function givePluginsFile(fs: HostFs, home: string): Promise<string | undefined> {
+  try {
+    if ((await fs.lstat(`${home}/${HOME_PLUGINS_FILE}`)) !== undefined) return undefined;
+    await fs.writeAtomic(`${home}/${HOME_PLUGINS_FILE}`, HOME_PLUGINS_TEXT, 0o600);
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : 'unknown error';
+  }
 }
 
 /** Sets every other home and every `-before-` folder to `0700` (§9.3 fence rule 1). */

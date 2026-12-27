@@ -63,6 +63,8 @@ export interface RealDaemon {
  * @param seed files (path under FY_HOME → text) written before the first boot: the state a ferret with no live agent cannot
  *   be made to produce (a message the owner sent it, which a daemon without a pane refuses to take).
  * @param options.workOn start with Board and Agenda on (`config/plugins.yaml` `work: on`, which is off by default).
+ * @param options.newHome leave the home folder MISSING, so the daemon makes it NEW (a first boot, which writes
+ *   `config/plugins.yaml` with `work: on`); every other start here is a home that already exists. No ferrets, no seed.
  * @param options.restartable run the daemon as a detached process of its own (not a child of this test), the way a
  *   service manager runs it, and let `fy daemon restart` start it again from `FY_DAEMON_BIN`: what a verb that restarts
  *   the daemon needs. `fy` then finds the daemon by its run record, so a restart on another port is followed.
@@ -71,17 +73,26 @@ export interface RealDaemon {
 export async function bootRealDaemon(
   ferrets: readonly SeededFerret[],
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly preload?: string; readonly workOn?: boolean | string; readonly restartable?: boolean } = {},
+  options: {
+    readonly preload?: string;
+    readonly workOn?: boolean | string;
+    readonly restartable?: boolean;
+    readonly newHome?: boolean;
+  } = {},
 ): Promise<RealDaemon> {
   const root = await mkdtemp(join(tmpdir(), 'fy-cli-real-'));
   const home = join(root, 'fy-home');
   const userHome = join(root, 'user-home');
   await mkdir(userHome, { recursive: true });
-  for (const path of ['config', 'state/ferrets']) await mkdir(join(home, path), { recursive: true });
-  await writeFile(
-    join(home, 'home.json'),
-    JSON.stringify({ format: 1, createdBy: 'cli-real-daemon', createdAt: STAMP }),
-  );
+  if (options.newHome === true && (ferrets.length > 0 || Object.keys(seed).length > 0))
+    throw new Error('a new home has no ferrets and no seed: they would be there before its first boot');
+  if (options.newHome !== true) {
+    for (const path of ['config', 'state/ferrets']) await mkdir(join(home, path), { recursive: true });
+    await writeFile(
+      join(home, 'home.json'),
+      JSON.stringify({ format: 1, createdBy: 'cli-real-daemon', createdAt: STAMP }),
+    );
+  }
   for (const [path, text] of Object.entries(seed)) {
     await mkdir(join(home, path, '..'), { recursive: true });
     await writeFile(join(home, path), text);
@@ -112,20 +123,21 @@ export async function bootRealDaemon(
     await writeFile(join(home, 'state/ferrets', ferret.id, 'ferret.json'), JSON.stringify(record));
     tokens[ferret.id] = `fys_${randomBytes(32).toString('base64url')}`;
   }
-  await writeFile(
-    join(home, 'state/ferrets/tokens.json'),
-    JSON.stringify(
-      FerretTokensSchema.parse({
-        format: 1,
-        tokens: Object.entries(tokens).map(([ferret, token]) => ({
-          ferret,
-          digest: createHash('sha256').update(token).digest('hex'),
-          issuedAt: STAMP,
-        })),
-      }),
-    ),
-    { mode: 0o600 },
-  );
+  if (options.newHome !== true)
+    await writeFile(
+      join(home, 'state/ferrets/tokens.json'),
+      JSON.stringify(
+        FerretTokensSchema.parse({
+          format: 1,
+          tokens: Object.entries(tokens).map(([ferret, token]) => ({
+            ferret,
+            digest: createHash('sha256').update(token).digest('hex'),
+            issuedAt: STAMP,
+          })),
+        }),
+      ),
+      { mode: 0o600 },
+    );
   const base = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: userHome,

@@ -575,6 +575,10 @@ async function bootLocked(
         ? 'logs/ did not exist and was made (0700)'
         : 'logs/ was open to other users and is now 0700',
     );
+  if (opened.pluginsFileFailed !== undefined)
+    log.warn(
+      `config/plugins.yaml could not be written for the new home (${opened.pluginsFileFailed}), so Agenda, Board and Topics start off; turn them on in Settings, General, Plugins`,
+    );
   const deadline = deadlineFrom(clock);
   phases.mark('identity');
   const identityOutcome = await loadIdentity(adapters.fs, home);
