@@ -40,6 +40,11 @@ export function keepaliveDeadlineMs(rtts: readonly number[]): number {
     : clamp(4 * middle + 2_000, KEEPALIVE_DEADLINE_FLOOR_MS, KEEPALIVE_DEADLINE_CAP_MS);
 }
 
+/** How long nothing at all may be heard after a question before a connection counts as silent: as a ping's deadline, over the slowest of these round trips, with the least wait the caller names. */
+export function silentAfterMs(rtts: readonly number[], floorMs: number): number {
+  return rtts.length === 0 ? floorMs : clamp(4 * Math.max(...rtts) + 2_000, floorMs, KEEPALIVE_DEADLINE_CAP_MS);
+}
+
 /** max(4 s, 5 x the machine's last known RTT), capped at 15 s. A machine with no history gets the floor. */
 export function directAcceptDeadlineMs(lastRtt: number | undefined): number {
   return lastRtt === undefined

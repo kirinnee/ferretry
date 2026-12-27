@@ -5,7 +5,7 @@ export function offeringDialer() {
   let peers = 0;
   const dialer = new WebRtcDialer({
     iceServers: [],
-    timers: { setTimeout: () => 0, clearTimeout: () => undefined },
+    timers: { setTimeout: () => 0, clearTimeout: () => undefined, now: () => 0 },
     createPeer: () => {
       peers += 1;
       const peer = {
