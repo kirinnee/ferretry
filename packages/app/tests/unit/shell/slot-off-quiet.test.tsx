@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
@@ -11,6 +12,7 @@ import { bootApp, entryOf, manifestOf, settle } from './frame-fixtures.tsx';
  * for. Quiet, the panel is left out there and stands in the other computer's chat; a page opened by name (no `quietWhenOff`)
  * still says why it is empty.
  */
+let mounts = 0;
 const pullsManifest = manifestOf('pulls', {
   ui: {
     screens: [{ id: 'chat', path: 'chat', nav: { label: 'Chat', order: 1 } }],
@@ -37,7 +39,14 @@ const pulls = entryOf(
             </div>
           ),
         },
-        panels: { 'ferret-pr': () => <p data-testid="pr-line">PR line</p> },
+        panels: {
+          'ferret-pr': () => {
+            useEffect(() => {
+              mounts += 1;
+            }, []);
+            return <p data-testid="pr-line">PR line</p>;
+          },
+        },
       }),
     }),
     {},
@@ -84,5 +93,43 @@ describe('a plugin that is off on one computer, in a place nobody asked for', ()
     await settle();
     expect(within('chat-d1')).toContain('PR line');
     expect(within('chat-d2')).toContain('PR line');
+  });
+});
+
+describe('only a POSITIVE off leaves a panel out', () => {
+  test('a computer that has not answered yet is not off: the quiet place holds what the other place holds', async () => {
+    let answer: (value?: unknown) => void = () => undefined;
+    const held = new Promise(resolve => {
+      answer = resolve;
+    });
+    const app = await bootApp({
+      surfaces: [pulls],
+      machines: ['d1', 'd2'],
+      path: '/d/d2/chat',
+      off: { d1: ['pulls'] },
+      holdInventory: held,
+    });
+    view = app.view;
+    await settle();
+    expect(within('chat-d1')).toBe(within('named-d1'));
+    answer();
+    await settle();
+    expect(within('chat-d1')).toBe('');
+    expect(within('named-d1')).toContain('is off on this daemon');
+  });
+
+  test('a lost signal and its return keep the one mounted view: it is not taken out and put back', async () => {
+    mounts = 0;
+    const app = await bootApp({ surfaces: [pulls], machines: ['d1', 'd2'], path: '/d/d2/chat' });
+    view = app.view;
+    await settle();
+    const before = mounts;
+    expect(before).toBeGreaterThan(0);
+    app.machine('d1').transport.dropFeed();
+    await settle();
+    app.machine('d1').transport.reconnect();
+    await settle();
+    expect(mounts).toBe(before);
+    expect(within('chat-d1')).toContain('PR line');
   });
 });
