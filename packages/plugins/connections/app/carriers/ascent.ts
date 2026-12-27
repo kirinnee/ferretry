@@ -9,6 +9,9 @@
  * - A look that finds nothing is repeated after {@link LOOK_AGAIN_MS}: 30 s, 2 min, then every 10 min.
  * - A better way that FELL is not tried again before {@link FELL_AGAIN_MS}: 30 s the first time, then half an hour, so a
  *   line that lets WebRTC die every two minutes does not swing the page.
+ * - A better way whose answers BECOME slow is left while it still carries ({@link SLOW_ANSWER_MS}), and counts as one that fell: a
+ *   browser ends WebRTC on a line that needs seconds, and a new relay connection then takes minutes to stand. It is left only when
+ *   the way back has really answered; where it does not, nothing changed and nothing is counted.
  * - Both counts start over once the better way carried for {@link CARRIED_MS}, and on another network, but for a network
  *   that wobbles at most once a minute ({@link ANEW_EVERY_MS}).
  */
@@ -19,6 +22,10 @@ export const LOOK_AGAIN_MS: readonly [number, ...number[]] = [30_000, 120_000, 6
 export const FELL_AGAIN_MS: readonly [number, ...number[]] = [30_000, 1_800_000];
 /** A better way that carried this long was a good one: its end is counted as the first again. */
 export const CARRIED_MS = 600_000;
+/** An answer that takes longer than this is a slow one. Twice the most a way may need to be moved to, so nothing swings between the two. */
+export const SLOW_ANSWER_MS = 2_000;
+/** Slow answers this far apart, with no quick one between them, are the line and not one late packet: a ping goes out every 5 s. */
+export const SLOW_AGAIN_MS = 4_000;
 /** Another network starts the counts over at most this often. */
 export const ANEW_EVERY_MS = 60_000;
 /**
@@ -45,6 +52,10 @@ export interface AscentDependencies {
   readonly look: (daemonId: string, signal: AbortSignal) => Promise<LookOutcome>;
   /** A better way answered: the page's sessions go there now. */
   readonly move: (daemonId: string, to: 'webrtc' | 'tunnel') => void;
+  /** Whether the relay the page came from answers now, and not later than WebRTC, whose last answer took `ms`. */
+  readonly homeAnswers: (daemonId: string, ms: number, signal: AbortSignal) => Promise<boolean>;
+  /** WebRTC still carries and has become too slow to stay on: the page's sessions go back to where they came from. */
+  readonly leave: (daemonId: string) => void;
 }
 
 interface Climb {
@@ -52,6 +63,11 @@ interface Climb {
   /** When it moved up, while it is on what it moved to as far as anybody knows. */
   movedAt?: number | undefined;
   onWebRtc: boolean;
+  /** When the first of the slow answers since the last quick one came. */
+  slowSince?: number | undefined;
+  /** The way back is being asked, or was asked in vain: not again before then. */
+  askingHome?: AbortController | undefined;
+  homeNotBefore?: number | undefined;
   empty: number;
   falls: number;
   notBefore: number;
@@ -147,8 +163,55 @@ export class Ascent {
     if (now - (climb.movedAt ?? now) >= CARRIED_MS) climb.falls = 0;
     climb.movedAt = undefined;
     climb.onWebRtc = false;
+    climb.slowSince = undefined;
+    climb.homeNotBefore = undefined;
+    this.#stopAsking(climb);
     climb.notBefore = now + step(FELL_AGAIN_MS, climb.falls);
     climb.falls += 1;
+  }
+
+  /**
+   * A ping over WebRTC was answered after `ms`: a line that stays slow is left before the browser ends it. `busy`: the page's own
+   * traffic was in the way (a large upload), so the answer says nothing about the line.
+   */
+  answered(daemonId: string, ms: number, busy: boolean): void {
+    const climb = this.#climbs.get(daemonId);
+    if (climb?.onWebRtc !== true) return;
+    const now = this.deps.now();
+    if (busy || ms <= SLOW_ANSWER_MS) climb.slowSince = undefined;
+    else if (climb.slowSince === undefined) climb.slowSince = now;
+    else if (now - climb.slowSince >= SLOW_AGAIN_MS && now >= (climb.homeNotBefore ?? 0))
+      this.#askHome(daemonId, climb, ms);
+  }
+
+  #askHome(daemonId: string, climb: Climb, ms: number): void {
+    if (climb.askingHome !== undefined) return;
+    const abort = new AbortController();
+    climb.askingHome = abort;
+    this.deps
+      .homeAnswers(daemonId, ms, abort.signal)
+      .catch(() => false)
+      .then(answers => {
+        if (climb.askingHome !== abort) return;
+        climb.askingHome = undefined;
+        if (!answers) climb.homeNotBefore = this.deps.now() + LOOK_AGAIN_MS[0];
+        // The line became quick again meanwhile: there is no reason left.
+        else if (climb.slowSince !== undefined) {
+          this.#ended(climb);
+          this.deps.leave(daemonId);
+        }
+      });
+  }
+
+  #stopAsking(climb: Climb): void {
+    const asking = climb.askingHome;
+    climb.askingHome = undefined;
+    asking?.abort();
+  }
+
+  /** Whether a look is under way: it uses the connection it finds, and lets go of it itself. */
+  looking(daemonId: string): boolean {
+    return this.#climbs.get(daemonId)?.looking !== undefined;
   }
 
   /** WebRTC does not carry any more. */
@@ -187,7 +250,10 @@ export class Ascent {
     const climb = this.#climbs.get(daemonId);
     this.#climbs.delete(daemonId);
     const looking = climb?.looking;
-    if (climb !== undefined) climb.looking = undefined;
+    if (climb !== undefined) {
+      climb.looking = undefined;
+      this.#stopAsking(climb);
+    }
     looking?.abort();
   }
 }

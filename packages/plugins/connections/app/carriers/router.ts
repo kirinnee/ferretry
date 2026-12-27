@@ -264,7 +264,7 @@ export interface CarrierRouterDependencies extends CarrierSocketDependencies {
    * This browser's WebRTC dialer (R677). Absent where the browser has no `RTCPeerConnection`: WebRTC is then passed
    * over untried, and the choice says so.
    */
-  readonly webrtc?: Pick<WebRtcDialer, 'dial' | 'release' | 'standing'>;
+  readonly webrtc?: Pick<WebRtcDialer, 'busy' | 'dial' | 'release' | 'standing'>;
   /** Whether somebody looks at the page; absent: always. A page in the background looks for no better way. */
   readonly seen?: () => boolean;
   /**
@@ -676,6 +676,8 @@ export class CarrierRouter {
       wanted: daemonId => this.#wantsBetter(daemonId),
       look: (daemonId, signal) => this.#lookForBetter(daemonId, signal),
       move: (daemonId, to) => this.#moveUp(daemonId, to),
+      homeAnswers: (daemonId, ms, signal) => this.#homeAnswers(daemonId, ms, signal),
+      leave: daemonId => this.#moveBack(daemonId),
     });
     this.#labelled = deps.hostedRelay().then(
       url => {
@@ -880,17 +882,22 @@ export class CarrierRouter {
       throw new Error(overWebRtc === undefined ? WEBRTC_SILENT : WEBRTC_SLOWER);
     } catch (error) {
       if (signal.aborted) return 'nothing';
-      dialer.release(daemonId);
+      // A terminal or a call may still be on the connection this page left for being slow: it ends with the last of them.
+      if (!this.#carriedByWebRtc(daemonId)) dialer.release(daemonId);
       this.#sayWhyNot(daemonId, error instanceof Error ? error.message : String(error));
       return 'nothing';
     }
   }
 
   /**
-   * Whether the machine speaks on this socket: its `ready` and its answer to one ping, within {@link BETTER_WAY_ANSWERS_MS}. How
+   * Whether the machine speaks on this socket: its `ready` and its answer to one ping, within `withinMs`. How
    * long that answer took, or `undefined` when it does not.
    */
-  #answers(socket: RelayCarrierSocket, signal: AbortSignal): Promise<number | undefined> {
+  #answers(
+    socket: RelayCarrierSocket,
+    signal: AbortSignal,
+    withinMs = BETTER_WAY_ANSWERS_MS,
+  ): Promise<number | undefined> {
     return new Promise<number | undefined>(resolve => {
       let over = false;
       let ready = false;
@@ -905,7 +912,7 @@ export class CarrierRouter {
       };
       const abandoned = (): void => settle(undefined);
       signal.addEventListener('abort', abandoned);
-      this.deps.after(BETTER_WAY_ANSWERS_MS, () => settle(undefined));
+      this.deps.after(withinMs, () => settle(undefined));
       socket.onOpen = () => {
         askedAt = this.deps.now();
         socket.sendText(HEARTBEAT_REQUEST);
@@ -956,6 +963,42 @@ export class CarrierRouter {
     }
     this.#tellRelayed(daemonId, entry);
     this.deps.after(STRAGGLERS_MS, () => this.#tellRelayed(daemonId, entry));
+  }
+
+  /** Whether the relay this page moved off speaks now, and no later than WebRTC does. It gets the time every relay session has. */
+  async #homeAnswers(daemonId: string, webRtcMs: number, signal: AbortSignal): Promise<boolean> {
+    const home = this.#entries.get(daemonId)?.ground;
+    const url = home === undefined ? null : carrierSocketUrl(home, daemonId);
+    if (url === null) return false;
+    const took = await this.#answers(this.#dial(url), signal, RELAY_SESSION_DEADLINE_MS);
+    return took !== undefined && took <= 1.5 * webRtcMs + 100;
+  }
+
+  /**
+   * THE WAY BACK, while WebRTC still carries: new sessions are dialled over the relay again, and the ones on WebRTC are told, so
+   * each opens its next one there before it ends. Waiting for WebRTC to die would leave the page with nothing while a slow line
+   * opens a new connection.
+   */
+  #moveBack(daemonId: string): void {
+    const entry = this.#entries.get(daemonId);
+    if (entry === undefined || this.#preference(daemonId) !== 'auto') return;
+    const tell = (): void => {
+      if (this.#holding(daemonId, entry.generation) === undefined || this.#ascent.onWebRtc(daemonId)) return;
+      for (const session of [...entry.live]) if (session.method.kind === 'webrtc') session.move();
+    };
+    tell();
+    this.deps.after(STRAGGLERS_MS, tell);
+  }
+
+  #carriedByWebRtc(daemonId: string): boolean {
+    return [...(this.#entries.get(daemonId)?.live ?? [])].some(session => session.method.kind === 'webrtc');
+  }
+
+  /** The last session on a connection this page has left is over: so is the connection. A look that found it uses it, and ends it itself. */
+  #letGo(daemonId: string): void {
+    if (this.#preference(daemonId) !== 'auto' || this.#ascent.onWebRtc(daemonId) || this.#ascent.looking(daemonId))
+      return;
+    if (!this.#carriedByWebRtc(daemonId)) this.deps.webrtc?.release(daemonId);
   }
 
   #tellRelayed(daemonId: string, entry: CarrierEntry): void {
@@ -1928,6 +1971,8 @@ export class CarrierRouter {
         if (decides)
           this.deps.stats?.ponged(daemonId, method.kind, ms, method.kind === 'relay' ? method.relayUrl : undefined);
         this.deps.machineRtt?.record(daemonId, ms);
+        if (method.kind === 'webrtc')
+          this.#ascent.answered(daemonId, ms, this.deps.webrtc?.busy(daemonId, ms) === true);
       },
       pinged: (method: ConnectionMethod) => {
         if (decides)
@@ -1980,6 +2025,7 @@ export class CarrierRouter {
    */
   #sessionEnded(daemonId: string, generation: Generation, live: Set<LiveSession>, session: LiveSession): void {
     live.delete(session);
+    if (session.method.kind === 'webrtc') this.#letGo(daemonId);
     if (!session.standsIn) return;
     const entry = this.#holding(daemonId, generation);
     if (entry === undefined || [...live].some(other => other.standsIn)) return;
