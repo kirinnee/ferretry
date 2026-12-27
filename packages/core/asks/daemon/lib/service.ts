@@ -1310,7 +1310,10 @@ export class AsksService {
     };
   }
 
-  /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
+  /**
+   * An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. A bare Got
+   * it on a notice says only that the owner read it, so it is recorded and typed into nobody: it would start a turn that has nothing to do.
+   */
   #deliver(
     row: AskDb,
     by: string,
@@ -1321,6 +1324,7 @@ export class AsksService {
     choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
     return [
       {
         effectId: `deliver:${answerId}`,

@@ -1,4 +1,9 @@
-import { decodeClaimFrame, decodeInterruptedFrame, type TurnOutcome } from '../../../contract/index.ts';
+import {
+  decodeClaimFrame,
+  decodeInterruptedFrame,
+  decodeLevelFrame,
+  type TurnOutcome,
+} from '../../../contract/index.ts';
 import type { Deliverer } from './deliver.ts';
 import type { SpeakerGate } from './speaker-gate.ts';
 
@@ -27,6 +32,11 @@ export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deli
   const claim = decodeClaimFrame(text);
   if (claim !== undefined) {
     claimTurn(speaker, deliverer, claim.turn);
+    return true;
+  }
+  const level = decodeLevelFrame(text);
+  if (level !== undefined) {
+    speaker.setLevel(level.level);
     return true;
   }
   const interrupted = decodeInterruptedFrame(text);

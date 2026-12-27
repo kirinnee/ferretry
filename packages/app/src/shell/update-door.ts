@@ -27,6 +27,8 @@ export interface UpdateDoorView {
   readonly down: boolean;
   /** Updating for longer than it ever took, or asking for longer than a passkey needs to appear. */
   readonly slow: boolean;
+  /** Whether THIS store sent the press that runs. A page drawn anew finds an update running and cannot say which step it is at. */
+  readonly ours: boolean;
   /** Why a press started nothing. */
   readonly note: string | undefined;
 }
@@ -48,7 +50,14 @@ const SLOW_AFTER_MS = 5 * 60_000;
 const ASKING_LONG_MS = 10_000;
 const ASKING_ENDS_MS = 2 * 60_000;
 
-const LOOKING: UpdateDoorView = { door: undefined, phase: 'looking', down: false, slow: false, note: undefined };
+const LOOKING: UpdateDoorView = {
+  door: undefined,
+  phase: 'looking',
+  down: false,
+  slow: false,
+  ours: false,
+  note: undefined,
+};
 
 export class UpdateDoorStore {
   #view: UpdateDoorView = LOOKING;
@@ -89,7 +98,7 @@ export class UpdateDoorStore {
     this.#givenUp = givenUp;
     try {
       const door = DoorSchema.parse(await Promise.race([this.ports.press(givenUp.signal), this.#patience(givenUp)]));
-      this.#updating(door);
+      this.#updating(door, true);
     } catch (cause) {
       this.#set({ phase: 'open', slow: false, note: pressRefused(cause) });
       this.#again(WAITING_EVERY_MS);
@@ -109,9 +118,9 @@ export class UpdateDoorStore {
     });
   }
 
-  #updating(door: Door): void {
+  #updating(door: Door, ours: boolean): void {
     this.#since = this.ports.now();
-    this.#set({ door, phase: 'updating', down: false, slow: false, note: undefined });
+    this.#set({ door, phase: 'updating', down: false, slow: false, ours, note: undefined });
     this.#again(UPDATING_EVERY_MS);
   }
 
@@ -128,7 +137,7 @@ export class UpdateDoorStore {
     // Somebody pressed on another device, or this page was loaded again in the middle.
     else if (door.running) {
       this.#before = door.last?.ended;
-      this.#updating(door);
+      this.#updating(door, this.#view.ours);
     } else {
       this.#set({ door, phase: this.#view.phase === 'failed' ? 'failed' : 'open' });
       if (door.behind !== true) this.#again(WAITING_EVERY_MS);
@@ -144,7 +153,7 @@ export class UpdateDoorStore {
     } else if (!door.running && door.behind === false) {
       this.#set({ door, phase: 'done', down: false });
       return;
-    } else this.#set({ door, down: false, slow });
+    } else this.#set({ door, slow }); // `down` stays: a step of the update never goes back to an earlier one
     this.#again(UPDATING_EVERY_MS);
   }
 

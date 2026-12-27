@@ -3,7 +3,7 @@
  * or re-paired; it refuses this device (`4403`); the daemon at its address is not the one paired (`4405`); and a plugin's
  * standing there changes. A standing that did not change wipes nothing.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { TransportRequest } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { RelaySessionError } from '../../../src/session/session-client.ts';
@@ -26,6 +26,20 @@ const READ = '["GET /v1/ferrets",[],[],[]]';
 /** The Board's kept project names: gone at every moment the ferret list is. */
 const NAMES = '["GET /v1/board/projects",[],[],[]]';
 
+/**
+ * EVERY CLIENT THIS FILE MAKES IS STOPPED WHEN ITS TEST ENDS. A runtime that connected holds a `DaemonClient`, which dials its event feed again
+ * and again until it is stopped, so a client left running fired its re-read inside the NEXT file. Removing the machine from the list is how the
+ * app itself ends a connection (`runtime.#drop`: the client and its transport stop).
+ */
+const lists: DaemonList[] = [];
+const track = (list: DaemonList): DaemonList => {
+  lists.push(list);
+  return list;
+};
+afterEach(() => {
+  for (const list of lists.splice(0)) for (const daemon of ['d1', 'other']) list.remove(daemon);
+});
+
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
@@ -34,7 +48,7 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0]) {
   const backing = new MemoryHeldBacking();
   const held = new HeldStores(backing, () => 1);
   const transport = new FakeTransport(answer);
-  const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+  const daemons = track(new DaemonList({ storage: memoryStore(), now: () => 1 }));
   daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
   const runtime = new ShellRuntime({
     appVersion: '5.0.0',
@@ -156,7 +170,7 @@ describe('the device wipes what a machine said', () => {
 
   test('without a store the client holds nothing on the device', async () => {
     const transport = new FakeTransport(live);
-    const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    const daemons = track(new DaemonList({ storage: memoryStore(), now: () => 1 }));
     daemons.add({ daemon: 'd1', machine: 'laptop', deviceId: 'dev', address: 'http://127.0.0.1:40245' });
     const runtime = new ShellRuntime({ appVersion: '5.0.0', surfaces, daemons, connect: async () => transport });
     runtime.connection('d1');
@@ -186,7 +200,7 @@ function device() {
         ? (plugins?.() ?? json(inventoryOf(surfaces, overrides)))
         : json({ protocol: 1, version: '5.0.0' }),
     );
-    const daemons = new DaemonList({ storage, now: () => 1 });
+    const daemons = track(new DaemonList({ storage, now: () => 1 }));
     const runtime = new ShellRuntime({
       appVersion: '5.0.0',
       surfaces,

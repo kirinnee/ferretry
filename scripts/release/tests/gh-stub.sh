@@ -4,6 +4,7 @@
 # creates the tag too (and `--verify-tag` fails when there is none), and a POST of a ref that exists is a 422. Switches:
 #   FAIL_READ=1      every read of the release answers 503, not 404
 #   BRANCH_STATUS    compare <sha>...rebuild/5.0-after (default ahead)
+#   MAIN_STATUS      compare <sha>...main (default ahead)
 #   PUB_STATUS       compare <published>...<sha> (default ahead)
 #   FAIL_UPLOAD=<name>   uploading <name> fails AFTER the old one is gone: `--clobber` is delete-then-upload, as on GitHub
 #   PRERELEASE, LATEST   what the proof reads back
@@ -35,6 +36,13 @@ notes_file() {
 case "$*" in
 "api repos/o/r/compare/"*"...rebuild/5.0-after --jq .status")
   echo "${BRANCH_STATUS:-ahead}"
+  ;;
+"api repos/o/r/compare/"*"...main --jq .status")
+  echo "${MAIN_STATUS:-ahead}"
+  ;;
+"release download v5.0.1 --repo o/r --dir "*)
+  # The files of a stable release, as the test put them.
+  cp "$GH_STATE/stable/"* "$7"
   ;;
 "api repos/o/r/compare/"*" --jq .status")
   echo "${PUB_STATUS:-ahead}"

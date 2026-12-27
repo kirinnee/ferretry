@@ -97,6 +97,16 @@ export const suggestedRuntimeName = (
   );
 };
 
+/**
+ * The one line under the Name of a runtime that takes a sign-in other runtimes already use: who shares the account, and that the limits
+ * are shared too. `names` are the runtimes' names as the rows show them, the new one last.
+ */
+export const sharedAccountWords = (names: readonly string[]): string => {
+  const last = names.at(-1) ?? '';
+  const first = names.slice(0, -1).join(', ');
+  return `${first} and ${last} will ${names.length > 2 ? 'all' : 'both'} use this account and share its limits.`;
+};
+
 /** A runtime that already uses this login and profile (R4, E15). */
 export const sameLoginAndProfile = (
   runtimes: readonly RuntimeView[],

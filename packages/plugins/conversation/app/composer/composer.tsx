@@ -33,10 +33,12 @@ import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } fro
 import { LazyImageViewer } from '../image-viewer-piece.ts';
 import { useOptionalConversationClient } from '../client.ts';
 import { useAppDraftNote } from './app-draft-note.tsx';
+import { useChatFiles } from '../files/chat-files-menu.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
 import { addMenuActions, ComposerAddMenu } from './composer-add-menu.tsx';
 import { isEndPanel, isStatusPanel } from './composer-status-panels.ts';
+import { ItemSign, scrolledDown, useOverItsChat, useSayWaiting, WaitsInChat } from './item-sign.tsx';
 import { type ComposerAttachmentUploader, useComposerAttachments } from './composer-attachments.ts';
 import { ComposerAttachContext } from './composer-attach.tsx';
 import {
@@ -157,8 +159,6 @@ export interface ComposerProps {
   readonly api?: ComposerApi;
   readonly busy?: boolean;
   readonly disabled?: boolean;
-  /** Send is allowed with an empty box: the host's send needs no words (a form card whose fields carry the answer). */
-  readonly allowEmptySend?: boolean;
   /**
    * Send answers a FORM CARD, not the chat: the press runs this, from that press and no later, and nothing is sent as a
    * message (no outbox entry, no wait on the shared draft), so it can never be replayed as chat or reach another item. It
@@ -174,6 +174,8 @@ export interface ComposerProps {
    * on that ferret's chat box on every device, never under a card.
    */
   readonly draftSlot?: string;
+  /** The whole title of the item these words answer: the box wears the item's sign (item-sign.tsx). */
+  readonly answering?: string;
   /** Told when a send went: what the owner wrote and what the transport made of it (see {@link ComposerSent}). */
   readonly onSent?: (sent: ComposerSent) => void;
   /**
@@ -431,12 +433,12 @@ export function Composer({
   api: apiProp,
   busy = false,
   disabled = false,
-  allowEmptySend = false,
   onFormSend,
   clearErrorOn,
   placeholder: placeholderProp,
   draftStore = documentDraftStore,
   draftSlot,
+  answering,
   account,
   onSent,
   onSending,
@@ -478,7 +480,7 @@ export function Composer({
   const canAttach = detached?.attachable ?? true;
   const scope = useMemo(() => daemonFerretScope(daemon, ferretId, draftSlot), [daemon, ferretId, draftSlot]);
   const uploader = useMemo<ComposerAttachmentUploader>(
-    () => uploadAttachment ?? (file => uploadFerretAttachment(client, scope, file)),
+    () => uploadAttachment ?? ((file, hooks) => uploadFerretAttachment(client, scope, file, hooks)),
     [client, scope, uploadAttachment],
   );
   const deviceOutbox = useSendOutbox();
@@ -504,15 +506,9 @@ export function Composer({
   const [viewing, setViewing] = useState<string | null>(null);
   const locating = useRef(0);
   /**
-   * The draft is TAGGED with the session it belongs to, and read back through
-   * that tag.
-   *
-   * State cannot be reset from an effect without the render in between: the
-   * effect that reloads a draft on a scope change runs AFTER the commit, so a
-   * plain `useState` paints one frame of the previous session's words in the
-   * new session's textarea. Deriving the value from the tag makes that frame
-   * unrepresentable — a mismatched tag reads this scope's own stored draft —
-   * and the effect below then settles the state for every render after it.
+   * The draft is TAGGED with the session it belongs to, and read back through that tag: the effect that reloads a draft on a scope change
+   * runs AFTER the commit, so a plain `useState` paints one frame of the previous session's words in the new session's textarea. A
+   * mismatched tag reads this scope's own stored draft, and the effect below then settles the state for every render after it.
    */
   const scopeKey = daemonFerretKey(scope);
   /** The session showing now — what a send finishing after a switch is checked against. */
@@ -712,19 +708,17 @@ export function Composer({
     input.style.overflowY = input.scrollHeight > maxTextareaPx ? 'auto' : 'hidden';
   }, [draft, formatting, maxTextareaPx]);
 
-  // The draft is read through a ref so registration survives every keystroke:
-  // re-registering on each character would churn the quote registry for nothing.
+  // Read through a ref, so the registration below survives every keystroke.
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const holdsMore = useRef(false);
   // Every file the box shows, the ones another of the owner's devices put in it included.
   holdsMore.current = sharedItems.entries.length > 0 || location !== null;
+  useSayWaiting(scopeKey, !isDetached && (draft.trim() !== '' || holdsMore.current));
 
   const appNote = useAppDraftNote(draft, setDraft);
 
-  // Publish this composer as the quote target for its own (daemon, session).
-  // Transcript quoting addresses a scope, never "whatever textarea is visible" —
-  // two panes can belong to different daemons.
+  // The quote target for its own (daemon, session): two panes can belong to different daemons, so quoting never takes "whatever is visible".
   useEffect(
     () =>
       isDetached
@@ -734,17 +728,11 @@ export function Composer({
             draft: () => draftRef.current,
             holdsMore: () => holdsMore.current,
             replaceDraft: appNote.around(next => {
-              // A quote or an "Add to chat" delivery is a reader who is about to
-              // TYPE. Landing them in normal mode would answer their next letter
-              // with a command, so every programmatic draft delivery returns to
-              // insert — the same rule dictation follows below.
+              // A quote or an "Add to chat" delivery is a reader who is about to TYPE: in normal mode their next letter would be a command,
+              // so every programmatic draft delivery returns to insert (the same rule dictation follows below).
               setVim(initialVimState);
-              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit.
-              // Placed now it would land in the OLD draft: the live editor (Markdown and
-              // Rich text) clamps it to the old text and keeps it there through the
-              // repaint, so the reader's next word went in FRONT of the delivered
-              // reference and welded onto it. A draft that does not change has no render
-              // to wait for, so its caret goes now.
+              // THE CARET GOES AFTER THE RENDER, as for every other programmatic edit: placed now, the live editor clamps it to the OLD text,
+              // and the reader's next word went in FRONT of the delivered reference. A draft that does not change has no render to wait for.
               const changed = next !== draftRef.current;
               if (changed) {
                 pendingSelection.current = { value: next, start: next.length, end: next.length };
@@ -781,8 +769,7 @@ export function Composer({
     setError(null);
     setOccupied(null);
     setUnconfirmed(null);
-    // A mode is a property of an editing session, not of the browser tab: the
-    // reader who arrives at another session has not asked for normal mode there.
+    // A mode belongs to an editing session: the reader who arrives at another one has not asked for normal mode there.
     setVim(initialVimState);
   }, [draftStore, scope, setDraft]);
 
@@ -874,7 +861,6 @@ export function Composer({
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
-      (allowEmptySend && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
         !disabled &&
@@ -887,13 +873,13 @@ export function Composer({
    */
   const emptyBox = (mark: SharedDraftSendMark, sentScope: DaemonFerretScope, requestId?: string): void => {
     const left = shared.sent(mark, requestId);
+    attachments.release(daemonFerretKey(sentScope), attachments.entries);
     if (left === null || daemonFerretKey(sentScope) !== scopeKeyNow.current) {
       draftStore.clear(sentScope);
       return;
     }
     setRecalled(false);
     for (const provider of autocompleteProviders) provider.reset?.();
-    attachments.clear();
     sharedItems.sent();
     locating.current += 1;
     setLocation(null);
@@ -1333,14 +1319,12 @@ export function Composer({
   // A detached composer has no session readouts: its status row is drawn only when it holds a control, so the box
   // ends at the field instead of keeping an empty band under it.
   const hasStatusRow = !isDetached || vimMode || newLineChip;
-
-  // ONE attach control, placed by layout: before the field on a desktop, at the top of the phone's
-  // left-hand column.
-  // Pictures and other files are two rows, so a phone opens its photo picker and not a file browser.
-  // The camera row exists only where a camera hand-off does: a touch device.
+  // ONE attach control, placed by layout; pictures and files are two rows, the camera row only on a touch device.
+  const chatFiles = useChatFiles(daemon, ferretId);
   const addActions = addMenuActions({
     photos: () => photoInput.current?.click(),
     files: () => fileInput.current?.click(),
+    chatFiles: canAttach && !isDetached ? chatFiles.open : undefined,
     camera: (offerCamera ?? inputModality.touchAffected) ? () => cameraInput.current?.click() : undefined,
     location: locationHost === null || isDetached ? undefined : shareLocation,
   });
@@ -1400,8 +1384,9 @@ export function Composer({
   );
   // ONE SLOT, THREE PLACES: controls at the start of the row, Talk beside Send, readouts on the status line (composer-status-panels.ts).
   const tools = slotted ? placeTools(panel => !isStatusPanel(panel) && !isEndPanel(panel)) : attachButton;
-  // Talk is the whole conversation's: under an open ask (`draftSlot`) the box answers that ask, so it is not offered there.
-  const endTools = slotted && draftSlot === undefined ? placeTools(isEndPanel) : null;
+  // Talk is the whole conversation's: an item's box offers it only over that ferret's own chat, which is there to say what Talk has to say.
+  const overItsChat = useOverItsChat(daemonId, ferretId);
+  const endTools = slotted && (draftSlot === undefined || overItsChat) ? placeTools(isEndPanel) : null;
   const statusTools = slotted ? placeTools(isStatusPanel) : null;
 
   return (
@@ -1433,7 +1418,7 @@ export function Composer({
       }}
     >
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
-        Message
+        {answering === undefined ? 'Message' : `Answer to ${answering}`}
       </label>
       {appNote.element}
       {typingHint === null ? null : (
@@ -1562,7 +1547,13 @@ export function Composer({
           tabIndex={-1}
           type="file"
         />
-        <div className="fy-composer-input-layer" data-vim={vimMode ? vim.mode : undefined}>
+        <div
+          className="fy-composer-input-layer"
+          data-sign={answering === undefined ? undefined : draft === '' ? 'empty' : 'words'}
+          data-vim={vimMode ? vim.mode : undefined}
+          onScrollCapture={event => event.currentTarget.toggleAttribute('data-scrolled', scrolledDown(event.target))}
+        >
+          {answering === undefined ? null : <ItemSign words={draft !== ''} />}
           {formatting ? (
             <LiveMarkdownEditor
               {...autocomplete.textareaAria}
@@ -1571,6 +1562,7 @@ export function Composer({
               elementRef={elementRef}
               fieldRef={setField}
               id={`${fieldId}-input`}
+              {...(answering === undefined ? {} : { label: `Answer to ${answering}` })}
               markers={rich ? 'hidden' : 'faint'}
               maxHeight={maxTextareaPx}
               onKeyDown={onFieldKeyDown}
@@ -1595,9 +1587,7 @@ export function Composer({
               {...autocomplete.textareaAria}
             />
           )}
-          {/* Anchored to the input layer, opening UPWARD: the composer sits at the
-              bottom of the session, so a downward list would land off-screen and
-              under the on-screen keyboard. */}
+          {/* Opens UPWARD: under the composer it would land off-screen and under the on-screen keyboard. */}
           <ComposerAutocompletePopover
             agentTasks={
               hosted
@@ -1661,13 +1651,13 @@ export function Composer({
           </span>
           <span className="fy-composer-spacer" />
           {/* T3: the place for the agenda number (Agenda draws its button here by a portal): empty, it takes no room. */}
-          <span className="fy-composer-agenda" data-dock-place="agenda" />
+          <span className="fy-composer-agenda" data-dock-place="agenda">
+            {draftSlot === undefined ? null : <WaitsInChat daemonId={daemonId} ferretId={ferretId} />}
+          </span>
           {vimMode ? (
             <>
-              {/* One transition, one polite announcement. The word itself is the
-                state — a colour alone would say nothing to half the readers who
-                need this most, and Escape is not reachable on a phone at all,
-                which is why the indicator is also the toggle. */}
+              {/* One polite announcement per change. The word is the state (a colour alone says nothing to many readers), and it is also
+                the toggle: a phone has no Escape. */}
               <span aria-atomic="true" aria-live="polite" className="sr-only">
                 {`${VIM_MODE_LABEL[vim.mode]} mode`}
               </span>
@@ -1724,6 +1714,7 @@ export function Composer({
         open={plusOpen}
         variant={compact ? 'sheet' : 'popover'}
       />
+      {chatFiles.sheet}
       {unconfirmed === null ? null : (
         <UnconfirmedSendNotice
           actions={unconfirmedActions}

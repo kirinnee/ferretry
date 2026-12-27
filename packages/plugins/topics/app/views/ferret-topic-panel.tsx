@@ -23,10 +23,12 @@ export function createFerretTopicPanel(client: PluginClient) {
       return { ...runtime, client: quietClient(runtime.client, shown) };
     }, [tabs]);
     // A new object for each press, so the same topic pressed again is shown again.
-    const asked = useMemo(
-      () => (intent?.action === 'show-topic' && intent.target !== undefined ? { topic: intent.target } : undefined),
-      [intent],
-    );
+    const asked = useMemo(() => {
+      if (intent?.action !== 'show-topic' || intent.target === undefined) return undefined;
+      // `A12/plan`: the topic, and the page of it that is wanted.
+      const [topic = '', page] = intent.target.split('/');
+      return { topic, page };
+    }, [intent]);
     return subject === undefined ? null : <FerretTopics asked={asked} ferret={subject} key={subject} runtime={quiet} />;
   };
 }

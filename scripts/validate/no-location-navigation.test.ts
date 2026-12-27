@@ -37,6 +37,11 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     places: 1,
     reason: 'handing an external link to the real browser (installed iOS app): the address is not a page of this app',
   },
+  'packages/app/src/ui/sign-in-line.tsx': {
+    places: 1,
+    reason:
+      'the sign-in page of another company goes into the NEW window taken at the press, never into this page: the app stays where it is',
+  },
   'packages/app/src/shell/long-wait.tsx': {
     places: 1,
     reason:
@@ -46,6 +51,11 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     places: 1,
     reason:
       'the stop page\'s "Reload" asks the network again after a machine stopped answering: a fresh document is the point; so does an update pressed on that page, once it is done',
+  },
+  'packages/app/src/shell/updates-behind.tsx': {
+    places: 1,
+    reason:
+      'Settings > Updates of a computer older than the app: once the press has taken the new version a fresh document is the point, as on the stop page',
   },
   'packages/app/src/shell/newer-app.ts': {
     places: 1,

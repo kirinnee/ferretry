@@ -640,8 +640,17 @@ function Plan({ client, daemon, place, go, back, tidy }: At<'plan'>): ReactNode 
         if (state.kind !== 'open' || code === '') return;
         setProblem(undefined);
         setState({ kind: 'checking', url: state.url, expiresAt: state.expiresAt });
+        const mine = attempt.current;
         try {
-          show(await finishSignIn(client, flow.current, code));
+          const answer = await finishSignIn(client, flow.current, code);
+          if (answer.kind === 'refused') {
+            // Refused, and the sign-in still waits: the field is empty, the link is the same, the sentence stands once under it. Nothing ends.
+            if (live.current && attempt.current === mine)
+              setState({ kind: 'open', url: state.url, opened: true, rejected: false, expiresAt: state.expiresAt });
+            if (live.current && attempt.current === mine) setProblem(answer.words);
+            return;
+          }
+          show(answer);
         } catch (cause) {
           failed(cause);
         }

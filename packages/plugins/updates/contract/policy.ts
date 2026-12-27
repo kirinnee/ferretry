@@ -22,10 +22,15 @@ export const CONFIGURE = {
  * this computer and nothing else is asked: a device that only reads and chats is refused by it. It is enough because the press carries
  * nothing: it puts in the newest official build and can do nothing more. Every other act here keeps {@link CONFIGURE} and its passkey.
  */
-export const PRESS_UPDATE = cap('fleet', 'configure', { grantOnly: true });
+export const PRESS_UPDATE = cap('fleet', 'configure', {
+  grantOnly: true,
+  limitedWords: 'This device can read and chat. Update from another one, or at the computer.',
+});
 
 export const AUDIT = {
   securityChanged: auditKind('security.changed'),
+  /** A press on "Update now" that went through (docs/audit.md). A press that was refused is recorded as `security.changed`, never as this. */
+  updateStarted: auditKind('update.started'),
 } as const;
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;

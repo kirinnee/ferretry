@@ -29,7 +29,7 @@ describe('fy board decisions', () => {
       topic: 'A1',
     };
     const result = await run('board decisions', {
-      options: { topic: 'a1' },
+      options: { topic: 't1' },
       answers: { 'GET /v1/board/work/decisions': answer },
     });
     should(result.code).equal(0);
@@ -50,24 +50,24 @@ describe('fy board decisions', () => {
 
 describe('fy topic tasks', () => {
   it('should draw the topic’s live to-do list', async () => {
-    const result = await run('topic tasks', { args: ['A1'], answers: { 'GET /v1/board/topics/:ask': TREE } });
+    const result = await run('topic tasks', { args: ['T1'], answers: { 'GET /v1/board/topics/:ask': TREE } });
     should(result.code).equal(0);
     should(result.out)
-      .match(/\^A1 Big topic/u)
+      .match(/#T1 Big topic/u)
       .and.match(/&F1 \[spec\] First — lead/u);
   });
 
-  it('should refuse a topic that is not an ask id, on stderr, exit 1', async () => {
+  it('should refuse what is no topic, on stderr, exit 1, with the cure', async () => {
     const result = await run('topic tasks', { args: ['topic'] });
     should(result.code).equal(1);
-    should(result.err).match(/the topic must be an ask id/u);
+    should(result.err).match(/"topic" is no topic: write it like T12/u);
   });
 });
 
 describe('fy topic split and move', () => {
   it('should raise ONE agenda on the topic for the owner, with the tasks that would move', async () => {
     const result = await run('topic split', {
-      args: ['A1', 'F1'],
+      args: ['T1', 'F1'],
       options: { title: 'Small topic', why: 'It holds two themes.' },
       answers: {
         'GET /v1/board/topics/:ask': TREE,
@@ -91,7 +91,7 @@ describe('fy topic split and move', () => {
   });
 
   it('should refuse a suggestion with no reason before it asks anything of Asks', async () => {
-    const result = await run('topic split', { args: ['A1', 'F1'], options: { title: 'Small topic' }, answers: {} });
+    const result = await run('topic split', { args: ['T1', 'F1'], options: { title: 'Small topic' }, answers: {} });
     should(result.code).equal(1);
     should(result.err).match(/--why/u);
     should(result.calls).eql([]);
@@ -99,12 +99,12 @@ describe('fy topic split and move', () => {
 
   it('should move the tasks the owner said Split to', async () => {
     const result = await run('topic move', {
-      args: ['A1', 'F1', 'F2'],
-      options: { to: 'A2', agenda: 'A5' },
+      args: ['T1', 'F1', 'F2'],
+      options: { to: 'T2', agenda: 'A5' },
       answers: { 'POST /v1/board/topics/:ask/move': { from: 'A1', to: 'A2', moved: ['F1', 'F2'], already: [] } },
     });
     should(result.code).equal(0);
-    should(result.out).equal('moved &F1 &F2 from ^A1 to ^A2\n');
+    should(result.out).equal('moved &F1 &F2 from #T1 to #T2\n');
     should(result.calls[0]?.init).eql({ params: { ask: 'A1' }, body: { to: 'A2', tasks: ['F1', 'F2'], agenda: 'A5' } });
   });
 });

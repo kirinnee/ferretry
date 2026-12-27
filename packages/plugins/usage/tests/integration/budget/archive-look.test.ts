@@ -23,6 +23,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import conversation from '@ferretry/plugin-conversation/daemon';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import usage from '../../../daemon/index.ts';
+import { hoursPass } from '../support/days-pass.ts';
 
 // A budget counts the ferrets the archive took out of the live list this week: after a restart it looks through the archive. Over the
 // REAL Ferrets (archive path, lineage index and its read-only door), the real Conversation reader and the real Usage wiring in one host
@@ -195,7 +196,7 @@ const driveJob = async (h: TestHost, job: string): Promise<void> => {
 const archivedFiveThisWeek = async (h: TestHost): Promise<FerretId[]> => {
   const ids: FerretId[] = [];
   for (let each = 0; each < 5; each += 1) ids.push(await endedFerret(h, `five${String(each)}`));
-  await h.clock.advance(73 * HOUR_MS);
+  await hoursPass(h, 73);
   for (const id of ids) HARNESS.bytes.set(id, bytesOf(requestLine(1, h.clock.nowMs())));
   await archiveOlderThan(h, 72);
   expect(await archivedCount(h)).toBe(5);

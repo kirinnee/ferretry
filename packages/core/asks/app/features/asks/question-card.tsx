@@ -8,7 +8,7 @@ import { WorkProse } from '@ferretry/app';
 import { Button, Textarea } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import { ferretSaysOf, type OpenQuestion } from '../../../contract/v2/index.ts';
-import { reasonOf } from './asks-api.ts';
+import { answerReasonOf } from './asks-api.ts';
 import { sinceLabel } from './asks-model.ts';
 import type { QuestionReply } from './use-questions.ts';
 
@@ -72,7 +72,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       () => setBusy(null),
       (error: unknown) => {
         setBusy(null);
-        setFailure(reasonOf(error));
+        setFailure(answerReasonOf(error));
       },
     );
   };

@@ -35,7 +35,7 @@ const pressTimeOf = (stamp: number): number => {
 };
 
 /** Whether a pointer press counts: the page was painted (`painted`) and the finger came down 500 ms after that. One rule for the frame's main button and for a button on a page. */
-export function pointerPressCounts(painted: number | null, event: MouseEvent<HTMLElement>): boolean {
+function pointerPressCounts(painted: number | null, event: MouseEvent<HTMLElement>): boolean {
   if (event.detail <= 0) return true;
   return !(
     painted === null ||
