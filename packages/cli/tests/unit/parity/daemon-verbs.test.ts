@@ -63,6 +63,26 @@ const connectionsManifest = definePlugin({
   },
 });
 
+/** Onboarding as a test daemon has it: the one read `fy daemon status` makes for its tools line. */
+const onboardingManifest = definePlugin({
+  id: 'onboarding',
+  title: 'Onboarding',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: [],
+  actions: {
+    routes: [
+      route('GET /v1/onboarding/tools', {
+        minimum: 'operator',
+        caller: 'any',
+        audit: { skip: 'test' },
+        guard: { none: 'test' },
+      }),
+    ],
+  },
+});
+
 /** Terminals as a test daemon has it: the one read `fy daemon status` makes for its Limits block. */
 const terminalsManifest = definePlugin({
   id: 'terminals',
@@ -202,6 +222,39 @@ describe('fy daemon', () => {
     broken.transport.replies.push({ status: 200, body: { nonsense: true } });
     expect(await runFy(['daemon', 'status'], broken.world)).toBe(0);
     expect(broken.io.stdout()).not.toContain('limits');
+  });
+
+  it('fy daemon status says no ferret can start while tmux is missing, with the line to run, and nothing when tmux is there or the read fails', async () => {
+    const make = (body: unknown) => {
+      const made = fakeWorld({
+        registry: registryOf(skeletonEntry(onboardingManifest, 'h-onboarding')),
+        inventory: inventoryOf({ id: 'onboarding', contract: 'h-onboarding' }),
+      });
+      made.transport.replies.push({ status: 200, body });
+      return made;
+    };
+    const missing = make({
+      platform: 'linux',
+      manager: 'apt',
+      tools: [
+        { id: 'tmux', state: 'missing', hand: 'sudo apt-get install -y tmux' },
+        { id: 'git', state: 'present' },
+      ],
+    });
+    expect(await runFy(['daemon', 'status'], missing.world)).toBe(0);
+    expect(missing.transport.sent.map(sent => `${sent.method} ${sent.path}`)).toEqual(['GET /v1/onboarding/tools']);
+    expect(missing.io.stdout()).toContain(
+      [
+        'tools    No ferret can start yet: tmux is missing. Settings, Computer tools installs it, or shows the line to run.',
+        '         Or in a terminal: sudo apt-get install -y tmux',
+      ].join('\n'),
+    );
+    const there = make({ platform: 'linux', manager: 'apt', tools: [{ id: 'tmux', state: 'present' }] });
+    expect(await runFy(['daemon', 'status'], there.world)).toBe(0);
+    expect(there.io.stdout()).not.toContain('tools ');
+    const broken = make({ nonsense: true });
+    expect(await runFy(['daemon', 'status'], broken.world)).toBe(0);
+    expect(broken.io.stdout()).not.toContain('tools ');
   });
 
   it('L23 fy daemon status says the tunnel while the daemon serves, in --json too, and is silent when it cannot be read', async () => {

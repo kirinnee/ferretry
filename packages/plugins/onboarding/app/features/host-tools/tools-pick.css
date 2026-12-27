@@ -1,0 +1,81 @@
+/**
+ * THE CALM TOOLS LIST: one list, no group titles. A row is name, what it is for and where it comes from, and the tick: on a WIDE page those
+ * are ONE line (the name's column is fixed so the words line up); on a phone they stay two (name over the words). The width is the list's
+ * own (a container), not the window's, so the first-run page and Settings both get it.
+ */
+.fy-tp {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+@container (min-width: 32rem) {
+  .fy-tp [data-tools-picks] .fy-cl__text {
+    align-items: baseline;
+    column-gap: 12px;
+    display: grid;
+    grid-template-columns: 11.5rem minmax(0, 1fr);
+  }
+  .fy-tp [data-tools-picks] .fy-cl__row {
+    min-height: 0;
+    padding-block: 8px;
+  }
+}
+
+/* A tool that is here has no tick box: the word "Installed" says all there is. */
+.fy-tp [data-tools-picks] .fy-cl__row[data-status='ready'] .fy-cl__tick {
+  display: none;
+}
+/* ...and its name is as dark as the other rows': a list of what is there, not a disabled choice. */
+.fy-tp [data-tools-picks] .fy-cl__row[aria-disabled='true'] {
+  cursor: default;
+}
+.fy-tp [data-tools-picks] .fy-cl__row[aria-disabled='true'] .fy-cl__title {
+  opacity: 1;
+}
+
+/* The chip of a row after a press: the SAME round chip with the dot as "Installed" on the list. */
+.fy-tp-chip {
+  align-items: center;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round);
+  color: var(--fg-soft);
+  display: inline-flex;
+  flex-shrink: 0;
+  font-size: calc(var(--font-size-base) - 2.5px);
+  font-weight: 600;
+  gap: 5px;
+  line-height: 1.2;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.fy-tp-chip::before {
+  background: currentColor;
+  border-radius: var(--radius-dot);
+  content: '';
+  height: 6px;
+  width: 6px;
+}
+.fy-tp-chip[data-state='waiting'] {
+  background: transparent;
+  border-color: var(--border-strong);
+  border-style: dashed;
+  color: var(--muted);
+}
+.fy-tp-chip[data-state='installing'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+.fy-tp-chip[data-state='here'] {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+.fy-tp-chip[data-state='failed'] {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err);
+}

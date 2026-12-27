@@ -36,6 +36,7 @@ function Advanced() {
         changes={changes}
         machine={machine}
         machineName="test-machine"
+        on="antigravity"
         online
         onFinish={() => undefined}
         reload={async () => {

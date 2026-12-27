@@ -162,7 +162,8 @@ describe('the Sign-ins tab', () => {
       'Sign in',
     );
     await until(() => view.container.querySelector('[data-claude-login="awaiting-code"]') !== null, 'the code step');
-    expect(view.container.textContent).toContain(CLAUDE_URL);
+    expect(view.container.querySelector('[data-sign-in-open]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain(CLAUDE_URL);
     const field = must(
       view.container.querySelector('input[type="password"]') as HTMLInputElement | null,
       'the code field',
@@ -172,9 +173,7 @@ describe('the Sign-ins tab', () => {
       setter?.call(field, 'the-pasted-code');
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await interact(() => {
-      field.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
+    await click(view.container.querySelector('[data-sign-in-check]'), 'Check');
     await until(() => calls.some(call => call.route === SUBMIT), 'the submission');
     expect(calls.find(call => call.route === START)?.body).toEqual({ loginId: 'claude-you' });
     expect(calls.find(call => call.route === SUBMIT)?.body).toEqual({ code: 'the-pasted-code' });
@@ -558,7 +557,13 @@ describe('the add-login panel', () => {
     const added: string[] = [];
     const client = scripted(
       {
-        'GET /v1/logins/presets': { presets: [] },
+        'GET /v1/logins/presets': {
+          presets: [],
+          tools: [
+            { key: 'claude-code', label: 'Claude Code' },
+            { key: 'codex', label: 'Codex' },
+          ],
+        },
         [LIST]: loginList(login({ id: 'claude-login' })),
         [GRANTS]: OPEN,
         [STAGE]: staged({ kind: 'login.add', id: 'claude-login-2', harness: 'claude-code' }),
@@ -567,7 +572,10 @@ describe('the add-login panel', () => {
       calls,
     );
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => added.length > 0, 'the login to be added');
     expect(added).toEqual(['claude-login-2']);
     expect(calls.find(call => call.route === STAGE)?.body).toEqual({
@@ -955,13 +963,22 @@ describe('the add-login panel', () => {
       code: 'login_change_refused',
     });
     const client = scripted({
-      'GET /v1/logins/presets': { presets: [] },
+      'GET /v1/logins/presets': {
+        presets: [],
+        tools: [
+          { key: 'claude-code', label: 'Claude Code' },
+          { key: 'codex', label: 'Codex' },
+        ],
+      },
       [LIST]: loginList(),
       [GRANTS]: OPEN,
       [STAGE]: refused,
     });
     const view = await mount(<AddLoginPanel client={client} onAdded={id => added.push(id)} />);
-    await click(view.container.querySelector('[data-add-login-sign-in] [data-change-submit]'), 'Add');
+    await click(
+      view.container.querySelector('[data-other-tool="claude-code"] [data-add-login-sign-in] [data-change-submit]'),
+      'Add',
+    );
     await until(() => view.container.querySelector('[data-change-refusal]') !== null, 'the refusal');
     expect(view.container.querySelector('[data-change-refusal]')?.textContent).toContain('is already a login');
     expect(added).toEqual([]);

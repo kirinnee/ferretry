@@ -125,11 +125,13 @@ const act = (harness: ReturnType<typeof stepHarness>) => {
   }
   return undefined;
 };
-const press = async (harness: ReturnType<typeof stepHarness>): Promise<void> => {
-  const spec = act(harness);
-  if (spec === null || spec === undefined) throw new Error('the footer has no act');
-  await interact(() => spec.onClick());
+/** The page's own button for the step's act (Add N servers, then Test N servers): the footer only goes on. */
+const press = async (_harness: ReturnType<typeof stepHarness>): Promise<void> => {
+  const button = view?.container.querySelector<HTMLButtonElement>('[data-mcp-add], [data-mcp-test-all]');
+  if (button === null || button === undefined) throw new Error('the page has no Add or Test button');
+  await interact(() => button.click());
 };
+const DARK_NEXT = { label: 'Next', disabled: true };
 
 describe('Your MCP servers: picking', () => {
   it('skips itself when nothing is declared and nothing is added', async () => {
@@ -149,6 +151,7 @@ describe('Your MCP servers: picking', () => {
     expect(text()).toContain('Trust it first.');
     expect(text()).toContain('Not read: bad');
     expect(text()).not.toContain('npx acme');
+    // Nothing chosen: Next is lit (the footer registers nothing).
     expect(act(harness)).toBeNull();
 
     await click(`input[value="${ID('a')}"]`);
@@ -156,7 +159,10 @@ describe('Your MCP servers: picking', () => {
     expect(text()).toContain('npx acme --verbose');
     expect(text()).toContain('ACME_TOKEN (kept secret)');
     expect(text()).toContain('Every ferret gets it.');
-    expect(act(harness)?.label).toBe('Add 1 server');
+    expect(find('[data-mcp-add]').textContent).toBe('Add 1 server');
+    // The bottom button only goes on, and is dark until the step is done, with one line saying what is missing.
+    expect(act(harness)).toMatchObject(DARK_NEXT);
+    expect(find('[data-mcp-missing]').textContent).toContain('Press Add');
     // No skip of its own: the frame's *Skip for now* is the way past, and it records the page as left for later (never done).
     expect(act(harness)?.quiet).toBeUndefined();
   });
@@ -202,7 +208,8 @@ describe('Your MCP servers: picking', () => {
     await click(`input[value="${ID('a')}"]`);
     await click('[role="radio"][aria-checked="false"]');
 
-    expect(act(harness)).toMatchObject({ label: 'Pick a profile', disabled: true });
+    expect(find('[data-mcp-add]').textContent).toBe('Pick a profile');
+    expect(find<HTMLButtonElement>('[data-mcp-add]').disabled).toBe(true);
 
     const box = (name: string) =>
       [...(view?.container.querySelectorAll<HTMLLabelElement>('.fy-mcp-profile') ?? [])]
@@ -279,7 +286,7 @@ describe('Your MCP servers: picking', () => {
 
     expect(outcome()).toBe('pick');
     expect(text()).toContain('acme changed since you looked. Check it again, then add it.');
-    expect(act(harness)).toBeNull();
+    expect(act(harness)).toMatchObject(DARK_NEXT);
     await click(`input[value="${ID('e')}"]`);
     expect(text()).toContain('npx acme --new');
     expect(daemon.bodies(ADOPT)).toHaveLength(1);
@@ -349,7 +356,7 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('Needs a sign-in.');
     expect(text()).toContain('Signed in. Not tested yet.');
     // The one waiting for a sign-in is not tested yet; the list reads in name order.
-    expect(act(harness)?.label).toBe('Test 2 servers');
+    expect(find('[data-mcp-test-all]').textContent).toBe('Test 2 servers');
     expect(
       [...(view?.container.querySelectorAll('[data-server]') ?? [])].map(row => row.getAttribute('data-server')),
     ).toEqual(['bad', 'new', 'web']);
@@ -357,7 +364,10 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('Testing runs or calls what is shown under each server.');
 
     await click('[data-mcp-signin="web"]');
-    expect(find<HTMLAnchorElement>('.fy-mcp-paste a').getAttribute('href')).toBe(flow.authorizeUrl);
+    // Open and Copy link are real buttons in the line; the link is only the href of Open.
+    expect(find('.fy-mcp-paste [data-sign-in-open]').textContent).toContain('Open web');
+    expect(find('.fy-mcp-paste [data-sign-in-copy-link]').textContent).toContain('Copy link');
+    expect(view?.container.querySelectorAll('.fy-mcp-paste a')).toHaveLength(1);
     const paste = 'input[aria-label="The address you land on after signing in to web"]';
     const submit = () =>
       interact(() => {
@@ -370,7 +380,7 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('The sign-in did not finish. Try again.');
     await submit();
     expect(view?.container.querySelector('.fy-mcp-paste')).toBeNull();
-    expect(act(harness)?.label).toBe('Test 3 servers');
+    expect(find('[data-mcp-test-all]').textContent).toBe('Test 3 servers');
 
     await press(harness);
 
@@ -388,6 +398,7 @@ describe('Your MCP servers: sign in and test', () => {
       { id: `item:${ID('3')}` },
       { id: `item:${ID('1')}` },
     ]);
+    // A failed test and a server that asks for a sign-in do not lock the page: Next is lit.
     expect(act(harness)).toBeNull();
 
     await click('[data-mcp-again="bad"]');

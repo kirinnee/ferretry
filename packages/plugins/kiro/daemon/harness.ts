@@ -257,7 +257,7 @@ export function kiroHarness(
       get binary() {
         return config().binary ?? 'kiro-cli';
       },
-      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record and at most one exists.
+      // `signIn: host`: kiro-cli's own sign-in, once per machine, so a runtime of it names no login record; several runtimes may use it.
       get signIn() {
         return config().signIn === 'host' ? ('machine' as const) : undefined;
       },
