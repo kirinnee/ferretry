@@ -1319,9 +1319,36 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
   value was ever typed, else frozen again; only `yours` and an end open it. `yours` gives it back only once the page reports
   that no typed secret stands in it (the typed nodes are emptied or gone), wakes the ferret's wait and makes its view read that it
   must look or press, for as long as the tab is open to it.
+- **Taking a step back and a write that broke off.** `withdraw()` takes back a waiting `step`: it settles once that call has its
+  answer (`typed` if its write had begun, else `moved`), so a page that moved while a slow site was still typing never turns a
+  sign-in that worked into one that did not. A write that threw may have left a value half typed in the page: for the TAB it counts
+  as typed (closed, and cleared before the tab goes back), not for the way and not for the Save. `yours` also lets go of what is
+  held and not yet typed, as a person step does.
 - **The end.** `worked` with a typed password opens the Save question (the ferret already reads `delivered` and is told nothing
   of the question); anything else ends the request. `unclear` offers no Save and keeps no way. The way kept is the steps that were
   typed plus the person steps, as names only. The run's own stop settles `over` like the other Vault ends.
+
+### A sign-in is one request: the Save question
+
+`POST /v1/ferrets/:ferretId/input-requests/:requestId/save`, beside `deliver`, owner only, body `SignInSaveBodySchema`
+(`choice: save | not_now`, an optional account name, an optional `codeFrom`), answer `SignInSaveResultSchema`. `save` needs
+`secrets.configure` (the passkey step-up from a remote device) like a deliver's `save`; `not_now` needs no more than the card.
+
+- **What is kept.** The holder hands the typed username and password to the saved logins ONCE and everything is gone, kept or
+  not. A password under the minimum length, or a username that is not one sane line, is never offered (the same rules as any save).
+  The account is saved as "Ask first": nothing approves a use in advance.
+- **New or update.** An account of the same username that already signs in at the password's address is updated; anything else is
+  a new account (its CLI name made from the address and the username, taken names skipped; its label the owner's, else the offered one).
+- **A saved value is used only where it was typed.** The account signs in at the address the password was typed at and, when the
+  username was typed at another, at that one too (a second update that adds the place and no value). The store matches by host and
+  port, so the scheme is not part of what is kept (https, or http on this machine only): a declared gap.
+- **Nothing is kept twice.** The answer closes the question. "Not now", the 15 minutes running out (the Save question closes with
+  the sign-in) or a closed card say "Nothing was saved."; a second answer, or one after the end, finds no question and is refused.
+  `codeFrom` is kept with the way for its typed code steps whether or not the account is saved.
+- **The record.** Each field kept is one `secrets.changed` record (`login-save`, names and ids only).
+- **A computer's own password is never saved.** On a terminal card whose proved program is `sudo`, `su`, `doas`, `ssh` (and
+  `scp`, `sftp`, `cryptsetup`, `veracrypt`, `fdesetup`), a deliver that asks to save is refused with one fixed sentence and
+  types nothing. What was made by hand in Accounts stays, and a saved one still fills.
 
 ### Accounts and sign-ins (data model)
 
