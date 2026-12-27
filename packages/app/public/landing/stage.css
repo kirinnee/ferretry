@@ -1062,3 +1062,34 @@
     height: 170px;
   }
 }
+
+/* part 1 on a laptop: the terminal starts at the window's own left edge, so it never lies on the feature names */
+@media (min-width: 761px) {
+  .scene.pairs .term {
+    left: -6px;
+  }
+}
+
+/* one small moving ferret on the top edge of every part's window; it is a picture, never over words, and the svg is still under reduced motion */
+.part-ferret {
+  position: absolute;
+  right: 34px;
+  top: -36px;
+  width: 66px;
+  z-index: 2;
+}
+.part-ferret img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+@media (max-width: 760px) {
+  .scene.wins[data-on] {
+    padding-top: 50px;
+  }
+  .part-ferret {
+    right: 14px;
+    top: -12px;
+    width: 54px;
+  }
+}
