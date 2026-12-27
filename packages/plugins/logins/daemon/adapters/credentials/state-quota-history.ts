@@ -15,7 +15,6 @@ export class StateQuotaHistory {
   }
 
   async write(history: QuotaHistoryState): Promise<void> {
-    const written = await this.state.write(LOGINS_QUOTA_HISTORY, history);
-    if (!written.ok) throw new Error('the quota history could not be written');
+    await this.state.write(LOGINS_QUOTA_HISTORY, history);
   }
 }
