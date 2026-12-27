@@ -646,6 +646,19 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('the tapped folder keeps its pressed ground while its list is read', async () => {
+    const slow = slowFor(new Set(['/home/k/work']));
+    const mounted = await open([], slow.extra);
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settle();
+    expect(
+      mounted.container.querySelector('[data-explorer-entry="work"]')?.getAttribute('data-explorer-highlighted'),
+    ).toBe('true');
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
+    await mounted.unmount();
+  });
+
   it('Use this folder never takes the old folder while the next one is still loading', async () => {
     const slow = slowFor(new Set(['/home/k/work']));
     const chosen: string[] = [];

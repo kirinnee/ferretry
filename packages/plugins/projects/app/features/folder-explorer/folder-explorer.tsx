@@ -353,7 +353,11 @@ export function FolderExplorer(props: FolderExplorerProps) {
           idFor={idFor}
           labelledBy={headingId}
           onKeyDown={onKeyDown}
-          onOpen={entry => open(childPath(listing, entry))}
+          onOpen={entry => {
+            // The tapped row keeps its pressed ground until its list is there (the highlight is dropped when another folder opens).
+            setHighlight({ path: listing.path, name: entry.name });
+            open(childPath(listing, entry));
+          }}
         />
       )}
       {truncated !== null && (
