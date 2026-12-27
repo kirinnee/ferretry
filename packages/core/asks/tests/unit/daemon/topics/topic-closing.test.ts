@@ -241,12 +241,9 @@ describe('the owner closes a topic', () => {
       sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
       params: [Number(item.slice(1))],
     });
-    expect({ fired: !once, stored, topic: num, state: await stateOf(topic.id) }).toEqual({
-      fired: true,
-      stored: { ask_id: stored?.ask_id ?? 0, topic_id: stored?.ask_id ?? 0 },
-      topic: num,
-      state: 'archived',
-    });
+    expect(once).toBe(false);
+    expect(stored?.topic_id).toBe(stored?.ask_id);
+    expect(await stateOf(topic.id)).toBe('archived');
   });
 
   test('what is no topic is refused, to close and to open', async () => {

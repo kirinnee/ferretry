@@ -171,7 +171,10 @@ async function insertObjectOf(
     if (wake !== undefined && done.error.statement === statements.length - 1) {
       // The close landed between the read and the write: a program's or a Request's item is raised again on no topic, a ferret's is refused.
       if (who.raisedBy !== 'agent' || write.request !== undefined)
-        return await insertObjectOf(ctx, request, write, who, { ...options, wake: undefined });
+        return await insertObjectOf(ctx, request, { ...write, topicId: NO_TOPIC }, who, {
+          ...options,
+          wake: undefined,
+        });
       throw new AskRefusedError(`${idText(wake)} is no longer an open topic: read it again`, 'stale');
     }
     // Statement 0 is the insert (a ferret already holding 20 open asks); the raise key's own is a request somebody made first.
