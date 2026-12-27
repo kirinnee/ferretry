@@ -38,7 +38,8 @@ const mine = (n: number) => row(n, { title: `Question ${n}`, from: 'ferret-1', a
 
 describe('the agenda number when something waits', () => {
   it('says its tone, and moves on a rise, never on the first drawing or a fall', async () => {
-    const world = askWorld({ '': page([mine(1), mine(2)]) });
+    let clock = 1_000;
+    const world = askWorld({ '': page([mine(1), mine(2)]) }, () => clock);
     const table = tableOf(world, DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
@@ -53,6 +54,7 @@ describe('the agenda number when something waits', () => {
     expect(key()?.hasAttribute('data-grew'), 'the first drawing moves nothing').toBe(false);
 
     world.daemon.pages[''] = page([mine(1), mine(2), mine(3)]);
+    clock += 120_000;
     world.changed();
     await spin();
     expect(key()?.getAttribute('data-grew'), 'a rise from 2 to 3 plays the movement').toBe('a');
@@ -63,11 +65,13 @@ describe('the agenda number when something waits', () => {
     expect(key()?.hasAttribute('data-grew'), 'the movement ends and is taken away').toBe(false);
 
     world.daemon.pages[''] = page([mine(1)]);
+    clock += 120_000;
     world.changed();
     await spin();
     expect(key()?.hasAttribute('data-grew'), 'a fall moves nothing').toBe(false);
 
-    world.daemon.pages[''] = page([mine(1), mine(2)]);
+    world.daemon.pages[''] = page([mine(1), mine(4)]);
+    clock += 120_000;
     world.changed();
     await spin();
     expect(key()?.hasAttribute('data-grew'), 'a second rise plays the movement again').toBe(true);
@@ -86,6 +90,7 @@ describe('the agenda number when something waits', () => {
     await spin();
     expect(root.querySelector('[data-agenda-line]'), 'no open item: not drawn').toBeNull();
     world.daemon.pages[''] = page([mine(1)]);
+    clock += 120_000;
     world.changed();
     await spin();
     const key = () => root.querySelector('[data-agenda-line]');
