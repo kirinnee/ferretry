@@ -866,3 +866,22 @@
     font-size: 15px;
   }
 }
+/* LINKS and TASKS the item is about: one quiet row of 14 px, no card and no heading seen (the name stays for a screen reader). */
+.fy-ask-part[data-ask-part='links'] > .fy-ask-part__head,
+[data-agenda-tasks] > .fy-ask-part__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text,
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text p,
+[data-agenda-tasks] {
+  font-size: 14px;
+  color: var(--muted);
+}
+.fy-ask-part[data-ask-part='links'] .fy-ask-part__text {
+  line-height: 1.5;
+}

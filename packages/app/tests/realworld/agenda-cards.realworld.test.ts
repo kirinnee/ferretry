@@ -77,7 +77,7 @@ describe('the cards of an agenda item', () => {
                   there: mine !== null,
                   name: mine?.querySelector('h2')?.textContent ?? '',
                   before: other.every(each =>
-                    Boolean(mine?.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING),
+                    Boolean((mine?.compareDocumentPosition(each) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING),
                   ),
                 };
               });

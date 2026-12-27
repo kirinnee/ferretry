@@ -121,19 +121,28 @@ describe('which answer counts: words, never ids', () => {
 });
 
 describe('who answered, on a closed short form', () => {
-  const by = async (who: string): Promise<string[]> => {
+  const by = async (
+    who: string,
+  ): Promise<{ readonly name: string; readonly who: string; readonly lines: string[] }> => {
     const agenda = round('answered', { region: 'EU' });
     (agenda.agenda.rounds[0] as { reply: { by?: string } }).reply.by = who;
     const root = await load(agenda, 'answered');
-    const lines = given(root);
+    const seen = {
+      name: root.querySelector('[data-ask-part="yours"] h2')?.textContent ?? '',
+      who: root.querySelector('.fy-your-answer__who')?.textContent ?? '',
+      lines: given(root),
+    };
     await mounted?.unmount();
-    return lines;
+    return seen;
   };
 
-  it('"You answered" only for the owner; a lead ferret or anybody else is "Answered for you" while no name is known', async () => {
-    expect(await by('host')).toEqual(['Which region?EU']);
-    expect(await by('device:d1')).toEqual(['Which region?EU']);
-    expect(await by('f-1')).toEqual(['Which region?EU']);
+  it('"Your answer" only for the owner; a lead ferret or anybody else is "The answer", with "Answered for you" beside the time while no name is known', async () => {
+    for (const owner of ['host', 'device:d1']) {
+      const seen = await by(owner);
+      expect([seen.name, seen.who, seen.lines]).toEqual(['Your answer', '', ['Which region?EU']]);
+    }
+    const lead = await by('f-1');
+    expect([lead.name, lead.who, lead.lines]).toEqual(['The answer', 'Answered for you', ['Which region?EU']]);
   });
 
   it('an input item never draws a round value, even if the agenda behind it holds one', async () => {
