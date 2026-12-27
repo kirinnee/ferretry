@@ -71,25 +71,15 @@ describe('the cards of an agenda item', () => {
               expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
             }
             if (kind === 'notice') {
-              // A notice with no message box under it: its Got it stands at the END of its first card, under the words, and nowhere else.
-              const got = await page.evaluate(() => {
-                const about = document.querySelector('[data-ask-part="about"]');
-                const button = about?.querySelector('[data-got-it]') ?? null;
-                const prose = about?.querySelector('.fy-ask-part__prose') ?? null;
-                return {
-                  inside: button !== null,
-                  after:
-                    prose !== null &&
-                    button !== null &&
-                    Boolean(prose.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
-                  all: document.querySelectorAll('[data-got-it]').length,
-                };
-              });
-              expect(got, 'one Got it, inside the first card, after its words').toEqual({
-                inside: true,
-                after: true,
-                all: 1,
-              });
+              // This scene HAS a message box under the item: the notice's Got it stays on the box as today, and is not drawn a second time in the card.
+              // (With no box it stands at the end of the first card: the unit row in ask-page.test.tsx.)
+              const got = await page.evaluate(() => ({
+                inCard: document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
+                all: document.querySelectorAll('[data-got-it]').length,
+                onBox: document.querySelector('[data-got-it]')?.closest('[data-session-input]') !== null,
+              }));
+              expect(got.inCard, 'with a box, Got it is not in the card').toBe(false);
+              expect(got.all, 'one Got it on the page').toBe(1);
             }
             if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
