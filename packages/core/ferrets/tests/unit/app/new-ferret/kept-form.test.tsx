@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { ensureDom } from '@ferretry/app/testing';
 import type { ContinuePick } from '@ferretry/core-ferrets/contract';
 import ferretsApp from '../../../../app/index.ts';
@@ -18,11 +18,26 @@ import { type Harness, page, type PageOptions } from './page-support.tsx';
 const HERE = 'daemon/a';
 const KEY = `fy:ferrets:new-ferret:${HERE}`;
 
+/** Every hash the page asked for: it is made on another thread, so no number of turns of this one says when it is there. */
+let hashing: Promise<unknown>[] = [];
+let restoreHash = (): void => undefined;
 beforeEach(() => {
   ensureDom();
   localStorage.clear();
+  hashing = [];
+  const { subtle } = globalThis.crypto;
+  const real = subtle.digest.bind(subtle);
+  const spy = spyOn(subtle, 'digest').mockImplementation((...asked: Parameters<typeof real>) => {
+    const hash = real(...asked);
+    hashing.push(hash);
+    return hash;
+  });
+  restoreHash = () => spy.mockRestore();
 });
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  restoreHash();
+  localStorage.clear();
+});
 
 const box = (h: Harness, field: string) => {
   const found = h.view.root.findAll(
@@ -40,7 +55,12 @@ const start = async (h: Harness): Promise<void> => await runAsync(async () => aw
 const marked = (h: Harness, mark: string): number => h.view.root.findAllByProps({ [mark]: '' }).length;
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
-    for (let turn = 0; turn < 20; turn += 1) await new Promise(done => setImmediate(done));
+    const turns = async (): Promise<void> => {
+      for (let turn = 0; turn < 20; turn += 1) await new Promise(done => setImmediate(done));
+    };
+    await turns();
+    await Promise.all(hashing);
+    await turns();
   });
 
 /** The page as the browser draws it again after a reload: the old one is gone with everything in memory. */
