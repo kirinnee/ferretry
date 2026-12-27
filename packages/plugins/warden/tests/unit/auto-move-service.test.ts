@@ -6164,6 +6164,26 @@ describe('WardenAutoMoveService: a browser page does not hold the owner’s Appr
     should(r.recorded.proposed).deepEqual([]);
   });
 
+  it('should say a Yes that waits for jobs moves by itself, not "press Approve again", when a card meets it at the later look', async () => {
+    // Arrange: the Yes met a job and waits (its question is closed); the jobs end, then a card opens on the ferret
+    let running: readonly AgentJob[] = [job];
+    let card = false;
+    const r = subject({ waits: true, jobs: () => running, stopsJobs: false, holdFor: () => (card ? CARD : undefined) });
+    await r.sweep();
+    should(await r.approve()).equal('waiting');
+    running = [];
+    card = true;
+
+    // Act: the later look
+    await r.sweep(NOW + 5 * MINUTE);
+
+    // Assert: no Approve is left to press, so the words say it goes by itself
+    const said = r.recorded.actions.at(-1)?.detail ?? '';
+    should(said).equal(`Not moved yet: ${CARD}. It moves by itself when that is done.`);
+    should(said).not.containEql('press Approve');
+    should(r.recorded.moves).deepEqual([]);
+  });
+
   it('should raise NO question while a card of the owner’s stands, page or no page', async () => {
     // Arrange
     const r = subject({ holdFor: pageAndCard });
