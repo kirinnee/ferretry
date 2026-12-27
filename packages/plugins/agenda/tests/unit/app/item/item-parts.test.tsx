@@ -324,15 +324,15 @@ describe('parts left out', () => {
     expect(root.textContent).not.toContain('Two chores are left.');
   });
 
-  it('the round words of an agenda with NO page are where and then background; the about part is not among them', async () => {
+  it('the round words of an agenda with NO page are drawn as cards too: background (Context), then where; the about part is not among them', async () => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
     (read.agenda as { context: string }).context = 'Some background.';
     mounted = await mountShell(<Rest round={read} />);
     const root = mounted.container;
     expect([...root.querySelectorAll('[data-ask-part]')].map(each => each.getAttribute('data-ask-part'))).toEqual([
-      'where',
       'background',
+      'where',
     ]);
     expect(roundWords(read, undefined).about).toBe('The garden needs a few chores.');
   });
@@ -371,12 +371,12 @@ describe('the segments an item with a page draws', () => {
     expect(mounted.container.textContent).not.toContain('The plain copy');
   });
 
-  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+  it('draws the around words as a card, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
     const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
     (asked as { request?: unknown }).request = { yes: ['go'] };
     mounted = await mountShell(<Rest round={asked} />);
     expect(mounted.container.textContent).toContain('Beside the shed.');
-    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+    expect(mounted.container.querySelector('[data-seg="around"]')).not.toBeNull();
   });
 
   it('reads basis, around and idea from the page, and none of them from an item without them', () => {
@@ -409,11 +409,12 @@ describe('the card of a task\u2019s result', () => {
     expect(part?.textContent).not.toContain('nova says:');
   });
 
-  it('keeps the long background of any other item shut under its own name', async () => {
+  it('shows the long background of any other item OPEN in its Context card: nothing folds', async () => {
     mounted = await mountShell(<Rest round={resultRound([])} />);
     const part = mounted.container.querySelector('[data-ask-part="background"]');
-    expect(part?.getAttribute('aria-label')).toBe('Background');
-    expect(part?.querySelector('[aria-expanded="false"]')).not.toBeNull();
+    expect(part?.getAttribute('aria-label')).toBe('Context');
+    expect(part?.querySelector('[aria-expanded]')).toBeNull();
+    expect(part?.textContent).toContain('cannot come back');
   });
 });
 

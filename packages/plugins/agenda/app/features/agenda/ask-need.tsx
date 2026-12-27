@@ -8,7 +8,7 @@
 
 import { Fragment, type ReactNode, useId } from 'react';
 import { repeats } from '../../lib/ask-view.ts';
-import { Button } from '../../shell.ts';
+import { Button, SegmentSign, segmentById } from '../../shell.ts';
 
 /** One answer the owner can press. */
 export interface AskChoice {
@@ -66,14 +66,70 @@ export interface AskNeedProps {
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
+  /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
+  readonly afterInside?: boolean;
+  /** "Because" stands before the reason of a pick only where a FERRET gave it as a reason; a program's sentence is no reason and stands as written. */
+  readonly becausePrefix?: boolean;
 }
 
-/** What follows the answer, in one quiet line under the answers: the question and its answers belong together (the owner's side, 2026-12-26). */
-export const AfterLine = ({ words }: { readonly words: string }) => (
-  <p className="fy-ask-page__line" data-agenda-after="">
-    {words}
-  </p>
-);
+/** The card of what follows the answer ("What happens after your answer"), right under the question and its answers: they belong together (the owner's side, 2026-12-26). */
+export const AfterLine = ({ words }: { readonly words: string }) => {
+  const segment = segmentById('after');
+  return (
+    <section aria-label={segment.name} className="fy-ask-part" data-ask-part="after" data-seg="after">
+      <div className="fy-ask-part__box">
+        <div className="fy-ask-part__text">
+          <div className="fy-ask-part__head">
+            <h2 className="fy-ask-part__label">
+              <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="after">
+                <SegmentSign segment={segment} />
+              </span>
+              {segment.name}
+            </h2>
+          </div>
+          <div className="fy-ask-part__prose">
+            <p className="fy-ask-page__line" data-agenda-after="">
+              {words.replace(/^Then: /u, '')}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+/** The reason of a pick as it is read: "Because ..." before a FERRET's own reason (not twice if it begins so), a program's sentence exactly as written. */
+export const reasonWords = (why: string, ferretsOwn: boolean): string =>
+  !ferretsOwn || /^because\b/iu.test(why.trim()) ? why : `Because ${because(why)}.`;
+
+/** The small print of an answer, unless it only says the label again. */
+const detailOfChoice = (choice: AskChoice): string | undefined =>
+  choice.detail === undefined || repeats(choice.detail, [choice.label]) ? undefined : choice.detail;
+
+/** The choices say more than their buttons (they stand in words, the buttons being on the message box): they are a card of their own, "Your choices". */
+export const choicesStandAlone = (choices: readonly AskChoice[], asWords: boolean): boolean =>
+  asWords && choices.some(choice => detailOfChoice(choice) !== undefined);
+
+/** The need's card: its name and sign over (or beside, from 640 px) its words and its answers. Without a card (a notice, a part that is titled elsewhere) there is no frame at all. */
+function NeedFrame({ card, children }: { readonly card: boolean; readonly children: ReactNode }) {
+  if (!card) return <>{children}</>;
+  const need = segmentById('need');
+  return (
+    <div className="fy-ask-part__box">
+      <div className="fy-ask-part__text">
+        <div className="fy-ask-part__head">
+          <h2 className="fy-ask-part__label">
+            <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="need">
+              <SegmentSign segment={need} />
+            </span>
+            {need.name}
+          </h2>
+        </div>
+        <div className="fy-ask-need__body">{children}</div>
+      </div>
+    </div>
+  );
+}
 
 export function AskNeed({
   children,
@@ -90,6 +146,8 @@ export function AskNeed({
   note,
   titled = true,
   asksNothing = false,
+  afterInside = false,
+  becausePrefix = true,
 }: AskNeedProps) {
   /** Two or three short answers stand in one row, all the same width; the rest are a list, one under the other, all the same width. */
   const confirmField = useId();
@@ -110,117 +168,141 @@ export function AskNeed({
       ? undefined
       : reason;
   const picked = whyLabel === 'Why:' && why !== undefined ? recommended : undefined;
+  const card = titled && !asksNothing;
+  const choicesCard = card && said;
+  const choicesList = said ? (
+    <ul className="fy-ask-said" data-ask-said="">
+      {choices.map(choice => (
+        <li key={choice.key}>
+          <span className="fy-ask-choice__top">
+            <span className="fy-ask-choice__label">{choice.label}</span>
+            {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+          </span>
+          {detailOf(choice) === undefined ? null : <span className="fy-ask-choice__detail">{detailOf(choice)}</span>}
+          {choice === picked ? (
+            <span className="fy-ask-choice__why" data-ask-recommend="">
+              {reasonWords(why as string, becausePrefix)}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   return (
-    <section
-      aria-label={asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers'}
-      className="fy-ask-need"
-      data-ask-answer=""
-      data-asks-nothing={asksNothing ? '' : undefined}
-    >
-      {titled && !asksNothing ? <h2 className="sr-only">What I need from you</h2> : null}
-      {children}
-      {owned}
-      {said ? (
-        <ul className="fy-ask-said" data-ask-said="">
-          {choices.map(choice => (
-            <li key={choice.key}>
-              <span className="fy-ask-choice__top">
-                <span className="fy-ask-choice__label">{choice.label}</span>
-                {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-              </span>
-              {detailOf(choice) === undefined ? null : (
-                <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
-              )}
-              {choice === picked ? (
-                <span className="fy-ask-choice__why" data-ask-recommend="">
-                  {why}
-                </span>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {choices.length === 0 || asWords ? null : (
-        <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined}>
-          {choices.map(choice => (
-            <Fragment key={choice.key}>
-              {confirm?.key !== choice.key ? null : (
-                <div className="fy-ask-confirm" data-ask-confirm="">
-                  <label htmlFor={confirmField}>
-                    To pick “{choice.label}”, type: <strong className="fy-ask-confirm__word">{confirm.text}</strong>
-                  </label>
-                  {/* A phone's keyboard must not change the word: no capital, no correction. Enter sends nothing. */}
-                  <input
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    data-ask-confirm-word=""
-                    data-warn-confirm=""
-                    disabled={disabled}
-                    id={confirmField}
-                    maxLength={200}
-                    onChange={event => confirm.onTyped(event.target.value)}
-                    spellCheck={false}
-                    type="text"
-                    value={confirm.typed}
-                  />
-                </div>
-              )}
-              <Button
-                busy={pressed === choice.key}
-                className="fy-ask-choice"
-                data-answer={choice.key}
-                data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
-                data-recommended={choice.recommended === true ? '' : undefined}
-                data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
-                disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
-                onClick={choice.onPress}
-                type="button"
-                variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
-              >
-                <span className="fy-ask-choice__words">
-                  <span className="fy-ask-choice__top">
-                    <span className="fy-ask-choice__label">{choice.label}</span>
-                    {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
-                  </span>
-                  {detailOf(choice) === undefined ? null : (
-                    <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
+    <>
+      <section
+        aria-label={asksNothing ? 'Got it' : titled ? 'What I need from you' : 'Answers'}
+        className="fy-ask-need"
+        data-ask-answer=""
+        data-asks-nothing={asksNothing ? '' : undefined}
+        {...(card ? { 'data-seg': 'need' } : {})}
+      >
+        <NeedFrame card={card}>
+          {children}
+          {owned}
+          {choicesCard ? null : choicesList}
+          {choices.length === 0 || asWords ? null : (
+            <div className="fy-ask-page__answers" data-listed={listed ? '' : undefined}>
+              {choices.map(choice => (
+                <Fragment key={choice.key}>
+                  {confirm?.key !== choice.key ? null : (
+                    <div className="fy-ask-confirm" data-ask-confirm="">
+                      <label htmlFor={confirmField}>
+                        To pick “{choice.label}”, type: <strong className="fy-ask-confirm__word">{confirm.text}</strong>
+                      </label>
+                      {/* A phone's keyboard must not change the word: no capital, no correction. Enter sends nothing. */}
+                      <input
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        data-ask-confirm-word=""
+                        data-warn-confirm=""
+                        disabled={disabled}
+                        id={confirmField}
+                        maxLength={200}
+                        onChange={event => confirm.onTyped(event.target.value)}
+                        spellCheck={false}
+                        type="text"
+                        value={confirm.typed}
+                      />
+                    </div>
                   )}
-                  {listed && choice === picked ? (
-                    <span className="fy-ask-choice__why" data-ask-recommend="">
-                      {why}
+                  <Button
+                    busy={pressed === choice.key}
+                    className="fy-ask-choice"
+                    data-answer={choice.key}
+                    data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
+                    data-recommended={choice.recommended === true ? '' : undefined}
+                    data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
+                    disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
+                    onClick={choice.onPress}
+                    type="button"
+                    variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
+                  >
+                    <span className="fy-ask-choice__words">
+                      <span className="fy-ask-choice__top">
+                        <span className="fy-ask-choice__label">{choice.label}</span>
+                        {choice.recommended === true ? <span className="fy-ask-choice__mark">My pick</span> : null}
+                      </span>
+                      {detailOf(choice) === undefined ? null : (
+                        <span className="fy-ask-choice__detail">{detailOf(choice)}</span>
+                      )}
+                      {listed && choice === picked ? (
+                        <span className="fy-ask-choice__why" data-ask-recommend="">
+                          {reasonWords(why as string, becausePrefix)}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
+                  </Button>
+                </Fragment>
+              ))}
+            </div>
+          )}
+          {why === undefined || (listed && picked !== undefined) ? null : picked === undefined ? (
+            <p className="fy-ask-need__why" data-ask-recommend="">
+              <strong>{whyLabel}</strong> {why}
+            </p>
+          ) : (
+            <p className="fy-ask-need__why" data-ask-recommend="">
+              <strong>{picked.label}</strong>
+              {/* A program's sentence stands as written; a ferret's reason that begins with Because is not said twice. */}
+              {becausePrefix && !/^because\b/iu.test(why.trim()) ? `, because ${because(why)}` : ` ${why}`}
+            </p>
+          )}
+          {note}
+          {closing === undefined ? null : (
+            <div className="fy-ask-page__tools" data-ask-closing="">
+              <p className="fy-ask-page__line" role="status">
+                Close it without an answer?
+              </p>
+              <Button data-ask-close-it="" onClick={closing.close} size="sm" type="button">
+                Close it
               </Button>
-            </Fragment>
-          ))}
-        </div>
-      )}
-      {why === undefined || (listed && picked !== undefined) ? null : picked === undefined ? (
-        <p className="fy-ask-need__why" data-ask-recommend="">
-          <strong>{whyLabel}</strong> {why}
-        </p>
-      ) : (
-        <p className="fy-ask-need__why" data-ask-recommend="">
-          <strong>{picked.label}</strong>, because {because(why)}
-        </p>
-      )}
-      {after === undefined ? null : <AfterLine words={after} />}
-      {note}
-      {closing === undefined ? null : (
-        <div className="fy-ask-page__tools" data-ask-closing="">
-          <p className="fy-ask-page__line" role="status">
-            Close it without an answer?
-          </p>
-          <Button data-ask-close-it="" onClick={closing.close} size="sm" type="button">
-            Close it
-          </Button>
-          <Button data-ask-keep="" onClick={closing.keep} ref={focusOnce} size="sm" type="button" variant="quiet">
-            Keep it open
-          </Button>
-        </div>
-      )}
-    </section>
+              <Button data-ask-keep="" onClick={closing.keep} ref={focusOnce} size="sm" type="button" variant="quiet">
+                Keep it open
+              </Button>
+            </div>
+          )}
+        </NeedFrame>
+      </section>
+      {choicesCard ? (
+        <section aria-label="Your choices" className="fy-ask-part" data-ask-part="choices" data-seg="choices">
+          <div className="fy-ask-part__box">
+            <div className="fy-ask-part__text">
+              <div className="fy-ask-part__head">
+                <h2 className="fy-ask-part__label">
+                  <span aria-hidden="true" className="fy-ask-part__sign" data-seg-sign="choices">
+                    <SegmentSign segment={segmentById('choices')} />
+                  </span>
+                  Your choices
+                </h2>
+              </div>
+              <div className="fy-ask-part__prose">{choicesList}</div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+      {after === undefined || (afterInside && !choicesCard) ? null : <AfterLine words={after} />}
+    </>
   );
 }
