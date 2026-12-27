@@ -147,6 +147,12 @@ describe('what is kept', () => {
     expect(untouched(back.before, back.draft, { note: 'Oil it twice' })).toEqual([]);
   });
 
+  it('a kept question that cannot be read any more keeps no text and breaks nothing', () => {
+    const note = [{ id: 'note', type: 'text', label: 'Anything else?' }] as unknown as readonly FormField[];
+    const back = restoreDraft(note, { shapes: ['not json', '[1]'], draft: { note: 'Oil it' } });
+    expect(back).toMatchObject({ draft: {}, before: [], changed: true });
+  });
+
   it('says nothing changed when nothing had been answered', () => {
     const kept = readKept(keepForm(FIELDS, {}));
     expect(restoreDraft(FIELDS.slice(0, 2), kept).changed).toBe(false);
