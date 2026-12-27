@@ -190,6 +190,8 @@ export class VaultSignInRun implements SignInRun {
   #stands: ClearJob | undefined;
   #usernameShown: string | undefined;
   #saveOffer: SignInCard['save'];
+  /** The redraw a taken press asked for. */
+  #shown: Promise<void> = Promise.resolve();
   /** The run ended as worked and its way is being kept (the Save question is not open yet). */
   #working = false;
   /** The Vault ended the run while it was being kept. */
@@ -393,8 +395,17 @@ export class VaultSignInRun implements SignInRun {
       if (role === 'username') this.#usernameShown = text;
     }
     this.#asking = undefined;
+    // The press is taken: the card says `typing` at once, so the owner never sees an empty box again while a slow site writes
+    // (a second press finds no question). If the look then says `moved`, the next step asks or types as it always did.
+    this.#phase = 'typing';
+    this.#shown = this.#show();
     asking.resolve('answered');
     return 'taken';
+  }
+
+  /** The card the last press drew is on the board: the deliver's own answer comes after it, so the app reads the new card. */
+  async shown(): Promise<void> {
+    await this.#shown;
   }
 
   /** The run has ended (the Save question may still be open): it no longer counts as the ferret's open sign-in. */

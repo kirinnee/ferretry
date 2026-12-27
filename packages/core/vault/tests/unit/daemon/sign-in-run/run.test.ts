@@ -1113,6 +1113,42 @@ describe('VaultSignInRun: the Vault ends it while the way is kept', () => {
   });
 });
 
+describe('VaultSignInRun: after the press', () => {
+  it('should say typing at once and refuse a second press while a slow site writes', async () => {
+    const t = build();
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const pending = t.run.step(stepOf('username'));
+    await flush();
+
+    should(t.shown.at(-1)?.card.phase).equal('ask');
+    should(t.run.answer(new Map([['username', NAME]]))).equal('taken');
+    await t.run.shown();
+    should(t.shown.at(-1)?.card.phase).equal('typing');
+    should(t.run.answer(new Map([['username', NAME]]))).equal('not_asked');
+
+    release();
+    should(await pending).equal('typed');
+  });
+
+  it('should ask again as before when the page moved while the press was taken', async () => {
+    const t = build();
+    const pending = t.run.step(stepOf('username'));
+    await flush();
+    t.world.facts = page(['username'], { origin: 'https://elsewhere.example.com' });
+    t.run.answer(new Map([['username', NAME]]));
+
+    should(await pending).equal('moved');
+    t.world.facts = page(['username']);
+    const again = t.run.step(stepOf('username'));
+    await flush();
+    should(t.run.view().card.phase).equal('typing');
+    should(await again).equal('typed');
+  });
+});
+
 describe('VaultSignInRun: corners', () => {
   it('should refuse an answer that names other boxes than the card asks for', async () => {
     const t = build();
@@ -1124,14 +1160,15 @@ describe('VaultSignInRun: corners', () => {
     await pending;
   });
 
-  it('should end with no question when a password is held but no step typed it', async () => {
+  it('should end with no question when a password was typed but no step of the run says where', async () => {
     const t = build();
     t.holder.take('password', ORIGIN, SECRET);
+    await t.holder.spendAll(['password'], { page: 'page-1', lifetime: 'life-1', origin: ORIGIN }, async () => true);
+    should(t.holder.canKeep()).equal(true);
     await t.run.end('worked');
 
     should(t.run.saving).equal(false);
     should(t.settled.at(-1)).eql({ end: { how: 'worked' }, final: true });
-    should(t.holder.canKeep()).equal(false);
   });
 
   it('should carry where a code comes from into the way kept again', async () => {
@@ -1154,11 +1191,8 @@ describe('VaultSignInRun: corners', () => {
 
   it('should stop a sign-in that has more steps than a way may hold', async () => {
     const t = build();
-    for (let index = 0; index <= 12; index += 1) {
-      const origin = `https://s${String(index)}.example.com`;
-      t.world.facts = page(['username'], { origin });
-      await answerStep(t, stepOf('username', origin), { username: NAME });
-    }
+    for (let index = 0; index <= 12; index += 1)
+      await t.run.person({ kind: 'person', origin: `https://s${String(index)}.example.com` });
 
     should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.tooManySteps }, final: true });
   });
@@ -1170,7 +1204,12 @@ describe('VaultSignInRun: corners', () => {
       fields: [{ role: 'username', selector: '#u' }],
     };
 
+    const lookalike = page(['username']);
+    const shown = lookalike.fields[0] as PageFacts['fields'][number];
+    const maskedName: PageFacts = { ...lookalike, fields: [{ ...shown, field: { ...shown.field, type: 'password' } }] };
+
     should(fitOf(wrongRoles, page(['username']))).equal('by_hand');
+    should(fitOf(stepOf('username'), maskedName)).equal('by_hand');
     should(fitOf(stepOf('password'), page(['password'], { passwordBox: 'text' }))).equal('by_hand');
   });
 });
