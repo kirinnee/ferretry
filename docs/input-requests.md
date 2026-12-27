@@ -1264,7 +1264,7 @@ One sign-in on a page is ONE request that changes what it asks (username, passwo
 The Vault holds what the owner types for it in `SignInHolder` (`daemon/lib/sign-in-run/holder.ts`), in memory, and nowhere else:
 
 - **Bound at birth** to one ferret, one page id and that page's lifetime, and every value is bound to the exact address it
-  was taken for (the one on the card when the owner pressed Send). `use` types a value only when the caller names this page, this
+  was taken for (the one the request showed when the owner pressed Send). `use` types a value only when the caller names this page, this
   lifetime and that same address, as the same string: another subdomain, another port or `http` for `https` is `elsewhere`,
   nothing is typed and every value not typed yet is let go. `keep` hands each value to the save WITH its address, and a
   username only if it was typed. It is on no disk, in no journal, event or audit line, and no list shows it.
@@ -1296,25 +1296,25 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
 - **Look first.** Every `step` starts with the daemon's own look at the page (`InputTargetPort.observe`, never the step that
   was handed in earlier). A page that is not the run's page, lifetime and address answers `moved`, types nothing and keeps the
   values. A box in a frame of ANOTHER address **stops** the sign-in with a fixed sentence and lets go of every value not typed.
-  What the Vault will not type into (a captcha on the page, a box it cannot see or tell, a password aimed at a code or a card
+  What the Vault will not type into (a captcha on the page, a box it cannot see or tell, a password aimed at a code or a payment
   box) answers `by_hand`: nothing is typed, nothing held stays, and the sign-in goes on with the owner doing that step on the
   tab. A box that is only covered (a banner, below the edge of the screen) is typed into.
 - **A page script on ANY address.** The sign-in goes over several addresses, so the script lookup is made for the address of the
   step at the start of every step and again right before the write (inside the holder's one spend); a script there stops it.
 - **One write.** The values of a step go into ONE `type` with submit, handed over by `SignInHolder.spendAll` and typed only at
-  the address each value was taken for (the one on the card when the owner pressed Send). A write the target refused before the
+  the address each value was taken for (the one the request showed when the owner pressed Send). A write the target refused before the
   first key (`target_changed`, `target_gone`, `guard_refused`) answers `moved` and the values are held and unused again;
   `uncertain` counts as typed. A write that has begun is finished and written down first, and is answered `typed`, whatever
   was called meanwhile; the later call waits for it.
-- **A code with a box for each character** (`code-1` to `code-n`) is one box on the card, one character into each box, in one
+- **A code with a box for each character** (`code-1` to `code-n`) is one box in the request, one character into each box, in one
   write. A code of another length is refused with "The site asks for n digits." and nothing is taken.
 - **A step seen again is the site beginning again.** A step (address and kind) that was typed earlier in this run and comes
   again, not only as the very last one, means the site said no: everything typed from that step on is refused and let go (also
-  for saving), the card and the way are cut back to it and its row says so, and it counts as one refusal. Three refusals stop the
+  for saving), the request and the way are cut back to it and its row says so, and it counts as one refusal. Three refusals stop the
   sign-in. A later call of the run (a step, a person step, `yours`, the end) takes the place of a waiting one, which answers
   `moved`; that is never a refusal.
 - **A step the owner did by hand** (`person`) lets go of every value not typed yet: nothing held is typed any more without asking anew.
-- **The tab** is frozen (reads open, writes refused) from the first card and **closed** to every act but the owner's from the first
+- **The tab** is frozen (reads open, writes refused) from the first question and **closed** to every act but the owner's from the first
   typed value, and open in the same moment as every end. At the start of every `step` and `person` it is closed again if a
   value was ever typed, else frozen again; only `yours` and an end open it. `yours` gives it back only once the page reports
   that no typed secret stands in it (the typed nodes are emptied or gone), wakes the ferret's wait and makes its view read that it
@@ -1332,7 +1332,7 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
 - **Where it is kept.** A sign-in's record is written to `input-sign-in-requests/`, a folder of its own beside
   `input-requests/` and `input-set-requests/`: a release that does not know the `sign-in` target reads only the older two, and a
   file it cannot read in either fails the whole Vault closed. Nothing of a sign-in is in either of them, nor in the journal's
-  event or the audit detail (a free-form name there), so a step back leaves every other card in place and only this folder unread.
+  event or the audit detail (a free-form name there), so a step back leaves every other request in place and only this folder unread.
 - **The end.** `worked` with a typed password opens the Save question (the ferret already reads `delivered` and is told nothing
   of the question); anything else ends the request. `unclear` offers no Save and keeps no way. The way kept is the steps that were
   typed plus the person steps, as names only. The run's own stop settles `over` like the other Vault ends.
@@ -1341,7 +1341,7 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
 
 `POST /v1/ferrets/:ferretId/input-requests/:requestId/save`, beside `deliver`, owner only, body `SignInSaveBodySchema`
 (`choice: save | not_now`, an optional account name, an optional `codeFrom`), answer `SignInSaveResultSchema`. `save` needs
-`secrets.configure` (the passkey step-up from a remote device) like a deliver's `save`; `not_now` needs no more than the card.
+`secrets.configure` (the passkey step-up from a remote device) like a deliver's `save`; `not_now` needs no more than seeing the request.
 
 - **What is kept.** The holder hands the typed username and password to the saved logins ONCE and everything is gone, kept or
   not. A password under the minimum length, or a username that is not one sane line, is never offered (the same rules as any save).
@@ -1358,10 +1358,10 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
 - **The words.** A new account says "Saved. Ferretry will ask you before it signs in with it."; an account that was there says
   "The password of <name> was changed."
 - **Nothing is kept twice.** The answer closes the question. "Not now", the 15 minutes running out (the Save question closes with
-  the sign-in) or a closed card say "Nothing was saved."; a second answer, or one after the end, finds no question and is refused.
+  the sign-in) or a closed request say "Nothing was saved."; a second answer, or one after the end, finds no question and is refused.
   `codeFrom` is kept with the way for its typed code steps whether or not the account is saved.
 - **The record.** Each field kept is one `secrets.changed` record (`login-save`, names and ids only).
-- **A computer's own password is never saved.** On a terminal card whose proved program is `sudo`, `su`, `doas`, `ssh` (and
+- **A computer's own password is never saved.** On a terminal request whose proved program is `sudo`, `su`, `doas`, `ssh` (and
   `scp`, `sftp`, `cryptsetup`, `veracrypt`, `fdesetup`), a deliver that asks to save is refused with one fixed sentence and
   types nothing. What was made by hand in Accounts stays, and a saved one still fills.
 
@@ -2399,10 +2399,10 @@ makes the input stricter.
 
 ## A sign-in is one request
 
-A site's sign-in used to be as many requests as the site had pages: one card for the username, another for the password, another for
+A site's sign-in used to be as many requests as the site had pages: one for the username, another for the password, another for
 the code, and a ferret that had to guess each time what to wait for. Now a sign-in the machine can read is **one request**: the ferret
-waits on one id, the owner answers one card that changes what it asks, and the machine takes the sign-in to its end. This chapter has
-a part for each hand that built it: Browsers and Accounts (here) and the Vault (the holder, the card and the Save question).
+waits on one id, the owner answers one request that changes what it asks, and the machine takes the sign-in to its end. This chapter has
+a part for each hand that built it: Browsers and Accounts (here) and the Vault (the holder, the run and the Save question).
 
 <!-- Browsers and Accounts: what reads the page, drives it and keeps the way. The Vault's paragraphs follow under their own headings. -->
 
@@ -2413,13 +2413,13 @@ Browsers **reads the tab, drives it and decides whether it worked**; it holds no
 (`RecoveryPage`: its guard, its page lifetime and its document check, so a read of a page that changed under it fails instead of
 being believed):
 
-| The page is at                                                                     | The drive                                                                                                                                                                      |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| a username, password, login (both) or code step the reader is sure of              | `run.step(...)` with the boxes the reader proved; the Vault types and submits. Then it waits up to 20 seconds for the page to change. The same step again: `step` again.       |
-| "is it you", a consent screen, a box it cannot tell, an app access, a phone number | the owner's: `run.person(...)` and the tab is handed over as `browser_ask_owner` does; when it comes back the page is read again. Nothing is pressed or typed.                 |
-| a provider's "approve on your phone" view                                          | `run.person({ kind: 'phone', number })` with the number the push reader found (1 to 3 digits). The sign-in's own card shows it; **no separate phone card is raised** in a run. |
-| an account chooser, an error, "Continue with ...", "Stay signed in?"               | the ferret's: after the page settles, `run.yours(...)` gives the tab back, only once no typed secret stands in it. The next readable step takes it again.                      |
-| an address a value may not go to, a page it can't read                             | nothing is typed; the run ends (`stopped` before a value, `unclear` after).                                                                                                    |
+| The page is at                                                                     | The drive                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a username, password, login (both) or code step the reader is sure of              | `run.step(...)` with the boxes the reader proved; the Vault types and submits. Then it waits up to 20 seconds for the page to change. The same step again: `step` again.    |
+| "is it you", a consent screen, a box it cannot tell, an app access, a phone number | the owner's: `run.person(...)` and the tab is handed over as `browser_ask_owner` does; when it comes back the page is read again. Nothing is pressed or typed.              |
+| a provider's "approve on your phone" view                                          | `run.person({ kind: 'phone', number })` with the number the push reader found (1 to 3 digits). The same request shows it; **no separate phone request is raised** in a run. |
+| an account chooser, an error, "Continue with ...", "Stay signed in?"               | the ferret's: after the page settles, `run.yours(...)` gives the tab back, only once no typed secret stands in it. The next readable step takes it again.                   |
+| an address a value may not go to, a page it can't read                             | nothing is typed; the run ends (`stopped` before a value, `unclear` after).                                                                                                 |
 
 What the ferret is told when it has the tab back: "This page needs a press. If it asks to stay signed in or to trust this browser,
 choose No or Not now unless the owner said otherwise. Then wait again with `input_wait`." If the Vault says `closed` twice (a typed
@@ -2475,7 +2475,7 @@ so it opens nothing on the real site; a false page is the owner's to notice (the
 Both ends in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.
 
 1. **`browser_request_input` on a ferret's own page** (`daemon/tools/sign-in-doors.ts`, `SignInDoors.offer`). After the page is resolved
-   and before a card is raised, the reader reads the step. A run opens only if **all** hold: the reader is sure of the step; the page is
+   and before a request is raised, the reader reads the step. A run opens only if **all** hold: the reader is sure of the step; the page is
    in the shared profile (not incognito, not a secure ferret); the ferret's boxes are exactly the boxes the reader proved (a box named
    by `ref` cannot be proved, so it is today's call); the profile's login turn is free; and the Vault opens the run (it refuses a site
    where a page script ever ran, and one a saved account signs in to). The answer to the ferret carries the run's request id and one
@@ -2493,15 +2493,15 @@ is lost the run ends `stopped`. There is never more than one drive per tab.
 
 ### The owner's sign-in request
 
-One request from the first step to the Save question (`app/features/input/sign-in-card.tsx`, routed from `InputCard` when the request
-carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It draws `request.signIn` and decides nothing else.
+One request from the first step to the Save question (`SignInCard` in `app/features/input/`, routed from `InputCard` when the
+request carries `signIn`; its words and the reading of addresses are a file of their own in `app/lib/`). It draws `request.signIn` and decides nothing else.
 
 - **The address is always whole.** The head names the site the sign-in began at, and every field names the address THAT step goes
   to. It breaks after a dot, never inside a part (a hyphen is no place to break) and never with "…". A part longer than the line
   may break, and then the whole address stands once more below. A lock shows only at `https`; `http` on this computer shows none
   and says "not encrypted" in amber. A port that is not the usual one is part of the address. A name with foreign letters is shown
   as its letters and, on a line of its own, in its `xn--` form.
-- **Values stay in the fields' own DOM nodes until Send** (as `input-card.tsx`): the boxes are uncontrolled and keyed by field id,
+- **Values stay in the fields' own DOM nodes until Send** (as in `InputCard`): the boxes are uncontrolled and keyed by field id,
   so the request redrawing for a new step never touches a half typed value of the same box. Send is the ordinary deliver with the
   `observedDigest` the owner saw; the boxes are emptied at once and put back only when the daemon refused (nothing was taken). A
   page sent to the background empties them and says so.
@@ -2522,21 +2522,21 @@ carries `signIn`; words and address reading are `app/lib/sign-in-card.ts`). It d
 - On a phone the box and its button are brought into view when a box takes the focus and when the keyboard changes the visible
   area; a box that wakes up takes the focus only when the person types nowhere else.
 
-The saved-account request ("all fields", "Use automatically") is not this card.
+The saved-account request ("all fields", "Use automatically") is not this one.
 
 ### Accounts keeps the way
 
 `state/accounts/sign-in-ways.json` (mode `0600`, `format: 1`, read through the kernel's state store like Accounts' other files) holds **one
 way per exact start origin**: the steps as origins and kinds (and where a code came from), with `learnedAt` and `workedAt`. At most 200;
 the one that worked longest ago goes out. It holds no path, query, username or page text, and no ferret tool or route reads or writes it
-in part 1 (the Vault's `way`, `keepWay` and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a
+(the Vault's `way`, `keepWay` and `forgetWay` on `input.saved` do). A file that cannot be read means **no ways**, never a
 refused sign-in, and it is **never written over**: `keepWay` and `forgetWay` raise and the Vault drops the lesson, as for the other
 Accounts files. `account_hint` does not say that a way exists.
 
-### Terminals keep today's cards
+### Terminals keep today's requests
 
 A terminal sign-in is not one request. A terminal has no page for the daemon to read twice and no address to compare, so none of the five
-facts can be seen; its password prompt, its device code and its `sudo` stay today's cards, exactly. The later step that could change this
+facts can be seen; its password prompt, its device code and its `sudo` stay today's requests, exactly. The later step that could change this
 is the person's own "It worked" in place of the proof.
 
 ## Honest limits
