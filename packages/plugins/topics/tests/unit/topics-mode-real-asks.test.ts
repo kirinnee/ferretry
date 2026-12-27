@@ -3,8 +3,8 @@ import asks from '@ferretry/core-asks/daemon';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
-import { FakeGate } from '@ferretry/core-gate/contract/testing';
-import { ferret, owner, testHost, type TestHost } from '@ferretry/kernel/testing';
+import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { testHost, type TestHost } from '@ferretry/kernel/testing';
 import topics from '../../daemon/index.ts';
 
 /**
@@ -18,18 +18,30 @@ const topicOf = (title: string) => ({
   topic: { title, premise: 'The owner asked how it goes on.', context: '', tabs: [] },
 });
 
+/** Who calls: a ferret with its own token, else the owner at the machine. The routes read it from this standing and nowhere else. */
+const CALLER = 'x-test-ferret';
+const gate = new StandInAdmission(request => {
+  const by = request.headers.get(CALLER);
+  return by === null ? ownerStanding() : ferretStanding(by as FerretId);
+});
+
 let host: TestHost;
 beforeAll(async () => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: LEAD });
   ferrets.add({ id: OTHER });
-  host = await testHost({ plugins: [asks, topics], fakes: { gate: new FakeGate(), ferrets }, everyDirectory: true });
+  host = await testHost({ plugins: [asks, topics], gate, fakes: { gate: new FakeGate(), ferrets }, everyDirectory: true });
 });
 afterAll(async () => await host.stop());
 
-const press = async (enabled: boolean, as = owner()) => await host.request('PATCH', SWITCH, { as, body: { enabled } });
+/** Every write names its request, as the app and `fy` do. */
+const write = (by?: FerretId) => ({
+  headers: { 'x-fy-request-id': crypto.randomUUID(), ...(by === undefined ? {} : { [CALLER]: by }) },
+});
+const press = async (enabled: boolean, by?: FerretId) =>
+  await host.request('PATCH', SWITCH, { ...write(by), body: { enabled } });
 const newTopic = async (title: string, by: FerretId = LEAD) =>
-  await host.request('POST', '/v1/topics', { as: ferret(by), body: topicOf(title) });
+  await host.request('POST', '/v1/topics', { ...write(by), body: topicOf(title) });
 
 describe('one ferret\u2019s Topics switch, through the real Asks', () => {
   test('off: its new topic is refused, another ferret\u2019s is made; on again: it is made', async () => {
@@ -70,7 +82,7 @@ describe('one ferret\u2019s Topics switch, through the real Asks', () => {
     await press(false);
     expect(await word()).toEqual(['ask', false]);
     // A ferret cannot give itself the right back.
-    expect((await press(true, ferret(LEAD))).status).toBe(403);
+    expect((await press(true, LEAD)).status).toBe(403);
     expect(await word()).toEqual(['ask', false]);
     await press(true);
     expect(await word()).toEqual(['own', true]);
