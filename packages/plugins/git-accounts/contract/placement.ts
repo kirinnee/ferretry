@@ -24,6 +24,14 @@ export const GitPlacementRequestSchema = z
     folder: z.string().min(1).max(4096).optional(),
     /** The GitHub ids the person ticked (the list's `id`); empty = only the facts for the whole list. */
     ids: z.array(z.number().int().positive()).max(GIT_COPY_MAX_QUEUED),
+    /**
+     * TICKS AT TWO ACCOUNTS. The page asks, and presses, once PER ACCOUNT. `alsoTicked` is how many MORE repositories are ticked at OTHER
+     * accounts for the same base. More than 0 means own-folder, never straight-in (straight in only when ticked here + `alsoTicked` is 1).
+     * Two repositories of one name are settled over both: the daemon decides the folder names at press time from what is on the disk AND
+     * the names the other account's queued or running copies will use, compared as the disk does. The SECOND press gets its new name
+     * through the 409 (`extra.placement`), the page shows it, and nothing is copied under a name that was not shown.
+     */
+    alsoTicked: z.number().int().min(0).max(1000).optional(),
   })
   .refine(request => (request.project === undefined) !== (request.folder === undefined), {
     message: 'name the project OR the folder, never both and never none',

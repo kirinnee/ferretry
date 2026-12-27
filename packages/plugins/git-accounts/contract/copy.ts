@@ -32,8 +32,15 @@ export const GIT_COPY_WORDS = {
 /** The 409 of a copy press whose placement changed since it was shown: `extra.placement` carries the new `GitPlacement`. */
 export const GIT_COPY_CODES = { placementChanged: 'placement_changed' } as const;
 
+/**
+ * WHAT COUNTS AS CHANGED (the 409). The press works the placement out again and compares ONLY what the person was promised: `base`,
+ * `mode`, and for each ticked id its `path`, `folderName`, `why` and `nowCalled`; and `key.present` and `laterUses` only when they get WORSE
+ * (a key would now be added that was not said, or a different account would be used later). NOT `freeKb` and NOT `facts.taken`: a foreign
+ * folder that turns up in the base, or the free room moving, is no change for a row and the press goes through. A changed answer is 409
+ * (`GIT_COPY_CODES.placementChanged`) with the new `GitPlacement` in `extra.placement`; nothing was linked or copied.
+ */
 export const GitCopyRequestSchema = GitPlacementRequestSchema.safeExtend({
-  /** The exact answer shown before the press. A changed destination answers 409 with the new `extra.placement`. */
+  /** The exact answer shown before the press. */
   placement: GitPlacementSchema,
 });
 export type GitCopyRequest = z.infer<typeof GitCopyRequestSchema>;
@@ -41,6 +48,11 @@ export type GitCopyRequest = z.infer<typeof GitCopyRequestSchema>;
 export const GitCopyJobSchema = z.strictObject({
   id: z.uuid(),
   repositoryId: z.number().int().positive(),
+  /**
+   * The project this copy belongs to: the request's own, or, in the setup (`folder`), the project this tick became (each tick is a project of
+   * its own). Absent while a setup tick has no project yet. The setup may be refused in words until round 3; the shape holds it.
+   */
+  project: z.string().min(1).max(200).optional(),
   /**
    * next: "Next. Copies run one at a time, at most 100 per project."
    * copying: "Copying. Do not work in this folder until the copy is done."
@@ -61,11 +73,14 @@ export const GitCopyJobSchema = z.strictObject({
 export type GitCopyJob = z.infer<typeof GitCopyJobSchema>;
 
 /**
- * A GET answers `jobs: []` with `words` when nothing is running or kept for the project. A press whose placement changed is
+ * A GET answers ALL the jobs of the project whatever account asked (a page with two accounts never sees half), or `jobs: []` with `words`
+ * when nothing is running or kept. After a restart the DAEMON looks at the project's folder once, at the first read after boot, only
+ * for part folders named `.fy-copy-*`, and says each as `GIT_COPY_WORDS.halfCopied(place)` in `words`; nothing is deleted. A press whose placement changed is
  * refused with 409 (code `GIT_COPY_CODES.placementChanged`) and the new `GitPlacement` is in `extra.placement`.
  */
 export const GitCopyAnswerSchema = z.strictObject({
-  project: z.string().min(1).max(200),
+  /** The project the answer is about (the project case only; the setup's answer has none: each job names its own `project`). */
+  project: z.string().min(1).max(200).optional(),
   jobs: z.array(GitCopyJobSchema).max(GIT_COPY_MAX_QUEUED),
   /** Also says when an existing project's account remains linked after failures, with how to take it off. */
   words: z.string().min(1).max(1000),
