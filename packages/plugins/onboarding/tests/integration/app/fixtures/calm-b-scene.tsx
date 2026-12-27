@@ -2,7 +2,7 @@
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { ExpressFlow } from '../../../../app/features/express/express-flow.tsx';
-import { helloMachine } from '../../../fixtures/express-machine.ts';
+import { helloMachine } from './express-machine.ts';
 
 document.documentElement.dataset.theme = new URLSearchParams(window.location.search).get('theme') ?? 'studio-light';
 sessionStorage.setItem(
