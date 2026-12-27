@@ -8,10 +8,15 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { PullsClient } from '../../lib/client.ts';
 import { overviewStoreOf, type ReadMode, type Reading } from './overview-store.ts';
 
-export function useStoredOverview(client: PullsClient, mode: ReadMode): { reading: Reading; refresh: () => void } {
+export function useStoredOverview(
+  client: PullsClient,
+  mode: ReadMode,
+  /** The project this screen shows, so the daemon looks at its repositories first. */
+  project?: string,
+): { reading: Reading; refresh: () => void } {
   const store = overviewStoreOf(client);
   const visible = useDocumentVisible();
-  useEffect(() => (visible ? store.retain(mode) : undefined), [store, visible, mode]);
+  useEffect(() => (visible ? store.retain(mode, project) : undefined), [store, visible, mode, project]);
   const reading = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   return { reading, refresh: store.refresh };
 }

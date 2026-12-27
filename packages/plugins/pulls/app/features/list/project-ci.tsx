@@ -49,7 +49,7 @@ export function ProjectRuns({
 }: Props & { readonly onNavigate: (to: string) => void; readonly nowMs?: number }) {
   // A tab the person opened keeps its last good rows across tab changes, reads only while it is open and visible, and is an
   // active screen: it reads the one kept overview, and keeps the watch at its faster pace like the PR screens.
-  const { reading } = useStoredOverview(client, 'active');
+  const { reading } = useStoredOverview(client, 'active', project);
   const hrefOf = useScreenHref();
   const now = useNow(nowMs);
   // Which commit rows are open in place (a press opens one; a second press closes it).

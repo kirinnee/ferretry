@@ -618,7 +618,7 @@ describe("a project's accounts and repositories", () => {
     expect(paths).toEqual(saved.map(repo => repo.path));
     expect(partial.ok && partial.value.repos?.at(-1)).toEqual({ path: name(MAX_PROJECT_REPOS - 1), account: 'work' });
     // room left: new ones are admitted after the saved ones
-    await registry.recordRepos(id, saved.slice(0, 40), true);
+    await registry.recordRepos(id, saved.slice(0, MAX_PROJECT_REPOS - 10), true);
     const room = await registry.recordRepos(id, fresh, false);
     expect(room.ok && room.value.repos).toHaveLength(MAX_PROJECT_REPOS);
     expect(room.ok && room.value.repos?.map(repo => repo.path)).toContain('a9');

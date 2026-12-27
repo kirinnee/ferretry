@@ -41,7 +41,7 @@ describe('repos model', () => {
     expect(truncationNote('time')).toBe(
       'Stopped early because the scan ran out of time. Repos in folders not reached may be missing.',
     );
-    expect(truncationNote('repos')).toContain('first 50');
+    expect(truncationNote('repos')).toContain('first 500');
     expect(truncationNote('refused')).toContain('could not be read');
     expect(truncationNote(undefined)).toBeUndefined();
     expect(containedNote(ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'zinc' }))).toBe(

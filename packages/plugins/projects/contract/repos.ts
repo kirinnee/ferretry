@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 /** The most accounts one project links, and the most REPOSITORIES one scan answers (checkouts of one repository count once). */
 export const MAX_PROJECT_ACCOUNTS = 32;
-export const MAX_PROJECT_REPOS = 50;
+export const MAX_PROJECT_REPOS = 500;
 
 /** The code hosts a repository can be recognised on: the one list in `@ferretry/std`, shared with git-accounts (neither contract may import the other). */
 export type { GitProvider };
@@ -97,7 +97,7 @@ export const ProjectRepoSchema = z.strictObject({
 export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 
 /** The most repositories from elsewhere one project keeps. */
-export const MAX_EXTRA_REPOS = 50;
+export const MAX_EXTRA_REPOS = 500;
 
 /**
  * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
