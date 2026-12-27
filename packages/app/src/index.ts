@@ -132,6 +132,7 @@ export {
   expectRequestOnScreen,
   holdRequestOnScreen,
   isRequestOnScreen,
+  heldReleaseCount,
   useRegisterRequestKind,
   settleRequestComing,
   useRequestComing,

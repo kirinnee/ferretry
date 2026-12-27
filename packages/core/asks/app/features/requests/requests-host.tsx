@@ -28,7 +28,7 @@
  *   ask waits in Needs you with its count, and the window may open when the page goes. A window already open stays. What the
  *   owner presses (a tap, `openRequest`, Next) for another ask opens it as today.
  * - AFTER A SEND, NO WINDOW BY ITSELF. Once a request of this machine was sent from its window (`settle`), or a request a page
- *   drew has left that page (sent there, or the owner went on), no other request opens a window by itself any more: it waits in
+ *   HELD has been let go (sent there, or the owner went on), no other request opens a window by itself any more: it waits in
  *   Needs you until the owner opens it (a tap, `openRequest`, Next). A second window opening, empty, at the very place of the
  *   first sends a password typed again to the OTHER ferret's terminal.
  * - A STALE CARD (older than the kind says) is observed by its kind the moment it opens, and then read again.
@@ -45,6 +45,7 @@ import {
   type BackgroundViewProps,
   type RequestCard,
   type RequestKind,
+  heldReleaseCount,
   isRequestOnScreen,
   publishRequestCards,
   useLockedDaemons,
@@ -103,8 +104,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     alive: true,
     // The card the window last showed: it stays while a page starts to draw a different request.
     shownKey: undefined as string | undefined,
-    // The asks the page drew at the last read: one that leaves it was sent there, or the owner went on.
-    drawn: new Set<string>() as ReadonlySet<string>,
+    // How many held requests pages had let go of at the last read: more now means one was sent there, or the owner went on.
+    released: heldReleaseCount(daemon),
     // Set by Next: the card chosen next is the owner's pick.
     ownerStep: false,
   });
@@ -229,12 +230,13 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const onScreen = useRequestsOnScreen(daemon);
   useEffect(() => {
     const now = live.current;
-    // A request the page drew has left it: nothing else opens a window by itself from here on.
-    if ([...now.drawn].some(ask => !onScreen.has(ask))) setAfterSend(true);
-    now.drawn = onScreen;
+    // A request a page HELD has been let go: nothing else opens a window by itself from here on.
+    const released = heldReleaseCount(daemon);
+    if (released > now.released) setAfterSend(true);
+    now.released = released;
     now.onScreen = onScreen;
     publish();
-  }, [onScreen, publish]);
+  }, [onScreen, publish, daemon]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
