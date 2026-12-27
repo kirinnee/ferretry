@@ -314,7 +314,7 @@ describe('the Requests modal', () => {
       await settle();
       expect(dialogs()).toBe(0);
       expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
-      expect(bar()?.textContent).toContain('Card a waits');
+      expect(bar()?.textContent).toContain('Card a');
       await openBar();
       expect(shown()).toBe('a');
       expect(bar()).toBeNull();
@@ -483,10 +483,10 @@ describe('the Requests modal', () => {
         // B (A2) is coming on this machine, so no bar and no window for it meanwhile; A1 drawn on ANOTHER machine holds
         // nothing back here: A waits in the bar.
         expect(shown()).toBeNull();
-        expect(bar()?.textContent).toContain('Card a waits');
+        expect(bar()?.textContent).toContain('Card a');
         leave();
         await settle();
-        expect(bar()?.textContent).toContain('2 wait');
+        expect(bar()?.textContent).toContain('2 requests wait for you');
         await openBar();
         expect(shown()).toBe('a');
       } finally {
@@ -888,7 +888,7 @@ describe('the quiet bar and what was put off', () => {
     try {
       await settle();
       expect(document.body.querySelectorAll('[data-requests-bar]')).toHaveLength(1);
-      expect(bar()?.textContent).toContain('3 wait');
+      expect(bar()?.textContent).toContain('3 requests wait for you');
       expect(bar()?.getAttribute('role')).toBe('status');
       expect(dialogs()).toBe(0);
       await openBar();
@@ -940,7 +940,7 @@ describe('the quiet bar and what was put off', () => {
       // A new request brings the bar back.
       await interact(() => world.raise(card('b')));
       await settle();
-      expect(bar()?.textContent).toContain('Card b waits');
+      expect(bar()?.textContent).toContain('Card b');
       // The put-away one is settled: what was kept for it is forgotten.
       await interact(() => world.drop('a'));
       await settle();
@@ -960,7 +960,7 @@ describe('the quiet bar and what was put off', () => {
       expect(bar()).toBeNull();
       await interact(() => world.raise(card('b')));
       await settle();
-      expect(bar()?.textContent).toContain('Card b waits');
+      expect(bar()?.textContent).toContain('Card b');
       await openBar();
       expect(shown()).toBe('b');
     } finally {
@@ -983,7 +983,7 @@ describe('the quiet bar and what was put off', () => {
       release();
       await settle();
       expect(dialogs()).toBe(0);
-      expect(bar()?.textContent).toContain('Card a waits');
+      expect(bar()?.textContent).toContain('Card a');
     } finally {
       await mounted.unmount();
     }
@@ -1026,7 +1026,7 @@ describe('the quiet bar and what was put off', () => {
       release();
       await settle();
       expect(dialogs()).toBe(0);
-      expect(bar()?.textContent).toContain('2 wait');
+      expect(bar()?.textContent).toContain('2 requests wait for you');
     } finally {
       await mounted.unmount();
     }
