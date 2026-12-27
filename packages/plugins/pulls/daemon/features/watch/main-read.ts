@@ -33,7 +33,7 @@ type Reader = Pick<GithubClient, 'get'>;
 
 /** How many runs and commits are kept per repository. */
 export const MAX_RUNS = 30;
-export const MAX_COMMITS = 5;
+const MAX_COMMITS = 5;
 /** The branch name and the newest release are asked at most this often (they rarely move). */
 export const SLOW_EVERY_MS = 5 * 60_000;
 const URL_OK = /^https:\/\/[^\s]{1,480}$/u;
@@ -186,7 +186,7 @@ export async function readMain(
 }
 
 /** The default branch's name and the newest release: the two slow facts, asked together at most every {@link SLOW_EVERY_MS}. */
-export async function readSlow(
+async function readSlow(
   github: Reader,
   scope: RepoScope,
   at: string,
