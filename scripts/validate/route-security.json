@@ -4206,6 +4206,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/projects/:id/files/content",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "filesystem",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/projects/:id/files/status",
       "minimum": "operator",
       "caller": "person",

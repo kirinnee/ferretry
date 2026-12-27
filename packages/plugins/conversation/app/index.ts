@@ -11,6 +11,7 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import {
   CONVERSATION_ADD_TO_CHAT_HOOK,
+  CONVERSATION_KEEP_WORDS_HOOK,
   CONVERSATION_DEVICE_OUTBOX_HOOK,
   CONVERSATION_ENQUEUE_SEND_HOOK,
   CONVERSATION_FOLLOW_FERRET_HOOK,
@@ -19,6 +20,7 @@ import {
 import { CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK } from '../contract/reference-proof.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
+import { keepWordsFor } from './composer/keep-words-hook.ts';
 import { forgetAttachmentShelves } from './composer/attachment-shelf.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
 import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
@@ -127,6 +129,8 @@ export default provideToShell(
     // S15: the shared "Add to chat" any surface calls (Board's cards today), over this plugin's own daemon.
     hooks: {
       [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
+      // Words at the end of a ferret's own unsent words, safe against a draft that is read a moment after its box is drawn (Projects' Ask a ferret).
+      [CONVERSATION_KEEP_WORDS_HOOK]: ({ daemon }) => keepWordsFor(daemon),
       // `%attachment:<id>/<name>`: proved by the list of the ferret's stored files, shown by the file's own name, opened beside the chat.
       [CONVERSATION_REFERENCE_PROOF_ATTACHMENT_HOOK]: ({ client, daemon }) => attachmentProof(client, daemon),
       // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).

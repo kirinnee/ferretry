@@ -96,12 +96,18 @@ export const implementProjects = (
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
-      const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
-        // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
-        // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
-        const summary = await ferretsPort()?.get(ferret as FerretId);
-        return summary?.folder;
-      });
+      const files = filesRoutes(
+        kernel,
+        registry,
+        fileIndex,
+        async ferret => {
+          // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
+          // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
+          const summary = await ferretsPort()?.get(ferret as FerretId);
+          return summary?.folder;
+        },
+        () => ferretsPort(),
+      );
       const audited = {
         record: () => {
           const gate = uses.gate.current();
