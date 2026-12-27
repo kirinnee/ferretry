@@ -304,7 +304,7 @@ export default implementDaemon(manifest, {
           )),
       },
     });
-    // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
+    // The topic object's six routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
       topicRoutes(

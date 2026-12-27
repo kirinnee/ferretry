@@ -141,6 +141,10 @@ export function topicRoutes(
         }),
       );
     }),
+    'GET /v1/topic-cards': guarded(async call => {
+      const ferret = queryValue(call.request, 'ferret');
+      return jsonResponse(await service.topicCards('asks', ferret === undefined ? {} : { ferret }));
+    }),
     'GET /v1/topics/:id': guarded(async call => {
       const read = await service.readTopic(pathId(call) as never, { existing: existing(call) });
       return read === undefined ? notThere() : jsonResponse(read);
