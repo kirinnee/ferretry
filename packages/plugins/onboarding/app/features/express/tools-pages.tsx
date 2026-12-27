@@ -194,14 +194,11 @@ export function LinePage({
 export function LookingPage({
   onBack,
   failed,
-  trying,
   onTry,
 }: {
   readonly onBack: () => void;
   /** The read is over and gave nothing: the page says so and offers one more read, never "Looking" for ever. */
   readonly failed: boolean;
-  /** One more read is on its way: the page says it is looking again. */
-  readonly trying: boolean;
   readonly onTry: () => void;
 }): ReactNode {
   return (

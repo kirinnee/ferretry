@@ -406,7 +406,6 @@ function Ask({
       <LookingPage
         onBack={back}
         failed={tools.settled && view === undefined && !trying}
-        trying={trying}
         onTry={() => {
           setTrying(true);
           void refresh().finally(() => setTrying(false));
