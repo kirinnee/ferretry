@@ -608,3 +608,32 @@ describe('a missing tool whose card says it is here', () => {
     }
   });
 });
+
+describe('no open row is ever empty (sign-in page true, way 1: leave a row and come back)', () => {
+  const click = (key: string) =>
+    interact(() => must(view?.container.querySelector<HTMLElement>(`[data-choice="${key}"] input`), key).click());
+
+  it('RED 1: open another row and come back: the first row draws its sign-in again, not nothing', async () => {
+    await mountPage();
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
+    await click('codex');
+    expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
+    await click('claude-code');
+    expect(view?.container.querySelector('[data-fake-flow="claude-code:sign-in"]')).not.toBeNull();
+    await click('codex');
+    expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
+  });
+});
+
+describe('no open row is ever empty (way 2: the command answer has not come)', () => {
+  it('RED 2: a machine tool whose command answer never comes still says something in its open box', async () => {
+    await mountPage({
+      tools: [AGY],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: () => new Promise<string | undefined>(() => undefined),
+    });
+    await settle();
+    const detail = view?.container.querySelector('[data-sign-in-detail="antigravity"]');
+    expect(detail?.textContent ?? '').not.toBe('');
+  });
+});
