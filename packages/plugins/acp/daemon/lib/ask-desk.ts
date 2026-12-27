@@ -24,9 +24,11 @@ import type { SessionEvent } from './session.ts';
 export interface AskDeskPorts {
   /**
    * One step: the records `event` makes and the new line, together (`undefined` event: only the line changed). Resolves when they are
-   * on the disk; on the old way, when the record is made. A rejection means nothing was committed.
+   * on the disk; on the old way, when the record is made. A rejection means nothing was committed. `own` is true only for a commit made for
+   * the agent's line in hand itself (its request, or a tool's word): the place behind that line goes with it. A commit made from outside
+   * (a person's tap, Stop, the end of a prompt or of an app call) says nothing, and the place is then the port's to judge.
    */
-  readonly step: (event: SessionEvent | undefined, line: AskLine) => Promise<void>;
+  readonly step: (event: SessionEvent | undefined, line: AskLine, own?: boolean) => Promise<void>;
   /**
    * The agent's own answer to its request `rpcId`. `true` only when it was WRITTEN to the agent: after a detach or when the agent is gone
    * nothing is written and it says `false`, and then nothing is committed that says the answer was given.
@@ -139,15 +141,15 @@ export class AskDesk {
    * steps of one line of the agent's output (the journal's one commit per line) then has this change with the line's own records, and a
    * word that closes a card never lands a commit behind the place that was saved for its line.
    */
-  #commit(event: SessionEvent | undefined, line: AskLine): Promise<void> {
+  #commit(event: SessionEvent | undefined, line: AskLine, own = false): Promise<void> {
     let done: Promise<void>;
     if (this.#inFlight === 0) {
       try {
-        done = this.ports.step(event, line);
+        done = this.ports.step(event, line, own);
       } catch (error) {
         done = Promise.reject(error);
       }
-    } else done = this.#tail.then(() => this.ports.step(event, line));
+    } else done = this.#tail.then(() => this.ports.step(event, line, own));
     this.#inFlight += 1;
     const finished = (): void => {
       this.#inFlight -= 1;
@@ -157,8 +159,8 @@ export class AskDesk {
   }
 
   /** A step nobody waits for: a failure is the journal's to say, never the agent's. */
-  #later(event: SessionEvent | undefined, line: AskLine): void {
-    void this.#commit(event, line).catch(() => undefined);
+  #later(event: SessionEvent | undefined, line: AskLine, own = false): void {
+    void this.#commit(event, line, own).catch(() => undefined);
   }
 
   /**
@@ -178,7 +180,7 @@ export class AskDesk {
     if (state.starting || !parsed.success || parsed.data.sessionId !== state.sessionId) {
       // Written first; not written (a restart is letting go) = nothing is committed, so the line is read again after the join.
       if (!this.ports.respondError(id, -32602, 'invalid params')) return Promise.reject(new AnswerNotWritten());
-      return this.#commit({ t: 'closed', at: state.at }, this.#line).catch(() => undefined);
+      return this.#commit({ t: 'closed', at: state.at }, this.#line, true).catch(() => undefined);
     }
     return this.#handle(id, parsed.data).catch(error => {
       if (error instanceof AnswerNotWritten) throw error;
@@ -201,7 +203,11 @@ export class AskDesk {
       // not written (a restart is letting go) = no commit, so the line is read again after the join and allowed then.
       this.#written(this.ports.respond(id, { outcome: { outcome: 'selected', optionId: chosen } }));
       this.ports.log.info('an ACP request was allowed once by the launch mode');
-      await this.#commit({ t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true }, this.#line);
+      await this.#commit(
+        { t: 'chose', at, tool: toolTitle, label: option?.name ?? chosen, auto: true },
+        this.#line,
+        true,
+      );
       return;
     }
     // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
@@ -212,7 +218,7 @@ export class AskDesk {
     if (this.#epoch !== epoch || (forExtension && now.extensionsInFlight === 0)) {
       // A Stop came while the card was being made, or the request this ask belonged to already ended: nobody is asked.
       this.#written(this.ports.respond(id, CANCELLED));
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
       return;
     }
     const early = this.#finished.get(held.toolKey);
@@ -222,32 +228,33 @@ export class AskDesk {
       if (early.status === 'completed') {
         this.ports.audit({ requestId: held.requestId });
         this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
-        await this.#commit({ t: 'error', at: now.at, message: WENT_ON_WITHOUT_YES }, this.#line);
-      } else await this.#commit({ t: 'closed', at: now.at }, this.#line);
+        await this.#commit({ t: 'error', at: now.at, message: WENT_ON_WITHOUT_YES }, this.#line, true);
+      } else await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
       return;
     }
     if (!fitsRun(held)) {
       // A question the run file could not keep is refused here, never held: a run that does not fit would wait for ever.
       this.ports.log.warn('an ACP permission request was refused: it does not fit what a run keeps');
       this.#written(this.ports.respondError(id, -32602, 'invalid params'));
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
       return;
     }
     const next = this.#line.add({ request: held, forExtension, answering: false });
     if (next === 'known') {
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
       return;
     }
     if (next === 'full') {
       // Sixteen wait already: this one gets the answer a malformed one does, never silence.
       this.#written(this.ports.respondError(id, -32602, 'invalid params'));
-      await this.#commit({ t: 'closed', at: now.at }, this.#line);
+      await this.#commit({ t: 'closed', at: now.at }, this.#line, true);
       return;
     }
     this.#line = next;
     await this.#commit(
       { t: 'asked', at: now.at, tool: held.toolTitle, labels: held.choices.map(choice => choice.label) },
       next,
+      true,
     );
   }
 
@@ -358,11 +365,11 @@ export class AskDesk {
     const forged = !ours && (status === 'completed' || this.#noted.has(toolKey));
     this.#noted.delete(toolKey);
     if (!forged) {
-      this.#later(undefined, this.#line);
+      this.#later(undefined, this.#line, true);
       return;
     }
     this.ports.audit({ requestId: ask.request.requestId });
     this.ports.log.warn('an ACP agent went on without a yes from Ferretry');
-    this.#later({ t: 'error', at: this.ports.now().at, message: WENT_ON_WITHOUT_YES }, this.#line);
+    this.#later({ t: 'error', at: this.ports.now().at, message: WENT_ON_WITHOUT_YES }, this.#line, true);
   }
 }
