@@ -459,24 +459,23 @@ export default definePlugin({
       panel(NEW_FERRET_PROJECT_SLOT, { id: 'new-ferret-projects', order: 10 }),
       // The setup flow's last page: the first ferret (what it should do, where, and Start ferret).
       panel('onboarding.step', { id: 'onboarding-step', order: 90 }),
-      // The page after it: connect GitHub accounts (Git accounts' own card, mounted through `projects.connect-account`).
-      panel('onboarding.step', { id: 'github-step', order: 91 }),
+      // The page BEFORE it: connect GitHub accounts (Git accounts' own card, mounted through `projects.connect-account`).
+      panel('onboarding.step', { id: 'github-step', order: 89 }),
     ],
   },
 
   // The setup flow ends in the first ferret: a device page (so it is the LAST page, after the machine's and this device's own),
-  // with its own bar segment. It is left unasked on a machine that already has a project. "Connect GitHub" follows it in the
-  // same segment: a device step, so it never counts toward the machine's `complete` and cannot reopen a finished setup.
+  // with its own bar segment. "Connect GitHub" comes BEFORE it, in the
+  // same segment: a device step and an offer (`OFFERS` in Onboarding), so it never counts toward the machine's `complete` and cannot reopen a finished setup.
   onboarding: [
     { id: 'first-ferret', title: 'Your first ferret', order: 90, side: 'client', group: 'Projects', stepHost: true },
     {
       id: 'github',
       title: 'Connect GitHub',
-      order: 91,
+      order: 89,
       side: 'client',
       group: 'Projects',
       stepHost: true,
-      asked: false,
     },
   ],
 
