@@ -1,4 +1,5 @@
 import { PrintKeeper } from '../speaker/keep.ts';
+import { createPace } from './pace.ts';
 import { KeptStore } from './kept.ts';
 
 /** How long a ferret's last announced session stands without a spoken turn: past it the next voice mode tells the ferret afresh. */
@@ -19,6 +20,8 @@ export class StreamRegistry {
   readonly kept = new KeptStore();
   /** The speaker print of a stream that ended, kept for its voice-mode session's next stream (in memory, 10 minutes). */
   readonly prints = new PrintKeeper();
+  /** How fast the reply voice has made speech in this daemon run, shared by every stream (`pace.ts`): a call opens knowing it. */
+  readonly pace = createPace();
   /** Per ferret, the voice-mode session it was last told about and until when that stands. */
   private readonly announced = new Map<string, { readonly session: string; readonly until: number }>();
 

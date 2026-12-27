@@ -20,6 +20,7 @@ import {
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
+import { createPace, type Pace } from './pace.ts';
 import { EchoMemory, type OverReplyDrop, overReplyDrop } from './echo-memory.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
@@ -154,6 +155,11 @@ export interface ReplyOutHost {
    * follows goes on as ever, so the unit's shape and the downlink's cadence do not change; only the wait of up to 200 ms does).
    */
   readonly soundReady?: () => void;
+  /**
+   * How fast the reply voice has been making speech (`pace.ts`), shared by the streams of one daemon so a call opened on a voice already
+   * known to be slower than speech starts as it must. Absent: this stream measures for itself.
+   */
+  readonly pace?: Pace;
 }
 
 export class ReplyOut {
@@ -206,7 +212,12 @@ export class ReplyOut {
   /** How many lines were made whole and queued: the stream's end log says it. */
   private made = 0;
 
-  constructor(private readonly host: ReplyOutHost) {}
+  /** The measured speed of the voice: a voice slower than speech makes a line whole before it plays ({@link speakPieces}). */
+  private readonly pace: Pace;
+
+  constructor(private readonly host: ReplyOutHost) {
+    this.pace = host.pace ?? createPace();
+  }
 
   /** Hears the person cutting the reply off (a hush with a cut). Returns how to stop. */
   onCut(listener: () => void): () => void {
@@ -713,18 +724,32 @@ export class ReplyOut {
     const lineTotal = pieces.join(' ').length;
     let held: LineCaption | undefined;
     let heldText = '';
+    // A voice slower than speech (measured, `pace.ts`) never plays a line in pieces: every piece's sound waits here until the last is made,
+    // and the line goes down whole. Faster than speech: each piece goes down as it is made, as ever.
+    const waiting: Outgoing[] = [];
+    let holding = this.pace.slow() === true;
+    let queued = false;
+    const put = (sound: Outgoing): void => {
+      if (holding) waiting.push(sound);
+      else {
+        this.queueSound(sound);
+        queued = true;
+      }
+    };
     for (const [index, piece] of pieces.entries()) {
       if (index > 0 && this.congested()) await this.room(hushes);
       let made: Awaited<ReturnType<typeof reply.speak>>;
       try {
         made = await reply.speak(piece);
       } catch (error) {
-        this.speakFailed(hushes, id, index, codeOf(error));
+        this.speakFailed(hushes, id, queued ? index : 0, codeOf(error));
         return;
       }
       if (this.host.ended() || hushes !== this.hushes) return;
       if (this.dropped.has(id)) return;
       const samples = toInt16(made.samples);
+      this.pace.note(made.speakMs, (samples.length / SECOND) * 1000);
+      holding ||= this.pace.slow() === true;
       // Milliseconds and counts only: what was said never reaches a log.
       this.host.log.info('voice.stream.spoke', {
         stream: this.host.streamId,
@@ -741,12 +766,12 @@ export class ReplyOut {
       carry = joined.slice(whole);
       // The FIRST piece of a line is encoded in two parts, its first second alone, so its first sound does not wait for the rest of
       // the piece to be encoded (55 to 180 ms measured). The second part has four ticks (800 ms) to be ready: it takes far less.
-      const head = index === 0 && whole >= FIRST_HEAD_SAMPLES * 2 ? FIRST_HEAD_SAMPLES : whole;
+      const head = index === 0 && !holding && whole >= FIRST_HEAD_SAMPLES * 2 ? FIRST_HEAD_SAMPLES : whole;
       let packets: Uint8Array[] = [];
       try {
         if (head > 0) packets = await this.host.encode(joined.subarray(0, head));
       } catch (error) {
-        this.speakFailed(hushes, id, index, codeOf(error));
+        this.speakFailed(hushes, id, queued ? index : 0, codeOf(error));
         return;
       }
       if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
@@ -770,8 +795,8 @@ export class ReplyOut {
       if (whole > 0 || last) {
         const said = heldText;
         // Nothing queued and nothing playing: this is the first sound after a silence, so it does not wait for the tick.
-        const early = index === 0 && this.outgoing.length === 0 && !this.playingNow();
-        this.queueSound({
+        const early = index === 0 && !holding && this.outgoing.length === 0 && !this.playingNow();
+        put({
           id,
           packets,
           samples: head,
@@ -794,9 +819,15 @@ export class ReplyOut {
           return;
         }
         if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
-        this.queueSound({ id, packets: rest, samples: whole - head, at: 0, last });
+        put({ id, packets: rest, samples: whole - head, at: 0, last });
       }
-      if (last) this.made += 1;
+      if (last) {
+        // The line is whole: what waited goes down now, in order. Its first sound after a silence does not wait for the tick.
+        const early = waiting.length > 0 && this.outgoing.length === 0 && !this.playingNow();
+        for (const sound of waiting.splice(0)) this.queueSound(sound);
+        if (early) this.host.soundReady?.();
+        this.made += 1;
+      }
     }
   }
 

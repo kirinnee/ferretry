@@ -16,6 +16,7 @@ import {
   downlinkUnitBytesOf,
 } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
+import { createPace } from '../../../daemon/lib/stream/pace.ts';
 import type { PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { PacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
 import { silentMic } from '../../../app/lib/stream/mic-source.ts';
@@ -56,6 +57,10 @@ interface Fake {
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
   failOn?: string;
+  /** Work (ms) the voice spends on a text: default 100. A test sets it to say how fast the voice is against its own speech. */
+  speakMsOf?: (text: string) => number;
+  /** From the call with this index (0 is the first) the voice waits for `until` before it answers. */
+  gateFrom?: { readonly call: number; readonly until: Promise<void> };
   /** Samples a character takes (default 1,600: a tenth of a second). */
   samplesPerChar?: number;
   /** How much sound `speak` makes for a text, when a test needs a length the 0.1 s per character cannot give. */
@@ -71,6 +76,7 @@ async function rig(
     fake?: Partial<Fake>;
     logged?: string[];
     logs?: { message: string; fields?: Record<string, string | number | boolean> | undefined }[];
+    pace?: StreamParts['pace'];
   } = {},
 ) {
   const clock = fixedClock();
@@ -121,8 +127,12 @@ async function rig(
           speak: async text => {
             fake.spoken.push(text);
             await fake.gate;
+            if (fake.gateFrom !== undefined && fake.spoken.length - 1 >= fake.gateFrom.call) await fake.gateFrom.until;
             if (fake.failOn !== undefined && text.includes(fake.failOn)) throw new Error('speak crashed');
-            return { samples: (fake.soundOf ?? ((t: string) => sound(t, fake.samplesPerChar)))(text), speakMs: 100 };
+            return {
+              samples: (fake.soundOf ?? ((t: string) => sound(t, fake.samplesPerChar)))(text),
+              speakMs: fake.speakMsOf?.(text) ?? 100,
+            };
           },
         };
   let ended = 0;
@@ -134,6 +144,7 @@ async function rig(
       openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
     },
     reply,
+    ...(options.pace === undefined ? {} : { pace: options.pace }),
     spotter: options.spotter,
     clock,
     downstream,
@@ -652,6 +663,81 @@ describe('the voice stream: the reply voice', () => {
       [1, 'reply_voice_failed'],
       [2, undefined],
     ]);
+  });
+
+  describe('a voice slower than its own speech never plays a line in pieces', () => {
+    /** Two pieces: 16 and 40 characters, 0.1 s of sound a character. */
+    const LINE = 'I found the bug, it was a missing await in the send path.';
+    const gated = () => {
+      let release: () => void = () => undefined;
+      const until = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return { gateFrom: { call: 1, until }, release };
+    };
+
+    test('slower than speech (2.5 s of work for 1 s of sound): the first piece waits for the second, and the line goes down whole', async () => {
+      const { gateFrom, release } = gated();
+      const r = await rig({ fake: { gateFrom, speakMsOf: t => t.length * 250 } });
+      await r.run(400);
+      r.speak(0, LINE);
+      await r.run(1_000);
+      // The first piece is made (and slow), the second is still being made: nothing has gone down.
+      expect(r.fake.spoken).toHaveLength(2);
+      expect(r.audio()).toHaveLength(0);
+      release();
+      await r.run(6_400);
+      const audio = r.audio();
+      expect(audio.every(unit => unit.snapshot.audio?.id === 0)).toBe(true);
+      expect(audio.reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      expect(audio.at(-1)?.snapshot.audio?.last).toBe(true);
+      r.stream.close();
+    });
+
+    test('faster than speech: the first piece goes down as soon as it is made, as it always did', async () => {
+      const { gateFrom, release } = gated();
+      const r = await rig({ fake: { gateFrom, speakMsOf: t => t.length * 30 } });
+      await r.run(400);
+      r.speak(0, LINE);
+      await r.run(1_000);
+      expect(r.audio().length).toBeGreaterThan(0);
+      release();
+      await r.run(6_400);
+      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      r.stream.close();
+    });
+
+    test('a voice already known to be slow in this daemon run holds the first piece of the next call at once, whatever the first piece measures', async () => {
+      const pace = createPace();
+      for (let index = 0; index < 4; index += 1) pace.note(2_500, 1_000);
+      expect(pace.slow()).toBe(true);
+      const { gateFrom, release } = gated();
+      const r = await rig({ pace, fake: { gateFrom, speakMsOf: t => t.length * 30 } });
+      await r.run(400);
+      r.speak(0, LINE);
+      await r.run(1_000);
+      expect(r.audio()).toHaveLength(0);
+      release();
+      await r.run(6_400);
+      expect(r.audio().reduce((sum, unit) => sum + unit.samples, 0)).toBe(LINE.length * 1_600);
+      r.stream.close();
+    });
+
+    test('a piece that fails while the line is held fails the whole line: nothing of it was heard', async () => {
+      const pace = createPace();
+      for (let index = 0; index < 4; index += 1) pace.note(2_500, 1_000);
+      const r = await rig({ pace, fake: { failOn: 'send path', speakMsOf: t => t.length * 250 } });
+      await r.run(400);
+      r.speak(0, LINE);
+      r.speak(1, 'Fine again.');
+      await r.run(8_000);
+      const marks = r.audio().filter(unit => unit.snapshot.audio?.last === true);
+      expect(marks.map(unit => [unit.snapshot.audio?.id, unit.snapshot.audio?.failed])).toEqual([
+        [0, 'reply_voice_failed'],
+        [1, undefined],
+      ]);
+      expect(r.audio().filter(unit => unit.snapshot.audio?.id === 0 && unit.samples > 0)).toHaveLength(0);
+    });
   });
 
   test('a whole 60 s reading sent in one burst (24 lines) is made: none is refused as queue_full', async () => {

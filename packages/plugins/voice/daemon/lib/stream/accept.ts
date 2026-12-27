@@ -137,6 +137,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         tail: deps.tail,
         speaker: deps.speaker,
         prints: registry.prints.forDevice(device, () => deps.clock.nowMs()),
+        pace: registry.pace,
         spotter: deps.spotter,
         terms: deps.terms,
         shortWords: deps.shortWords,

@@ -156,6 +156,7 @@ export class VoiceStream implements SocketHandler {
       clock: parts.clock,
       streamId: parts.streamId,
       log: parts.log,
+      ...(parts.pace === undefined ? {} : { pace: parts.pace }),
       ended: () => this.ended,
       noteSoon: (ms, voiced) => this.deliverer.cut(ms, voiced),
       pauseMs: () => (this.doneSamples / SECOND) * 1000,
