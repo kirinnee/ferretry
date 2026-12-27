@@ -54,6 +54,9 @@ const whichRepository = (repositories: string): string =>
 /** And they do not all have the same account: only the repository itself says which. */
 const whichAccount = (repositories: string): string =>
   `This folder is above repositories that do not all use the same GitHub account: ${repositories}. Go into one (\`cd\`) and run gh there.`;
+/** The list of them was cut short: which account the rest has is not known from above. */
+const whichListed = (repositories: string): string =>
+  `This folder is above repositories of a project whose list of them is cut short. Listed are: ${repositories}. Go into one (\`cd\`) and run gh there.`;
 const NO_REPOSITORY =
   "Ferretry's gh does not know which repository this folder is. Name it with -R OWNER/NAME, or open the project page so Ferretry scans its repositories.";
 
@@ -162,14 +165,25 @@ export class GhRunner {
     const here = (await at(cwd)) ?? ((await plainInside()) && own !== undefined ? await at(plain(own)) : undefined);
     if (here !== undefined && 'several' in here)
       return refused(whichAccount(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
+    if (here !== undefined && 'unlisted' in here && here.below.length > 0)
+      return refused(whichListed(repositoriesBelow(here.below, accounts)).slice(0, MAX_REFUSAL_LENGTH), {});
     const found = here !== undefined && 'account' in here ? here : undefined;
     if (own !== undefined && plain(own) !== cwd) {
       // A ferret is handed the account of its OWN folder (B4's launch); a project nested below it must not lend it another. Above
-      // repositories with several accounts it was handed none: there the repository it is run in says which, inside its own project.
+      // repositories with several accounts, or a list cut short, it was handed none: there the repository it is run in says which,
+      // inside its own project.
       const mine = await at(plain(own));
+      const unsaid =
+        mine === undefined
+          ? undefined
+          : 'several' in mine
+            ? mine.several
+            : 'unlisted' in mine
+              ? mine.unlisted
+              : undefined;
       const same =
-        mine !== undefined && 'several' in mine
-          ? found !== undefined && mine.several.id === found.project
+        unsaid !== undefined
+          ? unsaid.id === found?.project
           : (mine !== undefined && 'account' in mine ? mine.project : undefined) === found?.project &&
             (mine !== undefined && 'account' in mine ? mine.account : undefined) === found?.account;
       if (!same) return refused("Ferretry's gh runs only for the folder this ferret works in.", {});

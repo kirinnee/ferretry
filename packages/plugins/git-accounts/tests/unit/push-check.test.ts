@@ -184,7 +184,7 @@ describe('a ferret above its repositories', () => {
     const inside = await above([{ ...app, path: '.' }]).check('mine', host);
     expect(await above([app]).check('mine', push('acme/else'))).toHaveProperty('refused');
     expect(await above([app]).check('mine', host)).toEqual(inside);
-    expect(inside).toHaveProperty('refused');
+    expect(inside).toEqual({ refused: expect.stringContaining('Git over ssh reaches only github.com') });
   });
 
   test('two accounts below: refused, and both repositories are named', async () => {

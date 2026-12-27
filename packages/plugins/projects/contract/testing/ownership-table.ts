@@ -607,6 +607,17 @@ export const OWNERSHIP_TABLE: readonly OwnershipRow[] = [
   },
   {
     line: '8',
+    name: 'a repository nobody names yet, with a named one inside it, is not a folder above',
+    // Broken: the new repository is pushed with the account of the one that lies in it.
+    projects: [project('p', '/srv/p', { accounts: ['acc-p'], repos: [{ path: 'new/lib' }] })],
+    folder: '/srv/p/new',
+    commonDirectory: '/srv/p/new/.git',
+    owner: 'p',
+    via: 'path',
+    account: NONE,
+  },
+  {
+    line: '8',
     name: 'the home project gives no plain folder its account, whatever it holds below',
     // Broken: one linked repository in the home gives every ferret in any folder of the person that account.
     projects: [project('home', TABLE_HOME, { accounts: ['acc-h'], repos: [{ path: 'code/app' }] })],

@@ -86,6 +86,10 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
         }
         if (row.account.kind === 'several') {
           expect(said).toEqual(['git-accounts-folder-several']);
+          const [words = ''] = parts.flatMap(part => (part.kind === 'instruction' ? [part.text] : []));
+          for (const stopped of ['git push', 'git pull', 'git fetch', 'git clone'])
+            expect(words).toContain(`\`${stopped}\``);
+          expect(words).toContain('over GitHub do not work, a public repository included');
           expect(env).toContain('IdentityAgent=none');
         }
         if (row.account.kind === 'linked') {
