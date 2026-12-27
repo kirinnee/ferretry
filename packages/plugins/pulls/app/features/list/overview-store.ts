@@ -11,6 +11,7 @@
  * (a PR screen: it keeps the watch at its faster pace). The strip is only ever passive, so opening a project never makes the
  * watcher look at quiet repositories more often.
  */
+import { ProjectChanged } from '@ferretry/plugin-projects/contract';
 import { PullsChanged, type WatchOverview } from '../../../contract/index.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { type ProjectFacts, readOverview, readProjects } from './read-overview.ts';
@@ -128,10 +129,14 @@ export class OverviewStore {
     read();
     // A change the daemon saw reads again at once, so the count moves without a reload.
     const cancel = this.client.subscribe?.(PullsChanged, () => read());
+    // A project's own record changing (its scan has just filled the repositories it holds) reads again too: a project just added shows
+    // its repositories at once, not after the next minute.
+    const cancelProject = this.client.subscribe?.(ProjectChanged, () => read());
     this.#stop = () => {
       current?.abort();
       if (timer !== undefined) clearTimeout(timer);
       cancel?.();
+      cancelProject?.();
     };
   }
 }
