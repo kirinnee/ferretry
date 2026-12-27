@@ -3314,7 +3314,7 @@
       "id": "custom-gateway",
       "origin": "built-in",
       "label": "Custom gateway",
-      "summary": "Any gateway that speaks the Anthropic Messages API. Fill in its address and the model it serves.",
+      "summary": "Any gateway that speaks the Anthropic Messages API.",
       "group": "self-hosted",
       "docs": "https://code.claude.com/docs/en/llm-gateway",
       "verified": "2026-10-16",

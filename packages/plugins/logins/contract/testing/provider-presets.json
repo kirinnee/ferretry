@@ -1102,7 +1102,7 @@
       "id": "custom-gateway",
       "label": "Custom gateway",
       "harness": "claude-code",
-      "summary": "Any gateway that speaks the Anthropic Messages API. Fill in its address and the model it serves.",
+      "summary": "Any gateway that speaks the Anthropic Messages API.",
       "group": "self-hosted",
       "docs": "https://code.claude.com/docs/en/llm-gateway",
       "origin": "built-in",

@@ -806,6 +806,8 @@ describe('the add-login panel', () => {
           allowEmpty: false,
           harnesses: ['claude-code'],
         },
+        // A value only the person knows (not an address): the tile opens the full form, as a paste does.
+        { name: 'ANTHROPIC_MODEL', kind: 'plain', required: true, allowEmpty: false, harnesses: ['claude-code'] },
       ],
     };
     const client = scripted({
@@ -846,6 +848,7 @@ describe('the add-login panel', () => {
       expect(Array.from(form.querySelectorAll('input')).map(field => field.value)).toEqual([
         '',
         `\${secret:ZAI_API_KEY}`,
+        '',
         '',
       ]);
       await interact(() =>
