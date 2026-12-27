@@ -1,8 +1,10 @@
+import { heldRead } from '@ferretry/kernel/manifest';
 import { describe, expect, it } from 'bun:test';
 import {
   FLEET_AGAIN_MS,
   type FleetClient,
   FleetNames,
+  type FleetPorts,
   fleetReferenceFields,
   forgetFleetAgain,
   parseFleet,
@@ -26,6 +28,12 @@ const clientOf = (answer: () => unknown = () => LIST) => {
   return { client, calls };
 };
 
+/** The two ports a plugin hands the store: its kernel's held read over the client, and a clock. */
+const portsOf = (client: FleetClient, now: () => number = Date.now): FleetPorts => ({
+  read: route => heldRead(client as unknown as Parameters<typeof heldRead>[0], route, { quiet: true }),
+  now,
+});
+
 const fieldsFor = (store: FleetNames, ferret: string | undefined, client: FleetClient, opener = true) =>
   fleetReferenceFields({
     daemonId: 'ws',
@@ -40,7 +48,7 @@ const fieldsFor = (store: FleetNames, ferret: string | undefined, client: FleetC
 describe('the fleet a text is proved against', () => {
   it('reads nothing until a text holds a :name or an @path', async () => {
     const { client, calls } = clientOf();
-    const store = new FleetNames(client);
+    const store = new FleetNames(portsOf(client));
     fieldsFor(store, 'zoe', client);
     await Promise.resolve();
     expect(calls).toEqual([]);
@@ -49,7 +57,7 @@ describe('the fleet a text is proved against', () => {
 
   it('asks for the list once, for any number of names, and proves a name only after the list is here', async () => {
     const { client, calls } = clientOf();
-    const store = new FleetNames(client);
+    const store = new FleetNames(portsOf(client));
     const before = fieldsFor(store, 'zoe', client);
     expect(before.agentReferenceResolver({ name: 'kai' })).toBeNull();
     before.agentReferenceResolver({ name: 'zoe' });
@@ -61,7 +69,7 @@ describe('the fleet a text is proved against', () => {
 
   it('proves a file only in the folder of its own ferret', async () => {
     const { client } = clientOf();
-    const store = new FleetNames(client);
+    const store = new FleetNames(portsOf(client));
     await store.ensure();
     const fields = fieldsFor(store, 'zoe', client);
     const proved = await fields.resolveFilePaths?.(['guard.ts'], new AbortController().signal);
@@ -70,7 +78,7 @@ describe('the fleet a text is proved against', () => {
 
   it('leaves a file as words with no ferret, no opener, a ferret the list lacks, or a list that failed', async () => {
     const { client } = clientOf();
-    const store = new FleetNames(client);
+    const store = new FleetNames(portsOf(client));
     await store.ensure();
     expect(fieldsFor(store, undefined, client).resolveFilePaths).toBeUndefined();
     expect(fieldsFor(store, 'zoe', client, false).resolveFilePaths).toBeUndefined();
@@ -82,7 +90,7 @@ describe('the fleet a text is proved against', () => {
     const bad = clientOf(() => {
       throw new Error('down');
     });
-    const failed = new FleetNames(bad.client);
+    const failed = new FleetNames(portsOf(bad.client));
     const proved = await fieldsFor(failed, 'zoe', bad.client).resolveFilePaths?.(
       ['guard.ts'],
       new AbortController().signal,
@@ -93,7 +101,7 @@ describe('the fleet a text is proved against', () => {
 
   it('tells a subscriber when the list arrives, and drops rows with no id', async () => {
     const { client } = clientOf(() => [...LIST, { name: 'no id' }]);
-    const store = new FleetNames(client);
+    const store = new FleetNames(portsOf(client));
     let told = 0;
     store.subscribe(() => {
       told += 1;
@@ -113,7 +121,7 @@ describe('a ferret started after the list was read', () => {
     let answers: unknown[] = LIST;
     const { client, calls } = clientOf(() => answers);
     let now = 1_000_000;
-    const store = new FleetNames(client, () => now);
+    const store = new FleetNames(portsOf(client, () => now));
     await store.ensure();
     let told = 0;
     store.subscribe(() => {
@@ -140,7 +148,7 @@ describe('a ferret started after the list was read', () => {
     forgetFleetAgain();
     const { client, calls } = clientOf();
     let now = 5_000_000;
-    const store = new FleetNames(client, () => now);
+    const store = new FleetNames(portsOf(client, () => now));
     await store.ensure();
     now += FLEET_AGAIN_MS;
     for (let name = 0; name < 10; name += 1)
@@ -148,7 +156,7 @@ describe('a ferret started after the list was read', () => {
     await new Promise(done => setTimeout(done, 0));
     expect(calls.filter(call => call === 'GET /v1/ferrets')).toHaveLength(2);
     const quiet = clientOf();
-    const calm = new FleetNames(quiet.client, () => now + 10 * FLEET_AGAIN_MS);
+    const calm = new FleetNames(portsOf(quiet.client, () => now + 10 * FLEET_AGAIN_MS));
     await calm.ensure();
     fieldsFor(calm, 'zoe', quiet.client).agentReferenceResolver({ name: 'kai' });
     await new Promise(done => setTimeout(done, 0));
@@ -163,7 +171,7 @@ describe('a ferret started after the list was read', () => {
       return LIST;
     });
     let now = 9_000_000;
-    const store = new FleetNames(client, () => now);
+    const store = new FleetNames(portsOf(client, () => now));
     await store.ensure();
     fail = true;
     now += FLEET_AGAIN_MS;

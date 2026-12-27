@@ -12,9 +12,9 @@
  *   or a list that is not here: it stays words, never a guess in another ferret's folder.
  *
  * It is React-free on purpose (a plugin may not import another's app half): a plugin holds {@link FleetNames} through
- * `useSyncExternalStore` and hands the facts to {@link fleetReferenceFields}.
+ * `useSyncExternalStore` and hands the facts to {@link fleetReferenceFields}. A contract imports no kernel and reads no clock: the plugin hands in
+ * the two ports ({@link FleetPorts}), its kernel's held read and its own `now`.
  */
-import { heldRead } from '@ferretry/kernel/manifest';
 import type { FerretsFileOpen } from './app-hooks/file-open.provided-hook.ts';
 import { displayCallsign } from './callsign.ts';
 import { provedAgentReference } from './agent-address.ts';
@@ -62,8 +62,14 @@ export const parseFleet = (value: unknown): ReadonlyMap<string, FleetMember> => 
   return fleet;
 };
 
-/** What a store reads through: the plugin's own client. */
-export type FleetClient = Parameters<typeof heldRead>[0] & FileProofClient;
+/** What a folder is listed through: the plugin's own client. */
+export type FleetClient = FileProofClient;
+
+/** What the plugin hands a store: its kernel's held read of the list (`heldRead(client, route, { quiet: true })`) and its clock. No defaults. */
+export interface FleetPorts {
+  readonly read: (route: string) => Promise<{ readonly body: unknown; readonly unchanged: boolean }>;
+  readonly now: () => number;
+}
 
 const NONE: ReadonlyMap<string, FleetMember> = new Map();
 
@@ -86,12 +92,12 @@ export class FleetNames {
   readonly #listeners = new Set<() => void>();
   #readAt = Number.NEGATIVE_INFINITY;
   #again: Promise<void> | undefined;
-  readonly #client: FleetClient;
+  readonly #read: FleetPorts['read'];
   readonly #now: () => number;
 
-  constructor(client: FleetClient, now: () => number = Date.now) {
-    this.#client = client;
-    this.#now = now;
+  constructor(ports: FleetPorts) {
+    this.#read = ports.read;
+    this.#now = ports.now;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -113,7 +119,7 @@ export class FleetNames {
     const now = this.#now();
     if (now - Math.max(lastAgainAt, this.#readAt) < FLEET_AGAIN_MS) return;
     lastAgainAt = now;
-    this.#again = heldRead(this.#client, FERRETS_LIST_ROUTE, { quiet: true })
+    this.#again = this.#read(FERRETS_LIST_ROUTE)
       .then(
         answer => {
           this.#readAt = this.#now();
@@ -130,7 +136,7 @@ export class FleetNames {
 
   /** Asks for the list when nobody has (once; a failure lets the next ask try again). Resolves when the answer is in or failed. */
   ensure(): Promise<void> {
-    this.#reading ??= heldRead(this.#client, FERRETS_LIST_ROUTE, { quiet: true }).then(
+    this.#reading ??= this.#read(FERRETS_LIST_ROUTE).then(
       answer => {
         this.#fleet = parseFleet(answer.body);
         this.#state = 'read';
@@ -149,11 +155,11 @@ export class FleetNames {
 
 const stores = new WeakMap<object, FleetNames>();
 
-/** The one store of this client (a plugin's client is one object for its life). */
-export const fleetOf = (client: FleetClient): FleetNames => {
+/** The one store of this client (a plugin's client is one object for its life); the ports are those of the first ask. */
+export const fleetOf = (client: FleetClient, ports: FleetPorts): FleetNames => {
   const held = stores.get(client);
   if (held !== undefined) return held;
-  const made = new FleetNames(client);
+  const made = new FleetNames(ports);
   stores.set(client, made);
   return made;
 };
