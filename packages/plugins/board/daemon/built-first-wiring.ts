@@ -118,11 +118,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
 
   const answers = new OwnerAnswers(needs.asks);
   const ledger = new ConversationLedger(needs.conversation, answers);
+  const pressOn = async (task: Task, ferret: string): Promise<HisPress | undefined> => {
+    const presses = await answers.presses(ferret, task);
+    return presses.length === 0 ? undefined : hisPressFor(task, presses, (await needs.store.read('all')).cards, ferret);
+  };
   /** His "Build it" that is the yes to the task's plan. Not when he wrote to the ferret after it: that may change what he wants. */
   const hisPress = async (task: Task, ferret: string): Promise<HisPress | undefined> => {
-    const presses = await answers.presses(ferret, task);
-    if (presses.length === 0) return undefined;
-    const press = hisPressFor(task, presses, (await needs.store.read('all')).cards, ferret);
+    const press = await pressOn(task, ferret);
     return press === undefined || (await ledger.wroteSince(ferret, press.at)) ? undefined : press;
   };
   const plans = new AsksSpecAsks(needs.asks);
@@ -284,6 +286,9 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     ledger,
     /** His "Build it" that is the yes to a plan of this task already: `fy task spec` looks for it (`his-press.ts`). */
     hisPress,
+    /** What he wrote beside that press, to be careful with: it counts also when he wrote to the ferret after it. */
+    beside: async (task: Task): Promise<string | undefined> =>
+      (await pressOn(task, task.assignee ?? task.owner))?.beside,
     /**
      * Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word.
      * Then it answers what is left to do once the move is written: his sentence goes into the task's history,

@@ -29,6 +29,8 @@ export const comparedOfItem = (item: Omit<ItemDocument, 'urgency' | 'newTopic'>)
   premise: item.about === NOT_NEEDED ? undefined : item.about,
   whereWeAre: item.where === NOT_NEEDED ? undefined : item.where,
   context: item.need === NOT_NEEDED ? undefined : item.need,
+  basis: item.basis === NOT_NEEDED ? undefined : item.basis,
+  around: item.around === NOT_NEEDED ? undefined : item.around,
   recommendation: item.why,
   options: item.options?.map(option => ({ label: option.label, detail: option.detail })),
   fields: item.steps ?? item.fields ?? item.sections?.filter(section => section.field !== undefined),

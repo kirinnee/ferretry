@@ -14,6 +14,7 @@
  * found after the first paint) shifts nothing, and opening or closing it never takes the keyboard's place off the control.
  */
 
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { type ChangeBlock, type ChangeSegment, changeSegments } from './change-segments.ts';
@@ -32,6 +33,17 @@ const written = (at: string): string =>
     minute: '2-digit',
     timeZone: 'America/Los_Angeles',
   });
+
+/** "3:42 PM" for a version written today (Pacific time), "Dec 9, 3:42 PM" for an older one. */
+const since = (at: string): string => {
+  const day = (when: Date): string => when.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
+  const time = new Date(at).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'America/Los_Angeles',
+  });
+  return day(new Date(at)) === day(new Date()) ? time : written(at);
+};
 
 type Stamp = { readonly kind: 'reading' } | { readonly kind: 'none' } | { readonly kind: 'has'; readonly at: string };
 type Opened =
@@ -206,15 +218,18 @@ export function ChangesSince({
       {...(door === undefined ? {} : { tabIndex: -1 })}
     >
       {door === undefined ? (
-        <Button
+        <button
+          aria-busy={opened.kind === 'reading' ? true : undefined}
           aria-controls={`changes-${id}`}
           aria-expanded={show}
-          busy={opened.kind === 'reading'}
+          className="fy-changes__line"
+          data-changes-line=""
           onClick={() => (show ? setOpened({ kind: 'closed' }) : open())}
           type="button"
         >
-          What changed
-        </Button>
+          <ChevronRight aria-hidden="true" className="fy-changes__arrow" size={14} />
+          {stamp.kind === 'has' ? `What changed since ${since(stamp.at)}` : 'What changed'}
+        </button>
       ) : (
         <div className="fy-changes__head">
           <h2 className="fy-changes__title">What changed</h2>

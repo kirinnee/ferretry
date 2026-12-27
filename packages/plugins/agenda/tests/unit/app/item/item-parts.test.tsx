@@ -336,6 +336,58 @@ describe('parts left out', () => {
   });
 });
 
+describe('the segments an item with a page draws', () => {
+  const withPage = (page: Record<string, unknown>) => {
+    const read = roundOf(page, { type: 'got-it' });
+    (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    return read;
+  };
+  it('draws Context, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
+    mounted = await mountShell(
+      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
+    );
+    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
+    expect(order).toEqual(['around', 'where']);
+    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
+      'The shed is next door.',
+    );
+  });
+
+  it('draws Context once for a page with around, never the item\u2019s own context beside it, and no Context part for a page without around', async () => {
+    const both = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (both.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={both} />);
+    const names = [...mounted.container.querySelectorAll('.fy-ask-part__label')].map(each => each.textContent);
+    expect(names.filter(each => each === 'Context')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+    await mounted.unmount();
+    const none = withPage({ type: 'got-it', leftOut: [], tabs: [] });
+    (none.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={none} />);
+    expect(mounted.container.querySelector('[data-seg="around"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+  });
+
+  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+    const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (asked as { request?: unknown }).request = { yes: ['go'] };
+    mounted = await mountShell(<Rest round={asked} />);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+  });
+
+  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
+    const words = roundWords(
+      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
+      undefined,
+    );
+    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
+    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
+    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('the card of a task\u2019s result', () => {
   const long = `nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
   const resultRound = (tasks: string[]) => {
@@ -482,6 +534,7 @@ describe('tabs', () => {
         version: () => 0,
         titleOf: (plugin: string) => plugin,
         blockedLine: () => undefined,
+        pluginOff: () => false,
         waiting: () => false,
         connection: () => ({ kind: 'connected' }),
         reach: () => ({}),
@@ -1077,29 +1130,31 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     await spin();
   };
   const WORDS = 'The first week was long, and the third day was the best one.';
+  /** A reworded question keeps his words in its own field (Kirin, 2026-12-26: "why do we need to quote that?"), and says they are from before. */
+  const inField = (root: ParentNode) => ({
+    words: root.querySelector<HTMLTextAreaElement>('[data-section="story"] textarea')?.value,
+    marked: root.querySelector('[data-section="story"] [data-from-before]') !== null,
+    quoted: root.querySelector('[data-item-wrote]') !== null,
+  });
+  const STAYS = { words: WORDS, marked: true, quoted: false };
 
-  it('a changed BODY: the text is shown under its question, not counted, with Copy', async () => {
+  it('a changed BODY: the text stays in its field, marked, counted, and nothing says it is gone', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first week?', 'Tell it.'), { owner });
     await write(root, WORDS);
     expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
     await rerender(parts(story('How was the first week?', 'Tell it in a few lines.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-count]')).toBe('0 of 1 answered');
-    expect(root.querySelector('[data-item-wrote] button')?.textContent).toBe('Copy');
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
-    // His words stand below, so the sentence says they are kept (and not that they are gone).
-    expect(text(root, '[data-item-questions-changed]')).toContain('What you wrote is kept below');
-    expect(text(root, '[data-item-questions-changed]')).not.toContain('gone');
+    expect(inField(root)).toEqual(STAYS);
+    expect(text(root, '[data-item-count]')).toBe('1 of 1 answered');
+    expect(root.querySelector('[data-item-questions-changed]')).toBeNull();
   });
 
-  it('a changed TITLE (a typo fixed): the text is kept, and the question is named', async () => {
+  it('a changed TITLE (a typo fixed): the text stays in its field, marked', async () => {
     const owner = {};
     const { root } = await draw(story('How was the first wek?', 'Tell it.'), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it.'), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
-    expect(text(root, '[data-item-questions-changed]')).toContain('How was the first week?');
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('after another tab and back, the text is still there', async () => {
@@ -1108,11 +1163,10 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     const { root } = await draw(story('How was the first week?', 'Tell it.', tabs), { owner });
     await write(root, WORDS);
     await rerender(parts(story('How was the first week?', 'Tell it again.', tabs), owner));
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
     await click(root, '[data-item-tab="notes"]');
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
     await click(root, '[data-item-tab=":now"]');
-    expect(text(root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(root)).toEqual(STAYS);
   });
 
   it('a question taken out: the text is shown at the end with the old title', async () => {
@@ -1132,7 +1186,7 @@ describe('his long text is never gone for good (read 3, block 2)', () => {
     flushKept();
     await mounted?.unmount();
     const again = await draw(story('How was the first week?', 'Tell it differently.'), { owner: {} });
-    expect(text(again.root, '[data-item-wrote]')).toContain(WORDS);
+    expect(inField(again.root)).toEqual(STAYS);
   });
 });
 
