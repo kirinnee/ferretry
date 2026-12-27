@@ -21,6 +21,9 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
   it('V-0033: should dismiss the open ask of an autonomous lead, count it, and leave the board empty', async () => {
     const f2 = await daemon.fy('f7', raise('Backlog'));
     expect(f2.code, f2.err).toBe(0);
+    // One a person started works on its own too, and its item is the owner's to answer: it stays.
+    const his = await daemon.fy('f6', raise('Started by a person'));
+    expect(his.code, his.err).toBe(0);
     const listed = await daemon.fy('owner', ['agenda', 'clear', '--agents', '--dry-run']);
     expect(listed.code, listed.err).toBe(0);
     const said = /would clear (\d+) open asks? on (\d+) agent ferrets?/u.exec(listed.out);
@@ -31,6 +34,7 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
     should(cleared.json).deepEqual({ cleared: Number(asks), ferrets: Number(ferrets) });
     should(Number(asks)).be.above(0);
     should(await openIds('f7')).deepEqual([]);
+    should(await openIds('f6')).have.length(1);
   });
 
   it('V-0033: should never read an interactive ferret’s board', async () => {
