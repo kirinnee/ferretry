@@ -9,7 +9,8 @@ import type { InputRequestId } from './inputs.ts';
  *
  * - BROWSERS reads the page and drives it: which step it is at, what came after a submit, whether it worked. It holds no value.
  * - THE VAULT holds what the owner typed, in memory, for this ferret, this tab, these exact addresses and this one sign-in; it
- *   types a value only into a step that fits, and draws the one card. No member here answers a value.
+ *   types a value only into a step that fits, and draws the one card. No member here answers a value. From the first typed value
+ *   on, the tab is closed to the ferret while the sign-in needs it, and it is open again in the moment the sign-in ends.
  * - ACCOUNTS keeps THE WAY (`input.saved`, the `way` members): the steps of a site as names only.
  *
  * Nothing in this file has a place for a value, a path, a query, a username of the way, or a word of page text.
@@ -94,7 +95,7 @@ export type SignInPageStep = z.infer<typeof SignInPageStepSchema>;
 /**
  * How a sign-in ended, as the BROWSER saw it, never as a ferret said it. `worked` needs every one of: the Vault typed and
  * submitted the last value; the page moved on after it; two looks apart show no sign-in step, no chooser and nothing that
- * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab meanwhile.
+ * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab since that last value.
  * Anything less is `unclear`: nothing is offered for saving and no way is kept.
  */
 export const SIGN_IN_ENDS = ['worked', 'unclear', 'stopped'] as const;
@@ -112,6 +113,12 @@ export interface SignInRun {
   step(at: SignInPageStep): Promise<'typed' | 'over'>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
   person(at: { readonly kind: 'phone' | 'person'; readonly origin: string }): Promise<'noted' | 'over'>;
+  /**
+   * The tab needs a look or a press the ferret can do ("Continue with ...", an error, a page the reader cannot tell): it is
+   * given back to the ferret, but only once no typed secret stands in it. `closed`: one may still stand there, so it was not
+   * given back. The next {@link step} takes the tab again. `why` is one of the caller's fixed sentences, never page text.
+   */
+  yours(why: string): Promise<'open' | 'closed' | 'over'>;
   /** The end, once. `why` is one of the caller's fixed sentences, never page text. A second call does nothing. */
   end(how: SignInEnd, why?: string): Promise<void>;
   /** Settles when the VAULT ended it first (the owner's Stop, the time, the ferret's end, a shutdown). Never rejects. */
