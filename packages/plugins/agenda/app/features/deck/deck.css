@@ -25,8 +25,7 @@
   margin-inline: max(var(--pad-panel), 1rem);
   margin-block-start: var(--gap-xs);
 }
-.fy-deck > :not(.fy-deck__stage, .fy-deck__done),
-.fy-places.fy-page-fill:has(> .fy-deck) > :not(.fy-deck) {
+.fy-deck > :not(.fy-deck__stage, .fy-deck__done) {
   margin-inline: max(var(--pad-panel), 1rem);
   flex: none;
 }
