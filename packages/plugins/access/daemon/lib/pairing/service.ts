@@ -1,3 +1,4 @@
+import type { PairingMintBlock } from './mint-block.ts';
 import type { HostEnroller } from '@ferretry/core-gate/contract';
 import { hostNameFits, pairHost } from './host-grant.ts';
 import {
@@ -549,6 +550,35 @@ export class PairingService {
     this.rateLimiter = options.rateLimiter ?? new PairingRateLimiter(options.clock);
     this.liveWindow = options.liveWindow ?? new LiveWindowLedger(() => options.clock.now());
     this.compare = options.compare ?? secretsMatch;
+  }
+
+  /**
+   * Whether a code made now could never be redeemed, so the person making it is told BEFORE it is made. A redeemer is
+   * always refused with the one answer a wrong code gets (a stranger learns nothing); only the person who may make
+   * codes reads this. The hourly limit blocks only when EVERY carrier is full, since a device can still come in over
+   * the other one. (A computer reached by one way only hears nothing when that way alone is spent: the code then fails as it
+   * always did.)
+   */
+  async mintBlock(): Promise<PairingMintBlock | undefined> {
+    // A device past its idle time no longer counts: it is ended first, as the list of devices does.
+    await this.expireIdleDevices();
+    const known = this.options.credentials.all();
+    if (known.length >= PAIRING_MAX_DEVICES) {
+      const idle = [...known].sort((left, right) => this.#lastSeenMs(left) - this.#lastSeenMs(right))[0];
+      return {
+        kind: 'devices',
+        most: PAIRING_MAX_DEVICES,
+        ...(idle === undefined ? {} : { unusedLongest: idle.name }),
+      };
+    }
+    const now = this.options.clock.now();
+    const waits: number[] = [];
+    for (const carrier of ['direct', 'relay'] as const) {
+      const recent = this.#grantedAt[carrier].filter(at => at > now - HOUR_MS);
+      if (recent.length < PAIRING_GRANTS_PER_HOUR) return undefined;
+      waits.push(Math.min(...recent) + HOUR_MS - now);
+    }
+    return { kind: 'hour', most: PAIRING_GRANTS_PER_HOUR, retryInMs: Math.min(...waits) };
   }
 
   /**
