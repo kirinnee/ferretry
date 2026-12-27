@@ -387,6 +387,18 @@ describe('SignInRuns: the Save question', () => {
     should(late.saves).eql([]);
   });
 
+  it('should keep the account once when the owner presses Save twice at the same moment', async () => {
+    const t = build();
+    const { id } = await worked(t);
+    const both = await Promise.allSettled([
+      t.service.saveSignIn(FERRET, id, saveBody('save'), HOST),
+      t.service.saveSignIn(FERRET, id, saveBody('save'), HOST),
+    ]);
+
+    should(both.map(each => each.status).sort()).eql(['fulfilled', 'rejected']);
+    should(t.saves.length).equal(1);
+  });
+
   it('should keep nothing for not now and say so', async () => {
     const t = build();
     const { id } = await worked(t);

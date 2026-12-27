@@ -908,8 +908,11 @@ describe('VaultSignInRun: a waiting step taken back, a write that broke off, and
     );
     await flush();
     let withdrawn = false;
+    const order: string[] = [];
+    void waiting.then(() => order.push('step answered'));
     const taken = t.run.withdraw().then(() => {
       withdrawn = true;
+      order.push('withdrawn');
     });
     await flush();
 
@@ -918,6 +921,8 @@ describe('VaultSignInRun: a waiting step taken back, a write that broke off, and
     should(await waiting).equal('typed');
     await taken;
     should(withdrawn).equal(true);
+    // The withdraw settles only once the waiting call has its answer.
+    should(order).eql(['step answered', 'withdrawn']);
     await t.run.end('worked');
     should(t.shown.some(view => view.card.phase === 'save')).equal(true);
   });
