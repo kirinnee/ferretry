@@ -11,6 +11,7 @@ import {
   planVerifyPending,
   wakeTopic,
 } from './statements.ts';
+import { closedOf } from './closing.ts';
 import { mark, newMark, numberOf } from './service-parts.ts';
 import { type TopicsContext, topicsOff } from './context.ts';
 
@@ -103,6 +104,8 @@ export async function touch(ctx: TopicsContext, ref: AskRef): Promise<void> {
   const id = numberOf(ref);
   const row = await ctx.deps.store.ask(id);
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
+  // A topic the owner closed is not woken by work and owes no second look.
+  if ((await closedOf(ctx, row))?.by === 'owner') return;
   const seen = await topicActivityOf(ctx, id);
   if (seen === 'busy') await wakeTopicOf(ctx, id);
   else if (seen === 'unknown') await oweTopic(ctx, id);
@@ -152,6 +155,9 @@ async function verifyArchived(
   id: number,
   tag: string,
 ): Promise<'archived' | 'reopened' | 'unknown'> {
+  const topic = await ctx.deps.store.ask(id);
+  // The owner closed it: nothing wakes it, and its mark is cleared at once (the close does that too).
+  if (topic !== undefined && (await closedOf(ctx, topic))?.by === 'owner') return 'archived';
   const seen = await topicActivityOf(ctx, id);
   if (seen === 'busy') {
     await wakeTopicOf(ctx, id);
@@ -177,6 +183,7 @@ async function verifyArchived(
 async function wakeTopicOf(ctx: TopicsContext, id: number): Promise<void> {
   const row = await ctx.deps.store.ask(id);
   if (row?.kind !== 'topic' || row.state !== 'archived') return;
+  if ((await closedOf(ctx, row))?.by === 'owner') return;
   const done = await ctx.deps.store.commit({
     request: {
       caller: 'asks',

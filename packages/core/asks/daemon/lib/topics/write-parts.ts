@@ -31,6 +31,7 @@ import {
   wakeTopic,
   wordingOfObject,
 } from './statements.ts';
+import { refuseIfClosed } from './closing.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
 import { type NewObjectWrite, writeAs } from './no-topic.ts';
@@ -116,6 +117,9 @@ async function insertObjectOf(
     if (seen.digest !== request.digest) throw reused(request.requestId);
     return JSON.parse(seen.result) as { id: AskId; etag: string };
   }
+  // A ferret's new item on a topic the owner closed is refused with the sentence (the guard in the SQL below holds the race).
+  if (options.wake !== undefined && who.raisedBy === 'agent')
+    await refuseIfClosed(ctx, who.from ?? request.caller, options.wake);
   // After the replay: a lost response finds its own item, never refuses it.
   if (options.near !== undefined && options.near.reason === undefined) {
     const sentence = await options.near.sentence();
@@ -196,6 +200,7 @@ export async function replacedOf(
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
       const { write, reopen, turn, wake, pageChanged } = await decide(row);
+      if (wake !== undefined) await refuseIfClosed(ctx, by, wake);
       const current = etagOf(idText(row.id), row.version);
       if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
         return { etag: current, changed: false };

@@ -1,0 +1,188 @@
+/**
+ * CLOSING A TOPIC, the five wakers (castiel): a topic the OWNER closed stays shut whoever writes, and an older build's wake does not leave a
+ * false "closed by the owner" behind. On a real `asks.sqlite`.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { AgendaCreate, AskId } from '../../../../contract/v2/index.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { wakeTopic } from '../../../../daemon/lib/topics/statements.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+let rig: AsksRig;
+let topics: TopicsService;
+let busy = false;
+let tick = 0;
+const clock = {
+  now: () =>
+    `2026-12-27T09:${String(Math.floor(tick / 60)).padStart(2, '0')}:${String(tick % 60).padStart(2, '0')}.000Z`,
+};
+beforeAll(async () => {
+  rig = await asksRig();
+  topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock,
+    publish: { changed: () => undefined },
+    activity: ((key: string) =>
+      key === 'board' ? { runningOn: async () => (busy ? 1 : 0) } : { active: async () => [] }) as never,
+  });
+});
+afterAll(async () => await rig.dispose());
+
+const meta = (by = 'host') => ({ requestId: crypto.randomUUID(), by });
+const agenda = (on: AskId): AgendaCreate => ({
+  agenda: {
+    title: 'A question',
+    topic: on,
+    premise: 'Why now.',
+    context: '',
+    whereWeAre: 'Nothing yet.',
+    rounds: [{ action: { type: 'got-it' }, after: 'Then.' }],
+    links: { tasks: [], artifacts: [] },
+  },
+  urgency: 1,
+});
+const made = async (title = 'T') => {
+  tick += 1;
+  return await topics.createTopic('asks', { topic: { title, premise: 'P', tabs: [] } }, meta());
+};
+/** What an older build or a crash leaves in the file: a plain statement, one transaction. */
+const raw = async (sql: string, params: readonly unknown[]): Promise<void> => {
+  const done = await rig.store().commit({
+    request: { caller: 'test', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+    statements: [{ sql, params: [...params] }],
+    changes: [],
+  });
+  if (!done.ok) throw new Error('raw statement failed');
+};
+const stateOf = async (id: AskId): Promise<string> => (await rig.store().ask(Number(id.slice(1))))?.state ?? 'gone';
+const refusal = async (promise: Promise<unknown>): Promise<string> => {
+  const error: unknown = await promise.then(
+    () => undefined,
+    failure => failure,
+  );
+  expect(error).toBeInstanceOf(Error);
+  return (error as Error).message;
+};
+const closed = async (why = 'done with it') => {
+  const topic = await made();
+  tick += 1;
+  await topics.closeTopic('host', topic.id, why);
+  expect(await stateOf(topic.id)).toBe('archived');
+  return topic;
+};
+
+describe('the owner closes a topic', () => {
+  test('it is archived (the word every build reads), and only the owner may close it', async () => {
+    const topic = await made();
+    expect(await refusal(topics.closeTopic('some-ferret', topic.id, undefined))).toContain('owner');
+    expect(await topics.closeTopic('host', topic.id, 'why')).toEqual({ closed: true });
+    expect(await stateOf(topic.id)).toBe('archived');
+    expect(await topics.closeTopic('host', topic.id, 'again')).toEqual({ closed: false });
+  });
+  test('opening it again brings it back whole', async () => {
+    const topic = await closed();
+    expect(await topics.openTopic('host', topic.id)).toEqual({ opened: true });
+    expect(await stateOf(topic.id)).toBe('open');
+    expect(await topics.openTopic('host', topic.id)).toEqual({ opened: false });
+  });
+});
+
+describe('the five wakers leave a closed topic shut', () => {
+  test("1. a ferret's new item on it is refused with the sentence, and the topic stays closed", async () => {
+    const topic = await closed('finished');
+    const words = await refusal(topics.createAgenda('asks', agenda(topic.id), meta('ferret-a')));
+    expect(words).toContain(`closed #T${topic.id.slice(1)}`);
+    expect(words).toContain('finished');
+    expect(words).toContain('a new topic');
+    expect(words).not.toContain('without one');
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test('1b. a close that lands between the read and the write wins too: the guard is in the SQL of the wake itself', async () => {
+    const topic = await closed();
+    const at = clock.now();
+    const done = await rig.store().commit({
+      request: { caller: 'asks', requestId: crypto.randomUUID(), digest: 'd', result: '{}' },
+      statements: [wakeTopic(Number(topic.id.slice(1)), at)],
+      changes: [],
+    });
+    expect(done.ok).toBe(false);
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test('2. a new round on an item of it is refused', async () => {
+    tick += 1;
+    const topic = await made('With an item');
+    const item = await topics.createAgenda('asks', agenda(topic.id), meta('ferret-a'));
+    await topics.closeTopic('host', topic.id, 'closed it');
+    const read = await topics.readAgenda(item.id as AskId, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    const words = await refusal(
+      topics.replaceAgenda(
+        'asks',
+        item.id as AskId,
+        { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Moved on.' } } as never,
+        meta('ferret-a'),
+      ),
+    );
+    expect(words).toContain('closed');
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test("3. a ferret's put of the topic itself is refused, and the owner's own write opens it", async () => {
+    const topic = await closed('not now');
+    const read = await topics.readTopic(topic.id, { existing: false });
+    if (read === undefined) throw new Error('no topic');
+    const put = { etag: read.etag, topic: { ...read.topic, premise: 'A new premise' } } as never;
+    expect(
+      await refusal(topics.replaceTopic('asks', topic.id, put, meta('host-like-ferret'), { ferret: true })),
+    ).toContain('closed');
+    expect(await stateOf(topic.id)).toBe('archived');
+    await topics.replaceTopic('asks', topic.id, put, meta('host'));
+    expect(await stateOf(topic.id)).toBe('open');
+  });
+  test('4. a task that runs on it does not wake it (touch), and nothing is marked for a second look', async () => {
+    const topic = await closed();
+    busy = true;
+    try {
+      await topics.touch(topic.id);
+    } finally {
+      busy = false;
+    }
+    expect(await stateOf(topic.id)).toBe('archived');
+    const marked = await rig.store().rows<{ verify_pending: string | null }>({
+      sql: 'SELECT verify_pending FROM ask_objects WHERE ask_id = ?',
+      params: [Number(topic.id.slice(1))],
+    });
+    expect(marked[0]?.verify_pending ?? null).toBeNull();
+  });
+  test('5. the second look at the start (a mark an older archive left) does not wake it, with work running', async () => {
+    const topic = await closed();
+    await raw('UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?', ['mark#1', Number(topic.id.slice(1))]);
+    busy = true;
+    try {
+      await topics.reconcileArchivedTopics();
+    } finally {
+      busy = false;
+    }
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+});
+
+describe('an older build', () => {
+  test('wakes the topic and archives it again: nobody reads "closed by the owner" about something that archived itself', async () => {
+    const topic = await closed();
+    const id = Number(topic.id.slice(1));
+    // What an older build does: open again, then archive (each moves the version).
+    await raw("UPDATE asks SET state = 'open', version = version + 1 WHERE id = ?", [id]);
+    await raw("UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ?", [id]);
+    const row = await rig.store().ask(id);
+    if (row === undefined) throw new Error('gone');
+    // It is archived and open work may wake it again as it always did: the fact does not count at this version.
+    busy = true;
+    try {
+      await topics.touch(topic.id);
+    } finally {
+      busy = false;
+    }
+    expect(await stateOf(topic.id)).toBe('open');
+  });
+});
