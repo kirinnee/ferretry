@@ -1,0 +1,216 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { type ReactNode, useState } from 'react';
+import type { MessageBoxFile, MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
+import type { PanelProps } from '@ferretry/kernel/manifest';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import { ConversationClientProvider } from '../../../../app/client.ts';
+import { MessageBoxPanel } from '../../../../app/slots/message-box-panel.tsx';
+import { fakeClient } from '../../../support/app/fake-client.ts';
+
+ensureDom();
+
+const MiB = 1024 * 1024;
+const flush = async (): Promise<void> => {
+  for (let turn = 0; turn < 6; turn += 1) await new Promise(done => setTimeout(done, 0));
+};
+
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+
+interface Seen {
+  words: string[];
+  sent: MessageBoxFile[][];
+  files: { name: string; size: number }[][];
+  failed: number;
+}
+
+const open = async (
+  over: Partial<MessageBoxSlotProps> = {},
+  onSend: MessageBoxSlotProps['onSend'] | undefined = undefined,
+): Promise<{ seen: Seen; root: HTMLElement; field: () => HTMLTextAreaElement }> => {
+  const seen: Seen = { words: [], sent: [], files: [], failed: 0 };
+  const props: MessageBoxSlotProps = {
+    words: '',
+    onWords: words => void seen.words.push(words),
+    sendLabel: 'Start',
+    files: { max: 16, maxTotalBytes: 20 * MiB },
+    onFiles: files => void seen.files.push([...files]),
+    onSend: onSend ?? (async files => void seen.sent.push([...files])),
+    onPanelFailed: () => {
+      seen.failed += 1;
+    },
+    ...over,
+  };
+  view = await mount(
+    <ConversationClientProvider client={fakeClient({}, 'alpha')}>
+      <MessageBoxPanel {...(props as unknown as PanelProps)} />
+    </ConversationClientProvider>,
+  );
+  await interact(() => flush());
+  const root = view.container;
+  return { seen, root, field: () => must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box') };
+};
+
+const type = async (field: HTMLTextAreaElement, text: string): Promise<void> => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, text);
+  await interact(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  await interact(() => flush());
+};
+const press = async (field: HTMLTextAreaElement, init: KeyboardEventInit): Promise<void> => {
+  await interact(() =>
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })),
+  );
+  await interact(() => flush());
+};
+const addFiles = async (root: HTMLElement, files: readonly File[]): Promise<void> => {
+  const input = must([...root.querySelectorAll<HTMLInputElement>('input[type="file"]')].at(-1), 'the picker');
+  Object.defineProperty(input, 'files', { configurable: true, value: files });
+  await interact(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+  await interact(() => flush());
+};
+const button = (root: HTMLElement): HTMLButtonElement =>
+  must(root.querySelector<HTMLButtonElement>('[data-composer-send]'), 'the send button');
+
+describe('the message box of a first message (slot ferrets.message-box)', () => {
+  test('opens on the words the host holds and tells every change', async () => {
+    const { seen, field } = await open({ words: 'Fix the build' });
+    expect(field().value).toBe('Fix the build');
+    await type(field(), 'Fix the build today');
+    expect(seen.words.at(-1)).toBe('Fix the build today');
+  });
+
+  test('takes a change of the words from outside, and keeps what is typed in step with the host', async () => {
+    const set: { current: (words: string) => void } = { current: () => undefined };
+    const told: string[] = [];
+    function Host(): ReactNode {
+      const [words, setWords] = useState('one');
+      set.current = setWords;
+      return (
+        <MessageBoxPanel
+          {...({
+            words,
+            onWords: (next: string) => {
+              told.push(next);
+              setWords(next);
+            },
+            sendLabel: 'Start',
+            onSend: async () => undefined,
+          } as unknown as PanelProps)}
+        />
+      );
+    }
+    view = await mount(
+      <ConversationClientProvider client={fakeClient({}, 'alpha')}>
+        <Host />
+      </ConversationClientProvider>,
+    );
+    await interact(() => flush());
+    const field = (): HTMLTextAreaElement =>
+      must(view?.container.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
+    expect(field().value).toBe('one');
+    await type(field(), 'one two');
+    expect(told.at(-1)).toBe('one two');
+    await interact(() => set.current('another'));
+    await interact(() => flush());
+    expect(field().value).toBe('another');
+    await interact(() => set.current(''));
+    await interact(() => flush());
+    expect(field().value).toBe('');
+    // What the host set itself is not told back as something typed.
+    expect(told.filter(each => each === 'another')).toEqual([]);
+  });
+
+  test('Enter makes a new line and sends nothing; Ctrl+Enter and the button start', async () => {
+    const { seen, field, root } = await open({ words: 'go' });
+    await press(field(), {});
+    await press(field(), { shiftKey: true });
+    expect(seen.sent).toEqual([]);
+    await press(field(), { ctrlKey: true });
+    expect(seen.sent.length).toBe(1);
+    await interact(() => button(root).click());
+    await interact(() => flush());
+    expect(seen.sent.length).toBe(2);
+  });
+
+  test('a start with no words and no files still works', async () => {
+    const { seen, root } = await open({ words: '' });
+    expect(button(root).disabled).toBe(false);
+    await interact(() => button(root).click());
+    await interact(() => flush());
+    expect(seen.sent).toEqual([[]]);
+  });
+
+  test('blocked: neither key nor button sends, and the sentence is the button’s title', async () => {
+    const { seen, field, root } = await open({ words: 'go', blocked: 'Choose a folder first' });
+    expect(button(root).disabled).toBe(true);
+    expect(button(root).title).toBe('Choose a folder first');
+    await press(field(), { ctrlKey: true });
+    expect(seen.sent).toEqual([]);
+  });
+
+  test('a file is held as a blob and handed over once, at the send; the box empties its files when taken', async () => {
+    const { seen, root } = await open({ words: 'look' });
+    await addFiles(root, [new File(['abc'], 'a.txt', { type: 'text/plain' })]);
+    expect(seen.files.at(-1)).toEqual([{ name: 'a.txt', size: 3 }]);
+    await interact(() => button(root).click());
+    await interact(() => flush());
+    expect(seen.sent.length).toBe(1);
+    expect(seen.sent[0]?.map(file => [file.name, file.type, file.blob.size])).toEqual([['a.txt', 'text/plain', 3]]);
+    expect(seen.files.at(-1)).toEqual([]);
+  });
+
+  test('a refused start keeps its sentence, the words and the same files for the second press', async () => {
+    const tries: MessageBoxFile[][] = [];
+    let answer: 'refuse' | 'take' = 'refuse';
+    const { root } = await open({ words: 'look' }, async files => {
+      tries.push([...files]);
+      if (answer === 'refuse') throw new Error('Pick a folder that exists');
+    });
+    await addFiles(root, [new File(['abc'], 'a.txt'), new File(['de'], 'b.txt')]);
+    await interact(() => button(root).click());
+    await interact(() => flush());
+    expect(root.textContent).toContain('Pick a folder that exists');
+    expect(root.querySelector('textarea')?.value).toBe('look');
+    answer = 'take';
+    await interact(() => button(root).click());
+    await interact(() => flush());
+    expect(tries.length).toBe(2);
+    expect(tries[1]?.map(file => [file.name, file.blob.size])).toEqual(
+      tries[0]?.map(file => [file.name, file.blob.size]),
+    );
+    expect(tries[0]?.map(file => file.name)).toEqual(['a.txt', 'b.txt']);
+  });
+
+  test('21 MiB together is refused when the file is added, with a sentence, and 16 files are the most', async () => {
+    const { seen, root } = await open({ words: 'x' });
+    await addFiles(root, [
+      new File([new Uint8Array(12 * MiB)], 'one.bin'),
+      new File([new Uint8Array(9 * MiB)], 'two.bin'),
+    ]);
+    expect(seen.files.at(-1)?.map(file => file.name)).toEqual(['one.bin']);
+    expect(root.textContent).toContain('two.bin is too big');
+    const many = Array.from({ length: 17 }, (_, index) => new File(['x'], `f${index}.txt`));
+    await addFiles(root, many);
+    expect(seen.files.at(-1)?.length).toBe(16);
+    expect(root.textContent).toContain('Up to 16 files');
+  });
+
+  test('without a files limit there is no plus and a dropped file does nothing', async () => {
+    const { root, seen } = await open({ words: 'x', files: undefined });
+    expect(root.querySelector('[data-composer-attach]')).toBeNull();
+    expect(seen.files.at(-1)?.length ?? 0).toBe(0);
+  });
+
+  test('a box that throws tells the host, which goes on with its textarea', async () => {
+    const { seen } = await open({
+      words: 'kept',
+      onFiles: () => {
+        throw new Error('broken');
+      },
+    });
+    expect(seen.failed).toBe(1);
+  });
+});

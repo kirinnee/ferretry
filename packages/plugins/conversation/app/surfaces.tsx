@@ -30,6 +30,7 @@ import { QueuePanel } from './queue/queue-page.tsx';
 import { AgendaConversationPanel } from './slots/agenda-conversation-panel.tsx';
 import { FilesSearchPanel } from './slots/files-search-panel.tsx';
 import { ForkRowPanel } from './slots/fork-row-panel.tsx';
+import { MessageBoxPanel } from './slots/message-box-panel.tsx';
 import { InterruptRowPanel } from './slots/interrupt-row-panel.tsx';
 import { NewFerretContinuePanel } from './slots/new-ferret-continue-panel.tsx';
 import { StuckMessagesRowPanel } from './slots/stuck-messages-row-panel.tsx';
@@ -100,6 +101,7 @@ export const createSurfaces = (client: PluginClient): ConversationSurfaces => ({
     'stuck-messages-row': scoped<PanelProps>(client, StuckMessagesRowPanel),
     'agenda-conversation': scoped<PanelProps>(client, AgendaConversationPanel),
     'new-ferret-continue': scoped<PanelProps>(client, NewFerretContinuePanel),
+    'message-box': scoped<PanelProps>(client, MessageBoxPanel),
   },
   settings: { conversation: scoped<SettingsProps>(client, ConversationSettings) },
   renderers: { 'ask:question': scoped<RendererProps>(client, QuestionRenderer) },

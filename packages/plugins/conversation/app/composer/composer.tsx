@@ -274,6 +274,22 @@ interface DetachedComposer {
   readonly attachable: boolean;
   /** How many files one send takes; more are left out when they are added. */
   readonly maxAttachments?: number;
+  /**
+   * A box that starts something with a cost (a first message starts a ferret): Enter, with or without Shift, is a new line and only the
+   * button or ⌘/Ctrl+Enter sends.
+   */
+  readonly sendsOnlyWithModifier?: true;
+  /** A sentence saying why nothing can be sent yet: while it is set, neither the key nor the button sends. */
+  readonly blocked?: string;
+  /** A send with no words and no files is allowed (an interactive start). */
+  readonly allowEmpty?: true;
+  /**
+   * Limits checked at the moment a file is added, refused with a sentence in the box (never silently left out): how many files, and
+   * how many bytes together.
+   */
+  readonly limits?: { readonly max: number; readonly maxTotalBytes: number };
+  /** Told the files the box holds, at first and on every change. */
+  readonly onFiles?: (files: readonly { readonly name: string; readonly size: number }[]) => void;
 }
 
 /**
@@ -495,9 +511,38 @@ export function Composer({
   // A detached composer that takes no files ignores a paste, a drop and a picked file alike.
   const addFiles = (files: readonly File[]): void => {
     if (!canAttach) return;
+    const limits = detached?.limits;
+    if (limits !== undefined) {
+      let count = attachments.entries.length;
+      let total = attachments.entries.reduce((sum, entry) => sum + (entry.size ?? entry.file.size), 0);
+      const taken: File[] = [];
+      let refused: string | undefined;
+      for (const file of files) {
+        if (count + 1 > limits.max) refused = `Up to ${limits.max} files can go with a first message.`;
+        else if (total + file.size > limits.maxTotalBytes)
+          refused = `${file.name} is too big: the files together can be at most ${Math.floor(limits.maxTotalBytes / (1024 * 1024))} MB.`;
+        else {
+          taken.push(file);
+          count += 1;
+          total += file.size;
+        }
+      }
+      attachments.add(taken);
+      if (refused !== undefined) setError({ text: refused, outage: false });
+      return;
+    }
     const room = Math.max(0, (detached?.maxAttachments ?? Number.POSITIVE_INFINITY) - attachments.entries.length);
     attachments.add(files.slice(0, room));
   };
+  const filesTold = useRef(detached?.onFiles);
+  filesTold.current = detached?.onFiles;
+  const heldFiles = attachments.entries.map(entry => `${entry.localId}:${entry.size ?? entry.file.size}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told when the held files change, by what names them
+  useEffect(() => {
+    filesTold.current?.(
+      attachments.entries.map(entry => ({ name: entry.file.name, size: entry.size ?? entry.file.size })),
+    );
+  }, [heldFiles]);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const photoInput = useRef<HTMLInputElement | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -864,9 +909,11 @@ export function Composer({
   // A file still going up, or one that failed, holds the send: either way the message would leave without
   // a file the person attached, and "see the attached" would reach the agent with nothing attached.
   const canSubmit =
+    detached?.blocked === undefined &&
     !attachments.uploading &&
     attachments.failed.length === 0 &&
     (canSubmitComposer(draft, disabled, sending) ||
+      (detached?.allowEmpty === true && !disabled && !sending) ||
       (onFormSend !== undefined && formFields !== undefined && formFields !== 'empty' && !disabled && !sending) ||
       (!isDetached &&
         (attachmentIds.length > 0 || attachments.deferred.length > 0 || location?.kind === 'ready') &&
@@ -1148,6 +1195,7 @@ export function Composer({
     readonly ctrlKey: boolean;
   }) => {
     if (event.metaKey || event.ctrlKey) return true;
+    if (detached?.sendsOnlyWithModifier === true) return false;
     const enterSends = readInputModality().enterSends;
     const action = composerEnterAction(enterSends ? enterKeyPreference : phoneEnterKeyPreference, enterSends);
     return event.shiftKey ? shiftedComposerEnterAction(action) === 'send' : action === 'send';
@@ -1318,9 +1366,13 @@ export function Composer({
   const sendKeyLabel = bareEnterAction === 'send' ? '↵' : '⇧↵';
   const sendLabel = sending ? 'Sending…' : (detached?.sendLabel ?? 'Send');
   const placeholder = placeholderProp ?? (busy ? 'Add to the queue' : 'Message this ferret');
-  const sendTitle = busy
-    ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
-    : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
+  const sendTitle = detached?.blocked
+    ? detached.blocked
+    : detached?.sendsOnlyWithModifier === true
+      ? `${sendLabel} (${modifierLabel}↵)`
+      : busy
+        ? `Send — queued for the agent's next turn (${sendKeyLabel} or ${modifierLabel}↵)`
+        : `Send (${sendKeyLabel} or ${modifierLabel}↵)`;
   const interruptTitle = `Interrupt & send — stops the agent's turn and sends now (${modifierLabel}⇧↵)`;
   const fieldDisabled = disabled || sending;
   const newLineChip = inputModality.touchAffected && bareEnterAction === 'send';
