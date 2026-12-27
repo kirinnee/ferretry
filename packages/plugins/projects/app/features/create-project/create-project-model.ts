@@ -34,7 +34,7 @@ export const nextLine = (step: CreateStep, source: CreateDraft['source'], where?
         ? `Next: Ferretry clones the repo into ${where ?? 'that folder'}, then registers it.`
         : 'Next: Ferretry registers the folder and looks for repos inside it. Nothing in the folder changes.';
     case 'repos':
-      return 'Next: choose which GitHub account ferrets use here.';
+      return 'Next: pick a GitHub account for ferrets here, or connect one. You can also skip it.';
     case 'github':
       return 'Next: defaults for new ferrets here.';
     case 'defaults':
