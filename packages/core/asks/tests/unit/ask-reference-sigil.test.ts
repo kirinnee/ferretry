@@ -7,7 +7,6 @@ import {
   ASK_REFERENCE_SIGIL_CLASS,
   askIdOfTopicReference,
   askReference,
-  ALIAS_ASK_REFERENCE_SIGIL,
   requireTopicId,
   stripAskReferenceSigil,
   topicReference,
@@ -18,14 +17,15 @@ const PACKAGES = join(import.meta.dir, '../../../..');
 describe('the attention sigil', () => {
   it('should be ^, because ! starts a shell command in the agent composers', () => {
     should(ASK_REFERENCE_SIGIL).equal('^');
-    should(ALIAS_ASK_REFERENCE_SIGIL).equal('!');
     should(askReference('A3')).equal('^A3');
   });
 
-  it('should read the sigils people still type, and write none of them but ^', () => {
-    for (const typed of ['^A3', '!A3', '?A3', 'A3', ' ^A3 ']) should(stripAskReferenceSigil(typed)).equal('A3');
+  it('should read ^A3 and A3 only: !A3 and ?A3 are no reference any more (plain words)', () => {
+    for (const typed of ['^A3', 'A3', ' ^A3 ']) should(stripAskReferenceSigil(typed)).equal('A3');
+    for (const typed of ['!A3', '?A3']) should(stripAskReferenceSigil(typed)).equal(typed);
     should(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A3$`, 'u').test('^A3')).be.true();
-    should(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A3$`, 'u').test('!A3')).be.true();
+    should(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A3$`, 'u').test('!A3')).be.false();
+    should(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A3$`, 'u').test('?A3')).be.false();
     should(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A3$`, 'u').test('&A3')).be.false();
   });
 });

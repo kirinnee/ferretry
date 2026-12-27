@@ -215,10 +215,10 @@ export function PendingAttachmentStrip({
             ) : null}
             {entry.removable === false ? null : (
               <button
-                aria-label={`Remove ${entry.file.name}`}
+                aria-label={`${entry.status === 'uploading' ? 'Cancel upload of' : 'Remove'} ${entry.file.name}`}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
                 onClick={() => onRemove(entry)}
-                title="Remove file"
+                title={entry.status === 'uploading' ? 'Cancel the upload' : 'Remove file'}
                 type="button"
               >
                 <X aria-hidden="true" size={16} />

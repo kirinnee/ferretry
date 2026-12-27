@@ -29,9 +29,10 @@ in `resolveChannel` (the current daemon wiring assumes on; see the declared gap 
   `AGY_CLI_DISABLE_AUTO_UPDATE`).
 - So per-ferret **account** isolation cannot exist. The plugin is honest about that:
   - the harness declares `signIn: 'machine'` (a kit fact on its runtime descriptor): Ferretry stores **no token copy**, a runtime
-    of it names **no login record**, and at most **one Antigravity runtime exists per machine** — a second is refused with
-    "Antigravity signs in once for the whole machine … use runtime X instead";
-  - the runtime row says "Signed in on this machine through agy", status "checking" (Ferretry cannot read the keyring);
+    of it names **no login record**, and **several Antigravity runtimes may share it** (their rows say "this computer's sign-in";
+    the new-runtime form says "A and B will both use this account and share its limits"; limits and budgets count on the one login id);
+    **Way back:** a build from before several runtimes were allowed (cfb055d8a6) refuses every runtime of this sign-in but the one whose NAME comes first in the alphabet, with its sentence ("use runtime X instead"), and loses or rewrites nothing (`antigravity-way-back.test.ts`). A hand-made second runtime named before the old one is therefore the one that goes on after a way back; `antigravity-2` sorts after `antigravity` and is safe;
+  - the runtime row says "this computer's sign-in", status "checking" (Ferretry cannot read the keyring);
   - a start that names a Ferretry login is refused. Logins mints opaque kernel capabilities for the host's sign-in files;
     the harness receives them only at launch, with no file contents or caller-selected host path.
 - Per-ferret **state** isolation uses a private `HOME` (`<agent-home>/home`) and `TMPDIR`. This keeps each ferret's

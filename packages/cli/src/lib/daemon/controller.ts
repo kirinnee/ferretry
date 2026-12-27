@@ -1,3 +1,4 @@
+import { nixLine } from '@ferretry/std';
 /**
  * `fy daemon install|uninstall|stop|restart|logs|which|reset`: the process-control half of the daemon verbs, moved from
  * today's `DaemonController` (V-0233, V-0234, V-0236, V-0237, V-0244, V-0249, V-0251). `start` and `status` stay with
@@ -681,7 +682,7 @@ export class DaemonController {
     this.deps.out.warn(
       `${this.#name} runs from the Nix store but its runtime closure could not be pinned against ` +
         `garbage collection (${failure}); a later nix-collect-garbage may remove ${storePath} and the ` +
-        `service will not start — install with \`nix profile install\` to have Nix hold it instead`,
+        `service will not start — install it with \`${nixLine('profile install <flake>')}\` to have Nix hold it instead`,
     );
   }
 

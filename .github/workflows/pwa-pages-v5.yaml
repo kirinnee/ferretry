@@ -9,8 +9,8 @@ name: Deploy 5.0 preview PWA to Pages
 # TWO WAYS IN, AND ONLY TWO (scripts/validate/release-guards.sh holds that every job opens with this exact guard):
 #   preview  a push to `rebuild/preview`, the kit's push. It deploys until a stable TAG of the app's major exists (or its release is public), then nothing.
 #   release  a push of a stable tag `vX.Y.Z` (never one with a '-') of the app's major (`FY_APP_MAJOR`), from main only. It waits until the GitHub
-#            release is public with all its files (`wait-release`), only then reads the Pages project, verifies and deploys the same signed app the same way. `public-build` and
-#            `publish-build` (the rolling test build's files) run for the preview alone.
+#            release is public with all its files (`wait-release`), only then reads the Pages project, verifies and deploys the same signed app the same way. `public-build` (the
+#            rolling test build's files) runs for the preview alone; `publish-build` then puts the release's own files on the page `v5-preview`.
 #
 # WHAT MOVES THE PREVIEW (the rule, and why it cannot go backwards). THE PREVIEW APP FOLLOWS THE OWNER'S SLOT, NOT EVERY
 # MERGE. The app refuses a daemon whose plugin contracts differ ("Reload to get the new app"), so a deploy per merge to
@@ -100,6 +100,8 @@ env:
 #   publish-build  replaces the release's files, only after `Deploy PWA` succeeded. It is the ONE job of these workflows that can write
 #           (`contents: write`, the job's own token), and it asks the site again which app is live, holds no secret and no environment, installs nothing and runs one
 #           script. A failed deploy never reaches it: the old build stays public beside the old app.
+#           For a release there is no build to find: it takes the files of the GitHub release that `wait-release` saw public, so that a computer
+#           which follows the preview takes the release with the button it knows.
 # When only `publish-build` failed, the app is live and its build is not public: the run is red. Re-run that one job.
 #
 # Every action in this workflow is pinned to an exact SHA, because two of its jobs hold long-lived
@@ -868,8 +870,9 @@ jobs:
     name: Publish the build of this app
     # `deploy` must have SUCCEEDED: a failed, refused or skipped deploy leaves this job off (its result is named below, with `!failure()` for the skipped
     # ancestors of the other way in, see `verify`).
-    needs: [gate, public-build, deploy]
-    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.mode == 'preview' && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && needs.public-build.result == 'success' && needs.deploy.result == 'success'
+    # A release has no build of its own to wait for: it takes the files of its GitHub release. One that a newer release has overtaken publishes nothing.
+    needs: [gate, public-build, verify, deploy]
+    if: (github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-'))) && needs.gate.outputs.deploy == 'true' && !failure() && !cancelled() && needs.gate.result == 'success' && (needs.public-build.result == 'success' || (needs.gate.outputs.mode == 'release' && needs.public-build.result == 'skipped' && needs.verify.outputs.serves == github.sha)) && needs.verify.result == 'success' && needs.deploy.result == 'success'
     # Two runs never publish at once and a running one is never cancelled. Order is not left to the queue: preview.sh reads what is
     # published, twice, and skips a commit that does not descend from it.
     concurrency:
@@ -883,10 +886,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.gate.outputs.mode == 'preview'
         with:
           artifact-ids: ${{ needs.public-build.outputs.checked }}
           merge-multiple: true
           path: preview-out
+      # A release takes the page over: computers that followed the preview take it with the button they know, and follow releases from then on.
+      - name: Take the release's own files
+        if: needs.gate.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/release/preview.sh release "${TAG}" preview-out
       # Safe to repeat: at the same commit it repairs what a broken upload left (scripts/release/preview.sh), so GitHub gets three tries.
       - name: Replace the release's files (never backwards)
         env:
@@ -896,7 +907,7 @@ jobs:
           for attempt in 1 2 3; do
             # Every time, a re-run of this job alone included: only beside its own app.
             ./scripts/release/preview.sh live "${GITHUB_SHA}" || exit 1
-            ./scripts/release/preview.sh publish preview-out "${BUILD_SHA}" && exit 0
+            ./scripts/release/preview.sh publish preview-out "${BUILD_SHA:-${GITHUB_SHA}}" && exit 0
             echo "attempt ${attempt} failed" >&2
             sleep 20
           done
@@ -905,7 +916,7 @@ jobs:
 
   # THE RUN THAT CANNOT BE GREEN WITHOUT THE APP. The jobs above are skipped by GitHub in more ways than one (a skipped ancestor, a refused deploy), and
   # a skipped job is not a red one. This last job runs whatever happened (after the ref guard), holds no checkout, no secret and no permission, and is
-  # RED unless the run did what the gate said: gate said "deploy" -> `deploy` AND `served-app` succeeded (a preview also `publish-build`); gate said
+  # RED unless the run did what the gate said: gate said "deploy" -> `deploy` AND `served-app` succeeded (and `publish-build`, unless a newer release overtook this one); gate said
   # "nothing to deploy" -> green; gate failed, was cancelled or said nothing -> red. "The app run of the tag is green" means this.
   outcome:
     timeout-minutes: 5
@@ -943,7 +954,9 @@ jobs:
           status=0
           [[ ${DEPLOY} == success ]] || { echo "❌ deploy: ${DEPLOY}" >&2; status=1; }
           [[ ${SERVED} == success ]] || { echo "❌ served-app: ${SERVED}" >&2; status=1; }
-          if [[ ${WAY} == preview && ${PUBLISH} != success ]]; then
+          if [[ ${WAY} == release && ${PUBLISH} == skipped ]]; then
+            echo "::notice::a newer release is live, so v5-preview was left alone"
+          elif [[ ${PUBLISH} != success ]]; then
             echo "❌ publish-build: ${PUBLISH}" >&2
             status=1
           fi

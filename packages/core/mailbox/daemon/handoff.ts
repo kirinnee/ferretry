@@ -34,7 +34,11 @@ export function handoffReader(ferrets: FerretsApi, ledger: SendLedger, source: A
       const path = await turns?.attachmentFile?.(attachmentId, filename).catch(() => undefined);
       if (path === undefined || !files.some(file => file.path === path)) continue;
       // Read and verify original bytes only for a scope-proved copy that will actually receive an id.
-      const stored = await source?.download(ferret, attachmentId).catch(() => undefined);
+      // A file above 32 MiB lies once in the ferret's own folder: it is shown by its note, never read back whole.
+      const stored =
+        metadata.large === true
+          ? { attachment: metadata }
+          : await source?.download(ferret, attachmentId).catch(() => undefined);
       if (
         stored === undefined ||
         stored.attachment.id !== attachmentId ||

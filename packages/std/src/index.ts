@@ -20,6 +20,7 @@ export * from './reply-draft-text.ts';
 export * from './ip-network.ts';
 export * from './ferret-mark.ts';
 export * from './install-lines.ts';
+export * from './tools-line.ts';
 export * from './start-walk.ts';
 export * from './package-managers.ts';
 export * from './key-address.ts';
