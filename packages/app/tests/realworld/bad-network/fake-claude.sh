@@ -33,14 +33,37 @@ printf 'Fake Claude ready\n> '
 n=0
 while :; do
   # One typed line with whatever ended it; the "." keeps that ending, and stands alone once the input has closed.
-  typed="$(
-    dd bs=65536 count=1 2>/dev/null
-    printf '.'
-  )"
-  [ "${typed}" != "." ] || break
+  # THROWAWAY CHANGE (point 89 run): the shell's own read, so no child process (no `dd`) stands in the pane to be taken for work
+  # that a move must not cut; a line still ends at Enter.
+  IFS= read -r typed_line || break
+  typed="${typed_line}."
   # The chord leaves the cursor on its line; Enter has moved it already.
   case "${typed}" in *"$(printf '\023')".) printf '\n' ;; esac
   line="$(printf '%s' "${typed%.}" | tr -d '\n\023\030')"
+  # THROWAWAY (point 89 run): ONE certain typed line puts Claude's usage-limit dialog on the screen (a session limit, the frame of the
+  # recorded fixture) and prints nothing after it, no prompt: the last line is the dialog's own. A new launch starts at its prompt.
+  case "${line}" in
+  *P89LIMIT*)
+    cat <<'FRAME'
+
+  ⎿  You've hit your session limit · resets 11pm
+
+✻ Brewed for 3s · done 8:00 PM
+
+❯ /rate-limit-options
+
+────────────────────────────────────────────────────────────────────────────────
+  What do you want to do?
+
+  ❯ 1. Stop and wait for limit to reset
+    2. Wait here, then continue automatically at 11pm
+    3. Ask your admin for more usage
+
+  Enter to confirm · Esc to cancel
+FRAME
+    continue
+    ;;
+  esac
   n=$((n + 1))
   at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
   esc="$(printf '%s' "${line}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
