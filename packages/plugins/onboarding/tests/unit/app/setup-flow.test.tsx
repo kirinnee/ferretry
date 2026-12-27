@@ -3461,28 +3461,32 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     expect(ended()).toBe(true);
   });
 
-  it('and so does one whose machine already has a project (the project page passes itself over, then so does Connect GitHub)', async () => {
+  it('and so does one whose machine already has a project and whose first ferret was answered (nothing is drawn before Connect GitHub, so it passes itself over)', async () => {
     machineHasProject.value = true;
     view = await mount(
-      setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') }).tree,
+      setup({
+        machines: [upgraded()],
+        search: GUIDED_REPAIR,
+        storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
+      }).tree,
     );
     await settle();
     expect(ended()).toBe(true);
     expect(row('client:projects.github')).toBeNull();
   });
 
-  it('a run that DID draw a page offers it: project setup, then Connect GitHub, then the end', async () => {
+  it('a run that DID draw a page offers it, in the manifest order: Connect GitHub (89), then project setup (90), then the end', async () => {
     view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR }).tree);
     await settle();
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
-    // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on GitHub.
+    expect(pageKey()).toBe('projects.github');
+    // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on the first ferret.
     expect(progressText()).toStartWith('Step 2 of 3 · Projects');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.github');
+    expect(pageKey()).toBe('projects.first-ferret');
     expect(progressText()).toStartWith('Step 3 of 3 · Projects');
     await press('[data-step-back]');
     await settle();
@@ -3540,10 +3544,13 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     run.store.set(draft, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
     view = await mount(run.tree);
     await settle();
+    expect(pageKey()).toBe('projects.github');
+    // Skip for now on Connect GitHub leads straight to the first ferret; skipping THAT forgets the folder draft at once.
+    await click('Skip for now');
+    await settle();
     expect(pageKey()).toBe('projects.first-ferret');
     await click('Skip for now');
     await settle();
-    expect(pageKey()).toBe('projects.github');
     expect(run.store.has(draft)).toBe(false);
   });
 
@@ -3556,22 +3563,22 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     expect(pageKey()).toBe('projects.github');
   });
 
-  it('Back from Connect GitHub lands on project setup and STAYS there, even when it was the first page and made a project', async () => {
+  it('Back from project setup lands on Connect GitHub and STAYS there, even when the machine has a project by then', async () => {
     machineHasProject.value = true; // the machine has one by the time the person is back here: the run made it
     const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') });
     machineHasProject.value = false;
     view = await mount(run.tree);
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
-    await next(); // registers the project
-    await settle();
     expect(pageKey()).toBe('projects.github');
+    await next();
+    await settle();
+    expect(pageKey()).toBe('projects.first-ferret');
     machineHasProject.value = true;
     await press('[data-step-back]');
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
+    expect(pageKey()).toBe('projects.github');
     await settle();
-    expect(pageKey()).toBe('projects.first-ferret');
+    expect(pageKey()).toBe('projects.github');
   });
 
   it('Skip for now on Connect GitHub ends, remembers it for later, and "Finish later" opens the GitHub accounts page', async () => {
@@ -3585,10 +3592,13 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     view = await mount(run.tree);
     await settle();
     await next(); // appearance
-    await next(); // folders
     await settle();
     expect(pageKey()).toBe('projects.github');
     await click('Skip for now');
+    await settle();
+    // Skip for now leads straight to the first ferret, never to a second question about GitHub.
+    expect(pageKey()).toBe('projects.first-ferret');
+    await next();
     await settle();
     expect(ended()).toBe(true);
     const later = JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object };
