@@ -240,11 +240,11 @@ const TOPIC_ROWS: { id: string; title: string; recommended: string; options?: { 
         {
           id: 'A74',
           title: 'Three answers, one long',
-          recommended: 'a',
+          recommended: 'yes',
           options: [
-            { id: 'a', label: 'Yes' },
-            { id: 'b', label: 'No' },
-            { id: 'c', label: LONG_WORDS.slice(0, 120) },
+            { id: 'yes', label: 'Yes' },
+            { id: 'no', label: 'No' },
+            { id: 'longer', label: LONG_WORDS.slice(0, 120) },
           ],
         },
         { id: 'A75', title: 'One single answer', recommended: 'only', options: [{ id: 'only', label: 'Go ahead' }] },
