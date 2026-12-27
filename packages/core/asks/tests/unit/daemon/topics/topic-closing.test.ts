@@ -156,7 +156,7 @@ describe('the owner closes a topic', () => {
       raiseKey: `k:${crypto.randomUUID()}`,
     });
     const [stored] = await rig.store().rows<{ topic_id: number; ask_id: number }>({
-      sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ?',
+      sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
       params: [Number(item.slice(1))],
     });
     expect(stored?.topic_id).toBe(stored?.ask_id);
