@@ -149,7 +149,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   const service = new BuiltFirstService({
     ferret: ferretOf,
     pointsAt: async (ferret, opener, prefix) => await ledger.pointsAt(ferret, opener, prefix),
-    ownerOn: async (ferret, task) => await ledger.ownerOn(ferret, task),
+    ownerOn: async (ferret, task, since) => await ledger.ownerOn(ferret, task, since),
     hisPress: async (ferret, task) =>
       task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,

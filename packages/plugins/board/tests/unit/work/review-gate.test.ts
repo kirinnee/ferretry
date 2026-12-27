@@ -10,6 +10,7 @@ import {
   standingKey,
   unreviewedDoneWords,
 } from '../../../daemon/lib/work/review-gate.ts';
+import { correctedWork } from '../../../daemon/lib/work/stage-correction.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
@@ -107,7 +108,7 @@ describe('the rule: a ferret does not build a task nobody else has looked at', (
     const task = make();
 
     should(stagedWork(task, { stage: 'built' }, NOW).ok).be.true();
-    const asked = stagedWork(task, { stage: 'built' }, NOW, [], undefined, false, NONE);
+    const asked = correctedWork(task, { stage: 'built' }, NOW, { review: NONE });
     should(asked.ok).be.false();
     if (!asked.ok) should(asked.error.message).containEql('start its rounds');
   });
