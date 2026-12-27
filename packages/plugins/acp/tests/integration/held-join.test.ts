@@ -73,7 +73,7 @@ describe('a held agent: every step one commit', () => {
     // No streaming word wrote anything on its own: only whole steps went in.
     expect(
       journals.steps.every(
-        step => step.records.length > 0 || step.run.place !== first.place || step.run.prompt !== undefined,
+        step => step.records.length > 0 || step.run.place !== placeAtStart || step.run.prompt !== undefined,
       ),
     ).toBe(true);
   });
