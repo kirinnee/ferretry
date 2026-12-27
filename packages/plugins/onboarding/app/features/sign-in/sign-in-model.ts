@@ -17,7 +17,7 @@
  *                    no Sign in is offered. An API key still is.
  *
  * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
- * sign in, and Next is refused while any ticked tool has no login that works (Skip for now is the frame's and never asks).
+ * sign in, and Next is refused only while NO ticked tool has a login that works (Skip for now is the frame's and never asks).
  */
 import {
   HARNESS_SIGN_IN_SLOTS,
@@ -212,8 +212,14 @@ export const needsLogin = (row: SignInRow): boolean => row.state.kind !== 'ready
 /** Whether the page has nothing to ask: no ticked tool, or every one of them already works. */
 export const nothingToAsk = (rows: readonly SignInRow[]): boolean => !rows.some(needsLogin);
 
-/** A row that holds Next: a login Ferretry can read and that does not work. A machine sign-in cannot be read, so it never does. */
-export const blocksNext = (row: SignInRow): boolean => needsLogin(row) && row.state.kind !== 'machine';
+/** A row that COUNTS toward Next: a login Ferretry can read. A machine sign-in cannot be read, so it never counts (it never holds Next). */
+const counts = (row: SignInRow): boolean => row.state.kind !== 'machine';
+
+/** Next is DARK only while no ticked tool that counts has a login that works: one ready tool is enough, the others can be signed in later in Settings. */
+export const nextIsDark = (rows: readonly SignInRow[]): boolean => {
+  const counted = rows.filter(counts);
+  return counted.length > 0 && !counted.some(row => row.state.kind === 'ready');
+};
 
 /** Whether a row offers **Sign in** (a flow to open, or for a machine sign-in the command to run): a login that cannot be signed in here, or one being checked, does not. */
 export const offersSignIn = (row: SignInRow): boolean =>
@@ -229,17 +235,22 @@ export const commandWords = (command: string): string =>
 /** Whether a row offers **Use an API key**: every row that is not ready, except one still being checked. */
 export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in' || row.state.kind === 'fixed';
 
-/** The sentence Next refuses with while any ticked tool has no login that works. */
-/** What Next waits for, said short enough for one line under the list ("Sign in to Claude Code and Codex."): the footer's Skip for now is right below it. */
-export const missingLine = (rows: readonly SignInRow[]): string =>
-  holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
+/** What is said under the list: while Next is dark, what to sign in to ("Sign in to Claude Code and Codex."); once one tool is ready, that the open ones can wait ("Codex can be signed in later in Settings."). */
+export const missingLine = (rows: readonly SignInRow[]): string => {
+  if (nextIsDark(rows)) return holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
+  const open = rows.filter(row => needsLogin(row));
+  return open.length === 0 ? '' : `${namesOf(open)} can be signed in later in Settings.`;
+};
 
+const namesOf = (held: readonly SignInRow[]): string => {
+  const names = held.map(row => row.label);
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
+};
+
+/** The sentence Next refuses with while no ticked tool has a login that works. */
 export function holdWords(rows: readonly SignInRow[]): string {
-  const named = (held: readonly SignInRow[]): string => {
-    const names = held.map(row => row.label);
-    return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`;
-  };
-  const held = rows.filter(blocksNext);
+  const named = namesOf;
+  const held = rows.filter(row => needsLogin(row) && counts(row));
   const install = held.filter(row => row.state.kind === 'missing');
   const signIn = held.filter(row => row.state.kind !== 'missing');
   const said = [
