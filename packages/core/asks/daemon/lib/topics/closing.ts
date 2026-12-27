@@ -53,7 +53,8 @@ export function closedFactOf(contentJson: string | null | undefined): ClosedFact
 
 /** The newest version row's content: where the fact lives. */
 const newestContent = (id: number): Plan => ({
-  sql: 'SELECT content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1',
+  // Only the fact: a topic's words may weigh 400,000 characters and a page read answers at most 256 KiB.
+  sql: "SELECT json_object('closed', json_extract(content_json, '$.closed')) AS content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
   params: [id],
 });
 

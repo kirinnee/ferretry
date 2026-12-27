@@ -44,7 +44,8 @@ const agenda = (on: AskId): AgendaCreate => ({
 });
 const made = async (title = 'T') => {
   tick += 1;
-  return await topics.createTopic('asks', { topic: { title, premise: 'P', tabs: [] } }, meta());
+  // A ferret leads it (it raised it), so what it may write is the ferret's; the owner closes it.
+  return await topics.createTopic('asks', { topic: { title, premise: 'P', tabs: [] } }, meta('ferret-a'));
 };
 /** What an older build or a crash leaves in the file: a plain statement, one transaction. */
 const raw = async (sql: string, params: readonly unknown[]): Promise<void> => {
@@ -132,9 +133,9 @@ describe('the five wakers leave a closed topic shut', () => {
     const read = await topics.readTopic(topic.id, { existing: false });
     if (read === undefined) throw new Error('no topic');
     const put = { etag: read.etag, topic: { ...read.topic, premise: 'A new premise' } } as never;
-    expect(
-      await refusal(topics.replaceTopic('asks', topic.id, put, meta('host-like-ferret'), { ferret: true })),
-    ).toContain('closed');
+    expect(await refusal(topics.replaceTopic('asks', topic.id, put, meta('ferret-a'), { ferret: true }))).toContain(
+      'closed',
+    );
     expect(await stateOf(topic.id)).toBe('archived');
     await topics.replaceTopic('asks', topic.id, put, meta('host'));
     expect(await stateOf(topic.id)).toBe('open');
@@ -149,7 +150,7 @@ describe('the five wakers leave a closed topic shut', () => {
     }
     expect(await stateOf(topic.id)).toBe('archived');
     const marked = await rig.store().rows<{ verify_pending: string | null }>({
-      sql: 'SELECT verify_pending FROM ask_objects WHERE ask_id = ?',
+      sql: 'SELECT verify_pending FROM ask_objects WHERE ask_id = ? LIMIT 1',
       params: [Number(topic.id.slice(1))],
     });
     expect(marked[0]?.verify_pending ?? null).toBeNull();

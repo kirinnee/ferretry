@@ -3,7 +3,7 @@
  * the order, the cut at 200 with `more`, and one ferret's own topics. A topic's body is never in the answer.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { type AgendaCreate, type AskId } from '../../../../contract/v2/index.ts';
+import { type AgendaCreate, type AskId, TOPIC_CARDS_LIMIT } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';

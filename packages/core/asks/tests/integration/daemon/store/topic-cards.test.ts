@@ -73,7 +73,7 @@ describe('200 open topics', () => {
       { id: 'n', title: 'Notes', type: 'summary', body: 'y'.repeat(200_000) },
     ];
     for (let made = before; made < TOPIC_CARDS_LIMIT + 5; made += 1)
-      await topic(`Filler ${String(made)}`, made - before < 10 ? big : []);
+      await topic(`Filler ${String(made)}`, made >= TOPIC_CARDS_LIMIT - 5 ? big : []);
     tick += 1;
     const last = await topic('Waits but is the oldest-looking', []);
     await raise(last.id, 'Waits');
