@@ -1,8 +1,22 @@
 import { describe, expect, test } from 'bun:test';
+import should from 'should';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { z } from 'zod';
 import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
+import {
+  build as signInWorld,
+  FERRET,
+  flush,
+  HOST,
+  NAME,
+  ONE_TIME,
+  open,
+  pageFacts,
+  press,
+  SECRET,
+  step,
+} from '../../../unit/daemon/sign-in-run/world.ts';
 import {
   type AgendaId,
   INPUT_JOURNAL_EVENT_TYPES,
@@ -282,5 +296,79 @@ describe('the request records', () => {
     ]);
     // A request the replay refuses is not replayed, and its card is not even looked up.
     expect(await journal.history(() => false)).toEqual([]);
+  });
+});
+
+describe('one sign-in as one request: what was typed is found nowhere it must not be', () => {
+  it("I111 should find the password and the code in no journal file, event, audit record, error, message, card or the ferret's view, and the username only on the owner's own card", async () => {
+    const folder = new MemoryStateFolder();
+    const journal = new InputStateJournal(
+      folder.port([InputRequestFiles, InputSetFiles]),
+      async () => undefined,
+      () => new Date(0).toISOString(),
+    );
+    const w = signInWorld({ journal });
+    const run = await open(w);
+    const seen: string[] = [];
+    const cards: string[] = [];
+    const watch = async (): Promise<void> => {
+      const [request] = await w.service.list(HOST, FERRET);
+      if (request !== undefined) {
+        cards.push(JSON.stringify(request));
+        seen.push(JSON.stringify(await w.service.agentView(FERRET, request.agendaItemId, 0)));
+      }
+    };
+    const errors: string[] = [];
+    const fails = async (act: () => Promise<unknown>): Promise<void> => {
+      try {
+        await act();
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+    };
+
+    const login = run.step(step('login'));
+    await flush();
+    await watch();
+    // A press on a card that was redrawn since, and one that names the wrong boxes: each an error that must name no value.
+    const [asked] = await w.service.list(HOST, FERRET);
+    await fails(async () =>
+      w.service.deliver(
+        FERRET,
+        asked?.id as string,
+        { deliveryId: 'dstale0001' as never, observedDigest: 'f'.repeat(64), fields: [], submit: true },
+        HOST,
+      ),
+    );
+    await press(w, FERRET, run, { username: NAME, password: SECRET });
+    await login;
+    await watch();
+    w.world.facts = pageFacts(['code']);
+    const code = run.step(step('code'));
+    await flush();
+    await press(w, FERRET, run, { code: ONE_TIME });
+    await code;
+    await watch();
+    await run.yours('The page needs a press.');
+    await watch();
+    await run.end('worked');
+    await watch();
+    const [offer] = await w.service.list(HOST, FERRET);
+    await w.service.saveSignIn(FERRET, offer?.id as string, { choice: 'save' }, HOST);
+    await fails(async () => w.service.saveSignIn(FERRET, offer?.id as string, { choice: 'save' }, HOST));
+    await watch();
+
+    const disk = [...folder.files.values()].join('\n');
+    const everywhere = JSON.stringify({ events: w.events, audits: w.audits, tells: w.tells, errors, seen, disk });
+    should(disk.length).be.above(0);
+    for (const value of [SECRET, ONE_TIME]) {
+      should(everywhere.includes(value)).equal(false);
+      should(cards.join('\n').includes(value)).equal(false);
+    }
+    // The username is plain: only the owner's own card says it (the Save question), and no journal file, event, audit
+    // record, error, message or the ferret's view does.
+    should(everywhere.includes(NAME)).equal(false);
+    should(cards.join('\n').includes(NAME)).equal(true);
+    should(errors.length).be.aboveOrEqual(2);
   });
 });

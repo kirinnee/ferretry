@@ -67,6 +67,8 @@ export function build(
     signIns?: readonly unknown[];
     accounts?: readonly unknown[];
     scripts?: { running?: boolean };
+    /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
+    journal?: InputRequestServiceDependencies['journal'];
   } = {},
 ) {
   const clock = { ms: Date.parse('2026-12-27T10:00:00.000Z') };
@@ -107,7 +109,7 @@ export function build(
       promptOf: async () => 'a prompt',
     },
     notifier: { tell: async (_session, _agenda, message) => void tells.push(message) },
-    journal: {
+    journal: options.journal ?? {
       // What the real journal keeps of a request: its target, prompt and the fields' labels, never the card.
       publish: async (_session, event, request) =>
         void events.push({
