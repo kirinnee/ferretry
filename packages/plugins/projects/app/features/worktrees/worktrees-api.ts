@@ -64,8 +64,8 @@ export const worktreeSources = (project: ProjectInfo): readonly WorktreeSource[]
   return sources;
 };
 
-/** Worktree lists are read four at a time per daemon: the other reads of the page (ferrets, files) are never queued behind all of them. */
-const WORKTREE_READS_AT_ONCE = 4;
+/** Worktree lists are read eight at a time per daemon: the other reads of the page (ferrets, files) are never queued behind all of them. */
+const WORKTREE_READS_AT_ONCE = 8;
 const READERS = new WeakMap<ProjectsClient, FewAtOnce>();
 const readerOf = (client: ProjectsClient): FewAtOnce => {
   const known = READERS.get(client);
