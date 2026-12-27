@@ -84,7 +84,9 @@ describe('a project of 500 repositories, watched for ten minutes', () => {
       uses: { access: { buzz: async () => 1 } },
       config: { 'pulls.yaml': { projects: { [PROJECT]: { watch: true } } } },
     });
-    const before = process.memoryUsage().rss;
+    // Memory: the test's own host (boot) is told apart from the watch's own growth over the ten minutes (run), heap and total.
+    const beforeRun = process.memoryUsage();
+    const before = beforeRun.rss;
     const started = performance.now();
     let widest = 0;
     for (let pass = 0; pass < PASSES; pass += 1) {
@@ -94,13 +96,20 @@ describe('a project of 500 repositories, watched for ten minutes', () => {
       await host.clock.advance(PASS_MS);
     }
     const wall = Math.round(performance.now() - started);
-    const rssMb = Math.round((process.memoryUsage().rss - before) / (1024 * 1024));
+    const afterRun = process.memoryUsage();
+    const rssMb = Math.round((afterRun.rss - before) / (1024 * 1024));
+    const heapMb = Math.round((afterRun.heapUsed - beforeRun.heapUsed) / (1024 * 1024));
+    const waitingSeen = (
+      (await host.request('GET', '/v1/pulls/watch', { query: { passive: '1' } })).json() as {
+        projects: { waiting?: number }[];
+      }
+    ).projects[0]?.waiting;
     const looked = new Set(github.seen.filter(seen => seen.path.includes('/pulls?state=open')).map(seen => seen.path));
     const stored: unknown = host.state('pulls').raw(WATCH_STATE, PROJECT);
     const snapshot = (typeof stored === 'string' ? JSON.parse(stored) : stored) as WatchSnapshot | undefined;
     // eslint-disable-next-line no-console
     console.log(
-      `WATCH500 questions_in_10_min=${github.seen.length} repos_looked=${looked.size} most_in_one_pass=${widest} wall_ms=${wall} rss_growth_mb=${rssMb} snapshot_repos=${snapshot?.repos?.length} stored=${typeof stored}`,
+      `WATCH500 questions_in_10_min=${github.seen.length} repos_looked=${looked.size} most_in_one_pass=${widest} wall_ms=${wall} rss_growth_mb=${rssMb} heap_growth_mb=${heapMb} before_run_rss_mb=${Math.round(beforeRun.rss / (1024 * 1024))} waiting=${waitingSeen} snapshot_repos=${snapshot?.repos?.length} stored=${typeof stored}`,
     );
     // Bounded by the pass, not by the repositories: at most 8 looks of a few questions each, every 5 s.
     expect(widest).toBeLessThanOrEqual(8 * 12);
@@ -111,5 +120,7 @@ describe('a project of 500 repositories, watched for ten minutes', () => {
     expect(looked.size).toBeGreaterThan(0);
     expect(looked.size).toBeLessThan(REPOS);
     expect(snapshot?.repos).toHaveLength(looked.size);
+    // The screen is told how many are not read yet, so a short list is never taken for a whole one.
+    expect(waitingSeen).toBe(REPOS - looked.size);
   }, 300_000);
 });

@@ -67,6 +67,16 @@ interface Hold {
   readonly untilMs: number;
 }
 
+/** Repositories this project's watch could read (an account is there) and has not read yet: the first read of a big project takes a while. */
+const waiting = (watching: boolean, refs: readonly WatchedRepoRef[], snapshot: WatchSnapshot | undefined): number =>
+  !watching
+    ? 0
+    : refs.filter(
+        ref =>
+          ref.account !== undefined &&
+          !(snapshot?.repos ?? []).some(each => each.account === ref.account?.id && sameRepo(each.repo, ref.repo)),
+      ).length;
+
 /** A repository without the times of its looks: a look that found nothing new is not a move (and writes nothing, tells nobody). */
 const steady = ({ checkedAt: _at, runsAt: _runs, main, release, ...rest }: WatchedRepo) => ({
   ...rest,
@@ -528,6 +538,7 @@ export class WatchService {
         // A snapshot of an account that is gone is not shown (its next look drops it).
         repos: (snapshot?.repos ?? []).filter(repo => known.has(repo.account)),
         needsAccount: refs.filter(ref => ref.account === undefined).map(ref => ref.repo),
+        ...(waiting(settings.watch, refs, snapshot) === 0 ? {} : { waiting: waiting(settings.watch, refs, snapshot) }),
         ...(paused.length === 0 ? {} : { pausedUntil: new Date(Math.max(...paused)).toISOString() }),
       });
     }

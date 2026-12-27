@@ -171,6 +171,11 @@ export function ProjectBlock({ client, view, filter, noRepo, onChanged, ...share
           <span>{budgetSentence(localTime(view.pausedUntil))}. The list below is what was seen before.</span>
         </p>
       )}
+      {view.watch && view.waiting !== undefined && (
+        <p className="m-0 text-meta text-muted" data-pulls-waiting="" role="status">
+          {readSoFar(view.repos.length, view.waiting)}
+        </p>
+      )}
       {view.watch && <NeedsAccount view={view} />}
       {reason !== undefined && reason !== 'watch-off' && reason !== 'no-reader' && (
         <p className="m-0 text-meta text-muted" data-pulls-empty={reason}>

@@ -277,6 +277,11 @@ export const WatchProjectViewSchema = z.strictObject({
   pausedUntil: z.iso.datetime().optional(),
   /** A repository with no connected account to read it as: the screen says "connect an account". */
   needsAccount: z.array(RepoRefSchema).max(MAX_WATCHED_REPOS),
+  /**
+   * Repositories with an account to read them that the watch has not read yet (a big project's first read takes time: the background
+   * is paced to GitHub's limit). Absent when none: the list is whole. The screen says "read N of M, the rest follows".
+   */
+  waiting: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
 });
 export type WatchProjectView = z.infer<typeof WatchProjectViewSchema>;
 

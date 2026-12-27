@@ -17,6 +17,7 @@ import { projectPagePath } from '../../lib/paths.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import { agoLabel } from '../list/model.ts';
 import { CI_STATUS } from '../list/pull-row.tsx';
+import { readSoFar } from '../list/read-so-far.ts';
 import { useStoredOverview } from '../list/use-stored-overview.ts';
 import {
   latestOf,
@@ -305,6 +306,11 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
       {read.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
           Could not refresh ({read.stale}). These are the last facts that were read.
+        </p>
+      )}
+      {read.view.waiting !== undefined && (
+        <p className="m-0 text-meta text-muted" data-overview-waiting="" role="status">
+          {readSoFar(models.length, read.view.waiting)}
         </p>
       )}
       {layout === 'wide' && !one ? (
