@@ -232,11 +232,7 @@ export async function startFerret(
   } catch (error) {
     if (!lostAnswer(error)) throw error;
   }
-  const record = await recordOfAttempt(client, { requestId, payload });
-  if (record === undefined) throw original;
-  try {
-    return startedOf(record);
-  } catch {
-    throw original;
-  }
+  const record = StartedSchema.safeParse(await recordOfAttempt(client, { requestId, payload }));
+  if (!record.success) throw original;
+  return startedOf(record.data);
 }

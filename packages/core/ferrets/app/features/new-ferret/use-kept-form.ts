@@ -115,20 +115,17 @@ export function useKeptForm(options: {
     const sent = before?.attempt;
     if (before === undefined || sent === undefined) return undefined;
     let live = true;
-    startedByAttempt(client, sent).then(
-      ferret => {
-        if (!live || over.current || ferret === undefined || attempt.current?.requestId !== sent.requestId) return;
-        attempt.current = undefined;
-        setStartedBefore(ferret);
-        // Words changed since are the next ferret's, and stay.
-        if (latest.current.prompt !== before.prompt || latest.current.title !== before.title) latest.current.write();
-        else {
-          dropForm(daemon, before.id);
-          latest.current.onStartedBefore();
-        }
-      },
-      () => undefined,
-    );
+    void startedByAttempt(client, sent).then(ferret => {
+      if (!live || over.current || ferret === undefined || attempt.current?.requestId !== sent.requestId) return;
+      attempt.current = undefined;
+      setStartedBefore(ferret);
+      // Words changed since are the next ferret's, and stay.
+      if (latest.current.prompt !== before.prompt || latest.current.title !== before.title) latest.current.write();
+      else {
+        dropForm(daemon, before.id);
+        latest.current.onStartedBefore();
+      }
+    });
     return () => {
       live = false;
     };

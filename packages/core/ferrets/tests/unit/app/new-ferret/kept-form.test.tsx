@@ -34,11 +34,9 @@ const box = (h: Harness, field: string) => {
 const type = (h: Harness, field: string, value: string): void =>
   run(() => box(h, field).props.onChange({ target: { value } }));
 const shown = (h: Harness, field: string): string => box(h, field).props.value as string;
-const start = async (h: Harness): Promise<void> =>
-  await runAsync(async () => {
-    const button = h.view.root.findAll(node => node.type === 'button' && node.children.join('') === 'Start ferret')[0];
-    await button?.props.onClick();
-  });
+const startButton = (h: Harness) =>
+  h.view.root.findAll(node => node.type === 'button' && /^Start(?:ing…| ferret)$/u.test(node.children.join('')))[0];
+const start = async (h: Harness): Promise<void> => await runAsync(async () => await startButton(h)?.props.onClick());
 const marked = (h: Harness, mark: string): number => h.view.root.findAllByProps({ [mark]: '' }).length;
 const settle = async (): Promise<void> =>
   await runAsync(async () => {
@@ -280,11 +278,13 @@ describe('a reload in the middle of a start', () => {
           answer = done;
         }),
     });
-    const going = start(h);
+    // Pressed and left running: two `act` calls must never overlap, so the press is not awaited inside one.
+    run(() => void startButton(h)?.props.onClick());
     await settle();
     type(h, 'prompt', 'The next one');
     answer({ id: 'f1' });
-    await going;
+    await settle();
+    expect(h.navigated).toHaveLength(1);
     expect(keptForm(HERE)).toMatchObject({ prompt: 'The next one' });
   });
 
