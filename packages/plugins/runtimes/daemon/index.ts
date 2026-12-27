@@ -378,13 +378,17 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         ferrets: ctx.needs.ferrets,
         logins: ctx.needs.logins,
         // Claude Code and Codex as installed at the last lookup (the assembly below), for a login that either could run.
-        installedKinds: () => installedNow()?.map(harnessKeyOfKind),
+        installedKinds: async () => (await installedNow())?.map(harnessKeyOfKind),
       });
-      let installedNow: () => readonly HarnessKind[] | undefined = () => undefined;
+      let installedNow: () => Promise<readonly HarnessKind[] | undefined> = async () => undefined;
       const assembly = generic.assembly(
         assemble({ ...ctx, kernel: generic.accountKernel(), loginsOfOtherTools: generic.loginsOfOtherTools }),
       );
-      installedNow = () => assembly.installed?.();
+      installedNow = async () => {
+        // The command lookups are made ahead of a read of what is installed: the one lookup every such read begins with.
+        await assembly.primeInstalled?.();
+        return assembly.installed?.();
+      };
 
       const pins = statePins(ctx.kernel.state, sentence => {
         ctx.kernel.log.warn(sentence);

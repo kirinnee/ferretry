@@ -113,6 +113,8 @@ const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSet
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
 /** How long one reading of the logins and the installed agents serves every entry that asks about the derived rows. */
 const DERIVE_KEPT_MS = 1000;
+/** How long an agent found installed is believed without asking its program again. */
+const INSTALLED_KEPT_MS = 60_000;
 /** What a row says of a machine sign-in's account: the harness's own CLI keeps it, and none of them tells its account name without a sign-in. */
 const MACHINE_SIGN_IN_WORDS = "this computer's sign-in";
 /** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
@@ -176,7 +178,7 @@ export class GenericRuntimes {
       readonly ferrets: Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessRuntime' | 'rereadHarnessInstall'>;
       readonly logins: Pick<LoginsApi, 'list' | 'get' | 'launchRefusal'>;
       /** The plugin keys of Claude Code and Codex installed here (as of the last lookup); absent or `undefined`: not known. */
-      readonly installedKinds?: () => readonly string[] | undefined;
+      readonly installedKinds?: () => Promise<readonly string[] | undefined>;
     },
   ) {
     this.#changes = new FleetProposalStore({
@@ -293,6 +295,25 @@ export class GenericRuntimes {
     });
     await this.#deriving;
   }
+  /** Agents found installed, by key, and when (kernel clock). */
+  readonly #foundAt = new Map<string, number>();
+  /**
+   * Whether an agent is installed, for the derived rows. Its own `detect` runs the program's `--version` when the program is there, so a
+   * "found" is kept for a minute (an agent does not go away between two reads), and a "not found" is asked again every time: that
+   * answer comes from the command lookup alone and starts nothing, so an install shows at once.
+   */
+  private async installedAgent(item: Registered): Promise<boolean> {
+    const now = this.deps.kernel.clock.nowMs();
+    const known = this.#foundAt.get(item.key);
+    if (known !== undefined && now - known < INSTALLED_KEPT_MS) return true;
+    const found = await item.runtime.detect().then(
+      answer => answer.found,
+      () => false,
+    );
+    if (found) this.#foundAt.set(item.key, now);
+    else this.#foundAt.delete(item.key);
+    return found;
+  }
   private async deriveNow(): Promise<void> {
     const at = this.deps.kernel.clock.nowMs();
     let logins: Awaited<ReturnType<LoginsApi['list']>>['logins'];
@@ -305,10 +326,7 @@ export class GenericRuntimes {
       this.registrations().map(async item => ({
         key: item.key,
         machine: item.runtime.signIn === 'machine',
-        installed: await item.runtime.detect().then(
-          found => found.found,
-          () => false,
-        ),
+        installed: await this.installedAgent(item),
       })),
     );
     const read = await this.deps.kernel.state.read(RUNTIMES_PINS);
@@ -321,7 +339,7 @@ export class GenericRuntimes {
       agents,
       explicit: new Map(this.deps.kernel.config.collection(runtimeItems)),
       withoutRuntime: this.withoutRuntime(),
-      installedKinds: this.deps.installedKinds?.(),
+      installedKinds: await this.deps.installedKinds?.(),
       stands,
     });
     this.#derived = rows;

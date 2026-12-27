@@ -2485,7 +2485,7 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
       kind: 'runtime.put',
       name: 'second',
       credential: 'key',
-      profile: 'plain',
+      profile: 'second-plain',
       harness: 'fourth',
       create: true,
       createPlainProfile: true,
