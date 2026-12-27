@@ -1,0 +1,96 @@
+/* THE ANSWERS RIGHT ON THE MESSAGE BOX (dock-answers.tsx): ONE row exactly as wide as the box (--ask-dock-gutter is ask-page.css's: the same edges
+   as the box under them), equal parts for one, two or three answers, every one filled ALIKE with the accent (its own text colour on it) and at least
+   44 px high, text 15 px, a label up to two lines. When a label needs more (the component sets data-stack), ALL answers stand under each other, each
+   the whole width, 11 px apart. */
+/* They touch the box: its own room above it is theirs. */
+.fy-dock-answers ~ * .fy-chat-input {
+  padding-top: 0;
+}
+.fy-dock-answers {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+  /* 8 px between an answer and the box, so that nobody answers who means Send: a MARGIN, outside the part that scrolls when answers stand under each other. */
+  margin: 0 0 8px;
+  /* 10 px of room above: "My pick" hangs 9 px over the upper edge of its button and must never be cut off, also by the scroll of the stack. */
+  padding: 10px var(--ask-dock-gutter) 0;
+  border: 0;
+}
+.fy-dock-answers[data-stack] {
+  grid-auto-flow: row;
+  /* Each answer its whole height: a greatest height on the row must make the row scroll, never squeeze the answers (their words would overflow). */
+  grid-auto-rows: max-content;
+  gap: 11px;
+  /* Under each other they take their height from the item: with the keyboard up that must never be most of the screen, so the row has a
+     greatest height and scrolls inside itself. */
+  max-height: calc(var(--app-h, 100dvh) * 0.4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.kt-btn.fy-dock-answer {
+  position: relative;
+  gap: var(--gap-sm);
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  padding: 5px 12px;
+  border-radius: 12px;
+  box-shadow: none;
+  clip-path: none;
+  overflow: visible;
+  white-space: normal;
+  /* All alike and strong: the accent itself with its own text colour (contrast is the theme's), never a pale mix. */
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-size: 15px;
+}
+/* PLAIN in every look. Paint draws a filled button with brush marks, its own corners and an inner shade, in a rule with 6 class-weights; these have 7
+   (and 9 for the shade, against its 8), so the answers stay the one plain fill, equal parts that LOOK equal. Not while disabled (grey, as every button),
+   and the shade is left alone while :focus-visible or :active: that is the keyboard ring's band and the pressed shadow. */
+.fy-dock-answers
+.kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+  background-image: none;
+  border-radius: 12px;
+}
+.fy-dock-answers
+  .kt-btn.fy-dock-answer[data-answer]:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(
+    :focus-visible
+  ):not(:active) {
+  box-shadow: none;
+}
+/* The answer with "My pick" on its edge has 4 px more at its top: a label of two lines never touches the badge. */
+.kt-btn.fy-dock-answer:has(.fy-dock-answer__badge) {
+  padding-top: 9px;
+}
+/* No textured edge of the theme on them. */
+.kt-btn.fy-dock-answer::before,
+.kt-btn.fy-dock-answer::after {
+  content: none;
+}
+.fy-dock-answer__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+}
+/* "My pick": on the button's upper edge, 9 px over it, so it costs the words no room. On the accent fill it needs its own ground: the surface, text fg, a fine accent line. */
+.fy-dock-answer__badge {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  white-space: nowrap;
+}
