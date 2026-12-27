@@ -73,11 +73,11 @@ describe('a cost that some sessions could not state', () => {
     expect(formatEquivalentCost(measure(null, 320, 330, 412_500_000))).toBe('≥ $412.50');
     expect(formatTokenMeasure(measure(null, 320, 330, 900_000_000))).toBe('≥ 900,000,000');
     expect(formatMetricMeasure('cost_usd', measure(null, 320, 330, 412.5))).toBe('≥ $412.50');
-    expect(formatMetricMeasure('cost_now_usd', measure(null, 0, 3))).toBe('Unpriced');
+    expect(formatMetricMeasure('cost_now_usd', measure(null, 0, 3))).toBe('No list price');
   });
 
   it('keeps a group nothing could price as Unpriced', () => {
-    expect(formatEquivalentCost(measure(null, 0, 2))).toBe('Unpriced');
+    expect(formatEquivalentCost(measure(null, 0, 2))).toBe('No list price');
   });
 
   it('puts the lower bound in the metric unit', () => {

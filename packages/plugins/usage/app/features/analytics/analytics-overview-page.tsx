@@ -463,7 +463,7 @@ function Figures({ overview }: { readonly overview: AnalyticsOverview }) {
       >
         <Figure
           label="Equivalent API cost"
-          value={allUnpriced ? 'Unpriced' : formatUsd(totals.costMicros)}
+          value={allUnpriced ? 'No list price' : formatUsd(totals.costMicros)}
           warn={totals.unpriced > 0}
           note={
             totals.unpriced > 0

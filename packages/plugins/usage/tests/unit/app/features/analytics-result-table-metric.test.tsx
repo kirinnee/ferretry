@@ -37,7 +37,7 @@ describe('metric formatting', () => {
   });
 
   it('words a gap per metric and never prints a zero for it', () => {
-    expect(formatMetricMeasure('cost_usd', measure(null, 0, 5))).toBe('Unpriced');
+    expect(formatMetricMeasure('cost_usd', measure(null, 0, 5))).toBe('No list price');
     expect(formatMetricMeasure('duration_active_seconds', measure(null, 0, 5))).toBe('Unknown');
     expect(formatMetricMeasure('cost_usd', measure(12.5, 3, 5))).toBe('≥ $12.50');
     expect(formatMetricMeasure('duration_wall_seconds', measure(90, 5, 5))).toBe('1m 30s');
@@ -108,7 +108,7 @@ describe('AnalyticsResultTable with a metric', () => {
     const renderer = render(<AnalyticsResultTable response={response} metric="cost_usd" />);
     const body = textOf(renderer.toJSON());
     expect(body).toContain('Equivalent API cost');
-    expect(body).toContain('Unpriced');
+    expect(body).toContain('No list price');
     expect(body).toContain('≥ $9.00');
     expect(body).toContain('priced 3 of 5');
     expect(body).not.toContain('$0.00');

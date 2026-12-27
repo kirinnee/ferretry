@@ -156,7 +156,7 @@ describe('SessionAnalyticsSurface', () => {
     );
     await settle();
     const output = text(renderer);
-    expect(output).toContain('This sessionUnpriced');
+    expect(output).toContain('This sessionNo list price');
     expect(output).toContain('Tokens not counted');
     expect(output).not.toContain('0+ children');
     expect(output).not.toContain('Context at');

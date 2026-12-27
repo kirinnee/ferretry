@@ -30,7 +30,7 @@ describe('loginBilling: what a login IS to the money', () => {
       { store: 'environment' as const, environment: { quotaSource: 'transcript-pricing' as const } },
       'key',
     ],
-  ])('%s', (_name, login, expected) => {
+  ] as [string, Parameters<typeof loginBilling>[0], string][])('%s', (_name, login, expected) => {
     expect(loginBilling(login)).toBe(expected);
   });
 

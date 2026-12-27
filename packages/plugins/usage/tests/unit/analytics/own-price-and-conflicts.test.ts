@@ -1,7 +1,8 @@
 /** A person's own price keeps the spellings they claimed, and two different prices with no maker's row give no price at all. */
 import { describe, expect, test } from 'bun:test';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { analyticsCatalogAliasGroups, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { analyticsCatalogAliasGroups } from '../../../daemon/lib/analytics/pricing.ts';
 import {
   effectiveAnalyticsPricing,
   modelCatalogPricingRates,

@@ -263,7 +263,7 @@ describe('AnalyticsOverviewPage', () => {
     );
     await settle();
     const output = text(renderer);
-    expect(output).toContain('Unpriced');
+    expect(output).toContain('No list price');
     expect(output).toContain('Not recorded for these sessions');
     expect(output).toContain('—');
   });

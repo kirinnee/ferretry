@@ -247,7 +247,7 @@ export const formatUsdMicros = (value: bigint): string => {
 export const formatEquivalentCost = (measure: AnalyticsMeasure | undefined): string => {
   const value = shownValue(measure);
   return value === null || measure === undefined
-    ? 'Unpriced'
+    ? 'No list price'
     : `${lowerBound(measure)}${formatUsdMicros(BigInt(Math.round(value)))}`;
 };
 
@@ -323,7 +323,7 @@ export const formatDurationSeconds = (seconds: number): string => {
 export const formatMetricMeasure = (metric: AnalyticsMetric, measure: AnalyticsMeasure): string => {
   const isCost = metric === 'cost_usd' || metric === 'cost_now_usd';
   const value = shownValue(measure);
-  if (value === null) return isCost ? 'Unpriced' : 'Unknown';
+  if (value === null) return isCost ? 'No list price' : 'Unknown';
   const bound = lowerBound(measure);
   // The metric column is read, not audited: to the cent, as every other cost on the page.
   if (isCost) return `${bound}${formatDollars(value)}`;

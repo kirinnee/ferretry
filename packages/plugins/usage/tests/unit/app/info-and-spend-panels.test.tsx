@@ -283,7 +283,7 @@ describe('usage#0 Info › Usage panel (ferret.side)', () => {
     try {
       const shown = text(view.container);
       expect(shown).toContain(expected);
-      if (extra.billing === 'key') expect(shown).not.toContain('worth');
+      if ((extra as { billing?: string }).billing === 'key') expect(shown).not.toContain('worth');
     } finally {
       await view.unmount();
     }

@@ -114,7 +114,7 @@ export function CostDonut({
       format={micros => `${unpriced > 0 || childrenPartial ? '≥ ' : ''}${formatUsd(micros)}`}
       note={
         unpriced > 0
-          ? 'Unpriced sessions are left out of the ring, so the total is at least this much.'
+          ? 'Sessions with no list price are left out of the ring, so the total is at least this much.'
           : childrenPartial
             ? 'Not every child was listed, so the total is at least this much.'
             : undefined
