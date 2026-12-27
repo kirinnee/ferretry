@@ -3980,6 +3980,10 @@ first.** A device that can reach neither the daemon's address nor a rendezvous c
 cannot reach it peer-to-peer either. A relay switched off by its kill switch (§13) therefore also
 removes WebRTC for every device that needed the relay to introduce it.
 
+**The offer waits for nothing but that carrier.** It is the one request a page sends before it has read the machine's
+plugin list: under WebRTC only the list itself is waiting for WebRTC, so an offer that waited for the list (or for a
+view the list allows) would never be sent, and a page opened without a list it can use would never be carried.
+
 **Pairing never crosses this carrier.** Signalling needs a session a device key opened, and a device
 redeeming a code has no key yet. First contact stays direct, then relay (§14, "Pairing sessions").
 

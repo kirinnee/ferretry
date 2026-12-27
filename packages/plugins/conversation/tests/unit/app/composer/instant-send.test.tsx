@@ -212,7 +212,14 @@ const mount = async (
   store = new DaemonDraftStore(new Memory()),
   outboxRead = true,
 ) => {
-  const daemonOutbox = createDaemonOutbox({ daemonId: daemon.daemonId, backend, environment: quiet });
+  const daemonOutbox = createDaemonOutbox({
+    daemonId: daemon.daemonId,
+    backend,
+    environment: quiet,
+    // A message that still waits when its row ends would arm a real retry timer for ever, in later files too.
+    setTimer: () => undefined,
+    clearTimer: () => undefined,
+  });
   if (outboxRead) await daemonOutbox.outbox.drainAll();
   await tick();
   const sender: OutboxSender = {

@@ -5,11 +5,15 @@
  *
  * A failure says what failed and never a path. Started on its own (`fyd --check`) it answers a probe and does nothing else.
  */
+import { getPriority, setPriority } from 'node:os';
 import { BulkError, hashFile, Puts } from './bulk-ops.ts';
 import type { BulkRequest, HostReply } from '../lib/host/protocol.ts';
 
+/** The host's one word to this lane on Linux: stand `by` behind the level you were started with. It has no id and is never answered. */
+type BulkBehind = { readonly kind: 'bulk.behind'; readonly by: number };
+
 declare const self: {
-  onmessage: ((event: { readonly data: BulkRequest }) => void) | null;
+  onmessage: ((event: { readonly data: BulkRequest | BulkBehind }) => void) | null;
   postMessage(reply: HostReply | { readonly probe: true; readonly ok: true }): void;
 };
 
@@ -37,6 +41,16 @@ self.onmessage = event => {
   const request = event.data;
   if ((request as { probe?: unknown }).probe === true) {
     self.postMessage({ probe: true, ok: true });
+    return;
+  }
+  if (request.kind === 'bulk.behind') {
+    try {
+      // Behind what the host was STARTED with, never a fixed number: a Ferretry started at nice 10 by a unit has its bulk lane at 19, still behind speech.
+      // On Linux a priority belongs to a thread, so this lowers only this lane; the host sends the word on Linux alone, a Mac keeps what it had.
+      setPriority(0, Math.min(19, getPriority(0) + request.by));
+    } catch {
+      // A system that will not say runs the lane at the priority it has: nothing to do about it.
+    }
     return;
   }
   void answer(request).then(
