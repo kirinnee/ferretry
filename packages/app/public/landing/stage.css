@@ -1197,7 +1197,8 @@
 /* phone: the tall pictures (the chart answer, the share sheets) are drawn a little smaller so the part still fits one screen */
 @media (max-width: 760px) {
   #agents-s4 .winw,
-  #share .scene .winw {
+  #share .scene .winw,
+  #safe .scene .winw {
     max-width: 308px;
   }
 }
