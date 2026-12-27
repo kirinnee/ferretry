@@ -29,11 +29,13 @@ import type { ProjectInfo } from './wire.ts';
  * | 6t | within one of lines 2-6, several projects: the deepest that holds the FOLDER by path, then the deepest folder; an exact tie is ambiguous (as 1x) |  |  |
  * | 6c | the owner's rows that name C pin two different accounts                      | the owner                       | conflict                                 |
  * | 7  | nobody names C, and a project with a linked account that holds the folder by path has a scan row cut at its cap (an unlisted clone) | the path holder (`path`) | unlisted: no identity at all |
+ * | 8a | there is no C, and the folder stands ABOVE repositories of the non-home project that holds it by path (its scan rows with a checkout below the folder; one that another project owns by lines 1-6 is not counted) | the path holder (`path`) | the ONE account all of them have; none when none has one; several when they differ; unlisted when such a row is cut at its cap |
  * | 8  | nobody names C (or there is no C): a project holds the folder by path (its named worktree folder, else the deepest folder or attached repository) | it (`path`) | none |
  * | 9  | nothing holds it                                                             | none (`none`)                   | none                                     |
  *
  * "None" for an account is owner Q7: the ferret pushes on the owner's own Git setup, unchecked, exactly as outside Ferretry. Only
- * line 7 withholds every identity, and only when NO project names the repository: a known owner with no account is line 1-6 and
+ * lines 7 and 8a (several, or a row cut at its cap) withhold every identity: what Git gets is fixed at the start, so a ferret above
+ * repositories with different accounts starts, and pushes nothing from there. Line 7 only when NO project names the repository: a known owner with no account is line 1-6 and
  * pushes as Q7 says (Q1's home folder plus repositories from elsewhere is lines 1, 5 and 6). Path containment never outranks a
  * project that names C: a work tree made by hand under a broad folder is the repository's, wherever it stands.
  *
@@ -106,7 +108,9 @@ export type FolderAccount<T> =
   | { readonly kind: 'linked'; readonly account: string }
   | { readonly kind: 'none' }
   | { readonly kind: 'conflict' }
-  | { readonly kind: 'unlisted'; readonly project: T };
+  | { readonly kind: 'unlisted'; readonly project: T }
+  /** Line 8a: the repositories below the folder do not all have the same account, and nobody guesses. */
+  | { readonly kind: 'several'; readonly project: T };
 
 export interface FolderDecision<T extends OwningProject> {
   /** The owning project; `undefined` on line 9 and when the owner is ambiguous (`claimants` then names every tied project). */
@@ -117,6 +121,15 @@ export interface FolderDecision<T extends OwningProject> {
   /** The owner's scan row or attached repository that names C (the first, for a row); `undefined` on lines 7-9. */
   readonly repo: NonNullable<T['repos']>[number] | NonNullable<T['extraRepos']>[number] | undefined;
   readonly account: FolderAccount<T>;
+  /** Line 8a: the owner's repositories below the folder, each with the account it has. Empty on every other line. */
+  readonly below: readonly RepoBelow[];
+}
+
+/** A repository below a folder that is in none itself. */
+export interface RepoBelow {
+  readonly repo: ProjectRepo;
+  /** Its pin, else the project's first account; `undefined` when it has none. */
+  readonly account: string | undefined;
 }
 
 export interface FolderQuestion<T extends OwningProject> {
@@ -140,6 +153,10 @@ const rowCommonDirectories = (project: OwningProject, repo: ProjectRepo): readon
   ]),
 ];
 
+/** Whether the project's folder is the owner's home folder, or above it. */
+const isHomeProject = (project: OwningProject, home: string | undefined): boolean =>
+  home !== undefined && atOrUnder(plain(home), plain(project.path));
+
 /** The line (1-6, higher wins; 0 when it does not name C) a project names C on, with the rows that do. */
 const lineOf = (
   project: OwningProject,
@@ -162,8 +179,8 @@ const lineOf = (
   const main = rows.some(repo =>
     [repo.path, ...(repo.checkoutPaths ?? [])].some(checkout => gitOf(project.path, checkout) === common),
   );
-  const isHome = home !== undefined && atOrUnder(plain(home), plain(project.path));
-  if (isHome) return main ? { rank: 2, via: 'home-main-checkout', rows } : { rank: 1, via: 'home-listed', rows };
+  if (isHomeProject(project, home))
+    return main ? { rank: 2, via: 'home-main-checkout', rows } : { rank: 1, via: 'home-listed', rows };
   return main ? { rank: 4, via: 'main-checkout', rows } : { rank: 3, via: 'listed', rows };
 };
 
@@ -188,6 +205,46 @@ const accountOf = <T extends OwningProject>(
   const accounts = [...new Set(named.filter((id): id is string => id !== undefined))];
   if (accounts.length > 1) return { kind: 'conflict' };
   return accounts[0] === undefined ? { kind: 'none' } : { kind: 'linked', account: accounts[0] };
+};
+
+/**
+ * Line 8a: the rows of `holder` with a checkout below `folder`. A row whose repository another project owns (lines 1-6) is that
+ * project's: it neither counts here nor gives its account.
+ */
+const reposBelow = <T extends OwningProject>(
+  projects: readonly T[],
+  holder: T,
+  folder: string,
+  home: string | undefined,
+): readonly RepoBelow[] => {
+  const root = plain(holder.path);
+  const rows = (holder.repos ?? []).flatMap(repo => {
+    const checkout = [repo.path, ...(repo.checkoutPaths ?? [])]
+      .map(rel => (rel === '.' ? root : `${root === '/' ? '' : root}/${rel}`))
+      .find(path => path !== folder && atOrUnder(path, folder));
+    return checkout === undefined ? [] : [{ repo, checkout }];
+  });
+  if (rows.length === 0) return [];
+  // Asked again only for a repository somebody else names too: a project can hold hundreds of checkouts.
+  const elsewhere = projects.filter(each => each !== holder).map(projectCommonDirectories);
+  return rows.flatMap(({ repo, checkout }) => {
+    const taken = rowCommonDirectories(holder, repo).some(
+      common =>
+        elsewhere.some(names => names.has(common)) &&
+        decideFolder({ projects, folder: checkout, commonDirectory: common, home }).project !== holder,
+    );
+    return taken ? [] : [{ repo, account: repo.account ?? holder.accounts?.[0] }];
+  });
+};
+
+const accountAbove = <T extends OwningProject>(holder: T, below: readonly RepoBelow[]): FolderAccount<T> => {
+  const [first, ...others] = new Set(below.map(each => each.account));
+  if (others.length > 0) return { kind: 'several', project: holder };
+  if (first === undefined) return { kind: 'none' };
+  // More clones than the row names: which of them the folder holds is not known, so nothing is said to be "all of them".
+  return below.some(each => repoIsIncomplete(each.repo))
+    ? { kind: 'unlisted', project: holder }
+    : { kind: 'linked', account: first };
 };
 
 /** The decision table above, in code. */
@@ -227,6 +284,7 @@ export const decideFolder = <T extends OwningProject>(question: FolderQuestion<T
         claimants,
         repo: undefined,
         account: linked ? { kind: 'conflict' } : { kind: 'none' },
+        below: [],
       };
     }
     const extra = (best.project.extraRepos ?? []).find(
@@ -238,9 +296,23 @@ export const decideFolder = <T extends OwningProject>(question: FolderQuestion<T
       claimants: [best.project],
       repo: best.via === 'attached' ? extra : best.rows[0],
       account: accountOf(best.project, best.via, best.rows),
+      below: [],
     };
   }
   const holder = projectHoldingFolder(projects, folder);
+  // Line 8a: only where there is no repository at all. One that nobody names yet stays lines 7 and 8, and so does the home project.
+  if (common === undefined && holder !== undefined && !isHomeProject(holder, home)) {
+    const below = reposBelow(projects, holder, folder, home);
+    if (below.length > 0)
+      return {
+        project: holder,
+        via: 'path',
+        claimants: [],
+        repo: undefined,
+        account: accountAbove(holder, below),
+        below,
+      };
+  }
   // Line 7: a repository nobody names, inside a project whose scan was cut short, is most likely one of its unlisted clones.
   const capped =
     common === undefined
@@ -257,6 +329,7 @@ export const decideFolder = <T extends OwningProject>(question: FolderQuestion<T
     claimants: [],
     repo: undefined,
     account: capped === undefined ? { kind: 'none' } : { kind: 'unlisted', project: capped },
+    below: [],
   };
 };
 
