@@ -489,10 +489,7 @@ export class SignInRuns {
       const now = new Date(host.deps.clock.now()).toISOString();
       if (!final) {
         // The ferret reads `delivered` and is told once; the Save question is the owner's alone.
-        const outcome =
-          active.by === undefined
-            ? {}
-            : { outcome: { at: now, by: active.by, submitted: true, source: 'typed' as const } };
+        const outcome = active.by && { outcome: { at: now, by: active.by, submitted: true, source: 'typed' as const } };
         const { signIn: _card, ...seen } = request;
         held.agentSees = { ...seen, state: 'delivered', ...outcome } as InputRequest;
         active.told = true;

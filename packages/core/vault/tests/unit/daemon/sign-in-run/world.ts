@@ -74,6 +74,8 @@ export function build(
      * proves the way reaches Accounts' provider and not a stand-in. `way`: what the provider answers when asked for a way.
      */
     hook?: { way?: 'kept' | 'broken' | 'none' | 'other'; keepWay?: boolean };
+    /** The first `save` of one Save answer throws (the store is not there). */
+    failFirstSave?: boolean;
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
     failSecondSave?: boolean;
     /** What the page answers when its typed boxes are emptied (default: no node held a value). */
@@ -189,7 +191,11 @@ export function build(
             listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
             save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) => {
               saves.push({ id, label, match, fields, mode });
-              if (options.failSecondSave === true && saves.length === 2) throw new Error('the store broke off');
+              if (
+                (options.failFirstSave === true && saves.length === 1) ||
+                (options.failSecondSave === true && saves.length === 2)
+              )
+                throw new Error('the store broke off');
             },
           } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
         }),

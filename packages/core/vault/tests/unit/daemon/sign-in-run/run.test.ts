@@ -7,11 +7,18 @@ import type {
   SignInEnd,
   SignInPageStep,
   SignInStepKind,
+  SignInWay,
 } from '../../../../contract/index.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputFieldValue, TypeResult } from '../../../../daemon/lib/inputs/ports.ts';
 import { SignInHolder } from '../../../../daemon/lib/sign-in-run/holder.ts';
-import { RUN_SENTENCES, VaultSignInRun, type RunSettle, type RunView } from '../../../../daemon/lib/sign-in-run/run.ts';
+import {
+  fitOf,
+  RUN_SENTENCES,
+  type RunSettle,
+  type RunView,
+  VaultSignInRun,
+} from '../../../../daemon/lib/sign-in-run/run.ts';
 
 // Made-up values: nothing here is a real account.
 const ORIGIN = 'https://login.example.com';
@@ -96,6 +103,8 @@ function build() {
     scriptedCalls: 0,
     /** Holds the way lookup, so a call can come while the way is being kept. */
     wayGate: undefined as Promise<void> | undefined,
+    /** The way Accounts says it kept for this start. */
+    way: undefined as SignInWay | undefined,
     clearThrows: false,
   };
   /** What happened to the page and the tab, in order: `clear` then `open`. */
@@ -156,7 +165,7 @@ function build() {
     ways: {
       get: async () => {
         if (world.wayGate !== undefined) await world.wayGate;
-        return undefined;
+        return world.way;
       },
       keep: async way => void kept.push(way),
     },
@@ -1101,5 +1110,67 @@ describe('VaultSignInRun: the Vault ends it while the way is kept', () => {
     await ending;
 
     should(t.settled.filter(each => each.end.how === 'vault').length).equal(1);
+  });
+});
+
+describe('VaultSignInRun: corners', () => {
+  it('should refuse an answer that names other boxes than the card asks for', async () => {
+    const t = build();
+    const pending = t.run.step(stepOf('username'));
+    await flush();
+
+    should(t.run.answer(new Map([['password', SECRET]]))).equal('wrong_boxes');
+    should(t.run.answer(new Map([['username', NAME]]))).equal('taken');
+    await pending;
+  });
+
+  it('should end with no question when a password is held but no step typed it', async () => {
+    const t = build();
+    t.holder.take('password', ORIGIN, SECRET);
+    await t.run.end('worked');
+
+    should(t.run.saving).equal(false);
+    should(t.settled.at(-1)).eql({ end: { how: 'worked' }, final: true });
+    should(t.holder.canKeep()).equal(false);
+  });
+
+  it('should carry where a code comes from into the way kept again', async () => {
+    const t = build();
+    t.world.way = {
+      start: ORIGIN,
+      steps: [
+        { origin: ORIGIN, kind: 'login' },
+        { origin: ORIGIN, kind: 'code', codeFrom: 'app' },
+      ],
+    };
+    t.world.facts = page(['username', 'password']);
+    await answerStep(t, stepOf('login'), { username: NAME, password: SECRET });
+    t.world.facts = page(['code']);
+    await answerStep(t, stepOf('code'), { code: ONE_TIME });
+    await t.run.end('worked');
+
+    should(t.kept.at(-1)).eql(t.world.way);
+  });
+
+  it('should stop a sign-in that has more steps than a way may hold', async () => {
+    const t = build();
+    for (let index = 0; index <= 12; index += 1) {
+      const origin = `https://s${String(index)}.example.com`;
+      t.world.facts = page(['username'], { origin });
+      await answerStep(t, stepOf('username', origin), { username: NAME });
+    }
+
+    should(t.settled.at(-1)).eql({ end: { how: 'stopped', why: RUN_SENTENCES.tooManySteps }, final: true });
+  });
+
+  it("should hand the owner a step whose boxes are not the step's roles, or a password box that is plain text", () => {
+    const wrongRoles: SignInPageStep = {
+      kind: 'password',
+      origin: ORIGIN,
+      fields: [{ role: 'username', selector: '#u' }],
+    };
+
+    should(fitOf(wrongRoles, page(['username']))).equal('by_hand');
+    should(fitOf(stepOf('password'), page(['password'], { passwordBox: 'text' }))).equal('by_hand');
   });
 });
