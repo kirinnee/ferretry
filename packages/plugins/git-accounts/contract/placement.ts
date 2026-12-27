@@ -46,6 +46,7 @@ export const GitPlacementWhySchema = z.enum([
   'renamed', // GitHub says the repository now has another owner or name than the person saw
   'gone', // the account cannot see it any more
   'too-many', // more than GIT_COPY_MAX_QUEUED ticked
+  'project-is-repository', // the project's folder is itself a repository (a `.git` in it): nothing is copied into it
 ]);
 
 export const GitPlacementRowSchema = z.strictObject({

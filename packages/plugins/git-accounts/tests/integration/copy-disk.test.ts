@@ -64,6 +64,19 @@ describe('own folder', () => {
     expect(parts(base).sort()).toEqual([full, mark].sort());
     expect(readFileSync(join(base, full, 'theirs.txt'), 'utf8')).toBe('theirs');
   });
+  test('a .git that came into the folder since the placement: an own-folder copy is refused with the sentence, no part, no folder, no git', async () => {
+    const w = await make();
+    const base = join(w.user, 'projects');
+    mkdirSync(join(base, '.git'), { recursive: true });
+    const end = await w.disk.ownFolder(w.run(base));
+    expect(end).toEqual({
+      kind: 'failed',
+      words: 'This project is itself a repository, so nothing is copied into it.',
+    });
+    expect(parts(base)).toEqual([]);
+    expect(names(base)).toEqual(['.git']);
+    expect(w.calls.some(call => call.program === 'git')).toBe(false);
+  });
   test('a name taken by a folder of the person: nothing is copied and their folder is untouched', async () => {
     const w = await make();
     const base = join(w.user, 'projects');

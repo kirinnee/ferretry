@@ -265,6 +265,9 @@ export class CopyDisk {
         return { kind: 'failed', words: 'The folder is not there any more, or is not allowed, so nothing was copied.' };
       if ((await this.lookup(run, run.name)) !== 'missing')
         return { kind: 'failed', words: `A folder called ${run.name} is there already, so nothing was copied.` };
+      // A `.git` that came into the folder since the placement (a straight copy that finished meanwhile): the project is a repository now, and a second one would lie in it.
+      if ((await this.lookup(run, '.git')) !== 'missing')
+        return { kind: 'failed', words: 'This project is itself a repository, so nothing is copied into it.' };
       held = await this.makePart(base, run, part);
       if (held === undefined) return await this.noPart(base, run, part);
       const cloned = await this.git(

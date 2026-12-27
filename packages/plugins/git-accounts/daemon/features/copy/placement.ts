@@ -155,6 +155,9 @@ export async function placementOf(
       !inProject.includes(ticked[0].id) &&
       !onComputer.some(pair => same(pair, ticked[0] as GitRepository)));
 
+  // A `.git` is asked for by name (the list of names is cut at 2,000, a `.git` past the cut is still found).
+  const hasGit =
+    facts.names.includes('.git') || (await facts.folder.lookup('.git').catch(() => 'missing')) !== 'missing';
   const free = await deps.freeKb(base);
   let spent = 0;
   const used = new Set<string>((facts.reserved ?? []).map(name => name.toLowerCase()));
@@ -171,6 +174,15 @@ export async function placementOf(
     }
     if (facts.busy?.has(id) === true) {
       rows.push({ id, why: 'in-project', words: 'It is being copied.' });
+      continue;
+    }
+    // The folder holds a `.git` and this is no go-on of our own straight copy: it is a repository itself, and a further one would only lie in it as a foreign folder. No link, no key, no folder follows.
+    if (hasGit) {
+      rows.push({
+        id,
+        why: 'project-is-repository',
+        words: 'This project is itself a repository, so nothing is copied into it.',
+      });
       continue;
     }
     if (inProject.includes(id)) {

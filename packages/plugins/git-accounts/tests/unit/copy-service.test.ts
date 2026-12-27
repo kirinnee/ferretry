@@ -270,6 +270,18 @@ describe('a press', () => {
     expect(w.ran).toEqual([]);
     expect(w.linked).toEqual([[ANNA]]);
   });
+  test('a project whose folder is itself a repository: every row says so, and the press links nothing, makes no key, copies nothing', async () => {
+    const w = world({ names: ['.git', 'src'] });
+    const shown = await w.placement([1, 2]);
+    expect(shown.rows.map(row => row.why)).toEqual(['project-is-repository', 'project-is-repository']);
+    expect(shown.rows[0]?.words).toBe('This project is itself a repository, so nothing is copied into it.');
+    expect(shown.rows.every(row => row.path === undefined)).toBe(true);
+    const answer = await w.press([1, 2]);
+    expect(answer.jobs).toEqual([]);
+    expect(w.linked).toEqual([]);
+    expect(w.keyCalls).toEqual([]);
+    expect(w.ran).toEqual([]);
+  });
   test('no ssh on the computer: said as it is, with the way to fix it, the link stays and is said, nothing else is blamed', async () => {
     const w = world({ keyFails: true, noSsh: true });
     const said = (await w.press([1]).catch((e: unknown) => e)) as ApiError;
