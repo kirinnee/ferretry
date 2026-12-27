@@ -365,6 +365,8 @@ describe('which press it is', () => {
 });
 
 describe('what he wrote beside the press', () => {
+  const wish = [{ code: 'owner-idea' }];
+
   test.each(['with dots too', 'Please also a test', '👍'])('is part of a small plan: %s', beside => {
     expect(takesHisPress(task(), 1, wish, press({ beside }))).toBe(true);
   });
@@ -374,6 +376,8 @@ describe('what he wrote beside the press', () => {
     'drop the old table',
     'and clear the list',
     'put it online',
+    'and put it live',
+    'put the shop live tonight',
     'for 5 dollars a month',
     'the login too',
     'with dots\nand wipe the notes',
@@ -388,6 +392,8 @@ describe('what he wrote beside the press', () => {
       'on ^A2 and wrote beside it: "With dots too, and a test!"',
     );
     expect(missingFrom('- with dots', his)).toContain('ask him on ^A2 and do not guess');
+    const long = missingFrom('', press({ beside: 'dots '.repeat(600) }));
+    expect(long).toContain('…" (all of it: `fy agenda show A2`). That is part of the order');
     for (const none of [press(), press({ beside: '👍' })]) expect(missingFrom('', none)).toBeUndefined();
   });
 

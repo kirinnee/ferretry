@@ -19,7 +19,7 @@ import {
   type Task,
 } from '../../../contract/index.ts';
 import { clip } from '../board/signal-done.ts';
-import { lineNeverSmall, pathNeverSmall, speaksOfMoney } from './never-small.ts';
+import { lineNeverSmall, neverTinyIn, pathNeverSmall, speaksOfMoney } from './never-small.ts';
 import { finished } from './no-rounds.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
 
@@ -84,7 +84,7 @@ export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
 
 /** Going live, money, stored data and no way back as a sentence says them; the words for files and lines of code are in `never-small.ts`. */
 const IN_PROSE =
-  /\b(?:go(?:es|ing)? live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|irreversibl[ey]|permanently|hard to undo|no way back|(?:cannot|can['’]t) be (?:undone|reversed))\b/iu;
+  /\b(?:go(?:es|ing)? live|(?:put|puts|putting|bring|brings|get|gets|make|makes) (?:it|this|that|them|everything|all) live|online|production|publish(?:es|ed|ing)?|releas(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|wip(?:e|es|ed|ing)|irreversibl[ey]|permanently|hard to undo|no way back|(?:cannot|can['’]t) be (?:undone|reversed))\b/iu;
 /**
  * More words for a decision he has not seen, besides the ones that hold for the whole plan: money, what is kept or written over, going
  * live, who may do what, the code of others, and what is sent out or watched. No list catches all; risk and size are the other guards.
@@ -126,6 +126,7 @@ const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'opti
   // His own words beside the press get a closer look: "and drop the old table" makes a small plan a big one.
   const beside = (press.beside ?? '').split('\n');
   return (
+    neverTinyIn(press.beside ?? '') !== undefined ||
     beside.some(line => speaks(line) || speaksOfMoney(line) || (TAKES_AWAY.test(line) && KEPT.test(line))) ||
     said.some(speaks) ||
     plan.split('\n').some(speaksOfMoney) ||
@@ -228,7 +229,8 @@ export const wroteBeside = (press: Pick<HisPress, 'beside'>): string | undefined
 export const missingFrom = (plan: string, press: Pick<HisPress, 'item' | 'words' | 'beside'>): string | undefined => {
   const words = plain(press.beside ?? '');
   if (words === '' || ` ${plain(plan)} `.includes(` ${words} `)) return undefined;
-  return `the owner pressed "${press.words}" on ^${press.item} and wrote beside it: ${inALine(press.beside ?? '')}. That is part of the order: put his words whole into the plan, as a line under Decisions that ends in (owner), make the plan do what they say, and write it again. If they go against the plan, or you are not sure what they mean, ask him on ^${press.item} and do not guess`;
+  const cut = (press.beside ?? '').length > BESIDE_IN_A_LINE ? ` (all of it: \`fy agenda show ${press.item}\`)` : '';
+  return `the owner pressed "${press.words}" on ^${press.item} and wrote beside it: ${inALine(press.beside ?? '')}${cut}. That is part of the order: put his words whole into the plan, as a line under Decisions that ends in (owner), make the plan do what they say, and write it again. If they go against the plan, or you are not sure what they mean, ask him on ^${press.item} and do not guess`;
 };
 
 const onTheWay = (decided: readonly string[]): string =>

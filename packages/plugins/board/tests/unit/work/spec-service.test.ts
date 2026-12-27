@@ -1706,6 +1706,19 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(answer.approval.reasons[0]?.text).containEql('"and bold on phones" (part of the order)');
   });
 
+  it('should hold a plan nobody is asked about to his words beside the press as well', async () => {
+    const task = atSpec(small, { askedBy: 'agent' }, { topic: TOPIC });
+    const world = workWorld([task], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+      hisPress: async () => ({ ...PRESS, beside: 'and bold on phones' }),
+    });
+    const missing = await refusal(world.spec.write(F1, { markdown: spec(small) }, LEAD));
+    should(missing.message).containEql('wrote beside it: "and bold on phones"');
+    await world.spec.write(F1, { markdown: spec(small, { Decisions: '- And bold on phones (owner)' }) }, LEAD);
+    should(stored(world, F1).work.spec?.approved).be.ok();
+    should(world.raised.approvals).be.empty();
+  });
+
   it('should show him the plan when his words beside the press speak of deleting', async () => {
     const { world } = looked({ ...PRESS, beside: 'and delete the old accounts' });
     await world.spec.write(F1, { markdown: spec(small) }, LEAD);
