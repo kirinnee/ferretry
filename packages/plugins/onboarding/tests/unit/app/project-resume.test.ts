@@ -5,9 +5,10 @@ import { rememberLater } from '../../../app/features/setup-flow/client-later.ts'
 import {
   forgetProjectDraft,
   markProjectSetupShown,
+  settleProjectSetup,
   unfinishedProjectSetup,
 } from '../../../app/features/setup-flow/project-resume.ts';
-import { recordClientStep, type LedgerStorage } from '../../../app/lib/index.ts';
+import { readLedger, recordClientStep, type LedgerStorage } from '../../../app/lib/index.ts';
 
 const memory = (): LedgerStorage => {
   const map = new Map<string, string>();
@@ -38,6 +39,25 @@ describe('forgetProjectDraft', () => {
       },
     };
     expect(() => forgetProjectDraft(refusing, A)).not.toThrow();
+  });
+});
+
+describe('settleProjectSetup (the run ended: no mark outlives it)', () => {
+  it('closes an open mark, so the app is not reopened at every start', () => {
+    const storage = memory();
+    markProjectSetupShown(storage, A, at);
+    settleProjectSetup(storage, A, at);
+    expect(unfinishedProjectSetup(storage)).toBeUndefined();
+  });
+
+  it('writes nothing for a device that was never shown project setup, and nothing for another machine', () => {
+    const storage = memory();
+    settleProjectSetup(storage, A, at);
+    expect(unfinishedProjectSetup(storage)).toBeUndefined();
+    expect(readLedger(storage).steps).toEqual({});
+    markProjectSetupShown(storage, A, at);
+    settleProjectSetup(storage, 'other-daemon', at);
+    expect(unfinishedProjectSetup(storage)).toBe(A);
   });
 });
 
