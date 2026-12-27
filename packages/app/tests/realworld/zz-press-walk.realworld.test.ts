@@ -366,11 +366,11 @@ test('10: 200 answered items of one ferret, one tiny triage', async () => {
     if (said.code === 0) answered += 1;
     else reds.push(said.err.slice(0, 300));
   };
-  const all = Array.from({ length: 200 }, (_, n) => n + 1);
+  const all = Array.from({ length: 990 }, (_, n) => n + 1);
   await one(all.shift() as number);
   await one(all.shift() as number);
   say('10 the first two of the many', [answered, reds]);
-  await Promise.all(Array.from({ length: 8 }, async () => { for (let n = all.shift(); n !== undefined; n = all.shift()) await one(n); }));
+  await Promise.all(Array.from({ length: 16 }, async () => { for (let n = all.shift(); n !== undefined; n = all.shift()) await one(n); }));
   say('10 answered', [answered, reds.length, reds.slice(0, 3)]);
   await timed(`${answered} answered items`);
   const spacer = await makeTask('Spacer one');
@@ -388,4 +388,4 @@ test('10: 200 answered items of one ferret, one tiny triage', async () => {
   say('10 raised first, answered last; two triages at the same moment', two.map(each => `rc ${each.code} ${each.err.slice(60, 260)}`));
   say('10 the held task then', await facts(last));
   say('10 one more task', other);
-}, 900_000);
+}, 1_800_000);
