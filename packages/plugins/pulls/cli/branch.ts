@@ -9,6 +9,8 @@ import type manifest from '../manifest.ts';
 const BRANCH = /^ref: refs\/heads\/(.+)$/u;
 const GITDIR_LINE = /^gitdir: (.+)$/mu;
 const MAX_GIT_TEXT = 4096;
+/** A source tree is easily ten folders deep; a folder whose `.git` was not reached would be told it is on no branch. */
+const MAX_CLIMB = 40;
 
 type Files = Pick<CliContext<typeof manifest>, 'exists' | 'readText'>;
 
@@ -20,11 +22,11 @@ const branchIn = async (head: string, files: Files): Promise<string | undefined>
   return name !== undefined && isUsableBranch(name) ? name : undefined;
 };
 
-/** The branch checked out in `cwd` (climbing at most 8 folders to find `.git`), or `undefined` (detached, none, a name no call may carry). */
+/** The branch checked out in `cwd` (climbing at most {@link MAX_CLIMB} folders to find `.git`), or `undefined` (detached, none, a name no call may carry). */
 export async function branchOfFolder(cwd: string, files: Files): Promise<string | undefined> {
   if (files.exists === undefined || files.readText === undefined) return undefined;
   let folder = cwd;
-  for (let up = 0; up < 8; up += 1) {
+  for (let up = 0; up < MAX_CLIMB; up += 1) {
     const dot = `${folder === '/' ? '' : folder}/.git`;
     if (await files.exists(`${dot}/HEAD`)) return await branchIn(`${dot}/HEAD`, files);
     const pointer = GITDIR_LINE.exec(await textOf(dot, files))?.[1]?.trim();
