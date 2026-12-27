@@ -119,10 +119,14 @@ const AGAIN_AFTER_MS = 6_000;
 const SETTLED_MS = 500;
 const UNREADABLE_MAX = 4;
 const STEP_CALLS_MAX = 24;
+/** After `moved` the page is let load this long, and a page that keeps moving is given up after this many in a row. */
+const MOVED_WAIT_MS = 500;
+const MOVED_MAX = 40;
 const PERSON_MAX = 3;
 const SETTLE_LOOKS = 2;
-/** The whole drive, a little over the Vault's 15 minutes: the Vault ends first, this is the floor under it. */
-const WHOLE_MS = 16 * 60_000;
+/** The whole drive: the Vault allows 15 minutes to the first value and 15 after it; it ends first, this is the floor under it. */
+
+const WHOLE_MS = 31 * 60_000;
 const PHONE_WAIT_MS = 5 * 60_000;
 /** A ferret holds the tab at most this long: its own work comes first. */
 const YOURS_WAIT_MS = 3 * 60_000;
@@ -240,8 +244,8 @@ const keyOf = (look: RecoverySnapshot): string => `${look.document}\n${JSON.stri
 
 type Ended = 'done';
 
-/** Runs one sign-in to its end. It resolves when the run is over; it never throws, and it ends the run exactly once. */
-export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
+/** Runs one sign-in to its end. It resolves when the run is over, saying whether a value was typed; it never throws, and it ends the run exactly once. */
+export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly typed: boolean }> {
   const { run, tab } = ports;
   let over = false;
   void run.over.then(() => {
@@ -260,6 +264,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   let baseline: { readonly document: string; readonly url: string } | undefined;
   let typedAt = 0;
   let stepCalls = 0;
+  let movedRow = 0;
   let personCalls = 0;
   let unreadable = 0;
   let closed = 0;
@@ -345,7 +350,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   const stepAnswer = async (
     at: SignInPageStep,
     from: RecoverySnapshot,
-  ): Promise<'typed' | 'moved' | 'over' | 'page-moved'> => {
+  ): Promise<'typed' | 'moved' | 'over' | 'page-moved' | 'ferret-worked'> => {
     let answer: 'typed' | 'moved' | 'over' | undefined;
     let landed: () => void = () => undefined;
     const signal = new Promise<void>(resolve => {
@@ -373,7 +378,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       if (ports.nowMs() - startedAt > WHOLE_MS) return 'moved';
       const now = await read();
       if (now === undefined) continue;
-      absorb(now);
+      // A ferret's act that is no press, made while the owner takes their time, ends the run here too.
+      if (absorb(now)) return 'ferret-worked';
       const here = keyOf(now);
       if (here === key) candidate = undefined;
       else if (here === candidate) return 'page-moved';
@@ -420,6 +426,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     return await end('worked', Object.keys(detail).length === 0 ? undefined : detail);
   };
 
+  const mainLoop = async (): Promise<void> => {
   try {
     for (;;) {
       if (over) return;
@@ -498,11 +505,31 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
           await end('unclear', { why: DRIVE_WORDS.tooMany });
           return;
         }
+        // A ferret's act on this tab is still running: it may move the page, so nothing is typed until it is over.
+        if (ports.busy?.() === true) {
+          await ports.sleep(POLL_MS);
+          continue;
+        }
         stepCalls += 1;
         ferretHas = false;
         const answer = await stepAnswer(here.step, look);
         if (answer === 'over' || over) return;
-        if (answer === 'moved' || answer === 'page-moved') continue;
+        if (answer === 'ferret-worked') {
+          await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
+          return;
+        }
+        if (answer === 'moved' || answer === 'page-moved') {
+          // A page that is still loading must not burn the steps: this call is not counted, but a page that never settles is given up.
+          stepCalls -= 1;
+          movedRow += 1;
+          if (movedRow >= MOVED_MAX) {
+            await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooMany });
+            return;
+          }
+          await ports.sleep(MOVED_WAIT_MS);
+          continue;
+        }
+        movedRow = 0;
         typedAny = true;
         afterPerson = false;
         prevWasStep = true;
@@ -619,4 +646,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   } catch {
     await end('stopped', { why: DRIVE_WORDS.failed });
   }
+  };
+  await mainLoop();
+  return { typed: typedAny };
 }

@@ -30,6 +30,8 @@ describe('the same site', () => {
     should(sameSite('https://alice.github.io', 'https://bob.github.io')).equal(false);
     should(sameSite('https://a.vercel.app', 'https://b.vercel.app')).equal(false);
     should(sameSite('https://a.myshopify.com', 'https://b.myshopify.com')).equal(false);
+    should(sameSite('https://a-abc123.run.app', 'https://b-abc123.run.app')).equal(false);
+    should(sameSite('https://x.a-abc123.run.app', 'https://y.a-abc123.run.app')).equal(true);
   });
 
   it('should read a numeric address, localhost and a name without a dot as only the very same address', () => {

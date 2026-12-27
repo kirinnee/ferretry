@@ -112,7 +112,7 @@ function siteOf(host: string): string | null {
 }
 
 /** Whether two hosts are one site: the same host, or one registrable domain (`app.abc.de` and `static.abc.de`). */
-function sameSite(a: string, b: string): boolean {
+export function sameSite(a: string, b: string): boolean {
   if (a === b) return true;
   const site = siteOf(a);
   return site !== null && site === siteOf(b);

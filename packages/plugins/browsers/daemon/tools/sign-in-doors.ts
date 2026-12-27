@@ -59,13 +59,15 @@ export interface SignInDoorDeps {
  * write with no page (a tab the ferret opened) counts against every tab of that ferret.
  */
 export class TabActs {
-  private all: {
+  /** The acts that ENDED, in the order they ended: the list only ever grows (a run keeps a place in it). */
+  private readonly done: {
     readonly n: number;
     readonly ferret: string;
     readonly page: string | undefined;
     readonly act: TabAct;
-    open: boolean;
   }[] = [];
+  /** The acts that are running now. */
+  private readonly flying = new Set<{ readonly ferret: string; readonly page: string | undefined; readonly act: TabAct }>();
   private next = 0;
   private static readonly MAX = 4_096;
 
@@ -74,47 +76,46 @@ export class TabActs {
   }
 
   /**
-   * A ferret's act counts from its START, also when it fails (a failed act may have moved the page), and it is "in flight" until
-   * `end`. Only an act the hold refused never touched the page: `cancel` takes it back.
+   * A ferret's act is "in flight" from its START until `end`, and joins the list when it ENDS, also when it failed (a failed act may
+   * have moved the page). An act the hold refused touched nothing: `cancel` forgets it, so the list never shrinks or shifts.
    */
   begin(ferret: string, page: string | undefined, act: TabAct): { end(): void; cancel(): void } {
-    const entry = { n: this.next++, ferret, page, act, open: true };
-    this.all.push(entry);
-    // A run only reads what came after it began; a long-lived daemon keeps the newest entries.
-    if (this.all.length > TabActs.MAX) this.all.splice(0, this.all.length - TabActs.MAX);
+    const flying = { ferret, page, act };
+    this.flying.add(flying);
     return {
       end: () => {
-        entry.open = false;
+        if (!this.flying.delete(flying)) return;
+        this.done.push({ n: this.next++, ...flying });
+        // A run only reads what came after it began; a long-lived daemon keeps the newest entries.
+        if (this.done.length > TabActs.MAX) this.done.splice(0, this.done.length - TabActs.MAX);
       },
       cancel: () => {
-        entry.open = false;
-        this.all = this.all.filter(each => each !== entry);
+        this.flying.delete(flying);
       },
     };
   }
 
   /** Whether an act of this ferret on this page (or on any, when it names none) is still running; one that opened another site is not. */
   busy(ferret: string, page: string, began: string): () => boolean {
-    return () =>
-      this.all.some(
-        entry =>
-          entry.open &&
-          entry.ferret === ferret &&
-          (entry.page === undefined || entry.page === page) &&
-          !(
-            entry.act.by === 'ferret' &&
-            entry.act.what === 'other' &&
-            entry.act.address !== undefined &&
-            !sameSite(entry.act.address, began)
-          ),
-      );
+    return () => {
+      for (const entry of this.flying) {
+        if (entry.ferret !== ferret || (entry.page !== undefined && entry.page !== page)) continue;
+        const elsewhere =
+          entry.act.by === 'ferret' &&
+          entry.act.what === 'other' &&
+          entry.act.address !== undefined &&
+          !sameSite(entry.act.address, began);
+        if (!elsewhere) return true;
+      }
+      return false;
+    };
   }
 
   /** What was done to this ferret's page from now on, read through the function this answers. */
   since(ferret: string, page: string): () => readonly TabAct[] {
     const from = this.next;
     return () =>
-      this.all
+      this.done
         .filter(
           entry => entry.n >= from && entry.ferret === ferret && (entry.page === undefined || entry.page === page),
         )
@@ -149,6 +150,8 @@ const FRESH_BUSY = 'A sign-in is already under way on this browser profile. Wait
 /** The one drive's wiring: what the drive reads, over this tab, with this run. */
 export class SignInDoors {
   readonly tabs = new HeldTabs();
+  /** A page whose run ended before any value was typed, and the document it was on: no second run there (no circle). */
+  private readonly spent = new Map<string, string>();
 
   constructor(private readonly deps: SignInDoorDeps) {}
 
@@ -174,6 +177,8 @@ export class SignInDoors {
       if (identity === undefined) return undefined;
       const first = await this.look(ferret, page.id, identity);
       if (first === undefined) return undefined;
+      // A run that ended before any value was typed (Stop included) offers no second run on the same document: today's request.
+      if (this.spent.get(page.id) === first.look.document) return undefined;
       const read = readableStep(first.look);
       if (read === undefined) return undefined;
       // The ferret's boxes must be exactly the boxes the reader proved.
@@ -196,6 +201,7 @@ export class SignInDoors {
         page: page.id,
         tab: first.tab,
         run: opened.value,
+        document: first.look.document,
         origin: read.origin,
         ferretTab: true,
         turn: () => lease.live?.() !== false,
@@ -299,12 +305,14 @@ export class SignInDoors {
     readonly tab: DriveTab;
     readonly run: SignInDrivePorts['run'];
     readonly origin: string;
+    /** The document the run began on (door 1): a run that typed nothing is not offered again on it. */
+    readonly document?: string;
     readonly ferretTab: boolean;
     readonly turn: () => boolean;
     readonly done: () => void | Promise<void>;
   }): Promise<void> {
     try {
-      await driveSignIn({
+      const outcome = await driveSignIn({
         tab: run.tab,
         run: run.run,
         began: run.origin,
@@ -320,6 +328,11 @@ export class SignInDoors {
           ? {}
           : { phone: async look => await this.deps.phone?.(run.ferret, run.page, look) }),
       });
+      if (!outcome.typed && run.document !== undefined) {
+        this.spent.set(run.page, run.document);
+        // Only the newest few are kept: a page that is gone is never asked again.
+        if (this.spent.size > 200) this.spent.delete(this.spent.keys().next().value as string);
+      }
     } catch {
       await run.run.end('stopped', { why: DRIVE_WORDS.failed }).catch(() => undefined);
     } finally {
