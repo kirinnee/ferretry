@@ -74,3 +74,25 @@ describe('workViewFacts', () => {
     expect(workViewFacts(task, inputs(task)).badges).toEqual(['blocked']);
   });
 });
+
+describe('the needs-you badge reads who a question waits on', () => {
+  const facts = (inputs: { ownerWaits?: boolean; openAsks?: readonly { ferret: string; id: string }[] }) =>
+    workViewFacts(workTask({}, { id: 'F1' }), {
+      index: index(workTask({}, { id: 'F1' })),
+      blockedBy: [],
+      dangling: false,
+      openAsks: (inputs.openAsks ?? []) as never,
+      ...(inputs.ownerWaits === undefined ? {} : { ownerWaits: inputs.ownerWaits }),
+    }).badges;
+
+  test('a question on the page that waits for no one now (put off, a helper’s) does not call it', () => {
+    expect(facts({ openAsks: [OTHER], ownerWaits: false })).not.toContain('needs-you');
+  });
+  test('a question that waits for the owner now does, even one with no ferret on the page (the program’s)', () => {
+    expect(facts({ openAsks: [OTHER], ownerWaits: true })).toContain('needs-you');
+    expect(facts({ openAsks: [], ownerWaits: true })).toContain('needs-you');
+  });
+  test('with no word on it the old rule stands: an open ask calls it', () => {
+    expect(facts({ openAsks: [OTHER] })).toContain('needs-you');
+  });
+});

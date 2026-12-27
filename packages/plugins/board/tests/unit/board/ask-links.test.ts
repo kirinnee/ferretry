@@ -255,3 +255,42 @@ describe('the tasks an ask belongs to', () => {
     should(found).equal(undefined);
   });
 });
+
+describe('Who a question waits on: the badge and the page list read the mark', () => {
+  const tasks = [boardTask({ id: 'F1' }), boardTask({ id: 'F2' }), boardTask({ id: 'F3' })];
+  const found = async (...asks: OpenTaskAsk[]) => await links(new FakeAsks(asks)).asksFor(tasks);
+
+  it('says an owner mark waits for him and stands on the page; one question on three tasks marks all three', async () => {
+    const got = await found(
+      ask('f', 'A1', 'F1', { mark: 'owner' }),
+      ask('f', 'A2', 'F1', { mark: 'owner' }),
+      ask('f', 'A2', 'F2', { mark: 'owner' }),
+      ask('f', 'A2', 'F3', { mark: 'owner' }),
+    );
+    should([...got].map(([id, entry]) => `${id}:${String(entry.ownerWaits)}:${entry.open.length}`)).deepEqual([
+      'F1:true:2',
+      'F2:true:1',
+      'F3:true:1',
+    ]);
+  });
+
+  it('puts a question he put off on the task’s page and does not call it waiting; it comes back with the clock', async () => {
+    const got = await found(ask('f', 'A1', 'F1', { mark: 'owner-later' }));
+    should(got.get('F1')).deepEqual({ open: [{ ferret: 'f', id: 'A1' }], ownerWaits: false });
+  });
+
+  it('keeps a helper’s question to its lead off the page and off the badge', async () => {
+    const got = await found(ask('f', 'A1', 'F1', { mark: 'lead' }));
+    should(got.get('F1')).deepEqual({ open: [], ownerWaits: false });
+  });
+
+  it('lets a question the program raised about a task (a plan to approve, a merge) hold the badge, with no ferret on the page', async () => {
+    const got = await found(ask('', 'A1', 'F1', { mark: 'owner', program: true }));
+    should(got.get('F1')).deepEqual({ open: [], ownerWaits: true });
+  });
+
+  it('keeps the old read (no mark) as the owner’s', async () => {
+    const got = await found(ask('f', 'A1', 'F1'));
+    should(got.get('F1')).deepEqual({ open: [{ ferret: 'f', id: 'A1' }], ownerWaits: true });
+  });
+});
