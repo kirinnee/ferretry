@@ -226,6 +226,49 @@ describe('applyServerFrame', () => {
     expect(sent.send[0]).toMatchObject({ edit: { text: [-5], sent: true } });
   });
 
+  describe('a file on its way beside a text too long for the machine', () => {
+    const photo = { kind: 'attachment' as const, id: 'a', name: 'a.png', mime: 'image/png', bytes: 4 };
+    const beside = () => {
+      const next = counter('a');
+      const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;
+      const held = applyLocalText(met, `Hello${'x'.repeat(16_000)}`, next).state;
+      return { next, flying: applyLocalItems(held, { add: [photo] }, next).state };
+    };
+    const ack = (id: string, change: Partial<ReturnType<typeof applied>>, rev: number): DraftServerFrame => ({
+      kind: 'ack',
+      id,
+      applied: { ...applied([5], rev, 1), ...change } as ReturnType<typeof applied>,
+      epoch: 1,
+      rev,
+    });
+
+    test('Send pressed meanwhile takes the text and the file out, once the file has landed', () => {
+      const { next, flying } = beside();
+      const emptied = applyLocalItems(applyLocalText(flying, '', next, true).state, { remove: ['a'] }, next);
+      expect(emptied.send).toEqual([]);
+      const landed = applyServerFrame(emptied.state, ack('a1', { add: [photo] as never[] }, 4), next);
+      expect(landed.send).toEqual([
+        { kind: 'edit', id: 'a2', edit: { generation: G, epoch: 1, base: 4, text: [-5], remove: ['a'], sent: true } },
+      ]);
+      expect(landed.state).toMatchObject({ text: '', items: [] });
+    });
+
+    test('it is not added a second time when the text is short enough, and goes alone when it is taken off', () => {
+      const { next, flying } = beside();
+      const landed = applyServerFrame(flying, ack('a1', { add: [photo] as never[] }, 4), next).state;
+      const short = applyLocalText(landed, 'Hello again', next);
+      expect(short.send).toEqual([
+        { kind: 'edit', id: 'a2', edit: { generation: G, epoch: 1, base: 4, text: [5, ' again'] } },
+      ]);
+      expect(short.state.items).toEqual([photo]);
+      const off = applyLocalItems(landed, { remove: ['a'] }, next);
+      expect(off.send).toEqual([
+        { kind: 'edit', id: 'a3', edit: { generation: G, epoch: 1, base: 4, text: [5], remove: ['a'] } },
+      ]);
+      expect(off.state.items).toEqual([]);
+    });
+  });
+
   test('another device’s words go into a text that waits here for being too long', () => {
     const next = counter('a');
     const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;
