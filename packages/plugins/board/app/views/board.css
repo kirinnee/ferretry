@@ -884,11 +884,18 @@
 .fy-board__phone-bar::-webkit-scrollbar {
   display: none;
 }
-/* The view choice, the scope and the counts stand at the left; Filters is pushed to the right edge. */
-.fy-board__phone-bar .fy-board__view-select {
+/* The view switch, the scope and the counts stand at the left; Filters is pushed to the right edge. The switch is never the one that is cut: it keeps its width and both halves stay 44 px to press. */
+.fy-board__phone-bar .fy-board__switch {
   flex: none;
+}
+.fy-board[data-phone] .fy-board__phone-bar .fy-board__view,
+.fy-board[data-phone] .fy-board__phone-bar .fy-board__more,
+.fy-board[data-phone] .fy-board__phone-bar .fy-board__other-back {
   min-height: 44px;
-  width: auto;
+}
+.fy-board[data-phone] .fy-board__phone-bar .fy-board__more,
+.fy-board[data-phone] .fy-board__phone-bar .fy-board__other-back {
+  min-width: 44px;
 }
 .fy-board__phone-bar .fy-board-filters {
   margin-inline-start: auto;

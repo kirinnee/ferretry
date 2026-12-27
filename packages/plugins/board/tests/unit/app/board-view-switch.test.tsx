@@ -28,6 +28,7 @@ const storageOf = (chosen?: string) => {
 };
 
 const draw = async (opts: { phone?: boolean; search?: string; chosen?: string }) => {
+  const seen: { readonly laneIds: readonly string[] | null }[] = [];
   const storage = storageOf(opts.chosen);
   const writes: string[] = [];
   const queries: unknown[] = [];
@@ -35,6 +36,7 @@ const draw = async (opts: { phone?: boolean; search?: string; chosen?: string })
     fakePort(
       servedBoard(async (_daemon, query) => {
         queries.push(query);
+        seen.push({ laneIds: (query as { laneIds?: readonly string[] | null }).laneIds ?? null });
         return boardAnswer([boardTask('F1', { laneId: 'new', lane: 'new', title: 'One' })], { projectId: PROJECT });
       }),
     ),
@@ -54,7 +56,7 @@ const draw = async (opts: { phone?: boolean; search?: string; chosen?: string })
     />,
   );
   await settleUntil(() => queries.length > 0, 'the first read', interact);
-  return { root: view.container, storage, writes };
+  return { root: view.container, storage, writes, seen };
 };
 
 const page = (root: HTMLElement) => must(root.querySelector('.fy-board'), 'the board page');
@@ -64,6 +66,17 @@ const pressed = (root: HTMLElement) =>
     .map(button => button.getAttribute('data-view-tab'));
 const press = async (root: HTMLElement, selector: string) =>
   await interact(() => must(root.querySelector<HTMLElement>(selector), selector).click());
+
+describe('the lane under the phone strip', () => {
+  it('narrows the read on the Board only: in the List, ?at=doing reads every lane, so nothing waiting for the owner is hidden', async () => {
+    const list = await draw({ phone: true, search: 'at=doing&view=list' });
+    expect(list.seen.length).toBeGreaterThan(0);
+    expect(list.seen.every(query => query.laneIds === null)).toBe(true);
+    await view?.unmount();
+    const board = await draw({ phone: true, search: 'at=doing&view=kanban' });
+    expect(board.seen.some(query => query.laneIds?.join() === 'doing')).toBe(true);
+  });
+});
 
 describe('Board | List', () => {
   it('a wide screen that never chose starts on the Board, with the two halves named Board and List', async () => {
@@ -149,5 +162,13 @@ describe('Board | List', () => {
   it('the same two-part switch in the phone bar', async () => {
     const { root } = await draw({ phone: true });
     expect(root.querySelectorAll('.fy-board__phone-bar [data-view-tab]')).toHaveLength(2);
+  });
+});
+
+describe('the switch on a phone is never the piece that is cut', () => {
+  it('keeps its width in the sideways-scrolling phone bar and both halves are 44 px to press (the stylesheet says so; the picture at 390 shows it)', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    expect(css).toMatch(/\.fy-board__phone-bar \.fy-board__switch \{\s*flex: none;/u);
+    expect(css).toMatch(/\.fy-board\[data-phone\] \.fy-board__phone-bar \.fy-board__view,[\s\S]*?min-height: 44px;/u);
   });
 });

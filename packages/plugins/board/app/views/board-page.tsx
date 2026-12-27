@@ -216,12 +216,15 @@ export function BoardPage({
   );
   // A page at a time: a phone reads the one lane under its strip (25 tasks), a desktop each lane that holds any (50).
   const atLane = readableLane(params.get('at'), openFilters.state);
+  // The lane under the strip narrows the read ONLY where that strip stands (the Board on a phone): the List and every other view read every lane,
+  // so a lane left in the address never hides what waits for the owner. The address keeps it, and the Board comes back on its lane.
+  const laneStands = phone && view === 'kanban' && atLane !== null;
   const pageScope = useMemo(
     () => ({
       limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
-      ...(phone && atLane !== null ? { laneIds: [atLane] } : {}),
+      ...(laneStands && atLane !== null ? { laneIds: [atLane] } : {}),
     }),
-    [phone, atLane],
+    [phone, laneStands, atLane],
   );
   const board = useBoard(store, machines, openFilters, { scope: pageScope });
   // The Archive's two extra reads; an empty machine list reads nothing.
@@ -277,7 +280,7 @@ export function BoardPage({
   // Each view's own reads: the Archive reads closed and dropped, the List adds closed, the rest read the board.
   const claimNoPublic = mayClaimNoPublicTasks({
     privateShown: showsAgents(filters),
-    oneLane: phone && !archive && atLane !== null,
+    oneLane: laneStands,
     reads: archive
       ? [...(wantClosed ? [closed] : []), ...(wantDropped ? [dropped] : [])]
       : view === 'list'
