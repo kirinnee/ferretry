@@ -115,7 +115,8 @@ describe('reach: four words, never a token', () => {
     const started = Date.now();
     const out = await service.reach([A, B, { owner: 'anna', name: 'c' }]);
     expect(Date.now() - started).toBeLessThan(2000);
-    expect(asked).toEqual(['a1 /repos/anna/shop', 'a2 /repos/anna/shop']);
+    // the one limit (30 ms) was used up by the first account: nobody else is asked, and every word is unknown with its cause
+    expect(asked).toEqual(['a1 /repos/anna/shop']);
     expect(out.accounts.map(row => row.cause)).toEqual(['unreachable', 'unreachable', 'unreachable']);
     expect(out.accounts.every(row => row.reach.every(word => word === 'unknown'))).toBe(true);
   });
