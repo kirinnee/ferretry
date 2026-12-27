@@ -669,10 +669,15 @@ describe('FolderExplorer bar', () => {
     const mounted = await open(
       [],
       {
-        [LIST]: (call: Call) => ({ ...listingFor(call), ...(call.query?.path === '~' ? { broad: true } : {}) }),
+        [LIST]: (call: Call) => ({
+          ...listingFor(call),
+          ...(listingFor(call).path === '/home/k' ? { broad: true } : {}),
+        }),
       },
       path => chosen.push(path),
     );
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'inside work');
     await toText(mounted);
     await type(mounted, '~');
     await press(button(mounted, 'Use this folder'));
@@ -693,7 +698,7 @@ describe('FolderExplorer bar', () => {
     await toText(mounted);
     await type(mounted, '~/other');
     await interact(async () => slow.release());
-    await settled(mounted, c => c.querySelector('[data-explorer-crumb="/home/k/work"]') !== null, 'the folder');
+    await settled(mounted, c => c.querySelector('[data-explorer-up="/home/k"]') !== null, 'the folder');
     expect(pathInput(mounted).value).toBe('~/other');
     await mounted.unmount();
   });
