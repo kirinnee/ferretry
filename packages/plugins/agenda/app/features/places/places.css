@@ -493,7 +493,7 @@
   height: 2.75rem;
   padding: 0;
 }
-/* "Answer quickly" (natalie's drawing, 6b/6a): WIDE (the page's own width from 480 px, never the window's: the Inbox also stands in a narrow panel) the words and
+/* "Answer quickly" (natalie's drawing, 6b/6a): WIDE (the page's own width from 640 px, never the window's: the Inbox also stands in a narrow panel) the words and
    the sign in the head's one line; on a PHONE the first line of the list, 44 px, as wide as it, scrolling away with it, as in version 4. */
 .fy-inbox-head {
   container: inbox-head / inline-size;
@@ -519,7 +519,7 @@
   gap: 6px;
   font-weight: 700;
 }
-@container inbox-page (min-width: 480px) {
+@container inbox-page (min-width: 640px) {
   .kt-btn.fy-inbox-head__quick {
     display: inline-flex;
   }

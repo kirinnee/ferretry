@@ -146,6 +146,8 @@ for (const [width, mode] of [
   [1280, 'light'],
   [1440, 'dark'],
   [390, 'dark'],
+  [520, 'dark'],
+  [640, 'dark'],
 ] as const)
   check(
     `opened over a page there is ONE head line and ONE X, the first row within 72 px, a row within 64 px with a mouse and no tab cut, at ${width} paint ${mode}`,
@@ -153,7 +155,7 @@ for (const [width, mode] of [
       offScene.open({ width, scheme: mode }, async (page, run) => {
         // At 390 every tab carries a number (Needs you 30, Updates 12, Later 3): the four must still be seen at once.
         await run.goto(
-          `/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}${width === 390 ? '&counts=three' : ''}`,
+          `/d/ws/ferrets?style=paint&palette=watercolour&mode=${mode}${width <= 640 ? '&counts=three' : ''}`,
         );
         await page.waitForSelector('[data-sbar-session]', { timeout: 60_000 });
         await page.evaluate(() => {
@@ -210,7 +212,7 @@ for (const [width, mode] of [
         expect(seen.headTop, 'the line is at the very top').toBe(0);
         expect(seen.headHeight, 'the line is one line').toBeLessThanOrEqual(50);
         // On a phone "Answer quickly" is the first line of the list (44 px, natalie's drawing), so the first row stands 44 px lower there.
-        const most = width < 480 ? 72 + 44 : 72;
+        const most = width < 640 ? 72 + 44 : 72;
         expect(seen.firstRow ?? 999, `the first row is within ${most} px of the top`).toBeLessThanOrEqual(most);
         expect(seen.rows.length, 'rows with a one-line title were measured').toBeGreaterThan(0);
         if (width >= 1280)
