@@ -264,8 +264,8 @@ export const archiveTopic = (id: number, at: string, cutoff: string, version: nu
  * It reads the newest version row twice by its key (`ask_versions` is keyed by ask and version).
  */
 const notClosedByOwnerSql = (table: string): string => `NOT (${table}.state = 'archived'
-    AND (SELECT json_extract(v.content_json, '$.closed.by') FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
-    AND (SELECT json_extract(v.content_json, '$.closed.v') FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.by') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS 'owner'
+    AND (SELECT CASE WHEN json_valid(v.content_json) THEN json_extract(v.content_json, '$.closed.v') END FROM ask_versions v WHERE v.ask_id = ${table}.id ORDER BY v.v DESC LIMIT 1) IS ${table}.version)`;
 
 /**
  * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so

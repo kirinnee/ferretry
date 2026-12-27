@@ -15,6 +15,8 @@ import {
   ferretExpiry,
   requestProblem,
   type StoredRequest,
+  isOwner,
+  requestFlag,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { type AskDb, idText } from '../store/rows.ts';
@@ -31,10 +33,10 @@ import {
   wakeTopic,
   wordingOfObject,
 } from './statements.ts';
-import { refuseIfClosed } from './closing.ts';
+import { closedSentenceOf } from './closing.ts';
 import { MAX_MESSAGE, reused, noDocument, mark, numberOf, type Who, type CreateOptions } from './service-parts.ts';
 import type { TopicsContext } from './context.ts';
-import { type NewObjectWrite, writeAs } from './no-topic.ts';
+import { NO_TOPIC, type NewObjectWrite, writeAs } from './no-topic.ts';
 
 /** The topic an agenda is written on: one of the two objects, or an old item (which is a topic under its own id). */
 export async function topicRowOf(ctx: TopicsContext, ref: string): Promise<AskDb> {
@@ -117,9 +119,18 @@ async function insertObjectOf(
     if (seen.digest !== request.digest) throw reused(request.requestId);
     return JSON.parse(seen.result) as { id: AskId; etag: string };
   }
-  // A ferret's new item on a topic the owner closed is refused with the sentence (the guard in the SQL below holds the race).
-  if (options.wake !== undefined && who.raisedBy === 'agent')
-    await refuseIfClosed(ctx, who.from ?? request.caller, options.wake);
+  // A topic the owner closed: a ferret's own new item is refused with the sentence; what a part of the machine or a Request raises is
+  // NEVER lost, it is raised on no topic and the topic stays shut (the guard in the SQL below holds the race the same way).
+  let wake = options.wake;
+  let placed = write;
+  if (wake !== undefined) {
+    const sentence = await closedSentenceOf(ctx, wake);
+    if (sentence !== undefined) {
+      if (who.raisedBy === 'agent' && write.request === undefined) throw new AskRefusedError(sentence, 'invalid');
+      wake = undefined;
+      placed = { ...write, topicId: NO_TOPIC };
+    }
+  }
   // After the replay: a lost response finds its own item, never refuses it.
   if (options.near !== undefined && options.near.reason === undefined) {
     const sentence = await options.near.sentence();
@@ -131,7 +142,7 @@ async function insertObjectOf(
   const statements: Statement[] = [
     ...insertObject({
       id,
-      write: writeAs(write, id),
+      write: writeAs(placed, id),
       raiser: request.caller,
       ...who,
       at,
@@ -149,16 +160,20 @@ async function insertObjectOf(
           ),
         ]),
     // The topic comes back in the same transaction (an archived one is open again), and a topic gone since is a refusal.
-    ...(options.wake === undefined ? [] : [wakeTopic(options.wake, at)]),
+    ...(wake === undefined ? [] : [wakeTopic(wake, at)]),
   ];
   const done = await store.commit({
     request: { ...request, result: JSON.stringify(result) },
     statements,
-    changes: [mark(id), ...(options.wake === undefined ? [] : [mark(options.wake)])],
+    changes: [mark(id), ...(wake === undefined ? [] : [mark(wake)])],
   });
   if (!done.ok && done.error.kind === 'stale') {
-    if (options.wake !== undefined && done.error.statement === statements.length - 1)
-      throw new AskRefusedError(`${idText(options.wake)} is no longer an open topic: read it again`, 'stale');
+    if (wake !== undefined && done.error.statement === statements.length - 1) {
+      // The close landed between the read and the write: a program's or a Request's item is raised again on no topic, a ferret's is refused.
+      if (who.raisedBy !== 'agent' || write.request !== undefined)
+        return await insertObjectOf(ctx, request, write, who, { ...options, wake: undefined });
+      throw new AskRefusedError(`${idText(wake)} is no longer an open topic: read it again`, 'stale');
+    }
     // Statement 0 is the insert (a ferret already holding 20 open asks); the raise key's own is a request somebody made first.
     return undefined;
   }
@@ -199,8 +214,25 @@ export async function replacedOf(
       }
       const row = await store.ask(numberOf(ref));
       if (row === undefined || row.kind !== kind) throw new AskNotFoundError(ref);
-      const { write, reopen, turn, wake, pageChanged } = await decide(row);
-      if (wake !== undefined) await refuseIfClosed(ctx, by, wake);
+      const decided = await decide(row);
+      const { write, reopen, turn, pageChanged } = decided;
+      let wake = decided.wake;
+      // A topic the owner closed: only a ferret's own item without a Request is refused; the owner's write and a part's or a Request's next
+      // word are written WITHOUT the wake, so the topic stays shut and no sentence meets a writer it was not meant for.
+      if (wake !== undefined) {
+        const sentence = await closedSentenceOf(ctx, wake);
+        if (sentence !== undefined) {
+          const request = requestFlag({
+            type: row.kind,
+            raisedBy: row.raised_by,
+            raiser: row.raiser,
+            raiseKey: row.raise_key,
+          }).request;
+          if (!isOwner(by) && row.raised_by === 'agent' && request === undefined)
+            throw new AskRefusedError(sentence, 'invalid');
+          wake = undefined;
+        }
+      }
       const current = etagOf(idText(row.id), row.version);
       if (wordingOfObject(write) === row.wording && !reopen && pageChanged !== true)
         return { etag: current, changed: false };

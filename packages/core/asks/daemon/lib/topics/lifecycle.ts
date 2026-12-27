@@ -157,7 +157,21 @@ async function verifyArchived(
 ): Promise<'archived' | 'reopened' | 'unknown'> {
   const topic = await ctx.deps.store.ask(id);
   // The owner closed it: nothing wakes it, and its mark is cleared at once (the close does that too).
-  if (topic !== undefined && (await closedOf(ctx, topic))?.by === 'owner') return 'archived';
+  if (topic !== undefined && (await closedOf(ctx, topic))?.by === 'owner') {
+    unwrap(
+      await ctx.deps.store.commit({
+        request: {
+          caller: 'asks',
+          requestId: `verify-topic:${idText(id)}:${tag}`,
+          digest: digestOf('verify-topic', idText(id)),
+          result: '{}',
+        },
+        statements: [clearVerifyMark(id, tag)],
+        changes: [],
+      }),
+    );
+    return 'archived';
+  }
   const seen = await topicActivityOf(ctx, id);
   if (seen === 'busy') {
     await wakeTopicOf(ctx, id);

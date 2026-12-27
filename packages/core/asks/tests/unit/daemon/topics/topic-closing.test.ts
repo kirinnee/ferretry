@@ -149,6 +149,50 @@ describe('the owner closes a topic', () => {
       store.commit = real as never;
     }
   });
+  test('what a part of the machine raises on a closed topic is never lost: it is raised on no topic and the topic stays shut', async () => {
+    const topic = await closed();
+    const item = await topics.raiseAgenda('board', agenda(topic.id), {
+      ...meta('board'),
+      raiseKey: `k:${crypto.randomUUID()}`,
+    });
+    const [stored] = await rig.store().rows<{ topic_id: number; ask_id: number }>({
+      sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ?',
+      params: [Number(item.id.slice(1))],
+    });
+    expect(stored?.topic_id).toBe(stored?.ask_id);
+    expect(await stateOf(topic.id)).toBe('archived');
+    // The same raise again finds its first item.
+    const again = await topics.raiseAgenda('board', agenda(topic.id), {
+      ...meta('board'),
+      raiseKey: `k:${crypto.randomUUID()}`,
+    });
+    expect(again.id).not.toBe(item.id);
+  });
+  test("a part's next word on its own item, and the owner's own write on it, leave the topic shut and are never refused with the sentence", async () => {
+    const topic = await made();
+    const item = await topics.raiseAgenda('board', agenda(topic.id), {
+      ...meta('board'),
+      raiseKey: `k:${crypto.randomUUID()}`,
+    });
+    tick += 1;
+    await topics.closeTopic('host', topic.id, 'done');
+    const read = await topics.readAgenda(item.id as AskId, { existing: false });
+    if (read === undefined) throw new Error('no agenda');
+    const next = { etag: read.etag, agenda: { ...read.agenda, whereWeAre: 'Moved on.' } };
+    const done = await topics.replaceAgenda('board', item.id as AskId, next as never, meta('board'));
+    expect(done.changed).toBe(true);
+    expect(await stateOf(topic.id)).toBe('archived');
+  });
+  test('the sentence names the Pacific day: a close at 11 PM Pacific is that day, not the next one in UTC', async () => {
+    tick = 0;
+    const topic = await made();
+    const real = clock.now;
+    clock.now = () => '2026-12-27T07:30:00.000Z';
+    await topics.closeTopic('host', topic.id, 'late');
+    clock.now = real;
+    const words = await refusal(topics.createAgenda('asks', agenda(topic.id), meta('ferret-a')));
+    expect(words).toContain('on 2026-12-26');
+  });
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');

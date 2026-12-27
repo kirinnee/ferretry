@@ -57,7 +57,7 @@ function closedFactOf(contentJson: string | null | undefined): ClosedFact | unde
 /** The newest version row's content: where the fact lives. */
 const newestContent = (id: number): Plan => ({
   // Only the fact: a topic's words may weigh 400,000 characters and a page read answers at most 256 KiB.
-  sql: "SELECT json_object('closed', json(json_extract(content_json, '$.closed'))) AS content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
+  sql: "SELECT CASE WHEN json_valid(content_json) THEN json_object('closed', json(json_extract(content_json, '$.closed'))) ELSE '{}' END AS content_json FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1",
   params: [id],
 });
 
@@ -75,19 +75,26 @@ export async function closedOf(
 /** The sentence a ferret is refused with: who, when, why, and what is still possible. */
 const closedSentence = (id: number | AskId, fact: ClosedFact): string => {
   const number = typeof id === 'number' ? id : Number(id.slice(1));
-  const date = fact.at.slice(0, 10);
+  // The owner's day is Pacific: after 4 PM in California the UTC day is already tomorrow.
+  const date = new Date(fact.at).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
   return `${fact.name === 'the owner' ? 'The owner' : fact.name} closed #T${String(number)} on ${date}${
     fact.why === undefined ? '' : `: ${fact.why}`
   }. Nothing more on this. Something really new: a new topic.`;
 };
 
+/** The sentence for a topic the owner closed, or `undefined`: it is not closed by the owner (open, or archived by the machine). */
+export async function closedSentenceOf(ctx: TopicsContext, topic: number): Promise<string | undefined> {
+  const row = await ctx.deps.store.ask(topic);
+  if (row === undefined) return undefined;
+  const fact = await closedOf(ctx, row);
+  return fact?.by === 'owner' ? closedSentence(topic, fact) : undefined;
+}
+
 /** Refuses a ferret's write onto a topic the owner closed (the owner's own write opens it again, that is theirs). */
 export async function refuseIfClosed(ctx: TopicsContext, by: string, topic: number): Promise<void> {
   if (isOwner(by)) return;
-  const row = await ctx.deps.store.ask(topic);
-  if (row === undefined) return;
-  const fact = await closedOf(ctx, row);
-  if (fact?.by === 'owner') throw new AskRefusedError(closedSentence(topic, fact), 'invalid');
+  const sentence = await closedSentenceOf(ctx, topic);
+  if (sentence !== undefined) throw new AskRefusedError(sentence, 'invalid');
 }
 
 /** Closes an OPEN topic at the version read: archived, no look pending, the fact in the newest words row. */
