@@ -2551,7 +2551,8 @@ export class WardenAutoMoveService {
     if (gate.kind === 'hold') {
       // Near its limit nothing is cut: a gate that no longer holds is a quiet wait for the next look.
       if (subject.near !== undefined) return { memory, moved: false };
-      const detail = approved && gate.owner === true ? notMovedYet(gate.why) : `Not moved: ${gate.why}`;
+      const detail =
+        approved && 'owner' in gate && gate.owner === true ? notMovedYet(gate.why) : `Not moved: ${gate.why}`;
       // The approval path owns its one report (it carries `refused` back); a scheduled move tells the lead here.
       if (approved) return this.hold(subject, memory, nowMs, 'move_gate', detail);
       return await this.holdAndLead(subject, memory, nowMs, 'move_gate', detail, {

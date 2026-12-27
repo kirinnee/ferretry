@@ -222,7 +222,9 @@ describe('a Codex ferret on its ended login, standing on the sign-in menu, the w
     const outcome = await held.service.approve(proposal, config(), NOW + 60_000, 'A1');
 
     // Assert
-    should(outcome).deepEqual({ refused: 'not moved: it has an input open for the owner' });
+    should(outcome).deepEqual({
+      refused: 'Not moved yet: it has an input open for the owner. When that is done, press Approve again.',
+    });
     should(held.moved).deepEqual([]);
   });
 

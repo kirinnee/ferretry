@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { Needer } from '@ferretry/kernel/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
+import type { Needer } from '@ferretry/kernel/manifest';
 import type { TestHost } from '@ferretry/kernel/testing';
 import { BrowsersPort } from '../../contract/port.ts';
 import { SurfaceControl } from '../../daemon/tools/control.ts';
