@@ -132,7 +132,6 @@ export function StatusTotal({
             </>
           )}
         </div>
-        {action}
       </div>
       {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
       {refresh === undefined && total.back === undefined ? null : (
@@ -150,10 +149,17 @@ export function StatusTotal({
         {percent === undefined ? 'No login has told us yet.' : total.line}
         {total.missing === '' ? '' : ` Not counted: ${total.missing}.`}
       </p>
-      {readAgo === undefined ? null : (
-        <p className="fy-status__line" data-status-read="">
-          {readAgo}
-        </p>
+      {readAgo === undefined && action === undefined ? null : (
+        <div className="fy-status__foot" data-status-foot="">
+          {readAgo === undefined ? (
+            <span />
+          ) : (
+            <p className="fy-status__line" data-status-read="">
+              {readAgo}
+            </p>
+          )}
+          {action}
+        </div>
       )}
       {said === undefined ? null : (
         <p className="fy-status__said" role="status">
