@@ -60,8 +60,11 @@ describe.skipIf(process.platform !== 'linux')('the priority of each thread of th
       for (const [tid, nice] of before) if (after.has(tid)) expect(after.get(tid)).toBe(nice);
       // At least one thread is behind, by ten and at most 19: the bulk lane.
       const behind = [...after.entries()].filter(([tid, nice]) => !before.has(tid) && nice > level);
-      expect(behind.length).toBeGreaterThanOrEqual(1);
-      for (const [, nice] of behind) expect(nice).toBe(Math.min(19, level + 10));
+      // A host started at 19 has no room to go behind: nothing is lowered, and nothing is expected to be.
+      if (level < 19) {
+        expect(behind.length).toBeGreaterThanOrEqual(1);
+        for (const [, nice] of behind) expect(nice).toBe(Math.min(19, level + 10));
+      }
       // For a reader: the names of the threads that are behind while the hash runs (and which are not), printed once.
       const names = async (tids: number[]): Promise<string> =>
         (
