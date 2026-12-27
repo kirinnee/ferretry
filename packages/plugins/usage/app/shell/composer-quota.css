@@ -53,7 +53,8 @@
   width: calc(100% + 6px);
 }
 .fy-ring__track {
-  stroke: var(--border-strong);
+  /* Dimmer than the control edge, so the filled arc reads against it WITHOUT words beside it (natalie, measured on the phone, ring alone): filled vs empty 1.98 -> 4.73 dark, 1.89 -> 4.23 light; the empty ring still stands against the ground at 1.92 dark, 1.69 light. */
+  stroke: color-mix(in srgb, var(--border-strong) 45%, transparent);
 }
 .fy-ring__fill {
   stroke: var(--accent);
