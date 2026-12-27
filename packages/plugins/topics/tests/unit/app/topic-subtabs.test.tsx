@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../app/features/topic-page.tsx';
-import { TopicPageList } from '../../../app/features/topic-page-list.tsx';
+import { PageGroupList } from '@ferretry/app/ui';
 import { groupTabs } from '@ferretry/core-asks/contract/v2';
 import { mount } from '@ferretry/app/testing';
 import { click, mountShell, spin } from '../../support/app/topic-mount.tsx';
@@ -166,7 +166,7 @@ describe('a group of pages', () => {
     const realFrame = globalThis.requestAnimationFrame;
     globalThis.requestAnimationFrame = callback => frames.push(callback);
     const shown = await mount(
-      <TopicPageList
+      <PageGroupList
         anchorId="late-tab"
         group={group}
         onChoose={() => undefined}
@@ -222,6 +222,6 @@ describe('a group of pages', () => {
   it('an old topic with no slash in any title draws letter for letter as before', async () => {
     const root = await draw([page('a', 'Alpha'), page('b', 'Beta')]);
     expect(keys(root)).toEqual(['now', 'page:a', 'page:b']);
-    expect(root.querySelector('.fy-topic__tab-arrow')).toBeNull();
+    expect(root.querySelector('.kt-page-tab__arrow')).toBeNull();
   });
 });
