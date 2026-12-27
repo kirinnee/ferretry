@@ -16,7 +16,12 @@
  * opens the right tab.
  */
 
-import { type LoginList, LoginListSchema } from '@ferretry/plugin-logins/contract';
+import {
+  type LoginList,
+  LoginListSchema,
+  loginWayOf,
+  ProviderPresetCatalogSchema,
+} from '@ferretry/plugin-logins/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentCatalog, LayeredProfileCatalog, RuntimeCatalog } from '../../../../contract/index.ts';
 import { useMachineChanges } from '../../../hooks/use-machine-changes.ts';
@@ -31,6 +36,8 @@ export interface MachineData {
   readonly profiles: LayeredProfileCatalog;
   /** Only badges come from it, so a machine that cannot answer it still shows its runtimes. */
   readonly components: ComponentCatalog | null;
+  /** What each registered tool says it takes, in the registry's own words by tool key: "Signs in with your Google account". Only words; a machine that cannot answer leaves it empty. */
+  readonly takes?: ReadonlyMap<string, ToolWay>;
 }
 
 type MachineDataState =
@@ -43,15 +50,36 @@ type MachineDataState =
 const readLogins = async (client: RuntimesClient): Promise<LoginList> =>
   LoginListSchema.parse(await client.call('GET /v1/logins'));
 
-/** The four reads, together. Throws what the first failing read threw. */
+/** What a tool takes (the sentence) and what a person presses to give it one: sign in, or add a key, or nothing (its own program signs in). */
+export interface ToolWay {
+  readonly words: string;
+  readonly action: 'sign-in' | 'add-key' | 'machine';
+}
+
+/**
+ * What each registered tool says it takes, by tool key, from `GET /v1/logins/presets` (`tools[].accepts`, `machine`): the daemon's own
+ * words through Logins' one sentence-maker. Only a line under an agent's name, so a machine that cannot answer costs nothing.
+ */
+const readTakes = async (client: RuntimesClient): Promise<ReadonlyMap<string, ToolWay>> => {
+  const catalog = ProviderPresetCatalogSchema.parse(await client.call('GET /v1/logins/presets', { quiet: true }));
+  return new Map(
+    (catalog.tools ?? []).map(tool => {
+      const way = loginWayOf(tool);
+      return [tool.key, { words: way.words, action: way.action }] as const;
+    }),
+  );
+};
+
+/** The reads, together. Throws what the first failing read threw. */
 export const readMachineData = async (client: RuntimesClient): Promise<MachineData> => {
-  const [credentials, runtimes, profiles, components] = await Promise.all([
+  const [credentials, runtimes, profiles, components, takes] = await Promise.all([
     readLogins(client),
     readRuntimeCatalog(client),
     readProfiles(client),
     readComponents(client).catch(() => null),
+    readTakes(client).catch(() => new Map<string, ToolWay>()),
   ]);
-  return { credentials, runtimes, profiles, components };
+  return { credentials, runtimes, profiles, components, takes };
 };
 
 export interface UseMachineData {
