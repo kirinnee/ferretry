@@ -179,3 +179,9 @@ test('the account file is found when the home itself is reached through a link, 
   await symlink(elsewhere, join(userHome, '.claude.json'));
   expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
 });
+
+test('an account file the kernel refuses to open names no account, never thrown', async () => {
+  const { roots, userHome } = await world(() => '/');
+  await writeFile(join(userHome, '.claude.json'), JSON.stringify({ oauthAccount: ACCOUNT }), { mode: 0o600 });
+  expect(await readHostClaudeAccount(roots, userHome)).toBeUndefined();
+});
