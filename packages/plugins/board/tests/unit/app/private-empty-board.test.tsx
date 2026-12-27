@@ -4,7 +4,16 @@ import { boardPrivate } from '../../../app/lib/board-private-preference.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { boardTask, fakeDaemon, fakeEnvironment, fakePort, laptop, PROJECT, workstation } from './board-support.ts';
+import {
+  boardTask,
+  fakeDaemon,
+  fakeEnvironment,
+  fakePort,
+  kanbanMemory,
+  laptop,
+  PROJECT,
+  workstation,
+} from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -19,6 +28,7 @@ it('offers private tasks only in an empty filtered view, including Archive, and 
       const searches: string[] = [];
       const page = (search: string, tasks: ReturnType<typeof boardTask>[] = []) => (
         <BoardPage
+          viewMemory={kanbanMemory()}
           callsigns={new Map()}
           machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
           now={0}
@@ -66,6 +76,7 @@ it('offers private tasks only in an empty filtered view, including Archive, and 
 it('keeps its own words when public tasks exist but none are linked or match the search', async () => {
   const page = (search: string, tasks: ReturnType<typeof boardTask>[]) => (
     <BoardPage
+      viewMemory={kanbanMemory()}
       callsigns={new Map()}
       machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
       now={0}
@@ -123,6 +134,7 @@ it('makes no offer where it cannot know: one phone lane, or a machine that faile
     }
     view = await mount(
       <BoardPage
+        viewMemory={kanbanMemory()}
         callsigns={new Map()}
         machines={
           second === undefined
@@ -175,6 +187,7 @@ it('draws no Done column in an open view, even where the only public task is Don
   });
   view = await mount(
     <BoardPage
+      viewMemory={kanbanMemory()}
       callsigns={new Map()}
       machines={[{ connection: THIS_MACHINE, name: 'This machine' }]}
       now={0}

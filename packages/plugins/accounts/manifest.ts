@@ -1467,7 +1467,7 @@ export default definePlugin({
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
   privacy: {
-    private: ['login-secrets.json', 'accounts.json', 'identity-links.json'],
+    private: ['login-secrets.json', 'accounts.json', 'identity-links.json', 'sign-in-ways.json'],
   },
   data: {
     state: [
@@ -1477,6 +1477,17 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
+      /** The way of each site the owner signs in to: addresses and kinds and two dates, never a value (docs/input-requests.md). */
+      // At most 200 ways of 12 steps; a step is an address of at most 300 characters and a kind, so the largest honest file is about
+      // 1 MiB: the cap is twice that and stops anything else from growing the file.
+      defineState({
+        name: 'sign-in-ways',
+        path: 'sign-in-ways.json',
+        store: 'json',
+        maxBytes: 2 * 1024 * 1024,
+        format: 1,
+        mode: 0o600,
+      }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
     ],

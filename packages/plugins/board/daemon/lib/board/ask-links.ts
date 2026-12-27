@@ -24,6 +24,13 @@ export interface OpenTaskAsk {
   readonly cardId: TaskId;
   /** A notice is context, never an ask. */
   readonly notice?: boolean | undefined;
+  /**
+   * Who it waits on (Asks' `markOf`): the owner now, the owner later (put off), or a lead (a helper's question). Absent: the owner
+   * (the old read of the asks about a task says nothing). A HINT: the badge, the group and "not stale" hang on it, never a start, a move or a yes.
+   */
+  readonly mark?: 'owner' | 'owner-later' | 'lead' | undefined;
+  /** The program raised it (a plan to approve, a merge): it has no ferret, so it is no entry of a task's page list, but it still waits. */
+  readonly program?: boolean | undefined;
 }
 
 /** What the link reads from Asks: the asks ferrets raised about a task. */
@@ -74,15 +81,18 @@ export class TaskAskLinks implements TaskAskLinkSource {
   async asksFor(tasks: readonly Task[], signal?: AbortSignal): Promise<ReadonlyMap<TaskId, TaskAsks>> {
     signal?.throwIfAborted();
     const wanted = new Set<TaskId>(tasks.map(task => task.id));
-    const found = new Map<TaskId, { open: AskRef[] }>();
+    const found = new Map<TaskId, { open: AskRef[]; ownerWaits: boolean }>();
     const { mentions } = await this.reads();
     signal?.throwIfAborted();
     for (const item of mentions) {
       if (item.notice === true || !wanted.has(item.cardId)) continue;
-      const entry = found.get(item.cardId) ?? { open: [] };
+      const entry = found.get(item.cardId) ?? { open: [], ownerWaits: false };
+      found.set(item.cardId, entry);
+      // The badge and the group: only what waits for the owner NOW. The page list: also what he put off; never a helper's to its lead.
+      if (item.mark === undefined || item.mark === 'owner') entry.ownerWaits = true;
+      if (item.mark === 'lead' || item.program === true) continue;
       if (entry.open.some(ref => ref.ferret === item.ferret && ref.id === item.id)) continue;
       entry.open.push({ ferret: item.ferret, id: item.id });
-      found.set(item.cardId, entry);
     }
     return found;
   }

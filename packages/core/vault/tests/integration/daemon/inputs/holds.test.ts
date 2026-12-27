@@ -9,6 +9,17 @@ import type { InputTargetPort } from '../../../../daemon/lib/inputs/ports.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { LoginObserver } from '../../../../daemon/lib/inputs/login-observer.ts';
 import { FACTS, inputRequestService, RAISE, SESSION } from '../../../unit/daemon/inputs/support.ts';
+import {
+  build as signInWorld,
+  FERRET,
+  flush,
+  HOST,
+  NAME,
+  open,
+  press,
+  SECRET,
+  step,
+} from '../../../unit/daemon/sign-in-run/world.ts';
 
 const DEV: TargetRef = { kind: 'terminal' as TargetKind, key: 'dev' };
 const NOW = Date.parse('2026-10-30T12:00:00.000Z');
@@ -54,6 +65,48 @@ describe('InputHolds, as the act runner asks it', () => {
 });
 
 const PAGE: TargetRef = { kind: 'page' as TargetKind, key: 'page-1' };
+
+describe('InputHolds under one sign-in as one request, on the real service and the real decision', () => {
+  const ACTS = ['read', 'picture', 'script', 'stream', 'type'] as const;
+  type World = ReturnType<typeof signInWorld>;
+  type Run = Awaited<ReturnType<typeof open>>;
+  const ends: Record<string, (w: World, run: Run) => Promise<void>> = {
+    worked: async (_w, run) => await run.end('worked'),
+    unclear: async (_w, run) => await run.end('unclear'),
+    stopped: async (_w, run) => await run.end('stopped'),
+    'the owner refuses': async w => {
+      const [request] = await w.service.list(HOST, FERRET);
+      await w.service.cancel(FERRET, request?.id as string, HOST);
+    },
+    'the 15 minutes run out': async w => {
+      w.clock.ms += 31 * 60 * 1000;
+      await w.service.sweep();
+    },
+  };
+
+  for (const [name, end] of Object.entries(ends)) {
+    it(`I110 should read freely before the first value, refuse every act after it, and answer the first call after the end: ${name}`, async () => {
+      const w = signInWorld();
+      const run = await open(w);
+      for (const op of ['read', 'picture', 'stream'] as const)
+        should(w.holds.decide(PAGE, op, 'ferret')).equal('allow', `before the first value: ${op}`);
+      // As under any card, an act that writes (a script among them) is refused from the moment the card is up.
+      for (const op of ['type', 'script'] as const)
+        should(w.holds.decide(PAGE, op, 'ferret')).deepEqual({ refused: 'input_pending' });
+
+      const pending = run.step(step('login'));
+      await flush();
+      await press(w, FERRET, run, { username: NAME, password: SECRET });
+      await pending;
+      for (const op of ACTS) should(w.holds.decide(PAGE, op, 'ferret')).deepEqual({ refused: 'input_pending' });
+      should(w.holds.decide(PAGE, 'read', 'owner-viewer')).equal('allow', 'the owner viewer reads');
+      should(w.holds.decide(PAGE, 'type', 'owner-input')).equal('allow', 'the owner types');
+
+      await end(w, run);
+      for (const op of ACTS) should(w.holds.decide(PAGE, op, 'ferret')).equal('allow', `after the end: ${op}`);
+    });
+  }
+});
 
 describe('InputHolds.observed, the acts the sign-in lock hears', () => {
   const observerAt = (): LoginObserver =>

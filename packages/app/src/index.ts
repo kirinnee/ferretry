@@ -128,7 +128,17 @@ export {
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
+  COMING_MS,
+  expectRequestOnScreen,
+  holdRequestOnScreen,
+  isRequestOnScreen,
   useRegisterRequestKind,
+  settleRequestComing,
+  useRequestComing,
+  useRequestHeld,
+  useRequestOnScreen,
+  useRequestOnScreenTitle,
+  useRequestsOnScreen,
   useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';
@@ -187,6 +197,8 @@ export type { NavEntry, PanelRef, ScreenRef, SideHolds } from './layout/engine.t
 export { type NavCatalogItem, useAbsentPanels, useNavCatalog } from './layout/nav-catalog.ts';
 /** @public §5.3: Layouts' navigation chips draw the icon of the place they stand for, at the shell's one size and weight. */
 export { Icon as NavIcon } from './shell/icons.tsx';
+/** @public One tile for a plugin everywhere it is named: its icon from the app's set, else its initials (hidden from a screen reader; the name stands beside it). */
+export { hasIcon, initialsOf, PluginSign } from './shell/plugin-sign.tsx';
 export {
   applyOverrides,
   checkLayout,
@@ -659,7 +671,7 @@ export {
 } from './connect/member.ts';
 
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
-export { PluginsSettings } from './loading/plugins-settings.tsx';
+export { type PluginFacts, type PluginFactsView, usePluginFacts } from './loading/plugin-facts.ts';
 
 // ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
 export { useHasProcessors, useSeenOnScreen } from './hooks/processor-gate.tsx';

@@ -171,16 +171,19 @@ export class RunnerSessionGit implements SessionGit {
   async ignoredPaths(
     cwd: GitWorkingDirectory,
     rels: readonly string[],
-    options: { readonly noIndex?: true } = {},
+    options: { readonly noIndex?: true; readonly below?: string } = {},
   ): Promise<ReadonlySet<string>> {
     const candidates = [...new Set(rels.filter(rel => rel.length > 0))];
     if (candidates.length === 0) return new Set();
+    const at = options.below === undefined ? [] : ['-C', `./${options.below}`];
     // The gate is vacuous outside a Git tree, and `check-ignore` would exit 128 there.
-    if (!(await this.repoInfo(cwd)).repo) return new Set();
+    if (options.below === undefined) {
+      if (!(await this.repoInfo(cwd)).repo) return new Set();
+    } else await this.mustBeATop(cwd, at);
 
     const stdin = new TextEncoder().encode(`${candidates.map(rel => `./${rel}`).join(NUL)}${NUL}`);
     const execution = await this.runner.run({
-      args: ['check-ignore', '-z', '--stdin', ...(options.noIndex === true ? ['--no-index'] : [])],
+      args: [...at, 'check-ignore', '-z', '--stdin', ...(options.noIndex === true ? ['--no-index'] : [])],
       cwd,
       stdin,
       literalPathspecs: false,
@@ -188,6 +191,14 @@ export class RunnerSessionGit implements SessionGit {
     if (execution.exitCode === 1 && !execution.timedOut) return new Set();
     requireGitExit('git check-ignore', execution);
     return parseCheckIgnore(decodeGitOutput(execution));
+  }
+
+  /** A folder that has a `.git` but that Git does not call the top of a repository has no answer: it is no "nothing is ignored". */
+  private async mustBeATop(cwd: GitWorkingDirectory, at: readonly string[]): Promise<void> {
+    const args = [...at, 'rev-parse', '--is-inside-work-tree', '--show-toplevel', '--show-prefix'];
+    const facts = parseRevParse((await this.text('git rev-parse', args, cwd, [0, 128])).stdout);
+    if (!facts.insideWorkTree || facts.prefix !== '')
+      throw new Error('a repository below this folder could not be read');
   }
 
   /** See the port: the source, line and pattern Git matched, for a refusal that has to name its rule. */

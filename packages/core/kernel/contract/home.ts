@@ -21,6 +21,15 @@ export const HOME_SCAFFOLDING_FOLDERS = ['config', 'state', 'state/kernel', 'run
 /** The one file inside that scaffolding: the home lock (`run/daemon.lock`, §9.2), taken before `openHome` and carrying no state. */
 export const HOME_SCAFFOLDING_FILES = ['run/daemon.lock'] as const;
 
+/**
+ * The one file a NEW home is given, and what it says: Board, Agenda and Topics on (the `work` switch, docs/board.md), Loops left
+ * off. Written by `openHome` as the very next write AFTER `home.json`, and only when no such file is there: a home that EXISTS is
+ * never given it (the default in the code stays "off"), and no reader of a half-made home has to know this file.
+ */
+export const HOME_PLUGINS_FILE = 'config/plugins.yaml';
+export const HOME_PLUGINS_TEXT =
+  '# work: on runs Agenda, Board and Topics; work: off turns all three off. Also in Settings, General, Plugins.\nwork: on\n';
+
 /** The largest the lock file may be and still be ours: it holds no state, so a bigger one is somebody's file. */
 export const HOME_LOCK_MAX_BYTES = 65_536;
 

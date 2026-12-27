@@ -395,7 +395,8 @@ describe('SessionFilesystem.list', () => {
     });
 
     // Assert
-    should(order).eql(['open:src', 'barrier', 'open:src']);
+    // The last one looks whether `src` is a repository of its own, for the badges of its entries.
+    should(order).eql(['open:src', 'barrier', 'open:src', 'open:src/.git']);
     should(listing.entries).have.length(1);
   });
 });

@@ -7,6 +7,8 @@ import { StubAsksV2Store, withOneOff } from '@ferretry/core-asks/contract/v2/tes
 import { InputAsksAdapter } from '../../../../daemon/adapters/inputs/asks.ts';
 import { raiseSet } from '../../../../daemon/lib/inputs/secret-set.ts';
 import { InputRequestService } from '../../../../daemon/lib/inputs/service.ts';
+import { SignInRuns } from '../../../../daemon/lib/sign-in-run/runs.ts';
+import { build as signInWorld, open as openSignIn } from '../sign-in-run/world.ts';
 import { SESSION } from './grant-fixtures.ts';
 import { PAGE_LOGIN, SUDO_RAISE, world } from './world.ts';
 import { InputRaiseSchema } from '../../../../contract/index.ts';
@@ -53,6 +55,43 @@ describe('the cards InputRequestService makes are understandable when raised thr
     );
     expect(w.cards.length).toBeGreaterThan(0);
     for (const card of w.cards) expect((await adapter().raise('f1', card)).ok).toBe(true);
+  });
+
+  it('should say a sign-in request within the rules (SignInRuns makes it)', async () => {
+    expect(typeof SignInRuns).toBe('function');
+    const w = signInWorld();
+    await openSignIn(w);
+    expect(w.cards.length).toBeGreaterThan(0);
+    for (const card of w.cards) expect((await adapter().raise('f1', card as never)).ok).toBe(true);
+  });
+
+  /** A sign-in raised through the real adapter, and the item Asks keeps. */
+  const raisedSignIn = async () => {
+    const w = signInWorld();
+    await openSignIn(w);
+    const api = withOneOff(new StubAsksV2Store().view('vault'));
+    const asks = new InputAsksAdapter(api, { promptOf: async () => undefined });
+    const [card] = w.cards;
+    const raised = await asks.raise('f1', card as never);
+    if (!raised.ok) throw new Error(raised.message);
+    return { card, item: await api.show(raised.id as never) };
+  };
+
+  it('should title a sign-in "A ferret signs in", with no name, address or id in it', async () => {
+    const { card, item } = await raisedSignIn();
+
+    expect((card as { title: string }).title).toBe('A ferret signs in');
+    expect(item?.title).toBe('A ferret signs in');
+  });
+
+  it('should keep any sentence that sends the owner elsewhere out of a sign-in’s item', async () => {
+    const { item } = await raisedSignIn();
+
+    expect(item?.why).toBe('Sign-in');
+    expect(item?.howToResolve).toBeUndefined();
+    expect(JSON.stringify([item?.title, item?.why, item?.howToResolve])).not.toMatch(
+      /https?:|open|input form|terminal/iu,
+    );
   });
 
   it('should say a hand-over of a long page name within the rules', async () => {

@@ -29,6 +29,8 @@ export interface WorkColumn<T> {
   readonly total: number;
   /** The lane has a page that has not been read. */
   readonly more: boolean;
+  /** The lane has a page unread and the daemon's count of it is not known (the counts failed or were not kept): `total` is only what was read, never a true number. */
+  readonly countUnknown?: boolean;
 }
 
 /** What a read of the board knows about the lanes it was paged by: the daemon's counts and which lane has another page. */
@@ -66,8 +68,8 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
   const unreadMore = new Set<string>();
   for (const [lane, count] of sources.counts ?? []) {
     if (sources.read !== undefined && !sources.read(lane)) {
-      // Never read: nothing of it is among the cards, so all of it is still to come.
-      unread.set(lane, count);
+      // Never read: what the daemon holds is still to come, less the tasks that arrived live into it (those are among the cards already).
+      unread.set(lane, Math.max(0, count - (readIn.get(lane) ?? 0)));
       continue;
     }
     // Read: only a lane with another page has tasks unseen (a lane read in full and then filtered is not counted above what it shows).
@@ -85,6 +87,7 @@ export const workColumns = <T extends { readonly task: Pick<TaskView, 'lane'> }>
       cards,
       total: cards.length + (unread.get(lane.id) ?? 0),
       more: unreadMore.has(lane.id),
+      ...(unreadMore.has(lane.id) && sources.counts?.has(lane.id) !== true ? { countUnknown: true } : {}),
     };
   });
 };

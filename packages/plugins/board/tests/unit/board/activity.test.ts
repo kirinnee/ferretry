@@ -277,7 +277,19 @@ describe('the activity state', () => {
     const activity = derive(tasks, everyoneIdle, asks);
 
     // Assert
-    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'stale', 'stale']);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'idle']);
+  });
+
+  it('should never call a task stale while a question about it is open: waiting for the owner, put off by them, or resting with a lead; once answered it can go stale again', () => {
+    const ask = { ferret: 'lead', id: 'A9' };
+    const tasks = ['F1', 'F2', 'F3', 'F4'].map(id => aged(5 * DAY, { id }));
+    const asks = new Map([
+      ['F1', { open: [ask], ownerWaits: true }],
+      ['F2', { open: [ask], ownerWaits: false }],
+      ['F3', { open: [], ownerWaits: false }],
+    ]);
+    const activity = derive(tasks, everyoneIdle, asks as never);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'stale']);
   });
 
   it("should go stale past its lane's threshold, never in verify, closed or dropped", () => {
