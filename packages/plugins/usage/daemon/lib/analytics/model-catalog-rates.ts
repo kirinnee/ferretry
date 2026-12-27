@@ -237,10 +237,9 @@ export function modelCatalogPricingRates(catalogs: readonly ModelPriceCatalog[])
       const picked = pickCandidate(candidates);
       if (picked.kind === 'conflict') {
         // Kept as a rate that says so, never dropped: a dropped one reads "no list price" with no reason.
+        // Every candidate was built from a catalog price, so its source is the catalog's own: the flag rides on it.
         const first = (candidates[0] as Candidate).rate;
-        return first.source.kind === 'model_catalog'
-          ? [{ ...first, source: { ...first.source, conflict: true as const } }]
-          : [];
+        return [{ ...first, source: { ...first.source, conflict: true as const } }] as AnalyticsPricingRate[];
       }
       const { chosen, maker } = picked;
       const aliases = [...tierAliases.entries()].filter(([, target]) => target === identity).map(([name]) => name);

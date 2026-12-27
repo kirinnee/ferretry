@@ -113,6 +113,10 @@ describe('two different prices for one model', () => {
     );
   });
 
+  test('a reason that is none of the known ones is the unknown model', () => {
+    expect(callGapCode('something else entirely')).toBe('unknown_pricing_model');
+  });
+
   test('the same price twice is one price', () => {
     expect(modelCatalogPricingRates(shops(1, 1))).toHaveLength(1);
     expect(conflicted(shops(1, 1))).toEqual([]);
