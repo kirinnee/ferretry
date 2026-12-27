@@ -268,7 +268,7 @@ function RepoGroup({
 }
 
 /** How long the worktree reads wait for the ferret list at most: a list that never answers (a computer that is away) does not hold them for ever. */
-export const WORKTREE_HOLD_MS = 4000;
+const WORKTREE_HOLD_MS = 4000;
 
 export function ProjectWorktrees({
   client,

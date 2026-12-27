@@ -68,7 +68,7 @@ export const worktreeSources = (project: ProjectInfo): readonly WorktreeSource[]
  * Worktree lists are read twelve at a time per daemon (the computer runs sixteen requests at once): a project of a hundred repositories
  * never fills the line, so a Send, the ferret list or a file read has places left and is never queued behind all of them.
  */
-export const WORKTREE_READS_AT_ONCE = 12;
+const WORKTREE_READS_AT_ONCE = 12;
 const READERS = new WeakMap<ProjectsClient, FewAtOnce>();
 const readerOf = (client: ProjectsClient): FewAtOnce => {
   const known = READERS.get(client);
