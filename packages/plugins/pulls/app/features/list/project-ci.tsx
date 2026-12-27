@@ -15,6 +15,7 @@ import { CI_ROW_WORDS } from './model.ts';
 import { CI_STATUS } from './pull-row.tsx';
 import { type ChecksReading, checksReading, pullsWithCi, redChecks } from './project-ci-model.ts';
 import { projectPagePath } from '../../lib/paths.ts';
+import { openTotal } from '../overview/overview-model.ts';
 import { useStoredOverview } from './use-stored-overview.ts';
 
 interface Props {
@@ -143,9 +144,10 @@ export function ProjectPrCountSource({
   const { reading } = useStoredOverview(client, 'passive');
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
-  const count = view === undefined ? 0 : view.repos.reduce((sum, repo) => sum + repo.pulls.length, 0);
+  const total = view === undefined ? { count: 0, more: false } : openTotal(view.repos);
+  const { count, more } = total;
   const to = `${projectPagePath(daemon, project)}?tab=prs`;
-  const told = useMemo(() => checksReading(reading, { count, to }), [reading, count, to]);
+  const told = useMemo(() => checksReading(reading, { count, to, more }), [reading, count, more, to]);
   useEffect(() => {
     report(told);
   }, [report, told]);

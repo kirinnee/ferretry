@@ -1,6 +1,15 @@
 import { useAppHook } from '@ferretry/app';
+import {
+  askingFerrets,
+  doingProvider,
+  type DoingProvider,
+  FERRETS_DOING_NAME,
+  FERRETS_NEEDS_YOU_NAME,
+  needsYouProvider,
+  type NeedsYouProvider,
+} from './overview-ferrets-model.ts';
 import { RouteLink, useLayoutMode } from '@ferretry/app/ui';
-import { createElement } from 'react';
+import { createElement, useEffect, useState, useSyncExternalStore } from 'react';
 import { isProjectsOverviewParts, type ProjectInfo, PROJECTS_OVERVIEW_PARTS_HOOK } from '../../../contract/index.ts';
 import type { FerretRow } from '../../lib/ferrets.ts';
 import { ferretPath } from '../../lib/paths.ts';
@@ -79,7 +88,11 @@ function OverviewFerrets({
   readonly active: readonly FerretRow[];
   readonly onNavigate: (to: string) => void;
 }) {
-  const shown = active.slice(0, OVERVIEW_FERRETS);
+  const needsProvided = needsYouProvider(useAppHook(daemon, FERRETS_NEEDS_YOU_NAME));
+  const needing = useNeedsYou(needsProvided);
+  const doing = doingProvider(useAppHook(daemon, FERRETS_DOING_NAME));
+  const shown = askingFerrets(active, needing, OVERVIEW_FERRETS);
+  const lines = useDoingLines(doing, shown.map(each => each.ferret.id).join(' '));
   return (
     <section aria-label="Ferrets" className="kt-panel grid min-w-0 gap-sm p-panel" data-overview-part="ferrets">
       <h2 className="m-0 text-title font-semibold text-fg">Ferrets</h2>
@@ -102,15 +115,24 @@ function OverviewFerrets({
         </>
       ) : (
         <ul className="m-0 grid list-none gap-xs p-0">
-          {shown.map(ferret => (
+          {shown.map(({ ferret, asks }) => (
             <li className="flex min-w-0" key={ferret.id}>
               <RouteLink
                 className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-sm rounded-panel border border-border-strong bg-surface-2 px-panel py-xs no-underline"
                 onNavigate={onNavigate}
                 to={ferretPath(daemon, ferret.id)}
               >
-                <span className="min-w-0 truncate text-ui font-medium text-fg">{ferret.name}</span>
-                <span className="mono shrink-0 text-2xs text-muted">{ferret.state}</span>
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="min-w-0 truncate text-ui font-medium text-fg">{ferret.name}</span>
+                  {(asks !== undefined || lines.get(ferret.id) !== undefined) && (
+                    <span className="min-w-0 truncate text-meta text-muted">
+                      {asks !== undefined ? (asks === '' ? 'asks you' : `asks you: ${asks}`) : lines.get(ferret.id)}
+                    </span>
+                  )}
+                </span>
+                <span className="mono shrink-0 text-2xs text-muted">
+                  {asks !== undefined ? 'asks you' : ferret.state}
+                </span>
               </RouteLink>
             </li>
           ))}
@@ -118,4 +140,34 @@ function OverviewFerrets({
       )}
     </section>
   );
+}
+
+const NOBODY: ReadonlyMap<string, { readonly count: number; readonly ask: string }> = new Map();
+
+/** Which ferrets wait on the owner, live from the Ferrets plugin; nobody when there is no provider (nothing is guessed). */
+function useNeedsYou(provider: NeedsYouProvider | undefined) {
+  useEffect(() => provider?.watch(), [provider]);
+  return useSyncExternalStore(
+    listener => provider?.subscribe(listener) ?? (() => {}),
+    () => provider?.needing() ?? NOBODY,
+    () => NOBODY,
+  );
+}
+
+/** One line of "what it does now" per ferret shown, asked once per set of ferrets; a ferret with nothing worth a line has none. */
+function useDoingLines(provider: DoingProvider | undefined, ids: string): ReadonlyMap<string, string> {
+  const [lines, setLines] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (provider === undefined || ids === '') return undefined;
+    let stale = false;
+    void Promise.all(
+      ids.split(' ').map(async id => [id, await provider.doing(id).catch(() => undefined)] as const),
+    ).then(pairs => {
+      if (!stale) setLines(new Map(pairs.flatMap(([id, line]) => (line === undefined ? [] : [[id, line] as const]))));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [provider, ids]);
+  return lines;
 }

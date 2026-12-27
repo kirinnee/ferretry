@@ -19,11 +19,13 @@ import {
   latestOf,
   type OverviewLayout,
   openPullsOf,
+  openTotal,
   orderedRepos,
   pullsShown,
   pullWord,
   type RepoCardModel,
   repoShape,
+  totalWord,
 } from './overview-model.ts';
 
 export interface OverviewPartProps {
@@ -259,7 +261,7 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
           onNavigate={onNavigate}
           to={`${projectPagePath(daemon, project)}?tab=prs`}
         >
-          All {all.length}
+          All {totalWord(openTotal(read.view.repos))}
         </RouteLink>
       )}
     </Part>

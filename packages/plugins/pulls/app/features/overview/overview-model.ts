@@ -115,3 +115,22 @@ export const latestOf = (repos: readonly WatchedRepo[]): readonly LatestItem[] =
     })
     .toSorted((left, right) => (Date.parse(right.at) || 0) - (Date.parse(left.at) || 0))
     .slice(0, LATEST_SHOWN);
+
+/**
+ * How many open PRs the watch holds of ONE repository at most (the newest 30). A repository at this number may have more on GitHub, so
+ * a total that includes it is a floor ("30+"), never an exact-looking sum. This stands in until `repoFacts` carries its own yes/no for
+ * "there is more": then this rule is replaced by that one fact, and nothing else here changes.
+ */
+export const WATCH_PULL_CAP = 30;
+
+/** The open PRs of all repositories, from `repoFacts` alone; `more` = the number is a floor. */
+export const openTotal = (repos: readonly WatchedRepo[]): { readonly count: number; readonly more: boolean } => {
+  const facts = repos.map(repoFacts);
+  return {
+    count: facts.reduce((sum, each) => sum + each.openPulls, 0),
+    more: facts.some(each => each.openPulls >= WATCH_PULL_CAP),
+  };
+};
+
+export const totalWord = (total: { readonly count: number; readonly more: boolean }): string =>
+  total.more ? `${total.count}+` : String(total.count);

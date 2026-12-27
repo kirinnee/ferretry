@@ -13,15 +13,18 @@ export function ProjectTabList({
   selected,
   onSelect,
   prCount,
+  prCountMore,
 }: {
   readonly tabs: readonly ProjectTab[];
   readonly selected: ProjectTab;
   readonly onSelect: (tab: ProjectTab) => void;
   /** Open PRs of this project, when the watch knows it. */
   readonly prCount?: number;
+  /** The number is a floor (the watch holds only the newest PRs of a repository): "N+". */
+  readonly prCountMore?: boolean;
 }) {
   const row = tabs.filter(tab => PROJECT_TABS.some(each => each === tab));
-  const number = prCount === undefined ? undefined : prCountWord(prCount);
+  const number = prCount === undefined ? undefined : prCountWord(prCount, prCountMore);
   return (
     <>
       <div

@@ -122,6 +122,8 @@ export const isProjectsOverviewParts = (value: unknown): value is ProjectsOvervi
 /** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
 export interface ProjectNeed {
   readonly count: number;
+  /** The count is a floor (the watch holds only the newest PRs of a repository): say "N+" and never an exact-looking sum. */
+  readonly more?: boolean;
   /** An address in the app (the item itself when there is one, else the list that holds them). */
   readonly to: string;
 }

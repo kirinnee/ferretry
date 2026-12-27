@@ -80,5 +80,5 @@ export const filesHref = (projectHref: string, find: string): string =>
 export const tabHref = (projectHref: string, tab: ProjectTab): string => `${projectHref}?tab=${tab}`;
 
 /** The number at PRs: whole up to 99, then "99+". Zero says nothing. */
-export const prCountWord = (count: number): string | undefined =>
-  count <= 0 ? undefined : count > 99 ? '99+' : String(count);
+export const prCountWord = (count: number, more = false): string | undefined =>
+  count <= 0 ? undefined : count > 99 ? '99+' : more ? `${count}+` : String(count);

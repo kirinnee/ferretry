@@ -28,6 +28,7 @@ export const redChecks = (view: WatchProjectView): readonly CiPull[] =>
 export interface CheckNeed {
   readonly count: number;
   readonly to: string;
+  /** The count is a floor (the watch holds only the newest PRs of a repository). */
 }
 export type ChecksReading =
   | { readonly state: 'loading' }

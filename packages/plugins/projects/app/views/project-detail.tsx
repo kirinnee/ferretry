@@ -23,6 +23,7 @@ import { ProjectNotices } from '../features/project-page/project-notices.tsx';
 import { ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
 import { tabHref } from '../features/project-page/tabs-model.ts';
+import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
 
@@ -73,10 +74,10 @@ function ProjectDetailView({
       .refresh()
       .catch(() => {});
   };
-  const [prCount, setPrCount] = useState<number | undefined>(undefined);
+  const [prCount, setPrCount] = useState<{ readonly count: number; readonly more: boolean } | undefined>(undefined);
   const reportPrCount = useCallback((next: ProjectNeedReading) => {
-    if (next.state === 'ready') setPrCount(next.need.count);
-    else if (next.state === 'failed' && next.last !== undefined) setPrCount(next.last.count);
+    const told = next.state === 'ready' ? next.need : next.state === 'failed' ? next.last : undefined;
+    if (told !== undefined) setPrCount({ count: told.count, more: told.more === true });
   }, []);
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
@@ -99,7 +100,8 @@ function ProjectDetailView({
           <ProjectTabList
             tabs={offered.tabs}
             selected={offered.selected}
-            prCount={prCount}
+            prCount={prCount?.count}
+            prCountMore={prCount?.more}
             onSelect={tab => onNavigate(tabHref(projectPath(daemon, project.id), tab))}
           />
         }

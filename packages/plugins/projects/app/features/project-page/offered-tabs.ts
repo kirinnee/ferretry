@@ -40,14 +40,14 @@ export interface OfferedTabs {
 export const useOfferedTabs = (daemon: string): OfferedTabs => {
   const boardOffered = usePluginOffered(daemon, 'board');
   const pullsOffered = usePluginOffered(daemon, 'pulls');
-  const insights = (name: string, value: unknown, offered: boolean): ProjectsInsights | undefined =>
+  const insights = (value: unknown, offered: boolean): ProjectsInsights | undefined =>
     offered && isProjectsInsights(value) ? value : undefined;
-  const prs = insights('prs', useAppHook(daemon, PROJECTS_INSIGHTS_HOOK), pullsOffered);
-  const board = insights('board', useAppHook(daemon, PROJECTS_BOARD_HOOK), boardOffered);
-  const ci = insights('ci', useAppHook(daemon, PROJECTS_RUNS_HOOK), pullsOffered);
-  const issues = insights('issues', useAppHook(daemon, PROJECTS_ISSUES_HOOK), pullsOffered);
-  const releases = insights('releases', useAppHook(daemon, PROJECTS_RELEASES_HOOK), pullsOffered);
-  const phoneNews = insights('phone', useAppHook(daemon, PROJECTS_PHONE_NEWS_HOOK), pullsOffered);
+  const prs = insights(useAppHook(daemon, PROJECTS_INSIGHTS_HOOK), pullsOffered);
+  const board = insights(useAppHook(daemon, PROJECTS_BOARD_HOOK), boardOffered);
+  const ci = insights(useAppHook(daemon, PROJECTS_RUNS_HOOK), pullsOffered);
+  const issues = insights(useAppHook(daemon, PROJECTS_ISSUES_HOOK), pullsOffered);
+  const releases = insights(useAppHook(daemon, PROJECTS_RELEASES_HOOK), pullsOffered);
+  const phoneNews = insights(useAppHook(daemon, PROJECTS_PHONE_NEWS_HOOK), pullsOffered);
   const count = useAppHook(daemon, PROJECTS_PR_COUNT_HOOK);
   const prCount = pullsOffered && isProjectsNeedsSource(count) ? count : undefined;
   const tabs = visibleTabs({

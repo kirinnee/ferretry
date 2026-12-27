@@ -4,6 +4,7 @@ import { asksWords, checksWords, needItems, needsSentence } from '../../../app/f
 import {
   filesHref,
   PROJECT_TABS,
+  prCountWord,
   selectedTab,
   tabHref,
   TAB_LABEL,
@@ -12,7 +13,8 @@ import {
 import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { PROJECT } from './support/client.ts';
 
-const ALL = { board: true, prs: true, runs: true } as const;
+const ALL = { board: true, prs: true, ci: true, issues: true, releases: true } as const;
+const NONE = { board: false, prs: false, ci: false, issues: false, releases: false } as const;
 
 describe('the needs-you words', () => {
   it('says each count once, plural only past one', () => {
@@ -61,31 +63,55 @@ describe('the needs-you words', () => {
 
 describe('the tabs', () => {
   it('draws every tab when every plugin is offered, in the design’s order', () => {
-    expect(visibleTabs(ALL)).toEqual(['board', 'prs', 'ferrets', 'files', 'runs', 'more']);
-    expect(PROJECT_TABS.map(tab => TAB_LABEL[tab])).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);
+    expect(visibleTabs(ALL)).toEqual(['overview', 'prs', 'ci', 'board', 'files', 'ferrets', 'issues', 'releases']);
+    expect(PROJECT_TABS.map(tab => TAB_LABEL[tab])).toEqual([
+      'Overview',
+      'PRs',
+      'CI',
+      'Board',
+      'Files',
+      'Ferrets',
+      'Issues',
+      'Releases',
+    ]);
+    expect(TAB_LABEL.settings).toBe('Settings');
   });
 
-  it('hides a tab whose plugin is not offered', () => {
-    expect(visibleTabs({ board: false, prs: true, runs: false })).toEqual(['prs', 'ferrets', 'files', 'more']);
-    expect(visibleTabs({ board: false, prs: false, runs: false })).toEqual(['ferrets', 'files', 'more']);
+  it('hides a tab whose plugin is not offered, and draws Overview, Files and Ferrets always', () => {
+    expect(visibleTabs({ ...ALL, board: false })).not.toContain('board');
+    expect(visibleTabs(NONE)).toEqual(['overview', 'files', 'ferrets']);
+    expect(visibleTabs({ ...NONE, prs: true })).toEqual(['overview', 'prs', 'files', 'ferrets']);
   });
 
-  it('selects what the address names, else the first tab drawn', () => {
-    const tabs = visibleTabs({ board: false, prs: true, runs: false });
+  it('selects what the address names, else the first tab drawn; no tab is the Overview', () => {
+    const tabs = visibleTabs({ ...NONE, prs: true });
     expect(selectedTab('?tab=files', tabs)).toBe('files');
-    expect(selectedTab('?tab=board', tabs)).toBe('prs');
-    expect(selectedTab('?tab=nonsense', tabs)).toBe('prs');
-    expect(selectedTab('', tabs)).toBe('prs');
-    expect(selectedTab('?x=1&tab=more', tabs)).toBe('more');
-    expect(selectedTab('?tab=board', [])).toBe('more');
+    expect(selectedTab('?tab=board', tabs)).toBe('overview');
+    expect(selectedTab('?tab=nonsense', tabs)).toBe('overview');
+    expect(selectedTab('', tabs)).toBe('overview');
+    expect(selectedTab('?x=1&tab=settings', tabs)).toBe('settings');
+    expect(selectedTab('?tab=board', [])).toBe('settings');
+  });
+
+  it('lets the older addresses arrive at their new tab', () => {
+    const tabs = visibleTabs(ALL);
+    expect(selectedTab('?tab=runs', tabs)).toBe('ci');
+    expect(selectedTab('?tab=more', tabs)).toBe('settings');
+    expect(selectedTab('?tab=prs&section=releases', tabs)).toBe('releases');
+    expect(selectedTab('?tab=prs&section=issues', tabs)).toBe('issues');
+    expect(selectedTab('?tab=prs', tabs)).toBe('prs');
+    expect(selectedTab('?tab=prs&section=other', tabs)).toBe('prs');
+    // a legacy name whose part is off falls to the first tab drawn, never to nothing
+    expect(selectedTab('?tab=runs', visibleTabs(NONE))).toBe('overview');
+    expect(selectedTab('?tab=prs&section=issues', visibleTabs(NONE))).toBe('overview');
   });
 
   it('opens Files for an address with a file search and no tab; a named tab wins; a blank search is no search', () => {
     const tabs = visibleTabs(ALL);
     expect(selectedTab('?find=src%2Fa.ts', tabs)).toBe('files');
     expect(selectedTab('?tab=board&find=src%2Fa.ts', tabs)).toBe('board');
-    expect(selectedTab('?tab=nonsense&find=a', tabs)).toBe('board');
-    expect(selectedTab('?find=%20%20', tabs)).toBe('board');
+    expect(selectedTab('?tab=nonsense&find=a', tabs)).toBe('overview');
+    expect(selectedTab('?find=%20%20', tabs)).toBe('overview');
   });
 
   it('spells the Files tab with its search, both in the address', () => {
@@ -96,7 +122,16 @@ describe('the tabs', () => {
   });
 
   it('writes the tab into the project’s address', () => {
-    expect(tabHref('/d/box/projects/p1', 'runs')).toBe('/d/box/projects/p1?tab=runs');
+    expect(tabHref('/d/box/projects/p1', 'ci')).toBe('/d/box/projects/p1?tab=ci');
+    expect(tabHref('/d/box/projects/p1', 'settings')).toBe('/d/box/projects/p1?tab=settings');
+  });
+
+  it('puts a number at PRs only: whole to 99, "99+" from 100, "N+" when it is a floor, nothing for none', () => {
+    expect(prCountWord(0)).toBeUndefined();
+    expect(prCountWord(7)).toBe('7');
+    expect(prCountWord(99)).toBe('99');
+    expect(prCountWord(100)).toBe('99+');
+    expect(prCountWord(30, true)).toBe('30+');
   });
 });
 

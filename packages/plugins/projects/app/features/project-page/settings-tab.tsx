@@ -8,10 +8,9 @@ import { projectSettingsScreenPath } from '../../lib/paths.ts';
 import { ProjectBoardSwitch } from '../../views/project-board-switch.tsx';
 import { ProjectRepos } from '../clone-repo/project-repos.tsx';
 import { ProjectAccountLinks } from '../create-project/account-links.tsx';
+import { cardSpec, type CardId } from './settings-cards.ts';
 import { mergeSummary } from '../project-setup/merging-model.ts';
 import { ProjectMergingLine } from '../project-setup/merging-line.tsx';
-
-type CardId = 'folder' | 'repositories' | 'account' | 'merging' | 'news' | 'limits';
 
 const folderName = (path: string): string =>
   path
@@ -78,24 +77,24 @@ export function SettingsTab({
   const cards: readonly Card[] = [
     {
       id: 'folder',
-      title: 'Folder',
+      title: cardSpec('folder').title,
       word: folderName(project.path),
-      link: 'Open settings',
+      link: cardSpec('folder').link,
       editor: null,
       to: projectSettingsScreenPath(daemon, project.id),
     },
     {
       id: 'repositories',
-      title: 'Repositories',
+      title: cardSpec('repositories').title,
       word: repoCount === 1 ? '1 repository' : `${repoCount} repositories`,
-      link: 'Change',
+      link: cardSpec('repositories').link,
       editor: <ProjectRepos key={project.id} client={client} project={project} onCloned={onAccountsSaved} />,
     },
     {
       id: 'account',
-      title: 'GitHub account',
+      title: cardSpec('account').title,
       word: accountCount === 0 ? 'None linked' : accountCount === 1 ? '1 linked' : `${accountCount} linked`,
-      link: 'Change',
+      link: cardSpec('account').link,
       // Keyed by project: an open editor's draft must not follow the person to the next project.
       editor: (
         <ProjectAccountLinks
@@ -108,9 +107,9 @@ export function SettingsTab({
     },
     {
       id: 'merging',
-      title: 'Merging',
+      title: cardSpec('merging').title,
       word: merging,
-      link: 'Read',
+      link: cardSpec('merging').link,
       editor: <ProjectMergingLine key={project.id} client={client} projectId={project.id} />,
     },
     ...(phoneNews === undefined
@@ -118,9 +117,9 @@ export function SettingsTab({
       : [
           {
             id: 'news' as const,
-            title: 'News on your phone',
+            title: cardSpec('news').title,
             word: undefined,
-            link: 'Choose',
+            link: cardSpec('news').link,
             editor: createElement(phoneNews.panel as never, { project: project.id, daemon }),
           },
         ]),
@@ -128,9 +127,9 @@ export function SettingsTab({
       ? [
           {
             id: 'limits' as const,
-            title: 'Ferret limits',
+            title: cardSpec('limits').title,
             word: undefined,
-            link: 'Open',
+            link: cardSpec('limits').link,
             editor: null,
             to: daemonSettingsHref(daemon, 'terminals', 'limits'),
           },

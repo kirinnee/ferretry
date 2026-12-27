@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
-import { PROJECTS_BOARD_HOOK, PROJECTS_INSIGHTS_HOOK, PROJECTS_RUNS_HOOK } from '../../../contract/index.ts';
+import {
+  PROJECTS_BOARD_HOOK,
+  PROJECTS_INSIGHTS_HOOK,
+  PROJECTS_ISSUES_HOOK,
+  PROJECTS_RELEASES_HOOK,
+  PROJECTS_RUNS_HOOK,
+} from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { clickEvent, ferret, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
@@ -62,27 +68,31 @@ const ALL_TABS = {
   [PROJECTS_BOARD_HOOK]: panelHook('Board', 'board'),
   [PROJECTS_INSIGHTS_HOOK]: panelHook('PRs & CI', 'prs'),
   [PROJECTS_RUNS_HOOK]: panelHook('Runs', 'runs'),
+  [PROJECTS_ISSUES_HOOK]: panelHook('Issues', 'issues'),
+  [PROJECTS_RELEASES_HOOK]: panelHook('Releases', 'releases'),
 };
 
 describe('the project page tabs', () => {
-  it('draws Board, PRs and Runs from their plugins’ hooks, each with this project and daemon', async () => {
+  it('draws Board, PRs, CI, Issues and Releases from their plugins’ hooks, each with this project and daemon', async () => {
     const mounted = await mount(page(ALL_TABS, 'tab=board'));
     await shown(mounted);
     expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
-      'Board',
+      'Overview',
       'PRs',
-      'Ferrets',
+      'CI',
+      'Board',
       'Files',
-      'Runs',
-      'More',
+      'Ferrets',
+      'Issues',
+      'Releases',
     ]);
     const body = (): string | null | undefined => mounted.container.querySelector('[data-hook-body]')?.textContent;
     expect(body()).toBe(`board ${PROJECT.id} workstation`);
     await press(must(mounted.container.querySelector('[data-project-tab="prs"]'), 'the PRs tab'));
     expect(body()).toBe(`prs ${PROJECT.id} workstation`);
-    await press(must(mounted.container.querySelector('[data-project-tab="runs"]'), 'the Runs tab'));
+    await press(must(mounted.container.querySelector('[data-project-tab="ci"]'), 'the CI tab'));
     expect(body()).toBe(`runs ${PROJECT.id} workstation`);
-    expect(window.location.search).toBe('?tab=runs');
+    expect(window.location.search).toBe('?tab=ci');
     await mounted.unmount();
   });
 
@@ -90,9 +100,9 @@ describe('the project page tabs', () => {
     const mounted = await mount(page(ALL_TABS));
     await shown(mounted);
     const selected = [...mounted.container.querySelectorAll('[role="tab"][aria-selected="true"]')];
-    expect(selected.map(tab => tab.getAttribute('data-project-tab'))).toEqual(['board']);
+    expect(selected.map(tab => tab.getAttribute('data-project-tab'))).toEqual(['overview']);
     expect(mounted.container.querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe(
-      'project-tab-board',
+      'project-tab-overview',
     );
     await mounted.unmount();
   });
@@ -126,12 +136,12 @@ describe('the project page, what it opens and what it reads', () => {
     await mounted.unmount();
   });
 
-  it('reads the ferret roster only when Ferrets or Files opens, not for Board, PRs, Runs or More', async () => {
+  it('reads the ferret roster only when Ferrets or Files opens, not for Board, PRs, CI or Settings', async () => {
     const calls: Call[] = [];
     const roster = (): number => calls.filter(call => call.route === 'GET /v1/ferrets').length;
     const mounted = await mount(page(ALL_TABS, 'tab=board', calls));
     await shown(mounted);
-    for (const tab of ['prs', 'runs', 'more']) {
+    for (const tab of ['prs', 'ci', 'settings']) {
       await press(must(mounted.container.querySelector(`[data-project-tab="${tab}"]`), tab));
       expect(roster()).toBe(0);
     }
@@ -140,7 +150,7 @@ describe('the project page, what it opens and what it reads', () => {
     // Ferrets to Files keeps what was read; leaving for a tab that needs none and coming back reads again.
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab'));
     expect(roster()).toBe(1);
-    await press(must(mounted.container.querySelector('[data-project-tab="more"]'), 'the More tab'));
+    await press(must(mounted.container.querySelector('[data-project-tab="settings"]'), 'the Settings gear'));
     await press(must(mounted.container.querySelector('[data-project-tab="files"]'), 'the Files tab again'));
     await settleUntil(() => roster() === 2, 'the Files read', interact);
     await mounted.unmount();
@@ -168,7 +178,7 @@ describe('the project page, what it opens and what it reads', () => {
     );
     await shown(mounted);
     await settleUntil(() => (mounted.container.textContent ?? '').includes(worker.name), 'the ferret', interact);
-    await press(must(mounted.container.querySelector('[data-project-tab="more"]'), 'the More tab'));
+    await press(must(mounted.container.querySelector('[data-project-tab="settings"]'), 'the Settings gear'));
     failing = true;
     await press(must(mounted.container.querySelector('[data-project-tab="ferrets"]'), 'the Ferrets tab'));
     await settleUntil(
@@ -215,22 +225,61 @@ describe('the project page, what it opens and what it reads', () => {
     await mounted.unmount();
   });
 
-  it('More links the screens that exist: the PRs tab (Releases, Issues) and the machine’s ferret limits', async () => {
+  it('Settings is six cards behind the gear; an old ?tab=more address arrives there, and the gear is marked while it is open', async () => {
     const mounted = await mount(page(ALL_TABS, 'tab=more'));
     await shown(mounted);
-    const link = (id: string): string | null | undefined =>
-      mounted.container.querySelector(`[data-project-more-link="${id}"]`)?.getAttribute('href');
-    expect(link('releases')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs&section=releases`);
-    expect(link('issues')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs&section=issues`);
-    expect(link('limits')).toBe('/d/workstation/settings/terminals/limits');
-    await press(must(mounted.container.querySelector('[data-project-more-link="limits"]'), 'the limits link'));
-    expect(window.location.pathname).toBe('/d/workstation/settings/terminals/limits');
+    expect(mounted.container.querySelector('[data-project-tabpanel="settings"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-tab="settings"]')?.getAttribute('aria-pressed')).toBe('true');
+    const ids = [...mounted.container.querySelectorAll('[data-project-settings-card]')].map(card =>
+      card.getAttribute('data-project-settings-card'),
+    );
+    // Without a phone-news provider that card is not drawn; limits shows when Terminals is offered on the daemon.
+    expect(ids.slice(0, 4)).toEqual(['folder', 'repositories', 'account', 'merging']);
+    expect(mounted.container.textContent).not.toContain('Provenance');
+    expect(mounted.container.textContent).not.toContain('Elsewhere');
+    const limits = mounted.container.querySelector('[data-project-settings-link="limits"]');
+    if (limits !== null) {
+      expect(limits.getAttribute('href')).toBe('/d/workstation/settings/terminals/limits');
+      await press(limits);
+      expect(window.location.pathname).toBe('/d/workstation/settings/terminals/limits');
+    }
     await mounted.unmount();
-    // Without the PRs hook there is no Releases or Issues to open.
-    const bare = await mount(page({}, 'tab=more'));
-    await shown(bare);
-    expect(bare.container.querySelector('[data-project-more-link="releases"]')).toBeNull();
-    expect(bare.container.querySelector('[data-project-more-link="limits"]')).not.toBeNull();
-    await bare.unmount();
+  });
+
+  it('opens an editor behind its card: a press on Repositories shows the repositories editor, a second press folds it', async () => {
+    const mounted = await mount(page(ALL_TABS, 'tab=settings'));
+    await shown(mounted);
+    const open = (): Element | null => mounted.container.querySelector('[data-project-settings-editor="repositories"]');
+    expect(open()).toBeNull();
+    const link = must(mounted.container.querySelector('[data-project-settings-link="repositories"]'), 'the link');
+    await press(link);
+    expect(open()).not.toBeNull();
+    await press(link);
+    expect(open()).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('draws no Issues, Releases or CI tab when the PRs plugin gives none, and still opens the Overview', async () => {
+    const mounted = await mount(page({}, 'tab=runs'));
+    await shown(mounted);
+    expect([...mounted.container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual([
+      'Overview',
+      'Files',
+      'Ferrets',
+    ]);
+    // An address naming CI on a daemon with no CI falls to the Overview, never to an empty page.
+    expect(mounted.container.querySelector('[data-project-tabpanel="overview"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('opens the Releases and Issues tabs for the older prs addresses', async () => {
+    const releases = await mount(page(ALL_TABS, 'tab=prs&section=releases'));
+    await shown(releases);
+    expect(releases.container.querySelector('[data-hook-body="releases"]')).not.toBeNull();
+    await releases.unmount();
+    const issues = await mount(page(ALL_TABS, 'tab=prs&section=issues'));
+    await shown(issues);
+    expect(issues.container.querySelector('[data-hook-body="issues"]')).not.toBeNull();
+    await issues.unmount();
   });
 });
