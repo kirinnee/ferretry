@@ -83,6 +83,8 @@ export function ChooseFromGithub({
   const promised = useRef(
     new Map<string, { readonly placement: Placed; readonly ids: readonly number[]; readonly also: number }>(),
   );
+  // The path each row last showed (the placement it was pressed with, or the job's own): a single Try again compares with it.
+  const shownPaths = useRef(new Map<number, string>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -102,6 +104,7 @@ export function ChooseFromGithub({
     for (const job of jobs) {
       if (job.account !== undefined)
         owners.current.set(job.repositoryId, { accountId: job.account, login: job.login ?? '' });
+      if (job.path !== undefined) shownPaths.current.set(job.repositoryId, job.path);
       mark(job.repositoryId, rowStateOf(job));
     }
     setShown(current => (current === null ? current : { ...current, words: answer.words }));
@@ -161,8 +164,29 @@ export function ChooseFromGithub({
   ): Promise<void> => {
     const target = { project: project.id };
     try {
-      // Only a single retry that was never shown asks anew; the press itself always carries the drawn placement.
+      // The press itself always carries the drawn placement. A single Try again asks anew and compares with the path the row showed
+      // last: the same = press at once; another = say it as after a 409 and wait for the press.
       const sent = placement ?? (await askPlacement(client, accountId, target, ids, alsoTicked));
+      if (placement === undefined) {
+        const moved = ids.filter(id => {
+          const before = shownPaths.current.get(id);
+          const now = sent.rows.find(one => one.id === id)?.path;
+          return before !== undefined && now !== undefined && before !== now;
+        });
+        if (moved.length > 0) {
+          promised.current.set(accountId, { placement: sent, ids, also: alsoTicked });
+          for (const id of ids) {
+            const now = sent.rows.find(one => one.id === id)?.path;
+            mark(id, {
+              kind: 'failed',
+              reason: `It will lie in ${now ?? 'another place'} now. Try again goes on with this.`,
+            });
+            if (now !== undefined) shownPaths.current.set(id, now);
+          }
+          return;
+        }
+      }
+      for (const row of sent.rows) if (row.path !== undefined) shownPaths.current.set(row.id, row.path);
       const answer = await pressCopy(client, accountId, target, ids, alsoTicked, sent);
       absorb(answer);
       onCloned();

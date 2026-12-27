@@ -266,4 +266,60 @@ describe('Choose from GitHub', () => {
     expect(mounted.container.querySelector('[data-repo-still-linked]')).toBeNull();
     await mounted.unmount();
   });
+
+  it('a single Try again asks anew, and presses at once only when the path is the one the row showed', async () => {
+    for (const [folderName, pressed] of [
+      ['harbour', true],
+      ['anna-harbour', false],
+    ] as const) {
+      const calls: Call[] = [];
+      const client = scripted(
+        {
+          [ACCOUNTS]: [],
+          [PLACEMENT]: placement(folderName),
+          [COPY]: { jobs: [{ ...job('here'), id: 'z', repositoryId: 1 }], words: 'x' },
+          [STATE]: { jobs: [], words: 'x' },
+        },
+        calls,
+      );
+      const resume = {
+        accountId: 'github-1',
+        answer: {
+          jobs: [
+            { ...job('not-copied', 'The net dropped.'), id: 'a', repositoryId: 1, account: 'github-1', login: 'anna' },
+          ],
+          words: 'x',
+        },
+      };
+      const mounted = await mount(
+        <ChooseFromGithub
+          client={client}
+          daemon="workstation"
+          project={PROJECT}
+          onCloned={() => undefined}
+          wait={async () => undefined}
+          resume={resume as never}
+        />,
+      );
+      await settleUntil(
+        () => mounted.container.querySelector('[data-repo-try-again="1"]') !== null,
+        'try again',
+        interact,
+      );
+      await interact(async () =>
+        must(mounted.container.querySelector('[data-repo-try-again="1"]'), 'button').dispatchEvent(clickEvent()),
+      );
+      await settleUntil(
+        () =>
+          calls.some(call => call.route === PLACEMENT) &&
+          (pressed ? calls.some(call => call.route === COPY) : (mounted.container.textContent ?? '').includes('now.')),
+        'the answer to Try again',
+        interact,
+      );
+      expect(calls.some(call => call.route === COPY)).toBe(pressed);
+      if (!pressed)
+        expect(mounted.container.textContent).toContain('It will lie in /home/anna/work/harbour/anna-harbour now.');
+      await mounted.unmount();
+    }
+  });
 });
