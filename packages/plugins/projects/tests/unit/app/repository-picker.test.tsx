@@ -111,7 +111,7 @@ describe('the repository picker', () => {
     );
     // Room for a first "Choose all" row: the search is followed directly by the rows (no text between them).
     const search = must(mounted.container.querySelector('[data-repo-search]'), 'the search');
-    expect(search.nextElementSibling?.hasAttribute('data-repo-rows')).toBe(true);
+    expect(search.closest('label')?.nextElementSibling?.hasAttribute('data-repo-rows')).toBe(true);
     await mounted.unmount();
   });
 
@@ -135,7 +135,8 @@ describe('the repository picker', () => {
   it('asks GitHub a search of one word, filters two words here, and keeps the ticks over it', async () => {
     const rows = [repo(1, 'anna', 'winter-boats'), repo(2, 'anna', 'tide'), repo(3, 'anna', 'winter-sun')];
     const { mounted, calls: seenCalls } = await open({
-      [READ]: answer('github-1', 'anna', rows),
+      // A list that is not whole (the newest 1,000): only then is GitHub asked.
+      [READ]: answer('github-1', 'anna', rows, { complete: false, incompleteBecause: 'limit' }),
       [SEARCH]: (call: Call) =>
         answer('github-1', 'anna', [repo(9, 'anna', `found-${(call.body as { words: string }).words}`)], {
           search: true,

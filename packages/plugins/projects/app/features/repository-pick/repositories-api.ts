@@ -33,7 +33,7 @@ const RepositorySchema = z.looseObject({
 });
 export type PickableRepository = z.infer<typeof RepositorySchema>;
 
-export const ProblemKindSchema = z.enum(['signed-out', 'limit-used-up', 'unreachable', 'partial']);
+const ProblemKindSchema = z.enum(['signed-out', 'limit-used-up', 'unreachable', 'partial']);
 const ProblemSchema = z.looseObject({ kind: ProblemKindSchema, words: z.string(), until: z.string().optional() });
 export type RepositoryProblem = z.infer<typeof ProblemSchema>;
 
