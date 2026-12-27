@@ -232,11 +232,11 @@ describe('a question comes in', () => {
     expect(broken.log).toContain('warn an ACP permission request could not be handled');
   });
 
-  test('the launch mode that allows once answers at once, after the step that records it, and holds no card', async () => {
+  test('the launch mode that allows once answers at once, before the step that records it, and holds no card', async () => {
     const r = rig();
     r.state.permissions = 'allow-once';
     await ask(r, 1);
-    expect(r.log).toEqual(['step chose ', 'respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}']);
+    expect(r.log).toEqual(['respond 1 {"outcome":{"outcome":"selected","optionId":"yes"}}', 'step chose ']);
     expect(r.steps[0]?.event).toMatchObject({ t: 'chose', auto: true, label: 'Allow' });
     expect(r.desk.head).toBeUndefined();
   });
@@ -257,10 +257,10 @@ describe('a question comes in', () => {
 describe('an app call asks', () => {
   const appAsk = (r: Rig, rpc: number): Promise<void> => ask(r, rpc, `app_call_${rpc}`);
 
-  test('with no app request waiting, nobody is asked: the agent is told cancelled after the message is closed', async () => {
+  test('with no app request waiting, nobody is asked: the agent is told cancelled, then the message is closed', async () => {
     const r = rig();
     await appAsk(r, 1);
-    expect(r.log).toEqual(['step closed ', `respond 1 ${cancelled}`]);
+    expect(r.log).toEqual([`respond 1 ${cancelled}`, 'step closed ']);
   });
 
   test('with one waiting it is a card marked for the extension, and it leaves with that request, cancelled', async () => {
@@ -632,8 +632,10 @@ describe('an act that comes in while a step is being saved', () => {
     expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
     expect(r.log.filter(line => line.startsWith('unwritten'))).toHaveLength(1);
     r.log.length = 0;
-    await ask(r, 2, 't2', { options: [] });
+    r.desk.request(2, 'session/request_permission', { nonsense: true });
+    await settle(r.desk);
     expect(r.log.filter(line => line.startsWith('step'))).toEqual([]);
+    expect(r.log).toContain('unwritten error 2 -32602');
   });
 
   test('a question still being made when Stop comes is never shown: it is answered cancelled', async () => {
