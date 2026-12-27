@@ -3,12 +3,7 @@ import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { ProjectChecksSource, ProjectRuns } from '../../../app/features/list/project-ci.tsx';
-import {
-  ciTab,
-  pullsWithCi,
-  readCiScope,
-  withCiScope,
-} from '../../../app/features/list/project-ci-model.ts';
+import { ciTab, pullsWithCi, readCiScope, withCiScope } from '../../../app/features/list/project-ci-model.ts';
 import type { WatchOverview } from '../../../contract/index.ts';
 import { mixed, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 

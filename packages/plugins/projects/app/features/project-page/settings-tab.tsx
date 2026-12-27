@@ -96,7 +96,9 @@ export function SettingsTab({
       title: cardSpec('repositories').title,
       word: repoCount === 1 ? '1 repository' : `${repoCount} repositories`,
       link: cardSpec('repositories').link,
-      editor: <ProjectRepos key={project.id} client={client} daemon={daemon} project={project} onCloned={onAccountsSaved} />,
+      editor: (
+        <ProjectRepos key={project.id} client={client} daemon={daemon} project={project} onCloned={onAccountsSaved} />
+      ),
     },
     {
       id: 'account',
