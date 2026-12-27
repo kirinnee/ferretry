@@ -243,7 +243,7 @@ const TOPIC_ROWS: {
   id: string;
   title: string;
   recommended: string;
-  single?: true;
+  single?: boolean;
   options?: { id: string; label: string }[];
 }[] = [
   { id: 'A71', title: 'Where shall the long table stand this year?', recommended: 'middle' },
