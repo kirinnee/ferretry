@@ -230,7 +230,21 @@ export function ComposeDock({
           role="status"
         >
           {chatNote.kind === 'in-box' ? (
-            'In the message box'
+            <>
+              In the message box
+              <button
+                className="kt-btn kt-btn--sm"
+                data-quote-chat-go=""
+                onClick={() => {
+                  // Taken at the press: the box of the ferret this panel stands beside NOW.
+                  const target = chat === undefined ? null : composerQuoteTarget(chat);
+                  target?.replaceDraft(target.draft());
+                }}
+                type="button"
+              >
+                Go there
+              </button>
+            </>
           ) : (
             <>
               This ferret has no message box open right now. Nothing was lost.
