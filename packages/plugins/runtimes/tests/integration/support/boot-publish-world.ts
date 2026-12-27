@@ -368,6 +368,8 @@ export async function computer() {
     },
     slots: async () => (await rows()).map(row => row.launchEnv?.ANTHROPIC_DEFAULT_OPUS_MODEL),
     wrapper: async (name: string) => await readFile(join(world.fleet, 'bin', name), 'utf8'),
+    /** A launcher script as an older version wrote it. */
+    writeWrapper: async (name: string, text: string) => await writeFile(join(world.fleet, 'bin', name), text),
     /** Which file each published name is, and when it was last written. */
     files: async () => {
       const paths = ['manifest.json', ...(await readdir(join(world.fleet, 'bin'))).map(name => join('bin', name))];
