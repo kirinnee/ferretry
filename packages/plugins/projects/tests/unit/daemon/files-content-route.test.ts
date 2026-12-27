@@ -61,7 +61,7 @@ const world = async (
           ? { ok: true, root: { rootReal: '/work/alpha', close: async () => void closed.count++ } as never }
           : { ok: false, reason: project },
       nested: async () => ({ ok: false, reason: 'unavailable' }),
-      descendant: async real => {
+      descendant: async (real: string) => {
         judged.push(real);
         return options.verdicts?.[real];
       },
@@ -115,7 +115,10 @@ describe('GET /v1/projects/:id/files/content', () => {
 
   test('only path is a parameter: anything else, and no path at all, is 400', async () => {
     const w = await world();
-    for (const query of [{ path: 'a.txt', rev: 'head' }, { path: 'a.txt', format: 'base64' }, {}]) {
+    for (const query of [{ path: 'a.txt', rev: 'head' }, { path: 'a.txt', format: 'base64' }, {}] as Record<
+      string,
+      string
+    >[]) {
       expect((await failure(() => w.route()(callWith(w.id, query)))).status).toBe(400);
     }
     expect(w.asked).toEqual([]);
