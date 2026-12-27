@@ -70,6 +70,20 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
   };
 }
 
+/**
+ * Whether a person changed something between two drawings. The page fills an empty runtime and an empty folder in by itself,
+ * and empties a runtime or a model that cannot be used: neither is a person's doing. From one filled value to another is.
+ */
+const changedByPerson = (before: NewFerretDraft, now: NewFerretDraft): boolean =>
+  before.prompt !== now.prompt ||
+  before.title !== now.title ||
+  before.mode !== now.mode ||
+  before.fast !== now.fast ||
+  before.remoteControl !== now.remoteControl ||
+  (now.model !== '' && before.model !== now.model) ||
+  (before.runtime !== '' && now.runtime !== '' && before.runtime !== now.runtime) ||
+  (before.folder !== '' && now.folder !== '' && before.folder !== now.folder);
+
 export interface KeptFormHandle {
   /** The browser refused to keep the words (its storage is full): a reload would lose them. */
   readonly refused: boolean;
@@ -96,7 +110,10 @@ export function useKeptForm(options: {
   const [id] = useState(() => opened.kept?.id ?? crypto.randomUUID());
   const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const over = useRef(false);
-  const written = useRef({ draft: opened.draft, picked: opened.picked });
+  const seen = useRef({ draft: opened.draft, picked: opened.picked });
+  // The page empties the runtime while its login is spent. What was chosen stays kept, or a second reload would bring another one.
+  const lastRuntime = useRef(draft.runtime);
+  if (draft.runtime !== '') lastRuntime.current = draft.runtime;
   const [refused, setRefused] = useState(false);
   const [startedBefore, setStartedBefore] = useState<string | null>(null);
   const { prompt, title, folder, folderExact, ...chosen } = draft;
@@ -117,7 +134,7 @@ export function useKeptForm(options: {
       folder,
       ...(folderExact === undefined ? {} : { folderExact }),
       link: opened.link,
-      chosen,
+      chosen: { ...chosen, runtime: lastRuntime.current },
       ...(picked === null ? {} : { picked }),
       ...(pending === undefined ? {} : { attempt: pending }),
     });
@@ -128,17 +145,15 @@ export function useKeptForm(options: {
   latest.current = { write, prompt, title, onStartedBefore: options.onStartedBefore };
 
   // Written at every change, not a moment later: a page that is loaded again gives no notice. A page that only opened
-  // writes nothing, and a choice alone is no words: the page fills the runtime and the folder in by itself, which is no
-  // reason to keep words nobody has touched here, nor to file older ones under this place.
+  // writes nothing: what it fills in by itself is no reason to file older words under this place.
   const touched = useRef(opened.again);
   useEffect(() => {
-    const before = written.current;
+    const before = seen.current;
     if (before.draft === draft && before.picked === picked) return;
-    const moved = before.draft.folder !== '' && draft.folder !== '' && before.draft.folder !== draft.folder;
-    if (moved || before.draft.prompt !== draft.prompt || before.draft.title !== draft.title) touched.current = true;
-    if (!touched.current) return;
-    written.current = { draft, picked };
-    latest.current.write();
+    // Compared with what was SEEN last, not with what was written last: a field the page filled in is filled from then on.
+    seen.current = { draft, picked };
+    if (before.picked !== picked || changedByPerson(before.draft, draft)) touched.current = true;
+    if (touched.current) latest.current.write();
   }, [draft, picked]);
 
   // Asked once, only after a reload that met an unconfirmed start: did that ferret start? No answer changes nothing.

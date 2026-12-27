@@ -386,7 +386,12 @@ export function NewFerretPage({
     noAccounts: (
       <NoFerretAccounts onOpenSettings={() => onNavigate(addLoginHref(daemon))} onShown={setNoRunnableAccount} />
     ),
-    ...(initialAgent === undefined ? {} : { preferred: initialAgent }),
+    // The runtime this form was kept with is the person's own pick, as one a Launch button named is: never moved for them.
+    ...(opened.draft.runtime !== ''
+      ? { preferred: opened.draft.runtime }
+      : initialAgent === undefined
+        ? {}
+        : { preferred: initialAgent }),
     ...(picked === null ? {} : { harness: picked.harness }),
   };
 

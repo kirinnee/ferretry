@@ -92,8 +92,31 @@ describe('what is typed on New ferret', () => {
     const linked = pressed(typed(), { initialAgent: 'claude-b' });
     run(() => linked.slot()?.onValueChange('claude-b'));
     expect(keptForm(HERE)?.chosen?.runtime).toBe('claude-a');
-    type(linked, 'folder', '/work/pond');
-    expect(keptForm(HERE)).toMatchObject({ folder: '/work/pond', chosen: { runtime: 'claude-b' } });
+    expect(keptForm(HERE)?.link?.entry).toBe('e1');
+  });
+
+  it.each([
+    ['the runtime', (h: Harness) => run(() => h.slot()?.onValueChange('claude-c')), 'runtime', 'claude-c'],
+    ['the model', (h: Harness) => type(h, 'model', 'haiku'), 'model', 'haiku'],
+    ['the folder', (h: Harness) => type(h, 'folder', '/work/pond'), 'folder', '/work/pond'],
+  ])('stands with %s alone changed on a page a Launch button opened', (_what, change, field, value) => {
+    const props = { initialAgent: 'claude-b' };
+    const launched = pressed(typed(), props);
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    change(launched);
+    const again = reload(launched, { props: { entry: 'e2', ...props } });
+    expect(shown(again, field)).toBe(value);
+    expect(shown(again, 'prompt')).toBe('Port the page');
+  });
+
+  it('keeps the chosen runtime while its login is spent, and names it as the person’s own pick', () => {
+    const h = typed();
+    // The picker empties a pick that cannot start.
+    run(() => h.slot()?.onValueChange(''));
+    const again = reload(h);
+    expect(again.slot()).toMatchObject({ value: 'claude-a', preferred: 'claude-a' });
+    run(() => again.slot()?.onValueChange(''));
+    expect(keptForm(HERE)?.chosen?.runtime).toBe('claude-a');
   });
 
   it('is kept however long it is', () => {
