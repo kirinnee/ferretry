@@ -105,6 +105,32 @@ describe.each(['claude-code', 'codex'] as const satisfies readonly HarnessKey[])
     expect(listed.json<readonly unknown[]>()).toEqual([]);
   });
 
+  test('a conversation the harness would refuse on this login leaves nothing behind: no ferret, no copy, and a second try stages anew', async () => {
+    const asked: string[] = [];
+    const { runner, harness, h } = await world([ORIGINAL], asked);
+    let refuses = true;
+    harness.resumeRefusal = async (_spec, conversation) =>
+      refuses && conversation === ORIGINAL ? 'it belongs to another account' : undefined;
+    const refused = await start(h, ORIGINAL);
+    expect(refused.status).toBe(409);
+    expect(refused.json<{ error: string }>().error).toBe(
+      'it belongs to another account. The ferret was not started, so nothing was resumed.',
+    );
+    expect(harness.pool.has(ORIGINAL)).toBe(false);
+    expect(runner.starts).toBe(0);
+    expect((await h.request('GET', '/v1/ferrets')).json<readonly unknown[]>()).toEqual([]);
+
+    refuses = false;
+    const again = await h.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': 'the-second-try' },
+      body: { folder: '/work/a', harness: key, harnessConversation: ORIGINAL },
+    });
+    expect(again.status).toBe(201);
+    expect(asked).toEqual([ORIGINAL, ORIGINAL]);
+    expect(harness.resumed).toEqual([ORIGINAL]);
+    expect(harness.pool.has(ORIGINAL)).toBe(true);
+  });
+
   test('a transcript the harness still proves absent after staging refuses the start; it is never a silent fresh start', async () => {
     const { runner, harness, h } = await world([ORIGINAL]);
     // Staging says yes, but the harness's own home still does not have it (a copy that landed where it cannot find it).

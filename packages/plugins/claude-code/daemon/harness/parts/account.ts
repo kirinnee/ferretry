@@ -223,21 +223,23 @@ type Judged =
  * The decision half of {@link resumableAs}, READ-ONLY: everything a launch decides about a resumed conversation before it
  * writes anything. The launch acts on the answer; {@link resumeRefusalOf} gives it to a move BEFORE a live pane is stopped.
  */
-async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Judged> {
+async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: string, unborn = false): Promise<Judged> {
   const as = (id: string): Judged => ({ kind: 'resume', resumed: { id } });
   if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return as(conversation);
   // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
   const home = claudeHome(core, spec.ferret);
   const projectsInHome = home.resolve('projects');
   const kind = projectsInHome.ok ? (await home.lstat(projectsInHome.value))?.kind : undefined;
-  if (kind !== 'symlink' && kind !== 'directory') return as(conversation);
-  const pooled = kind === 'symlink';
+  // A ferret that is not made yet has no home: asked about its first launch, the conversation is where the launch will link it.
+  const first = unborn && kind === undefined;
+  if (kind !== 'symlink' && kind !== 'directory' && !first) return as(conversation);
+  const pooled = kind === 'symlink' || first;
   const pool = pooled ? core.deps.roots.historyPool() : home;
   const projects = pool.resolve('projects');
   if (!projects.ok) return as(conversation);
   const found = await sourceOf(pool, pooled, projects.value, spec.folder, conversation);
   // A listing that cannot say is Claude's to find; with no account to align there is nothing to say either.
-  if (found === 'unknown' || (found === 'absent' && spec.account === undefined)) return as(conversation);
+  if (found === 'unknown' || (found === 'absent' && (spec.account === undefined || first))) return as(conversation);
   if (found === 'absent') return { kind: 'refuse', sentence: NOT_FOUND };
   const { owners, size } = await scanOwners(pool, found.file);
   const state: OwnerState = ownerState(owners, spec.account);
@@ -290,6 +292,8 @@ async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: str
 export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Resumed> {
   const judged = await judgeResume(core, spec, conversation);
   if (judged.kind === 'refuse') throw new LaunchRefusal(judged.sentence);
+  // From here a ferret resumes it: the pool copy is that ferret's, never one to take back.
+  core.imported.delete(conversation);
   if (judged.kind === 'resume') return judged.resumed;
   const { pool, found, lines, helpers, account } = judged;
   const keptIn = keptInOf(found.relative, spec.folder);
@@ -375,7 +379,7 @@ export async function resumeRefusalOf(
   spec: LaunchSpec,
   conversation: string,
 ): Promise<string | undefined> {
-  const judged = await judgeResume(core, spec, conversation);
+  const judged = await judgeResume(core, spec, conversation, true);
   return judged.kind === 'refuse' ? judged.sentence : undefined;
 }
 
