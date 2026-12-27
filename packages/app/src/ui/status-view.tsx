@@ -242,7 +242,7 @@ function Maker({
           </div>
           <Meter label={`${kind.label}, week`} left={percent} />
           <p className="fy-status__refresh" data-status-refresh="">
-            {refresh ?? 'Next refresh: not known yet'}
+            {refresh ?? (percent >= 100 ? 'All full, nothing to refresh.' : 'Next refresh: not known yet')}
           </p>
         </>
       )}
