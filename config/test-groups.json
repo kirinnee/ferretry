@@ -268,7 +268,7 @@
     },
     {
       "name": "shard-10",
-      "job": "b",
+      "job": "d",
       "prefixes": ["packages/plugins/claude-code/"]
     },
     {
@@ -393,7 +393,7 @@
     },
     {
       "name": "shard-24",
-      "job": "d",
+      "job": "b",
       "prefixes": [
         "packages/plugins/connector/",
         "packages/plugins/mcp/",

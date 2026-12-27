@@ -14,7 +14,7 @@ import type { FolderBrowser, HeldFolder, RawFolderEntry } from './port.ts';
 
 const PRIVATE_MESSAGE = 'that folder holds keys or sign-ins and is not listed';
 /** One answer for every way a folder is out of reach (outside the home, a link out, missing and refused alike). */
-const REFUSED_MESSAGE = 'that folder is not there, or cannot be listed';
+const REFUSED_MESSAGE = 'that folder is not there, or cannot be read';
 
 /** The most names read from one folder before the cut; the listing keeps {@link MAX_FOLDER_ENTRIES} of what survives. */
 const READ_LIMIT = 5000;
