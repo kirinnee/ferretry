@@ -1,7 +1,7 @@
 /** `--body-file`: read on the ferret's side, sent as text. */
 import { describe, expect, test } from 'bun:test';
 import { withFileTexts } from '../../cli/gh-text.ts';
-import { MAX_GH_ARG_LENGTH } from '../../contract/index.ts';
+import { MAX_GH_ARG_LENGTH, START_RULES } from '../../contract/index.ts';
 import { judgeGh } from '../../daemon/features/gh-run/gh-policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { checkGhArgs } from '../../daemon/lib/gh-guard.ts';
@@ -66,15 +66,15 @@ describe('a text from a file', () => {
         readText: async () => text,
       });
       const argv = 'argv' in from ? from.argv : [];
-      expect(() => checkGhArgs(argv), text).not.toThrow();
-      expect(judgeGh(argv).kind, text).toBe('run');
-      expect(ghWriteRefusal(argv, 'acme/app', project, account, [account]), text).toBeUndefined();
+      expect(() => checkGhArgs(argv, START_RULES, true), text).not.toThrow();
+      expect(judgeGh(argv, START_RULES).kind, text).toBe('run');
+      expect(ghWriteRefusal(argv, 'acme/app', project, account, [account], START_RULES), text).toBeUndefined();
       for (const typed of [
         ['issue', 'comment', '1', '--body', text],
         ['pr', 'close', '1', '--comment', text],
         ['issue', 'edit', '1', '-b', text],
       ])
-        expect(() => checkGhArgs(typed), typed.join(' ')).not.toThrow();
+        expect(() => checkGhArgs(typed, START_RULES, true), typed.join(' ')).not.toThrow();
     }
     for (const argv of [
       ['pr', 'comment', '1', '--body', 'x', '--repo=/x'],
@@ -96,7 +96,7 @@ describe('a text from a file', () => {
       ['release', 'create', 'v1', '--notes=/etc/passwd'],
       ['pr', 'list', '--body', '/etc/passwd'],
     ])
-      expect(() => checkGhArgs(argv), argv.join(' ')).toThrow();
+      expect(() => checkGhArgs(argv, START_RULES, true), argv.join(' ')).toThrow();
   });
 
   test('gh api keeps its fields, and nothing else is read', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { MergeClaimsState, MergeRequestsState } from '../../contract/index.ts';
+import { MergeClaimsState, MergeRequestsState, START_RULES } from '../../contract/index.ts';
 import type { Lineage } from '../../daemon/features/merge-consent/grants.ts';
 import { MergeClaims } from '../../daemon/features/merge-consent/claims.ts';
 import { immediateMergeArgs } from '../../daemon/features/merge-consent/target.ts';
@@ -736,6 +736,7 @@ function ferretRunner(
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const pull = options.pull ?? { state: 'open', title: 'Fix the thing', head: { sha: HEAD } };
   const runner = new GhRunner({
+    rules: () => START_RULES,
     commonDirectory: fakeCheckouts([{ path: '/w', repos: [{ path: '.' }] }] as never),
     help: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     accounts: {

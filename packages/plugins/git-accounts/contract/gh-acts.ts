@@ -219,6 +219,22 @@ export const onlyLooks = (rows: readonly GhRow[]): boolean =>
 /** What somebody chose for a row; one they never touched stands at its start value. */
 export type RowSettings = Readonly<Partial<Record<GhRow, ActSetting>>>;
 
-/** The first row that does not let the command go by itself. A merge goes on: its own gate asks the person. */
-export const closedRow = (rows: readonly GhRow[], settings: RowSettings = {}): GhRow | undefined =>
-  rows.find(row => row !== 'merge' && (settings[row] ?? GH_ROWS[row].start) !== 'on');
+/**
+ * THE RULES A RUN IS JUDGED BY: what was chosen for each row, and whether the settings file is DAMAGED (it is there, it does not
+ * check and no version of it is in effect: not the start values, nothing is known). Damaged closes every row that writes and leaves
+ * the rows that only look as they start. Every judge takes this, and none has a default: a caller that forgets it does not compile.
+ */
+export interface GhRules {
+  readonly rows: RowSettings;
+  readonly damaged: boolean;
+}
+
+/** The start values: no file, and what the person's own `fy gh` is judged by (the rows are for ferrets). */
+export const START_RULES: GhRules = { rows: {}, damaged: false };
+
+/** The first row that does not let the command go by itself. A merge goes on: its own gate asks the person (but not while the file is damaged). */
+export const closedRow = (rows: readonly GhRow[], rules: GhRules): GhRow | undefined =>
+  rows.find(row => {
+    if (rules.damaged && !onlyLooks([row])) return true;
+    return row !== 'merge' && (rules.rows[row] ?? GH_ROWS[row].start) !== 'on';
+  });

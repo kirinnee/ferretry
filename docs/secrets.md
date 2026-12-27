@@ -3788,6 +3788,23 @@ A ferret's `gh` is a shim (B10, below) that asks the daemon to run the real `gh`
 an empty private folder, with an empty `gh` config, through `GitAccountsApi.run` (the seam described under "A Git
 account's token"). The token is never in the ferret's environment, never in a response, a log or the audit.
 
+**What a ferret may do on GitHub: the rows (`acts` in `config/git-accounts.yaml`).** One table (`contract/gh-acts.ts`) names every
+`gh` command and REST write, and each row stands at Off, Ask me or On: a row the file does not name stands at its start value, so a
+machine with no file behaves as before. `gh api` follows the same rows as the command, and a GraphQL text needs every row that
+looks. The rows bind **ferrets only**: the person's own `fy gh` keeps the start values. Three places ask them, and the seam
+(`GitAccountsService.run`) is the authority: it reads the file in effect at each call, and again right before the send, so a row
+changed to Off while a run waits is seen. Ask me is refused with a sentence until the question exists. `merge` has no row in the file yet
+(its own consent gate decides), and Delete has no On.
+
+- **A change towards On is a loosening, held for the owner**, judged on the value in effect: removing a line, the `acts` key or the
+  file is a loosening for a row that stood at Off, and a first file that names a row above its start is held. The held change says which
+  row and from what to what. A change towards Off applies at once.
+- **A file that does not check** keeps its last good version, but never looser than the start value, row by row. With NO version in
+  effect (damage) every row that writes is closed, a merge included, with a sentence naming the file; the rows that only look stand as
+  they start.
+- **What this does not stop:** a ferret's shell runs as the same user, so a `gh` started by its full path with the person's own sign-in
+  on that computer, or the person's own SSH key, is outside Ferretry's `gh` and outside these rows, today and after.
+
 **Which account, which repository.**
 
 - The account is B4's one resolver (`accountForFolder`) on the `cwd`: folder → project → the repository's own account →
