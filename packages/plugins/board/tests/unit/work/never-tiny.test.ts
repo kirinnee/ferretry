@@ -498,6 +498,16 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
       // Whatever else a move asks for, it is not his words.
       expect(moved).not.toContain('always gets a plan first');
     }
+    // One that was at work, was parked and goes on: it began before those words, and a triage is not taken there.
+    const parked = waits('and delete the old accounts', {
+      work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never,
+    });
+    const back = await parked.work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD).then(
+      () => 'moved',
+      (error: unknown) => String(error),
+    );
+    expect(back).toBe('moved');
+
     // The owner moves their own task as they like.
     const his = await waits('and delete the old accounts')
       .work.move(F8, go, OWNER)

@@ -363,7 +363,8 @@ export class WorkService {
    */
   private async requireStillTiny(task: Task): Promise<void> {
     const { triage, spec, stage } = task.work;
-    if (triage?.size !== 'tiny' || spec !== undefined || stage === 'work') return;
+    // Only from triage: a task parked or stalled began already, and the triage this asks for is written at triage alone.
+    if (triage?.size !== 'tiny' || spec !== undefined || stage !== 'triage') return;
     const read = await this.withBesideOf(task, triage, task.history.findLast(event => event.type === 'triaged')?.at);
     if (neverTinyIn(read.beside ?? '') === undefined) return;
     const never = neverTinyRefusal(read, triage, this.ports.loops?.asked() === true);
