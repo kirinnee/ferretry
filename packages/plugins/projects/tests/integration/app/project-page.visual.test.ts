@@ -1,5 +1,5 @@
 /**
- * The project page in a real browser, over fake data, on a phone (390, light): every state (the six tabs, the "needs you" strip in
+ * The project page in a real browser, over fake data, on a phone (390, light): every state (the eight tabs and the gear, the "needs you" strip in
  * its variants, the quiet page, the own-plugins-only page) fits the screen, never scrolls sideways, keeps every tab and strip button a
  * 44 px target and draws no console error. One test: the other widths and the dark scheme were deleted (visual-cut-1).
  */
@@ -55,16 +55,21 @@ const PHONE = { width: 390, height: 844 } as const;
 
 /** Each view: its query, what must be on screen first, and what the page must say. */
 const VIEWS: Readonly<Record<string, { query: string; ready: string; says: string }>> = {
+  overview: { query: 'tab=overview', ready: '[data-project-needs]', says: 'Ferrets' },
   board: { query: 'tab=board', ready: '[data-project-tabpanel="board"] section', says: 'Fix the flaky retry' },
   prs: { query: 'tab=prs', ready: '[data-project-tabpanel="prs"] section', says: 'PRs & CI' },
   ferrets: { query: 'tab=ferrets', ready: '[data-project-agents="ready"]', says: 'hayden' },
   files: { query: 'tab=files', ready: '[data-project-tabpanel="files"] section', says: 'Files' },
-  runs: { query: 'tab=runs', ready: '[data-project-tabpanel="runs"] section', says: 'Runs' },
-  more: { query: 'tab=more', ready: '[data-project-tabpanel="more"]', says: 'Provenance' },
-  'failed-strip': { query: 'tab=board&needs=failed', ready: '[data-project-needs]', says: 'Couldn’t check PRs' },
-  'asks-only': { query: 'tab=board&needs=asks', ready: '[data-project-needs]', says: '2 asks' },
+  ci: { query: 'tab=ci', ready: '[data-project-tabpanel="ci"] section', says: 'CI' },
+  settings: { query: 'tab=settings', ready: '[data-project-tabpanel="settings"]', says: 'Folder' },
+  'failed-strip': { query: 'tab=overview&needs=failed', ready: '[data-project-needs]', says: 'Couldn’t check PRs' },
+  'asks-only': { query: 'tab=overview&needs=asks', ready: '[data-project-needs]', says: '2 asks' },
   quiet: { query: 'tab=ferrets&needs=none', ready: '[data-project-agents="ready"]', says: 'lantern' },
-  'own-plugins-only': { query: 'plugins=none', ready: '[data-project-tabpanel="ferrets"]', says: 'Active ferrets' },
+  'own-plugins-only': {
+    query: 'plugins=none&tab=ferrets',
+    ready: '[data-project-tabpanel="ferrets"]',
+    says: 'Active ferrets',
+  },
 };
 
 describe('the project page', () => {
@@ -171,22 +176,22 @@ describe('the project page', () => {
         expect(m.facts).toContain('@fake-octo');
         expect(m.facts).toContain('zinc');
         expect(m.facts).toContain('active');
-        if (name === 'board') {
-          expect(m.tabs).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);
-          expect(m.selected).toBe('Board');
+        if (name === 'overview') {
+          expect(m.tabs).toEqual(['Overview', 'PRs', 'CI', 'Board', 'Files', 'Ferrets', 'Issues', 'Releases']);
+          expect(m.selected).toBe('Overview');
           expect(m.strip).toContain('2 asks');
           expect(m.strip).toContain('1 red check');
         }
-        if (name === 'more') {
-          // The links to screens that exist, each a 44 px target inside the screen.
+        if (name === 'settings') {
+          // The six cards: each link is a 44 px target inside the screen (two columns on the phone).
           const links = await tab.evaluate(() =>
-            [...document.querySelectorAll<HTMLElement>('[data-project-more-link]')].map(node => ({
-              id: node.dataset.projectMoreLink,
+            [...document.querySelectorAll<HTMLElement>('[data-project-settings-link]')].map(node => ({
+              id: node.dataset.projectSettingsLink,
               height: node.getBoundingClientRect().height,
               right: node.getBoundingClientRect().right,
             })),
           );
-          expect(links.map(link => link.id)).toEqual(['releases', 'issues', 'limits']);
+          expect(links.map(link => link.id)).toEqual(['folder', 'repositories', 'account', 'merging', 'limits']);
           for (const link of links) {
             expect(link.height).toBeGreaterThanOrEqual(43.5);
             expect(link.right).toBeLessThanOrEqual(PHONE.width);
@@ -194,7 +199,7 @@ describe('the project page', () => {
         }
         if (name === 'failed-strip') expect(m.strip).toContain('Couldn’t check PRs');
         if (name === 'quiet') expect(m.strip).toBeNull();
-        if (name === 'own-plugins-only') expect(m.tabs).toEqual(['Ferrets', 'Files', 'More']);
+        if (name === 'own-plugins-only') expect(m.tabs).toEqual(['Overview', 'Files', 'Ferrets']);
       }
       expect(errors, 'no console error').toEqual([]);
     } finally {
