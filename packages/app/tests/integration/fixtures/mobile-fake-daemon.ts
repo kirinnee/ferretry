@@ -691,7 +691,7 @@ const cardSpecRound = (state: 'open' | 'answered') => ({
         action: CARD_SPEC_ACTION,
         after: 'Approve starts the work, Change sends it back, Not now parks it.',
         ...(state === 'answered'
-          ? { reply: { at: ago(30), by: 'owner', answer: { effect: 'approved', choice: 'approve' } } }
+          ? { reply: { at: ago(30), by: 'host', answer: { effect: 'choose', choice: 'approve' } } }
           : {}),
       },
     ],
