@@ -4,7 +4,6 @@
  *
  * A ferret asks about ITS project only. No title, no commit line, no author: a stranger's words have no place here. No token.
  */
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { z } from 'zod';
 import { FERRET_PULL_WHYS } from './ferret-pull.ts';
 import {
@@ -68,9 +67,17 @@ export function ferretRepoStatus(watched: WatchedRepo, folder?: string): FerretR
   };
 }
 
+/** What this reads of a project's record: a contract names no other plugin's. */
+interface ProjectRepositories {
+  readonly id: string;
+  readonly name: string;
+  readonly repos?: readonly { readonly path: string; readonly remote?: string | undefined }[] | undefined;
+  readonly extraRepos?: readonly { readonly path: string; readonly remote?: string | undefined }[] | undefined;
+}
+
 /** Every repository of the project in the order its folder lists them, each with what the watch holds; one never looked at says so. */
 export function ferretProjectStatus(
-  project: Pick<ProjectInfo, 'id' | 'name' | 'repos' | 'extraRepos'>,
+  project: ProjectRepositories,
   view: Pick<WatchProjectView, 'watch' | 'repos' | 'needsAccount'> | undefined,
 ): Extract<FerretProject, { outcome: 'project' }> {
   const watched = new Map((view?.repos ?? []).map(repo => [keyOf(repo.repo), repo]));
