@@ -36,6 +36,14 @@ const rows: readonly PluginRow[] = buildRows(
     plugin('updates', 'Updates'),
     plugin('kernel', 'Kernel', { core: true }),
     plugin('gate', 'Gate', { core: true }),
+    ...(view === 'signs'
+      ? [
+          plugin('git-accounts', 'Git accounts'),
+          plugin('codex', 'Install Codex'),
+          plugin('claude-code', 'Claude Code'),
+          plugin('long', 'A made-up plugin whose name is very long and keeps on going past the edge of a phone'),
+        ]
+      : []),
   ],
   new Map([
     ['streaming', true],
@@ -45,6 +53,10 @@ const rows: readonly PluginRow[] = buildRows(
     ['updates', true],
     ['kernel', true],
     ['gate', true],
+    ['git-accounts', true],
+    ['codex', true],
+    ['claude-code', false],
+    ['long', true],
   ]),
 );
 
