@@ -83,6 +83,7 @@ import {
 } from '../contract/lib/send/harness-seam.ts';
 import { startupParkedPending } from './lib/delivery/service.ts';
 import { type DeliveredAttachment, deliveredFilename } from './lib/attachments-delivery.ts';
+import { inTheOrderGiven, splitLarge, withNamedFiles } from './lib/large-delivery.ts';
 import { harnessSendTerminal } from './send-terminal.ts';
 import { harnessFamily, hasClaudeChannel } from '../contract/index.ts';
 import { KeyedSerialExecutor } from '../contract/index.ts';
@@ -554,21 +555,18 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * could alias two ids) and the same file twice is one path. Answers
    * the paths and types the message then lists. A file that is not this ferret's, or cannot be handed over, refuses the
    * whole send (400 `invalid`) BEFORE anything is typed, because "see the screenshot" with no screenshot is the worse
-   * outcome. Nothing of the file but its path and type reaches the pane or the log.
+   * outcome. Nothing of the file but its path and type reaches the pane or the log. {@link deliverAttachments} adds the files only NAMED by a token (never a refusal).
    */
-  const deliverAttachments = async (
-    ferret: SessionId,
-    ids: readonly string[] | undefined,
-  ): Promise<readonly DeliveredAttachment[]> => {
-    const wanted = [...new Set(ids ?? [])];
+  const deliverIds = async (ferret: SessionId, wanted: readonly string[]): Promise<readonly DeliveredAttachment[]> => {
     if (wanted.length === 0) return [];
     const refuse = (why: string): never => {
       throw new SessionSendError('invalid', `an attached file could not be handed to the agent: ${why}`);
     };
     const source = deps.attachments;
     if (source === undefined) return refuse(NO_ATTACHMENTS);
+    const big = await splitLarge(source, ferrets, ferret, wanted);
     const files: { name: string; folder: string; contents: Uint8Array; mime: string }[] = [];
-    for (const id of wanted) {
+    for (const id of big.rest) {
       const found = await source.download(ferret, id).catch((error: unknown) => {
         return refuse(error instanceof Error ? error.message : 'it could not be read');
       });
@@ -584,8 +582,19 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const paths = await harness
       .deliverFiles(files.map(({ name, folder, contents }) => ({ name, folder, contents })))
       .catch(() => refuse('they could not be written'));
-    return files.map((file, at) => ({ path: paths[at] as string, mime: file.mime }));
+    return inTheOrderGiven(
+      wanted,
+      big,
+      files.map((file, at) => ({ path: paths[at] as string, mime: file.mime })),
+    );
   };
+  const deliverAttachments = async (ferret: SessionId, ids: readonly string[] | undefined, words?: string) =>
+    await withNamedFiles({
+      attached: [...new Set(ids ?? [])],
+      ...(words === undefined ? {} : { words }),
+      list: async () => (await deps.attachments?.list?.(ferret)) ?? [],
+      deliver: async wanted => await deliverIds(ferret, wanted),
+    });
   /**
    * THE TEXT THE AGENT READS (today's `payload()`): the message, trimmed, and — when a FERRET sent it — the protocol's
    * peer banner first, naming the sender and its label. A ferret reads only the message text, so attribution must live

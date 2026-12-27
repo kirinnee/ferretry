@@ -1,3 +1,4 @@
+import { nixLine } from '@ferretry/std';
 import { classifyOwnInstall } from '../update/install-facts.ts';
 import { homeRefusal } from './state-home-marker.ts';
 
@@ -39,10 +40,13 @@ export function wayBackLines(method: InstallMethod, defaultBinDirectory = '', bi
     case 'homebrew':
       return [`brew uninstall --cask ${method.cask}`, 'brew install --cask kirinnee/ferretry/ferretry@4'];
     case 'nix-profile':
-      return [`nix profile remove ${method.element}`, `nix profile install github:kirinnee/ferretry/${FOUR_RELEASE}`];
+      return [
+        nixLine(`profile remove ${method.element}`),
+        nixLine(`profile install github:kirinnee/ferretry/${FOUR_RELEASE}`),
+      ];
     case 'nix-shell':
       // `nix shell` alone opens a NEW shell and the next pasted line would wait outside it: the restart goes inside, as one command.
-      return [`nix shell github:kirinnee/ferretry/${FOUR_RELEASE} --command ${binary} daemon restart`];
+      return [nixLine(`shell github:kirinnee/ferretry/${FOUR_RELEASE} --command ${binary} daemon restart`)];
     case 'nix-module':
       return [];
     case 'system-package': {
@@ -74,7 +78,11 @@ export function wayBackLine(method: InstallMethod, defaultBinDirectory = '', bin
 export function wayBackNote(method: InstallMethod): string | undefined {
   switch (method.kind) {
     case 'nix-profile':
-      return 'If the Ferretry 5 upgrade was the last change to your nix profile, `nix profile rollback` is shorter; otherwise:';
+      return (
+        'If the Ferretry 5 upgrade was the last change to your nix profile, ' +
+        `\`${nixLine('profile rollback')}\`` +
+        ' is shorter; otherwise:'
+      );
     case 'nix-module':
       return `Point the flake input at github:kirinnee/ferretry/${FOUR_RELEASE}, switch again, then:`;
     default:

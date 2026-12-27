@@ -104,6 +104,11 @@ describe('the update documents on disk', () => {
     should(damaged).be.undefined();
     should(refused).be.true();
     should(await readFile(file, 'utf8')).equal('{ not json');
+
+    await presses.replaceDamaged(starts);
+    should(await presses.read()).deepEqual(starts);
+    await presses.write([...starts, starts[1] as number]);
+    should(await presses.read()).deepEqual([...starts, starts[1] as number]);
   });
 
   it('should treat a damaged document as never written, and say so once in the log', async () => {

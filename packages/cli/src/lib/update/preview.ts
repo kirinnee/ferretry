@@ -6,7 +6,7 @@
  * Ferretry folder, puts the new programs in and starts the daemon again, and its last line says what is true. Here is only which
  * script, the question before it, and the report the app reads after it.
  */
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, nixLine } from '@ferretry/std';
 import { EXIT } from '../errors.ts';
 import {
   type InstallFacts,
@@ -70,7 +70,7 @@ const byHand = (on: Extract<PreviewWay, { kind: 'line' }>['on'], deps: PreviewUp
     case 'mac':
       return `On a Mac, update with this line. It makes no copy of your data first:\n${deps.macLine}`;
     case 'mac-nix':
-      return `On a Mac with Nix: stop the daemon with ${deps.clientName} daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list, then run ${deps.clientName} daemon restart.`;
+      return `On a Mac with Nix: stop the daemon with ${deps.clientName} daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry of your nix profile (find its name with ${nixLine('profile list')}, then run ${nixLine('profile upgrade --refresh <name>')}), then run ${deps.clientName} daemon restart.`;
     case 'other':
       return 'Update this Ferretry the way it was installed.';
   }

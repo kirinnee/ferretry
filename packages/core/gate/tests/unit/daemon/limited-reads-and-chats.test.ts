@@ -105,6 +105,18 @@ for (const key of ANSWER_DOORS) {
   });
 }
 
+test('"Update now": a --limited device is refused in words that say to UPDATE elsewhere, not to answer, and the refusal is the same one', async () => {
+  const route = await declaredRoute(UPDATE_PRESS);
+  const w = world();
+  w.enrol('limited', LIMITED_DEVICE_GRANTS);
+  const refused = admit(w, route, { device: 'limited' });
+  expect(refused.outcome).toBe('403 grant_device_not_granted');
+  if (refused.decision.outcome !== 'refused') throw new Error('the limited device was admitted');
+  const body = String(refused.decision.response.body);
+  expect(body).toContain('This device can read and chat. Update from another one, or at the computer.');
+  expect(body).not.toContain(LIMITED_DEVICE_WORDS);
+});
+
 for (const key of FERRET_DOORS)
   test(`${key}: a ferret with its own credential is let in as before, also with fleet.configure turned off for every device`, async () => {
     const route = await declaredRoute(key);

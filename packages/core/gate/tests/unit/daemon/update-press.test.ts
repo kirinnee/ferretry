@@ -100,7 +100,7 @@ test('everybody else is refused: a ferret, the Warden, a worker, a device that o
   expect(admit(w, route, { bearer: ADMIN, arrival: local() }).outcome).toBe('admitted');
 });
 
-test('the security log keeps every press that reached the door, a refused one too, with the device', async () => {
+test('the security log keeps every press that reached the door, a refused one too, with the device; only a press that went through reads "an update was started"', async () => {
   const route = await declaredRoute(PRESS);
   const w = world();
   w.enrol('locked', FULL_DEVICE_GRANTS, false);
@@ -117,7 +117,7 @@ test('the security log keeps every press that reached the door, a refused one to
     } as never);
   }
   expect(w.recorded).toMatchObject([
-    { event: 'security.changed', actor: { kind: 'device', deviceId: 'locked' }, outcome: 'succeeded' },
+    { event: 'update.started', actor: { kind: 'device', deviceId: 'locked' }, outcome: 'succeeded' },
     { event: 'security.changed', actor: { kind: 'device', deviceId: 'locked' }, outcome: 'refused' },
   ]);
 });
