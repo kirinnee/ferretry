@@ -371,7 +371,7 @@ describe('the needs source (what needs the person in this project)', () => {
     });
   const NEEDS = [
     { id: 'main-octo/demo', words: 'demo: CI fails on main', to: `/d/box/projects/${PROJECT}?tab=ci` },
-    { id: 'yes-octo/demo#1', words: '#1 needs your Yes', to: '/d/box/pull/1' },
+    { id: 'yes-octo/demo#1', words: 'Change number 1 (#1) needs your Yes', to: '/d/box/pull/1' },
   ];
 
   it('starts as loading, then NAMES what needs the person: CI of main failing and a PR waiting for their Yes', async () => {
