@@ -201,7 +201,8 @@ describe('verbs 5.0 removed are refused as an invalid request (no special 410), 
 
 describe('--kind and --field are gone for a ferret: one sentence that shows the item form', () => {
   test.each([
-    ['--kind choice', { kind: 'choice' }],
+    ['--kind yesno', { kind: 'yesno' }],
+    ['--kind review', { kind: 'review' }],
     ['--kind permission', { kind: 'permission' }],
     ['--kind form', { kind: 'form' }],
     ['a form body with fields', { fields: [{ id: '1', type: 'text', label: 'Anything?' }] }],
@@ -214,6 +215,15 @@ describe('--kind and --field are gone for a ferret: one sentence that shows the 
       expect(answer.body).toContain('Approve and Deny');
       expect(answer.body).toContain('terminal_request_input');
     }
+  });
+
+  test.each([
+    ['a choice with --option', { kind: 'choice' }],
+    ['a to-do with --step', { kind: 'task', ask: { kind: 'task' } }],
+    ['a plain ask', { kind: 'reply', ask: { kind: 'open-question' } }],
+  ])('%s: the kind fy works out from the short form is accepted', async (name, extra) => {
+    const answer = await send(FERRET, agentIn(FERRET), { ...ADD, subject: `Short form ${name}`, ...extra });
+    expect([answer.status, answer.body.slice(0, 160)]).toEqual([200, expect.anything()]);
   });
 
   test('--kind info (a notice) is never refused', async () => {

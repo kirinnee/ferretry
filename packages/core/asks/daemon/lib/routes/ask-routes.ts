@@ -99,6 +99,11 @@ export interface AskRouteContext {
 
 /** The kinds that ask the owner something: a bare done on one nobody answered is refused. */
 const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
+/**
+ * The kinds a ferret can no longer ask for: only a typed `--kind` can send them. The kind `fy` works out itself from the short forms
+ * (`--option` is a choice, `--step` a to-do, a plain ask a reply) and a notice still come through.
+ */
+const KINDS_GONE: ReadonlySet<string> = new Set(['permission', 'yesno', 'review', 'form', 'input']);
 /** What a ferret may raise with its agenda off: a notice. (What a PROGRAM raises, an approval or a value to type, never comes through this door.) */
 const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice']);
 /** The kinds of a ferret's own that a near check compares. */
@@ -838,7 +843,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (
       caller !== undefined &&
       request.notice !== true &&
-      ((request.kind !== undefined && request.kind !== 'info') || request.fields !== undefined)
+      ((request.kind !== undefined && KINDS_GONE.has(request.kind)) || request.fields !== undefined)
     )
       throw new NoEffectError(400, KIND_GONE, 'invalid_request');
     const kind = kindOf(request);
