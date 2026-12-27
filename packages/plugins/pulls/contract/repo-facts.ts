@@ -16,21 +16,30 @@ export const CI_WORDS: Readonly<Record<CiState, { readonly card: string; readonl
 };
 export const CI_NOT_READ = 'CI not read';
 
+export const NO_COMMITS_WORD = 'No commits yet';
+export const NO_RELEASE_WORD = 'No release';
+
+/** A part of the watch: never read (say nothing), looked and empty, or read with something in it. */
+export type PartState = 'unread' | 'empty' | 'read';
+
 export interface RepoFacts {
   /** The default branch, when it was read. */
   readonly branch?: string;
+  /** Main: `empty` = looked, no commit (word: "No commits yet"); `unread` = never read (say nothing). */
+  readonly mainState: PartState;
   /** Main's newest commit, when there is one. */
   readonly commit?: WatchedCommit;
-  /** CI of main: absent = not read. `running` beats an older green; a newest commit with no run is `none`. */
-  readonly mainCi?: CiState;
-  /** The card's word for main's CI ("CI passes", "No CI", "CI not read"). */
-  readonly mainCiWord: string;
+  /** CI of main as a code (`not-read` when it was not read) and its card word; one set of words for every surface. */
+  readonly ci: { readonly code: CiState | 'not-read'; readonly word: string };
   readonly openPulls: number;
   /** Open PRs whose CI fails. */
   readonly failingPulls: number;
-  /** `undefined` = never read; `null` = read, and there is none. */
-  readonly release: WatchedRelease | null | undefined;
-  /** Set when the latest look at any part did not answer: the old numbers stay, and this says since when they are good. */
+  /** `empty` = looked, none (word: "No release"); `unread` = never read (say nothing). */
+  readonly releaseState: PartState;
+  readonly release?: Required<Pick<WatchedRelease, 'tag'>> & WatchedRelease;
+  /** Runs: `empty` = looked, none (Actions off or never used). */
+  readonly runsState: PartState;
+  /** Set when the latest look at any part did not answer: shown as "Not read since <since>" in place of the CI word; old facts stay. */
   readonly unread?: { readonly since: string; readonly code: string };
 }
 
@@ -55,22 +64,30 @@ export const runMinutes = (run: Pick<WatchedRun, 'startedAt' | 'updatedAt'>): nu
 
 export function repoFacts(repo: WatchedRepo): RepoFacts {
   const mainCi = mainCiOf(repo);
-  const lookedAt = [repo.main, repo.release].flatMap(part => (part?.problem === undefined ? [] : [part]));
-  const failed =
+  const bad = [repo.main, repo.release].find(part => part?.problem !== undefined);
+  const unread =
     repo.problem !== undefined || repo.runsProblem !== undefined
       ? { since: repo.runsAt ?? repo.checkedAt, code: repo.problem ?? repo.runsProblem ?? '' }
-      : lookedAt[0] === undefined
+      : bad === undefined
         ? undefined
-        : { since: lookedAt[0].lookedAt, code: lookedAt[0].problem ?? '' };
+        : { since: bad.lookedAt, code: bad.problem ?? '' };
   const release = repo.release;
+  const code = unread !== undefined || mainCi === undefined ? 'not-read' : mainCi;
   return {
     ...(repo.main === undefined ? {} : { branch: repo.main.branch }),
+    mainState: repo.main === undefined ? 'unread' : repo.main.commits.length === 0 ? 'empty' : 'read',
     ...(repo.main?.commits[0] === undefined ? {} : { commit: repo.main.commits[0] }),
-    ...(mainCi === undefined ? {} : { mainCi }),
-    mainCiWord: failed !== undefined || mainCi === undefined ? CI_NOT_READ : CI_WORDS[mainCi].card,
+    ci: { code, word: code === 'not-read' ? CI_NOT_READ : CI_WORDS[code].card },
     openPulls: repo.pulls.length,
     failingPulls: repo.pulls.filter(pull => pull.ci === 'failing').length,
-    release: release === undefined ? undefined : release.tag === undefined ? null : release,
-    ...(failed === undefined ? {} : { unread: failed }),
+    releaseState: release === undefined ? 'unread' : release.tag === undefined ? 'empty' : 'read',
+    ...(release?.tag === undefined ? {} : { release: { ...release, tag: release.tag } }),
+    runsState:
+      repo.runsAt === undefined && repo.runs === undefined
+        ? 'unread'
+        : (repo.runs ?? []).length === 0
+          ? 'empty'
+          : 'read',
+    ...(unread === undefined ? {} : { unread }),
   };
 }
