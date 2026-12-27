@@ -335,7 +335,7 @@ Said plainly, because "zero trust" sounds like more than it is:
   sees, but it is not a secret from your own account. No sandbox closes this
   ([details](security/held-pipes-same-user.md)). What Ferretry does do is SEE such a yes: when the agent goes on with a
   question nobody answered through Ferretry, the security log gets one line, the chat says "The agent went on without a yes
-  from Ferretry", and the card closes ([audit](audit.md#a-yes-nobody-gave)).
+  from Ferretry", and the question closes ([audit](audit.md#a-yes-nobody-gave)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **A yes that gives a right comes from the app, but a program of your own user can still get round it.** Three questions take a yes
