@@ -1,0 +1,37 @@
+import { afterEach, beforeEach } from 'bun:test';
+import { flushKept } from '../../../app/hooks/use-kept.ts';
+
+/** The longest real wait a unit row may spend (`scripts/test/unit-real-guard.ts`). */
+const LONGEST_REAL_MS = 50;
+
+/**
+ * Parks every wait longer than a row may spend: it never ends by itself. Gives back what ends the parking. A parked saving never
+ * comes, and `use-kept.ts` starts no other while one is on its way, so what waits is written before the real timers are back:
+ * else the next file that waits for a saving on its own clock would never see it.
+ */
+export const parkWaits = (): (() => void) => {
+  const real = globalThis.setTimeout;
+  // A parked wait is still a handle that can be cleared.
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) =>
+    Number(ms) > LONGEST_REAL_MS
+      ? real(() => undefined, 0)
+      : real(run, ms, ...(rest as []))) as unknown as typeof setTimeout;
+  return () => {
+    flushKept();
+    globalThis.setTimeout = real;
+  };
+};
+
+/**
+ * For a file whose rows fill a kept field. The words of a kept field are written 400 ms after the last key (`hooks/use-kept.ts`);
+ * on a loaded server a row lasts longer than that, and the guard then refuses the row for a wait it never asked for. Nothing a row
+ * expects can hang on such a wait, for the same guard would refuse it. What a row wants written it writes itself (`flushKept`).
+ * Call it once at the top of a file, right after `ensureDom()`.
+ */
+export const parkLongWaits = (): void => {
+  let release = (): void => undefined;
+  beforeEach(() => {
+    release = parkWaits();
+  });
+  afterEach(() => release());
+};
