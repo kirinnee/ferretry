@@ -189,7 +189,7 @@ update_programs() {
   said="The installer did not finish. Your data is not lost: a copy of it from before is at ${copy}. Run this line again"
   # Every switch is named, whatever this terminal has set. No pairing: a browser that was paired stays paired.
   VERSION=v5-preview CHANNEL=preview FY_INSTALL_RELEASES_URL="file://${work}" TMPDIR="${work}" BIN_DIR="${bin}" FY_HOME="${named}" \
-    FY_UPDATE_KEEPS_PROGRAMS=1 FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 bash "${files}/install.sh" 9<&-
+    FY_UPDATE_KEEPS_PROGRAMS=1 FY_INSTALL_SERVICE=1 FY_INSTALL_PAIR=0 FY_INSTALL_YES=0 bash "${files}/install.sh" 9<&-
   said="Ferretry is updated. The copy from before is at ${copy}. Now press Reload in the app"
 }
 
