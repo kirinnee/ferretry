@@ -21,8 +21,10 @@ import {
 } from '../../../../app/lib/change-words.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 /**
  * Puts HTMLElement.prototype.scrollIntoView back EXACTLY as it was, or removes it when HTMLElement had none of its own. In happy-dom the method

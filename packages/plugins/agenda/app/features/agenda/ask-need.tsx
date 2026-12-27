@@ -170,12 +170,13 @@ export function AskNeed({
                 busy={pressed === choice.key}
                 className="fy-ask-choice"
                 data-answer={choice.key}
+                data-got-it={choices.length === 1 && choice.label === 'Got it' ? '' : undefined}
                 data-recommended={choice.recommended === true ? '' : undefined}
                 data-warn-confirm={confirm?.key === choice.key ? '' : undefined}
                 disabled={disabled || (confirm?.key === choice.key && confirm.typed.trim() !== confirm.text)}
                 onClick={choice.onPress}
                 type="button"
-                variant="secondary"
+                variant={choices.length === 1 && choice.label === 'Got it' ? 'primary' : 'secondary'}
               >
                 <span className="fy-ask-choice__words">
                   <span className="fy-ask-choice__top">

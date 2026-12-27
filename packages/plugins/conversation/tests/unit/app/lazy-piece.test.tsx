@@ -248,6 +248,7 @@ describe('lazyPiece', () => {
       save: (_scope: unknown, text: string) => {
         saves.push(text);
         order.push('save');
+        return true;
       },
     };
     const Box = ({ text }: { readonly text: string }) => {
