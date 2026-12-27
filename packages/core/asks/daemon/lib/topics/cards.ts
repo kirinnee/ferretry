@@ -15,6 +15,8 @@ import {
 } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { idNumber, waitingOf } from '../store/rows.ts';
+import { TOLD_SQL } from '../../find/plans.ts';
+import { markOf } from '../../../contract/v2/index.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import type { TopicsContext } from './context.ts';
 
@@ -25,6 +27,7 @@ interface OpenGroupDb {
   readonly snoozed: number;
   /** An item that only says "Got it" asks nothing: it is told, never a question (maleigha and castiel, 2026-12-27). */
   readonly told: number;
+  readonly raiser: string;
   readonly n: number;
   readonly changed_at: string;
 }
@@ -51,11 +54,11 @@ interface LineDb {
  * to the group's columns; SQL only counts.
  */
 const openItems = (now: string): Plan => ({
-  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, (o.action = 'got-it') AS told,
+  sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, ${TOLD_SQL} AS told, COALESCE(a.from_ferret, a.raiser) AS raiser,
           count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
-        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), (o.action = 'got-it')`,
+        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, COALESCE(a.from_ferret, a.raiser)`,
   params: [now, now],
 });
 /** The items the OWNER's answer closed, counted by topic: not dismissed, not a Got it, not a notice read. */
@@ -63,7 +66,7 @@ const DECISIONS: Plan = {
   sql: `SELECT o.topic_id AS topic, count(*) AS decisions, max(a.closed_at) AS last_closed
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state <> 'open' AND a.answer_json IS NOT NULL
-          AND o.action <> 'got-it'
+          AND NOT (o.action = 'got-it' AND COALESCE(json_extract(o.body_json, '$.page.type'), '') <> 'todo')
           AND COALESCE(json_extract(a.answer_json, '$.effect'), '') NOT IN ('dismiss', 'ask-again')
         GROUP BY o.topic_id`,
   params: [],
@@ -73,6 +76,8 @@ const VERSIONS: Plan = {
   params: [],
 };
 /** How much of a status tab is read for its first sentence: a topic's tabs may weigh 400,000 characters and a read answers at most 1 MiB. */
+/** Topics read at a time for their lines: a portion's answer stays far below the 1 MiB cap. */
+const PORTION = 100;
 const SCAN = 4 * TOPIC_CARD_LINE;
 const linesOf = (ids: readonly number[]): Plan => ({
   sql: `SELECT o.ask_id AS id, t.why AS premise,
@@ -94,7 +99,10 @@ const firstSentence = (text: string): string => {
 };
 
 /** The line a card shows, kept by topic id and the version it was read at. */
-const kept = new WeakMap<object, Map<string, TopicCard['line']>>();
+const kept = new WeakMap<
+  object,
+  Map<number, { readonly version: number; readonly premise: string; readonly status: string }>
+>();
 
 /** One walk over every open topic Find shows this caller (200 a page). */
 async function openTopics(ctx: TopicsContext, caller: string): Promise<readonly AskRow[]> {
@@ -128,35 +136,52 @@ export async function topicCards(
     readonly DecisionDb[],
     readonly VersionDb[],
   ];
-  const cache = kept.get(ctx) ?? new Map<string, TopicCard['line']>();
+  const cache =
+    kept.get(ctx) ?? new Map<number, { readonly version: number; readonly premise: string; readonly status: string }>();
   kept.set(ctx, cache);
   const stamp = new Map(versions.map(each => [each.id, each.version] as const));
   const written = new Map(versions.map(each => [each.id, each.updated_at] as const));
-  const key = (id: number): string => `${id}@${stamp.get(id) ?? ''}`;
-  const missing = seen.map(row => idNumber(row.id)).filter(id => !cache.has(key(id)));
-  if (missing.length > 0) {
-    const [read] = (await ctx.deps.store.together([linesOf(missing)])) as [readonly LineDb[]];
-    for (const each of read) {
-      const status = each.status === null ? '' : firstSentence(each.status);
-      const premise = each.premise === null ? '' : firstSentence(each.premise);
-      cache.set(
-        key(each.id),
-        status !== '' ? { text: status, kind: 'status' } : premise !== '' ? { text: premise, kind: 'premise' } : null,
-      );
-    }
+  const missing = seen.map(row => idNumber(row.id)).filter(id => cache.get(id)?.version !== stamp.get(id));
+  for (let from = 0; from < missing.length; from += PORTION) {
+    const [read] = (await ctx.deps.store.together([linesOf(missing.slice(from, from + PORTION))])) as [
+      readonly LineDb[],
+    ];
+    // Only the raw words are kept (the vault can change), and only the newest version of each.
+    for (const each of read)
+      cache.set(each.id, { version: stamp.get(each.id) ?? 0, premise: each.premise ?? '', status: each.status ?? '' });
   }
+  // Masked BEFORE the cut, on every read: a saved secret never reaches a list, and a newly saved one is hidden at once.
+  const shown = new Map<number, TopicCard['line']>();
+  const ids = seen.map(row => idNumber(row.id));
+  const raw = ids.flatMap(id => [cache.get(id)?.status ?? '', cache.get(id)?.premise ?? '']);
+  const masked = ctx.deps.mask === undefined ? raw : await ctx.deps.mask(raw);
+  ids.forEach((id, at) => {
+    const status = firstSentence(masked[at * 2] ?? '');
+    const premise = firstSentence(masked[at * 2 + 1] ?? '');
+    shown.set(
+      id,
+      status !== '' ? { text: status, kind: 'status' } : premise !== '' ? { text: premise, kind: 'premise' } : null,
+    );
+  });
   const waiting = new Map<number, number>();
   const changed = new Map<number, string>();
   const note = (topic: number, at: string): void => {
     if (at > (changed.get(topic) ?? '')) changed.set(topic, at);
   };
+  const helper = new Map<string, boolean>();
   for (const each of items) {
-    // A snoozed group: its time lies ahead, so `waitingOf` reads it as nobody's turn.
+    if (!helper.has(each.raiser)) helper.set(each.raiser, (await ctx.deps.isHelper?.(each.raiser)) === true);
+    // A snoozed group: its time lies ahead, so `waitingOf` reads it as nobody's turn: markOf (the one rule) says owner, owner-later or lead.
     const turn = waitingOf(
       { state: 'open', waiting: each.waiting, snoozed_until: each.snoozed === 1 ? '9999' : null },
       now,
     );
-    if (turn === 'owner' && each.told === 0) waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
+    const mark = markOf({
+      waiting: each.snoozed === 1 ? 'snoozed' : each.waiting,
+      raisedByHelper: helper.get(each.raiser) === true,
+      told: each.told === 1,
+    });
+    if (turn === 'owner' && mark === 'owner') waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
     note(each.topic, each.changed_at);
   }
   const decisions = new Map(decided.map(each => [each.topic, each.decisions] as const));
@@ -167,7 +192,7 @@ export async function topicCards(
     return {
       id: row.id,
       title: row.title,
-      line: cache.get(key(id)) ?? null,
+      line: shown.get(id) ?? null,
       waiting: waiting.get(id) ?? 0,
       decisions: decisions.get(id) ?? 0,
       changedAt: changed.get(id) ?? row.at,

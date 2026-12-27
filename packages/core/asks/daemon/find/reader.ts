@@ -26,11 +26,12 @@ import {
 import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
-import { type AskListDb, plainLine, summaryOf, toRow } from '../lib/store/rows.ts';
+import { type AskListDb, plainLine, summaryOf, toRow, waitingOf } from '../lib/store/rows.ts';
 import {
   cursorKey,
   LIST_ROWS_PER_READ,
   MESSAGES_PER_READ,
+  OPEN_TASK_LINKS_SQL,
   VERSIONS_PER_READ,
   type Keyset,
   planAskExists,
@@ -65,6 +66,28 @@ export interface FindReaderDeps {
   /** The vault's read-scoped redaction: every title, summary and child text leaves this reader masked. */
   readonly redaction: Pick<Redaction, 'read'>;
   readonly pageBytes?: number;
+}
+
+/** The most pairs one read of {@link FindReader.openTaskLinks} gives. */
+const OPEN_TASK_LINKS_PAGE = 200;
+
+interface OpenTaskLinkRow {
+  readonly id: number;
+  readonly from_ferret: string | null;
+  readonly waiting: 'owner' | 'ferret';
+  readonly snoozed_until: string | null;
+  readonly task: string;
+  readonly told: number;
+}
+
+/** One pair as the reader gives it: the item's number, the ferret that raised it, the task it names and who it waits on now. */
+export interface OpenTaskLinkDb {
+  readonly id: number;
+  readonly from: string | null;
+  readonly task: string;
+  readonly waiting: 'owner' | 'ferret' | 'snoozed';
+  /** An item whose only action is Got it: it tells and asks nothing. */
+  readonly told: boolean;
 }
 
 const idNumber = (id: string): number => Number(id.slice(1));
@@ -107,6 +130,35 @@ export class FindReader {
       const { store, clock } = this.deps;
       return await this.#page(query, caller, await store.version(), scope, clock.now(), tasks);
     });
+  }
+
+  /**
+   * ONE read of every open agenda an agent raised, as (item, task) pairs, `limit` at a time after the pair the caller last held (`undefined`
+   * starts). Never a read per task and never a document handed out. `next` is the pair to continue from, or null at the end.
+   */
+  async openTaskLinks(
+    after: { readonly id: number; readonly task: string } | undefined,
+    limit: number,
+  ): Promise<{
+    readonly rows: readonly OpenTaskLinkDb[];
+    readonly next: { readonly id: number; readonly task: string } | null;
+  }> {
+    const { store, clock } = this.deps;
+    const size = Math.max(1, Math.min(limit, OPEN_TASK_LINKS_PAGE));
+    const read = await store.rows<OpenTaskLinkRow>({
+      sql: OPEN_TASK_LINKS_SQL,
+      params: [after?.id ?? 0, after?.task ?? '', size + 1, after?.id ?? 0, after?.task ?? '', size + 1, size + 1],
+    });
+    const now = clock.now();
+    const rows = read.slice(0, size).map(row => ({
+      id: row.id,
+      from: row.from_ferret,
+      task: row.task,
+      told: row.told === 1,
+      waiting: waitingOf({ state: 'open', waiting: row.waiting, snoozed_until: row.snoozed_until }, now),
+    }));
+    const last = rows.at(-1);
+    return { rows, next: read.length > size && last !== undefined ? { id: last.id, task: last.task } : null };
   }
 
   async #page(
