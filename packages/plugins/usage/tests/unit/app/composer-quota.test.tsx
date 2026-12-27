@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { RingsGroup } from '@ferretry/app';
 import { render } from '@ferretry/app/testing';
 import {
   ComposerQuota,
@@ -67,17 +68,17 @@ describe('the composer quota: three rings', () => {
 
   test('the sheet says how old the login own reading is, in the words of Logins, and nothing when unknown', () => {
     const hoursAgo = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
-    const read = (readAt?: string) =>
-      JSON.stringify(
+    const read = (readAt?: string): string =>
+      String(
         render(
           <ComposerQuota
             login="work"
             now={NOW}
             quota={{ fiveHourPercent: 3, ...(readAt === undefined ? {} : { readAt }) }}
           />,
-        ).toJSON(),
+        ).root.findByType(RingsGroup).props.note,
       );
-    expect(read(hoursAgo(3))).toContain('work · Read 3 hours ago');
+    expect(read(hoursAgo(3))).toBe('work · Read 3 hours ago');
     expect(read(hoursAgo(50))).toContain('Read 2 days ago');
     expect(read(hoursAgo(0))).not.toContain('Read');
     expect(read(undefined)).not.toContain('Read');
