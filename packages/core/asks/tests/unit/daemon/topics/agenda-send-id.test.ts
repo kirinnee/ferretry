@@ -99,7 +99,7 @@ test('the page works out the id of the real delivery, after one round and after 
       etag: agenda.etag,
       reply: { type: 'choice', choice: 'now' },
     });
-    expect(answered.status).toBe(200);
+    expect([answered.status, answered.body]).toEqual([200, expect.anything()]);
     const fresh = (await queuedSends()).filter(id => !before.includes(id));
     expect(fresh).toEqual([await pageSendId(agenda.id, rounds)]);
     // …and it is the daemon's own function that the shared pieces rebuild.
