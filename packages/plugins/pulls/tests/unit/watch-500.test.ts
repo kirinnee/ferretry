@@ -95,10 +95,11 @@ describe('a project of 500 repositories, watched for ten minutes', () => {
     const wall = Math.round(performance.now() - started);
     const rssMb = Math.round((process.memoryUsage().rss - before) / (1024 * 1024));
     const looked = new Set(github.seen.filter(seen => seen.path.includes('/pulls?state=open')).map(seen => seen.path));
-    const snapshot = host.state('pulls').raw(WATCH_STATE, PROJECT) as WatchSnapshot | undefined;
+    const stored: unknown = host.state('pulls').raw(WATCH_STATE, PROJECT);
+    const snapshot = (typeof stored === 'string' ? JSON.parse(stored) : stored) as WatchSnapshot | undefined;
     // eslint-disable-next-line no-console
     console.log(
-      `WATCH500 questions_in_10_min=${github.seen.length} repos_looked=${looked.size} most_in_one_pass=${widest} wall_ms=${wall} rss_growth_mb=${rssMb} snapshot_repos=${snapshot?.repos.length}`,
+      `WATCH500 questions_in_10_min=${github.seen.length} repos_looked=${looked.size} most_in_one_pass=${widest} wall_ms=${wall} rss_growth_mb=${rssMb} snapshot_repos=${snapshot?.repos?.length} stored=${typeof stored}`,
     );
     // Bounded by the pass, not by the repositories: at most 8 looks of a few questions each, every 5 s.
     expect(widest).toBeLessThanOrEqual(8 * 12);
