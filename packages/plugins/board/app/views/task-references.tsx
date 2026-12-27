@@ -88,6 +88,7 @@ export function TaskReferences({
   );
   const surface = useMemo(
     () => ({
+      onNavigate, // how a proved `:ferret` opens its chat
       ...fleetFields,
       ...proofs.props,
       referenceAnswers: proofs.answers,

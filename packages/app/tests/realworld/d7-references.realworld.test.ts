@@ -36,10 +36,15 @@ const linkedKinds = (page: Page) =>
   });
 
 describe('D7 references at 390', () => {
-  it('an open item and the first tab and own tab of a topic link all nine kinds', () =>
+  it('an open item, a topic (first tab and own tab) and a task page link all nine kinds', () =>
     sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
-      // The topic is read twice: its first tab (what every topic opens on) and its own tab `page:notes`.
-      for (const path of ['/d/ws/agenda/zoe/A60', '/d/ws/topic/A40', '/d/ws/topic/A40?tab=page:notes']) {
+      // The topic is read twice: its first tab (what every topic opens on) and its own tab `page:notes`; then a task's page.
+      for (const path of [
+        '/d/ws/agenda/zoe/A60',
+        '/d/ws/topic/A40',
+        '/d/ws/topic/A40?tab=page:notes',
+        '/d/ws/task/F12',
+      ]) {
         await run.goto(`${path}${path.includes('?') ? '&' : '?'}theme=watercolour-dark&style=paint`);
         await page.waitForTimeout(3500);
         await settled(page, { within: 30_000 }).catch(() => undefined);
@@ -114,6 +119,41 @@ describe('D7 references at 390', () => {
       expect(
         after.tabs.some(name => name.toLowerCase().includes('terminal') || name.includes('dev')),
         after.tabs.join(','),
+      ).toBe(true);
+    }));
+
+  it("a :ferret and an @file pressed on a topic page: the ferret opens its chat, the file stands open in Files beside the lead's chat", () =>
+    sceneHost.open({ width: 390, scheme: 'dark' }, async (page, run) => {
+      const press = async (kind: string) => {
+        await run.goto('/d/ws/topic/A40?theme=watercolour-dark&style=paint');
+        await page.waitForTimeout(3500);
+        await settled(page, { within: 30_000 }).catch(() => undefined);
+        const at = await page.evaluate((wanted: string) => {
+          const el = [...document.querySelectorAll('[data-fy-reference]')].find(each =>
+            (each.getAttribute('data-fy-reference') ?? '').startsWith(wanted),
+          ) as HTMLElement | undefined;
+          if (el === undefined) return null;
+          el.scrollIntoView({ block: 'center' });
+          const box = el.getClientRects()[0] ?? el.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        }, kind);
+        expect(at, `a ${kind} link is on the topic's first tab`).not.toBeNull();
+        await page.mouse.click(at?.x ?? 0, at?.y ?? 0);
+        await page.waitForTimeout(2500);
+        return page.evaluate(() => ({
+          path: location.pathname,
+          tabs: [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab =>
+            (tab.textContent ?? '').trim(),
+          ),
+        }));
+      };
+      const agent = await press('agent');
+      expect(agent.path, 'the ferret named opens its own chat').toBe('/d/ws/ferrets/kai/chat');
+      const file = await press('file');
+      expect(file.path.endsWith('/ferrets/zoe/chat'), file.path).toBe(true);
+      expect(
+        file.tabs.some(name => name.startsWith('Files') || name.includes('guard.ts')),
+        file.tabs.join(','),
       ).toBe(true);
     }));
 });

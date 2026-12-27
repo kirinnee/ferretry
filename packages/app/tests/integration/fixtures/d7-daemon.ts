@@ -10,6 +10,10 @@ import { answerFor as base, CONVERSATION_ROWS as BASE_ROWS } from './mobile-fake
 export const WORDS =
   'see :kai then @src/guard.ts:12 and task &F12 and item ^A60 and topic #T40 and project +docs-hub and skill /babysit-pr and %terminal:dev and %browser:app now';
 
+/** Under 140 characters, for the summary a card allows. */
+export const SHORT_WORDS =
+  'see :kai, @src/guard.ts, &F12, ^A60, #T40, +docs-hub, /babysit-pr, %terminal:dev, %browser:app';
+
 const at = new Date(Date.UTC(2026, 11, 26, 18, 0)).toISOString();
 const ask = (id: string, title: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -208,9 +212,13 @@ export const answerFor = (request: TransportRequest): TransportAnswer | undefine
       if (body?.card !== undefined)
         return json({
           ...body,
+          // The phone scene's stock card still names the old lanes and a 140-character summary; this one follows the real card (lane `doing`, one
+          // `created` step, a summary under 140 characters), so the page can read it at all.
           card: {
             ...body.card,
-            summary: `Summary: ${WORDS}.`,
+            laneId: 'doing',
+            summary: SHORT_WORDS,
+            history: [{ seq: 1, at, actor: { kind: 'owner' }, type: 'created', laneId: 'new' }],
             progress: { now: `Now: ${WORDS}.`, doneSoFar: `- done: ${WORDS}`, next: `- next: ${WORDS}` },
           },
         });

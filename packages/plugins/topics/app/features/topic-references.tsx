@@ -72,8 +72,9 @@ export function TopicReferences({
     [fleetStore, client, daemon, lead, fleet, fileOpen, beside],
   );
   const surface = useMemo(
-    () => ({ ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers, ...outer }),
-    [outer, proofs, fleetFields],
+    // `onNavigate` is how a proved `:ferret` opens its chat.
+    () => ({ onNavigate: navigate, ...fleetFields, ...proofs.props, referenceAnswers: proofs.answers, ...outer }),
+    [outer, proofs, fleetFields, navigate],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
