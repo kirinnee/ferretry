@@ -137,6 +137,9 @@ describe('the answers’ stylesheet', () => {
     expect(rowRule).toContain('grid-auto-columns: minmax(0, 1fr);');
     expect(rowRule).toContain('grid-auto-flow: column;');
     expect(rule('.fy-dock-answers[data-stack]')).toContain('grid-auto-flow: row;');
+    // Stacked, the row has a greatest height and its own scroll: three long answers never fill the screen over the item.
+    expect(rule('.fy-dock-answers[data-stack]')).toContain('max-height: 40dvh;');
+    expect(rule('.fy-dock-answers[data-stack]')).toContain('overflow-y: auto;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('min-height: 44px;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('white-space: normal;');
     // No answer is held to one line or cut: the old 36 px, one-line, 20rem-wide button is gone.
