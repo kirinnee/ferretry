@@ -130,8 +130,8 @@ describe('the view', () => {
   it('says the state under the name only when it is not the ordinary one: Off, Stopped with its reason, Screen not shown', () => {
     const facts = new Map([
       [
-        'live',
-        { id: 'live', version: '5', added: false, state: 'running' as const, sourceWords: '', hooksUnshown: [] },
+        'streaming',
+        { id: 'streaming', version: '5', added: false, state: 'running' as const, sourceWords: '', hooksUnshown: [] },
       ],
       [
         'voice',
@@ -149,7 +149,7 @@ describe('the view', () => {
     const markup = draw(FRESH, { facts });
     // Voice is off and nothing is on its way: "Off"; Live replies is on and running: nothing is said.
     expect(markup).toContain('Off');
-    const live = markup.slice(markup.indexOf('data-plugin="live"'), markup.indexOf('data-plugin="voice"'));
+    const live = markup.slice(markup.indexOf('data-plugin="streaming"'), markup.indexOf('data-plugin="voice"'));
     expect(live).not.toContain('data-plugin-note');
     const stopped = draw(FRESH, {
       rows: rows.map(row => (row.id === 'voice' ? { ...row, on: true } : row)),
@@ -159,9 +159,9 @@ describe('the view', () => {
     const screen = draw(FRESH, {
       facts: new Map([
         [
-          'live',
+          'streaming',
           {
-            id: 'live',
+            id: 'streaming',
             version: '5',
             added: false,
             state: 'running' as const,
@@ -182,8 +182,8 @@ describe('the view', () => {
     });
     const at = (needle: string) => markup.indexOf(needle);
     expect(at('data-test="notice"')).toBeGreaterThan(-1);
-    expect(at('data-test="notice"')).toBeLessThan(at('data-plugin="live"'));
-    expect(at('data-plugin="live"')).toBeLessThan(at('data-test="more"'));
+    expect(at('data-test="notice"')).toBeLessThan(at('data-plugin="streaming"'));
+    expect(at('data-plugin="streaming"')).toBeLessThan(at('data-test="more"'));
     expect(at('data-test="more"')).toBeLessThan(at('data-plugins-always-on'));
     // With Plugin Host off the slots draw nothing: the page is the switches and Always on, nothing empty between.
     const alone = draw(FRESH);

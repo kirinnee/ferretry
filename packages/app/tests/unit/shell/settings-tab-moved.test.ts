@@ -22,13 +22,23 @@ describe('a settings tab that moved opens the tab that took its place', () => {
     expect(resolveSettingsTab(tabs, 'plugin-host', 'plugins').kind).toBe('tab');
   });
 
-  test('the table is the one place, and holds exactly the one move', () => {
-    expect(MOVED_SETTINGS_TABS).toEqual({ 'plugin-host/plugins': { plugin: 'kernel', id: 'plugins' } });
+  test('the table is the one place, and holds exactly these two ways to the one page', () => {
+    expect(MOVED_SETTINGS_TABS).toEqual({
+      'plugin-host/plugins': { plugin: 'kernel', id: 'plugins' },
+      'plugin-host': { plugin: 'kernel', id: 'plugins' },
+    });
   });
 
-  test('a name nothing answers to is still said as missing, a bare plugin name is not moved', () => {
-    expect(resolveSettingsTab(tabs, 'plugin-host', undefined)).toEqual({ kind: 'missing', name: 'plugin-host' });
+  test('the bare plugin name, which was "its first tab", opens it too', () => {
+    expect(resolveSettingsTab(tabs, 'plugin-host', undefined)).toEqual({
+      kind: 'tab',
+      tab: { plugin: 'kernel', id: 'plugins' },
+    });
+  });
+
+  test('a name nothing answers to is still said as missing', () => {
     expect(resolveSettingsTab(tabs, 'plugin-host', 'other')).toEqual({ kind: 'missing', name: 'plugin-host/other' });
+    expect(resolveSettingsTab(tabs, 'nothing', undefined)).toEqual({ kind: 'missing', name: 'nothing' });
   });
 
   test('the kernel\u2019s own address and another plugin\u2019s tab of the same id are unchanged', () => {

@@ -142,19 +142,13 @@ function AddedRow({
         </Button>
       )}
     >
-      {facts.state === 'pending-approval' ? (
+      {facts.state === 'pending-approval' && ask !== undefined ? (
         <div
           className="flex flex-wrap items-baseline gap-x-xs pb-3 pl-panel pr-1 text-cell leading-base text-fg"
           data-added-pending=""
         >
-          {ask === undefined ? (
-            'Waiting for your yes.'
-          ) : (
-            <>
-              <span>Approve it on</span>
-              <Markdown {...references} className="inline" text={`^${ask}`} />
-            </>
-          )}
+          <span>Approve it on</span>
+          <Markdown {...references} className="inline" text={`^${ask}`} />
         </div>
       ) : null}
       {open ? (
