@@ -97,9 +97,8 @@ export class OwnerAnswers {
       if (action.type !== 'choice' || reply === undefined || !isOwner(reply.by)) return [];
       const beside = (reply.answer.text ?? '').trim();
       const builds = action.options.some(option => option.id === reply.answer.choice && saysBuild(option.label));
-      return builds && beside !== ''
-        ? [{ item: id, ferret, names: agenda?.links.tasks ?? [], at: reply.at, beside }]
-        : [];
+      if (!builds || beside === '') return [];
+      return [{ item: id, ferret, names: agenda?.links.tasks ?? [], at: reply.at, beside }];
     });
   }
 
