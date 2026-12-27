@@ -17,12 +17,16 @@ const name = (n: number) => `shop${n}`;
 const sha = (letter: string, n: number) => `${letter}${String(n).padStart(2, '0')}`.padEnd(40, letter);
 
 /** A repository whose newest commit and, when hot, whose one open PR have CI that moves (a new check list) every 5 minutes. */
-function serve(github: FakeGithub, n: number, hot: boolean, step: number): void {
+function serve(github: FakeGithub, n: number, hot: boolean, step: number, moving = false): void {
+  /** What never changes is served once; only the CI that moves is served again (a re-served path costs a charged question, as on GitHub). */
+  const fixed = (path: string, value: unknown): void => {
+    if (!moving) github.set(path, value);
+  };
   const base = `/repos/anna/${name(n)}`;
   const pr = sha('d', n);
   const main = sha('e', n);
   const ci = [{ status: hot ? 'in_progress' : 'completed', conclusion: hot ? null : 'success', name: `job${step}` }];
-  github.set(
+  fixed(
     `${base}/pulls?state=open&sort=updated&direction=desc&per_page=30`,
     hot
       ? [
@@ -42,8 +46,8 @@ function serve(github: FakeGithub, n: number, hot: boolean, step: number): void 
   );
   github.set(`${base}/commits/${pr}/check-runs?per_page=100`, { check_runs: ci });
   github.set(`${base}/actions/runs?head_sha=${pr}&per_page=50`, { workflow_runs: [] });
-  github.set(`${base}/pulls/1/reviews?per_page=100`, []);
-  github.set(`${base}/issues/1/comments?per_page=100`, []);
+  fixed(`${base}/pulls/1/reviews?per_page=100`, []);
+  fixed(`${base}/issues/1/comments?per_page=100`, []);
   // WHOLE runs, as GitHub sends them (every field the tab reads), 30 of them; the newest is the one that runs and moves.
   const whole = Array.from({ length: 30 }, (_, k) => ({
     id: 1000 + k,
@@ -65,13 +69,13 @@ function serve(github: FakeGithub, n: number, hot: boolean, step: number): void 
   }));
   github.set(`${base}/actions/runs?per_page=30`, { workflow_runs: whole });
   github.set(`${base}/actions/runs?per_page=20`, { workflow_runs: whole.slice(0, 20) });
-  github.set(base, { default_branch: 'main' });
-  github.set(`${base}/commits?per_page=5`, [
+  fixed(base, { default_branch: 'main' });
+  fixed(`${base}/commits?per_page=5`, [
     { sha: main, commit: { message: 'Fix', committer: { date: AT } }, author: { login: 'anna' } },
   ]);
   github.set(`${base}/commits/${main}/check-runs?per_page=100`, { check_runs: ci });
   github.set(`${base}/actions/runs?head_sha=${main}&per_page=50`, { workflow_runs: [] });
-  github.set(`${base}/releases/latest`, {
+  fixed(`${base}/releases/latest`, {
     tag_name: 'v1',
     published_at: AT,
     html_url: `https://github.com/anna/${name(n)}/releases/tag/v1`,
@@ -79,7 +83,7 @@ function serve(github: FakeGithub, n: number, hot: boolean, step: number): void 
 }
 
 describe('watch: a busy hour', () => {
-  test('10 repositories, 3 hot (CI running and moving every 5 minutes), one hour: charged questions and looks are counted', async () => {
+  test('10 repositories, 3 hot (CI running and moving at EVERY look), one hour: charged questions and looks are counted', async () => {
     const github = new FakeGithub();
     const project = {
       id: P1,
@@ -114,7 +118,7 @@ describe('watch: a busy hour', () => {
     for (let at = 0; at < HOUR; at += TICK) {
       if (at > 0 && at % MOVE_EVERY === 0) {
         step += 1;
-        for (let n = 0; n < HOT; n += 1) serve(github, n, true, step);
+        for (let n = 0; n < HOT; n += 1) serve(github, n, true, step, true);
       }
       await host.runJob('pulls-watch');
       await host.clock.advance(TICK);
