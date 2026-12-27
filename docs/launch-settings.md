@@ -437,6 +437,12 @@ whose answer was on its way and whose tool then said nothing comes back saying "
 sends nothing by itself. Whether a question may be allowed is judged by the settings of that moment ("allow once", grants), never by
 what was saved. An answer counts as given only when it was written to the agent: when it was not (a restart is letting go) nothing is committed and the line is read again at the join. Declared gap: "written" means taken into the writer's queue, not in the pipe, so an answer queued but never sent when the daemon lets go (`detach` reports unsent > 0) is settled while the agent still waits; only with a full pipe, and Stop frees the agent.
 
+**Declared gaps of a held agent (later, not built):** (1) A commit made from outside the line in hand (a person's tap, a Stop, the end of an
+extension request) saves the place behind that line even when the line is a question whose card is still being made, so a kill in that
+moment can lose the question; a text still merging may also stand twice. The right place depends on what the line in hand is, not on who
+commits. (2) "Written" means taken into the writer's queue, not in the pipe: an answer still unsent when the daemon lets go counts as given.
+(3) An agent of another format with output that never rests holds that ferret's doors until a stop.
+
 ## Restart only when it is needed
 
 Owner: "what's the restart for? restart should only be if we truly need to, like the underlying harness upgrade."
