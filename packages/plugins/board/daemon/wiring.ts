@@ -421,7 +421,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
-    beside: async (task: Task) => await builtFirst.beside(task),
+    beside: async (task: Task, since?: string) => await builtFirst.beside(task, since),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {

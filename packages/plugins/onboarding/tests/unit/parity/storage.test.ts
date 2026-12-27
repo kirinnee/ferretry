@@ -6,13 +6,14 @@
  * file under the fleet's setup folder, no configuration file, and holds no filesystem root to write one with.
  */
 import { describe, expect, test } from 'bun:test';
-import { ONBOARDING_PROGRESS, ProgressSchema } from '../../../contract/index.ts';
+import { ONBOARDING_NIX, ONBOARDING_PROGRESS, ProgressSchema } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 
 describe('storage parity', () => {
-  test('Onboarding’s one state file is state/onboarding/progress.json, format 1, and it declares no configuration file', () => {
-    expect(manifest.data.state.map(file => file.path)).toEqual(['progress.json']);
+  test('Onboarding’s state files are progress.json and nix.json (the Nix note and choice), format 1, and it declares no configuration file', () => {
+    expect(manifest.data.state.map(file => file.path)).toEqual(['progress.json', 'nix.json']);
     expect(manifest.data.state[0]).toBe(ONBOARDING_PROGRESS);
+    expect(manifest.data.state[1]).toBe(ONBOARDING_NIX);
     expect(ONBOARDING_PROGRESS.format).toBe(1);
     expect('config' in manifest.data).toBe(false);
   });
@@ -22,8 +23,8 @@ describe('storage parity', () => {
     expect(declared.some(path => /setup|import|clone-base|export-keys/u.test(path))).toBe(false);
     expect(manifest.permissions).toMatchObject({
       roots: [],
-      network: [],
-      spawn: ['xcode-select', 'id', 'sudo', 'sh'],
+      network: ['releases.nixos.org'],
+      spawn: ['xcode-select', 'id', 'sudo', 'sh', 'uname'],
       secrets: [],
     });
     // The host tools read looks commands up on the search path (nothing is run) and never reads a file of the home.

@@ -5,7 +5,7 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InstallJob, ToolId, ToolsView } from '../../../contract/index.ts';
+import type { InstallJob, ToolId, ToolsView, ToolWay } from '../../../contract/index.ts';
 import { useToolsApi } from '../host-tools/host-tools-panel.tsx';
 import { wordsOf } from './express-ops.ts';
 
@@ -22,7 +22,7 @@ export interface ExpressTools {
   readonly read: () => Promise<ToolsView>;
   readonly take: (view: ToolsView) => void;
   /** The one press: refused (the passkey was not given, or no right) is words, never a throw. */
-  readonly press: (ids: readonly ToolId[], password?: string) => Promise<Pressed>;
+  readonly press: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<Pressed>;
   /** The first read has come back (with a view, or without: the machine did not answer). */
   readonly settled: boolean;
   /** A press is on its way to the machine. */
@@ -65,10 +65,10 @@ export function useExpressTools(client: PluginClient): ExpressTools {
     return () => clearInterval(timer);
   }, [running, refresh]);
   const press = useCallback(
-    async (ids: readonly ToolId[], password?: string): Promise<Pressed> => {
+    async (ids: readonly ToolId[], password?: string, way?: ToolWay): Promise<Pressed> => {
       setPressing(true);
       try {
-        const job = await install(ids, password);
+        const job = await install(ids, password, way);
         if (live.current) setView(old => (old === undefined ? old : { ...old, job }));
         return { ok: true, job };
       } catch (cause) {

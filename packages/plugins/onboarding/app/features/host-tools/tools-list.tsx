@@ -24,8 +24,10 @@ import {
   type ToolId,
   type ToolRow as MachineRow,
   type ToolsView,
+  type ToolWay,
 } from '../../../contract/index.ts';
 import './tools-pick.css';
+import { managerWord, fromWords, nixBox, offeredWords, noBoxLine, nixUsable, offLine } from './nix-words.ts';
 import { PasswordAsk, passwordLine } from './password-ask.tsx';
 import { usePasswordField, usePasswordPause } from './password-field.ts';
 import {
@@ -33,6 +35,7 @@ import {
   COULD_NOT_READ,
   failedIds,
   initialTicks,
+  isTickable,
   isRunning,
   FAILED_WITH_LINE_WORDS,
   FAILED_WORDS,
@@ -45,6 +48,7 @@ import {
   listedRows,
   sourceOf,
   lineOf,
+  needsPassword,
   mainLabel,
   type Phase,
   phaseOf,
@@ -59,23 +63,13 @@ import {
   whatRuns,
 } from './tools-model.ts';
 
-/** The Nix choice drawn on top of the list (Custom): a tick box with its own line. Absent: no box, the list says apt, dnf or Homebrew. */
-interface NixChoice {
-  readonly ticked: boolean;
-  readonly onChange: (on: boolean) => void;
-  readonly title: string;
-  readonly line: string;
-}
-
 export interface ToolsListProps {
-  /** Where the programs come from when the box is ticked: said on each row ("from Nix"). */
-  readonly nix?: NixChoice;
   /** The first-run step host. Absent in Settings. */
   readonly step?: StepHost | undefined;
   /** Reads the machine's tools and the install job (one call of the daemon's route). Rejects when the machine did not answer. */
   readonly read: () => Promise<ToolsView>;
   /** Starts the one install job for these ids; answers the job (the running one when a job already runs). */
-  readonly install: (ids: readonly ToolId[], password?: string) => Promise<InstallJob>;
+  readonly install: (ids: readonly ToolId[], password?: string, way?: ToolWay) => Promise<InstallJob>;
   /** How often the machine is read while a job runs. */
   readonly pollMs?: number;
   readonly write?: ClipboardWriter;
@@ -156,7 +150,7 @@ function ToolRows({ rows, again }: { readonly rows: readonly ToolRow[]; readonly
   );
 }
 
-export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck, nix }: ToolsListProps): ReactNode {
+export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck }: ToolsListProps): ReactNode {
   const [result, setResult] = useState<ToolsRead | undefined>();
   const [ticked, setTicked] = useState<readonly ToolId[]>([]);
   const [job, setJob] = useState<InstallJob | undefined>();
@@ -177,6 +171,13 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const writer = write ?? browserClipboardWriter();
 
   const view = result?.kind === 'view' ? result.view : undefined;
+  /** The person's own tick of the Nix box (Custom); until it is touched the box says what the daemon's read recommends. */
+  const [nixTick, setNixTick] = useState<boolean | undefined>();
+  const nixLook = view?.nix;
+  const box = nixLook === undefined ? undefined : nixBox(nixLook);
+  const viaNix = nixTick ?? box?.ticked ?? false;
+  /** The way a press takes; none named when the read has no Nix part (the daemon then uses its own default). */
+  const way: ToolWay | undefined = nixLook === undefined ? undefined : box !== undefined && viaNix ? 'nix' : 'system';
 
   // The first look (and the unreadable page's "Check again"): a fresh read; a job that is still running is picked up where it is.
   useEffect(() => {
@@ -273,7 +274,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   }, [read, onRecheck]);
 
   // Stable between renders (the frame's button effect depends on it): it changes only when the machine's read or the ticks change.
-  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked)), [view, ticked]);
+  const pick = useMemo(() => (view === undefined ? [] : pressIds(view, ticked, way)), [view, ticked, way]);
   const finished = job?.state === 'finished' ? job : undefined;
   /** The pause is the DAEMON's: only what the machine's reading says ends it (and a job that says "paused" is a reason to read again). */
   const pausedUntil = view?.password?.pausedUntil;
@@ -284,14 +285,16 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   const sendable: readonly ToolId[] = useMemo(() => {
     if (finished === undefined) return pick;
     const hasCommand = (id: ToolId): boolean => {
-      const get = view?.tools.find(row => row.id === id)?.get;
-      return get !== undefined && 'command' in get;
+      const found = view?.tools.find(row => row.id === id);
+      return found !== undefined && isTickable({ ...found, state: 'missing' }, way);
     };
     return failedIds(finished).filter(hasCommand);
-  }, [finished, pick, view]);
+  }, [finished, pick, view, way]);
   /** The field (and its words and its two minutes) exist only where there is something to press. */
+  const askNeeded = view !== undefined && needsPassword(view, sendable, way);
   const fieldPossible =
     view?.password !== undefined &&
+    askNeeded &&
     !paused &&
     sendable.length > 0 &&
     (job === undefined || finished !== undefined) &&
@@ -300,6 +303,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The password is asked on a view of its own, AFTER the press (and again after a wrong password), in the same place as the list. */
   const askView =
     view?.password !== undefined &&
+    askNeeded &&
     !running &&
     !pressing &&
     sendable.length > 0 &&
@@ -324,7 +328,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       setPressing(true);
       setSaid(undefined);
       // The password leaves the field for the one request and the field is empty again at once.
-      install(ids, takePassword()).then(
+      install(ids, takePassword(), way).then(
         started => {
           setJob(started);
           setPressing(false);
@@ -348,7 +352,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
         },
       );
     },
-    [install, pressing, read, takePassword],
+    [install, pressing, read, takePassword, way],
   );
 
   const phase: Phase =
@@ -378,14 +382,14 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
   /** The press: where sudo asks, it first shows the password view (the list stays as it was); where it asks nothing, it installs at once. */
   const request = useCallback(
     (ids: readonly ToolId[]): void => {
-      if (view?.password !== undefined && !askView) {
+      if (askNeeded && !askView) {
         setAsking(true);
         return;
       }
       setAsking(false);
       press(ids);
     },
-    [view, askView, press],
+    [askNeeded, askView, press],
   );
   // The words in the frame's heading (first run only).
   useEffect(() => {
@@ -469,7 +473,7 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
     );
 
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked);
+  const runs = whatRuns(view, finished !== undefined ? failedIds(finished) : ticked, way);
   /** The one line for the person's own terminal that does the same as the press. */
   const ownLine = byHandAll(view, pick);
   const missingAny = view.tools.some(row => row.state === 'missing');
@@ -510,10 +514,15 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
       : {
           id: row.id,
           title: row.label,
-          value: [row.use, sourceOf(view, row, nix?.ticked === true)].filter(word => word !== '').join(' · from '),
+          value:
+            row.offered === true
+              ? offeredWords(row, view.manager, nixLook?.there === true)
+              : [row.use, fromWords(row, way ?? 'system') ?? `from ${sourceOf(view, row, viaNix)}`]
+                  .filter(word => word !== '' && word !== 'from ')
+                  .join(' · '),
         };
-  const mainRows = listedRows(view, false);
-  const extraRows = listedRows(view, true);
+  const mainRows = listedRows(view, false, way);
+  const extraRows = listedRows(view, true, way);
   const pickIds = (rows: readonly MachineRow[]): ReadonlySet<string> => new Set(rows.map(row => row.id));
   /** A choice list changed: its own ticks are replaced, the other list's stay. */
   const tickFrom = (rows: readonly MachineRow[], ids: readonly string[]): void =>
@@ -658,16 +667,38 @@ export function ToolsList({ step, read, install, pollMs = 1000, write, onRecheck
           Installed: {sentenceNames(hereNames)}.
         </p>
       ) : null}
+      {/* Why Nix is not used stands ONCE, above the list or the lines by hand, also where nothing can be ticked. */}
+      {!askView &&
+      jobRows === undefined &&
+      nixLook !== undefined &&
+      !nixUsable(nixLook) &&
+      view.tools.some(row => row.state === 'missing') ? (
+        <p className="m-0 text-cell text-muted" data-tools-nix-line="">
+          {noBoxLine(managerWord(view.manager), nixLook.reason, nixLook.half, nixLook.there)}
+        </p>
+      ) : null}
       {askView || handRows.length === 0 ? null : <ToolRows rows={handRows} />}
-      {!askView && jobRows === undefined && (nix !== undefined || mainRows.length > 0 || extraRows.length > 0) ? (
+      {!askView && jobRows === undefined && (mainRows.length > 0 || extraRows.length > 0) ? (
         <div className="fy-tp" data-tools-pick="">
-          {nix === undefined ? null : (
+          {box === undefined ? null : mainRows.length === 0 ? null : (
             <ChoiceList
               label="How to install"
               mode="many"
-              value={nix.ticked ? ['nix'] : []}
-              onChange={ids => nix.onChange(ids.includes('nix'))}
-              groups={[{ id: 'how', label: 'How', options: [{ id: 'nix', title: nix.title, value: nix.line }] }]}
+              value={viaNix ? ['nix'] : []}
+              onChange={ids => setNixTick(ids.includes('nix'))}
+              groups={[
+                {
+                  id: 'how',
+                  label: 'How',
+                  options: [
+                    {
+                      id: 'nix',
+                      title: box.title,
+                      value: viaNix ? box.line : offLine(managerWord(view.manager)),
+                    },
+                  ],
+                },
+              ]}
               disabled={pressing}
             />
           )}

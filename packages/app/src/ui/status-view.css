@@ -94,6 +94,15 @@
   display: grid;
   gap: 8px;
 }
+/* The last row of the total card: when it was read, and "Check now" at the end (a full 44 px for a finger, the caller's). */
+.fy-status__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 44px;
+}
 .fy-status__h {
   margin: 0;
   font-size: max(15px, var(--text-md));

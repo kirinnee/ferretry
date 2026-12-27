@@ -135,6 +135,20 @@ describe('Status: what is left, over all logins', () => {
   });
 });
 
+describe('the card keeps its order', () => {
+  it('number, bar, next refresh, average, then the read time and "Check now" in the last row', async () => {
+    const text = await mount(async () =>
+      list(claude('ada', 60, {}, NOW - 2 * 60_000), sampleLogin('main', { store: 'ferretry', label: 'main' })),
+    );
+    const at = (word: string) => text.indexOf(word);
+    expect(at('40%')).toBeGreaterThan(-1);
+    expect(at('40%')).toBeLessThan(at('Next refresh'));
+    expect(at('Next refresh')).toBeLessThan(at('Average of'));
+    expect(at('Average of')).toBeLessThan(at('Read 2 min ago'));
+    expect(at('Read 2 min ago')).toBeLessThan(at('Check now'));
+  });
+});
+
 describe('a number is never shown without its time', () => {
   it('says when the numbers were read, in words', () => {
     expect(readAgoWords(1000, 1000 + 20_000)).toBe('Read just now');

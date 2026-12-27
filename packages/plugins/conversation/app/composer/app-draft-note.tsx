@@ -8,7 +8,8 @@ export type FormFields = 'empty' | 'before' | 'filled';
  * WORDS AN APP PUT IN THE BOX, AND THE LINE THAT SAYS SO. An MCP App's `ui/message` is delivered with `{ focus: false }`: the draft
  * changes and nothing else does (no focus, no caret, no mode change), because the person may be typing in the app's own frame and a
  * composer that took focus would turn the app's next Enter into a send of its words. The box shows `note` for as long as it holds
- * exactly those words; any edit, and any other delivery, ends it. It lives in memory only, so a reload keeps the draft but not the note.
+ * exactly those words; any edit, and any other delivery, ends it. It lives in memory only, so a reload keeps the draft but not the
+ * note; who put the words there may say it again by the same delivery (the agenda does, `before` being what stood there then).
  */
 export interface AppDraftNote {
   /** Wraps the composer's own `replaceDraft`: a no-focus delivery is handled here, anything else clears the note and goes on to `normal`. */
@@ -36,7 +37,7 @@ export function useAppDraftNote(draft: string, setDraft: (text: string) => void)
                 note: options.note,
                 ...(options.takeOut === undefined
                   ? {}
-                  : { takeOut: { label: options.takeOut, before: draftNow.current } }),
+                  : { takeOut: { label: options.takeOut, before: options.before ?? draftNow.current } }),
               },
         );
         setDraft(next);

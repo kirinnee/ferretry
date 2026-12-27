@@ -29,6 +29,17 @@ export const forgetProjectDraft = (storage: LedgerStorage | undefined, daemon: s
   }
 };
 
+/**
+ * The run reached its END: project setup is no longer left unfinished on this device, whichever way the run got there. A
+ * mark written by the Connect GitHub page (before the first ferret) must never outlive a run that passed the first ferret
+ * over, or the app would reopen setup at every start. Writes nothing when no mark is open for `daemon`.
+ */
+export function settleProjectSetup(storage: LedgerStorage | undefined, daemon: string, at: Instant): void {
+  if (unfinishedProjectSetup(storage) !== daemon) return;
+  const [plugin, step] = PROJECT_SETUP_STEP.split('.');
+  if (plugin !== undefined && step !== undefined) recordClientStep(storage, plugin, step, daemon, at);
+}
+
 /** The ledger entry that says project setup was shown (`onboarding.project-setup`). */
 const SHOWN = { plugin: 'onboarding', step: 'project-setup' } as const;
 

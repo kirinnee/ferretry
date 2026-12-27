@@ -8,6 +8,7 @@ import { browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef } from 'react';
 import { byHandAll, type ToolsView } from '../../../contract/index.ts';
+import { managerWord, noBoxLine, nixUsable, ONE_LINE_TITLE, passwordFromLine } from '../host-tools/nix-words.ts';
 import { PasswordAsk } from '../host-tools/password-ask.tsx';
 import { usePasswordField, usePasswordPause } from '../host-tools/password-field.ts';
 import {
@@ -77,7 +78,14 @@ export function AskPage({
     if (wasAsking.current && !asking && fieldOpen) fieldRef.current?.focus();
     wasAsking.current = asking;
   }, [asking, fieldOpen, fieldRef]);
-  const runs = useMemo(() => whatRuns(view, plan.ids), [view, plan.ids]);
+  const runs = useMemo(() => whatRuns(view, plan.ids, plan.via), [view, plan.ids, plan.via]);
+  const fromLine =
+    plan.via === 'nix'
+      ? passwordFromLine(
+          view.tools.filter(row => plan.ids.includes(row.id)),
+          plan.via,
+        )
+      : undefined;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const send = (): void => {
     if (!field.filled || paused || asking) return;
@@ -136,6 +144,11 @@ export function AskPage({
             runs={runs}
           />
         )}
+        {fromLine !== undefined && !paused && !field.timedOut ? (
+          <p className="m-0 text-cell text-muted" data-express-from="">
+            {fromLine}
+          </p>
+        ) : null}
       </div>
     </Page>
   );
@@ -160,7 +173,7 @@ export function LinePage({
   const sentence = line === '' ? byHandPlan(view).words.find(entry => entry.id === 'tmux')?.line : undefined;
   return (
     <Page
-      title="One line for you"
+      title={ONE_LINE_TITLE}
       line={
         line === ''
           ? `No ferret can start without tmux.${sentence === undefined ? '' : ` ${sentence}`}`
@@ -172,6 +185,11 @@ export function LinePage({
       next={{ label: 'Next', hidden: true }}
     >
       <div className="fy-ex-stack" data-express-line="">
+        {view.nix === undefined || nixUsable(view.nix) ? null : (
+          <p className="fy-ex-said m-0" data-express-nix-line="">
+            {noBoxLine(managerWord(view.manager), view.nix.reason, view.nix.half, view.nix.there)}
+          </p>
+        )}
         {line === '' ? null : (
           <div className="flex min-w-0 items-start gap-2">
             <div className="min-w-0 flex-1">

@@ -335,8 +335,8 @@ describe('an overlay screen', () => {
     row: { left: 0, top: 0, width: 0, height: 0 },
   };
   const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
-  const realMatchMedia = window.matchMedia;
-  const realElementsFromPoint = document.elementsFromPoint;
+  const putMatchMediaBack = rememberOwn(window, 'matchMedia');
+  const putElementsFromPointBack = rememberOwn(document, 'elementsFromPoint');
   const fakeLayout = (chat: Box, row: Box = { left: 280, top: 0, width: 1000, height: 800 }, phone = false) => {
     faked.chat = chat;
     faked.row = row;
@@ -358,8 +358,8 @@ describe('an overlay screen', () => {
   };
   const unfake = () => {
     putRectBack();
-    window.matchMedia = realMatchMedia;
-    document.elementsFromPoint = realElementsFromPoint;
+    putMatchMediaBack();
+    putElementsFromPointBack();
     sideExpand.set(false);
   };
   const reMeasure = async () => {

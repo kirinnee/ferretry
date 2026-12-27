@@ -189,10 +189,12 @@ export function useKept<T extends string>(
   const write = useCallback(
     (next: (held: T | '') => T | ''): void => {
       const kept = keptOf(owner);
-      const words = next((kept.get(key) ?? '') as T | '');
+      const had = (kept.get(key) ?? '') as T | '';
+      const words = next(had);
       if (words === '') kept.delete(key);
       else kept.set(key, words);
-      if (persist) store(key, words);
+      // Nothing new is nothing to write: a page that empties an empty box arms no timer. An empty one still clears what the device holds.
+      if (persist && (words !== had || (words === '' && peekKept(owner, key) !== ''))) store(key, words);
       setValue(words);
     },
     [owner, key, persist],

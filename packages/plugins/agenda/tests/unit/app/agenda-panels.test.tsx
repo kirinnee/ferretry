@@ -249,8 +249,20 @@ describe('the agenda number in the row under the message box (T3)', () => {
     const topic = row(5, { type: 'topic', title: 'The garden', from: 'ferret-1', waiting: 'ferret' });
     expect(line((await chipOf([topic])).root)).toBeNull();
     await mounted?.unmount();
-    const { root } = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
-    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you');
+    const one = await chipOf([topic, row(1, { title: 'Pick a colour', from: 'ferret-1' })]);
+    // The topic does not count: ONE item needs the owner, so a press opens that item at once (no list).
+    expect(line(one.root)?.getAttribute('aria-label')).toBe('Agenda, 1 needs you, open it');
+    await click(one.root, '[data-agenda-line]');
+    expect(sheet(one.root), 'one item: no list').toBeNull();
+    expect(window.location.pathname).toMatch(/\/agenda\/ferret-1\/A1$/u);
+    await mounted?.unmount();
+    goTo('/');
+    const { root } = await chipOf([
+      topic,
+      row(1, { title: 'Pick a colour', from: 'ferret-1' }),
+      row(2, { title: 'Pick a size', from: 'ferret-1' }),
+    ]);
+    expect(line(root)?.getAttribute('aria-label')).toBe('Agenda, 2 need you');
     await click(root, '[data-agenda-line]');
     expect(sheet(root)?.textContent).toContain('Pick a colour');
     expect(sheet(root)?.textContent).not.toContain('The garden');
@@ -335,7 +347,10 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('draws the Inbox’s own row in the list: no badge, no kind and no ferret’s name', async () => {
-    const { root } = await chipOf([row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1' })]);
+    const { root } = await chipOf([
+      row(1, { title: 'Pick a colour', summary: 'Red or blue', from: 'ferret-1' }),
+      row(2, { title: 'Pick a size', from: 'ferret-1' }),
+    ]);
     await click(root, '[data-agenda-line]');
     expect(quietRow(sheet(root) as HTMLElement, 'A1')).toEqual({
       title: 'Pick a colour',
@@ -359,7 +374,7 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('closes by its X, by Escape and by a press above the message box, never by a press on the message box', async () => {
-    const { root } = await chipOf([MIXED[0] as never]);
+    const { root } = await chipOf([MIXED[0] as never, MIXED[1] as never]);
     const press = (clientY: number) =>
       interact(() => {
         const event = new Event('pointerdown', { bubbles: true });
@@ -432,7 +447,8 @@ describe('the agenda number in the row under the message box (T3)', () => {
   });
 
   it('starts closed on another ferret, and does not spring open again after its last item was done', async () => {
-    const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
+    // Two waits that the same card shows (one card, one prompt id): two rows, so the number opens the LIST, and both go when the card shows.
+    const table = tableOf(askWorld({ '': page([DIALOG, row(7, { ...DIALOG, title: 'Derron asked again' })]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const root = await draw(

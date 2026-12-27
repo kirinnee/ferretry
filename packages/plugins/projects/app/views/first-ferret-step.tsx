@@ -229,8 +229,8 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
       await projectsStoreFor(client)
         .refresh()
         .catch(() => undefined);
-      // Where the flow goes on: this ferret's conversation. The next page ("Connect GitHub") may offer to link an account
-      // to the project, and only to one this very press PROVED it made.
+      // Where the flow goes on: this ferret's conversation. No account is linked to this project here: it is picked on the
+      // project's page.
       host.current?.remember({
         openLabel: 'Open your ferret',
         openHref: daemon === undefined ? undefined : chatHref(daemon, started.id),

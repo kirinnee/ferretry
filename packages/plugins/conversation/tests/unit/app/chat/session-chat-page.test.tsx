@@ -1051,6 +1051,19 @@ describe('the issue line', () => {
     expect(failed.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(1);
   });
 
+  test.each(['stopped', 'completed', 'failed'] as const)(
+    'tells the item that its box takes nothing while the ferret is %s, so a form there keeps a Send of its own',
+    status => {
+      const told: boolean[] = [];
+      const page = draw({
+        ask: { id: 'A6', onUsable: (usable: boolean) => void told.push(usable) },
+        session: ferretView('shared', { state: { status } }),
+      });
+      expect(told).toEqual([false]);
+      expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    },
+  );
+
   test('says under an item why its box is shut and how to go on, for a finished and for a stopped ferret, and nowhere else', () => {
     const went: string[] = [];
     const base = {

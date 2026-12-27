@@ -167,9 +167,17 @@ describe('one send takes everything', () => {
     const table = tableOf(askWorld());
     table.world.daemon.asks.A1 = full(1, { from: FERRET, type: 'agenda' });
     table.world.daemon.agendas.A1 = formRound();
+    // What the message box of a stopped or a finished ferret says (`session-chat-page.tsx` of Conversation: `onUsable(false)`).
     const opened = await openWithBox(table, false);
     page = opened;
-    expect(opened.root.querySelector('[data-form-send]')).not.toBeNull();
+    const send = opened.root.querySelector<HTMLButtonElement>('[data-form-send]');
+    expect(send?.disabled).toBe(true);
+    await pick(opened.root, 'South');
+    expect(send?.disabled).toBe(false);
+    await click(opened.root, '[data-form-send]');
+    expect(opened.posts().map(each => each.body)).toEqual([
+      { etag: 'etag-1', reply: { type: 'form', values: { region: 'South' } } },
+    ]);
   });
 });
 
@@ -222,6 +230,35 @@ describe('what was typed for an earlier round comes back', () => {
     expect(again.box.draft.split('Basil')).toHaveLength(2);
     await interact(held);
     expect(stored()).not.toContain('Basil');
+  });
+
+  it('after a reload the line and its way out stand over the words again, until he changes them', async () => {
+    const table = tableOf(askWorld());
+    keep(table, 'form/1', keepForm(FIELDS, { seed: 'Basil' }));
+    const read = formRound({ fields: FIELDS.slice(1, 2), rounds: [EARLIER] });
+    const first = await open(read, table);
+    const draft = first.box.draft;
+    await interact(held);
+    // Reloaded: the box reads its own draft a moment later.
+    const again = await open(read, table);
+    expect(again.box.options).toBeUndefined();
+    await again.type(draft);
+    await spin();
+    expect(again.box.options).toEqual({
+      focus: false,
+      note: 'From an earlier question, not sent yet.',
+      takeOut: 'Take it out',
+      before: '',
+    });
+    expect(again.box.draft).toBe(draft);
+    // Changed: they are his words of now, and the next reload says nothing over them.
+    await again.type(`${draft} and dill`);
+    await spin();
+    expect(stored()).not.toContain('Basil');
+    const last = await open(read, table);
+    await last.type(draft);
+    await spin();
+    expect(last.box.options).toBeUndefined();
   });
 
   it('taken out of the box: they do not come back', async () => {

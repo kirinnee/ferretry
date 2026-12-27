@@ -139,8 +139,8 @@ const writePlan = async (w: Awaited<ReturnType<typeof world>>, decision = '- as 
 };
 
 /** One answered item of the lead's, as Asks reads it: it names no task and lies on a small topic of its own. */
-const pressed = (choice = 'build-it') => {
-  const clock = { at: '' };
+const pressed = (choice = 'build-it', text?: string) => {
+  const clock = { at: '', dark: false };
   const agenda = () => ({
     id: 'A900',
     etag: 'A900.v3',
@@ -157,7 +157,11 @@ const pressed = (choice = 'build-it') => {
               { id: 'no', label: 'No', detail: 'The cards stay as they are.' },
             ],
           },
-          reply: { at: clock.at, by: 'device:phone', answer: { effect: 'choose', choice, version: 1 } },
+          reply: {
+            at: clock.at,
+            by: 'device:phone',
+            answer: { effect: 'choose', choice, version: 1, ...(text === undefined ? {} : { text }) },
+          },
         },
       ],
     },
@@ -166,10 +170,12 @@ const pressed = (choice = 'build-it') => {
     new Proxy(view, {
       get: (target, name) => {
         if (name === 'find')
-          return async (query: { in?: string }) =>
-            query.in === 'ferret:f1' && clock.at !== ''
+          return async (query: { in?: string }) => {
+            if (clock.dark) throw new Error('the store is busy');
+            return query.in === 'ferret:f1' && clock.at !== ''
               ? { rows: [{ id: 'A900', raiser: 'f1', at: clock.at }], next: null }
               : await target.find(query as never);
+          };
         if (name === 'readAgenda') return async (id: string) => (id === 'A900' ? agenda() : undefined);
         if (name === 'child') return async () => ({ rows: [], next: null });
         const value = Reflect.get(target, name) as unknown;
@@ -179,7 +185,7 @@ const pressed = (choice = 'build-it') => {
   const press = (w: { host: { clock: { now(): string } } }): void => {
     clock.at = w.host.clock.now();
   };
-  return { through, press };
+  return { through, press, dark: (is: boolean) => Object.assign(clock, { dark: is }) };
 };
 
 const WISH = 'On the small cards, show the time first.';
@@ -653,6 +659,36 @@ describe('"Build it" is the yes to a small plan', () => {
     await writePlan(dark);
     expect((await dark.store.get(dark.id as never))?.work.stage).toBe('spec');
     await dark.host.stop();
+  });
+
+  test('in doubt which task he meant, the press is no yes, and words of deleting beside it still keep a tiny task from starting', async () => {
+    const tiny = {
+      triage: triage({ size: 'tiny', risk: { level: 'low', tags: [] } }),
+      loop: { answer: 'no', why: 'one line' },
+    };
+    const started = async (text: string, dark = false) => {
+      const his = pressed('build-it', text);
+      const w = await world({ stage: 'triage', topic: undefined }, his.through);
+      // A second task of the same ferret, and an item that names neither.
+      await makeTask(w.host);
+      await w.host.clock.advance(1_000);
+      his.press(w);
+      his.dark(dark);
+      const sent = await w.host.request('POST', `/v1/board/tasks/${w.id}/triage`, {
+        body: tiny,
+        headers: as('ferret:f1'),
+      });
+      his.dark(false);
+      const stage = (await w.store.get(w.id as never))?.work.stage;
+      await w.host.stop();
+      return { status: sent.status, body: sent.body, stage };
+    };
+    const held = await started('and delete the old accounts');
+    expect(held.body).toContain('about deleting something');
+    expect(held.stage).toBe('triage');
+    expect(await started('in blue, please', true)).toMatchObject({ stage: 'triage' });
+    const small = await started('in blue, please');
+    expect(`${String(small.status)} ${small.body}`).toStartWith('200');
   });
 
   test('two plans written together: neither takes the press, both ask', async () => {

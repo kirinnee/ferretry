@@ -8,6 +8,7 @@ import {
   END,
   markNotNeeded,
   pagesOf,
+  passesOffer,
   progressOf,
   retreat,
   startRun,
@@ -221,6 +222,40 @@ describe('the progress counter: ONE reading for the words and the bar', () => {
       const answered = new Set(everyOther);
       answered.delete(last);
       expect(progressOf(offered, withOffer, answered, none, last)).toMatchObject({ step: 1, of: 2 });
+    });
+  });
+
+  describe('an offer page asked before the last page (Connect GitHub, order before the first ferret)', () => {
+    const base = pagesOf(flowOf());
+    const offerPage = { key: 'projects.github', plugin: 'projects', id: 'github', phase: 'client' };
+    const pages = [...base.slice(0, -1), offerPage, base.at(-1)] as never as typeof base;
+    const lastKey = base.at(-1)?.key ?? '';
+    const beforeOffer = new Set(base.slice(0, -1).map(page => page.key));
+
+    test('a half setup: this device left project setup unfinished on the machine, so the offer is asked as the first page', () => {
+      expect(startRun(pages, beforeOffer).at).toBe('projects.github');
+      expect(passesOffer('projects.github', new Set(), true, false)).toBe(false);
+    });
+
+    test('a finished setup whose last page passes itself over leaves no mark: the offer is passed over, nothing is drawn', () => {
+      // The last page is unanswered (it passes itself over), so a run starts at the offer; with no mark it is passed.
+      expect(startRun(pages, beforeOffer).at).toBe('projects.github');
+      expect(passesOffer('projects.github', new Set(), false, false)).toBe(true);
+    });
+
+    test('a finished setup after an update that adds a page: the new page is drawn first, so the offer after it is walked', () => {
+      expect(passesOffer('projects.github', new Set(['fake-pack.new-page']), false, false)).toBe(false);
+    });
+
+    test('a run that still has the first ferret to ask also draws GitHub: closed one page before, the person meets it once', () => {
+      expect(passesOffer('projects.github', new Set(), false, true)).toBe(false);
+      // all answered but github and the first ferret: a new run starts at the first unanswered page, which is GitHub
+      expect(startRun(pages, beforeOffer).at).toBe('projects.github');
+    });
+
+    test('an offer skipped once is not asked again', () => {
+      const skipped = new Set([...beforeOffer, 'projects.github']);
+      expect(startRun(pages, skipped).at).toBe(lastKey);
     });
   });
 
