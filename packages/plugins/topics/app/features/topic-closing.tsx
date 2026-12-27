@@ -136,8 +136,8 @@ export function PlacedLine({ line }: { readonly line: ClosingLine }) {
 }
 
 /**
- * What was done, said for a screen reader by a live region that is always there (so the line that comes in a card's place is read), and,
- * where no card list shows the line, as one quiet line under the list.
+ * What was done, said for a screen reader by a live region that is always there and always holds the line (so the line that comes in a
+ * card's place, a refusal and "is open again" are all read), and, where no card list shows the line, as one quiet line under the list.
  */
 export function ClosingStatus({ line, placed }: { readonly line: ClosingLine | null; readonly placed: boolean }) {
   const inPlace = placed && line?.index !== undefined;
@@ -147,7 +147,7 @@ export function ClosingStatus({ line, placed }: { readonly line: ClosingLine | n
   return (
     <>
       <p aria-live="polite" className="sr-only" data-topic-spoken="" role="status">
-        {inPlace ? line?.text : ''}
+        {line?.text ?? ''}
       </p>
       {line === null || inPlace ? null : (
         <p className="fy-topic__muted" data-topic-closing="">

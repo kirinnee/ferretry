@@ -334,6 +334,8 @@ describe('closing a topic', () => {
     await press(root, 'A8');
     expect(root.querySelector('.fy-topic-cards > li[data-topic-closing]')).toBeNull();
     expect(root.querySelector('p[data-topic-closing]')?.textContent).toContain('could not be closed');
+    // The screen reader hears it too, though the line stands under the list.
+    expect(root.querySelector('[data-topic-spoken]')?.textContent).toContain('#T8 could not be closed. Try again.');
   });
 
   it('the last card closed leaves no list to stand in: the line is under the page', async () => {
