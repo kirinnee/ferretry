@@ -691,6 +691,41 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('another name of the open broad folder goes on with the first press', async () => {
+    const chosen: string[] = [];
+    const mounted = await open(
+      [],
+      {
+        [LIST]: (call: Call) =>
+          call.query?.path === '/links/home'
+            ? { ...listingFor({ ...call, query: { ...call.query, path: '/home/k' } }), broad: true }
+            : { ...listingFor(call), ...(listingFor(call).path === '/home/k' ? { broad: true } : {}) },
+      },
+      path => chosen.push(path),
+    );
+    await toText(mounted);
+    await type(mounted, '/links/home');
+    await press(button(mounted, 'Use this folder'));
+    await settle();
+    await settle();
+    expect(chosen).toEqual(['/home/k']);
+    await mounted.unmount();
+  });
+
+  it('typing that began while a folder was read ends at its arrival: a folder tapped by hand drops the words', async () => {
+    const slow = slowFor(new Set(['/home/k/work']));
+    const mounted = await open([], slow.extra);
+    await press(must(mounted.container.querySelector('[data-explorer-entry="work"]'), 'work'));
+    await toText(mounted);
+    await type(mounted, '~/other');
+    await interact(async () => slow.release());
+    await settled(mounted, c => c.querySelector('[data-explorer-up="/home/k"]') !== null, 'the folder');
+    expect(pathInput(mounted).value).toBe('~/other');
+    await press(must(mounted.container.querySelector('[data-explorer-up]'), 'up'));
+    await settled(mounted, c => c.querySelector('[data-explorer-bar] input') === null, 'the field gone');
+    await mounted.unmount();
+  });
+
   it('words typed while a folder is still read stay when it arrives', async () => {
     const slow = slowFor(new Set(['/home/k/work']));
     const mounted = await open([], slow.extra);

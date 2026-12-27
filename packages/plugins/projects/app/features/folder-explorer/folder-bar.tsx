@@ -50,9 +50,9 @@ export interface FolderBarProps {
   /** The folder above, or `null` at the home folder (no Up is drawn). */
   readonly up: string | null;
   readonly onOpen: (path: string) => void;
-  /** Opens a typed path the way a choosing press does and answers how it went: the bar closes its field only on `went`. */
   /** A folder is being read right now: words typed meanwhile belong to the folder that arrives. */
   readonly reading?: boolean;
+  /** Opens a typed path the way a choosing press does and answers how it went: the bar closes its field only on `went`. */
   readonly onGo: (typed: string) => Promise<'went' | 'refused' | 'stale'>;
   /** Escape: the field goes back to `current`, and a refusal is cleared by the caller. */
   readonly onRestore: () => void;
@@ -93,6 +93,8 @@ export function FolderBar({
   if (seen !== current) {
     setSeen(current);
     const keep = typing && typedWhileReading.current && edit !== null && normaliseTyped(edit) !== normaliseTyped(seen);
+    // The first arrival ends it: a folder the person goes on to by hand drops the words again.
+    typedWhileReading.current = false;
     if (!keep) {
       setEdit(null);
       setTyping(false);

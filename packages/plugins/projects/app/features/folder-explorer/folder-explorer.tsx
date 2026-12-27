@@ -160,7 +160,9 @@ export function FolderExplorer(props: FolderExplorerProps) {
         setCommitRefusal(null);
         if (typed !== null) onOpen(answer.path);
         // A broad root (the whole home) is opened and STAYS with its warning; the next press goes on.
-        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false) return stale;
+        // Unless it IS the open folder already: its warning is on screen, so this press goes on.
+        if (mode === 'choose' && answer.broad === true && props.warnBroad !== false && answer.path !== openPath)
+          return stale;
         if (mode === 'choose') latchedUntil.current = Date.now() + 700;
         return answer;
       } finally {

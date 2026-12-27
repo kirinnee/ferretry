@@ -79,7 +79,8 @@ export const normaliseTyped = (typed: string): string => {
 export type CommitResult =
   | {
       readonly ok: true;
-      readonly path: string /** The folder read is a broad root: it opens and stays with its warning. */;
+      readonly path: string;
+      /** The folder read is a broad root: it opens and stays with its warning. */
       readonly broad?: true;
     }
   /** `stale`: the answer came late (another folder was opened, the person typed on or went back, a press was already under way) and must do nothing. */
