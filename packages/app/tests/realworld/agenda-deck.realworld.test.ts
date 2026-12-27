@@ -235,6 +235,34 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // On a small phone the item is longer than the screen (the owner, 2026-12-25: "there's no composer and cannot scroll"): its head and its
   // message box stay in sight, and a finger that goes up on the words brings its end above the box and the answers on it.
+
+  const chain = () => page.evaluate(() => {
+    const out: unknown[] = [];
+    for (let e: Element | null = document.querySelector('[data-deck] .fy-ask-head'); e !== null; e = e.parentElement) {
+      const b = e.getBoundingClientRect(); const c = getComputedStyle(e);
+      out.push([e.tagName + '.' + String(e.className).slice(0, 60), 'top ' + b.top.toFixed(1) + ' h ' + b.height.toFixed(1), 'scroll ' + e.scrollTop.toFixed(1) + ' ' + e.scrollHeight + '/' + e.clientHeight, c.overflowY, c.position,
+        'prev ' + [...(e.parentElement?.children ?? [])].slice(0, [...(e.parentElement?.children ?? [])].indexOf(e)).map(p => { const r = p.getBoundingClientRect(); return p.tagName + '.' + String(p.className).slice(0, 40) + ':' + r.top.toFixed(0) + '+' + r.height.toFixed(0); }).join(' | ')]);
+    }
+    return out;
+  });
+  for (const [w, h] of [[320, 344], [390, 508], [390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await sleep(700);
+    const was = await chain();
+    const from = Math.round(h * 0.55);
+    for (let pull = 0; pull < 4; pull += 1) {
+      await touch('touchStart', 150, from);
+      for (let step = 1; step <= 10; step += 1) await touch('touchMove', 150 + step * 2, from - step * 14);
+      await touch('touchEnd');
+      await sleep(500);
+    }
+    const now = await chain();
+    console.log('P15 ' + w + 'x' + h + ' HEAD ' + JSON.stringify((was[0] as unknown[])[1]) + ' -> ' + JSON.stringify((now[0] as unknown[])[1]));
+    was.forEach((each, i) => { if (JSON.stringify(each) !== JSON.stringify(now[i]) || w === 320) console.log('P15 ' + w + ' WAS ' + JSON.stringify(each) + '\nP15 ' + w + ' NOW ' + JSON.stringify(now[i])); });
+    await page.reload(); await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 }).catch(() => console.log('P15 no deck after reload'));
+    await sleep(2_000);
+  }
+  throw new Error('probe done');
   await page.setViewportSize({ width: 320, height: 344 });
   await sleep(700);
   const places = () =>
