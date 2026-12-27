@@ -11,7 +11,9 @@ coverageReporter = ["lcov"]
 coverageDir = "coverage/unit"
 coverageSkipTestFiles = true
 # Every unit file shares one process: this puts back what a DOM file leaves (nodes, the WebSocket global).
-preload = ["./scripts/test/unit-real-guard.ts", "./packages/core/kernel/tests/support/offline-guard.ts", "./packages/app/tests/support/dom-leak-guard.ts"]
+# The guard against real waits comes LAST: it refuses by throwing in its afterEach, and Bun then runs no later one, so a clean-up
+# behind it was skipped and the next row found what the refused one left (one real red made a false one).
+preload = ["./packages/core/kernel/tests/support/offline-guard.ts", "./packages/app/tests/support/dom-leak-guard.ts", "./scripts/test/unit-real-guard.ts"]
 # Unit ledger = the domain tier only: every `lib/` directory of a workspace package, at any depth
 # (scripts/ci/coverage-ledger.sh judges only those). tests/** never counts.
 coveragePathIgnorePatterns = [

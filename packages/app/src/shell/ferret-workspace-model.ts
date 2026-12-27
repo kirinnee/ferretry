@@ -48,6 +48,7 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   'ferret-agenda': { label: 'Agenda', rank: 6 },
   queue: { label: 'Queue', rank: 6 },
   'cards-of-ferret': { label: 'Tasks', rank: 6 },
+  'project-side': { label: 'Project', rank: 6 },
   'ferret-info': { label: 'Info', rank: 6 },
   'ferret-runtime': { label: 'Runtime', rank: 6 },
   'ferret-warden': { label: 'Warden', rank: 6 },
@@ -225,7 +226,7 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
   { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
-  { label: 'Work', panels: ['topic', 'ferret-agenda', 'cards-of-ferret', 'queue', 'pack'] },
+  { label: 'Work', panels: ['topic', 'ferret-agenda', 'cards-of-ferret', 'project-side', 'queue', 'pack'] },
   {
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],

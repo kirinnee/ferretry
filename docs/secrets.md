@@ -3314,9 +3314,8 @@ secret ("Per-session scoping" above), and a GitHub token is too strong for that.
   file is out of the seam: ferrets clone and push with `git` and the account's SSH key, never through `gh`.
   - the argv must pass a strict **allow-list of subcommand + flags**, not a deny-list: - `api` (REST or GraphQL on `api.github.com` only; one endpoint) takes only `-X/--method`, `-H/--header`,
     `-f/--raw-field key=value` and `--paginate`. `-F/--field`, `--input`, any argument starting with `@` or
-    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - `pr` (`list view diff checks comment review create edit close reopen merge`), `issue` (`list view create comment edit
-close reopen`), `run` (`list view watch cancel rerun`), `workflow` (`list view`), `repo view`, `release`
-    (`list view`) and `search` (`repos issues prs code commits`) take no flag that names a file or directory
+    containing `=@`, and an endpoint that is not an `api.github.com` path are refused; - every other command is one the table names and holds open
+    (`packages/plugins/git-accounts/contract/gh-acts.ts`, "Ferretry's `gh`" below), and takes no flag that names a file or directory
     (`--body-file`, `-F`, `--notes-file`, `--input`) and no `--hostname`;
   - **`--jq`/`-q` runs only in a separate tokenless formatter**, never in the child holding the token. The daemon strips
     the filter, runs the bound `gh` with `--json` fields (the `api` command already returns JSON), then sends only its
@@ -3678,22 +3677,39 @@ account's **agent socket and git settings**, and only then. One resolver decides
 repository's own account, else the project's first account. A link to an account that no longer exists gives **nothing**
 (never another account). A folder outside every project, or an account with no key Ferretry made, changes nothing.
 
-**The folder above the repositories** (the project's folder is no repository itself, its repositories lie in it; the ownership
-table's line 8a, `packages/plugins/projects/contract/resolver.ts`). A ferret that works there gets the project's account as if it worked
-in one of them: same key, same `gh`, same check of every push, the same question before the default branch.
+**A folder that is no repository itself** (the project's folder above its repositories, a notes folder beside them, an empty project;
+the ownership table's lines 8a and 8b, `packages/plugins/projects/contract/resolver.ts`). What Git gets is fixed when a ferret starts, so the
+folder it starts in decides:
 
-- Only the repositories **below that folder** count, and one that another project owns does not. None below: as before.
-- They must all have **one** account. If they differ, the ferret starts, Git is given **no identity** (what Git gets is fixed at the
-  start, and Ferretry does not guess): `git push`, `git pull`, `git fetch` and `git clone` over GitHub **do not work from there**, a public
-  repository included. One sentence says so, names the repositories and says to start the ferret in the repository's own folder. `gh` is
-  decided anew at every call, so it works inside one of them. The same when the project's list of checkouts was cut short.
-- Git over ssh to **another host** is refused as from inside a linked repository: only the account's host goes through the helper. A
-  ferret above a GitHub and a GitLab repository can therefore no longer reach GitLab over ssh.
-- **Not** for a project with no linked account, nor for the home project (the owner's home folder or above): their ferrets keep the
-  person's own Git setup.
-- **Not reached yet**, and answered as before: a folder with none of the project's repositories below it (a notes folder, an empty
-  project folder, a project whose repositories are only attached from elsewhere), and one whose repositories below all belong to other
-  projects. A ferret there pushes with the person's own Git setup, also into a linked repository it walks to.
+- **One account:** the repositories below the folder all have it, or (none below) all repositories of the project, attached ones
+  included. The ferret gets it as if it worked in one of them: same key, same `gh`, same check of every push, the same question before the
+  default branch. An empty project gives its first account.
+- **Different accounts:** the ferret starts and Ferretry does not guess. Git stays the person's own, but **a push to a linked repository is
+  closed**. One sentence names the repositories and says to start the ferret in the repository's own folder. `gh` is decided anew at every
+  call, so it works inside one of them.
+- **A folder with no account of its own above linked repositories** (a "code" folder; a project whose repositories below belong to other
+  projects): the same, a push to a linked repository is closed, everything else stays as it is.
+- Git over ssh to **another host** is refused in the first case, as from inside a linked repository: only the account's host goes through
+  the helper.
+- **Not** for a project with no linked account, for the home project, nor in the home folder itself or above: Git there stays the person's own.
+  The same for any folder outside every linked project with no linked repository below it. A ferret there pushes as the person, also
+  into a linked repository it walks to.
+
+**How a push is closed** (`daemon/lib/closed-pushes.ts`): the ferret's Git reads one more settings file, which sends a push to any repository
+linked on this computer to a path that cannot exist, `/dev/null/start-this-ferret-in-the-own-folder-of/OWNER/NAME`. It fails at once, before a
+program or the network is asked. The person's own Git settings stay and count as before. The file is written at a start and when a project changes, so a
+repository linked later is closed too. More than about 200 linked repositories: no identity instead, and the ferret is told that `git push`, `pull`, `fetch` and
+`clone` over GitHub do not work there, a public repository included; a ferret that runs already keeps the list it had. A repository the scan of its
+project never listed (it stops at 50 repositories, at its folder limit and at its time) is not known, so it is not closed.
+**The file gone or broken while a ferret runs:** nothing opens. The start itself forbids Git ssh and https, and only the file allows them again
+(as the person has them), so without it every push and fetch ends with `transport 'ssh' not allowed`; a broken file ends every Git command with
+`bad config line`. The ferret is told what that means. The next start, or the next change of a project, writes the file again.
+It stops a **mistake**, not a program that means to get round it. Not caught: a remote with a `pushurl` of its own, an address with a
+name or token in it (such text is never written down), other capital letters or an extra slash, rare spellings without `.git` (`github.com:`, `http://`, port 443), an
+`insteadOf` in the repository's own settings or in an `includeIf` of the person's, and a repository of a linked project on another host than GitHub. Closed too much: a repository called `app.git…` beside a linked `app` (names with `.github`, `.gitlab`
+and `.gitops` are not), and, when the person's own settings put a token into the address, every name that begins with a linked one.
+Ferretry's `gh` has no account in such a "code" folder, as everywhere outside a linked project: it says so and does nothing.
+
 - A ferret that runs already keeps what it was given. Restart it to get the account.
 
 - **What the pane gets** (a `pane-env` launch part, `core/ferrets`' seam; plain names and paths, never a value read
@@ -3748,7 +3764,7 @@ an ssh agent socket a login set stays in the environment (ignored by `IdentityAg
 holds the person's OWN key is not blocked: it was never Ferretry's. An account with no key Ferretry made (none, or the
 person's own) is launched exactly as before and gets no sentence. Only the unavailable-key case changes the
 environment. A served push key sets both `core.sshCommand` and `GIT_SSH_COMMAND`, so a login's own command cannot
-accidentally bypass the helper. Projects without a connected account, and plain folders with no repository of the project below them, keep their own Git setup,
+accidentally bypass the helper. Projects without a connected account, and plain folders outside every linked project, keep their own Git setup (a push to a linked repository apart, above),
 unchecked, until setup.
 
 P7 closes the linked-account gap by giving every linked project a Ferretry SSH key at link time and removing own-key
@@ -3787,26 +3803,25 @@ account's token"). The token is never in the ferret's environment, never in a re
   accounts, and `gh` works inside one or with `-R`. `gh pr create` needs `--head <branch>` (the client fills it), and a folder the project has not scanned
   needs `-R`.
 
-**The policy** (`gh-policy.ts`, pure) is an allow-list of commands and subcommands in front of the seam, and it says what
-to do instead:
+**The policy** (`gh-policy.ts`, pure) stands in front of the seam and says what to do instead:
 
-| Form                                                                                                                                                                      | Answer points to                                                     |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `auth` (anything but `auth status`), `auth status -t/--show-token`                                                                                                        | "Ferretry's gh never shows its token"                                |
-| `auth status`                                                                                                                                                             | answered by the daemon from the account record; no run               |
-| `--version`, `help`, `--help` anywhere                                                                                                                                    | bound gh runs without a token or linked account, with empty config   |
-| `config` (any)                                                                                                                                                            | nothing to configure                                                 |
-| `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                                                                                                   | not available                                                        |
-| `pr checkout`/`co`, `repo clone`/`sync`, `repo fork --clone`, `repo create --source/--push`, `gist clone`, `issue develop --checkout`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
-| `--hostname` (any)                                                                                                                                                        | github.com only                                                      |
-| `--body-file`, `-F`, `--notes-file`, `--input`                                                                                                                            | pass the text itself                                                 |
-| `--jq`/`-q` (including `--jq=…`, `-q…`)                                                                                                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
-| `--template`/`-T`                                                                                                                                                         | use --jq instead                                                     |
-| `pr create` without `--head`, or with `--fill`                                                                                                                            | give `--head`, `--title`, `--body`                                   |
+| Form                                                                                      | Answer points to                                                     |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `auth` (anything but `auth status`), `auth status -t/--show-token`                        | "Ferretry's gh never shows its token"                                |
+| `auth status`                                                                             | answered by the daemon from the account record; no run               |
+| `--version`, `help`, `--help` anywhere                                                    | bound gh runs without a token or linked account, with empty config   |
+| `config` (any)                                                                            | nothing to configure                                                 |
+| `extension`/`ext`, `alias`, `codespace`/`cs`, an unknown top-level name                   | not available                                                        |
+| `pr checkout`/`co`, `repo clone`/`sync`, `gist clone`, `run download`, `release download` | "use git: `git fetch origin pull/12/head:pr-12 && git switch pr-12`" |
+| `--hostname` (any)                                                                        | github.com only                                                      |
+| `--body-file`, `-F` with `pr` and `issue`                                                 | read on the ferret’s side and sent as text                           |
+| any other `--body-file`, `-F`, `--notes-file`, `--input`                                  | pass the text itself                                                 |
+| `--jq`/`-q` (including `--jq=…`, `-q…`)                                                   | separate bound jq/gojq; empty environment; JSON stdin only           |
+| `--template`/`-T`                                                                         | use --jq instead                                                     |
+| `pr create` without `--head`, or with `--fill`                                            | give `--head`, `--title`, `--body`                                   |
 
-**The seam stays the authority.** `GitAccountsApi.run` (B1) has its own, narrower allow-list, reviewed on its own, and
-every call that passes here must pass there too, so **the effective surface is the intersection**. Its sentence is passed
-on when it refuses. B9 widens nothing under it; widening it needs a lead decision and a security review of its own.
+**The seam stays the authority.** `GitAccountsApi.run` (B1) checks every call again, the commands by the same table and the flags by its own
+rule; its sentence is passed on when it refuses. Opening a row needs a security review of its own.
 
 Bounds: 120 s per stage (gh and any tokenless formatter; a followed run, `run watch` or `pr checks --watch`, gets the seam's 300 s ceiling); at most 4 runs at
 once per ferret (including help/version, even with no linked account); **4 MiB per stream, enforced where the output is read**: the seam runs `gh` through the kernel's
@@ -3851,11 +3866,21 @@ host's own `gh` sign-in being used by ferrets; a repository's own git config or 
   gets that project's account for its own folder. Ferretry does not claim a ferret cannot use another project's
   account: it claims a ferret cannot pick one by naming a path other than its own work folder's.
 
-**GAP — what the plan wanted and the seam still refuses.** No stdin and no file slots (`--body-file`, `-F`, `--input`,
-`release upload`, `gist create` from files); no `repo create|edit|fork`, `secret`, `variable`, `label`, `cache`, `ruleset`,
-`gist`, `project`, `org`, `browse`, `status`, `pr ready|status`, `workflow run|enable|disable`, `release create|edit|delete`,
-`issue delete|lock|pin|transfer|develop`: they pass the policy above and are then refused by the seam with its
-sentence. Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
+**One table says what a ferret may do on GitHub** (`packages/plugins/git-accounts/contract/gh-acts.ts`): every command and every REST write has a
+row, and the sentences, the seam and the project fence ask the same table, so `gh api` follows the row of the command, reading and writing. A
+GraphQL query can ask for everything at once, so it needs every row that looks. Of headers a ferret sends `Accept`, `X-GitHub-Api-Version` and
+`If-None-Match` only. **What no row names is
+refused**: a command a later `gh` adds, an unknown path, a GraphQL mutation, commit statuses and check results. Open by itself: pull requests, issues
+and CI as before, marking a draft as ready, updating a branch, labels, pin and lock, and all reading (variables, the NAMES of secrets, workflows, rules,
+caches, gists and projects too). Closed until the person can choose (Off, Ask me, On): starting a workflow, releases, a new repository, setting a variable or a
+secret, deleting, gists and GitHub projects; the refusal names the row. Never: the token, `gh`'s config, extensions, aliases.
+**Updating a branch** writes the pull request's own branch, so it is read right before: a branch in another repository is refused, and one that is its
+repository's default branch is a push to it, which only the person lets through; GitHub gets the commit that was read and updates no other. **A text from a file** (`--body-file`, or `-` for standard input, up
+to 65,536 characters) is read by the ferret's own process with its own rights and sent as text; the daemon opens no file a ferret names. A command
+that holds a value of the Vault is refused, wherever in it the value stands. **GAP:** `gh pr close --delete-branch` deletes a branch and is open, as a
+`git push --delete` is.
+
+Followed runs are capped at the seam's 5 minutes, not 15. The repository comes from the last scan, so a folder
 whose remote changed since reads the old one until Projects rescans.
 
 ### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
@@ -4049,9 +4074,9 @@ the pane. It prints the variable's NAME and never a value.
   and no token, so it can do nothing as the account; it can still use the _host's_ `gh` sign-in if the host's `gh` reads
   a token from somewhere Ferretry does not set (`GH_TOKEN` exported by a login or a shell rc). Ferretry cannot stop a
   process of the same user from reading the user's own files; `fy gh-doctor` says when it happens.
-- **GAP: no stdin and no files.** `fy gh` sends the argument list and the folder only. B9's seam refuses every flag that
-  reads a local file, so there is nothing to send them to (`--body-file`, `-F`, `--input`, `-` for stdin): pass the text
-  itself.
+- **Files.** `fy gh` sends the argument list and the folder only. The text of a `--body-file` is read by `fy gh` itself, from the checkout the
+  ferret stands in (never a whole home folder) or a temp folder (a link in either is refused) or standard input, and sent as an argument: a guard against a slip, not a wall. Every
+  other flag that reads a local file is refused.
 - **The client must be discoverable in a trusted install.** Discovery runs no client and excludes
   state-home folders. The installed client is pinned to its real path and rechecked before exec. A missing or
   untrusted client refuses linked launches; the next launch tries again. **GAP:** the shim itself remains a same-user file,

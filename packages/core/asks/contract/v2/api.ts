@@ -17,6 +17,7 @@ import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { RulesRead } from '../rules.ts';
 import type { AgendaRaise } from './item-page.ts';
 import type { OwnerDecision } from './questions.ts';
+import type { OpenTaskLinks } from './task-link.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
 import type { EndReason, RequestEnded } from './requests.ts';
@@ -31,12 +32,13 @@ import type {
 } from './topics.ts';
 
 /**
- * The five routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
+ * The six routes of the topic object (`/v1/topics…`). The Topics plugin declares and mounts them; the handlers are Asks' own
  * (they act through the one service that holds the stored rows), so they reach the plugin through the view {@link AsksApiV2.topicRoutes}.
  */
 export const TOPIC_ROUTE_KEYS = [
   'POST /v1/topics',
   'GET /v1/topics',
+  'GET /v1/topic-overview',
   'GET /v1/topics/:id',
   'GET /v1/topics/:id/previous',
   'PUT /v1/topics/:id',
@@ -196,6 +198,15 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /**
+   * ONE read of every open agenda an agent raised, as (question, task) pairs with their mark (`markOf`), `limit` at a time after the
+   * pair last read (`undefined` starts; `next` says where to go on). Read-only; no document or word is handed out. Absent on an older Asks:
+   * the caller then reads only the asks ABOUT a task, as before.
+   */
+  openTaskLinks?(
+    after: { readonly id: number; readonly task: string } | undefined,
+    limit: number,
+  ): Promise<OpenTaskLinks>;
   /** Whether work waits on this ask: an open item of a plugin's in which the owner decides about a task. `undefined` for every other ask. */
   decisionOf?(ref: AskRef): Promise<OwnerDecision | undefined>;
   /**

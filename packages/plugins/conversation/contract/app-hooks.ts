@@ -140,6 +140,18 @@ export interface ConversationFollowFerret {
   ) => () => void;
 }
 
+/**
+ * `conversation.keep-words`: put words at the END of a ferret's own unsent words, whether or not its box is drawn yet. The
+ * box of a chat that is only now opening may read its saved draft a moment AFTER it is drawn; the words are remembered until
+ * the box has had its answer, so neither the person's half-written message nor the words is lost. Never sends. Plain
+ * words only (no files); the caller names the ferret, the shell names the machine.
+ */
+export const CONVERSATION_KEEP_WORDS_HOOK = 'conversation.keep-words' as const;
+
+export interface ConversationKeepWords {
+  readonly keep: (ferret: string, words: string) => void;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /**
@@ -240,6 +252,8 @@ export const CONVERSATION_APP_HOOKS = {
 export const CONVERSATION_PROVIDED_APP_HOOKS = {
   [CONVERSATION_ADD_TO_CHAT_HOOK]: (value: unknown): value is ConversationAddToChat =>
     isRecord(value) && typeof value.add === 'function',
+  [CONVERSATION_KEEP_WORDS_HOOK]: (value: unknown): value is ConversationKeepWords =>
+    isRecord(value) && typeof value.keep === 'function',
   [CONVERSATION_DEVICE_OUTBOX_HOOK]: (value: unknown): value is ConversationDeviceOutbox =>
     isRecord(value) && typeof value.subscribe === 'function' && typeof value.entries === 'function',
   [CONVERSATION_ENQUEUE_SEND_HOOK]: (value: unknown): value is ConversationEnqueueSend =>

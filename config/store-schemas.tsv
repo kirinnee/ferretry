@@ -18,6 +18,7 @@ acp:children/*.json	json	1	0	bd41bef5474a3a586624097adc614374afdfea6022bd46a6e1e
 acp:harness-entries.json	json	1	0	8449ac32590283b9af59895306c45a8271e9ebced606921034c4543eadf0bc09	initial
 acp:highseq/*.json	json	1	0	22ceedc081ed8380c09bebb354a30eaae6a666b4a52f21ab4a2369e5a9d95944	initial
 acp:pending/*.json	json	1	0	3e719f1be5bde58d7ac656236c4bd1d3774f4e6f1412aaa77eea653f6e648350	initial
+acp:runs/*.json	json	1	0	53edb279bbfd4937afe7c076fae6a380592c37c9bc2083bbcfa16fe83852bae6	initial
 acp:tool-ids/*.json	json	1	0	ddf50fb452218619d62df361e406e96179d8b08bb4b0ccfb1389de55ebafffa1	initial
 acp:transcripts/*.jsonl	jsonl	1	0	b1a0930f784288eb5f9b7e8426c7dbb27508117824ab465e3164e6181c77176e	initial
 agenda:buzzes.jsonl	jsonl	1	0	54ad4100dce68434ccddead8a8814cc85e4ce5c326f4009b6a94f500d880ab8d	initial
@@ -95,6 +96,7 @@ ferrets:*/launch-basis.json	json	1	0	716f327034f51bbb6e480ffd2e429d2634ce2399eb1
 ferrets:*/launch-environment.json	json	1	0	39d54044f09b688c8008aa2acff76411b8815103de0fef929e17f4508c21803d	initial
 ferrets:*/launch-record.json	json	1	0	d0f1e11061bfab4cc923de1f7b23ef81c78f25bdd1a696213dcb1539a57fb884	initial
 ferrets:*/launch-references.json	json	1	0	e1685309752b1099b4ef7360133bb9ffb7d3c2faf816df3b53020c09509bf0d6	initial
+ferrets:*/over-asked.json	json	1	0	cc50a191ffa0d96c5e93c86d3e6ac6a38a523c1bbe3ab3a4e82ae636cf3bffbf	initial
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
@@ -181,7 +183,7 @@ projects:settings-proposals.json	json	1	0	fee3c9b70a3fd97a3052f312ef455d47af1f20
 projects:suggestions.json	json	1	0	0509e55f7c55e625d87c66c2df46def1503c0a112fa2580ab84fd1ddd6194515	initial
 proxies:filings.json	json	1	0	d151adeb57b1f3892ba0ceee36999a0446405682289b27fad02b6062dbb1edd2	initial
 proxies:forwarder.json	json	1	0	04e948fb635bbf19a23f9adaa179d71dd78d0ce63efd3abbb8fd0082b30fec15	initial
-pulls:watch/*.json	json	1	0	f46ad845e1a1d646f3b5cbe02bd62809cd0f7120f3b4ec5e3f3c06249478231d	initial
+pulls:watch/*.json	json	2	0	f03b91ada3ff90d07430a40f110905350436bede7934c95f5bfe6e9099bb753c	step 1→2
 pulls:webhooks.json	json	1	0	194f3798ac2e4c9662abdb6773d9357b79f87c00987caad4ef4861fff1a6b4aa	initial
 registry-mcp:cache-head.json	json	1	0	1a0efa385304629dbdb3565297f30a4c3699f5e2173c27685bfaaf0e994d03a6	initial
 registry-mcp:cache/*.json	json	1	0	d2ccab417e2e9a579aadecf7add29a9ca863b138ae11806b11a7ece66b2af666	initial

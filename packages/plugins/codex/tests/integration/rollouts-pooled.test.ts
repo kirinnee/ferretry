@@ -173,6 +173,21 @@ describe('Codex rollouts through the shared pool', () => {
     expect(readable(w.pool('history.jsonl'))).toBe(false);
   });
 
+  test('a sub-agent’s rollout is found in the pool by its id, for the reader of what runs in the background', async () => {
+    const w = await world();
+    await w.pooled();
+    await w.rollouts.launched(w.specOf('f1'));
+    const own = `${header(A, w.agent('f1'))}${said('own')}`;
+    const sub = `${header(B, '/elsewhere')}${said('sub')}`;
+    await w.write('f1', nameOf(A), own);
+    await w.write('f1', nameOf(B), sub);
+    const read = await w.rollouts.rolloutReader('f1' as FerretId);
+
+    expect(await read?.main()).toBe(own);
+    expect(await read?.child(B)).toBe(sub);
+    expect(await read?.child(C)).toBeUndefined();
+  });
+
   test('a rollout that existed before the launch, even one carrying the marker, is the baseline and not this launch’s', async () => {
     const w = await world();
     await w.pooled();

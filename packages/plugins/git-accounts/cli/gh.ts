@@ -4,13 +4,15 @@
  * stdout, stderr and `gh`'s own exit code. The daemon alone decides (account, repository, which commands run); there is no
  * second policy here, so nothing here can widen it.
  *
- * What it does NOT send: stdin and files the argv names. B9's run seam refuses every flag that reads a local file, so
- * there is nothing to send them to (a declared GAP, docs/secrets.md "Ferretry's gh").
+ * What it does NOT send: a file's name for the daemon to open. A `--body-file` is read here and sent as text (`gh-text.ts`); every other flag
+ * that reads a local file is refused (docs/secrets.md "Ferretry's gh").
  */
 import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
-import { isRegularFile } from './adapters/regular-file.ts';
+import { isLink, isRegularFile, liesIn } from './adapters/regular-file.ts';
+import { withFileTexts } from './gh-text.ts';
+import { MAX_CLIMB, ownFile } from './own-file.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -83,9 +85,12 @@ const MAX_GIT_TEXT = 4096;
  */
 export interface GhPorts {
   readonly isRegularFile: (path: string) => Promise<boolean>;
+  /** Whether a path itself is a link: the text of a file that one leads to is not sent. */
+  readonly isLink: (path: string) => Promise<boolean>;
+  readonly liesIn: (path: string, folder: string) => Promise<boolean>;
 }
 
-const REAL_PORTS: GhPorts = { isRegularFile };
+const REAL_PORTS: GhPorts = { isRegularFile, isLink, liesIn };
 
 /** `path` read as text (at most {@link MAX_GIT_TEXT} bytes), or `''` when it is not a regular file or cannot be read. */
 const gitText = async (
@@ -117,7 +122,7 @@ async function withHead(
   if (argv[0] !== 'pr' || argv[1] !== 'create' || NAMES_HEAD(argv)) return argv;
   if (files.exists === undefined || files.readText === undefined) return argv;
   let folder = cwd;
-  for (let up = 0; up < 8; up += 1) {
+  for (let up = 0; up < MAX_CLIMB; up += 1) {
     const dot = `${folder === '/' ? '' : folder}/.git`;
     if (await files.exists(`${dot}/HEAD`)) {
       const branch = await branchIn(`${dot}/HEAD`, files, ports);
@@ -157,7 +162,29 @@ export function ghVerbs(
         io.err("Ferretry's gh could not tell which folder you are in, so it cannot choose an account.\n");
         return FAILED;
       }
-      const argv = await withHead(typedArgv, cwd, context, ports);
+      const shell = context.readEnvironment?.(['HOME', 'TMPDIR']) ?? {};
+      const home = nonEmpty(shell['HOME']);
+      const texts = await withFileTexts(typedArgv, cwd, {
+        ownFile:
+          home === undefined
+            ? undefined
+            : async path =>
+                await ownFile(path, cwd, {
+                  ...ports,
+                  exists: async at => (await context.exists?.(at)) ?? false,
+                  home,
+                  temp: nonEmpty(shell['TMPDIR']),
+                }),
+        readText: async (path, limit) => {
+          if (context.readText === undefined) throw new Error('no reader');
+          return await context.readText(path, limit);
+        },
+      });
+      if ('refused' in texts) {
+        io.err(`${texts.refused}\n`);
+        return USAGE;
+      }
+      const argv = await withHead(texts.argv, cwd, context, ports);
       const answer = await endpointsClient(GitGhEndpoints, client).run({
         body: { argv: [...argv], cwd, ...(account === undefined ? {} : { account }) },
         timeoutMs: GH_REQUEST_MS,

@@ -50,7 +50,7 @@ export const JobAttachments = defineState({
 });
 
 /**
- * Held pipes (docs/security/held-pipes-same-user.md): `<ferret>/{in,out.jsonl,err.log,pid,start,exit,lock}`. The pipe and the
+ * Held pipes (docs/security/held-pipes-same-user.md): `<ferret>/<generation>/{in,out.jsonl,pid,start,exit,format,seen,ended,erased}`. The pipe and the
  * folder are made by the daemon; the shell in the pane writes the rest.
  */
 export const HeldPipeFolders = defineState({
@@ -718,9 +718,8 @@ export default definePlugin({
       'ps',
       'stty',
       'getent',
-      /** Held pipes: `mkfifo` makes the pipe, `flock` execs the one cancellable writer (docs/security/held-pipes-same-user.md). */
+      /** Held pipes: `mkfifo` makes the pipe (docs/security/held-pipes-same-user.md); the writer lives in the daemon, so no `flock`. */
       'mkfifo',
-      'flock',
       'lsof',
       '/usr/bin/dscl',
     ],

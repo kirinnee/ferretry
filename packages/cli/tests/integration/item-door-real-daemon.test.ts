@@ -34,6 +34,7 @@ const FILE = `newTopic: Garden shed
 title: Three jobs on the frame
 type: todo
 about: The frame needs three jobs.
+context: The shed in the garden is being built. Its base stands, the frame comes next.
 where: The base is level.
 need: Tick them as you finish.
 tabs: not-needed

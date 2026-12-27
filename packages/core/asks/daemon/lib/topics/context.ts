@@ -30,6 +30,10 @@ export interface TopicsServiceDeps {
    * comes back archived with an open item on it.
    */
   readonly topicsLive?: () => boolean;
+  /** Whether a ferret was started by another (its question rests on its lead, never the owner: {@link markOf}). ABSENT: nobody is a helper. */
+  /** Every known secret value replaced by its marker, for text that leaves in a list (the same masking Find applies). ABSENT: nothing to mask. */
+  readonly mask?: (texts: readonly string[]) => Promise<readonly string[]>;
+  readonly isHelper?: (ferret: string) => Promise<boolean>;
 }
 
 export interface TopicsContext {

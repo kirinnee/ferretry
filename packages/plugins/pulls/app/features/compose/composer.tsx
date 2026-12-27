@@ -23,6 +23,11 @@ export function Composer({
   title,
   autoFocus = false,
   onPosted,
+  onSending,
+  onFailed,
+  onUnknown,
+  clearsItself,
+  kept,
   onClose,
   closeLabel = 'Close',
   blocked,
@@ -36,6 +41,18 @@ export function Composer({
   readonly autoFocus?: boolean;
   /** The post is on GitHub (the draft has been cleared). */
   readonly onPosted?: () => void;
+  readonly onSending?: (() => void) | undefined;
+  readonly onFailed?: ((message: string) => void) | undefined;
+  readonly onUnknown?: (() => void) | undefined;
+  /** The owner of the words empties them itself when GitHub says yes (it knows what was sent): the box does not. */
+  readonly clearsItself?: boolean | undefined;
+  /**
+   * What the store remembers of an earlier send of these words (the page was away): the doubt or GitHub's reason is said HERE, inside
+   * the open box over its button, never only on the page behind it (a phone's box covers the page).
+   */
+  readonly kept?:
+    | { readonly unsure: boolean; readonly failure: string | undefined; readonly onClear: () => void }
+    | undefined;
   readonly onClose?: () => void;
   readonly closeLabel?: string;
   /** Why this cannot be posted as it stands (the lines were picked on an older commit): said, and the button is off. */
@@ -50,8 +67,11 @@ export function Composer({
     onChanged: changed,
     onThreadsChanged: reloadThreads,
     onAccountChanged: recheckPoster,
+    ...(onSending === undefined ? {} : { onSending }),
+    ...(onFailed === undefined ? {} : { onFailed }),
+    ...(onUnknown === undefined ? {} : { onUnknown }),
     onPosted: () => {
-      onChange('');
+      if (clearsItself !== true) onChange('');
       // The next thing to see is the empty box to write in, not an empty preview.
       setPreview(false);
       onPosted?.();
@@ -59,16 +79,32 @@ export function Composer({
   });
   const box = useRef<HTMLTextAreaElement>(null);
   // Opened by a person's press, so the box takes the cursor: they came here to type.
+  // With a doubt or a reason standing the person reads first: no cursor, so no keyboard that shrinks the window over it.
+  const readFirst = kept?.unsure === true || kept?.failure !== undefined;
   useEffect(() => {
-    if (autoFocus) box.current?.focus();
-  }, [autoFocus]);
+    if (autoFocus && !readFirst) box.current?.focus();
+  }, [autoFocus, readFirst]);
   // Only an https://github.com address is ever a link (the same check every other link here goes through).
   const source = safeGithubUrl(pullUrl) ?? 'https://github.com/';
   const length = value.length;
   const over = length > MAX_POST_BODY;
   const blank = value.trim() === '';
   const busy = phase.status === 'posting';
-  const ready = login !== undefined && login !== null && !blank && !over && !busy && blocked === undefined;
+  // WITH A DOUBT STANDING (an answer not known) the one button that posts is "It is not there: post again" in the block; the ordinary
+  // one is off, so a person who scrolls past the block cannot press the other (a wrong act, in public).
+  const doubt = kept?.unsure === true || phase.status === 'unknown';
+  const canSend = login !== undefined && login !== null && !blank && !over && !busy && blocked === undefined;
+  const ready = canSend && !doubt;
+  // A box taller than its window (a phone with the keyboard up): the doubt is brought into view, from its top, when it appears.
+  const doubtBlock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (doubt) doubtBlock.current?.scrollIntoView?.({ block: 'start' });
+  }, [doubt]);
+  const sendAgain = (): void => {
+    kept?.onClear();
+    postAgain();
+    void post(value);
+  };
   const posted = phase.status === 'posted' ? safeGithubUrl(phase.answer.url ?? '') : undefined;
 
   const change = (next: string): void => {
@@ -103,6 +139,44 @@ export function Composer({
           )}
         </span>
       </header>
+      {doubt && (
+        <div
+          ref={doubtBlock}
+          className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
+          data-compose-unknown={phase.status === 'unknown' ? '' : 'kept'}
+          role="status"
+        >
+          <p className="m-0 flex items-start gap-xs font-semibold">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
+            <span>
+              {phase.status !== 'unknown'
+                ? 'Not sure this was posted: GitHub did not answer. If your comment is not on the thread, post it again.'
+                : phase.check === 'reading'
+                  ? 'Not sure this was posted: GitHub did not answer. Reading the thread again to see…'
+                  : phase.check === 'read'
+                    ? 'Not sure this was posted: GitHub did not answer. The thread has been read again; if your comment is not there, post it again.'
+                    : 'Not sure this was posted: GitHub did not answer, and the thread could not be read again. Look on GitHub, or read it again.'}
+            </span>
+          </p>
+          <span className="flex flex-wrap gap-xs">
+            {(phase.status !== 'unknown' || phase.check === 'read') && (
+              <Button disabled={!canSend} onClick={sendAgain} size="sm" type="button" variant="primary">
+                It is not there: post again
+              </Button>
+            )}
+            {phase.status === 'unknown' && phase.check === 'unread' && (
+              <ActionButton onAction={check} size="sm" type="button">
+                Read the thread again
+              </ActionButton>
+            )}
+          </span>
+        </div>
+      )}
+      {kept?.failure !== undefined && phase.status === 'idle' && (
+        <p className="m-0 text-err" data-compose-failed="kept" role="alert">
+          {kept.failure}
+        </p>
+      )}
       {preview ? (
         <div className="min-h-[7.5rem] rounded-panel border border-border-soft p-panel" data-compose-preview="">
           {blank ? (
@@ -156,36 +230,6 @@ export function Composer({
             >
               Post anyway
             </Button>
-          </span>
-        </div>
-      )}
-      {phase.status === 'unknown' && (
-        <div
-          className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
-          data-compose-unknown=""
-          role="status"
-        >
-          <p className="m-0 flex items-start gap-xs font-semibold">
-            <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
-            <span>
-              {phase.check === 'reading'
-                ? 'Not sure this was posted: GitHub did not answer. Reading the thread again to see…'
-                : phase.check === 'read'
-                  ? 'Not sure this was posted: GitHub did not answer. The thread has been read again; if your comment is not there, post it again.'
-                  : 'Not sure this was posted: GitHub did not answer, and the thread could not be read again. Look on GitHub, or read it again.'}
-            </span>
-          </p>
-          <span className="flex flex-wrap gap-xs">
-            {phase.check === 'read' && (
-              <Button disabled={blocked !== undefined} onClick={postAgain} size="sm" type="button">
-                It is not there: post again
-              </Button>
-            )}
-            {phase.check === 'unread' && (
-              <ActionButton onAction={check} size="sm" type="button">
-                Read the thread again
-              </ActionButton>
-            )}
           </span>
         </div>
       )}

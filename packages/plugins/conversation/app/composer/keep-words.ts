@@ -16,8 +16,8 @@ import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 import { addToLeftCopy } from './use-shared-draft.ts';
 
 /** What the words become when put after `now`: one space between them unless there is a break already. */
-const appendedWords = (now: string, words: string): string =>
-  now.trim() === '' ? words : `${now}${/\s$/.test(now) ? '' : ' '}${words}`;
+const appendedWords = (now: string, words: string, apart = false): string =>
+  now.trim() === '' ? words : apart ? `${now.trimEnd()}\n\n${words}` : `${now}${/\s$/.test(now) ? '' : ' '}${words}`;
 
 /** Whether `words` already stand at the END of `text`, as whole words ("yes" does not end "yesterday", "no" is not in "know"). */
 const endsWithWords = (text: string, words: string): boolean => {
@@ -35,11 +35,13 @@ export const keepWords = (
   store: Pick<DaemonDraftStore, 'load' | 'save'>,
   scope: DaemonFerretScope,
   words: string,
+  /** The words stand on their own lines, a blank line behind what is there (not one space): a path and its quote. */
+  apart = false,
 ): string => {
   if (words.trim() === '') return store.load(scope);
   const box = shownBoxFor(scope);
   const now = box?.read() ?? store.load(scope);
-  const text = appendedWords(now, words);
+  const text = appendedWords(now, words, apart);
   store.save(scope, text);
   box?.write(text);
   const key = daemonFerretKey(scope);
@@ -49,7 +51,8 @@ export const keepWords = (
   if (box === undefined) addToLeftCopy(scope, now, text);
   const before = late.get(key);
   late.set(key, {
-    words: appendedWords(before?.words ?? '', words),
+    words: appendedWords(before?.words ?? '', words, apart),
+    apart: before?.apart === true || apart,
     before: before?.before ?? now,
     shown: box === undefined ? undefined : text,
   });
@@ -76,6 +79,6 @@ export const useLateWords = (
       return;
     }
     late.delete(key);
-    if (!endsWithWords(draft, kept.words)) setDraft(appendedWords(draft, kept.words));
+    if (!endsWithWords(draft, kept.words)) setDraft(appendedWords(draft, kept.words, kept.apart === true));
   }, [contact, draft, key, setDraft]);
 };

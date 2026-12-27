@@ -38,7 +38,31 @@ export function ReviewSheet({
   onClose,
   headSha,
   onSubmitted,
+  onSending,
+  onFailed,
+  onUnknown,
+  held,
+  words,
+  kept,
 }: {
+  /** The doubt or the reason of an earlier send, said inside the sheet (kept-words.ts). */
+  readonly kept?:
+    | { readonly unsure: boolean; readonly failure: string | undefined; readonly onClear: () => void }
+    | undefined;
+  readonly onUnknown?: (() => void) | undefined;
+  /** The summary and verdict, kept by their owner (kept-words.ts) so they outlive this sheet; without it the sheet keeps its own. */
+  readonly words?:
+    | {
+        readonly body: string;
+        readonly event: ReviewEvent;
+        readonly set: (next: { body?: string; event?: ReviewEvent }) => void;
+      }
+    | undefined;
+  /** The send starts / was refused: the dock keeps the words by this (kept-words.ts). */
+  readonly onSending?: (() => void) | undefined;
+  readonly onFailed?: ((message: string) => void) | undefined;
+  /** A review of this PR is on its way (sent before the page was left): no second Send, and it says so. */
+  readonly held?: string | undefined;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly headSha: string;
@@ -47,8 +71,12 @@ export function ReviewSheet({
 }) {
   const { client, address, poster, recheckPoster, changed, reloadThreads, author, pending, removePending } =
     useCompose();
-  const [event, setEvent] = useState<ReviewEvent>('COMMENT');
-  const [body, setBody] = useState('');
+  const [ownEvent, setOwnEvent] = useState<ReviewEvent>('COMMENT');
+  const [ownBody, setOwnBody] = useState('');
+  const event = words?.event ?? ownEvent;
+  const body = words?.body ?? ownBody;
+  const setEvent = (next: ReviewEvent): void => (words === undefined ? setOwnEvent(next) : words.set({ event: next }));
+  const setBody = (next: string): void => (words === undefined ? setOwnBody(next) : words.set({ body: next }));
   const login = poster === undefined || poster === null ? poster : poster.login;
   const own = typeof login === 'string' && author !== '' && author.toLowerCase() === login.toLowerCase();
   const stale = staleEntries(pending, headSha);
@@ -65,9 +93,15 @@ export function ReviewSheet({
     onChanged: changed,
     onThreadsChanged: reloadThreads,
     onAccountChanged: recheckPoster,
+    ...(onSending === undefined ? {} : { onSending }),
+    ...(onFailed === undefined ? {} : { onFailed }),
+    ...(onUnknown === undefined ? {} : { onUnknown }),
     onPosted: () => {
-      setBody('');
-      setEvent('COMMENT');
+      // With kept words their owner spends what was sent; a sheet that keeps its own empties it.
+      if (words === undefined) {
+        setOwnBody('');
+        setOwnEvent('COMMENT');
+      }
       onSubmitted();
     },
   });
@@ -76,13 +110,22 @@ export function ReviewSheet({
   const over = body.length > MAX_POST_BODY;
   // GitHub requires a summary for a comment and a change request; only an approval may go without one.
   const hasWords = body.trim() !== '';
-  const ready =
+  const canSend =
     login !== undefined &&
     login !== null &&
     !busy &&
+    held === undefined &&
     !over &&
     stale.length === 0 &&
     (verdict === 'APPROVE' || hasWords);
+  // With a doubt standing, "It is not there: send again" is the one button that sends (see the comment box).
+  const doubt = kept?.unsure === true || phase.status === 'unknown';
+  const ready = canSend && !doubt;
+  const sendAgain = (): void => {
+    kept?.onClear();
+    postAgain();
+    void post(body);
+  };
   const link = phase.status === 'posted' ? safeGithubUrl(phase.answer.url ?? '') : undefined;
 
   const change = (next: string): void => {
@@ -100,6 +143,48 @@ export function ReviewSheet({
     >
       <section className="grid gap-sm p-panel font-ui" data-review-sheet="">
         <h2 className="m-0 text-ui font-semibold text-fg">Review this pull request</h2>
+        {doubt && (
+          <div
+            className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
+            data-review-unknown={phase.status === 'unknown' ? '' : 'kept'}
+            role="status"
+          >
+            <p className="m-0 flex items-start gap-xs font-semibold">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
+              <span>
+                {phase.status !== 'unknown'
+                  ? 'Not sure this was sent: GitHub did not answer. If your review is not on the pull request, send it again.'
+                  : phase.check === 'reading'
+                    ? 'Not sure this was sent: GitHub did not answer. Reading the pull request again to see…'
+                    : phase.check === 'read'
+                      ? 'Not sure this was sent: GitHub did not answer. The pull request has been read again; if your review is not there, send it again.'
+                      : 'Not sure this was sent: GitHub did not answer, and the pull request could not be read again. Look on GitHub, or read it again.'}
+              </span>
+            </p>
+            <span className="flex flex-wrap gap-xs">
+              {(phase.status !== 'unknown' || phase.check === 'read') && (
+                <Button disabled={!canSend} onClick={sendAgain} size="sm" type="button" variant="primary">
+                  It is not there: send again
+                </Button>
+              )}
+              {phase.status === 'unknown' && phase.check === 'unread' && (
+                <ActionButton onAction={check} size="sm" type="button">
+                  Read it again
+                </ActionButton>
+              )}
+            </span>
+          </div>
+        )}
+        {kept?.failure !== undefined && phase.status === 'idle' && (
+          <p className="m-0 text-err" data-review-failed="kept" role="alert">
+            {kept.failure}
+          </p>
+        )}
+        {held === undefined ? null : (
+          <p className="m-0 text-meta text-warn" data-review-held="" role="status">
+            {held}
+          </p>
+        )}
 
         <fieldset className="m-0 grid gap-xs border-0 p-0">
           <legend className="sr-only">Your verdict</legend>
@@ -231,36 +316,6 @@ export function ReviewSheet({
               >
                 Post anyway
               </Button>
-            </span>
-          </div>
-        )}
-        {phase.status === 'unknown' && (
-          <div
-            className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
-            data-review-unknown=""
-            role="status"
-          >
-            <p className="m-0 flex items-start gap-xs font-semibold">
-              <TriangleAlert aria-hidden="true" className="mt-0.5 shrink-0 text-warn" size={16} />
-              <span>
-                {phase.check === 'reading'
-                  ? 'Not sure this was sent: GitHub did not answer. Reading the pull request again to see…'
-                  : phase.check === 'read'
-                    ? 'Not sure this was sent: GitHub did not answer. The pull request has been read again; if your review is not there, send it again.'
-                    : 'Not sure this was sent: GitHub did not answer, and the pull request could not be read again. Look on GitHub, or read it again.'}
-              </span>
-            </p>
-            <span className="flex flex-wrap gap-xs">
-              {phase.check === 'read' && (
-                <Button onClick={postAgain} size="sm" type="button">
-                  It is not there: send again
-                </Button>
-              )}
-              {phase.check === 'unread' && (
-                <ActionButton onAction={check} size="sm" type="button">
-                  Read it again
-                </ActionButton>
-              )}
             </span>
           </div>
         )}
