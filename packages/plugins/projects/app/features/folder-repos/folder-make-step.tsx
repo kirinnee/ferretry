@@ -19,7 +19,9 @@ export interface FolderMakeStepProps {
   readonly progress: StepProgressProps;
   readonly onBack: () => void;
   /** The one press: the flow registers the folder (its own registration and refusals), then links `account` (what was SHOWN). */
-  readonly onMake: (account: string | undefined) => void;
+  readonly onMake: (account: string | undefined, shown: FolderReposAnswer) => void;
+  /** After a failed link the page reads nothing anew: the answer and the account the person pressed with are handed back in. */
+  readonly kept: { readonly answer: FolderReposAnswer; readonly account: string | undefined } | undefined;
   /** Only the link again, after a failed link: the project stands and a second one is never made. */
   readonly onRelink: (account: string) => void;
   /** After a failed link the project stands: go on to Repos without a link (never a second registration). */
@@ -44,14 +46,23 @@ export function FolderMakeStep({
   onSkipLink,
   busy,
   linkProblem,
+  kept,
   onOpenProject,
 }: FolderMakeStepProps) {
-  const [read, setRead] = useState<Read>({ kind: 'reading' });
+  // Handed over only when this page is mounted anew after a failed link: it then reads nothing and keeps the account pressed.
+  const [heldOver] = useState(kept);
+  const [read, setRead] = useState<Read>(
+    heldOver === undefined ? { kind: 'reading' } : { kind: 'answer', answer: heldOver.answer },
+  );
   const [tick, setTick] = useState({ again: 0, pressed: false });
-  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const [chosen, setChosen] = useState<string | undefined>(
+    heldOver === undefined ? undefined : (heldOver.account ?? NONE),
+  );
   const [changing, setChanging] = useState(false);
 
   useEffect(() => {
+    // The project is made and only its link failed: nothing is read again (the folder now IS that project).
+    if (heldOver !== undefined) return;
     let current = true;
     setRead({ kind: 'reading' });
     readFolderRepos(client, folder, tick.pressed).then(
@@ -61,7 +72,7 @@ export function FolderMakeStep({
     return () => {
       current = false;
     };
-  }, [client, folder, tick]);
+  }, [client, folder, tick, heldOver]);
 
   const answer = read.kind === 'answer' ? read.answer : undefined;
   const plan = answer === undefined ? undefined : planAccount(answer);
@@ -76,7 +87,7 @@ export function FolderMakeStep({
   // An account that can only read is never said to push: GitHub's own word for it on every repository that counts.
   const pushes =
     answer?.repos.some(repo => repo.accounts?.some(each => each.id === account && each.reach === 'push')) ?? false;
-  const existing = answer === undefined ? undefined : folderIsProject(answer);
+  const existing = answer === undefined || heldOver !== undefined ? undefined : folderIsProject(answer);
   const found = answer?.repos.filter(repo => repo.project === undefined) ?? [];
 
   const linkFailed = linkProblem !== undefined;
@@ -86,7 +97,7 @@ export function FolderMakeStep({
     if (linkProblem !== undefined) {
       if (account !== undefined) onRelink(account);
       else onSkipLink();
-    } else onMake(account);
+    } else if (answer !== undefined) onMake(account, answer);
   };
 
   const ready = answer !== undefined && existing === undefined && !busy;

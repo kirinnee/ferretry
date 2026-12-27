@@ -18,6 +18,7 @@ import type {
   ProjectsConnectAccount,
   RegisterProjectRequest,
   RestoreChoice,
+  FolderReposAnswer,
 } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { saveProjectSettings } from '../../lib/settings-api.ts';
@@ -81,6 +82,8 @@ export function CreateProjectFlow({
   // The account shown on the make page (what the press links), the link under way, and why it failed (the project stands).
   const [makeAccount, setMakeAccount] = useState<string | undefined>(undefined);
   const madeRequest = useRef<RegisterProjectRequest | null>(null);
+  // What the make page showed when it was pressed: kept for the way back after a failed link (nothing is read anew, the account stays).
+  const [shown, setShown] = useState<{ answer: FolderReposAnswer; account: string | undefined } | undefined>(undefined);
   const [linking, setLinking] = useState(false);
   const [linkProblem, setLinkProblem] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
@@ -170,6 +173,8 @@ export function CreateProjectFlow({
   }, [client, finished]);
 
   const create = (confirmHome = false, restore?: RestoreChoice): void => {
+    // A registration or the link after it is under way: a second press registers nothing again.
+    if (registering !== null || linking) return;
     const { request: drafted } = createVerdict(draft);
     if (drafted === null) return;
     // "Use my home folder anyway" is the person's word, sent only with the request for the folder they were warned about.
@@ -194,9 +199,11 @@ export function CreateProjectFlow({
             progress={progress}
             onBack={() => {
               setMakeAccount(undefined);
+              setShown(undefined);
               setMaking(false);
             }}
-            onMake={account => {
+            onMake={(account, answer) => {
+              setShown({ answer, account });
               setMakeAccount(account);
               create();
             }}
@@ -209,6 +216,7 @@ export function CreateProjectFlow({
             }}
             busy={registering !== null || linking}
             linkProblem={linkProblem}
+            kept={linkProblem === undefined ? undefined : shown}
             onOpenProject={id => openInstead({ id })}
           />
         )}

@@ -644,4 +644,33 @@ describe('"Make this folder a project?" and the account on the way', () => {
     await step(mounted, 'repos');
     expect(registers(calls)).toBe(1);
   });
+
+  it('the way back from the Name page after a failed link: same account, nothing read again, the button works, no third registration', async () => {
+    const calls: Call[] = [];
+    let registered = 0;
+    let linked = 0;
+    const client = base(calls, {
+      [FOLDER_REPOS]: PUSHING,
+      [REGISTER]: () =>
+        ++registered === 1 ? refusal(422, 'a refusal the Name page shows', 'project_registration_failed') : ANSWERED,
+      [SET_ACCOUNTS]: () =>
+        ++linked === 1 ? refusal(502, 'GitHub did not answer', 'link_failed') : { ...ANSWERED, accounts: ['github-2'] },
+    });
+    const mounted = await mount(page(client));
+    await toMake(mounted);
+    await press(button(mounted, 'Make it a project'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await settled(mounted, c => (c.textContent ?? '').includes('linking @hubot failed'), 'the failed link');
+    // The make page again: not "already the project", the same account, the folder was read once.
+    expect(mounted.container.textContent).not.toContain('already the project');
+    expect(calls.filter(call => call.route === FOLDER_REPOS)).toHaveLength(1);
+    await press(button(mounted, 'Try linking again'));
+    await step(mounted, 'repos');
+    expect(calls.filter(call => call.route === SET_ACCOUNTS).map(call => call.body)).toEqual([
+      { accounts: ['github-2'] },
+      { accounts: ['github-2'] },
+    ]);
+    expect(registers(calls)).toBe(2);
+  });
 });
