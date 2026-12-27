@@ -16,18 +16,24 @@ setDefaultTimeout(600_000);
 let world: World;
 let page: Page;
 
-/** A recognition engine that shows nothing while it hears and answers 2 s after Stop; it counts what it was asked. */
+/** A recognition engine that shows nothing while it hears and answers 2 s after Stop with words numbered by the take (so a take's words can be told from an earlier one's); it counts what it was asked. */
 const STAND_IN = `
 (() => {
   const log = { starts: 0, stops: 0, aborts: 0 };
   window.__rec = log;
   class Recognition {
     constructor() { this.continuous = true; this.interimResults = true; this.lang = 'en-US'; }
-    start() { log.starts += 1; setTimeout(() => this.onstart && this.onstart(), 20); }
+    start() {
+      log.starts += 1;
+      // Numbered across reloads of the page (a full reload starts the counts again).
+      this.take = Number(sessionStorage.getItem('take') || 0) + 1;
+      sessionStorage.setItem('take', String(this.take));
+      setTimeout(() => this.onstart && this.onstart(), 20);
+    }
     stop() {
       log.stops += 1;
       setTimeout(() => {
-        const result = { 0: { transcript: 'the whole answer after stop', confidence: 0.9 }, isFinal: true, length: 1 };
+        const result = { 0: { transcript: 'answer number ' + this.take, confidence: 0.9 }, isFinal: true, length: 1 };
         this.onresult && this.onresult({ resultIndex: 0, results: [result] });
         this.onend && this.onend();
       }, 2000);
@@ -108,12 +114,12 @@ describe('a dictation left mid-take at 390 px', () => {
     const back = page.locator('[data-live-editor]').first();
     await back.waitFor({ timeout: 90_000 });
     await page.waitForFunction(
-      () => (document.querySelector('[data-live-editor]')?.textContent ?? '').includes('the whole answer after stop'),
+      () => (document.querySelector('[data-live-editor]')?.textContent ?? '').includes('answer number 1'),
       null,
       { timeout: 30_000 },
     );
     const shown = (await back.textContent()) ?? '';
-    expect(shown.split('the whole answer after stop').length).toBe(2);
+    expect(shown.split('answer number 1').length).toBe(2);
     expect(shown).toContain('typed before');
     // Nothing started to listen again.
     expect((await counts()).starts).toBe(1);
@@ -126,7 +132,15 @@ describe('a dictation left while its words wait in the review box (390 px)', () 
     await page.goto(chatUrl(world));
     const editor = page.locator('[data-live-editor]').first();
     await editor.waitFor({ timeout: 90_000 });
+    // The words of the row before stand in this box after a full reload (they were kept); this row starts from an empty box.
+    await page.waitForFunction(
+      () => (document.querySelector('[data-live-editor]')?.textContent ?? '').includes('answer number 1'),
+      null,
+      { timeout: 30_000 },
+    );
     await editor.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
     await page.keyboard.type('typed in review');
     const before = (await counts()).starts;
     await page.locator('button[aria-label="Dictate a message"]').first().click();
@@ -144,12 +158,13 @@ describe('a dictation left while its words wait in the review box (390 px)', () 
     const back = page.locator('[data-live-editor]').first();
     await back.waitFor({ timeout: 90_000 });
     await page.waitForFunction(
-      () => (document.querySelector('[data-live-editor]')?.textContent ?? '').includes('the whole answer after stop'),
+      () => (document.querySelector('[data-live-editor]')?.textContent ?? '').includes('answer number 2'),
       null,
       { timeout: 30_000 },
     );
     const shown = (await back.textContent()) ?? '';
-    expect(shown.split('the whole answer after stop').length).toBe(2);
+    expect(shown.split('answer number 2').length).toBe(2);
     expect(shown).toContain('typed in review');
+    expect(shown).not.toContain('answer number 1');
   });
 });
