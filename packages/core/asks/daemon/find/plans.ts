@@ -109,21 +109,21 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
   WHERE o.ask_id = asks.id AND linked.value IN (SELECT value FROM json_each(?)))`;
 
 /**
- * Every (open question, task) pair an agent raised, after the pair (`id`, `task`) the caller has read, in that order, `limit` rows: the
+ * Every (open question, task) pair an agent or the program raised, after the pair (`id`, `task`) the caller has read, in that order, `limit` rows: the
  * agendas that name a task in their links (the same `json_each` and guard as {@link NAMES_A_TASK}: a broken document is one with no links)
  * and the asks about a task (`about`), each pair once. Each half takes its own page by the same keyset, so a page costs its size.
  * Only ids and a state come out, never a word of the document. It takes six values: the keyset and the limit, for each half.
  */
 export const OPEN_TASK_LINKS_SQL = `SELECT * FROM (
-  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, linked.value AS task
+  SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, linked.value AS task, (o.action = 'got-it') AS told
     FROM asks JOIN ask_objects o ON o.ask_id = asks.id, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
     WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by = 'agent' AND linked.type = 'text' AND (asks.id, linked.value) > (?, ?)
     ORDER BY asks.id, linked.value LIMIT ?)
   UNION
   SELECT * FROM (
-  SELECT id, from_ferret, waiting, snoozed_until, about_ref AS task
+  SELECT id, from_ferret, waiting, snoozed_until, about_ref AS task, 0 AS told
     FROM asks
-    WHERE state = 'open' AND about_kind = 'task' AND kind <> 'notice' AND raised_by = 'agent' AND (id, about_ref) > (?, ?)
+    WHERE state = 'open' AND about_kind = 'task' AND kind <> 'notice' AND raised_by IN ('agent', 'daemon') AND (id, about_ref) > (?, ?)
     ORDER BY id, about_ref LIMIT ?)
   ORDER BY id, task LIMIT ?`;
 

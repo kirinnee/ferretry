@@ -21,7 +21,11 @@ const topic = await topics.createTopic(
 );
 let raised = 0;
 /** An agenda item on the topic, raised by a ferret (as a ferret's `fy agenda add` leaves it), naming these tasks in its links. */
-const ask = async (tasks: readonly string[], ferret = 'ferret-a'): Promise<number> => {
+const ask = async (
+  tasks: readonly string[],
+  ferret = 'ferret-a',
+  action: 'later' | 'got-it' = 'later',
+): Promise<number> => {
   raised += 1;
   const agenda = {
     title: `question ${String(raised)}`,
@@ -29,7 +33,7 @@ const ask = async (tasks: readonly string[], ferret = 'ferret-a'): Promise<numbe
     premise: 'It waits.',
     context: '',
     whereWeAre: 'Waiting.',
-    rounds: [{ action: { type: 'got-it' as const }, after: 'It is put away.' }],
+    rounds: [{ action: { type: action }, after: 'It is put away.' }],
     links: { tasks: [...tasks], artifacts: [] },
   };
   const meta = { requestId: `ask-${String(raised)}`, by: 'host' as const };
@@ -42,7 +46,7 @@ const change = async (sql: string, ...params: readonly unknown[]): Promise<void>
 };
 /** Every pair, page by page, the way a reader walks it. */
 const pairs = async (size = 200) => {
-  const found: { id: number; task: string; waiting: string; from: string | null }[] = [];
+  const found: { id: number; task: string; waiting: string; from: string | null; told: boolean }[] = [];
   let after: { id: number; task: string } | undefined;
   do {
     const page = await rig.service().openTaskLinks(after, size);
@@ -79,6 +83,24 @@ test('an answered question, a notice and an item nobody’s ferret raised give n
   expect(await of(over, human, notice)).toEqual([]);
 });
 
+test('a thing that only tells (its one action is Got it) is no question: its pair carries the told flag, and markOf gives it no mark', async () => {
+  const [told, asks] = [await ask(['F5801'], 'ferret-a', 'got-it'), await ask(['F5801'])];
+  const found = (await pairs()).filter(pair => pair.id === told || pair.id === asks);
+  expect(found.map(pair => `${pair.id}:${String(pair.told)}`).sort()).toEqual([`${asks}:false`, `${told}:true`].sort());
+  expect(markOf({ waiting: 'owner', raisedByHelper: false, told: true })).toBeNull();
+});
+
+test('a question the program raised about a task (a plan to approve, a merge) gives its pair, with no ferret', async () => {
+  const id = await ask([]);
+  await change(
+    "UPDATE asks SET about_kind = 'task', about_ref = 'F5901', raised_by = 'daemon', from_ferret = NULL WHERE id = ?",
+    id,
+  );
+  expect(
+    (await pairs()).filter(pair => pair.id === id).map(pair => `${pair.task}:${String(pair.from)}:${pair.waiting}`),
+  ).toEqual(['F5901:null:owner']);
+});
+
 test('a broken document gives no task and takes nothing from the others', async () => {
   const [mine, broken, bare] = [await ask(['F5301']), await ask(['F5301']), await ask(['F5301'])];
   await change('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', '{"links":{"tasks":["F5301"', broken);
@@ -102,11 +124,12 @@ test('says who the question waits on: the owner now, put off for later (and back
 });
 
 test('markOf: owner, owner-later, and lead for a helper’s question or the ferret’s turn', () => {
-  expect(markOf({ waiting: 'owner', raisedByHelper: false })).toBe('owner');
-  expect(markOf({ waiting: 'snoozed', raisedByHelper: false })).toBe('owner-later');
-  expect(markOf({ waiting: 'ferret', raisedByHelper: false })).toBe('lead');
-  expect(markOf({ waiting: 'owner', raisedByHelper: true })).toBe('lead');
-  expect(markOf({ waiting: 'snoozed', raisedByHelper: true })).toBe('lead');
+  const q = { told: false };
+  expect(markOf({ waiting: 'owner', raisedByHelper: false, ...q })).toBe('owner');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: false, ...q })).toBe('owner-later');
+  expect(markOf({ waiting: 'ferret', raisedByHelper: false, ...q })).toBe('lead');
+  expect(markOf({ waiting: 'owner', raisedByHelper: true, ...q })).toBe('lead');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: true, ...q })).toBe('lead');
 });
 
 test('walks in pages with no silent limit: more than one page gives every pair once, in order', async () => {
