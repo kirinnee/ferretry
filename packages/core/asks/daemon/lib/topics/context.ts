@@ -34,6 +34,11 @@ export interface TopicsServiceDeps {
   /** Every known secret value replaced by its marker, for text that leaves in a list (the same masking Find applies). ABSENT: nothing to mask. */
   readonly mask?: (texts: readonly string[]) => Promise<readonly string[]>;
   readonly isHelper?: (ferret: string) => Promise<boolean>;
+  /**
+   * One quiet line to a ferret, typed at its next turn: HELD, so it starts nobody and wakes nobody (a stopped ferret reads it when it runs).
+   * `sendId` makes a repeat the same message. ABSENT: nothing is told. A failure to tell never undoes what the owner did.
+   */
+  readonly tell?: (ferret: string, text: string, sendId: string) => Promise<void>;
 }
 
 export interface TopicsContext {
