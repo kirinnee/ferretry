@@ -82,6 +82,7 @@ describe('the card of many secrets', () => {
     const { mounted } = await card();
     const root = mounted.container;
 
+    expect(root.querySelector('[data-input-set-prompt]')?.textContent).toBe('I need these to run the demo');
     expect(root.querySelector('[data-input-set-promise]')?.textContent).toBe(SET_PROMISE);
     expect(SET_PROMISE).toContain('can use it in commands');
     expect(root.querySelectorAll('[data-input-row-kind="secret"]').length).toBe(3);

@@ -225,6 +225,9 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
       onSubmit={event => void send(event)}
     >
       {embedded === true ? null : <h2 className="m-0 text-ui font-semibold text-fg">{who} needs secrets</h2>}
+      <p className="m-0 whitespace-pre-wrap break-words text-ui text-fg" data-input-set-prompt="">
+        {request.prompt}
+      </p>
       <p className="m-0 text-ui text-fg" data-input-set-promise="">
         {SET_PROMISE}
       </p>
