@@ -125,7 +125,8 @@ describe('the drive of a sign-in run', () => {
     };
     await driveSignIn(world.ports);
     should(kinds(world)).eql(['password']);
-    should(world.run.result).equal('worked');
+    should(world.run.result).equal('unclear');
+    should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.ownerTook);
   });
 
   it('should look twice, 2 seconds apart, and not end as worked when the second look shows the password box again', async () => {
