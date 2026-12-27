@@ -75,20 +75,20 @@ export class ConversationLedger {
    * What the OWNER wrote to this ferret about this task: his messages since the task was made, the one it was made from, and his
    * answers on the agenda ({@link OwnerAnswers}). A
    * ferret's message, a notice and an answer Asks delivered are never among them, and only his own message says when he wrote it.
-   * Throws when it cannot be read: that is no "he said nothing".
+   * `from`: only what he wrote from then on. Throws when it cannot be read: that is no "he said nothing".
    */
-  async ownerOn(ferret: string, task: Task): Promise<readonly string[]> {
+  async ownerOn(ferret: string, task: Task, from?: string): Promise<readonly string[]> {
     const id = FerretIdSchema.parse(ferret);
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
     const [said, sends, answered] = await Promise.all([
       conversation.ownerWords(id, { strict: true }),
       this.sends(conversation, id),
-      this.answers?.to(id, task) ?? [],
+      this.answers?.to(id, task, from) ?? [],
     ]);
     if (!said.ok) throw new Error(said.error.message);
     const { words } = said.value;
-    const since = Date.parse(task.createdAt);
+    const since = Date.parse(from ?? task.createdAt);
     /** His part of a message: the longest words of his that stand in it. */
     const partOf = (message: string): string | undefined =>
       words
@@ -100,7 +100,8 @@ export class ConversationLedger {
       among.some(sent => folded(sent.message).includes(folded(each)));
     // Words that stand only in a message another wrote are that one's, whatever the task was made from.
     const others = sends.filter(sent => !isHis(sent));
-    const asked = words.filter(
+    // What the task was made from has no time of its own: it is as old as the task.
+    const asked = (from === undefined ? words : []).filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
     );
     return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];

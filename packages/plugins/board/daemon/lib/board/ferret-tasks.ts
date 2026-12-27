@@ -105,8 +105,10 @@ export interface FerretTasksPorts {
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
   /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
   readonly course?: Pick<CourseRead, 'hold'>;
-  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
-  readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
+  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true, `ended` when there is nothing left to say: the task ended on an earlier yes to the same work. */
+  readonly unreviewed?: (
+    task: TaskId,
+  ) => Promise<{ readonly words?: string; readonly key?: string; readonly ended?: true }>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -660,6 +662,7 @@ export class FerretTasks {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
       if (await this.stillHeld(ferret, task)) return;
       const asked = await this.ports.unreviewed?.(task.id);
+      if (asked?.ended === true) return;
       const standing = await reviewStandingOf(task, this.ports.reviews);
       const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
       if (words === null) return;

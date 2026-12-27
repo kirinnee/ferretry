@@ -30,10 +30,10 @@ describe("a lead's standing over its subtree", () => {
     should(mayDo('assign', standing)).be.true();
   });
 
-  it('should hold nothing but drop and assign as an assignee-lead,', () => {
+  it('should hold nothing but drop, assign and the say where it stands as an assignee-lead', () => {
     // Act / Assert
     for (const operation of Object.keys(OPERATION_STANDINGS) as BoardOperation[]) {
-      should(mayDo(operation, 'assignee-lead')).equal(operation === 'drop' || operation === 'assign');
+      should(mayDo(operation, 'assignee-lead')).equal(['drop', 'assign', 'correct'].includes(operation));
     }
   });
 

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { TaskId } from '../../../contract/index.ts';
-import { NO_HOLDS } from '../../../daemon/lib/work/holds.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import {
   claimedGo,
   leaveIn,
@@ -8,8 +7,8 @@ import {
   messageWith,
   quotesIn,
   saysGo,
-  startedOnHisWord,
 } from '../../../daemon/lib/work/owner-go.ts';
+import { correctedWork } from '../../../daemon/lib/work/stage-correction.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -133,9 +132,13 @@ describe('what counts as his "no plan"', () => {
   });
 });
 
+/** The move once his words were found in what he wrote. */
+const startedOnHisWord = (task: Task, reason: string) =>
+  correctedWork(task, { stage: 'work', reason }, NOW, { leave: true });
+
 describe('the move on his word', () => {
   test.each(['triage', 'spec'] as const)('from %s straight to work, with no plan and no quick mark', stage => {
-    const begun = startedOnHisWord(workTask({ stage, triage: triage() }), REASON, NOW, [], NO_HOLDS);
+    const begun = startedOnHisWord(workTask({ stage, triage: triage() }), REASON);
     if (!begun.ok) throw new Error(begun.error.message);
     expect(begun.value).toMatchObject({ from: stage, to: 'work', reason: REASON });
     expect(begun.value.work.stage).toBe('work');
@@ -145,20 +148,14 @@ describe('the move on his word', () => {
 
   test('an act begins on his word too, and is done without a milestone', () => {
     const act = workTask({ kind: 'act', stage: 'triage', triage: triage({ kind: 'act' }) });
-    const begun = startedOnHisWord(act, REASON, NOW, [], NO_HOLDS);
+    const begun = startedOnHisWord(act, REASON);
     if (!begun.ok) throw new Error(begun.error.message);
     expect(stagedWork({ ...act, work: begun.value.work }, { stage: 'done' }, NOW).ok).toBe(true);
   });
 
   test('a plan he had not answered yet stays on the task, still without a yes', () => {
     const { approved: _yes, ...waiting } = APPROVED_SPEC;
-    const begun = startedOnHisWord(
-      workTask({ stage: 'spec', triage: triage(), spec: waiting }),
-      REASON,
-      NOW,
-      [],
-      NO_HOLDS,
-    );
+    const begun = startedOnHisWord(workTask({ stage: 'spec', triage: triage(), spec: waiting }), REASON);
     expect(begun.ok && begun.value.work.spec).toEqual(waiting);
   });
 
@@ -184,16 +181,13 @@ describe('the move on his word', () => {
     expect(leaveNote('a'.repeat(5_000)).length).toBeLessThan(1_200);
   });
 
-  test('it lifts nothing else: a wait still holds the task, and one nobody triaged is triaged first', () => {
-    const blocked = startedOnHisWord(
-      workTask({ stage: 'triage', triage: triage() }),
-      REASON,
-      NOW,
-      [{ ref: { id: 'F9' } }],
-      NO_HOLDS,
-    );
-    expect(!blocked.ok && blocked.error.message).toContain('F9');
-    const bare = startedOnHisWord(workTask({ stage: 'triage' }), REASON, NOW, [], NO_HOLDS);
+  test('a wait does not stop it, it is named; one nobody triaged is triaged first', () => {
+    const waits = correctedWork(workTask({ stage: 'triage', triage: triage() }), { stage: 'work', reason: REASON }, NOW, {
+      leave: true,
+      waiting: [{ ref: { id: 'F9' } }],
+    });
+    expect(waits.ok && waits.value.notes.join()).toContain('F9');
+    const bare = startedOnHisWord(workTask({ stage: 'triage' }), REASON);
     expect(!bare.ok && bare.error.message).toContain('fy task triage');
   });
 });

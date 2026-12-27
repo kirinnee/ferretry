@@ -377,6 +377,19 @@ describe('the review marks file', () => {
     expect(await marks.standing('F1' as never)).toEqual({ kind: 'passed', specVersion: 3 });
   });
 
+  test('after a step back only a younger pass counts, and a new pass of the same version takes its place', async () => {
+    const { marks } = setup({ tasks: { F1: task('F1') } });
+    const later = '2027-01-01T00:00:00.000Z';
+    const since = (at: string): boolean => at > AT;
+    await marks.mark('F1' as never, { specVersion: 2, sha: SHA, at: AT });
+    expect(await marks.standing('F1' as never, 2, since)).toEqual({ kind: 'none' });
+    // The same commit read twice is the same pass: it keeps its first time.
+    await marks.mark('F1' as never, { specVersion: 2, sha: SHA, at: later });
+    expect(await marks.standing('F1' as never, 2, since)).toEqual({ kind: 'none' });
+    await marks.mark('F1' as never, { specVersion: 2, sha: 'e'.repeat(40), at: later });
+    expect(await marks.standing('F1' as never, 2, since)).toMatchObject({ kind: 'passed', specVersion: 2 });
+  });
+
   test('adds why no review can run only when whoever knows says so, and never guesses when it fails', async () => {
     const folder = new MemoryStateFolder();
     const { diagnostics } = warnings();
