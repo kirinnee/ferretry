@@ -69,7 +69,11 @@ const used = (path: string) => ({
 /** The explorer's listing of a folder (empty), as the daemon answers it: the page's "Add project" is the Create flow. */
 const folderListing = (path: string) => ({
   path,
-  crumbs: [{ name: '~', path: '/home/k' }],
+  // The crumbs end at the folder itself, as the daemon's do: the bar says the chosen folder with its last crumb.
+  crumbs: [
+    { name: '~', path: '/home/k' },
+    ...(path === '/home/k' ? [] : [{ name: path.split('/').at(-1) ?? path, path }]),
+  ],
   entries: [],
   truncated: false,
 });
