@@ -9,7 +9,7 @@ type Kernel = Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>;
  * The most names read from one folder for the spelling-fold look at a sign-in file (the known markers are asked for by NAME
  * first, which needs no listing). No folder, however wide, is read without a bound, and none is refused for its width.
  */
-const SIGN_IN_READ_LIMIT = 5000;
+export const SIGN_IN_READ_LIMIT = 5000;
 
 const EPOCH = '1970-01-01T00:00:00.000Z' as Instant;
 const instantOf = (text: string | undefined): Instant => {
