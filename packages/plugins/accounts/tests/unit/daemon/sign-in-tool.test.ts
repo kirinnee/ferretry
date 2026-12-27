@@ -218,7 +218,6 @@ describe('sign_in: the answer is one of three', () => {
     should(await tool.run('f1', { site: 'vercel.example' })).eql({
       status: 'waiting',
       request: 'in_123',
-      window: 'machine',
     });
     should(open()).have.length(0);
   });

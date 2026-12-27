@@ -33,7 +33,7 @@ describe('sign_in with no saved account', () => {
   it('should open the address the ferret gave, with its path, and answer waiting on the one request', async () => {
     const w = world(async () => ({ status: 'waiting', request: 'req_1' }));
     const answer = await w.tool.run('f1', { site: 'https://login.example.com/start?next=1' });
-    should(answer).eql({ status: 'waiting', request: 'req_1' });
+    should(answer).eql({ status: 'waiting', request: 'req_1', window: 'machine' });
     should(w.asked).eql([{ ferret: 'f1', profile: 'agent', url: 'https://login.example.com/start?next=1' }]);
   });
 

@@ -179,7 +179,7 @@ export class SignInTool {
     const ran = await this.deps
       .fresh?.({ ferret, profile, url })
       .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
-    if (ran?.status === 'waiting') return { status: 'waiting', request: ran.request };
+    if (ran?.status === 'waiting') return { status: 'waiting', request: ran.request, window: 'machine' };
     return stopped(host, 'run', ran?.status === 'stopped' ? ran.why.slice(0, 600) || RUN_WORDS : RUN_WORDS);
   }
 
@@ -272,7 +272,7 @@ export class SignInTool {
           const ran = await this.deps
             .machine({ ferret, profile: chain.profile, host, chain })
             .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
-          if (ran.status === 'waiting') return { status: 'waiting', request: ran.request, window: 'machine' };
+          if (ran.status === 'waiting') return { status: 'waiting', request: ran.request };
           if (ran.status === 'stopped') return stopped(host, 'run', ran.why.slice(0, 600) || RUN_WORDS);
         }
         const node = chain.nodes.find(each => each.signIn === chain.target) ?? chain.nodes[chain.nodes.length - 1];
