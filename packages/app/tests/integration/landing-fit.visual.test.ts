@@ -88,7 +88,7 @@ const measure = (): Opening => {
   const lineHeight = h1 ? Number.parseFloat(getComputedStyle(h1).lineHeight) : 1;
   const wide = Array.from(document.querySelectorAll('body *'))
     .filter(el => el.getBoundingClientRect().right > window.innerWidth + 1 && shown(el))
-    .filter(el => !el.closest('.hill, .herd, .stage, .sc, svg, [aria-hidden="true"]'))
+    .filter(el => !el.closest('.hill, .herd, .stage, .sc, svg, [aria-hidden="true"], .names'))
     .slice(0, 5)
     .map(el => `${el.tagName.toLowerCase()}.${el.className}`);
   return {
@@ -160,6 +160,7 @@ describe('the opening fits every screen', () => {
     });
 });
 
+/** (a tab strip that scrolls on purpose is no fault: the feature names of a part keep their own scroll) */
 /** Runs inside the page: every place where a line of text lies on a ferret, is cut by the screen's edge, or is too small. */
 const sweep = (): readonly string[] => {
   const found: string[] = [];
@@ -176,7 +177,11 @@ const sweep = (): readonly string[] => {
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const text = node.textContent?.trim() ?? '';
     const parent = node.parentElement;
-    if (text === '' || parent === null || parent.closest('script, style, noscript, .vh, svg, [hidden]') !== null)
+    if (
+      text === '' ||
+      parent === null ||
+      parent.closest('script, style, noscript, .vh, svg, [hidden], .names') !== null
+    )
       continue;
     if (getComputedStyle(parent).visibility === 'hidden' || getComputedStyle(parent).display === 'none') continue;
     const range = document.createRange();
@@ -187,7 +192,9 @@ const sweep = (): readonly string[] => {
       if (line.right > window.innerWidth + 1 || line.left < -1) found.push(`${label} is cut by the screen's edge`);
       for (const f of ferrets)
         if (line.left < f.r && f.l < line.right && line.top < f.b && f.t < line.bottom)
-          found.push(`${label} lies on ${f.name.slice(9)}`);
+          found.push(
+            `${label} lies on ${f.name.slice(9)} at ${Math.round(f.l)},${Math.round(f.t)} to ${Math.round(f.r)},${Math.round(f.b)}`,
+          );
     }
     const size = Number.parseFloat(getComputedStyle(parent).fontSize);
     if (size < 12) found.push(`"${text.slice(0, 28)}" is ${size}px`);
@@ -263,4 +270,95 @@ describe('200 percent zoom', () => {
         await context.close();
       }
     });
+});
+
+/** The eight parts, each one screen: one large window, its feature names, and a small ferret that never lies on words. */
+const PARTS = ['agents', 'pack', 'remote', 'safe', 'observe', 'change', 'share', 'long'] as const;
+describe('every part is one screen', () => {
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 720],
+    [390, 844],
+  ] as const)
+    for (const scheme of ['light', 'dark'] as const)
+      test(`${width} x ${height}, ${scheme}: each scene of each part is no taller than the window, and nothing lies on words`, async () => {
+        const browser = await sharedChromium();
+        const context = await browser.newContext({
+          viewport: { width, height },
+          colorScheme: scheme,
+          reducedMotion: 'reduce',
+        });
+        const tooTall: string[] = [];
+        const onWords = new Set<string>();
+        try {
+          const page = await context.newPage();
+          await page.goto(`${server.url.origin}/`);
+          await page.waitForLoadState('load');
+          await page.waitForTimeout(400);
+          for (const id of PARTS) {
+            const tabs = await page.locator(`#${id} .names [role=tab]`).count();
+            expect(tabs, `${id} feature names`).toBeGreaterThanOrEqual(3);
+            for (let i = 0; i < tabs; i++) {
+              const tab = page.locator(`#${id} .names [role=tab]`).nth(i);
+              if (!(await tab.isVisible())) continue; // a scene with no phone picture is not shown on a phone
+              await tab.click();
+              await page.mouse.move(2, 2);
+              await page.evaluate(part => document.getElementById(part)?.scrollIntoView(), id);
+              await page.waitForTimeout(120);
+              const h = await page.evaluate(
+                part => document.getElementById(part)?.getBoundingClientRect().height ?? 0,
+                id,
+              );
+              if (h > height) tooTall.push(`${id} scene ${i + 1}: ${Math.round(h)} px`);
+              for (const line of await page.evaluate(sweep)) onWords.add(`${id} scene ${i + 1}: ${line}`);
+            }
+          }
+        } finally {
+          await context.close();
+        }
+        expect(tooTall, 'a part taller than the window').toEqual([]);
+        expect([...onWords]).toEqual([]);
+      });
+
+  // a very small phone may scroll inside a part, but no part is cut off: everything stays inside its section
+  test('360 x 640: no part is cut off', async () => {
+    const browser = await sharedChromium();
+    const context = await browser.newContext({ viewport: { width: 360, height: 640 }, reducedMotion: 'reduce' });
+    const cut: string[] = [];
+    try {
+      const page = await context.newPage();
+      await page.goto(`${server.url.origin}/`);
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(400);
+      for (const id of PARTS) {
+        const tabs = await page.locator(`#${id} .names [role=tab]`).count();
+        for (let i = 0; i < tabs; i++) {
+          const tab = page.locator(`#${id} .names [role=tab]`).nth(i);
+          if (!(await tab.isVisible())) continue;
+          await tab.click();
+          await page.waitForTimeout(120);
+          const out = await page.evaluate(part => {
+            const section = document.getElementById(part);
+            if (section === null) return 'missing';
+            const box = section.getBoundingClientRect();
+            const clipped = Array.from(
+              section.querySelectorAll(
+                '.part-copy, .part-scene .scene[data-on] img, .part-scene .scene[data-on] .stack',
+              ),
+            ).filter(el => {
+              const r = el.getBoundingClientRect();
+              return r.height > 0 && (r.bottom > box.bottom + 1 || r.top < box.top - 1);
+            });
+            return clipped.length === 0 && section.scrollHeight <= section.clientHeight + 1
+              ? ''
+              : 'something sticks out of the section';
+          }, id);
+          if (out !== '') cut.push(`${id} scene ${i + 1}: ${out}`);
+        }
+      }
+    } finally {
+      await context.close();
+    }
+    expect(cut).toEqual([]);
+  });
 });
