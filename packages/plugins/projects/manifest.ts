@@ -29,25 +29,16 @@ import {
   ProjectRemoved,
   ProjectAccountsChanged,
   ProjectChanged,
-  ProjectsFileSchema,
+  PROJECTS_STATE,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
   SETTINGS_PROPOSALS_STATE,
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
-import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { TREE_GIT_READS } from '@ferretry/kernel/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
-
-/** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
-const PROJECTS_STATE = defineState({
-  name: 'projects',
-  path: 'projects.json',
-  store: 'json',
-  format: 1,
-  schema: ProjectsFileSchema,
-});
 
 /**
  * Projects (§2.3): the repositories Ferretry knows by name. A list of folders, kept by a small code plugin. It grants

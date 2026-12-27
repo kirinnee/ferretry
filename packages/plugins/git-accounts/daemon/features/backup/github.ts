@@ -5,7 +5,13 @@
  */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { BACKUP_MARKER_PATH, BACKUP_REPO_NAME, type GitApiAnswer, type GitApiCall } from '../../../contract/index.ts';
+import {
+  BACKUP_MARKER_PATH,
+  BACKUP_REPO_NAME,
+  blobBody,
+  type GitApiAnswer,
+  type GitApiCall,
+} from '../../../contract/index.ts';
 
 export type BackupApi = (call: GitApiCall) => Promise<GitApiAnswer>;
 
@@ -177,7 +183,7 @@ export class BackupGithub {
       const made = await this.api({
         method: 'POST',
         path: `${base}/git/blobs`,
-        body: { content: text, encoding: 'utf-8' },
+        body: blobBody(text),
       });
       this.#checkLimit(made);
       if (made.status !== 201) throw new BackupFailure('GitHub would not take a backup file.');

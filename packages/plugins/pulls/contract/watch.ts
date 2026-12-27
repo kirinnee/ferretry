@@ -7,7 +7,7 @@
  */
 import { defineConfig, defineEvent, defineState, neverLoosens, type ConfigFileDef } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { addMainRunsRelease } from './watch.upgrade.ts';
+import { widenWatchLimits } from './watch.upgrade.ts';
 import { CI_STATES, PullSummarySchema, RepoRefSchema } from './wire.ts';
 
 // ─── what can notify ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -219,13 +219,18 @@ export const WatchedRepoSchema = z.strictObject({
   runsFull: z.boolean().optional(),
   /** More open PRs than the `pulls` held (a look reads the newest 30): the Link header said there is a next page. */
   morePulls: z.boolean().optional(),
+  /** The daemon kept only this repository's newest PRs (or fewer) to fit a big project's snapshot in its byte budget; the screen says so. */
+  bytesCut: z.boolean().optional(),
   main: WatchedMainSchema.optional(),
   release: WatchedReleaseSchema.optional(),
 });
 export type WatchedRepo = z.infer<typeof WatchedRepoSchema>;
 
+/** The repositories one project's watch holds: Projects' own cap (`MAX_PROJECT_REPOS`) plus the ones from elsewhere, as one number this plugin owns. */
+export const MAX_WATCHED_REPOS = 1000;
+
 export const WatchSnapshotSchema = z.strictObject({
-  repos: z.array(WatchedRepoSchema).max(50),
+  repos: z.array(WatchedRepoSchema).max(MAX_WATCHED_REPOS),
 });
 export type WatchSnapshot = z.infer<typeof WatchSnapshotSchema>;
 
@@ -233,14 +238,14 @@ export const WATCH_STATE = defineState({
   name: 'watch',
   path: 'watch/*.json',
   store: 'json',
-  format: 2,
-  // Format 1 had no runs, main or release: all optional now, so the step passes the body on (docs/upgrade-step.md).
-  upgrade: { from: 1, run: addMainRunsRelease },
+  format: 3,
+  // Format 2 held at most 50 repositories and no `bytesCut`; both only widen, so the step passes the body on (docs/upgrade-step.md).
+  // A format 1 file is one step too old (the Ferretry in between does that step), as the kernel's one-step rule says.
+  upgrade: { from: 2, run: widenWatchLimits },
   schema: WatchSnapshotSchema,
-  // 8 MiB. The 50 repos x 100 PRs bound is THIS schema's own (`max(50)`, `max(100)` above), not GitHub's. At those counts a snapshot
-  // is 6.4 MB with GitHub's own string limits (M, tests/unit/watch-size.test.ts); the reviewer's estimate with the longest real PR
-  // URLs (~171 chars) and refs (~255) is 8.43 MB (M, same test shape), 0.5% OVER 8 MiB (8.39 MB): a document no real account
-  // reaches (G). A real watch is ~0.25 MB (M). One past the cap is refused by the store, never truncated.
+  // 8 MiB. The schema's own bounds (`max(MAX_WATCHED_REPOS)`, `max(100)` PRs) allow far more than this, so the DAEMON cuts a snapshot
+  // to `SNAPSHOT_BUDGET_BYTES` (6 MiB, newest PRs kept, the repository says `morePulls`) BEFORE it writes: the store's refusal is the
+  // last line, never the way a big project is told. A real watch is ~0.25 MB per 50 repositories (M, tests/unit/watch-size.test.ts).
   maxBytes: 8 * 1024 * 1024,
 });
 
@@ -270,11 +275,18 @@ export const WatchProjectViewSchema = z.strictObject({
   watchedBy: z.enum(['default', 'you']),
   /** The effective choice per event (the defaults with the project's own on top). */
   notify: z.record(z.enum(WATCH_EVENTS), z.boolean()),
-  repos: z.array(WatchedRepoSchema).max(50),
+  repos: z.array(WatchedRepoSchema).max(MAX_WATCHED_REPOS),
   /** Polling is paused to stay inside GitHub's limit, until this instant (the screen says it with `budgetSentence`). */
   pausedUntil: z.iso.datetime().optional(),
   /** A repository with no connected account to read it as: the screen says "connect an account". */
-  needsAccount: z.array(RepoRefSchema).max(50),
+  needsAccount: z.array(RepoRefSchema).max(MAX_WATCHED_REPOS),
+  /**
+   * Repositories with an account to read them that the watch has not read yet (a big project's first read takes time: the background
+   * is paced to GitHub's limit). Absent when none: the list is whole. The screen says "read N of M, the rest follows".
+   */
+  waiting: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
+  /** Repositories whose first look failed (renamed, deleted, no access): not "still to come". The screen says they could not be read. */
+  unreadable: z.number().int().positive().max(MAX_WATCHED_REPOS).optional(),
 });
 export type WatchProjectView = z.infer<typeof WatchProjectViewSchema>;
 

@@ -17,6 +17,8 @@ import { projectPagePath } from '../../lib/paths.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
 import { agoLabel } from '../list/model.ts';
 import { CI_STATUS } from '../list/pull-row.tsx';
+import { LINK_ACCOUNT_WORDS, LOCAL_ONLY_WORDS, unwatched } from '../list/local-repos.ts';
+import { CUT_BY_BYTES_WORDS, readSoFar } from '../list/read-so-far.ts';
 import { useStoredOverview } from '../list/use-stored-overview.ts';
 import {
   latestOf,
@@ -47,7 +49,7 @@ export interface OverviewPartProps {
  * failed, is not here yet or names no such project is said once, never three times; the others draw nothing in its place.
  */
 function useProjectView(client: PullsClient, project: string, speaks: boolean) {
-  const { reading } = useStoredOverview(client, 'passive');
+  const { reading } = useStoredOverview(client, 'passive', project);
   if (!speaks && (reading.status !== 'ready' || !reading.overview.projects.some(each => each.project === project)))
     return { sentence: null } as const;
   if (reading.status === 'loading') return { sentence: <Loading kind="bar" label="Reading…" /> } as const;
@@ -62,7 +64,7 @@ function useProjectView(client: PullsClient, project: string, speaks: boolean) {
   const view = reading.overview.projects.find(each => each.project === project);
   return view === undefined
     ? ({ sentence: <p className="m-0 text-meta text-muted">This daemon does not list this project yet.</p> } as const)
-    : ({ view, stale: reading.stale } as const);
+    : ({ view, stale: reading.stale, local: reading.projects.get(project)?.local ?? [] } as const);
 }
 
 /** The quiet word at a heading's right: no line under it, and its press area is wider than the 24 px heading without pushing the block. */
@@ -249,6 +251,70 @@ function RepoEntry({
   );
 }
 
+/** The project's own repositories with no GitHub facts: a name and where it stands, and the one sentence why there is no more. */
+function LocalRepositories({
+  daemon,
+  project,
+  local,
+  why,
+  linkAccount,
+  onNavigate,
+}: {
+  readonly daemon: string;
+  readonly project: string;
+  readonly local: readonly { readonly key: string; readonly label: string; readonly path: string }[];
+  readonly why: string;
+  readonly linkAccount: boolean;
+  readonly onNavigate: (to: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? local : local.slice(0, LOCAL_SHOWN);
+  return (
+    <Part
+      action={
+        local.length > shown.length ? (
+          <button className={QUIET} data-overview-all="local" onClick={() => setAll(true)} type="button">
+            All {local.length}
+          </button>
+        ) : undefined
+      }
+      id="repositories"
+      title="Repositories"
+    >
+      <p
+        className="m-0 flex flex-wrap items-center gap-x-sm text-meta text-muted"
+        data-overview-local-why=""
+        role="status"
+      >
+        <span>{why}</span>
+        {linkAccount && (
+          <RouteLink
+            className={QUIET}
+            data-overview-link-account=""
+            onNavigate={onNavigate}
+            to={`${projectPagePath(daemon, project)}?tab=settings&card=account`}
+          >
+            {LINK_ACCOUNT_WORDS}
+          </RouteLink>
+        )}
+      </p>
+      <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
+        {shown.map(repo => (
+          <li className="grid min-w-0 gap-0.5 px-sm py-xs" data-overview-local={repo.key} key={repo.key}>
+            <span className="min-w-0 truncate text-ui font-semibold text-fg">{repo.label}</span>
+            <span className="min-w-0 truncate text-meta text-muted">
+              {repo.path === '.' ? 'the project folder' : repo.path}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+/** The most local repositories drawn before "All N". */
+const LOCAL_SHOWN = 8;
+
 export function OverviewRepositories({ client, daemon, project, layout, onNavigate, nowMs }: OverviewPartProps) {
   const read = useProjectView(client, project, true);
   const now = useNow(nowMs);
@@ -256,6 +322,25 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
   if ('sentence' in read) return <>{read.sentence}</>;
   const models = orderedRepos(read.view.repos);
   const shape = repoShape(models.length, layout, expanded);
+  // Nothing read from GitHub yet (no account, watch stopped, first read pending): the project's own repositories still stand here.
+  const local = models.length === 0 ? unwatched(read.local, new Set()) : [];
+  if (local.length > 0)
+    return (
+      <LocalRepositories
+        daemon={daemon}
+        local={local}
+        onNavigate={onNavigate}
+        project={project}
+        why={
+          read.view.needsAccount.length > 0 || (!read.view.watch && read.view.watchedBy === 'default')
+            ? LOCAL_ONLY_WORDS.noAccount
+            : !read.view.watch
+              ? LOCAL_ONLY_WORDS.stopped
+              : LOCAL_ONLY_WORDS.notRead
+        }
+        linkAccount={read.view.needsAccount.length > 0 || (!read.view.watch && read.view.watchedBy === 'default')}
+      />
+    );
   if (shape.form === 'none') return null;
   const all = models.map(model => model.repo.repo);
   const shown = models.slice(0, shape.shown);
@@ -305,6 +390,16 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
       {read.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
           Could not refresh ({read.stale}). These are the last facts that were read.
+        </p>
+      )}
+      {read.view.repos.some(each => each.bytesCut === true) && (
+        <p className="m-0 text-meta text-muted" data-overview-cut="" role="status">
+          {CUT_BY_BYTES_WORDS}
+        </p>
+      )}
+      {(read.view.waiting !== undefined || read.view.unreadable !== undefined) && (
+        <p className="m-0 text-meta text-muted" data-overview-waiting="" role="status">
+          {readSoFar(models.length, read.view.waiting ?? 0, read.view.unreadable ?? 0)}
         </p>
       )}
       {layout === 'wide' && !one ? (

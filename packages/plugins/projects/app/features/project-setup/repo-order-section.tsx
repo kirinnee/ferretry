@@ -6,6 +6,7 @@
 import { ArrowDown, ArrowUp, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
+import { MAX_REPO_ORDER, REPO_ORDER_TOO_LONG } from '../../../contract/index.ts';
 import { moveRepo, REPO_ORDER_NOTE } from './repo-order-model.ts';
 import { saveRepoOrder } from './repo-order-api.ts';
 
@@ -26,8 +27,11 @@ export function RepoOrderSection({ client, projectId, order, onSaved }: RepoOrde
   if (shown.length < 2) return null;
 
   const move = async (index: number, by: -1 | 1): Promise<void> => {
-    const next = moveRepo(shown, index, by);
-    setShown(next);
+    // Only the first MAX_REPO_ORDER are sent: the order holds no more, and a longer list would be refused at every press. The rest
+    // stand below in the order they were found, which is exactly what the daemon gives back for the saved head.
+    const next = moveRepo(shown.slice(0, MAX_REPO_ORDER), index, by);
+    const rest = shown.slice(MAX_REPO_ORDER);
+    setShown([...next, ...rest]);
     setBusy(true);
     setRefusal(null);
     try {
@@ -60,7 +64,7 @@ export function RepoOrderSection({ client, projectId, order, onSaved }: RepoOrde
                 type="button"
                 className="kt-btn min-h-control"
                 aria-label={`Move ${address} up`}
-                disabled={busy || index === 0}
+                disabled={busy || index === 0 || index >= MAX_REPO_ORDER}
                 onClick={() => void move(index, -1)}
                 data-repo-order-up=""
               >
@@ -70,7 +74,7 @@ export function RepoOrderSection({ client, projectId, order, onSaved }: RepoOrde
                 type="button"
                 className="kt-btn min-h-control"
                 aria-label={`Move ${address} down`}
-                disabled={busy || index === shown.length - 1}
+                disabled={busy || index >= Math.min(shown.length, MAX_REPO_ORDER) - 1}
                 onClick={() => void move(index, 1)}
                 data-repo-order-down=""
               >
@@ -80,6 +84,11 @@ export function RepoOrderSection({ client, projectId, order, onSaved }: RepoOrde
           </li>
         ))}
       </ol>
+      {shown.length > MAX_REPO_ORDER && (
+        <p className="m-0 text-meta text-muted" data-repo-order-past-limit="">
+          {REPO_ORDER_TOO_LONG}
+        </p>
+      )}
       {refusal === null ? null : (
         <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert" data-repo-order-refusal="">
           <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
