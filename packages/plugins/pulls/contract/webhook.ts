@@ -107,11 +107,15 @@ export const WebhookRepoStatusSchema = z.strictObject({
   message: z.string().max(300),
 });
 export type WebhookRepoStatus = z.infer<typeof WebhookRepoStatusSchema>;
+/** The repositories of ALL projects together the switches list: five projects of a full 1,000. */
+export const MAX_WEBHOOK_REPOS = 5000;
 export const WebhookOverviewSchema = z.strictObject({
   /** Whether a public address exists at all. Without one the switch is off with the sentence below. */
   reachable: z.boolean(),
   message: z.string().max(300),
-  repos: z.array(WebhookRepoStatusSchema).max(200),
+  repos: z.array(WebhookRepoStatusSchema).max(MAX_WEBHOOK_REPOS),
+  /** How many repositories (of every project together) came after the {@link MAX_WEBHOOK_REPOS}th and are not listed; absent when all are. */
+  notListed: z.number().int().positive().optional(),
 });
 export type WebhookOverview = z.infer<typeof WebhookOverviewSchema>;
 

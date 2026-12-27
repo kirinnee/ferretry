@@ -700,6 +700,24 @@ describe('the tile', () => {
     await view.unmount();
   });
 
+  it('carries a key typed in the quick field into the full form, in the page’s memory only', async () => {
+    const calls: Call[] = [];
+    const view = await mount(<AddLoginPanel client={routes(NONE_HELD, calls)} />);
+    const c = view.container;
+    await until(() => c.querySelector('[data-provider-tile="zai-glm"]') !== null, 'the tile');
+    await press(c.querySelector('[data-provider-tile="zai-glm"]'), 'GLM / Z.ai');
+    await type(view, KEY);
+    await press(c.querySelector('[data-quick-key-more]'), 'More fields…');
+    const key = must(c.querySelector<HTMLInputElement>('[data-add-login-key] input'), 'the key field');
+    expect(key.type).toBe('password');
+    expect(key.value).toBe(KEY);
+    // Never in the page's HTML, an address, a store or a request.
+    expect(c.innerHTML).not.toContain(KEY);
+    expect(JSON.stringify(calls)).not.toContain(KEY);
+    expect(window.location.href).not.toContain(KEY);
+    await view.unmount();
+  });
+
   it('sends a preset that needs more than a key to the full form straight away', async () => {
     // A model nothing fills in is a value only the person knows (an address would be asked in the quick form).
     const needy = {

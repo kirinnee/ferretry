@@ -12,6 +12,8 @@ import { createElement, useSyncExternalStore } from 'react';
 import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
 import { settingOf } from '../../lib/carrier-preference.ts';
 import { LinkModeStatus, type LinkModeStatusSource } from '../link-quality/link-mode-status.tsx';
+import { directAddresses } from '../../carriers/router.ts';
+import { directNote } from '../../lib/direct-address.ts';
 import { CarrierDropsCard, type CarrierDropsSource } from './carrier-drops-card.tsx';
 import { CarrierPreferenceSelector } from './carrier-preference-selector.tsx';
 
@@ -57,7 +59,11 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, w
           onChange: value =>
             value === 'default' ? preferences.reset(daemon.daemon) : preferences.set(daemon.daemon, value),
           // The set this device stores for the machine says whether a tunnel is published: with none, "Tunnel only" is greyed.
-          availability: { webrtc, tunnelPublished: publishesTunnel(daemon) },
+          availability: {
+            webrtc,
+            tunnelPublished: publishesTunnel(daemon),
+            directNote: directNote(directAddresses(daemon)),
+          },
         }),
       )}
       {linkMode === undefined ? null : <LinkModeStatus source={linkMode} />}

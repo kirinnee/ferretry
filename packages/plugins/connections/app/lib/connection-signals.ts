@@ -33,6 +33,8 @@ export interface ConnectionSignalTargets {
   readonly checkLiveness: () => void;
   /** A ping on every held session, with the time every ping of it has. */
   readonly askForLife: () => void;
+  /** The page came back to the foreground. */
+  readonly shown: () => void;
   /** The device is on a different network than before (back online, or its network type changed). */
   readonly networkChanged: () => void;
 }
@@ -45,7 +47,8 @@ export const watchConnectionSignals = (
   environment.listen(signal => {
     if (signal === 'line-estimate') targets.askForLife();
     else {
-      if (signal !== 'visible') targets.networkChanged();
+      if (signal === 'visible') targets.shown();
+      else targets.networkChanged();
       targets.checkLiveness();
     }
     for (const daemonId of targets.reconnecting()) targets.retryNow(daemonId);

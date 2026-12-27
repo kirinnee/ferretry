@@ -275,6 +275,8 @@ export interface ScopedSocket {
   checkLiveness(): void;
   /** Ping now rather than at the next beat, with the time every ping of this session has: a slow link is not a dead one. */
   askForLife(): void;
+  /** Tells the session's owner that the page has moved to a better way ({@link CarrierSocketEvents.onMove}). */
+  move(): void;
 }
 
 const UNSCOPED: WalkScope = { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined };
@@ -522,6 +524,10 @@ class WalkingSocket implements ScopedSocket {
   askForLife(): void {
     if (this.#ended || this.#phase !== 'accepted') return;
     this.#ping(this.#keepaliveDeadline());
+  }
+
+  move(): void {
+    if (!this.#ended && this.#phase === 'accepted') this.events.onMove?.();
   }
 
   /** The router closes this session (an unpair, a re-pair, a new preference, a withdrawn carrier), saying why. */

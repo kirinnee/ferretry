@@ -69,10 +69,10 @@ describe('projects wire schemas', () => {
     for (const good of ['https://host.invalid/r.git', 'ssh://git@host.invalid/r.git'])
       expect(CloneRepoRequestSchema.safeParse({ url: good }).success).toBe(true);
   });
-  test('the stored file is format 1 and refuses an unknown field', () => {
-    expect(ProjectsFileSchema.safeParse({ format: 1, projects: [] }).success).toBe(true);
-    expect(ProjectsFileSchema.safeParse({ format: 2, projects: [] }).success).toBe(false);
-    expect(ProjectsFileSchema.safeParse({ format: 1, projects: [], extra: true }).success).toBe(false);
+  test('the stored file is format 2 (format 1 is upgraded on read, never accepted as is) and refuses an unknown field', () => {
+    expect(ProjectsFileSchema.safeParse({ format: 2, projects: [] }).success).toBe(true);
+    expect(ProjectsFileSchema.safeParse({ format: 1, projects: [] }).success).toBe(false);
+    expect(ProjectsFileSchema.safeParse({ format: 2, projects: [], extra: true }).success).toBe(false);
   });
   test('the connect-account hook is read only from a value that has a panel to render', () => {
     expect(PROJECTS_APP_HOOKS[PROJECTS_CONNECT_ACCOUNT_HOOK]).toBe(isProjectsConnectAccount);
