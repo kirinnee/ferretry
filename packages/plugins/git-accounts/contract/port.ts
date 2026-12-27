@@ -73,6 +73,11 @@ export interface GitRunSpec {
   /** The program; `gh` only (the declared spawn). */
   readonly program: 'gh';
   readonly args: readonly string[];
+  /**
+   * Whether a FERRET asked. The rows of the GitHub table (what a person chose to allow) bind ferrets only: the person's own `fy gh` keeps
+   * the start values. Required: a caller that does not say is a caller that does not compile, never one that is let through.
+   */
+  readonly forFerret: boolean;
   /** Milliseconds; default 60 s, at most 5 min. */
   readonly timeoutMs?: number;
 }

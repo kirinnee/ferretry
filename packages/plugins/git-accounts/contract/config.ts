@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GhActsSchema, loosenedRows } from './gh-settings.ts';
 
 /**
  * The OAuth app's public client id for the GitHub device flow. A client id is public by design; there is NO client
@@ -55,6 +56,8 @@ export const GitAccountsConfigSchema = z.strictObject({
         .default({ clientId: GITHUB_DEVICE_CLIENT_ID }),
     })
     .default({ github: { clientId: GITHUB_DEVICE_CLIENT_ID } }),
+  /** What ferrets may do on GitHub, row by row (`gh-acts.ts`); a row not named stands at its start value. */
+  acts: GhActsSchema.default({}),
 });
 export type GitAccountsConfig = z.infer<typeof GitAccountsConfigSchema>;
 
@@ -64,7 +67,11 @@ export type GitAccountsConfig = z.infer<typeof GitAccountsConfigSchema>;
  */
 export function gitAccountsLoosens(before: GitAccountsConfig | undefined, after: GitAccountsConfig): readonly string[] {
   const was = before?.providers.github.clientId ?? GITHUB_DEVICE_CLIENT_ID;
-  return was === after.providers.github.clientId
-    ? []
-    : ['a different GitHub OAuth app would be asked to authorize this machine’s Git accounts'];
+  return [
+    ...(was === after.providers.github.clientId
+      ? []
+      : ['a different GitHub OAuth app would be asked to authorize this machine’s Git accounts']),
+    // A row moved towards On lets ferrets do more on GitHub: held for the owner like any loosening.
+    ...loosenedRows(before?.acts, after.acts),
+  ];
 }

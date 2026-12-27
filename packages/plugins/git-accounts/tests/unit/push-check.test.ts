@@ -241,10 +241,17 @@ describe('a write goes out as the TARGET repository’s account (pin, else the p
   });
   test('a gh write follows the same rule', () => {
     const write = ['api', 'repos/acme/app/issues', '-X', 'POST'];
-    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
-    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
+    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other], START_RULES)).toBe(expected('acme/app'));
+    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other], START_RULES)).toBeUndefined();
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+      ghWriteRefusal(
+        ['api', 'repos/acme/zinc/issues', '-X', 'POST'],
+        undefined,
+        sibling,
+        other,
+        [account, other],
+        START_RULES,
+      ),
     ).toBe(expected('acme/zinc'));
   });
   test('a managed push as the wrong account is refused before any key is asked for', async () => {
@@ -279,10 +286,17 @@ test('the scan’s canonical .git repo name is not stripped twice or confused wi
     await check([literal]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app.git'"] }),
   ).toHaveProperty('refused');
   expect(
-    ghWriteRefusal(['api', 'repos/acme/app.git/issues', '-X', 'POST'], undefined, literal, account, [account]),
+    ghWriteRefusal(
+      ['api', 'repos/acme/app.git/issues', '-X', 'POST'],
+      undefined,
+      literal,
+      account,
+      [account],
+      START_RULES,
+    ),
   ).toBeUndefined();
   expect(
-    ghWriteRefusal(['api', 'repos/acme/app/issues', '-X', 'POST'], undefined, literal, account, [account]),
+    ghWriteRefusal(['api', 'repos/acme/app/issues', '-X', 'POST'], undefined, literal, account, [account], START_RULES),
   ).toContain('not a repo');
 });
 
@@ -293,7 +307,14 @@ test('dot-prefixed project repos allow both SSH pushes and gh writes', async () 
       await check([dotted]).check('mine', { argv: ['git@github.com', `git-receive-pack 'acme/${name}.git'`] }),
     ).toHaveProperty('argv');
     expect(
-      ghWriteRefusal(['pr', 'edit', '1', '-R', `acme/${name}`, '--title', 'x'], undefined, dotted, account, [account]),
+      ghWriteRefusal(
+        ['pr', 'edit', '1', '-R', `acme/${name}`, '--title', 'x'],
+        undefined,
+        dotted,
+        account,
+        [account],
+        START_RULES,
+      ),
     ).toBeUndefined();
   }
 });
@@ -368,7 +389,8 @@ test('managed LFS disables multiplexing and accepts git-lfs’s default argv aft
 });
 
 describe('gh writes use the project fence', () => {
-  const judge = (argv: readonly string[]) => ghWriteRefusal(argv, 'acme/app', project, account, [account, other]);
+  const judge = (argv: readonly string[]) =>
+    ghWriteRefusal(argv, 'acme/app', project, account, [account, other], START_RULES);
   for (const argv of [
     ['pr', 'create', '--head', 'branch', '-R', 'acme/other'],
     ['pr', 'edit', '12', '--repo=ACME/other'],
@@ -816,7 +838,14 @@ describe('a repository added from elsewhere', () => {
   });
   test('a gh write to it is allowed too', () => {
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, withExtra, account, [account]),
+      ghWriteRefusal(
+        ['api', 'repos/acme/zinc/issues', '-X', 'POST'],
+        undefined,
+        withExtra,
+        account,
+        [account],
+        START_RULES,
+      ),
     ).toBeUndefined();
   });
   test('another remote is still refused, and so is one whose own remote was never read', async () => {

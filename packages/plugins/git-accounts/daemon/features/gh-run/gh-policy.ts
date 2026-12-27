@@ -10,7 +10,15 @@
  * - `auth-status`: answered by the daemon from the account's record; `gh` is not run for it;
  * - `refuse`: a sentence.
  */
-import { closedRow, GH_ROWS, ghCommands, ghRows, type GhRow, type RowSettings } from '../../../contract/index.ts';
+import {
+  closedRow,
+  damagedWords,
+  GH_ROWS,
+  ghCommands,
+  ghRows,
+  type GhRow,
+  type GhRules,
+} from '../../../contract/index.ts';
 
 export type GhVerdict =
   | { readonly kind: 'run'; readonly argv: readonly string[]; readonly command: string; readonly repoCommand: boolean }
@@ -41,8 +49,10 @@ const FILL_SENTENCE =
 const TOPS: ReadonlySet<string> = new Set(ghCommands().map(command => command.split(' ')[0] as string));
 
 /** A row that does not let this go by itself: which one, and who can do it. */
-export const closedSentence = (row: GhRow): string =>
-  `Refused: "${GH_ROWS[row].name}" is not open to ferrets. Ask the person to do it on GitHub.`;
+export const closedSentence = (row: GhRow, rules: GhRules): string =>
+  rules.damaged
+    ? damagedWords(row)
+    : `Refused: "${GH_ROWS[row].name}" is not open to ferrets. Ask the person to do it on GitHub.`;
 
 /** Commands whose repository is the folder's, so the runner names it with `-R` (a flag every one of them has). */
 const REPO_COMMANDS: ReadonlySet<string> = new Set([
@@ -136,7 +146,7 @@ const refuse = (sentence: string, argv: readonly string[]): GhVerdict => ({
   command: commandOf(argv),
 });
 
-export function judgeGh(argv: readonly string[], settings: RowSettings = {}): GhVerdict {
+export function judgeGh(argv: readonly string[], rules: GhRules): GhVerdict {
   const top = argv[0];
   if (top === undefined) return refuse("Give Ferretry's gh a command, for example `gh pr list`.", argv);
 
@@ -171,8 +181,8 @@ export function judgeGh(argv: readonly string[], settings: RowSettings = {}): Gh
     if (GIT_FORMS.some(([a, b]) => a === top && b === sub)) return refuse(GIT_SENTENCE, argv);
     const rows = ghRows(argv);
     if (rows === undefined) return refuse(`${shown(`${top} ${sub}`)} is not run by Ferretry's gh.`, argv);
-    const closed = closedRow(rows, settings);
-    if (closed !== undefined) return refuse(closedSentence(closed), argv);
+    const closed = closedRow(rows, rules);
+    if (closed !== undefined) return refuse(closedSentence(closed, rules), argv);
   }
 
   const flags = argv.slice(top === 'api' ? 1 : 2);

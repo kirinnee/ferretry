@@ -282,6 +282,7 @@ describe('what counts as signed out', () => {
       async () => [],
       async () => ({}) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     service.watchSignIn((_id, refused) => heard.push(refused));
     const call = async (answer: number) => {
@@ -460,6 +461,7 @@ describe('what the REAL adapter reports before it reads a body (adapter + servic
       async () => [],
       async () => ({}) as never,
       (_id, work) => work(),
+      () => START_RULES,
     );
     const notices = it.notices();
     service.watchSignIn((id, refused) => void notices.changed(id, refused));
