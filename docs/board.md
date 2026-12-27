@@ -2114,7 +2114,12 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
     branch?". Typed instead of pressed, on an item with that option, "go ahead" counts too; a bare "Yes" never.
   - The item was raised by this ferret after the task was made, is not withdrawn, and names no other task. When it names none (or was rewritten
     since), no other `make` task of this ferret was going since it was raised, ended ones too, and it lies on the task's own topic, or on one no other task lies on.
-  - It is the only such press, it was not used for another plan, and he wrote nothing beside it or after it, on the item or in the chat.
+  - It is the only such press, it was not used for another plan, and he wrote nothing AFTER it, on the item or in the chat.
+  - **Words beside the press are part of the order** (owner, 2026-12-26: "it should include the forms answer + the composer answer. the ferret will
+    decide what to do"), not a condition that needs a second yes. They get the same look as the option, and a closer one: money, stored data, deleting,
+    taking away, going live or sign-in in them, and he is asked as ever. They must stand whole in the plan (`missingFrom`), the one text every builder
+    reads, whoever asked him: a plan without them is refused with a sentence that quotes them. The task's history says them too. Words ALONE are no yes,
+    but for the few above, and a plan's own Approve still takes no words.
   - It showed him the work: at least one sentence in the text of that option, and two with the item's body while nobody rewrote it since. The
     line that says how to answer ("What I need from you") does not count. And no other question came on the item after it, waiting or not.
   - The triage says tiny or small, low risk with no tag, and nothing open that blocks; it is the plan's first version; and nothing but "it was

@@ -67,7 +67,15 @@ import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.
 import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
-import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
+import {
+  decidedOnTheWay,
+  type HisPress,
+  missingFrom,
+  pressNote,
+  pressReason,
+  smallAndSafe,
+  takesHisPress,
+} from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import {
@@ -352,6 +360,8 @@ export class SpecService {
       // is not that yes, so it is not taken here, and he is asked.
       const touchesOthers = fitted.lines.some(line => line.kind === 'joins' || line.kind === 'replaces');
       if (press !== undefined && !touchesOthers && takesHisPress(written, version, decided.besidesNew, press)) {
+        const missing = missingFrom(markdown, press);
+        if (missing !== undefined) throw new BoardError('invalid', missing);
         const told = decidedOnTheWay(written);
         const said = withEvent(written, { type: 'note', text: pressNote(press, told) }, context);
         return await this.approved(said, { ...decided, reasons: [pressReason(held, press, told)] }, 'owner', context);
