@@ -84,7 +84,9 @@ async function main(): Promise<void> {
     const connection = { FY_URL: env.httpUrl(), FY_TOKEN: token };
     const attention = async (ferret: string, args: string[]): Promise<void> => {
       const done = await env.runFy(['attention', 'add', ...args], { ...connection, FY_SESSION_ID: ferret });
-      log(`attention add ${args[0]} -> ${done.code} ${done.out.trim().slice(0, 80)} ${done.err.trim().slice(0, 200)}`);
+      log(
+        `attention add ${args[0]} -> ${done.code} ${done.out.trim().slice(0, 80)} ERR: ${done.err.trim().slice(-600)}`,
+      );
     };
     const [garden, picnic, budget] = FERRETS.map(f => f.id) as [string, string, string];
     const common = (): string[] => [
@@ -212,6 +214,8 @@ async function main(): Promise<void> {
       await page.setViewportSize({ width, height });
       await page.goto(url, { waitUntil: 'networkidle', timeout: 45_000 });
       await Bun.sleep(3_000);
+      await page.evaluate(`document.querySelector('[aria-label="Cancel the passkey confirmation"]')?.click()`);
+      await Bun.sleep(500);
       await page.screenshot({ path: join(OUT, `${label}-${String(width)}.png`) });
       const text = await page.evaluate<string>('document.body.innerText');
       const controls = await page.evaluate<string>(
@@ -227,7 +231,16 @@ async function main(): Promise<void> {
       await dump('chat-garden', `${base}/session/${garden}`, width, height);
       await dump('agenda', `${base}/agenda`, width, height);
     }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(`document.querySelector('[data-app-tab=attention]')?.click()`);
+    await Bun.sleep(3_000);
+    await page.screenshot({ path: join(OUT, 'inbox-390.png') });
+    await writeFile(
+      join(OUT, 'inbox-390.txt'),
+      `URL ${page.url()}\n${await page.evaluate<string>('document.body.innerText')}`,
+    );
     log(`done; files in ${OUT}`);
+    process.exit(0);
   });
 }
 
