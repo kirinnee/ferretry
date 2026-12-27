@@ -200,6 +200,7 @@ const sayAnswer = (reply: NonNullable<AgendaReadShape['agenda']['rounds'][number
     ...Object.entries(reply.values ?? {}).map(
       ([field, value]) => `${field}=${typeof value === 'string' ? value : value.join('/')}`,
     ),
+    ...(reply.fromBefore === undefined ? [] : [`(from an earlier round: ${reply.fromBefore.join(', ')})`]),
   ];
   return plain(parts.join(' '), 200);
 };
