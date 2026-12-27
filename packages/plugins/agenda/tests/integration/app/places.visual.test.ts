@@ -724,17 +724,50 @@ for (const width of [390, 1280])
             sideways: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
-        expect(seen.names).toEqual(['wanted', 'based', 'around', 'where']);
-        expect(seen.gapsAreEight).toBe(true);
-        expect(seen.nameFirst).toBe(true);
-        expect(seen.cut).toBe(true);
-        expect(seen.firstScreen).toBe(true);
-        expect(seen.sideways).toBe(false);
-        if (width === 390) expect(seen.secondLineUnder).toBe(true);
-        else expect(seen.column).toBe(156);
+        // One object, so a red row shows every number at once.
+        expect({
+          names: seen.names,
+          gapsAreEight: seen.gapsAreEight,
+          nameFirst: seen.nameFirst,
+          cut: seen.cut,
+          firstScreen: seen.firstScreen,
+          sideways: seen.sideways,
+          ...(width === 390 ? { secondLineUnder: seen.secondLineUnder } : { column: seen.column }),
+        }).toEqual({
+          names: ['wanted', 'based', 'around', 'where'],
+          gapsAreEight: true,
+          nameFirst: true,
+          cut: true,
+          firstScreen: true,
+          sideways: false,
+          ...(width === 390 ? { secondLineUnder: true } : { column: 156 }),
+        });
         expect(run.errors).toEqual([]);
       }),
   );
+
+// A wide page reads the answers, what is needed and the grey lines at the sizes lizzette named; a phone keeps its own.
+check('the sizes of a wide page: 15 px names, 14 px lines, the badge 13, what is needed 15, at 1280', () =>
+  scene.open({ width: 1280, height: 844, scheme: 'light' }, async (page, run) => {
+    await run.goto('/?theme=watercolour-light&style=paint&item=3');
+    await page.waitForSelector('.fy-ask-choice');
+    await settled(page);
+    const size = await page.evaluate(() => {
+      const of = (selector: string) => {
+        const element = document.querySelector(selector);
+        return element === null ? null : Math.round(Number.parseFloat(getComputedStyle(element).fontSize));
+      };
+      return {
+        name: of('.fy-ask-choice__label'),
+        detail: of('.fy-ask-choice__detail'),
+        needed: of('.fy-ask-need__words'),
+        mark: of('.fy-ask-choice__mark'),
+      };
+    });
+    expect(size).toEqual({ name: 15, detail: 14, needed: 15, mark: 13 });
+    expect(run.errors).toEqual([]);
+  }),
+);
 
 describe('the agenda inbox (phone)', () => {
   it('answers on its face, refuses a changed round, and shows n+ for a cut read', async () => {

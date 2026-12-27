@@ -10,6 +10,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { isLong } from '../../lib/ask-view.ts';
 import { SegmentSign, segmentOfPart, WorkProse } from '../../shell.ts';
+import './ask-wide-sizes.css';
 
 /** "You asked:" and "Not asked by you:" begin what an older item wrote into `about`: the segment says it by its name, so those words are not drawn. */
 const ASKED = /^\s*(?:you asked|not asked by you)\s*:\s*/iu;

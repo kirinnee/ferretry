@@ -369,6 +369,14 @@ describe('the segments an item with a page draws', () => {
     expect(mounted.container.textContent).not.toContain('The plain copy');
   });
 
+  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+    const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (asked as { request?: unknown }).request = { yes: ['go'] };
+    mounted = await mountShell(<Rest round={asked} />);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+  });
+
   it('reads basis, around and idea from the page, and none of them from an item without them', () => {
     const words = roundWords(
       withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),

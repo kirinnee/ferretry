@@ -229,7 +229,7 @@ export function AgendaRoundRest({
     );
   return (
     <div className="fy-ask-parts" data-agenda-action={round.action.type} data-agenda-round="">
-      {/* The segments stand in the one order: Context, then Where we are. A plain item keeps where, then background. */}
+      {/* The segments stand in the one order: Context, then Where we are. A plain item keeps where, then background (then what the page wrote around it, plain). */}
       {segmented ? (
         <>
           {around}
@@ -240,6 +240,8 @@ export function AgendaRoundRest({
         <>
           {where}
           {background}
+          {/* A part the page wrote is never hidden: drawn plain where the item is no ferret's own. */}
+          {around}
         </>
       )}
       {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
