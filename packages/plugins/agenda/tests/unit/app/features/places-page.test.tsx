@@ -145,6 +145,15 @@ describe('the one list', () => {
     }
   });
 
+  it('is the frame of the deck exactly while the deck is open: fy-page-fill and the deck as its direct child (the style rules hang on this, with no :has)', async () => {
+    const { root } = await draw({ open: OPEN });
+    const frame = (): Element | null => root.querySelector('[data-asks-page]');
+    expect(frame()?.classList.contains('fy-page-fill')).toBe(false);
+    await click(root, '[data-answer-quickly="head"]');
+    expect(frame()?.classList.contains('fy-page-fill')).toBe(true);
+    expect(frame()?.querySelector(':scope > .fy-deck')).not.toBeNull();
+  });
+
   it('is fed by one read of the items and one of the Requests, never mixed (the topics read is the only other list)', async () => {
     const { world } = await draw({ open: OPEN });
     expect(
