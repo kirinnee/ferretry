@@ -51,3 +51,16 @@ export function recordingAdmission(allow: (path: string) => boolean = () => true
     inventory: (_request, entries) => entries,
   };
 }
+
+/**
+ * A home that EXISTS (its `home.json` is there), as every home of today is. A home a start MAKES is new and is given
+ * `config/plugins.yaml` with `work: on`; a test that means the files of an existing home starts from this one.
+ */
+export async function existingHomeAt(home: string): Promise<void> {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(home, { recursive: true });
+  await writeFile(
+    `${home}/home.json`,
+    JSON.stringify({ format: 1, createdBy: 'test', createdAt: '2026-12-01T00:00:00.000Z' }),
+  );
+}
