@@ -294,3 +294,44 @@ describe('ProjectIndexCache bounds', () => {
     expect(cache.status('p', '/p').index).toBeUndefined();
   });
 });
+
+describe('a first build that ran out of the time a reader can wait', () => {
+  const late = (marker: string): ProjectIndex => ({ ...index(marker), late: true });
+  const setup = () => {
+    const calls: { patient: boolean; finish: (value: ProjectIndex) => void }[] = [];
+    const cache = new ProjectIndexCache(
+      (_path, _holdSlot, patient) => new Promise<ProjectIndex>(finish => calls.push({ patient, finish })),
+      () => 0,
+    );
+    return { cache, calls };
+  };
+
+  test('is answered as it is, and one that may take longer follows at once, once', async () => {
+    const { cache, calls } = setup();
+    const first = cache.read('p', '/work/p');
+    calls[0]?.finish(late('some'));
+
+    const answered = await first;
+    expect(answered.index.files[0]?.path).toBe('some.ts');
+    expect(answered.rebuilding).toBe(true);
+    expect(calls.map(call => call.patient)).toEqual([false, true]);
+
+    // Late again: what it holds is the answer, and nothing starts by itself any more.
+    calls[1]?.finish(late('more'));
+    await Bun.sleep(1);
+    const after = await cache.read('p', '/work/p');
+    expect(after.index.files[0]?.path).toBe('more.ts');
+    expect(after.rebuilding).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('is not followed when its project was forgotten meanwhile', async () => {
+    const { cache, calls } = setup();
+    const first = cache.read('p', '/work/p');
+    cache.evict('p');
+    calls[0]?.finish(late('some'));
+
+    expect((await first).rebuilding).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+});
