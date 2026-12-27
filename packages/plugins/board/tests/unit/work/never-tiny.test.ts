@@ -437,7 +437,9 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     // The topic goes on without him, but not for this.
     const topic = { ferret: 'lead', id: 'A7' };
     const work = { kind: 'make', stage: 'spec', topic, triage: triage({ risk: medium }) } as const;
-    const markdown = PLAN_SECTIONS.map(name => `## ${name}\nIt says tomatoes.\n`).join('\n');
+    const markdown = PLAN_SECTIONS.map(
+      name => `## ${name}\n${name === 'Decisions' ? '- It says tomatoes (owner)' : 'It says tomatoes.'}\n`,
+    ).join('\n');
     const asked = on(says('and delete the old accounts'), wish({ ...typo, work }));
     expect((await asked.spec.write(F8, { markdown }, LEAD)).approval).toMatchObject({ approver: 'owner' });
     const alone = on(says('and bold, please'), wish({ ...typo, work }));
