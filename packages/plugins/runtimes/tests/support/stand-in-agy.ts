@@ -1,7 +1,7 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect } from 'bun:test';
-import { type FreshDaemon, startFreshDaemon } from '../../../runtimes/tests/support/fresh-daemon.ts';
+import { type FreshDaemon, startFreshDaemon } from './fresh-daemon.ts';
 
 /**
  * THE ANTIGRAVITY WAY WITH A STAND-IN `agy`, for the SITs of an agent that outlives a restart. A real `fyd` on an empty home whose

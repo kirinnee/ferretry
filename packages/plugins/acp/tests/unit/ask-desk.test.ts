@@ -26,6 +26,7 @@ const params = (tool: string, over: Partial<PermissionParams> = {}): PermissionP
 
 interface Rig {
   readonly desk: AskDesk;
+  readonly ports: AskDeskPorts;
   /** Everything that happened, in order: a step (`step <event> <cards>`) or a word to the agent (`respond <id> ...`). */
   readonly log: string[];
   readonly steps: {
@@ -103,7 +104,7 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     audit: detail => void audits.push(detail.requestId),
     log: sink,
   };
-  return { desk: new AskDesk(ports, saved), log, steps, audits, state, fail, calls, written, gate };
+  return { desk: new AskDesk(ports, saved), ports, log, steps, audits, state, fail, calls, written, gate };
 };
 
 const settle = async (desk: AskDesk): Promise<void> => {
@@ -353,6 +354,17 @@ describe('an app call asks', () => {
     r.desk.extensionEnded();
     await settle(r.desk);
     expect(r.steps.map(step => step.own)).toEqual([false]);
+  });
+
+  test('a step port that throws at once (not a rejection) is a failed commit, never an exception out of the desk', async () => {
+    const r = rig();
+    await ask(r, 1);
+    (r.ports as { step: unknown }).step = () => {
+      throw new Error('at once');
+    };
+    expect(() => r.desk.cancelAll()).not.toThrow();
+    await settle(r.desk);
+    expect(r.desk.head).toBeUndefined();
   });
 
   test('extensionEnded with no app question open does nothing', async () => {
