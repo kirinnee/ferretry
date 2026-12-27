@@ -1618,7 +1618,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
     expect(await reader.besides('nobody')).toEqual([]);
   });
 
-  test('two hundred answered items in the real Asks: his words are read, two ferrets at the same moment too, and the one raised first and answered last is there', async () => {
+  test('more than two hundred answered items in the real Asks: his words are read, two ferrets at the same moment too, and the one raised first and answered last is there', async () => {
     const raise = async (n: number) => {
       const wish = {
         newTopic: `Lamp number ${String(n)}`,
@@ -1644,13 +1644,13 @@ describe('his answers on the agenda, as Asks stored them', () => {
       await topics.answerAgenda('asks', id, { etag: read?.etag, reply } as never, metaOf('host'));
     };
     const first = await raise(1);
-    for (let n = 2; n <= 200; n += 1) await press(await raise(n), 'in blue');
+    for (let n = 2; n <= 203; n += 1) await press(await raise(n), 'in blue');
     await press(first, 'and delete the old accounts');
 
     const reader = new OwnerAnswers(readingView());
     const [said, again] = await Promise.all([reader.besides('w9'), reader.besides('w9')]);
-    expect(said).toHaveLength(200);
-    expect(again).toHaveLength(200);
+    expect(said).toHaveLength(203);
+    expect(again).toHaveLength(203);
     expect(said.filter(each => each.beside.includes('delete')).map(each => each.item)).toEqual([first]);
 
     // One "busy" is tried again by itself.
@@ -1666,7 +1666,7 @@ describe('his answers on the agenda, as Asks stored them', () => {
         };
       },
     });
-    expect(await new OwnerAnswers(once).besides('w9')).toHaveLength(200);
+    expect(await new OwnerAnswers(once).besides('w9')).toHaveLength(203);
   }, 120_000);
 
   test('typed instead of pressed: the text of the one option that says build', async () => {

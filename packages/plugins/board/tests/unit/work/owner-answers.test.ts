@@ -235,6 +235,30 @@ describe('a ferret with many answered items', () => {
     }
   });
 
+  test('it reads on page by page, five pages at most; an item on two pages counts once', async () => {
+    const asked: (string | undefined)[] = [];
+    const paged = (pages: number) =>
+      new OwnerAnswers({
+        find: async ({ cursor }: { cursor?: string }) => {
+          asked.push(cursor);
+          const page = Number(cursor ?? 1);
+          const rows = [page, page + 1].map(n => ({ id: `A${String(n)}`, raiser: 'f1', at: LATER }));
+          return { rows, next: page < pages ? String(page + 1) : null };
+        },
+        child: async () => ({ rows: [], next: null }),
+        readAgenda: async (id: string) => ({
+          etag: `${id}.v2`,
+          topic: 'A1',
+          agenda: { context: '', links: { tasks: [] }, rounds: [round(`words on ${id}`)] },
+        }),
+      } as never);
+    expect((await paged(2).besides('f1')).map(each => each.item)).toEqual(['A1', 'A2', 'A3'] as never);
+    expect(asked).toEqual([undefined, '2']);
+    asked.length = 0;
+    expect(await paged(9).besides('f1')).toHaveLength(6);
+    expect(asked).toEqual([undefined, '2', '3', '4', '5']);
+  });
+
   test('"busy" once is tried again by itself; busy again is told', async () => {
     const once = many(undefined, 1);
     expect(await once.reader.besides('f1')).toHaveLength(200);
