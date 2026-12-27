@@ -6,7 +6,7 @@ import { AtTab } from './support/at-tab.tsx';
 import { PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 
-/** The Repositories card of a project that holds 500 repositories (made-up names): every one is drawn, and the time is printed (PAGE500 ...). */
+/** The Repositories card of a project that holds 500 repositories (made-up names): every one is drawn (its time is measured by hand, not here). */
 const REPOS = 500;
 const big = ProjectInfoSchema.parse({
   ...PROJECT,
@@ -18,7 +18,7 @@ const big = ProjectInfoSchema.parse({
 });
 
 describe('the project page with 500 repositories', () => {
-  it('draws the Repositories card with every repository, and says how long it took', async () => {
+  it('draws the Repositories card with every repository, ', async () => {
     const client = scripted({
       'GET /v1/projects': () => [big],
       'GET /v1/ferrets': [],
@@ -26,7 +26,6 @@ describe('the project page with 500 repositories', () => {
       [FILES]: (call: { query?: Record<string, string> }) =>
         answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
     });
-    const started = performance.now();
     const mounted = await mount(
       <AtTab project={PROJECT.id} tab="settings&card=repositories">
         <RouterProvider>
@@ -39,9 +38,6 @@ describe('the project page with 500 repositories', () => {
       'all 500 repositories',
       interact,
     );
-    const ms = Math.round(performance.now() - started);
-    const nodes = mounted.container.querySelectorAll('*').length;
-    console.info(`PAGE500 rows=${REPOS} dom_nodes=${nodes} render_ms=${ms}`);
     expect(mounted.container.querySelectorAll('[data-project-repo]')).toHaveLength(REPOS);
     await mounted.unmount();
   }, 60_000);

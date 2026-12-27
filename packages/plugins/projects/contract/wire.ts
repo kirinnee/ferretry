@@ -212,7 +212,7 @@ export const RegisterProjectRequestSchema = z.discriminatedUnion('kind', [
 export type RegisterProjectRequest = z.infer<typeof RegisterProjectRequestSchema>;
 
 /** `state/projects/projects.json`: the whole registry, `format` first (§9.2). */
-export const PROJECTS_FORMAT = 1;
+export const PROJECTS_FORMAT = 2;
 export const ProjectsFileSchema = z.strictObject({
   format: z.literal(PROJECTS_FORMAT),
   projects: ProjectListSchema,

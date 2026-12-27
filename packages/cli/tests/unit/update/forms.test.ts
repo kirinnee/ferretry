@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { PROJECTS_STATE } from '@ferretry/plugin-projects/contract';
 import should from 'should';
 import { compareForms, compareLooks, type FormEntry, type FormsLook } from '../../../src/lib/update/forms.ts';
 
@@ -151,5 +152,19 @@ describe('compareLooks — a look that was not made never passes', () => {
     should(compareLooks(undefined, ok)).not.have.property('added');
     should(compareLooks({ unreadable: 'EACCES' }, ok)).not.have.property('added');
     should(compareLooks(BEFORE, { ok: false, why: 'x' })).not.have.property('added');
+  });
+
+  it('the registry of projects is a changed form from 1 to 2, so an update that broke off keeps the NEW programs over a list of 500', () => {
+    const was = look({ 'projects/projects.json': doc(1) });
+    const now = look({ 'projects/projects.json': doc(PROJECTS_STATE.format) });
+    should(PROJECTS_STATE.format).equal(2);
+    should(compareForms(was, now)).deepEqual({
+      same: false,
+      reason: 'projects/projects.json changed from format 1 to 2',
+    });
+    // The step hands the old body on as it is; a body with no projects list is refused.
+    const body = { projects: [{ id: 'p' }], tombstones: [] };
+    should(PROJECTS_STATE.upgrade?.run(body)).deepEqual(body);
+    should(() => PROJECTS_STATE.upgrade?.run({})).throw();
   });
 });
