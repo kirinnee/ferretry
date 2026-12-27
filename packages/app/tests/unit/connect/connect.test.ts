@@ -6,6 +6,7 @@ import {
   type HostedRelayState,
   provideToShell,
   registeredConnect,
+  registeredIntroducers,
   type ShellProvides,
   withHostedRelay,
 } from '../../../src/connect/provides.ts';
@@ -97,6 +98,19 @@ describe('the providers the shell takes', () => {
     expect(got.member).toBe(carriers);
     expect(registeredConnect([entry('registry', { member: () => impostor })], ports()).member).toBeUndefined();
     expect(registeredConnect([], ports()).member).toBeUndefined();
+  });
+
+  test('the client that introduces a carrier is handed to Connections alone', () => {
+    const introducer = (): void => {};
+    const sneaky = (): void => {};
+    expect(
+      registeredIntroducers([
+        entry('board', { introducer: sneaky }),
+        entry('connections', { introducer }),
+        entry('access'),
+      ]),
+    ).toEqual([{ plugin: 'connections', introducer }]);
+    expect(registeredIntroducers([entry('connections', undefined, true)])).toEqual([]);
   });
 
   test('c58-07 the hosted relay answer is taken only from Connections; none offered is none', () => {

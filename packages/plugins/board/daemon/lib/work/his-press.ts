@@ -21,6 +21,7 @@ import {
 import { clip } from '../board/signal-done.ts';
 import { lineNeverSmall, neverTinyBeside, pathNeverSmall, speaksOfMoney } from './never-small.ts';
 import { finished } from './no-rounds.ts';
+import { sinceStepBack } from './step-back.ts';
 import { isStandingTopic } from './topic-word-rule.ts';
 
 /** A press of the owner's that said "build it", with what the item showed him then. */
@@ -214,7 +215,10 @@ export const hisPressFor = (
 ): HisPress | undefined => {
   const others = cards.filter(card => card.id !== task.id);
   const [press, ...more] = presses.filter(
-    each => Date.parse(each.raisedAt) >= Date.parse(task.createdAt) && isAbout(each, task, others, ferret),
+    each =>
+      Date.parse(each.raisedAt) >= Date.parse(task.createdAt) &&
+      sinceStepBack(task, each.at) &&
+      isAbout(each, task, others, ferret),
   );
   if (press === undefined || more.length > 0) return undefined;
   // At least one of them on what he pressed: the words around it may be about anything.

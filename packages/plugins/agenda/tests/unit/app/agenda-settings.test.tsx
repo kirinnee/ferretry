@@ -4,8 +4,10 @@ import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/te
 import { deviceFilterStore } from '../../../app/lib/device-filter-store.ts';
 import { createAgendaSettings } from '../../../app/views/agenda-settings.tsx';
 import { tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
