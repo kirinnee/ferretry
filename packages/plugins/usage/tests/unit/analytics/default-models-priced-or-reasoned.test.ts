@@ -6,7 +6,8 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { analyticsCatalogAliasGroups, normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { analyticsCatalogAliasGroups } from '../../../daemon/lib/analytics/pricing.ts';
 import {
   dottedSpellings,
   modelCatalogPricingRates,
