@@ -169,18 +169,18 @@ export const itemChanges = (before: ItemDoc, after: ItemDoc): readonly ItemChang
   if (was === undefined || now === undefined)
     return [
       ...head,
-      ...part('about', name('wanted'), words(before.agenda.premise), words(after.agenda.premise)),
+      ...part('premise', name('wanted'), words(before.agenda.premise), words(after.agenda.premise)),
       ...part('around', name('around'), words(before.agenda.context), words(after.agenda.context)),
-      ...part('where', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
+      ...part('where-we-are', name('where'), words(before.agenda.whereWeAre), words(after.agenda.whereWeAre)),
       ...tail,
     ];
   const tabIds = [...new Set([...now.tabs, ...was.tabs].map(tab => tab.id))];
   return [
     ...head,
-    ...part('about', name('wanted'), was.about, now.about),
+    ...part('premise', name('wanted'), was.about, now.about),
     ...part('basis', name('based'), was.basis, now.basis),
     ...part('around', name('around'), was.around, now.around),
-    ...part('where', name('where'), was.where, now.where),
+    ...part('where-we-are', name('where'), was.where, now.where),
     ...part('need', 'What I need', was.need, now.need),
     ...part('steps', 'Steps', was.steps, now.steps),
     ...part('sections', 'Sections', was.sections, now.sections),
