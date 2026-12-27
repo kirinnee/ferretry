@@ -66,8 +66,8 @@ export function createTopicsModePanel(client: PluginClient) {
           Topics
           <span className="text-meta text-muted">{on === undefined ? '' : on ? 'On' : 'Off'}</span>
         </label>
-        <p className="text-meta text-muted">Off also means it asks you before it merges.</p>
-        {line === '' ? null : <p className="pb-1 text-meta text-muted">{line}</p>}
+        <p className="px-2 text-meta text-muted">Off also means it asks you before it merges.</p>
+        {line === '' ? null : <p className="px-2 pb-1 text-meta text-muted">{line}</p>}
       </div>
     );
   };
