@@ -478,6 +478,75 @@ describe('tabs', () => {
     expect(root.querySelector('[data-step]')).not.toBeNull();
   });
 
+  describe('the pages of the topic that lie under a group ("Plan / Costs")', () => {
+    const TITLES: Record<string, string> = {
+      plan: 'Plan',
+      costs: 'Plan / Costs',
+      dates: 'Plan / Dates',
+      other: 'Other',
+    };
+    const drawGroup = () =>
+      draw(withTabs([{ id: 'notes', title: 'Notes', body: 'Fern notes.' }]), {
+        topicPages: ['plan', 'costs', 'dates', 'other'],
+        topicTabTitle: id => TITLES[id],
+      });
+    const names = (root: ParentNode): (string | null)[] =>
+      [...root.querySelectorAll('[role="tab"]')].map(each => each.textContent);
+
+    it('stand as ONE tab for the group, said as "Plan, 3 pages" to a screen reader; a page with no group stays its own tab', async () => {
+      const { root } = await drawGroup();
+      expect(names(root)).toEqual(['Notes', 'Plan', 'Other']);
+      expect(root.querySelector('[data-item-tab="topic:plan"]')?.getAttribute('aria-label')).toBe('Plan, 3 pages');
+      expect(root.querySelector('[data-item-tab="topic:other"]')?.getAttribute('aria-label')).toBeNull();
+    });
+
+    it('open the page last read and a small list on a press; a choice opens that page and the tab says "Plan: Costs"', async () => {
+      const { root } = await drawGroup();
+      await click(root, '[data-item-tab="topic:plan"]');
+      await spin();
+      expect(root.querySelector('[data-topic-tab="plan"]')).not.toBeNull();
+      expect([...root.querySelectorAll('[data-pagelist-page]')].map(each => each.textContent)).toEqual([
+        '✓Plan',
+        'Costs',
+        'Dates',
+      ]);
+      await click(root, '[data-pagelist-page="topic:costs"]');
+      await spin();
+      expect(root.querySelector('[data-pagelist]')).toBeNull();
+      expect(root.querySelector('[data-topic-tab="costs"]')).not.toBeNull();
+      expect(names(root)).toEqual(['Notes', 'Plan: Costs', 'Other']);
+      // Away and back: the group opens on the page last read in it.
+      await click(root, '[data-item-tab="notes"]');
+      await click(root, '[data-item-tab="topic:costs"]');
+      await spin();
+      expect(root.querySelector('[data-topic-tab="costs"]')).not.toBeNull();
+    });
+
+    it('with every page in ONE group and no tab of its own, the pages stay flat: a row to press, no list', async () => {
+      const { root } = await draw(todoRound(), {
+        topicPages: ['plan', 'costs', 'dates'],
+        topicTabTitle: id => TITLES[id],
+      });
+      expect(names(root)).toEqual(['Plan', 'Plan / Costs', 'Plan / Dates']);
+      await click(root, '[data-item-tab="topic:costs"]');
+      await spin();
+      expect(root.querySelector('[data-topic-tab="costs"]')).not.toBeNull();
+      expect(root.querySelector('[data-pagelist]')).toBeNull();
+    });
+
+    it('an arrow key along the tabs opens the page and not the list', async () => {
+      const { root } = await drawGroup();
+      const notes = root.querySelector('[data-item-tab="notes"]') as HTMLElement;
+      await interact(() => {
+        notes.focus();
+        notes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      await spin();
+      expect(root.querySelector('[data-item-tab="topic:plan"]')?.getAttribute('aria-selected')).toBe('true');
+      expect(root.querySelector('[data-pagelist]')).toBeNull();
+    });
+  });
+
   it('draws a from-topic tab through the topic page body it is handed, titled by the topic', async () => {
     const { root } = await draw(withTabs(TABS), { topicTabTitle: id => (id === 'garden' ? 'The garden' : undefined) });
     expect(root.querySelector('[data-item-tab="plants"]')?.textContent).toBe('The garden');
