@@ -180,6 +180,22 @@ describe('what waits for the owner, and the decisions', () => {
     expect(card?.waiting).toBe(0);
   });
 
+  test("a helper's Request on a topic waits for the owner, so does a part's question in a helper's name; its plain item rests on its lead", async () => {
+    tick += 1;
+    const made = await topic('Helper requests', []);
+    const waitingNow = async () => (await cards()).cards.find(each => each.id === made.id)?.waiting;
+    const plain = await topics.raiseAgenda('helper-ferret', agenda(made.id, 'Plain from the helper'), {
+      requestId: crypto.randomUUID(),
+      raiseKey: 'k:plain',
+    });
+    expect(await waitingNow()).toBe(0);
+    await raw(
+      "INSERT INTO ask_requests (ask_id, request_json, place, expires_at, problem_key) VALUES (?, '{}', 'x', '2099-01-01T00:00:00.000Z', 'k')",
+      [Number(String(plain).slice(1))],
+    );
+    expect(await waitingNow()).toBe(1);
+  });
+
   test('a saved secret in a premise or a status tab is hidden in the line, and the line follows the newest version only', async () => {
     tick += 1;
     const one = await topic('Secret premise', [], 'The key is hunter2-made-up. More.');

@@ -28,6 +28,8 @@ interface OpenGroupDb {
   /** An item that only says "Got it" asks nothing: it is told, never a question (maleigha and castiel, 2026-12-27). */
   readonly told: number;
   readonly raiser: string;
+  /** A ferret's own item with no Request: only that may rest on its lead; a Request or a part's question waits for the owner whoever raised it. */
+  readonly may_rest: number;
   readonly n: number;
   readonly changed_at: string;
 }
@@ -55,10 +57,11 @@ interface LineDb {
  */
 const openItems = (now: string): Plan => ({
   sql: `SELECT o.topic_id AS topic, a.waiting AS waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?) AS snoozed, ${TOLD_SQL} AS told, COALESCE(a.from_ferret, a.raiser) AS raiser,
+          (a.raised_by = 'agent' AND NOT EXISTS (SELECT 1 FROM ask_requests r WHERE r.ask_id = a.id)) AS may_rest,
           count(*) AS n, max(o.updated_at) AS changed_at
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state = 'open'
-        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, COALESCE(a.from_ferret, a.raiser)`,
+        GROUP BY o.topic_id, a.waiting, (a.snoozed_until IS NOT NULL AND a.snoozed_until > ?), told, COALESCE(a.from_ferret, a.raiser), may_rest`,
   params: [now, now],
 });
 /** The items the OWNER's answer closed, counted by topic: not dismissed, not a Got it, not a notice read. */
@@ -66,7 +69,7 @@ const DECISIONS: Plan = {
   sql: `SELECT o.topic_id AS topic, count(*) AS decisions, max(a.closed_at) AS last_closed
         FROM asks t JOIN ask_objects o ON o.topic_id = t.id JOIN asks a ON a.id = o.ask_id
         WHERE t.kind = 'topic' AND t.state = 'open' AND a.state <> 'open' AND a.answer_json IS NOT NULL
-          AND NOT (o.action = 'got-it' AND COALESCE(json_extract(o.body_json, '$.page.type'), '') <> 'todo')
+          AND NOT (o.action = 'got-it' AND COALESCE(CASE WHEN json_valid(o.body_json) THEN json_extract(o.body_json, '$.page.type') END, '') <> 'todo')
           AND COALESCE(json_extract(a.answer_json, '$.effect'), '') NOT IN ('dismiss', 'ask-again')
         GROUP BY o.topic_id`,
   params: [],
@@ -81,7 +84,7 @@ const PORTION = 100;
 const SCAN = 4 * TOPIC_CARD_LINE;
 const linesOf = (ids: readonly number[]): Plan => ({
   sql: `SELECT o.ask_id AS id, t.why AS premise,
-          (SELECT substr(json_extract(j.value, '$.body'), 1, ${String(SCAN)}) FROM json_each(o.body_json, '$.tabs') j WHERE json_extract(j.value, '$.type') = 'status' LIMIT 1) AS status
+          (SELECT substr(json_extract(j.value, '$.body'), 1, ${String(SCAN)}) FROM json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.tabs') j WHERE json_extract(j.value, '$.type') = 'status' LIMIT 1) AS status
         FROM ask_objects o JOIN asks t ON t.id = o.ask_id WHERE o.ask_id IN (${ids.map(() => '?').join(',')})`,
   params: [...ids],
 });
@@ -156,7 +159,9 @@ export async function topicCards(
   const raw = ids.flatMap(id => [cache.get(id)?.status ?? '', cache.get(id)?.premise ?? '']);
   const masked = ctx.deps.mask === undefined ? raw : await ctx.deps.mask(raw);
   ids.forEach((id, at) => {
-    const status = firstSentence(masked[at * 2] ?? '');
+    // A status read to the full cut may end in half a word, or in half a secret the masking could not see whole: its last word is dropped.
+    const cut = (cache.get(id)?.status.length ?? 0) >= SCAN;
+    const status = firstSentence(cut ? (masked[at * 2] ?? '').replace(/\s*\S*$/u, '') : (masked[at * 2] ?? ''));
     const premise = firstSentence(masked[at * 2 + 1] ?? '');
     shown.set(
       id,
@@ -178,7 +183,7 @@ export async function topicCards(
     );
     const mark = markOf({
       waiting: each.snoozed === 1 ? 'snoozed' : each.waiting,
-      raisedByHelper: helper.get(each.raiser) === true,
+      raisedByHelper: each.may_rest === 1 && helper.get(each.raiser) === true,
       told: each.told === 1,
     });
     if (turn === 'owner' && mark === 'owner') waiting.set(each.topic, (waiting.get(each.topic) ?? 0) + each.n);
