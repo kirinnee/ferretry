@@ -63,6 +63,42 @@ describe('workViewFacts', () => {
     expect(workViewFacts(doing, inputs(doing)).lane).toBe('doing');
   });
 
+  describe('a task held by a wait for the owner', () => {
+    const block = (kind: string, over: Record<string, unknown> = {}) => ({
+      kind,
+      on: null,
+      freedBy: 'by-hand',
+      since: NOW,
+      note: 'waiting',
+      ...over,
+    });
+    const badgesOf = (...blocks: ReturnType<typeof block>[]) => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: blocks as never });
+      return workViewFacts(task, inputs(task)).badges;
+    };
+
+    test.each(['decision', 'owner-action', 'approval'])('%s reads "needs you" and never "blocked"', kind => {
+      expect(badgesOf(block(kind))).toEqual(['needs-you']);
+    });
+
+    test('a wait for someone else is blocked and does not need you', () => {
+      expect(badgesOf(block('someone-else'))).toEqual(['blocked']);
+    });
+
+    test('an owner wait and a stuck one together wear both', () => {
+      expect(badgesOf(block('decision'), block('event'))).toEqual(['blocked', 'needs-you']);
+    });
+
+    test('a wait the owner already freed wears nothing', () => {
+      expect(badgesOf(block('decision', { freedAt: NOW }))).toEqual([]);
+    });
+
+    test('the old external wait is someone else, not the owner', () => {
+      const task = workTask({ stage: 'work' }, { blocked: { reason: 'outside', since: NOW } as never });
+      expect(workViewFacts(task, inputs(task)).badges).toEqual(['blocked']);
+    });
+  });
+
   test('blocks, open asks and a deadline show as badges', () => {
     const task = workTask({ stage: 'stalled', deadline: NOW });
     const facts = workViewFacts(task, inputs(task, { blockedBy: [{ id: 'F2' }], openAsks: [TOPIC] }));

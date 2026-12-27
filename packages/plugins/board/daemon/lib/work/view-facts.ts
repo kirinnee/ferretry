@@ -9,7 +9,7 @@ import {
   type TaskView,
   workBadges,
   workLaneOfTask,
-  waitsOnWorld,
+  openNonCardBlocks,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
 
@@ -43,11 +43,18 @@ export interface WorkViewInputs {
   readonly onRounds?: boolean | undefined;
 }
 
+/** The block kinds that wait for the owner himself: a task held only by these is waiting for him, it is not "blocked". */
+const OWNER_BLOCK_KINDS: ReadonlySet<string> = new Set(['decision', 'owner-action', 'approval']);
+
 export const workViewFacts = (
   task: Task,
   inputs: WorkViewInputs,
 ): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
   const dropped = task.dropped !== null;
+  const world = openNonCardBlocks(task);
+  // A task that only waits for the owner reads "needs you" and never "blocked": what holds it back is him, not something that is stuck.
+  const ownerBlock = world.some(block => OWNER_BLOCK_KINDS.has(block.kind));
+  const stuck = world.some(block => !OWNER_BLOCK_KINDS.has(block.kind));
   return {
     lane: workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds: inputs.onRounds }),
     badges: [
@@ -55,9 +62,9 @@ export const workViewFacts = (
         stage: task.work.stage,
         dropped,
         hasDeadline: task.work.deadline !== undefined,
-        blocked: inputs.blockedBy.length > 0 || waitsOnWorld(task),
+        blocked: inputs.blockedBy.length > 0 || stuck,
         dangling: inputs.dangling,
-        asksOwner: inputs.ownerWaits ?? inputs.openAsks.length > 0,
+        asksOwner: (inputs.ownerWaits ?? inputs.openAsks.length > 0) || ownerBlock,
         review: inputs.review,
       }),
     ],
