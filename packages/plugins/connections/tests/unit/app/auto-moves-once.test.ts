@@ -124,7 +124,7 @@ async function page(
     hosts,
     now: () => clock.at,
     /** A host that answers a ping after `ms`, or after what `ms` says when it is asked. */
-    answersIn: (carrier: 'tunnel' | 'webrtc', ms: number | (() => number)): ScriptedHost => ({
+    answersIn: (carrier: 'relay' | 'tunnel' | 'webrtc', ms: number | (() => number)): ScriptedHost => ({
       kind: 'carries',
       carrier,
       pongs: true,
@@ -311,8 +311,52 @@ describe('Auto on a line that becomes very slow after the move', () => {
     expect(p.reason()).toContain('too slowly to move to');
     expect(p.terminal.seen).toEqual(['open']);
     expect(p.script.released).toHaveLength(released);
+    // Only its end lets go of the connection.
     p.terminal.socket.close();
     await settle();
+    expect(p.script.released).toHaveLength(released + 1);
+    p.r.fx.layer.close();
+  });
+
+  test('where the relay does not answer nothing changes, and it is asked again half a minute later', async () => {
+    const p = await moved();
+    p.hosts[RELAY_HOST] = { kind: 'dead' };
+    const asked = p.dialled(RELAY_HOST);
+    for (let round = 0; round < 4; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.dialled(RELAY_HOST)).toBe(asked + 1);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect([p.chat.seen, p.terminal.seen]).toEqual([['open'], ['open']]);
+
+    p.hosts[RELAY_HOST] = { kind: 'carries', carrier: 'relay', pongs: true };
+    for (let round = 0; round < 6; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
+    p.r.fx.layer.close();
+  });
+
+  test('a relay that is slower still is no way back', async () => {
+    const p = await moved();
+    p.hosts[RELAY_HOST] = p.answersIn('relay', 9_000);
+    for (let round = 0; round < 3; round += 1) await p.round(3_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    p.r.fx.layer.close();
+  });
+
+  test('a large upload fills the line: its slow answers are no slow line', async () => {
+    const p = await moved();
+    p.script.peer.busy = true;
+    for (let round = 0; round < 6; round += 1) await p.round(6_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc']);
+    expect(p.held(RELAY_HOST)).toBe(0);
+
+    // The same answers with nothing in the way are one.
+    p.script.peer.busy = false;
+    for (let round = 0; round < 2; round += 1) await p.round(6_000);
+    expect(await p.ask()).toBe(200);
+    expect(p.names).toEqual(['relay', 'webrtc', 'relay']);
     p.r.fx.layer.close();
   });
 

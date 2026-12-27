@@ -23,7 +23,7 @@ function page(finds: LookOutcome | (() => Promise<LookOutcome>)) {
   const looks: number[] = [];
   const signals: AbortSignal[] = [];
   const moves: string[] = [];
-  const state = { seen: true, relayed: true, finds };
+  const state = { seen: true, relayed: true, finds, home: async () => true };
   const ascent = new Ascent({
     now: () => now,
     after: (ms, run) => void timers.push({ at: now + ms, run }),
@@ -38,6 +38,7 @@ function page(finds: LookOutcome | (() => Promise<LookOutcome>)) {
       moves.push(to);
       state.relayed = false;
     },
+    homeAnswers: async () => await state.home(),
     leave: () => {
       moves.push('back');
       state.relayed = true;
@@ -105,35 +106,86 @@ describe('looking for a better way', () => {
     expect(p.ascent.onWebRtc(M)).toBe(true);
   });
 
+  test('the way back is asked once at a time, and a line that became quick meanwhile is not left', async () => {
+    const p = page('webrtc');
+    const slow = SLOW_ANSWER_MS + 1;
+    const answers = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()];
+    let asked = 0;
+    p.state.home = async () => await (answers[asked++]?.promise ?? false);
+    p.ascent.consider(M);
+    for (const at of [5_000, 10_000, 15_000, 20_000]) {
+      await p.until(at);
+      p.ascent.answered(M, slow, false);
+    }
+    expect(asked).toBe(1);
+    p.ascent.answered(M, 100, false);
+    answers[0]?.resolve(true);
+    await settle();
+    expect(p.moves).toEqual(['webrtc']);
+    expect(p.ascent.onWebRtc(M)).toBe(true);
+
+    // An unpaired machine is not moved by an answer that comes late.
+    for (const at of [25_000, 30_000]) {
+      await p.until(at);
+      p.ascent.answered(M, slow, false);
+    }
+    expect(asked).toBe(2);
+    p.ascent.forget(M);
+    answers[1]?.resolve(true);
+    await settle();
+    expect(p.moves).toEqual(['webrtc']);
+  });
+
+  test('a way back that does not answer, or throws, counts as nothing: asked again after 30 s', async () => {
+    const p = page('webrtc');
+    const asked: number[] = [];
+    p.state.home = async () => {
+      asked.push(p.now());
+      if (asked.length === 1) return false;
+      if (asked.length === 2) throw new Error('no such address');
+      return true;
+    };
+    p.ascent.consider(M);
+    for (let at = 5_000; at <= 80_000; at += 5_000) {
+      await p.until(at);
+      p.ascent.answered(M, SLOW_ANSWER_MS + 1, false);
+      await settle();
+    }
+    expect(asked).toEqual([10_000, 40_000, 70_000]);
+    expect(p.moves).toEqual(['webrtc', 'back']);
+  });
+
   test('answers that stay slow end it like a fall: tried again after 30 s, and after the second time half an hour', async () => {
     const p = page('webrtc');
     const slow = SLOW_ANSWER_MS + 1;
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     p.ascent.consider(M);
     await p.until(10_000);
     // Together, or with a quick one between them, slow answers are no slow line.
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     await p.until(10_000 + SLOW_AGAIN_MS - 1);
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     await p.until(15_000);
-    p.ascent.answered(M, SLOW_ANSWER_MS);
+    p.ascent.answered(M, SLOW_ANSWER_MS, false);
     await p.until(20_000);
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     expect(p.moves).toEqual(['webrtc']);
 
     await p.until(20_000 + SLOW_AGAIN_MS);
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
+    await settle();
     expect(p.moves).toEqual(['webrtc', 'back']);
     expect(p.ascent.onWebRtc(M)).toBe(false);
     // What is still answered over the connection it left says nothing more.
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     p.ascent.consider(M);
     await p.until(24_000 + FELL_AGAIN_MS[0]);
     expect(p.moves).toEqual(['webrtc', 'back', 'webrtc']);
 
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
     await p.until(p.now() + SLOW_AGAIN_MS);
-    p.ascent.answered(M, slow);
+    p.ascent.answered(M, slow, false);
+    await settle();
     p.ascent.consider(M);
     const left = p.now();
     await p.until(left + (FELL_AGAIN_MS[1] ?? 0) - 1);

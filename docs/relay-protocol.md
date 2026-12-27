@@ -3518,9 +3518,12 @@ looks for nothing and makes no offer.
 3. **Calm.** A look that finds nothing is repeated after 30 s, then 2 min, then every 10 min. When WebRTC falls, the relay the
    page had moved off is dialled at once and first, and WebRTC is not tried again for 30 s, and after a second fall for half an
    hour, so a path that dies every two minutes moves a page at most twice an hour. A line that **becomes very slow** (two answers
-   to a ping in a row, 4 s or more apart, that took more than 2 s each) counts as a fall while WebRTC still carries: the page's
-   sessions open anew over the relay and then end, because the browser ends WebRTC on such a line and a relay session dialled
-   only then needs most of a minute. A terminal or a call stays on WebRTC until it ends. Both counts start over once the better way
+   to a ping in a row, 4 s or more apart, that took more than 2 s each) counts as a fall while WebRTC still carries, because
+   the browser ends WebRTC on such a line and a relay session dialled only then needs most of a minute. Answers that waited behind
+   the page's own traffic (a large upload) do not count. The relay is asked first, as in a look: only when it has said `ready` and
+   answered a ping, no later than WebRTC does, do the page's sessions open anew there and then end; where it does not, nothing
+   changes, nothing is counted, and it is asked again after 30 s. A terminal, a call, a shared browser or an upload stays on
+   WebRTC until it ends, and the connection is let go with the last of them. Both counts start over once the better way
    carried for 10 min, and on another network (`online`, or another network type), at most once a minute.
 4. **A page nobody looks at looks for nothing.** It looks when it is shown again. A machine that refused the offer because it was
    locked is asked again when it is unlocked.
