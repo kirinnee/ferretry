@@ -506,7 +506,7 @@ export function SessionChatPage({
         <div className="flex min-w-0 items-center" data-ferret-header="">
           <div className="min-w-0 flex-1">
             <ChatTurnContext.Provider value={toolbarTurn}>
-              <PanelSlot daemon={daemonId} slot="ferret.toolbar" subject={ferretId} />
+              <PanelSlot daemon={daemonId} quietWhenOff slot="ferret.toolbar" subject={ferretId} />
             </ChatTurnContext.Provider>
           </div>
           <ModesMenu daemon={daemonId} ferret={ferretId} moved={session.movedTo !== undefined} />
@@ -598,6 +598,7 @@ export function SessionChatPage({
             daemon={daemonId}
             props={{ ...aboveComposer }}
             slot={CONVERSATION_ABOVE_COMPOSER_SLOT}
+            quietWhenOff
             subject={ferretId}
           />
           {question !== null && canControl ? (

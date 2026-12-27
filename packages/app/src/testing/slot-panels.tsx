@@ -36,6 +36,7 @@ export function WithSlotPanels({
       version: () => 0,
       titleOf: (plugin: string) => plugin,
       blockedLine: (_daemon: string, plugin: string) => blocked[plugin],
+      pluginOff: () => false,
       reach: () => ({}),
       place: () => null,
       half: (_daemon: string, plugin: string) => ({
