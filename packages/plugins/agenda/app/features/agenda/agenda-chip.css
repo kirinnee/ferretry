@@ -19,9 +19,48 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
+/* WHEN SOMETHING WAITS the number CALLS (Kirin, 2026-12-26: "icon on the bottom right IS nice, but it should call to attention MORE"): a strong filled ground,
+   the icon and the number on it in the role's own on-ground colour. The ground is drawn by ::before and is 28px high even where the finger area is
+   44px, so the row stays 32px and the key is strong by colour, never by size. Resting items only (the tone 'quiet'): no ground, as before.
+   Urgent is told apart by more than colour: a "!" after the number. The exact colours are natalie's (the role tokens stand until her drawing). */
 .fy-agenda-number[data-tone='needs'],
 .fy-agenda-number[data-tone='urgent'] {
-  color: var(--fg);
+  isolation: isolate;
+  color: var(--accent-fg);
+}
+.fy-agenda-number[data-tone='needs']::before,
+.fy-agenda-number[data-tone='urgent']::before {
+  position: absolute;
+  inset-block: calc(50% - 14px);
+  inset-inline: 0;
+  z-index: -1;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  content: '';
+}
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__n::after {
+  content: '!';
+  margin-inline-start: 1px;
+}
+/* One gentle movement when the number of waiting items GROWS (set by the panel, only on a real rise, never at opening, reload, reconnect or when it
+   shrinks); under 600ms; none with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .fy-agenda-number[data-grew='a'] {
+    animation: fy-agenda-number-grew-a 480ms ease-out;
+  }
+  .fy-agenda-number[data-grew='b'] {
+    animation: fy-agenda-number-grew-b 480ms ease-out;
+  }
+}
+@keyframes fy-agenda-number-grew-a {
+  40% {
+    transform: scale(1.18);
+  }
+}
+@keyframes fy-agenda-number-grew-b {
+  40% {
+    transform: scale(1.18);
+  }
 }
 .fy-agenda-number__n {
   font-weight: var(--weight-strong);
@@ -29,6 +68,12 @@
 .fy-agenda-number:hover,
 .fy-agenda-number[aria-expanded='true'] {
   background: var(--accent-soft);
+}
+/* On the filled ground the hover must not paint the 44px box over it: the ground stays the call, the hover only lifts it a little. */
+.fy-agenda-number[data-tone='needs']:is(:hover, [aria-expanded='true']),
+.fy-agenda-number[data-tone='urgent']:is(:hover, [aria-expanded='true']) {
+  background: transparent;
+  filter: brightness(1.08);
 }
 .fy-agenda-number:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-color, var(--accent));
@@ -42,6 +87,12 @@
   height: 0.5rem;
   border-radius: var(--radius-dot);
   background: var(--accent);
+}
+/* On the filled ground the dot is the on-ground colour with a ring in the ground's own colour, so it is clear there too. */
+.fy-agenda-number[data-tone='needs'] .fy-agenda-number__dot,
+.fy-agenda-number[data-tone='urgent'] .fy-agenda-number__dot {
+  background: var(--accent-fg);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 @media (pointer: coarse) {
   .fy-agenda-number {

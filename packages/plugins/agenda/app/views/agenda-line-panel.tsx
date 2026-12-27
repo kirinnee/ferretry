@@ -85,6 +85,19 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   const count = chipCount(groups, cut);
   const lead = count.shown[0];
   const answers = count.parts.find(part => part.id === 'answers');
+  // ONE gentle movement when the number of items that need the owner (or whose answer is new) GROWS: only a rise from a number already drawn
+  // here (a first drawing, a reload, a reconnect or another chat starts from nothing and moves nothing), never a fall.
+  const waiting = groups
+    .filter(group => group.id === 'needs-you' || group.id === 'answers')
+    .reduce((sum, group) => sum + group.rows.length, 0);
+  const drawnWaiting = drawn ? waiting : null;
+  const lastWaiting = useRef<number | null>(null);
+  const [grew, setGrew] = useState(0);
+  useEffect(() => {
+    const before = lastWaiting.current;
+    lastWaiting.current = drawnWaiting;
+    if (before !== null && drawnWaiting !== null && drawnWaiting > before) setGrew(step => step + 1);
+  }, [drawnWaiting]);
   return (
     <>
       <span aria-hidden="true" data-dock-anchor="" hidden ref={anchor} />
@@ -120,6 +133,8 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
               aria-label={`Agenda, ${count.parts.map(part => part.text).join(', ')}`}
               className="fy-agenda-number"
               data-agenda-line=""
+              // Two names for one movement, so a second rise replays it without drawing the button again (which would take its focus).
+              data-grew={grew === 0 ? undefined : grew % 2 === 1 ? 'a' : 'b'}
               data-tone={count.tone}
               onClick={event => {
                 // Safari does not focus a pressed button; the list gives the focus back to whatever had it.
