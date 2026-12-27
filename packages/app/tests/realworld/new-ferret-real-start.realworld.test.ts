@@ -41,6 +41,13 @@ const ferrets = async (): Promise<readonly Summary[]> => {
 const newPage = `/d/`;
 
 const fillAndAttach = async (words: string, name: string, content: string): Promise<void> => {
+  // The machine's one runtime is read when the page opens: a page that read it too early says "No runtime" and is opened again.
+  for (let turn = 0; turn < 8; turn += 1) {
+    await sleep(2_500);
+    const said = await page.evaluate(() => document.body.innerText);
+    if (!said.includes('No runtime') && !said.includes('Choose a runtime first')) break;
+    await page.reload();
+  }
   const box = page.locator('[data-new-ferret-composer] textarea');
   await box.waitFor({ timeout: 40_000 }).catch(async (error: unknown) => {
     const text = await page.evaluate(() => document.body.innerText.replace(/\s+/gu, ' ').slice(0, 400));
