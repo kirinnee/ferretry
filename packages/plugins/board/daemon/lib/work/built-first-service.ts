@@ -36,6 +36,8 @@ import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './n
 import type { HisPress } from './his-press.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
+import { isDeed } from './his-yes.ts';
+import { lastStepBack } from './step-back.ts';
 import { BoardError } from '../board/errors.ts';
 
 const BUILT_FIRST = 'built-first:';
@@ -98,7 +100,7 @@ export interface BuiltFirstPorts {
     openUnder(prefix: string): Promise<readonly OpenItem[]>;
   };
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
-  readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  readonly ownerOn: (ferret: string, task: Task, since?: string) => Promise<readonly string[]>;
   /** His "Build it" that is the yes to the plan of this task already. */
   readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
@@ -168,7 +170,8 @@ export class BuiltFirstService {
     if (task === undefined || quote === undefined) return undefined;
     let messages: readonly string[];
     try {
-      messages = await this.ports.ownerOn(ferret, task);
+      // For a deed his word serves once: what he wrote before it was done and went back began the one of then.
+      messages = await this.ports.ownerOn(ferret, task, isDeed(task) ? lastStepBack(task)?.at : undefined);
     } catch (error) {
       throw new BoardError(
         'blocked-by',
