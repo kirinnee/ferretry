@@ -367,7 +367,12 @@ export function FolderExplorer(props: FolderExplorerProps) {
       )}
 
       {onChoose !== undefined && (
-        <div className="sticky bottom-0 flex">
+        // The foot has the sheet's own ground over the whole width (the host's panel padding is bled over), so a row never
+        // shows under or beside the button; the last row scrolls free above it.
+        <div
+          className="sticky bottom-0 z-10 -mx-[var(--pad-panel,0px)] -mb-[var(--pad-panel,0px)] flex bg-surface px-[var(--pad-panel,0px)] pb-[var(--pad-panel,0px)] pt-2"
+          data-explorer-foot=""
+        >
           <Button
             type="button"
             variant="primary"

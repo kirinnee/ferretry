@@ -646,6 +646,15 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
+  it('the foot has the sheet ground over the whole width, so no row shows beside or under the button', async () => {
+    const mounted = await open([], {}, () => {});
+    await toText(mounted);
+    const foot = must(mounted.container.querySelector('[data-explorer-foot]'), 'the foot');
+    expect(foot.className).toContain('bg-surface');
+    expect(foot.className).toContain('sticky');
+    await mounted.unmount();
+  });
+
   it('the tapped folder keeps its pressed ground while its list is read', async () => {
     const slow = slowFor(new Set(['/home/k/work']));
     const mounted = await open([], slow.extra);
