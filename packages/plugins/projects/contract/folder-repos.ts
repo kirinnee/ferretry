@@ -90,6 +90,8 @@ export type FolderReposAnswer = z.infer<typeof FolderReposAnswerSchema>;
 export const FolderReposEndpoints = endpoints({
   folderRepos: endpoint('POST /v1/projects/folder-repos', {
     request: FolderReposRequestSchema,
+    /** One absolute folder (at most 4,096 characters) in a small JSON body. */
+    maxBytes: 8 * 1024,
     response: FolderReposAnswerSchema,
   }),
 });
