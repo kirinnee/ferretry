@@ -357,14 +357,18 @@ describe('a press', () => {
     expect((await failed.settled()).jobs.map(job => job.state)).toEqual(['here', 'not-copied', 'here']);
   });
   test('fail, press again, read: the NEW job of the repository is first, running and waiting before the ended ones', async () => {
+    const clock = { at: 1_000_000 };
     const w = world({
       repos: [repo(1, 'a'), repo(2, 'b')],
+      clock,
       ends: { a: { kind: 'failed', words: 'The copy did not finish. Check the connection and try again.' } },
     });
     await w.press([1]);
     const failed = await w.settled();
     expect(failed.jobs.map(job => job.state)).toEqual(['not-copied']);
     const oldId = failed.jobs[0]?.id;
+    // Time moves between the two presses: the newer job ended later than the older one (a read now looks at the folder first, so the new job may already be over).
+    clock.at += 1000;
     await w.press([1, 2]);
     const again = await w.service.read(ANNA, PROJECT, w.outside);
     // The contract's order: the running and waiting ones first, then the ended, the newest first: of one repository the FIRST job counts.
