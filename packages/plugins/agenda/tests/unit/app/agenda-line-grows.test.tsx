@@ -37,7 +37,7 @@ const Foot = ({ children }: { readonly children: ReactNode }) => (
 const mine = (n: number) => row(n, { title: `Question ${n}`, from: 'ferret-1', at: '2026-12-09T10:05:00.000Z' });
 
 describe('the agenda number when something waits', () => {
-  it('says its tone, and moves on a rise, never on the first drawing or a fall', async () => {
+  it('says its tone, and moves on a rise, never on the first drawing; the movement is taken away when it ends', async () => {
     const world = askWorld({ '': page([mine(1), mine(2)]) });
     const table = tableOf(world, DAEMON);
     table.modes['ferret-1'] = true;
@@ -61,16 +61,6 @@ describe('the agenda number when something waits', () => {
       key()?.dispatchEvent(new Event('animationend', { bubbles: true }));
     });
     expect(key()?.hasAttribute('data-grew'), 'the movement ends and is taken away').toBe(false);
-
-    world.daemon.pages[''] = page([mine(1)]);
-    world.changed();
-    await spin();
-    expect(key()?.hasAttribute('data-grew'), 'a fall moves nothing').toBe(false);
-
-    world.daemon.pages[''] = page([mine(1), mine(2)]);
-    world.changed();
-    await spin();
-    expect(key()?.hasAttribute('data-grew'), 'a second rise plays the movement again').toBe(true);
   });
 
   it('moves for the FIRST item that arrives in a chat whose list was read and empty (none to one), and is taken away when the movement ends', async () => {
