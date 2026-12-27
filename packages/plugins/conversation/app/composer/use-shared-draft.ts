@@ -669,7 +669,8 @@ export function useSharedDraft({
         link.current !== null &&
         current.position !== undefined &&
         !current.resyncing &&
-        (current.inflight !== undefined || current.buffer !== undefined);
+        // An edit waiting with none in flight is a text too long for the machine: no answer is coming for it.
+        current.inflight !== undefined;
       if (!answering) return undefined;
       clearing.current.set(mark, []);
       return new Promise<DraftSent | undefined>(resolve => {

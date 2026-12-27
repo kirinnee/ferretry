@@ -234,10 +234,20 @@ export const splitTextOp = (op: TextOp, budget: number): readonly [TextOp, TextO
 const insertedChars = (op: TextOp): number =>
   op.reduce<number>((total, component) => total + (typeof component === 'string' ? component.length : 0), 0);
 
+/** How long the text is once `op` is applied. */
+const lengthAfter = (op: TextOp): number =>
+  op.reduce<number>(
+    (total, component) => total + (typeof component === 'string' ? component.length : Math.max(component, 0)),
+    0,
+  );
+
 /**
  * Puts `pending` in flight when nothing is, and answers the frame that carries it. An edit too big for
  * one frame on the wire (`DRAFT_EDIT_BUDGET`) is sent in parts: the first goes now, the rest waits
  * as the buffered edit behind it — a big paste arrives in a few edits instead of wedging the stream.
+ *
+ * A text longer than the machine's draft can be is not sent at all: it would be refused, the draft read again and the same
+ * edit refused again, for as long as the text stands there. It waits as the buffered edit until it is short enough.
  */
 const launch = (
   state: SharedDraftSyncState,
@@ -245,7 +255,8 @@ const launch = (
   ids: SharedDraftIdSource,
 ): { state: SharedDraftSyncState; send: DraftClientFrame[] } => {
   const position = state.position;
-  if (position === undefined || state.resyncing) return { state: { ...state, buffer: pending }, send: [] };
+  if (position === undefined || state.resyncing || lengthAfter(pending.op) > DRAFT_MAX_CHARS)
+    return { state: { ...state, buffer: pending }, send: [] };
   const { buffer: _buffer, ...rest } = state;
   let first = pending;
   let remainder: PendingEdit | undefined;
@@ -316,12 +327,12 @@ const local = (
     const lost = applyItems(state.lost ?? [], change.add, change.remove);
     return { state: { ...changed, lost, ...keepUnanswered(state.unanswered, change) }, send: [] };
   }
-  if (state.inflight !== undefined) {
-    const buffer = state.buffer === undefined ? change : composePending(state.buffer, change);
-    return { state: { ...changed, buffer }, send: [] };
-  }
-  if (isEmpty(change)) return { state: changed, send: [] };
-  return launch(changed, change, ids);
+  const waiting = state.buffer === undefined ? change : composePending(state.buffer, change);
+  if (state.inflight !== undefined) return { state: { ...changed, buffer: waiting }, send: [] };
+  // Nothing in flight and an edit waiting: a text that was too long for the machine, looked at again with this change.
+  const { buffer: _buffer, ...rest } = changed;
+  if (isEmpty(waiting)) return { state: rest, send: [] };
+  return launch(rest, waiting, ids);
 };
 
 /** No snapshot has been heard yet: the first one is still to come. */
@@ -479,6 +490,12 @@ const fromRemote = (
   };
 };
 
+/** A text that waited for being too long may be short enough once somebody else cut from it: then it goes. */
+const released = (step: SharedDraftStep, ids: SharedDraftIdSource): SharedDraftStep => {
+  const { inflight, buffer } = step.state;
+  return inflight !== undefined || buffer === undefined ? step : { ...step, ...launch(step.state, buffer, ids) };
+};
+
 /** This device's own edit, answered: the next one goes. */
 const answered = (
   state: SharedDraftSyncState,
@@ -520,7 +537,7 @@ export const applyServerFrame = (
     case 'edit':
       // Our own edit, landed while the stream was down: it is answered, not somebody else's.
       if (frame.id !== undefined && frame.id === state.inflight?.id) return answered(state, frame, ids);
-      return fromRemote(state, frame);
+      return released(fromRemote(state, frame), ids);
     case 'ready': {
       // Caught up, and an edit from the last stream never landed (its own id was not in the replay): send
       // it again. Every edit replayed meanwhile has already been transformed into it, so it now belongs at

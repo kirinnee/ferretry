@@ -184,6 +184,47 @@ describe('applyServerFrame', () => {
     expect(kept.state.text).toBe('older words');
   });
 
+  test('a text too long for the machine is not sent while it is, and goes when it is short enough; its send clears the draft', () => {
+    const next = counter('a');
+    const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;
+    const long = `Hello${'x'.repeat(16_000)}`;
+    const held = applyLocalText(met, long, next);
+    expect(held.send).toEqual([]);
+    expect(held.state.text).toBe(long);
+    // Still too long: nothing goes, however often a key is pressed.
+    const more = applyLocalText(held.state, `${long}y`, next);
+    expect(more.send).toEqual([]);
+    const short = applyLocalText(more.state, 'Hello again', next);
+    expect(short.send).toHaveLength(1);
+    expect(short.send[0]).toMatchObject({ kind: 'edit', edit: { text: [5, ' again'] } });
+    expect(short.state.buffer).toBeUndefined();
+    const sent = applyLocalText(more.state, '', next, true);
+    expect(sent.send).toHaveLength(1);
+    expect(sent.send[0]).toMatchObject({ edit: { text: [-5], sent: true } });
+    // Back to the very words the machine holds: nothing is left to send.
+    expect(applyLocalText(more.state, 'Hello', next)).toMatchObject({ send: [], state: { text: 'Hello' } });
+  });
+
+  test('another device’s words go into a text that waits here for being too long', () => {
+    const next = counter('a');
+    const met = applyServerFrame(initialSharedDraftState(''), snapshot('Hello', 3, 1), next).state;
+    const long = `Hello${'x'.repeat(16_000)}`;
+    const held = applyLocalText(met, long, next).state;
+    const theirs = applyServerFrame(
+      held,
+      { kind: 'edit', applied: applied(['Oh. ', 5], 4, 1), epoch: 1, rev: 4 },
+      next,
+    );
+    expect(theirs.state.text).toBe(`Oh. ${long}`);
+    expect(theirs.send).toEqual([]);
+    // They cut enough of it elsewhere: what waited here is short enough now, and goes.
+    const fits = applyLocalText(met, `Hello${'x'.repeat(15_996)}`, next).state;
+    const cut = applyServerFrame(fits, { kind: 'edit', applied: applied([-5], 4, 1), epoch: 1, rev: 4 }, next);
+    expect(cut.state.text).toBe('x'.repeat(15_996));
+    expect(cut.send).toHaveLength(1);
+    expect(cut.state.buffer).toBeUndefined();
+  });
+
   test('words typed here before the first snapshot stay in the box when the daemon holds other words; the daemon’s are offered back (F8188)', () => {
     const ids = counter('e');
     const typed = applyLocalText(initialSharedDraftState(''), 'h', ids).state;
