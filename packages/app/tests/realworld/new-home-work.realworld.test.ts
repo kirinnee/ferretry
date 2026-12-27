@@ -8,7 +8,7 @@
  *   FY_NEW_HOME=1 [FY_NEW_HOME_OUT=<folder>] bun test --config=bunfig.realworld.toml --timeout 3000000 packages/app/tests/realworld/new-home-work.realworld.test.ts
  */
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { realDaemonRegistry } from '../../../../scripts/test/two-release/real-release.ts';
@@ -59,6 +59,20 @@ describe.skipIf(!on)('a new home shows Agenda, Board and Topics', () => {
         expect(has(seen, 'Board'), 'Board offered').toBe(true);
         expect(has(seen, 'Topics'), 'Topics offered').toBe(true);
         expect(has(seen, 'Loops'), 'Loops stays off').toBe(false);
+        // Nothing waits for a yes: no "Review plugins.yaml", no Allow / Refuse, and the daemon's own record of the file is there.
+        expect(
+          seen.some(entry => /Review plugins\.yaml/u.test(entry)),
+          'no review of plugins.yaml is offered',
+        ).toBe(false);
+        expect(
+          seen.filter(entry => entry === 'Allow' || entry === 'Refuse'),
+          'no Allow / Refuse',
+        ).toEqual([]);
+        const accepted = readdirSync(join(computer.daemon.home, 'state', 'kernel', 'accepted-config'));
+        expect(
+          accepted.some(name => name.includes('plugins')),
+          `the accepted record of plugins.yaml is there: ${accepted.join(', ')}`,
+        ).toBe(true);
       } finally {
         await context.close().catch(() => undefined);
         computer.shaper.stop();

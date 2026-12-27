@@ -229,8 +229,12 @@ export interface HostConfig {
   /** What every declared file stands at (`GET /v1/config/status`, `config_read`). Absent: none can be listed. */
   status?(): ConfigStatus;
   reload(): Promise<void>;
-  /** The daemon's own text of a file, said before the first load: exactly that text is accepted (see the config service). Absent: none is. */
-  acknowledge?(path: string, text: string): void;
+  /**
+   * The daemon's own text of a file, said before the first load: exactly that text is accepted (see the config service). REQUIRED, not
+   * optional: a wiring that lost it would let a new home's own file be held for a yes, silently (it did, once); a double that does
+   * not care says so with an empty function of its own.
+   */
+  acknowledge(path: string, text: string): void;
   /** Writes the editors' JSON Schema for every declared file under `config/.schema/`. Absent: none is written. */
   publishSchemas?(): Promise<void>;
   startWatching?(): () => void;
@@ -680,7 +684,7 @@ async function bootLocked(
   // daemon's own, so it is in effect and nothing waits for a yes on the first screen. Any other text, or the same text edited
   // by anybody before this load, has another digest and is held as every unconfirmed edit is.
   if (opened.pluginsFileWritten === true)
-    config.acknowledge?.(HOME_PLUGINS_FILE.replace(/^config\//u, ''), HOME_PLUGINS_TEXT);
+    config.acknowledge(HOME_PLUGINS_FILE.replace(/^config\//u, ''), HOME_PLUGINS_TEXT);
   await config.reload();
   // The modeline of every file points an editor at its schema, so the schemas are there once a daemon serves.
   await config.publishSchemas?.().catch((cause: unknown) =>
