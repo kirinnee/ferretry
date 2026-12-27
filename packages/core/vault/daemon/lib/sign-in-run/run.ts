@@ -155,6 +155,8 @@ export class VaultSignInRun implements SignInRun {
   readonly #deps: RunDeps;
   readonly #settleOver: () => void;
   readonly #rows: StepRow[] = [];
+  /** The row of the page step last asked and not yet typed: the one row that goes away if the owner does that step by hand. */
+  #askedRow: StepRow | undefined;
   /** The steps that were TYPED, then the person steps, in order: what a kept way is made of. */
   readonly #way: { origin: string; kind: SignInStepKind; typed: boolean }[] = [];
   #phase: SignInCard['phase'] = 'typing';
@@ -258,6 +260,8 @@ export class VaultSignInRun implements SignInRun {
       }
     } else {
       this.#enter(at.origin, at.kind);
+      // The row of THIS asked step, so a step that ends by hand can take it away (a person's row is never one of these).
+      this.#askedRow = this.#rows[this.#rows.length - 1];
     }
     for (;;) {
       // LOOK FIRST: what the page is now, from the browser, never from the step handed in a while ago.
@@ -743,7 +747,9 @@ export class VaultSignInRun implements SignInRun {
   /** The row of a step that was asked and never typed goes away: it is neither done nor sent, and the way holds nothing of it. */
   #dropAskedRow(): void {
     const last = this.#rows[this.#rows.length - 1];
-    if (last !== undefined && last.state === 'now' && last.problem === undefined) this.#rows.pop();
+    if (last !== undefined && last === this.#askedRow && last.state === 'now' && last.problem === undefined)
+      this.#rows.pop();
+    this.#askedRow = undefined;
   }
 
   /** One way step per page step: the same step typed again after a refusal replaces its earlier note. */

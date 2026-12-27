@@ -2938,6 +2938,7 @@ export class InputRequestService {
     return {
       id: request.agendaItemId,
       state: request.state,
+      ...(request.target.kind === 'page' ? { kind: 'page' as const } : {}),
       ...(terminal === undefined
         ? {}
         : {
