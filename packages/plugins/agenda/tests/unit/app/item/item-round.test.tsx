@@ -206,7 +206,7 @@ describe('an item on the ask page', () => {
   });
 
   it('never loses a part that begins like the title and says more: its first lines, and all of it behind "More"', async () => {
-    const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(12)}The last word.`;
+    const more = `Pick the gate colour. ${'The old paint peels and the rust comes through. '.repeat(16)}The last word.`;
     const { root } = await open(saying(choicePage({ need: 'Moss or plum?' }), { premise: more }), {
       title: 'Pick the gate colour',
     });
@@ -228,7 +228,7 @@ describe('an item on the ask page', () => {
   });
 
   it('never folds what a press allows: a yes with a word to type, a Request with a yes', async () => {
-    const list = `He may do this. ${'He may open the shed. '.repeat(20)}He may sell the bench.`;
+    const list = `He may do this. ${'He may open the shed. '.repeat(40)}He may sell the bench.`;
     const page = () => saying(choicePage({ need: 'May he?' }), { premise: list });
     expect((await open(page())).root.querySelector('[data-brief]')).not.toBeNull();
     for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {

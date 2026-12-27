@@ -481,31 +481,28 @@ for (const [width, wide, column] of [
         const room = main.clientWidth - Number.parseFloat(frame.paddingLeft) - Number.parseFloat(frame.paddingRight);
         const words = document.querySelector('[data-ask-part="about"] .fy-ask-part__text p')?.getBoundingClientRect();
         return {
-          // from the top: about, the answers, then what is looked up; all begin at one edge
-          under: [about, answers, background, links].every(
+          // from the top: the need with its answers, then about, then what is looked up; all begin at one edge
+          under: [answers, about, background, links].every(
             (part, at, all) => part !== undefined && (at === 0 || part.top >= (all[at - 1]?.bottom ?? Number.NaN)),
           ),
           edges: new Set([about, background, links].map(part => Math.round(part?.left ?? -1))).size,
           first: (answers?.bottom ?? 9_999) < window.innerHeight,
           more: document.querySelector('[data-brief="cut"]') !== null,
           repeated: document.querySelector('[data-ask-part="where"]') !== null,
-          // the words fill the page's own width, at most 1200 px
-          fullWords: Math.abs((words?.width ?? 0) - Math.min(1200, about?.width ?? 0)) <= 1,
-          // the question stands whole over the answers, and words and answers end at one right edge
-          // nothing behind them: they stand on the page itself, on the left edge of the words
-          noGround:
-            getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement).backgroundColor ===
-            'rgba(0, 0, 0, 0)',
+          // the words stand inside their own card, which is at most 1200 px wide
+          fullWords: (words?.width ?? 0) > 0 && (words?.right ?? 0) <= (about ? about.left + about.width : 0) + 1,
+          // the question stands whole over the answers, on a card of its own: its own ground and a border all round (no stripe at the left)
+          hasGround: (() => {
+            const need = getComputedStyle(document.querySelector('.fy-ask-need') as HTMLElement);
+            return need.backgroundColor !== 'rgba(0, 0, 0, 0)' && need.borderLeftWidth === need.borderRightWidth;
+          })(),
           oneLeftEdge: Math.abs((words?.left ?? 0) - (answers?.left ?? 9_999)) <= 1,
           asked: document.querySelector('.fy-ask-need__words')?.textContent,
-          oneRightEdge:
-            Math.abs(
-              (words?.right ?? 0) - (document.querySelector('.fy-ask-need')?.getBoundingClientRect().right ?? 9_999),
-            ) <= 1,
           page: Math.abs((page?.width ?? 0) - room) < 1 ? 'all' : Math.round(page?.width ?? 0),
           // a calm head, and the first real words right under it
           head: (box('.fy-ask-head')?.bottom ?? 99) - (page?.top ?? 0) <= 56,
-          firstWords: (words?.top ?? 99) - (page?.top ?? 0) <= 72,
+          firstWords:
+            (document.querySelector('.fy-ask-need__words')?.getBoundingClientRect().top ?? 99) - (page?.top ?? 0) <= 96,
           middle: Math.abs((page?.left ?? 0) * 2 + (page?.width ?? 0) - window.innerWidth) <= 1,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
@@ -514,21 +511,20 @@ for (const [width, wide, column] of [
         under: true,
         edges: 1,
         first: true,
-        more: true,
+        more: false,
         repeated: false,
         fullWords: true,
         asked: 'Where shall it stand this year?',
-        noGround: true,
+        hasGround: true,
         oneLeftEdge: true,
-        oneRightEdge: true,
         page: column,
         head: true,
         firstWords: true,
         middle: true,
         sideways: false,
       });
-      await page.click('[data-ask-more-words]');
-      expect(await page.$('[data-brief]')).toBeNull();
+      // Nothing short of 16 lines folds: no "More" in this item.
+      expect(await page.$('[data-ask-more-words]')).toBeNull();
       await run.shot(page, `item-${width}-${wide === '' ? 'full' : wide.slice(6)}`);
       if (wide !== '') {
         await run.goto(`/?theme=watercolour-light&style=paint&place=inbox${wide}`);
