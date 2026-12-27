@@ -332,8 +332,14 @@ export interface SessionGitScript {
   readonly repoInfo?: (cwd: string) => SessionRepoInfo;
   /** May throw, which is how a repository Git cannot answer for is staged. */
   readonly listFiles?: (cwd: string, maxBytes: number) => SessionFileList;
-  /** `call` counts from one, so a test can make a path become ignored between two verdicts. */
-  readonly ignoredPaths?: (cwd: string, rels: readonly string[], call: number, noIndex: boolean) => ReadonlySet<string>;
+  /** `call` counts from one, so a test can make a path become ignored between two verdicts; `below` is the folder whose repository is asked. */
+  readonly ignoredPaths?: (
+    cwd: string,
+    rels: readonly string[],
+    call: number,
+    noIndex: boolean,
+    below?: string,
+  ) => ReadonlySet<string>;
   readonly isTracked?: (cwd: string, rel: string) => boolean | Promise<boolean>;
   readonly changes?: (cwd: string) => SessionChangesView;
   readonly ignoreRule?: (cwd: string, rels: readonly string[]) => string | undefined;
@@ -345,8 +351,12 @@ export interface SessionGitScript {
 const IN_REPO: SessionRepoInfo = { repo: true, root: FAKE_ROOT, prefix: '', hasHead: true };
 
 export class FakeSessionGit implements SessionGit {
-  readonly ignoreCalls: Array<{ readonly cwd: string; readonly rels: readonly string[]; readonly noIndex?: boolean }> =
-    [];
+  readonly ignoreCalls: Array<{
+    readonly cwd: string;
+    readonly rels: readonly string[];
+    readonly noIndex?: boolean;
+    readonly below?: string;
+  }> = [];
   readonly diffCalls: Array<{
     readonly rel: string;
     readonly oldSide: DiffSide | undefined;
@@ -375,10 +385,11 @@ export class FakeSessionGit implements SessionGit {
   async ignoredPaths(
     cwd: string,
     rels: readonly string[],
-    options?: { readonly noIndex?: true },
+    options?: { readonly noIndex?: true; readonly below?: string },
   ): Promise<ReadonlySet<string>> {
-    this.ignoreCalls.push({ cwd, rels, noIndex: options?.noIndex === true });
-    return this.script.ignoredPaths?.(cwd, rels, this.ignoreCalls.length, options?.noIndex === true) ?? new Set();
+    const noIndex = options?.noIndex === true;
+    this.ignoreCalls.push({ cwd, rels, noIndex, ...(options?.below === undefined ? {} : { below: options.below }) });
+    return this.script.ignoredPaths?.(cwd, rels, this.ignoreCalls.length, noIndex, options?.below) ?? new Set();
   }
 
   async ignoreRule(cwd: string, rels: readonly string[]): Promise<string | undefined> {
