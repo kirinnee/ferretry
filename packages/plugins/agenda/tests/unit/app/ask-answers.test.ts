@@ -359,7 +359,7 @@ describe('the card of a press, before the daemon’s own', () => {
     await flush();
     const cards = earlySends.snapshot();
     expect(cards.map(card => [card.sendId, card.ferretId, card.daemonId])).toEqual([
-      [await answerSendId('A1', 3), 'ferret-1', 'daemon-a'],
+      [String(await answerSendId('A1', 3)), 'ferret-1', 'daemon-a'],
     ]);
     expect(cards[0]?.message).toBe('The owner answered ^A1 (Ask 1): chose\nShip now (now)');
     await posted.outcome;

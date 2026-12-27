@@ -40,7 +40,7 @@ import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-
 export interface RoundOfAPress {
   readonly etag: string;
   readonly action?: AgendaRound['action'] | undefined;
-  readonly agenda?: { readonly rounds?: readonly unknown[] | undefined } | undefined;
+  readonly agenda?: { readonly rounds?: readonly unknown[] | undefined; readonly [key: string]: unknown } | undefined;
 }
 
 /** How an answer ended for the screen that gave it. */
