@@ -300,7 +300,7 @@ describe('the request records', () => {
 });
 
 describe('one sign-in as one request: what was typed is found nowhere it must not be', () => {
-  it("I111 should find the password and the code in no journal file, event, audit record, error, message, card or the ferret's view, and the username only on the owner's own card", async () => {
+  test("I111 should find the password and the code in no journal file, event, audit record, error, message, card or the ferret's view, and the username only on the owner's own card", async () => {
     const folder = new MemoryStateFolder();
     const journal = new InputStateJournal(
       folder.port([InputRequestFiles, InputSetFiles]),
