@@ -29,7 +29,8 @@ export function acpDirectSwitch(acp: () => AcpApi | undefined, names: AcpOptionN
     },
     reported(ferret: FerretId) {
       const model = acp()?.agentModels?.(ferret)?.current;
-      return model === undefined ? undefined : { model };
+      // In the harness's own words, as an answer to a change is.
+      return model === undefined ? undefined : names.from({ model });
     },
     async apply(ferret: FerretId, request: DirectSwitchRequest) {
       const config = names.to(request);

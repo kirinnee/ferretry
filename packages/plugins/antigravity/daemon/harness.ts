@@ -20,7 +20,7 @@ import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } fro
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
 import { antigravityProtocolFact, antigravityRunnerFor, HOST_LOGIN_LINKED } from './lib/channel.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
-import { antigravityModels, modelChoice, modelSlug } from './lib/models.ts';
+import { antigravityModels, antigravityOptionNames, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityLoginEnded, antigravityScreen } from './lib/screen.ts';
 
@@ -277,18 +277,7 @@ export function antigravityHarness(
     // A pane ferret has no record file (and nothing else the Tail could read), so it has none here.
     tailFile: ferret => acpTailFile(acp(), ferret),
     // The model and its effort of a running ACP ferret are agy's own options (a pane ferret is restarted instead: no live agent here).
-    directSwitch: acpDirectSwitch(acp, {
-      to: ({ model, effort }) =>
-        model === undefined
-          ? effort === undefined
-            ? undefined
-            : { thought_level: effort }
-          : modelChoice(model, effort),
-      from: confirmed => ({
-        ...(confirmed.model === undefined ? {} : { model: confirmed.model }),
-        ...(confirmed.thought_level === undefined ? {} : { effort: confirmed.thought_level }),
-      }),
-    }),
+    directSwitch: acpDirectSwitch(acp, antigravityOptionNames),
     ...acpHarnessReaders(kernel, acp),
     // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },

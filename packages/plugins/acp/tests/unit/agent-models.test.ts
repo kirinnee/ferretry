@@ -32,7 +32,8 @@ describe('the models an agent lists', () => {
     const listed = agentModelsOf({
       models: { availableModels: [null, 'text', { name: 'no id' }, { modelId: 'a' }, { modelId: 'a' }, ...many] },
     });
-    expect(listed?.available).toHaveLength(MAX_AGENT_MODELS);
+    // The bound is on what the agent sent: the five that are not whole or are doubled use up five of the places.
+    expect(listed?.available).toHaveLength(MAX_AGENT_MODELS - 4);
     expect(listed?.available[0]).toEqual({ id: 'a', name: 'a' });
     expect(listed?.current).toBeUndefined();
   });
