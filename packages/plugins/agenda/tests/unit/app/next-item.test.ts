@@ -21,24 +21,24 @@ describe('the next item', () => {
   ];
 
   it('is the one after it that needs the owner, then from the top; never news or a parked one', () => {
-    expect(nextItem(rows, 'A1')?.id as string).toBe('A4');
-    expect(nextItem(rows, 'A4')?.id as string).toBe('A5');
-    expect(nextItem(rows, 'A7')?.id as string).toBe('A1');
-    expect(nextItem([row(1), row(4)], 'A4')?.id as string).toBe('A1');
+    expect(nextItem(rows, 'A1', [], { all: true })?.id as string).toBe('A4');
+    expect(nextItem(rows, 'A4', [], { all: true })?.id as string).toBe('A5');
+    expect(nextItem(rows, 'A7', [], { all: true })?.id as string).toBe('A1');
+    expect(nextItem([row(1), row(4)], 'A4', [], { all: true })?.id as string).toBe('A1');
     // A news item stands in no such list: the first one that needs him.
-    expect(nextItem(rows, 'A2')?.id as string).toBe('A1');
+    expect(nextItem(rows, 'A2', [], { all: true })?.id as string).toBe('A1');
   });
 
   it('is never a Request: that is no agenda item, and stands on its own page', () => {
     // A5 is followed by A6, a command to allow.
-    expect(nextItem(rows, 'A5')?.id as string).toBe('A7');
-    expect(nextItem([row(1), row(6, { type: 'permission', request: 'own' })], 'A1')).toBeUndefined();
+    expect(nextItem(rows, 'A5', [], { all: true })?.id as string).toBe('A7');
+    expect(nextItem([row(1), row(6, { type: 'permission', request: 'own' })], 'A1', [], { all: true })).toBeUndefined();
   });
 
   it('puts what was refused first, the newest refusal on top', () => {
     const refusals = [{ itemId: 'A4' }, { itemId: 'A7' }];
     expect(ids(refusedFirst([row(1), row(4), row(7)], refusals))).toEqual(['A7', 'A4', 'A1']);
-    expect(nextItem(rows, 'A7', refusals)?.id as string).toBe('A4');
+    expect(nextItem(rows, 'A7', refusals, { all: true })?.id as string).toBe('A4');
   });
 });
 
@@ -60,8 +60,8 @@ describe('the next item from a ferret’s chat', () => {
   });
 
   it('goes on across every ferret when opened from the Inbox, the search or Answer quickly', () => {
-    expect(nextItem(both, 'A1')?.id as string).toBe('A2');
-    expect(nextItem(both, 'A1', [], undefined)?.id as string).toBe('A2');
+    expect(nextItem(both, 'A1', [], { all: true })?.id as string).toBe('A2');
+    expect(nextItem(both, 'A1', [], { all: true })?.id as string).toBe('A2');
   });
 
   it('keeps what was refused first, but only of this ferret', () => {

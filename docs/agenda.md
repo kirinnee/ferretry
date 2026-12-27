@@ -31,7 +31,7 @@ The Board alone may put one fact on an item a ferret raised (`AsksApiV2.addFact`
 
 **The Agenda page IS the Inbox, one list with one line of options over it.** The two words never mix: **Inbox** is the PAGE, with requests and agenda items on it; an **agenda item** is what a ferret raises, and no ferret text calls an item an Inbox. One page, no places and no tab strip: the **Requests** group on top
 (open agendas that stop work, on a tinted ground with a sign on each row), under the heading **Agenda** the agenda items, and over them one line:
-the filters (Needs you, Updates, Later, Done), the search icon and the "…" menu. The Requests group stands only while a Request is open. With the
+the filters (Needs you, Updates, Later, Done), the search icon and the "Answer quickly" button (v4's name; no "…" menu in the head). The Requests group stands only while a Request is open. With the
 Agenda switched off the Inbox is the core's own page (`inbox`, in the same place of the menu) and shows the SAME tinted Requests group with the same rows: a password, a permission
 and a question a ferret asks through its own tool; it has no agenda item and says nothing of agendas. Nothing is stored twice: the page reads what the daemon already holds. A list is read in pages of 25 and **never ends in silence**: while more
 wait behind what was read its numbers say `n+` and it ends in Show more.
@@ -1700,8 +1700,8 @@ its task, `&F12`), and the machine. A row whose item is about a different task t
     failed unsnooze loses nothing.
   - **Keys and focus.** The wide-screen run keys keep working after an advance. When focus was in the composer that went,
     it lands on the next item's frame — never on a removed node; reduced motion drops the fly-off as everywhere.
-- **Answer quickly is a deck**, for Inbox and for Requests alike (it replaces version 4's "Answer quickly" and its
-  compass; the older rule that every item swipes in place is gone). A **Answer quickly** button sits at the top of each place and
+- **Answer quickly is a deck**, for Inbox and for Requests alike (it is version 4's "Answer quickly" again, with the name back, and replaces its
+  compass; the older rule that every item swipes in place is gone). The **Answer quickly** button stands in the one line of the Inbox's head and
   is hidden when nothing is open. It opens the deck over the place: the place's heading and tabs give way to it, ONE item at a
   time, "3/12" in the item's head, whose X goes back to the list. It adds no route, view, event or schema: the deck is only app code over the same asks.
   - **Each item is shown as its own ask page**: same parts, same buttons, same real message box (Background folded). The deck draws no
