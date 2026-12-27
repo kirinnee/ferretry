@@ -12,8 +12,7 @@ const scene = visualScene({
   shots: 'CARDS',
 });
 
-// A notice has no scene yet on this fake machine (its page waits for a read the fake daemon does not answer): drawn by the unit rows until it has.
-const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed'] as const;
+const KINDS = ['permission', 'merge', 'merge12', 'closed-permission', 'spec', 'closed', 'notice', 'said'] as const;
 
 describe('the cards of an agenda item', () => {
   for (const scheme of ['dark', 'light'] as const)
@@ -64,6 +63,39 @@ describe('the cards of an agenda item', () => {
               });
               expect(cut, 'the facts are not cut').toBe(false);
               expect(await page.locator('.fy-ask-need__facts').innerText()).toContain('Line 12');
+            }
+            if (kind === 'notice') {
+              // A notice with no message box under it: its Got it stands at the END of its first card, under the words, and nowhere else.
+              const got = await page.evaluate(() => {
+                const about = document.querySelector('[data-ask-part="about"]');
+                const button = about?.querySelector('[data-got-it]') ?? null;
+                const prose = about?.querySelector('.fy-ask-part__prose') ?? null;
+                return {
+                  inside: button !== null,
+                  after:
+                    prose !== null &&
+                    button !== null &&
+                    Boolean(prose.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING),
+                  all: document.querySelectorAll('[data-got-it]').length,
+                };
+              });
+              expect(got, 'one Got it, inside the first card, after its words').toEqual({
+                inside: true,
+                after: true,
+                all: 1,
+              });
+            }
+            if (kind === 'said') {
+              const toggle = page.locator('[data-said-before-toggle]');
+              expect(await toggle.innerText()).toBe('Said before, 2');
+              expect(await page.locator('[data-said-before-list]').count(), 'closed').toBe(0);
+              expect(await toggle.evaluate(each => each.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+              await toggle.scrollIntoViewIfNeeded();
+              await run.shot(page, `said-shut-${width}-${scheme}`);
+              await toggle.click();
+              await page.waitForSelector('[data-said-before-list] [data-ask-part="yours"]', { timeout: 10_000 });
+              expect(await page.locator('[data-said-before-list] [data-ask-part="yours"]').count()).toBe(2);
+              await run.shot(page, `said-open-${width}-${scheme}`);
             }
             if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);

@@ -117,31 +117,36 @@ const shot = async (name: string): Promise<void> => {
   if (shots !== undefined) await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 78 });
 };
 
-for (const [name, width, height] of [
-  ['390', 390, 844],
-  ['1280', 1280, 900],
-] as const)
-  test(`a sign-in item draws its sentence once, in one card, at ${name}`, async () => {
-    await page.setViewportSize({ width, height });
-    await page.goto(cardUrl());
-    await page.locator('[data-input-field="a"]').last().waitFor({ timeout: 90_000 });
-    await sleep(2_000);
-    await closeBanners();
-    await page.evaluate(() => {
-      const root = document.documentElement;
-      root.setAttribute('data-style', 'paint');
-      root.setAttribute('data-palette', 'watercolour');
-      root.setAttribute('data-mode', 'light');
+for (const mode of ['light', 'dark'] as const)
+  for (const [name, width, height] of [
+    ['390', 390, 844],
+    ['1280', 1280, 900],
+  ] as const)
+    test(`a sign-in item draws its sentence once, in one card, at ${name}, ${mode}`, async () => {
+      await page.setViewportSize({ width, height });
+      await page.goto(cardUrl());
+      await page.locator('[data-input-field="a"]').last().waitFor({ timeout: 90_000 });
+      await sleep(2_000);
+      await closeBanners();
+      await page.evaluate(mode => {
+        const root = document.documentElement;
+        root.setAttribute('data-style', 'paint');
+        root.setAttribute('data-palette', 'watercolour');
+        root.setAttribute('data-mode', mode);
+      }, mode);
+      await sleep(500);
+      // The sentence that stood twice is the page's TITLE (the card's own words): it stands once in the whole ask page, never again under it.
+      const title = (await page.locator('[data-ask-page] h1').first().innerText()).trim();
+      const words = await page.locator('[data-ask-page]').first().innerText();
+      expect(title).not.toBe('');
+      expect(words.split(title).length - 1, `the title "${title}" stands once on the page`).toBe(1);
+      expect(words).not.toContain('Answer it in its input form');
+      // The ferret's own sentence about the whole ask stands once, as plain text marked as its words.
+      expect(await page.locator('[data-input-agent-says]').last().innerText()).toMatch(
+        new RegExp(` says: “${PROMPT}”$`, 'u'),
+      );
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      ).toBeLessThanOrEqual(0);
+      await shot(`sign-in-${name}-${mode}`);
     });
-    await sleep(500);
-    // The sentence that stood twice is the page's TITLE (the card's own words): it stands once in the whole ask page, never again under it.
-    const title = (await page.locator('[data-ask-page] h1').first().innerText()).trim();
-    const words = await page.locator('[data-ask-page]').first().innerText();
-    expect(title).not.toBe('');
-    expect(words.split(title).length - 1, `the title "${title}" stands once on the page`).toBe(1);
-    expect(words).not.toContain('Answer it in its input form');
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
-    ).toBeLessThanOrEqual(0);
-    await shot(`sign-in-${name}`);
-  });
