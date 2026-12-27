@@ -12,7 +12,7 @@
  * (ms spread of the jitter model, `gaps.ts`), RIG_LOSS (probability per segment of a one second stall: the shaper's TCP model), RIG_RTT
  * (ms), RIG_OUT, RIG_SEED, RIG_MAX_S (longest session), FY_VOICE_ENGINE_DIR, FY_REPLY_VOICE_DIR, FY_NATIVE_LD.
  */
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -205,6 +205,8 @@ async function oneRun(
   const jitter = JITTER > 0 ? jitterOf(JITTER, random) : undefined;
   let lastPacketAt = 0;
   let packetFrames = 0;
+  /** Every downlink unit with sound as the machine sent it (epoch ms), for the three clocks of a gap: made, sent, played. */
+  const sentUnits: { at: number; packets: number }[] = [];
   const streamLog: string[] = [];
   const bridge = startBridge(
     engines,
@@ -220,6 +222,7 @@ async function oneRun(
         if (packets > 0) {
           lastPacketAt = at;
           packetFrames += 1;
+          sentUnits.push({ at, packets });
         }
       },
     },
@@ -261,6 +264,11 @@ async function oneRun(
       .filter(entry => entry.kind === 'start' && entry.heardAt !== undefined)
       .map(entry => ({ at: entry.at, heardAt: entry.heardAt as number, seconds: entry.seconds ?? 0 }));
     const gaps = gapsOf(starts);
+    // The raw clocks of this run, for a gap to be read as made late, sent late or played late (not printed: pulled from the run folder).
+    writeFileSync(
+      join(OUT, `detail-${CELL}-${String(index)}.json`),
+      JSON.stringify({ wroteAt, speakAt: stamps.speakFrameAt, spoke, sent: sentUnits, audio: log.audio }),
+    );
     const ping = stopPing();
     const speakAt = stamps.speakFrameAt[0];
     const workS = spoke.reduce((sum, piece) => sum + piece.seconds, 0);

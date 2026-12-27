@@ -25,6 +25,8 @@ BUSY_NICE=0
 BUSY_S=600
 BUSY_SKIP=0
 PIDS=()
+# A cancelled run (the caller sends TERM) must not leave its loops behind: only our own, by the numbers noted when they were started.
+trap 'if [ "${#PIDS[@]}" != 0 ]; then kill "${PIDS[@]}" 2>/dev/null; fi' EXIT TERM INT
 FERRETS=0
 SLICES=0
 HOSTNICE=10
