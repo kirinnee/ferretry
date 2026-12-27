@@ -30,16 +30,17 @@ test('on this machine, with its own systemd and (sd-pam), no agy of a made-up ho
 });
 
 test('a real process named agy with HOME inside the asked home is found, by program and number; one with another name is not', async () => {
-  const { copyFile, chmod, mkdtemp, rm } = await import('node:fs/promises');
+  const { symlink, mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const dir = await mkdtemp(join(tmpdir(), 'agy-presence-'));
   const children: { kill(): void }[] = [];
   try {
     const run = async (program: string, home: string) => {
-      await copyFile(Bun.which('sleep') as string, join(dir, program));
-      await chmod(join(dir, program), 0o755);
-      const child = Bun.spawn([join(dir, program), '300'], {
+      // A program of this NAME that stays alive: a link to the test's own runtime (a copy of `sleep` is a multi-call binary that
+      // refuses an unknown name and exits at once). Its name and command line are the link's; its program file is the runtime's.
+      await symlink(process.execPath, join(dir, program));
+      const child = Bun.spawn([join(dir, program), '-e', 'setTimeout(() => {}, 300000)'], {
         env: { HOME: home, PATH: '/nonexistent' },
         stdio: ['ignore', 'ignore', 'ignore'],
       });
@@ -59,13 +60,11 @@ test('a real process named agy with HOME inside the asked home is found, by prog
     );
     expect(found).toEqual({ kind: 'running', program: 'agy', pid: agy.pid });
     const other = await agentMayRun({ table: procTable, uid, home: '/made/up/agent-homes/real-b', programs: ['agy'] });
-    console.log(`TABLE|other home|${JSON.stringify(other)}`);
     expect(other).toEqual({ kind: 'clear' });
     agy.kill();
     await agy.exited;
     const server = await run('devserver', `${mine}/home`);
     const left = await agentMayRun({ table: procTable, uid, home: mine, programs: ['agy'] });
-    console.log(`TABLE|devserver|${JSON.stringify(left)}`);
     expect(left).toEqual({ kind: 'clear' });
     server.kill();
   } finally {

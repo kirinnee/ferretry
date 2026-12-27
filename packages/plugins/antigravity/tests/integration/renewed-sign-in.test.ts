@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
   chmod,
-  copyFile,
   link,
   lstat,
   mkdir,
@@ -284,9 +283,10 @@ test('two ferrets renewed at once all start; two starts of one ferret at once le
 async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, ferret: FerretId = w.base.ferret) {
   const bin = join(w.parent, 'bin');
   await mkdir(bin, { recursive: true });
-  await copyFile(Bun.which('sleep') as string, join(bin, program));
-  await chmod(join(bin, program), 0o755);
-  const child = Bun.spawn([join(bin, program), '300'], {
+  // A program of this NAME that stays alive: a link to this test's own runtime (a copy of `sleep` is a multi-call binary that refuses an
+  // unknown name and exits at once).
+  await symlink(process.execPath, join(bin, program));
+  const child = Bun.spawn([join(bin, program), '-e', 'setTimeout(() => {}, 300000)'], {
     env: { HOME: at(w.root(ferret), 'home'), PATH: '/nonexistent' },
     stdio: ['ignore', 'ignore', 'ignore'],
   });
@@ -295,14 +295,6 @@ async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, 
   for (let waited = 0; waited < 5_000; waited += 25) {
     if ((await readFile(`/proc/${child.pid}/comm`, 'utf8').catch(() => '')).trim() === program.slice(0, 15)) break;
     await Bun.sleep(25);
-  }
-  if (process.env.AGY_DEBUG === '1') {
-    const environ = (await readFile(`/proc/${child.pid}/environ`, 'utf8').catch(() => ''))
-      .split('\0')
-      .filter(entry => entry.startsWith('HOME='));
-    console.log(
-      `TABLE|debug|comm=${(await readFile(`/proc/${child.pid}/comm`, 'utf8').catch(() => '?')).trim()} exe=${await readlink(`/proc/${child.pid}/exe`).catch(() => '?')} environHome=${environ[0]} wantHome=${at(w.root(ferret), 'home')} uid=${(await stat(`/proc/${child.pid}`)).uid}/${process.getuid?.()}`,
-    );
   }
   return child;
 }
