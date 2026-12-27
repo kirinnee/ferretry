@@ -92,7 +92,7 @@ describe('reach: four words, never a token', () => {
   });
 
   it('exactly as many words as were asked, at the same places: a double gets the same word twice, an odd name is unknown at its place', async () => {
-    const { service, calls } = make([account('a1', 'anna')], call => answer(200, { permissions: { push: true } }));
+    const { service, calls } = make([account('a1', 'anna')], () => answer(200, { permissions: { push: true } }));
     const out = await service.reach([A, { owner: 'anna', name: 'sh op' }, { owner: 'ANNA', name: 'SHOP' }]);
     expect(out.accounts[0]?.reach).toEqual(['push', 'unknown', 'push']);
     expect(calls).toHaveLength(1);
