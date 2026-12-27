@@ -25,7 +25,7 @@ export const NIX_PACKAGES: Readonly<Partial<Record<ToolId, readonly string[]>>> 
 };
 
 /** Chrome stays Google's own; where Google has none, Chromium from Nix is OFFERED (never ticked by itself). */
-export const NIX_CHROMIUM = ['chromium'] as const;
+const NIX_CHROMIUM = ['chromium'] as const;
 /** About how big, in megabytes: Chromium through our pin (measured 1450, 2900 with the pin: said as "about 2 GB"). */
 export const NIX_CHROMIUM_MB = 2000;
 
@@ -88,7 +88,7 @@ const NIX_BIN = '/nix/var/nix/profiles/default/bin';
 export const NIX_SEARCH_PATH = `$HOME/.nix-profile/bin:${NIX_BIN}:/run/current-system/sw/bin`;
 
 /** The profile of this pin: a link a `nix profile install --profile` makes; `now` will name it. */
-export const profileOf = (fyHome: string): string => `${fyHome}/nix/${pinFolder()}/profile`;
+const profileOf = (fyHome: string): string => `${fyHome}/nix/${pinFolder()}/profile`;
 
 /** What each carried tool must answer before the link is switched. */
 const ANSWERS: Readonly<Record<string, string>> = {
@@ -101,10 +101,10 @@ const ANSWERS: Readonly<Record<string, string>> = {
 };
 
 /** Nothing is ever built from source (only programs the cache has): without the cache a program fails at once instead of building for hours. */
-export const NIX_FETCH_ONLY = '--max-jobs 0';
+const NIX_FETCH_ONLY = '--max-jobs 0';
 
 /** The longest ONE program may take, in seconds (a slow line is generous; a cache that cannot be reached is ended here). */
-export const NIX_PROGRAM_LIMIT_SECONDS = 1200;
+const NIX_PROGRAM_LIMIT_SECONDS = 1200;
 
 const nixAdd = (attrs: readonly string[]): string =>
   `nix ${NIX_SWITCHES} profile install ${NIX_FETCH_ONLY} --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;

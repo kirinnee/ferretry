@@ -38,7 +38,7 @@ const ROOM = 1 * GB;
 const gb = (bytes: number): string => `${(Math.floor(bytes / (GB / 10)) / 10).toFixed(1)} GB`;
 
 /** The one sentence why Nix does not fit here, or `undefined` when it does. Order: what is true of the system first, then room. */
-export function nixReason(probe: NixProbe): string | undefined {
+function nixReason(probe: NixProbe): string | undefined {
   if (nixSystemOf(probe.platform, probe.arch) === undefined)
     return probe.platform === 'darwin'
       ? 'Nix has no installer for this Mac.'
