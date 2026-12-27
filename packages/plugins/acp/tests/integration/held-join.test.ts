@@ -617,4 +617,14 @@ describe('a change of the model on a held agent, and a restart', () => {
     expect(await next.setOptions(FERRET, {})).toEqual({ kind: 'busy' });
     journals.listFails = false;
   });
+
+  test('a change on its way when the daemon lets go is busy, never refused: the held agent is alive and no stop reached it', async () => {
+    const { w, pipes } = await open();
+    await started(w, { setAnswer: 'echo' as const, setDelayMs: 600 });
+    const changing = w.runner.setOptions(FERRET, { model: 'm2' });
+    await until(async () => (await w.methods()).includes('session/set_config_option'));
+    await w.runner.shutdown();
+    expect(await changing).toEqual({ kind: 'busy' });
+    expect(await pipes.alive(FERRET)).toBe(true);
+  });
 });
