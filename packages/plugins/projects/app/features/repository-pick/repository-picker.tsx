@@ -421,20 +421,6 @@ export function RepositoryPicker({
     };
   }, [askGithub, planWord, account, client, take, wait]);
 
-  if (accounts.accounts !== null && rows.length === 0)
-    return (
-      <div className="grid gap-md" data-repo-picker="no-account">
-        <ConnectCard provided={connectAccount} connected={0} onConnected={() => accounts.reload()} />
-      </div>
-    );
-  if (account === undefined)
-    return (
-      <p className="m-0 text-ui text-muted" role="status" data-repo-picker="reading-accounts">
-        Reading connected accounts…
-      </p>
-    );
-
-  // The daemon's facts (when asked) win over what the caller knew; the page works out no name or path itself.
   const answerNow = account === undefined ? undefined : shown[account.id]?.answer;
   const effectiveContext: PickContext =
     answerNow === undefined
@@ -452,6 +438,31 @@ export function RepositoryPicker({
           ),
           takenFolders: new Set([...context.takenFolders, ...answerNow.facts.taken]),
         };
+  // A tick the facts name as in the project or on this computer never counts (not in the button, the question or the press).
+  const staleTicks = [...ticks.keys()]
+    .filter(id => effectiveContext.here.has(id) || effectiveContext.onComputer?.has(id) === true)
+    .join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key names the stale ids.
+  useEffect(() => {
+    if (staleTicks === '') return;
+    const stale = new Set(staleTicks.split(',').map(Number));
+    setTicks(current => new Map([...current].filter(([id]) => !stale.has(id))));
+  }, [staleTicks]);
+
+  if (accounts.accounts !== null && rows.length === 0)
+    return (
+      <div className="grid gap-md" data-repo-picker="no-account">
+        <ConnectCard provided={connectAccount} connected={0} onConnected={() => accounts.reload()} />
+      </div>
+    );
+  if (account === undefined)
+    return (
+      <p className="m-0 text-ui text-muted" role="status" data-repo-picker="reading-accounts">
+        Reading connected accounts…
+      </p>
+    );
+
+  // The daemon's facts (when asked) win over what the caller knew; the page works out no name or path itself.
   const waitingForPlacement =
     ask !== undefined && !placementFailed && questions.some(one => shown[one.owner]?.for !== one.key);
   const searching = plan.kind !== 'none';
@@ -501,7 +512,12 @@ export function RepositoryPicker({
       if (one.ids.length > 0 && answer?.for === one.key)
         drawn.push({ accountId: one.owner, ids: one.ids, alsoTicked: one.also, placement: answer.answer });
     }
-    if (picked.length > 0) onAdd(picked, ask !== undefined && drawn.length > 0 ? drawn : undefined);
+    if (picked.length > 0) {
+      onAdd(picked, ask !== undefined && drawn.length > 0 ? drawn : undefined);
+      // The computer took the press: a pressed id is no tick any more (the rows of the copy hold its fate, Try again lives there).
+      const sent = new Set(picked.map(one => one.repository.id));
+      setTicks(current => new Map([...current].filter(([id]) => !sent.has(id))));
+    }
   };
 
   return (

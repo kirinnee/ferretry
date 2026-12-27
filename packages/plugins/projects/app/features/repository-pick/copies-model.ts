@@ -1,6 +1,6 @@
 /**
  * THE ROWS OF A COPY, as the page draws them: one row per repository, each with its own words. The states come from the daemon's
- * copy job (a stand-in until that sha is joined); this file only turns a state into words, so every sentence is one place.
+ * copy job; this file only turns a state into words, so every sentence is one place.
  */
 
 export type CopyState =

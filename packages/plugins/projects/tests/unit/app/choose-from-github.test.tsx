@@ -42,9 +42,10 @@ const job = (state: string, words = 'The repository is here.') => ({
   path: '/home/anna/work/harbour/harbour',
 });
 
-const open = async (routes: Record<string, unknown>, extra?: Record<string, unknown>) => {
+const open = async (routes: Record<string, unknown>, extra?: Record<string, unknown>, memory?: unknown) => {
   // The ticks are kept in the tab's session memory: one test's tick must not reach the next.
   window.sessionStorage.clear();
+  if (memory !== undefined) window.sessionStorage.setItem(`fy.repopick.project-${PROJECT.id}`, JSON.stringify(memory));
   const calls: Call[] = [];
   const client = scripted(
     {
@@ -235,7 +236,6 @@ describe('Choose from GitHub', () => {
       accountId: 'github-1',
       answer: {
         jobs: [
-          { ...job('not-copied', 'old failure'), id: 'a', repositoryId: 1, account: 'github-1', login: 'anna' },
           {
             ...job('incomplete', 'The repository is in the folder, but not all files are.'),
             id: 'b',
@@ -243,6 +243,7 @@ describe('Choose from GitHub', () => {
             account: 'github-1',
             login: 'anna',
           },
+          { ...job('not-copied', 'old failure'), id: 'a', repositoryId: 1, account: 'github-1', login: 'anna' },
         ],
         words: 'Half copied in /w/x. Try again starts new.',
       },
@@ -503,6 +504,66 @@ describe('Choose from GitHub', () => {
     expect(mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="copying"]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-repo-try-again="1"]')).toBeNull();
     expect(calls.some(call => call.route === STATE)).toBe(true);
+    await mounted.unmount();
+  });
+
+  it("after Try again the answer holds [new: copying, old: not copied] (the computer's order): the new job counts, with Cancel, and it is followed", async () => {
+    let asked = 0;
+    const client = scripted({
+      [ACCOUNTS]: [],
+      [STATE]: () => {
+        asked += 1;
+        return { jobs: [{ ...job('here'), id: 'n', account: 'github-1', login: 'anna' }], words: 'x' };
+      },
+    });
+    const resume = {
+      accountId: 'github-1',
+      answer: {
+        jobs: [
+          { ...job('copying', 'Copying.'), id: 'n', account: 'github-1', login: 'anna' },
+          { ...job('not-copied', 'old failure'), id: 'o', account: 'github-1', login: 'anna' },
+        ],
+        words: 'x',
+      },
+    };
+    const mounted = await mount(
+      <ChooseFromGithub
+        client={client}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
+      'the new job is followed to its end',
+      interact,
+    );
+    expect(asked).toBeGreaterThanOrEqual(1);
+    expect(mounted.container.textContent).not.toContain('old failure');
+    await mounted.unmount();
+  });
+
+  it('a pressed id leaves the ticks; an id the facts name as in the project never counts', async () => {
+    const { mounted } = await open(
+      {
+        [PLACEMENT]: {
+          ...placement(),
+          facts: { taken: [], inProject: [2], onComputer: [] },
+          rows: [{ id: 1, path: '/home/anna/work/harbour/harbour', folderName: 'harbour' }],
+        },
+        [COPY]: { project: PROJECT.id, jobs: [{ ...job('here'), account: 'github-1', login: 'anna' }], words: 'x' },
+        [STATE]: { project: PROJECT.id, jobs: [{ ...job('here'), account: 'github-1', login: 'anna' }], words: 'x' },
+      },
+      undefined,
+      [[2, 'github-1']],
+    );
+    // The id 2 is in the project: it was dropped from the ticks, so only id 1 went out.
+    await settleUntil(() => mounted.container.querySelector('[data-repo-copy="1"]') !== null, 'the row', interact);
+    const kept = JSON.parse(window.sessionStorage.getItem(`fy.repopick.project-${PROJECT.id}`) ?? '[]') as number[][];
+    expect(kept.map(entry => entry[0])).toEqual([]);
     await mounted.unmount();
   });
 });

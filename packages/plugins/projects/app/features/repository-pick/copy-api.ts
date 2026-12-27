@@ -87,10 +87,13 @@ export const changedPlacement = (cause: unknown): Placed | undefined => {
   return candidate === undefined ? undefined : parsePlaced(candidate);
 };
 
-/** Ended jobs are kept for a while, so one repository may have two: the NEWEST of each id counts (the later one in the answer). */
+/**
+ * Ended jobs are kept for a while, so one repository may have two. The computer lists the running and waiting ones first, then the
+ * NEWEST ended one first (git-accounts service read): the FIRST job of each id in the answer is the one that counts.
+ */
 export const latestPerRepository = (jobs: readonly CopyJob[]): readonly CopyJob[] => {
   const byId = new Map<number, CopyJob>();
-  for (const job of jobs) byId.set(job.repositoryId, job);
+  for (const job of jobs) if (!byId.has(job.repositoryId)) byId.set(job.repositoryId, job);
   return [...byId.values()];
 };
 

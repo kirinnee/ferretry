@@ -81,7 +81,7 @@ export function ChooseFromGithub({
   const [shown, setShown] = useState<Shown | null>(null);
   const [lost, setLost] = useState(false);
   // A Cancel the daemon did not take: said beside the rows; the copy goes on and the row keeps its own state.
-  const [cancelNote, setCancelNote] = useState<string | null>(null);
+  const [cancelNote, setCancelNote] = useState<{ readonly id: number; readonly words: string } | null>(null);
   // Whose job each row is (only what is known: the press's account, or what the daemon put on the job; never guessed).
   const owners = useRef(new Map<number, { readonly accountId: string; readonly login: string }>());
   // After a 409: the new promise of an account, with the ids it holds; Try again presses ALL of them with it.
@@ -268,7 +268,7 @@ export function ChooseFromGithub({
         if (alive.current) absorb(answer);
       } catch (cause) {
         // Not a failed copy: the row stays as it is, the page says so and asks the daemon how it stands.
-        setCancelNote(`Could not cancel: ${reasonOf(cause)} The copying goes on.`);
+        setCancelNote({ id, words: `Could not cancel: ${reasonOf(cause)} The copying goes on.` });
         try {
           const answer = await readCopyState(client, owner.accountId, project.id);
           if (alive.current) absorb(answer);
@@ -326,9 +326,12 @@ export function ChooseFromGithub({
             stillLinked={false}
           />
         )}
-        {cancelNote === null ? null : (
+        {cancelNote === null ||
+        !shown.rows.some(
+          row => row.id === cancelNote.id && (row.state.kind === 'copying' || row.state.kind === 'next'),
+        ) ? null : (
           <p className="m-0 text-meta text-warn" role="status" data-repo-cancel-failed="">
-            {cancelNote}
+            {cancelNote.words}
           </p>
         )}
         {lost ? (
