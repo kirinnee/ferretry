@@ -3,7 +3,7 @@
  * and the way to ask for it at the very press, before the answered item leaves the list.
  */
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { boardOf } from '../lib/ask-answer.ts';
@@ -20,9 +20,14 @@ export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: st
   const { list } = useAskList(runtime, OPEN_QUERY, { names: false });
   const daemon = runtime.connection.daemonId;
   const own = list.rows.find(row => row.id === current);
-  const scope = ferret ?? (own === undefined ? undefined : boardOf(own));
+  // Remembered once seen: a yes on a card closes the item, which then leaves the open list before the next one is asked for.
+  const seen = useRef<{ readonly id: string; readonly ferret: string } | null>(null);
+  if (own !== undefined) seen.current = { id: current, ferret: boardOf(own) };
+  // Nobody known = no next item (the page goes back), never one of another ferret.
+  const scope = ferret ?? (seen.current?.id === current ? seen.current.ferret : undefined);
   const refusals = runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon);
-  const following = current === '' ? undefined : nextItem(list.rows, current, refusals, scope);
+  const following =
+    current === '' ? undefined : scope === undefined ? undefined : nextItem(list.rows, current, refusals, scope);
   const id = following?.id;
   const agenda = following?.type === 'agenda';
   const version = following?.at;
@@ -32,12 +37,14 @@ export function useNextItem(runtime: AgendaRuntime, current: string, ferret?: st
   }, [runtime, id, agenda, version]);
   return useCallback(
     () =>
-      nextItem(
-        runtime.store.list(daemon, OPEN_QUERY).rows,
-        current,
-        runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
-        scope,
-      ),
+      scope === undefined
+        ? undefined
+        : nextItem(
+            runtime.store.list(daemon, OPEN_QUERY).rows,
+            current,
+            runtime.answers.outbox.refusals().filter(each => each.daemonId === daemon),
+            scope,
+          ),
     [runtime, daemon, current, scope],
   );
 }
