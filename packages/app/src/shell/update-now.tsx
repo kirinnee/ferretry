@@ -61,7 +61,7 @@ export function updateNowWords(view: UpdateDoorView, onStopPage = false): string
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
         : view.door?.behind === false
           ? onStopPage
-            ? 'The new version is being made ready. The button comes here within two minutes.'
+            ? 'The button shows here in a few minutes.'
             : 'This computer has the newest version. One that was just announced shows here within a few minutes.'
           : 'Could not see yet whether a newer version is there. This page looks again by itself.';
     case 'updating':
