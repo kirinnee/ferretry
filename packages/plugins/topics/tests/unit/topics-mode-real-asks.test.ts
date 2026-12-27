@@ -21,8 +21,8 @@ const topicOf = (title: string) => ({
 /** Who calls: a ferret with its own token, else the owner at the machine. The routes read it from this standing and nowhere else. */
 const CALLER = 'x-test-ferret';
 const gate = new StandInAdmission(request => {
-  const by = request.headers.get(CALLER);
-  return by === null ? ownerStanding() : ferretStanding(by as FerretId);
+  const by = request.headers.get(CALLER) ?? '';
+  return by === '' ? ownerStanding() : ferretStanding(by as FerretId);
 });
 
 let host: TestHost;
