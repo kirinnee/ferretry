@@ -289,6 +289,21 @@
   background: transparent;
   border: 1px dashed var(--border-soft);
 }
+.fy-status__bars:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.fy-status__bar[data-picked] {
+  outline: 1px solid var(--fg);
+  outline-offset: 1px;
+}
+.fy-status__burn-pick {
+  min-height: 1.3em;
+  margin: 0;
+  font-size: max(13px, var(--text-sm));
+  font-weight: 600;
+}
 .fy-status__burn-axis {
   display: flex;
   justify-content: space-between;
