@@ -942,3 +942,63 @@
 .scene.pairs.wins .pairsw {
   margin-bottom: 16px;
 }
+.scene.wins[data-on] {
+  padding-top: 20px;
+}
+.scene.pairs.wins .pairsw {
+  margin-bottom: 8px;
+}
+
+/* the sky runs through the whole opening: the herd has no sky of its own, so no seam */
+.hero .herd {
+  background: none;
+}
+/* part 1: the ferret sits at the window's top right corner, only its paws over the edge (not on the chat title) */
+.sitter {
+  left: auto;
+  right: 34px;
+  top: -146px;
+}
+@media (max-width: 760px) {
+  .sitter {
+    right: 10px;
+    top: -58px;
+  }
+}
+.hero .herd::before {
+  background: none;
+}
+/* the ground ends the part: no flat strip under the hills */
+.part {
+  min-height: 0;
+  padding-bottom: clamp(40px, 6vh, 72px);
+}
+.part::after {
+  height: clamp(90px, 14vh, 150px);
+}
+@media (max-width: 760px) {
+  .part {
+    padding-bottom: 44px;
+  }
+}
+
+/* a sheet that the app draws at 720 px (part 7 on a laptop) keeps its own width, centred */
+.scene.wins .winw.narrow picture,
+.scene.wins .winw.narrow img {
+  width: min(720px, 100%);
+  margin: 0 auto;
+}
+@media (max-width: 760px) {
+  .scene.wins .winw.narrow picture,
+  .scene.wins .winw.narrow img {
+    width: 100%;
+  }
+}
+
+/* the phone has no Console tab at the base, so a picture of it is laptop-only */
+@media (max-width: 760px) {
+  .names li.lap-only,
+  .scene.lap-only {
+    display: none !important;
+  }
+}
