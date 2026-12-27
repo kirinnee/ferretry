@@ -138,7 +138,7 @@ describe('the answers’ stylesheet', () => {
     expect(rowRule).toContain('grid-auto-flow: column;');
     expect(rule('.fy-dock-answers[data-stack]')).toContain('grid-auto-flow: row;');
     // Stacked, the row has a greatest height and its own scroll: three long answers never fill the screen over the item.
-    expect(rule('.fy-dock-answers[data-stack]')).toContain('max-height: 40dvh;');
+    expect(rule('.fy-dock-answers[data-stack]')).toContain('max-height: calc(var(--app-h, 100dvh) * 0.4);');
     expect(rule('.fy-dock-answers[data-stack]')).toContain('overflow-y: auto;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('min-height: 44px;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('white-space: normal;');

@@ -19,7 +19,7 @@
   grid-auto-flow: row;
   /* Under each other they take their height from the item: with the keyboard up that must never be most of the screen, so the row has a
      greatest height and scrolls inside itself. */
-  max-height: 40dvh;
+  max-height: calc(var(--app-h, 100dvh) * 0.4);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
