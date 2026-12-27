@@ -9,6 +9,8 @@ import { startWorld, type World } from './bad-network/world.ts';
 setDefaultTimeout(900_000);
 const say = (line: string): void => void process.stdout.write(`PRESS ${line}\n`);
 const shots = process.env.PRESS_SHOTS ?? '';
+/** The app's official address, served here from this checkout's own copy: nothing is asked of the real one. */
+const APP = 'https://ferretry-v5.pages.dev';
 const day = (n: number): string => `2026122${String(n)}-121100`;
 let world: World;
 let page: Page;
@@ -45,7 +47,7 @@ const confirm = async (): Promise<void> => {
   }
 };
 const settings = async (): Promise<void> => {
-  await page.goto(`${world.siteOrigin.replace('127.0.0.1', 'localhost')}/d/${encodeURIComponent(world.daemonId)}/settings/updates/updates`);
+  await page.goto(`${APP}/d/${encodeURIComponent(world.daemonId)}/settings/updates/updates`);
   await page.locator('[data-older-copies]').waitFor({ timeout: 90_000 }).catch(async () => {
     say(`NO ROW at ${new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…')}: ${(await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 600)}`);
     throw new Error('the row of the copies was never drawn');
@@ -70,9 +72,18 @@ beforeAll(async () => {
   process.env.RIG_PORT = String(probe.port);
   await probe.stop(true);
   world = await startWorld({ seed: 7, board: false, daemonBinary: process.env.PRESS_DAEMON ?? '' });
-  const phone = await world.phone();
-  page = phone.page;
-  const cdp = await phone.context.newCDPSession(page);
+  const browser = (await world.phone()).context.browser();
+  if (browser === null) throw new Error('no browser');
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  for (const name of ['local-network-access', 'loopback-network', 'local-network']) await context.grantPermissions([name], { origin: APP }).catch(() => undefined);
+  await context.route(`${APP}/**`, async route => {
+    const asked = new URL(route.request().url());
+    const answer = await fetch(`${world.siteOrigin}${asked.pathname}${asked.search}`, { headers: { accept: route.request().headers().accept ?? '*/*' } });
+    const headers = Object.fromEntries([...answer.headers].filter(([name]) => !['content-encoding', 'content-length', 'transfer-encoding'].includes(name)));
+    await route.fulfill({ status: answer.status, headers, body: Buffer.from(await answer.arrayBuffer()) });
+  });
+  page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable', { enableUI: false });
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
@@ -82,7 +93,7 @@ beforeAll(async () => {
   page.on('console', line => (line.type() === 'error' || line.type() === 'warning' ? errors.push(line.text().slice(0, 200)) : undefined));
   const target = await world.pairTarget();
   const clean = (text: string): string => text.replaceAll(target.code, '[code]').replaceAll(target.fragment, '[link]').replace(/\s+/gu, ' ').slice(0, 700);
-  await page.goto(target.url.replace('127.0.0.1', 'localhost'));
+  await page.goto(`${APP}/pair`);
   await page.evaluate(fragment => {
     window.location.hash = fragment;
   }, target.fragment);
