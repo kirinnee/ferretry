@@ -44,9 +44,19 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
 
   // The page is drawn once the first read has answered either way: a refusal or a failure never holds the cover.
   const answered = accounts.accounts !== null || accounts.error !== null;
+  // A computer that already lists accounts, on a visit where none was connected here: the page passes itself over, before it draws.
+  // A list that wants the passkey or a failed read draws the page as it is; whoever connected one here (kept in the step's memory,
+  // so Back brings the page back) keeps seeing it.
+  const passes =
+    accounts.accounts !== null &&
+    accounts.accounts.length > 0 &&
+    justConnected === 0 &&
+    step?.segment.connectedHere !== true;
   useEffect(() => {
-    if (answered) host.current?.ready();
-  }, [answered]);
+    if (!answered) return;
+    if (passes) host.current?.notNeeded();
+    else host.current?.ready();
+  }, [answered, passes]);
 
   // With nothing connected there is nothing for Next to answer: the footer's one exit is "Skip for now" (it returns when one is).
   const nothingConnected = answered && (accounts.accounts ?? []).length === 0 && justConnected === 0;
@@ -58,6 +68,7 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
   }, [nothingConnected]);
 
   const connected = (): void => {
+    host.current?.remember({ connectedHere: true });
     setJustConnected(count => count + 1);
     accounts.reload();
   };

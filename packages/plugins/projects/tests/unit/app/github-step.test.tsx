@@ -50,7 +50,11 @@ const open = async (
       connectAccount={'provided' in options ? options.provided : card('github-2')}
     />,
   );
-  await settleUntil(() => recorder.calls.includes('ready'), 'the page is drawn', interact);
+  await settleUntil(
+    () => recorder.calls.includes('ready') || recorder.calls.includes('notNeeded'),
+    'the page is drawn or passes itself over',
+    interact,
+  );
   return { recorder, mounted, calls };
 };
 
@@ -60,7 +64,7 @@ describe('the Connect GitHub step', () => {
     expect(mounted.container.querySelector('[data-github-empty]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-fake-connect]')).not.toBeNull();
     expect(recorder.committed).toBeNull();
-    expect(recorder.calls).not.toContain('skip:not-needed');
+    expect(recorder.calls).not.toContain('notNeeded');
     await mounted.unmount();
   });
 
@@ -107,6 +111,54 @@ describe('the Connect GitHub step', () => {
   it('says connecting is not available when no plugin provides the card, and Skip for now is still the way out', async () => {
     const { mounted } = await open({ [ACCOUNTS]: [] }, { provided: undefined });
     expect(mounted.container.querySelector('[data-connect-account="unavailable"]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('passes itself over for a computer that already lists accounts, on a visit where none was connected here', async () => {
+    const calls: Call[] = [];
+    const recorder = stepRecorder('client');
+    const mounted = await mount(
+      <GithubStep
+        step={recorder.host}
+        client={scripted({ [ACCOUNTS]: [account('github-1', 'octocat')] }, calls)}
+        connectAccount={card('github-2')}
+      />,
+    );
+    await settleUntil(() => recorder.calls.includes('notNeeded'), 'the page passes itself over', interact);
+    expect(recorder.calls).not.toContain('ready');
+    await mounted.unmount();
+  });
+
+  it('is drawn when the list wants the passkey or cannot be read (nothing is known to be there)', async () => {
+    const failing = await open({ [ACCOUNTS]: refusal(500, 'the vault is locked') });
+    expect(failing.recorder.calls).not.toContain('notNeeded');
+    await failing.mounted.unmount();
+  });
+
+  it('keeps the page for whoever connected an account here: Back brings it back, not skipped under their hands', async () => {
+    let connected = false;
+    const first = await open(
+      { [ACCOUNTS]: () => (connected ? [account('github-1', 'octocat')] : []) },
+      { provided: card('github-1', () => (connected = true)) },
+    );
+    await press(must(first.mounted.container.querySelector('[data-fake-connect]'), 'the connect card'));
+    await settled(first.mounted, c => (c.textContent ?? '').includes('@octocat'), 'the account');
+    expect(first.recorder.calls).not.toContain('notNeeded');
+    expect(first.recorder.segment.connectedHere).toBe(true);
+    await first.mounted.unmount();
+    // Back: the page mounts again over the same memory, the account is listed, and it is still drawn.
+    const calls: Call[] = [];
+    const again = stepRecorder('client');
+    again.host.remember({ connectedHere: true });
+    const mounted = await mount(
+      <GithubStep
+        step={again.host}
+        client={scripted({ [ACCOUNTS]: [account('github-1', 'octocat')] }, calls)}
+        connectAccount={card('github-2')}
+      />,
+    );
+    await settleUntil(() => again.calls.includes('ready'), 'the page is drawn again', interact);
+    expect(again.calls).not.toContain('notNeeded');
     await mounted.unmount();
   });
 
