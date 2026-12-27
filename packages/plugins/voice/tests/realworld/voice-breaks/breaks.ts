@@ -143,6 +143,34 @@ const codecs: CodecPort = {
   open: linkClass => codecOverThread(() => channel('opus') as unknown as OpusThread, linkClass),
 };
 
+/**
+ * How fast this process answers a request while a call runs (a stand-in for the daemon's answer to `GET /v1/sessions`: the same event loop, a
+ * real HTTP round trip over loopback every 100 ms). The stand-in is the rig process itself, which runs at its own priority, as the daemon does.
+ */
+function startPing(): () => { n: number; p50: number; p95: number; max: number } {
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') });
+  const latencies: number[] = [];
+  let live = true;
+  void (async () => {
+    while (live) {
+      const began = performance.now();
+      await fetch(`http://127.0.0.1:${String(server.port)}/ping`)
+        .then(response => response.text())
+        .catch(() => undefined);
+      latencies.push(performance.now() - began);
+      await sleep(100);
+    }
+  })();
+  return () => {
+    live = false;
+    server.stop(true);
+    const sorted = [...latencies].sort((a, b) => a - b);
+    const at = (share: number): number =>
+      Math.round((sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0) * 10) / 10;
+    return { n: sorted.length, p50: at(0.5), p95: at(0.95), max: at(1) };
+  };
+}
+
 interface PageLog {
   audio: { kind: 'start' | 'stop'; at: number; heardAt?: number; seconds?: number }[];
   clock?: { w: number; c: number }[];
@@ -183,6 +211,7 @@ async function oneRun(
   const links = startLinks(profile, bridge.port);
   const stamps = bridge.begin(`breaks-${CELL}-${String(index)}`);
   const loadStart = loadavg();
+  const stopPing = startPing();
   let wroteAt = 0;
   try {
     const log = (await runPage({
@@ -213,6 +242,7 @@ async function oneRun(
       .filter(entry => entry.kind === 'start' && entry.heardAt !== undefined)
       .map(entry => ({ at: entry.at, heardAt: entry.heardAt as number, seconds: entry.seconds ?? 0 }));
     const gaps = gapsOf(starts);
+    const ping = stopPing();
     const speakAt = stamps.speakFrameAt[0];
     const workS = spoke.reduce((sum, piece) => sum + piece.seconds, 0);
     const audioS = spoke.reduce((sum, piece) => sum + piece.audioSeconds, 0);
@@ -247,6 +277,7 @@ async function oneRun(
       gapsMs: gaps.gaps.map(gap => Math.round(gap.ms)),
       packetFrames,
       clockStalls: stalls,
+      pingMs: ping,
       linesSaid: log.lines.filter(line => line.what === 'said').length,
       lineOutcomes: log.lines.map(line => line.what).slice(0, 20),
       speakFrames: stamps.speakFrameAt.length,
