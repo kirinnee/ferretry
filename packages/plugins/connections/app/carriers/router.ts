@@ -711,6 +711,11 @@ export class CarrierRouter {
     for (const entry of this.#entries.values()) entry.generation.checkLiveness();
   }
 
+  /** A ping on every held session, with the time its own link always has: a new guess about the line's speed is no new line. */
+  askForLife(): void {
+    for (const entry of this.#entries.values()) entry.generation.askForLife();
+  }
+
   /**
    * The browser says the link changed or the page is shown again, or a person asked to retry: a walk stuck on the old
    * link holds nobody back, and what a relay said before this is not believed any more.
