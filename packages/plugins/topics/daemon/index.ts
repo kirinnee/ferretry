@@ -59,6 +59,8 @@ export default implementDaemon(manifest, {
         'GET /v1/topics/:id': handlers?.['GET /v1/topics/:id'] ?? unavailable,
         'GET /v1/topics/:id/previous': handlers?.['GET /v1/topics/:id/previous'] ?? unavailable,
         'PUT /v1/topics/:id': handlers?.['PUT /v1/topics/:id'] ?? unavailable,
+        'POST /v1/topics/:id/close': handlers?.['POST /v1/topics/:id/close'] ?? unavailable,
+        'POST /v1/topics/:id/open': handlers?.['POST /v1/topics/:id/open'] ?? unavailable,
       },
     };
   },

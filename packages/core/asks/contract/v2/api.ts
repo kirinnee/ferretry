@@ -42,6 +42,8 @@ export const TOPIC_ROUTE_KEYS = [
   'GET /v1/topics/:id',
   'GET /v1/topics/:id/previous',
   'PUT /v1/topics/:id',
+  'POST /v1/topics/:id/close',
+  'POST /v1/topics/:id/open',
 ] as const;
 export type TopicRouteKey = (typeof TOPIC_ROUTE_KEYS)[number];
 
