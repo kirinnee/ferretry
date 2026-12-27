@@ -719,6 +719,11 @@
 .fy-ask-part__prose {
   display: contents;
 }
+/* The prose's own box is a block formatting context (`flow-root`), which nothing flows round a float outside it: while the part is narrow its words must flow
+   under the name, so that box is a plain block here. */
+.fy-ask-part__prose > [data-fy-work-prose] {
+  display: block;
+}
 /* Words that begin with a list, a table or a heading start UNDER the name. */
 .fy-ask-part__prose:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
   display: block;
