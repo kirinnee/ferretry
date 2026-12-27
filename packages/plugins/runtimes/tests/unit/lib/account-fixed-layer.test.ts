@@ -36,9 +36,7 @@ import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
 import { REAL_KITS } from '../../support/real-kits.ts';
 import { FERRETRY_MCP_ENV_VARS } from '../../../contract/index.ts';
-
-/** The question tool's flag as the Claude plugin spells it (a runtimes test never imports another plugin's daemon code). */
-const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../../support/question-flag.ts';
 
 /** What every lead agent is told (a lead's notify, board and lessons rules come from the plugins, not the wrapper): the always-on sections, in order, joined as the wrapper joins them. */
 const leadInstruction = (fy: string): string =>

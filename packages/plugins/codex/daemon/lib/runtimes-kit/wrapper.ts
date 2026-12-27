@@ -8,7 +8,7 @@
  * byte-identical.
  */
 import type { KitInstructionArgument, RuntimesHarnessKit } from '@ferretry/plugin-runtimes/contract';
-import { CODEX_HELPER_FEATURES, CODEX_PACK_ENV } from '../fixed-layer.ts';
+import { CODEX_HELPERS_OFF_OVERRIDE, CODEX_PACK_ENV } from '../fixed-layer.ts';
 
 /** The feature the question tool is switched by (`CODEX_QUESTIONS_FEATURE` in `../fixed-layer.ts`), spelled as one override. */
 const QUESTIONS_OFF_OVERRIDE = 'features.default_mode_request_user_input=false';
@@ -58,7 +58,7 @@ const instructionArgument = (arg: string): KitInstructionArgument | undefined =>
 const questionLines = (): readonly string[] => [
   `set -- -c ${QUESTIONS_OFF_OVERRIDE} "$@"`,
   // Pack mode on (`FY_PACK=1`, set at every launch): the helpers of Codex's own are switched off too (owner point 92).
-  `if [ "\${${CODEX_PACK_ENV}:-0}" = 1 ]; then set -- ${CODEX_HELPER_FEATURES.map(feature => `-c features.${feature}=false`).join(' ')} "$@"; fi`,
+  `if [ "\${${CODEX_PACK_ENV}:-0}" = 1 ]; then set -- -c ${CODEX_HELPERS_OFF_OVERRIDE} "$@"; fi`,
 ];
 
 /**

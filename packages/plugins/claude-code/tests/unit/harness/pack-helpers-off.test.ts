@@ -42,7 +42,7 @@ describe('Pack mode on = the helper tools refused (owner point 92)', () => {
   });
 
   it('should write the wrapper line so FY_PACK picks the list at every launch', () => {
-    const [line] = claudeWrapperKit.wrapper.questionLines();
+    const [line] = claudeWrapperKit.wrapper?.questionLines() ?? [];
     should(line).containEql('FY_PACK:-0');
     should(line).containEql('--disallowed-tools=AskUserQuestion,Task,Agent,Workflow');
     should(line).containEql('else set -- --disallowed-tools=AskUserQuestion "$@"');

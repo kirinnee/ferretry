@@ -9,9 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderRuntimeWrapperScript } from '../../daemon/lib/wrappers.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
-
-/** The question tool's flag as the Claude plugin spells it (a runtimes test never imports another plugin's daemon code). */
-const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../support/question-flag.ts';
 
 const FLAGS = ['--keep-a', CLAUDE_NO_QUESTIONS_FLAG, '--keep-b'];
 

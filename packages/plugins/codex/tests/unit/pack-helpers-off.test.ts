@@ -4,8 +4,8 @@ import { codexHelpersOff, codexPackOn } from '../../daemon/lib/fixed-layer.ts';
 import { codexWrapperKit } from '../../daemon/lib/runtimes-kit/wrapper.ts';
 
 describe('Pack mode on = Codex helpers off (owner point 92)', () => {
-  it('should switch off both helper features as -c pairs', () => {
-    should(codexHelpersOff()).eql(['-c', 'features.multi_agent=false', '-c', 'features.multi_agent_v2=false']);
+  it('should switch the helpers off with the one agents.enabled setting', () => {
+    should(codexHelpersOff()).eql(['-c', 'agents.enabled=false']);
   });
 
   it('should read Pack as on only from FY_PACK=1 in an env part', () => {
@@ -15,9 +15,9 @@ describe('Pack mode on = Codex helpers off (owner point 92)', () => {
   });
 
   it('should add the helper switch to the wrapper only behind FY_PACK=1', () => {
-    const lines = codexWrapperKit.wrapper.questionLines();
+    const lines = codexWrapperKit.wrapper?.questionLines() ?? [];
     should(lines[0]).equal('set -- -c features.default_mode_request_user_input=false "$@"');
     should(lines[1]).containEql('if [ "${FY_PACK:-0}" = 1 ]');
-    should(lines[1]).containEql('features.multi_agent=false');
+    should(lines[1]).containEql('set -- -c agents.enabled=false');
   });
 });

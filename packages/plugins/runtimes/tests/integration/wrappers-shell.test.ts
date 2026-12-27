@@ -24,9 +24,7 @@ import {
 import type { HarnessKind } from '../../daemon/lib/manifest.ts';
 import { type RuntimeWrapperInput, renderRuntimeWrapperScript, shellQuote } from '../../daemon/lib/wrappers.ts';
 import { REAL_KITS } from '../support/real-kits.ts';
-
-/** The question tool's flag as the Claude plugin spells it (a runtimes test never imports another plugin's daemon code). */
-const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../support/question-flag.ts';
 
 const ID_ONE = '00000000-0000-4000-8000-000000000001';
 

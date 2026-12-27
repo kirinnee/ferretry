@@ -111,17 +111,19 @@ export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_Q
 export const CODEX_PACK_ENV = 'FY_PACK';
 
 /**
- * The features that start a helper of Codex's own, switched OFF while Pack mode is on (owner point 92). MEASURED on
- * codex-cli 0.170.0: `codex features list` shows `multi_agent` (deprecated, ON) and `multi_agent_v2` (stable, off); both
- * are given because either name may be the live one in a given release. An unknown feature key is accepted without an
- * error (measured: `-c features.<unknown>=false` still prints the list), so a release that has neither name is never
- * stopped from starting by this. NOT tried on 0.174.0 (the pinned wire version): only 0.170.0 is installed here.
+ * The setting that takes Codex's own helper tools away, switched OFF while Pack mode is on (owner point 92): the `agents`
+ * table's `enabled` key, `-c agents.enabled=false`. Found in the source (codex-rs/core/src/config/mod.rs, tag
+ * rust-v0.174.0: `agents_enabled` false makes `multi_agent_version_override` answer `Disabled`, which
+ * `collab_tools_enabled` turns into no tools) and MEASURED with `codex debug prompt-input` on codex-cli 0.174.0 (the
+ * release Ferretry installs on a new computer) AND 0.170.0 (the tests' pin): `spawn_agent`, `wait_agent`, `followup_task`,
+ * `interrupt_agent`, `list_agents`, `send_message` and `collaboration` are gone, `exec` stays. The features
+ * `multi_agent` and `multi_agent_v2` do NOT do it (the tools stay on both versions), so they are not used. An older
+ * release was not tried.
  */
-export const CODEX_HELPER_FEATURES: readonly string[] = ['multi_agent', 'multi_agent_v2'];
+export const CODEX_HELPERS_OFF_OVERRIDE = 'agents.enabled=false';
 
-/** The `-c` pairs, as the argv carries them; one builder for the harness launch and the wrapper. */
-export const codexHelpersOff = (): readonly string[] =>
-  CODEX_HELPER_FEATURES.flatMap(feature => ['-c', `features.${feature}=false`]);
+/** The `-c` pair, as the argv carries it; one builder for the harness launch and the wrapper. */
+export const codexHelpersOff = (): readonly string[] => ['-c', CODEX_HELPERS_OFF_OVERRIDE];
 
 /**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
