@@ -351,7 +351,7 @@ function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; 
             {changed ? TUNNEL_PROGRAM_CHANGED_DETAIL : cannotRunReason(offer.sentence)}
           </p>
         )}
-        {missing ? <TunnelProgram daemon={offer.daemon} onInstalled={() => void again()} onAgain={again} /> : null}
+        {missing ? <TunnelProgram daemon={offer.daemon} onInstalled={again} onAgain={again} /> : null}
         {error === undefined ? null : (
           <p role="alert" className="m-0 text-meta leading-tight text-err">
             {error}

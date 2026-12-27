@@ -122,7 +122,7 @@ const SlotPanels = WithSlotPanels as unknown as FunctionComponent<{
 test('the card offers the press where it is placed, and an install tries the tunnel again once', async () => {
   let turnedOn = 0;
   let answer: 'applied' | 'held' = 'applied';
-  let handed: { onInstalled?: () => void; onState?: (state: string) => void } = {};
+  let handed: { onInstalled?: () => Promise<void>; onState?: (state: string) => void } = {};
   const card = (daemon: string | undefined) =>
     createElement(
       SlotPanels,

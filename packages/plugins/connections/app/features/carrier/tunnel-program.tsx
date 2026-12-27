@@ -74,7 +74,7 @@ export function TunnelProgram({
   onAgain,
 }: {
   readonly daemon: string | undefined;
-  readonly onInstalled: () => void;
+  readonly onInstalled: () => Promise<void>;
   readonly onAgain: () => Promise<void>;
 }) {
   return daemon === undefined ? (
@@ -90,7 +90,7 @@ function WithPress({
   onAgain,
 }: {
   readonly daemon: string;
-  readonly onInstalled: () => void;
+  readonly onInstalled: () => Promise<void>;
   readonly onAgain: () => Promise<void>;
 }) {
   const placed = useSlotHasUsablePanels(daemon, TUNNEL_PROGRAM_SLOT);

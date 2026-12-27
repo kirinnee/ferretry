@@ -44,7 +44,7 @@ export function TunnelProgramPanel({
 }: {
   readonly read: () => Promise<ToolsView>;
   readonly install: () => Promise<InstallJob>;
-  readonly onInstalled: () => void;
+  readonly onInstalled: () => Promise<void>;
   readonly onState: (state: TunnelProgramPanelState) => void;
   readonly pollMs?: number;
 }): ReactNode {
@@ -81,9 +81,15 @@ export function TunnelProgramPanel({
     if (job?.state === 'running' && tool !== undefined && tool.state !== 'here' && tool.state !== 'failed')
       return false;
     setMine(undefined);
-    setBusy(false);
-    if (tool?.state === 'here') tell.current();
-    else setSaid(tool?.why ?? FAILED_WORDS);
+    const rest = (): void => {
+      if (live.current) setBusy(false);
+    };
+    // The press is not over before the card has tried the tunnel: a button that says "Install" for that moment would invite a second one.
+    if (tool?.state === 'here') void tell.current().finally(rest);
+    else {
+      rest();
+      setSaid(tool?.why ?? FAILED_WORDS);
+    }
     return true;
   }, []);
 

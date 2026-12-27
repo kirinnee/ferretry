@@ -44,7 +44,7 @@ const job = (state: 'waiting' | 'installing' | 'here' | 'failed', why?: string, 
   tools: [{ id: 'cloudflared', state, ...(why === undefined ? {} : { why }) }],
 });
 
-const open = async (reads: ToolsView[], install: () => Promise<InstallJob>) => {
+const open = async (reads: ToolsView[], install: () => Promise<InstallJob>, after?: () => Promise<void>) => {
   let told = 0;
   const states: string[] = [];
   let last = reads[0] as ToolsView;
@@ -56,7 +56,10 @@ const open = async (reads: ToolsView[], install: () => Promise<InstallJob>) => {
     <TunnelProgramPanel
       read={read}
       install={install}
-      onInstalled={() => (told += 1)}
+      onInstalled={async () => {
+        told += 1;
+        await after?.();
+      }}
       onState={state => states.push(state)}
       pollMs={1}
     />,
@@ -122,13 +125,27 @@ describe('the press on the Connection card', () => {
     expect(page.states.at(-1)).toBe('installing');
   });
 
+  it('works on while the card tries the tunnel, so nobody is asked to install twice', async () => {
+    let settle = (): void => undefined;
+    const page = await open(
+      [view(row())],
+      async () => job('here'),
+      () => new Promise(resolve => (settle = resolve)),
+    );
+    await press();
+    expect([page.told(), button()?.disabled]).toEqual([1, true]);
+    await interact(async () => settle());
+    await wait();
+    expect(button()?.disabled).toBe(false);
+  });
+
   it('a machine that does not answer gets no button, and the card is told', async () => {
     const states: string[] = [];
     mounted = await mount(
       <TunnelProgramPanel
         read={async () => await Promise.reject(new Error('gone'))}
         install={async () => job('here')}
-        onInstalled={() => undefined}
+        onInstalled={async () => undefined}
         onState={state => states.push(state)}
       />,
     );

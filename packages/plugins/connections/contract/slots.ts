@@ -18,9 +18,10 @@ export type TunnelProgramPanelState = 'none' | 'ready' | 'installing' | 'failed'
 export interface TunnelProgramSlotProps {
   /**
    * Told ONCE, carrying nothing, when the program is on the machine by a press made in THIS panel: the card then tries the tunnel again,
-   * as if the person had pressed "Try again". Never told for an install somebody else pressed.
+   * as if the person had asked for it. Never told for an install somebody else pressed. The panel works until this is settled; it never
+   * rejects.
    */
-  readonly onInstalled: () => void;
+  readonly onInstalled: () => Promise<void>;
   /** Told where the panel stands, each time that changes. */
   readonly onState: (state: TunnelProgramPanelState) => void;
 }
