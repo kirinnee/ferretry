@@ -8,8 +8,9 @@
  * settings make of it ({@link pushAddress}).
  *
  * What it does not catch, declared: a remote with a `pushurl` of its own; a name or token in the address (`https://name@github.com/…`:
- * Ferretry never keeps such text); other capital letters, or an extra slash; the RARE spellings without `.git`; an `insteadOf` in the
- * repository's own settings. It stops a mistake, not a program of the same user that means to get round it.
+ * Ferretry never writes such text down); other capital letters, or an extra slash; the RARE spellings without `.git`; an `insteadOf` in the
+ * repository's own settings, or in ones the person includes for some folders only (`includeIf`). What it closes too much: a repository called
+ * `app.git…` beside a linked `app` (but `.github…`, `.gitlab…` and `.gitops…`), and longer names the person reaches with a token in the address. It stops a mistake, not a program of the same user that means to get round it.
  */
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { remoteRepository } from '../../contract/repository.ts';
@@ -21,6 +22,19 @@ export interface PushRule {
   readonly push: boolean;
 }
 
+/** What of the person's own Git settings the closed pushes must respect. */
+export interface PersonGit {
+  readonly rules: readonly PushRule[];
+  /** Their `protocol.<name>.allow`, by name (`''` for the one that counts for all). */
+  readonly transports: ReadonlyMap<string, string>;
+}
+
+/**
+ * The transports a ferret's Git may use ONLY while it can read the settings file. Git says nothing about an included file that is gone, so the
+ * start says "never" beside the include, and the file, read last, says what the person has. No file: Git refuses to push and to fetch.
+ */
+export const GUARDED_TRANSPORTS = ['ssh', 'https', 'http'] as const;
+
 export interface LinkedRepository {
   /** `owner/name` as the project's record writes it. */
   readonly name: string;
@@ -28,11 +42,15 @@ export interface LinkedRepository {
   readonly nicknames: readonly { readonly name: string; readonly port?: number | undefined }[];
 }
 
+/** The settings file's name in this plugin's private folder for ferrets (`adapters/run-folder.ts` takes no other). */
+export const CLOSED_PUSHES_FILE = 'closed-pushes.gitconfig';
 const CLOSED = '/dev/null/start-this-ferret-in-the-own-folder-of';
 /** Git compares every line with every other as it reads them: this many cost a push about two seconds, and any other command a tenth. */
-const MOST_LINES = 40_000;
-/** What can follow a repository's name in a longer one. `.git` is the address's own end, `.github…` a name again (`acme.github.io`). */
-const LONGER = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.', '.github'];
+const MOST_LINES = 45_000;
+/** What can follow a repository's name in a longer one. `.git` is the address's own end; behind it only the everyday names are given back. */
+const LONGER = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.', '.github', '.gitlab', '.gitops'];
+/** An address with somebody's name or token in it (`https://name:token@…`): such text is never written down. */
+const HOLDS_A_SECRET = /^(?:https?:\/\/[^/]*@|[a-z+]+:\/\/[^/@]*:[^/@]*@)/iu;
 
 /** Every repository of a project that has a Git account (its first one, or a repository's own), on `host`. */
 export function linkedRepositories(projects: readonly ProjectInfo[], host: string): readonly LinkedRepository[] {
@@ -69,6 +87,11 @@ export function pushAddress(address: string, rules: readonly PushRule[]): string
 const quoted = (text: string): string => `"${text.replace(/[\\"]/gu, '\\$&')}"`;
 const line = (base: string, prefix: string): string => `[url ${quoted(base)}]\n\tpushInsteadOf = ${quoted(prefix)}\n`;
 
+export const openTransports = ({ transports }: PersonGit): string =>
+  GUARDED_TRANSPORTS.map(
+    name => `[protocol "${name}"]\n\tallow = ${quoted(transports.get(name) ?? transports.get('') ?? 'always')}\n`,
+  ).join('');
+
 /** The Git settings that close a push to each of them; `undefined` when they are too many for Git to read on every command. */
 export function closedPushes(
   repositories: readonly LinkedRepository[],
@@ -85,7 +108,7 @@ export function closedPushes(
     ];
     // The person's own short forms (`gh:acme/app`): Git compares what is written, before it makes the long address of it.
     const short = everyday.flatMap(address =>
-      rules.filter(rule => address.startsWith(rule.base)).map(rule => rule.prefix + address.slice(rule.base.length)),
+      rules.filter(rule => address.startsWith(rule.base) && !HOLDS_A_SECRET.test(rule.prefix)).map(rule => rule.prefix + address.slice(rule.base.length)),
     );
     const rare = [
       `${host}:${name}`,
@@ -98,8 +121,11 @@ export function closedPushes(
       }),
     ];
     for (const address of new Set([...everyday, ...short])) {
-      for (const more of LONGER)
-        if (!lines.has(address + more)) lines.set(address + more, pushAddress(address + more, rules));
+      for (const more of LONGER) {
+        const given = pushAddress(address + more, rules);
+        // A longer name this person reaches with a secret in the address stays closed with the shorter one.
+        if (!lines.has(address + more) && !HOLDS_A_SECRET.test(given)) lines.set(address + more, given);
+      }
       lines.set(address, `${CLOSED}/${name}`);
       lines.set(`${address}.git`, `${CLOSED}/${name}.git`);
     }

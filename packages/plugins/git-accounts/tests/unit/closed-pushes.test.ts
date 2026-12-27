@@ -1,7 +1,7 @@
 /** The Git settings that close a push to linked repositories, as text. Real git reading them: tests/integration/daemon/above-repositories-real.test.ts. */
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import { closedPushes, linkedRepositories, type PushRule, pushAddress } from '../../daemon/lib/closed-pushes.ts';
+import { closedPushes, linkedRepositories, openTransports, type PushRule, pushAddress } from '../../daemon/lib/closed-pushes.ts';
 
 const project = (extra: Partial<ProjectInfo>): ProjectInfo =>
   ({
@@ -73,6 +73,14 @@ test('the person’s own rules: the longest pushInsteadOf, else the longest inst
   expect(pushAddress('git@github.com:acme/app', rules)).toBe('git@github.com:acme/app');
 });
 
+test('the file opens the transports as the person has them: by name, else theirs for all, else as Git does', () => {
+  const open = (transports: [string, string][]) => openTransports({ rules: [], transports: new Map(transports) });
+  expect(open([])).toBe(
+    ['ssh', 'https', 'http'].map(name => `[protocol "${name}"]\n\tallow = "always"\n`).join(''),
+  );
+  expect(open([['', 'never'], ['ssh', 'user']])).toContain('[protocol "ssh"]\n\tallow = "user"\n[protocol "https"]\n\tallow = "never"');
+});
+
 describe('the settings', () => {
   const settings = (rules: readonly PushRule[] = []) =>
     closedPushes(
@@ -104,6 +112,21 @@ describe('the settings', () => {
     expect(text).toContain(`[url "git@github.com:acme/app-"]\n${String.raw`	pushInsteadOf = "my \"own\":app-"`}`);
   });
 
+  test('a token in the person’s own rules is written nowhere: the linked one is closed, and a longer name stays closed with it', () => {
+    const token = `ghp_${'x'.repeat(36)}`;
+    for (const base of [`https://octo:${token}@github.com/`, `https://${token}@github.com/`, `ssh://octo:${token}@github.com/`])
+      for (const rule of [
+        { base, prefix: 'https://github.com/', push: false },
+        { base: 'https://github.com/', prefix: base, push: false },
+      ]) {
+        const text = settings([rule]);
+        expect(text).not.toContain(token);
+        expect(target(text, 'https://github.com/acme/app')).toContain('own-folder-of/acme/app');
+        expect(target(text, 'https://github.com/acme/app-')).toBe(rule.base === base ? undefined : 'https://github.com/acme/app-');
+        expect(target(text, 'git@github.com:acme/app-')).toBe('git@github.com:acme/app-');
+      }
+  });
+
   test('two hundred repositories are closed one by one; so many that Git would be slow are not', () => {
     const many = (count: number) =>
       closedPushes(
@@ -111,8 +134,8 @@ describe('the settings', () => {
         [],
         'github.com',
       );
-    expect(many(190)).toBeString();
-    expect(many(210)).toBeUndefined();
+    expect(many(200)).toBeString();
+    expect(many(215)).toBeUndefined();
     expect(many(0)).toBe('');
   });
 });

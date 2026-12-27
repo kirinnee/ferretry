@@ -94,7 +94,10 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-inner-app' } },
   },
   'beside a nested project’s repository, its own one still counts, and alone': { ok: false, why: 'no-repo' },
-  'a row cut at its cap below the folder is not "all of them"': { ok: false, why: 'no-account' },
+  'a row cut at its cap is one repository all the same, whichever of its clones the folder holds': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-clones-a' } },
+  },
   'a project with no linked account gives its folder nothing (owner Q7)': { ok: false, why: 'no-account' },
   'a repository nobody names yet, with a named one inside it, is not a folder above': {
     ok: true,
@@ -117,7 +120,10 @@ const PATH_OUTCOME: Readonly<Record<string, ScopeVerdict>> = {
     ok: true,
     scope: { project: 'p', account: 'pin', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
   },
-  'beside a list cut at its cap nothing is said to be all of them': { ok: false, why: 'no-account' },
+  'so it is for a folder beside it': {
+    ok: true,
+    scope: { project: 'p', account: 'acc-p', repo: { provider: 'github', owner: 'o', name: 'p-a' } },
+  },
   'a repository Git could not read is still its row’s, not the ones below it': {
     ok: true,
     scope: { project: 'p', account: 'pin', repo: { provider: 'github', owner: 'o', name: 'p-app' } },
