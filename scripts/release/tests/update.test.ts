@@ -15,7 +15,7 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 
 afterEach(cleanUp);
 
-const INSTALLED = 'installer v5-preview preview service=1 pair=0';
+const INSTALLED = 'installer v5-preview preview service=1 pair=0 yes=0';
 
 describe('a computer it must not touch', () => {
   for (const [name, made, words] of [
@@ -62,6 +62,13 @@ describe('installed with the install line', () => {
     expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
     expect(ran.last).toMatch(/^✅ Ferretry is updated\./u);
     expect(it.build()).toBe('fyd new');
+  });
+
+  test('a terminal that has FY_INSTALL_YES set does not change what the installer is told: it never asks for tmux or a password after the stop', () => {
+    const it = machine({ noTmux: true });
+    const ran = it.run({ FY_INSTALL_YES: '1', FY_INSTALL_PAIR: '1' });
+    expect(ran.code).toBe(0);
+    expect(ran.calls).toEqual(['fy daemon stop', 'copy', INSTALLED]);
   });
 
   test('the newest version runs already: nothing is stopped or copied', () => {
