@@ -433,7 +433,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const barCards = open ? [] : orderCards(cards).filter(each => !live.current.barAway.has(each.key));
   const openFromBar = (): void => {
     const now = live.current;
-    for (const each of orderCards(now.cards)) now.dismissed.delete(each.key);
+    // Open shows the first waiting card the owner has not put off; when every one was put off, they all come back.
+    const waiting = orderCards(now.cards);
+    if (waiting.every(each => now.dismissed.has(each.key))) for (const each of waiting) now.dismissed.delete(each.key);
     remember();
     now.leftKey = undefined;
     now.currentKey = undefined;
