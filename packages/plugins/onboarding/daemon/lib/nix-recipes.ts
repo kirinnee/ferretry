@@ -137,7 +137,8 @@ export function personScriptFor(
     // The same constant the look uses (a Nix for one person only and NixOS are found here as well).
     `export LC_ALL=C PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`,
     `P=${quoted(profile)}`,
-    'mkdir -p "$(dirname "$P")"',
+    GUARDED_MKDIR,
+    `mk ${quoted(fyHome)} ${quoted(`${fyHome}/nix`)} ${quoted(`${fyHome}/nix/${pinFolder()}`)} || { echo '@@nix left-out folder'; echo '@@end'; exit 0; }`,
     // A limit around each program (the whole group of the call ends with it). No `timeout` program (a Mac): no limit here, said in the doc.
     'TO=; command -v timeout >/dev/null 2>&1 && TO=timeout; TIMEDOUT=0; GIVEUP=0',
     `lim() { if [ -n "$TO" ]; then timeout -k 10 ${Math.max(1, Math.floor(limitSeconds))} "$@"; else "$@"; fi; }`,
@@ -156,7 +157,19 @@ export function personScriptFor(
 // ─── the ROOT text ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The one reason word the root text prints with `@@nix left-out`; the daemon maps each to ONE fixed sentence of ours. */
-export const NIX_LEFT_OUT_WORDS = ['there', 'nixos', 'systemd', 'sha', 'installer', 'half'] as const;
+export const NIX_LEFT_OUT_WORDS = ['there', 'nixos', 'systemd', 'sha', 'installer', 'half', 'folder'] as const;
+
+/**
+ * THE GUARDED FOLDERS of our own (`~/.local/share/ferretry/nix`): each is made by the PERSON with mode 700, and one that is a link, not a folder or not
+ * ours means Nix is not usable here (never a repair, never a follow into somebody else's place). `mk` takes the folders from the outside in.
+ */
+export const GUARDED_MKDIR =
+  // The place ABOVE the first folder may be a link (settings kept in one folder), but where it REALLY leads (after every link) must be the
+  // person's own and not writable by others. Looked at every time the text runs, so right before the press as well.
+  'mk() { p=$(dirname "$1"); mkdir -p "$p" 2>/dev/null; r=$(cd -P "$p" 2>/dev/null && pwd -P) || return 4; [ -O "$r" ] || return 4; ' +
+  '[ -z "$(find "$r" -maxdepth 0 -perm /022 2>/dev/null)" ] || return 4; ' +
+  'for d in "$@"; do if [ -L "$d" ] || { [ -e "$d" ] && { [ ! -d "$d" ] || [ ! -O "$d" ]; }; }; then return 4; fi; [ -d "$d" ] || mkdir -m 700 "$d" || return 4; done; }';
+
 export type NixLeftOutWord = (typeof NIX_LEFT_OUT_WORDS)[number];
 
 export interface RootNixInput {

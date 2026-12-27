@@ -117,6 +117,7 @@ const LEFT_OUT: Readonly<Record<NixLeftOutWord, string>> = {
   sha: 'The Nix download was not the file we expect, so it was not run.',
   installer: 'The Nix installer stopped, so the system’s own packages are used.',
   half: 'Nix is half installed on this computer, so the system’s own packages are used.',
+  folder: 'Ferretry could not make its own folder for Nix safely here, so nothing was installed through Nix.',
 };
 const isLeftOutWord = (word: string | undefined): word is NixLeftOutWord =>
   NIX_LEFT_OUT_WORDS.some(known => known === word);

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ToolId } from '../../contract/index.ts';
 import { LINK_SCRIPT } from '../../daemon/adapters/nix-gear.ts';
-import { personScriptFor } from '../../daemon/lib/nix-recipes.ts';
+import { GUARDED_MKDIR, personScriptFor } from '../../daemon/lib/nix-recipes.ts';
 
 const profile = (root: string, name: string, programs: string[]): string => {
   const dir = join(root, name, 'bin');
@@ -158,5 +159,54 @@ describe('going back moves the Ferretry home away: the link and the program stil
     expect(existsSync(join(home, '.local/bin/tmux'))).toBe(true);
     expect(realpathSync(join(home, '.local/bin/git'))).toBe(join(a, 'bin/git'));
     expect(realpathSync(join(home, '.local/bin/tmux'))).toBe(join(a, 'bin/tmux'));
+  });
+});
+
+describe('our own folders are made by the person, never through a link (real sh)', () => {
+  const mk = (home: string, dirs: string[]) =>
+    Bun.spawnSync(['sh', '-c', `${GUARDED_MKDIR}\nmk ${dirs.map(dir => `'${dir}'`).join(' ')}`], {
+      env: { PATH: '/usr/bin:/bin', HOME: home },
+    });
+
+  test('made with mode 700, parents included', () => {
+    const home = mkdtempSync(join(tmpdir(), 'nixmk-'));
+    const base = join(home, '.local/share/ferretry');
+    expect(mk(home, [base, join(base, 'nix')]).exitCode).toBe(0);
+    expect(statSync(join(base, 'nix')).mode & 0o777).toBe(0o700);
+  });
+
+  test('a part that is a link to somebody else’s place: refused, nothing followed, nothing repaired', () => {
+    const home = mkdtempSync(join(tmpdir(), 'nixmk-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'nixelse-'));
+    mkdirSync(join(home, '.local/share'), { recursive: true });
+    symlinkSync(elsewhere, join(home, '.local/share/ferretry'));
+    const base = join(home, '.local/share/ferretry');
+    expect(mk(home, [base, join(base, 'nix')]).exitCode).toBe(4);
+    expect(existsSync(join(elsewhere, 'nix'))).toBe(false);
+    expect(lstatSync(base).isSymbolicLink()).toBe(true);
+  });
+
+  test("a link ABOVE our folders is fine when it leads to the person's own folder; not when others can write there", () => {
+    const home = mkdtempSync(join(tmpdir(), 'nixmk-'));
+    const mine = mkdtempSync(join(tmpdir(), 'nixmine-'));
+    chmodSync(mine, 0o700);
+    mkdirSync(join(home, '.local'), { recursive: true });
+    symlinkSync(mine, join(home, '.local/share'));
+    const base = join(home, '.local/share/ferretry');
+    expect(mk(home, [base, join(base, 'nix')]).exitCode).toBe(0);
+    expect(existsSync(join(mine, 'ferretry/nix'))).toBe(true);
+    const open = mkdtempSync(join(tmpdir(), 'nixopen-'));
+    chmodSync(open, 0o777);
+    const home2 = mkdtempSync(join(tmpdir(), 'nixmk-'));
+    mkdirSync(join(home2, '.local'), { recursive: true });
+    symlinkSync(open, join(home2, '.local/share'));
+    expect(mk(home2, [join(home2, '.local/share/ferretry')]).exitCode).toBe(4);
+  });
+
+  test('a part that is a file: refused', () => {
+    const home = mkdtempSync(join(tmpdir(), 'nixmk-'));
+    mkdirSync(join(home, '.local/share'), { recursive: true });
+    writeFileSync(join(home, '.local/share/ferretry'), 'x');
+    expect(mk(home, [join(home, '.local/share/ferretry')]).exitCode).toBe(4);
   });
 });

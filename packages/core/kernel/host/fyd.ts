@@ -98,7 +98,6 @@ async function main(): Promise<number> {
     return 78;
   }
   // Written by `scripts/gen/registries.ts` (git-ignored). A LITERAL path: `bun build --compile` bundles only what it can read.
-  // Nix's folders go at the END of the daemon's own path, and so of every ferret's, when they exist (a Nix put in later: next start).
   process.env.PATH = withNixFolders(process.env.PATH ?? '/usr/bin:/bin', homedir(), home === `${homedir()}/.ferretry`);
   const registry = (await import('../src/generated/plugins.ts')) as unknown as GeneratedRegistry;
   const starting = bootHost({

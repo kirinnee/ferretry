@@ -8,7 +8,7 @@ import { seconds } from '@ferretry/std';
 import { EMPTY_NIX_NOTE, ONBOARDING_NIX, type NixNote, type ToolWay } from '../../contract/index.ts';
 import type { NixProbe } from '../lib/nix-look.ts';
 import { NIX_INSTALLERS, type NixInstaller, NIX_VERSION, nixSystemOf, pinFolder } from '../lib/nix-pin.ts';
-import { NIX_SEARCH_PATH, NIX_SWITCHES } from '../lib/nix-recipes.ts';
+import { GUARDED_MKDIR, NIX_SEARCH_PATH, NIX_SWITCHES } from '../lib/nix-recipes.ts';
 
 const LOCALE = { LC_ALL: 'C' } as const;
 
@@ -58,7 +58,13 @@ const FONTS_SCRIPT = [
 ].join('\n');
 
 /** Writes the downloaded bytes (stdin) into a file of our own, mode 0600, in a folder of our own. Arguments: folder, file name. */
-const WRITE_SCRIPT = ['set -e', 'umask 077', 'mkdir -p "$1"', 'cat > "$1/$2"'].join('\n');
+const WRITE_SCRIPT = [
+  'set -e',
+  'umask 077',
+  GUARDED_MKDIR,
+  'mk "$(dirname "$(dirname "$1")")" "$(dirname "$1")" "$1"',
+  'cat > "$1/$2"',
+].join('\n');
 
 export interface NixGearDeps {
   readonly spawn: Pick<SpawnPort, 'run'>;
