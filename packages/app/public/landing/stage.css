@@ -1093,3 +1093,47 @@
     width: 54px;
   }
 }
+
+/* part 1 on a laptop: the chat window is cut under its last line, so the terminal hangs below it and lies on nothing; the two chips sit on the empty chat above the terminal */
+@media (min-width: 761px) {
+  .scene.pairs:not(.wins)[data-on] {
+    padding-bottom: 196px;
+  }
+  .scene.pairs:not(.wins) .stack .winw {
+    border-radius: 22px;
+    overflow: hidden;
+  }
+  .scene.pairs:not(.wins) .stack .winw img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 860 / 450;
+    object-fit: cover;
+    object-position: top;
+  }
+  .scene.pairs:not(.wins) .term {
+    bottom: auto;
+    top: calc(100% - 4px);
+    left: 10px;
+  }
+  .scene.pairs:not(.wins) .term picture {
+    aspect-ratio: 840 / 460;
+    overflow: hidden;
+    border-radius: 12px;
+    box-shadow: 0 22px 50px rgb(8 8 22 / 40%);
+  }
+  .scene.pairs:not(.wins) .term img {
+    box-shadow: none;
+    border-radius: 0;
+  }
+  .scene.pairs:not(.wins) .term .pairsw {
+    top: -34px;
+    right: auto;
+    left: 4px;
+  }
+}
+/* the part's ferret sits ON the window's top edge, never in the window */
+@media (min-width: 761px) {
+  .part-ferret {
+    top: -50px;
+  }
+}
