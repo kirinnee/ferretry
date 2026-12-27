@@ -149,56 +149,28 @@ describe('a LONG form keeps what was typed or picked for a reworded question', (
     );
   });
 
-  it('a TEXT under a body reworded TWICE: both texts stay, neither overwrites the other', async () => {
+  it('a TEXT stays in its field under a body or a title that was reworded, marked, and is his own again once he touches it', async () => {
     const day = await daemonKey();
     keep(`${day}/A9/item/1`, entryFor(FIELDS(), { note: 'first words' }, SECTIONS()));
+    const note = (root: ParentNode) => root.querySelector('[data-section="note"] textarea') as HTMLTextAreaElement;
     let root = await open(
       longRound('open', FIELDS(), SECTIONS('Pick a colour for the gate.', 'Anything about the latch?')),
     );
-    expect(root.textContent).toContain('first words');
+    expect(note(root).value).toBe('first words');
+    expect(root.querySelector('[data-section="note"] [data-from-before]')).not.toBeNull();
+    expect(root.querySelector('[data-item-wrote], [data-left-words]')).toBeNull();
     flushKept();
     await mounted?.unmount();
-    // He types again for the second wording, then the ferret rewords it once more.
-    const now = JSON.parse(stored()[`${day}/A9/item/1`]?.text ?? '{}') as { form: string; sig: Record<string, string> };
-    keep(
-      `${day}/A9/item/1`,
-      JSON.stringify({ ...now, form: JSON.stringify({ ...JSON.parse(now.form), draft: { note: 'second words' } }) }),
-    );
+    // The same page again: still marked, and still his words.
     root = await open(
-      longRound('open', FIELDS(), SECTIONS('Pick a colour for the gate.', 'Anything about the hinges?')),
+      longRound('open', FIELDS(), SECTIONS('Pick a colour for the gate.', 'Anything about the latch?')),
     );
-    expect(root.textContent).toContain('first words');
-    expect(root.textContent).toContain('second words');
-  });
-});
-
-describe('a LONG form, page OPEN: the words typed for a reworded question never stand bare under the new one', () => {
-  const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
-  const tree = (title: string, body: string) => [section('tree', title, body)];
-
-  it('the TITLE turned round: the old question is named over his words', async () => {
-    const day = await daemonKey();
-    keep(
-      `${day}/A9/item/1`,
-      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('Cut the tree down?', 'The old tree.')),
-    );
-    const root = await open(longRound('open', treeFields, tree('Keep the tree?', 'The old tree.')));
-    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
-    expect(wrote).toContain('You wrote, for “Cut the tree down?”:');
-    expect(wrote).toContain('yes, cut it down');
-    expect(wrote).not.toContain('You wrote:yes');
-  });
-
-  it('only the BODY turned round (same title): it says typed for an earlier wording of that title', async () => {
-    const day = await daemonKey();
-    keep(
-      `${day}/A9/item/1`,
-      entryFor(treeFields, { tree: 'yes, cut it down' }, tree('The old tree', 'Shall I cut it down?')),
-    );
-    const root = await open(longRound('open', treeFields, tree('The old tree', 'Shall I keep it standing?')));
-    const wrote = root.querySelector('[data-section="tree"] [data-item-wrote]')?.textContent ?? '';
-    expect(wrote).toContain('Typed for an earlier wording of “The old tree”:');
-    expect(wrote).toContain('yes, cut it down');
+    expect(root.querySelector('[data-section="note"] [data-from-before]')).not.toBeNull();
+    await typeInto(note(root), 'second words');
+    await spin();
+    expect(root.querySelector('[data-from-before]')).toBeNull();
+    flushKept();
+    expect(allStored()).toContain('second words');
   });
 });
 
@@ -247,7 +219,7 @@ describe('a page that closed shows what was left by a reworded question, and an 
     expect(block).toContain('A word');
   });
 
-  it('two earlier rounds, one of them a long form, with the round now a CHOICE: one block each, one Remove each, and Remove takes only its own round', async () => {
+  it('two earlier rounds, one of them a long form, with the round now a CHOICE: no box quotes them, and every typed word is still on the device', async () => {
     const day = await daemonKey();
     const fields: readonly FormField[] = [
       { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
@@ -280,19 +252,10 @@ describe('a page that closed shows what was left by a reworded question, and an 
       action: { type: 'choice', options: [{ id: 'go', label: 'Go' }] },
     };
     const root = await open(round);
-    const blocks = [...root.querySelectorAll('[data-earlier-round]')];
-    expect(blocks).toHaveLength(2);
-    expect(blocks[0]?.textContent).toContain('EU');
-    expect(blocks[0]?.textContent).toContain('a note for one');
-    expect(blocks[0]?.querySelectorAll('[data-left-remove]')).toHaveLength(1);
-    expect(blocks[1]?.textContent).toContain('a long text that left');
-    // Remove on the first round takes that round's entry, and not the other one.
-    await click(blocks[0] as HTMLElement, '[data-left-remove]');
-    await spin();
+    expect(root.textContent).not.toContain('a note for one');
+    expect(root.textContent).not.toContain('a long text that left');
     flushKept();
-    expect(root.querySelectorAll('[data-earlier-round]')).toHaveLength(1);
-    expect(root.textContent).toContain('a long text that left');
-    expect(allStored()).not.toContain('a note for one');
+    expect(allStored()).toContain('a note for one');
     expect(allStored()).toContain('a long text that left');
   });
 });
@@ -317,20 +280,17 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
     expect(closedRoot.querySelector('[data-agenda-after]')).toBeNull();
   });
 
-  it('the words typed for an EARLIER round show on a CLOSED page too, with one Remove for that round', async () => {
+  it('what was typed for an EARLIER round stands on a CLOSED page among the words that were not sent, and Remove takes it for good', async () => {
     const day = await daemonKey();
-    const fields: readonly FormField[] = [
-      { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
-    ];
-    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'EU' }));
+    const fields: readonly FormField[] = [{ id: 'region', type: 'text', label: 'Which region?' }];
+    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'typed for it' }));
     const root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
-    const round = root.querySelector('[data-earlier-round]');
-    expect(round?.textContent).toContain('EU');
-    await click(round as HTMLElement, '[data-left-remove]');
+    expect(root.querySelector('[data-ask-unsent]')?.textContent).toContain('typed for it');
+    await click(root, '[data-ask-unsent-remove]');
     await spin();
     flushKept();
-    expect(root.querySelector('[data-earlier-round]')).toBeNull();
-    expect(allStored()).not.toContain('Which region?');
+    expect(root.querySelector('[data-ask-unsent]')).toBeNull();
+    expect(allStored()).not.toContain('typed for it');
   });
 
   it('a plugin card that stays its own when closed (MCP’s evening list) shows no earlier words, even if something sits under its keys', async () => {
@@ -372,34 +332,6 @@ describe('the third piece: an answered item speaks in the past, earlier rounds s
 describe('Remove can be taken back until the page is closed (Undo lives in the page, nothing of it is stored)', () => {
   const treeFields: readonly FormField[] = [{ id: 'tree', type: 'text', label: 'The tree' }];
 
-  it('words typed for an earlier round: Remove, then Undo writes them back; a reload after Remove makes it final', async () => {
-    const day = await daemonKey();
-    const fields: readonly FormField[] = [
-      { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'EU' }, { label: 'US' }] },
-    ];
-    keep(`${day}/A9/form/1`, keepForm(fields, { region: 'EU' }));
-    let root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
-    await click(root, '[data-earlier-round] [data-left-remove]');
-    await spin();
-    flushKept();
-    expect(root.querySelector('[data-earlier-round]')).toBeNull();
-    expect(allStored()).not.toContain('Which region?');
-    await click(root, '[data-left-undo-button]');
-    await spin();
-    flushKept();
-    expect(root.querySelector('[data-earlier-round]')?.textContent).toContain('EU');
-    expect(root.querySelector('[data-left-undo]')).toBeNull();
-    expect(allStored()).toContain('Which region?');
-    // Remove again, then close the page: the words are gone for good and there is nothing to undo.
-    await click(root, '[data-earlier-round] [data-left-remove]');
-    await spin();
-    flushKept();
-    await mounted?.unmount();
-    root = await open(longRound('answered', FIELDS(), SECTIONS(), 2), 'answered');
-    expect(root.querySelector('[data-earlier-round]')).toBeNull();
-    expect(root.querySelector('[data-left-undo]')).toBeNull();
-  });
-
   it('the block of a closed page (words not sent): Remove, then Undo brings it back', async () => {
     const day = await daemonKey();
     keep(`${day}/A9/item/1`, entryFor(FIELDS(), { note: 'my own words' }, SECTIONS()));
@@ -419,7 +351,9 @@ describe('Remove can be taken back until the page is closed (Undo lives in the p
     const day = await daemonKey();
     keep(
       `${day}/A9/item/1`,
-      entryFor(treeFields, { tree: 'yes, cut it down' }, [section('tree', 'Cut the tree down?', 'The old tree.')]),
+      entryFor(treeFields, {}, [section('tree', 'Cut the tree down?', 'The old tree.')], {
+        tree: { title: 'Cut the tree down?', text: 'yes, cut it down' },
+      }),
     );
     const root = await open(longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]));
     expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('yes, cut it down');
@@ -594,23 +528,18 @@ describe('Undo puts back ONLY what was removed, into the form as it stands then'
     keep(
       `${day}/A9/item/1`,
       JSON.stringify({
-        form: keepForm(treeFields, { tree: 'Yes' }, [{ id: 'old', question: 'Old question?', answer: 'Yes' }]),
+        form: keepForm(treeFields, {}, [{ id: 'old', question: 'Old question?', answer: 'Yes' }]),
         sig: { tree: wordsOf(section('tree', 'Cut the tree down?', 'The old tree.')) },
         titles: { tree: 'Cut the tree down?' },
-        wrote: {},
+        wrote: { tree: { title: 'Cut the tree down?', text: 'Yes' } },
       }),
     );
     const root = await open(longRound('open', treeFields, [section('tree', 'Keep the tree?', 'The old tree.')]));
     expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('Yes');
     expect(root.querySelector('[data-left-words]')?.textContent).toContain('Old question?');
-    expect(root.querySelector('[data-item-questions-changed]')?.textContent).toContain('What you wrote is kept below');
     await click(root, '[data-item-wrote-remove]');
     expect(root.querySelector('[data-item-wrote]')).toBeNull();
     expect(root.querySelector('[data-left-words]')?.textContent).toContain('Old question?');
-    // Nothing he wrote is kept below for that question any more, so the note no longer says it is.
-    expect(root.querySelector('[data-item-questions-changed]')?.textContent ?? '').not.toContain(
-      'What you wrote is kept below',
-    );
   });
 });
 
@@ -624,7 +553,7 @@ describe('Undo of a long text, and the same words with a trailing new line', () 
       wrote: { tree: { title: 'Cut the tree down?', text } },
     });
 
-  it('a NEWER long text of the same question stands by the time of Undo: the old one goes to the left list, the newer one stays', async () => {
+  it('a NEWER text stands in the field by the time of Undo: the old one comes back beside it, the newer one is not touched', async () => {
     const day = await daemonKey();
     keep(`${day}/A9/item/1`, oldEntry('older words'));
     const world = askWorld();
@@ -644,17 +573,17 @@ describe('Undo of a long text, and the same words with a trailing new line', () 
     await click(root, '[data-item-wrote-remove]');
     await typeInto(root.querySelector('[data-section="tree"] textarea') as HTMLTextAreaElement, 'newer words');
     await spin();
-    // The question is reworded once more while his page is open: what he typed since moves to the long texts that left.
+    // The question is reworded once more while his page is open: what he typed since stays in the field.
     world.daemon.agendas.A9 = longRound('open', treeFields, [section('tree', 'Cut it later?', 'The old tree.')]);
     await interact(() => world.changed());
     await spin(20);
-    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('newer words');
+    const field = () => root.querySelector<HTMLTextAreaElement>('[data-section="tree"] textarea')?.value;
+    expect(field()).toBe('newer words');
     await click(root, '[data-left-undo-button]');
     await spin();
     flushKept();
-    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('newer words');
-    expect(root.querySelector('[data-left-words]')?.textContent).toContain('Cut the tree down?');
-    expect(root.querySelector('[data-left-words]')?.textContent).toContain('older words');
+    expect(field()).toBe('newer words');
+    expect(root.querySelector('[data-item-wrote]')?.textContent).toContain('older words');
     expect(allStored()).toContain('newer words');
     expect(allStored()).toContain('older words');
   });
