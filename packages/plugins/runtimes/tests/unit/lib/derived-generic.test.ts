@@ -109,13 +109,15 @@ describe('deriveGenericRuntimes', () => {
   });
 
   describe("a maker's coding plan", () => {
+    // Only what the plan rules read (the preset and the plain address) is given: a whole login environment is not the point here.
     const plan = () =>
-      login('glm-plan', ['claude-code', 'codex', 'opencode', 'ferretry-free'], {
+      ({
+        ...login('glm-plan', ['claude-code', 'codex', 'opencode', 'ferretry-free']),
         environment: {
           preset: { id: 'zai-glm' },
           variables: [{ name: 'ANTHROPIC_BASE_URL', kind: 'plain', value: 'https://api.z.ai/api/anthropic' }],
         },
-      });
+      }) as unknown as ReturnType<typeof login>;
     const free: GenericAgent = { key: 'ferretry-free', installed: true, machine: false };
     it('gets no row by itself on an agent its plan does not list', () => {
       expect(derive([plan()], { agents: [free], installedKinds: [] }).size).toBe(0);
