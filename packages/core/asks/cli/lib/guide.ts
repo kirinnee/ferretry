@@ -52,6 +52,8 @@ Good, says it all:
 - **Nothing twice.** What stands on another page is named there, not copied.
 - **Old text goes out.** Rewrite the page as it is true today. No "update:" under the old words.
 
+The \`context\` of a topic follows the rules above, in 2 to 3 short sentences (at most 320 characters): what it is and why it is there. The news stands on the first page.
+
 A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
 
 1. What is true now comes first, on the first page (\`type: status\`). Its first sentence says where it stands, in at most 90 characters: the list of topics shows exactly that, and cuts what is longer.

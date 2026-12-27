@@ -1199,9 +1199,10 @@ ferret's raises (and one task's, and one topic's) go one at a time, so a lost re
 
 ### Headers are one short line
 
-An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
+An item's `about` and a topic's `premise` are **headers**: one short line saying what the thing is, never the news or the
 answer (the ferret's start text says so: `agenda.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
-(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
+(`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` passes. A topic's `context` stands beside them, short as well but for somebody who knows nothing of it: 2 to 3
+sentences, at most 320 characters (`MAX_TOPIC_CONTEXT`), and it may be empty. Over the limit,
 `POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
 put the rest on a page (tabs)`; for `about`: `put the rest in where or a tab`), before anything is stored. `about` stays capped at 320 characters
