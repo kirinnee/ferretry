@@ -832,3 +832,37 @@
   color: var(--muted);
   font-size: 13px;
 }
+/* Form answers: each field's name 14 px muted, its answer under it 16 px 600, 10 px between; words beside the form come last, 12 px below, ordinary size. */
+.fy-your-answer__when {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.fy-your-answer__line[data-form-field] + .fy-your-answer__line[data-form-field] {
+  margin-top: 2px;
+}
+.fy-your-answer__line[data-form-field] .fy-given__ask {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.fy-your-answer__line[data-form-field] .fy-your-answer__text {
+  font-size: 16px;
+  font-weight: 600;
+}
+.fy-your-answer__line[data-form-words] {
+  margin-top: 4px;
+}
+.fy-your-answer__line[data-form-words] .fy-your-answer__text {
+  font-size: 16px;
+  font-weight: 400;
+}
+@container ask-page (min-width: 640px) {
+  .fy-your-answer__text[data-long],
+  .fy-your-answer__line[data-form-field] .fy-your-answer__text,
+  .fy-your-answer__line[data-form-words] .fy-your-answer__text {
+    font-size: 15px;
+  }
+}

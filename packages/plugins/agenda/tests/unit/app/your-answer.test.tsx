@@ -57,22 +57,22 @@ describe('the card "Your answer"', () => {
     expect(card.querySelector('[data-ask-facts]')?.textContent).toContain(
       'pull request 41 of kirinnee/garden into main',
     );
-    expect(lines(card)).toEqual(['You answered: Merge it']);
+    expect(lines(card)).toEqual(['Merge it']);
     expect(card.querySelector('time')?.textContent).toBe('Dec 26, 12:00 PM');
   });
 
   it('a pressed Got it with no words is an answer: "You answered: Got it", never "Closed without an answer"', async () => {
     const card = await draw({ round: round({ type: 'got-it' }, { effect: 'done' }) });
     expect(card.querySelector('h2')?.textContent).toBe('Your answer');
-    expect(lines(card)).toEqual(['You answered: Got it']);
+    expect(lines(card)).toEqual(['Got it']);
   });
 
   it('Got it with words says the words; a finished to-do says Done', async () => {
     const withWords = await draw({ round: round({ type: 'got-it' }, { effect: 'done', text: 'Seen, thanks' }) });
-    expect(lines(withWords)).toEqual(['You answered: Seen, thanks']);
+    expect(lines(withWords)).toEqual(['Seen, thanks']);
     await mounted?.unmount();
     const todo = await draw({ round: round({ type: 'got-it' }, { effect: 'done' }, { type: 'todo' }) });
-    expect(lines(todo)).toEqual(['You answered: Done']);
+    expect(lines(todo)).toEqual(['Done']);
   });
 
   it('a form answered with two fields and words keeps all three; words alone are the answer; the lead is said once', async () => {
@@ -88,10 +88,11 @@ describe('the card "Your answer"', () => {
     });
     expect(lines(all)).toEqual(['Which colour?Plum', 'Which size?Large', 'Thanks for asking']);
     expect(all.textContent).not.toContain('You answered');
+    expect(all.querySelector('[data-form-words]')?.textContent).toBe('Thanks for asking');
     await mounted?.unmount();
     const only = await draw({ round: round(form, { effect: 'done', text: 'Just words' }) });
     expect(only.querySelector('h2')?.textContent).toBe('Your answer');
-    expect(lines(only)).toEqual(['You answered: Just words']);
+    expect(lines(only)).toEqual(['Just words']);
   });
 
   it('is "Closed without an answer" with no reply, or put away as not needed, and keeps the question', async () => {
@@ -109,16 +110,28 @@ describe('the card "Your answer"', () => {
       ask: { id: 'A1', answer: { effect: 'approve' }, closedAt: AT, answeredBy: 'host' } as never,
       facts: 'git push origin release/5.0 in /work/garden',
     });
-    expect(lines(yes)).toEqual(['You answered: Yes']);
+    expect(lines(yes)).toEqual(['Yes']);
     expect(yes.querySelector('[data-ask-facts]')?.textContent).toContain('git push origin release/5.0');
     await mounted?.unmount();
     const no = await draw({ ask: { id: 'A2', answer: { effect: 'reject' }, closedAt: AT } as never });
-    expect(lines(no)).toEqual(['You answered: No']);
+    expect(lines(no)).toEqual(['No']);
   });
 
   it('where a lead answered for the owner the name is "The answer", with the lead line as it is', async () => {
     const card = await draw({ lead: 'Answered by Nova', round: round(CHOICE, { effect: 'choose', choice: 'wait' }) });
     expect(card.querySelector('h2')?.textContent).toBe('The answer');
-    expect(lines(card)).toEqual(['Answered by Nova: Not now']);
+    expect(lines(card)).toEqual(['Not now']);
+    expect(card.querySelector('.fy-your-answer__who')?.textContent).toBe('Answered by Nova');
+  });
+});
+
+describe('an item put away as not needed', () => {
+  it('says "Closed without an answer" even when the machine stored a reply for it', async () => {
+    const away = { ...(round(CHOICE, { effect: 'choose', choice: 'merge' }) as object), closeReason: 'dismissed' };
+    mounted = await mountShell(
+      <YourAnswer facts={undefined} lead="You answered" question="Pick one." round={away as never} />,
+    );
+    expect(mounted.container.querySelector('h2')?.textContent).toBe('Closed without an answer');
+    expect(mounted.container.querySelector('[data-ask-given-line]')).toBeNull();
   });
 });

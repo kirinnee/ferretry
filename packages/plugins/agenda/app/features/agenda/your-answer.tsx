@@ -89,7 +89,9 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
         ? []
         : ask.options.map(option => ({ id: option.label, label: option.label }));
   const lines: { readonly key: string; readonly ask?: string; readonly words: string }[] = [];
-  const answered = answer !== undefined && answer.effect !== 'dismiss' && ask?.closeReason === undefined;
+  const closedAway =
+    ask?.closeReason !== undefined || (round as { closeReason?: unknown } | undefined)?.closeReason !== undefined;
+  const answered = answer !== undefined && answer.effect !== 'dismiss' && !closedAway;
   if (answered) {
     if (action?.type === 'form') {
       const taken = takenOf(round as AgendaRound);
@@ -112,12 +114,15 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
   const ownerAnswered = lead === 'You answered';
   const name = !answered ? 'Closed without an answer' : ownerAnswered ? 'Your answer' : 'The answer';
   const time = at === undefined || Number.isNaN(new Date(at).getTime()) ? undefined : pacificMoment(at);
-  const several = lines.length > 1;
+  const formed = action?.type === 'form';
   return (
     <section aria-label={name} className="fy-your-answer" data-ask-given="" data-ask-part="yours">
       <div className="fy-your-answer__head">
         <h2 className="fy-ask-part__label">{name}</h2>
-        {time === undefined ? null : <time className="fy-your-answer__time">{time}</time>}
+        <span className="fy-your-answer__when">
+          {ownerAnswered || !answered ? null : <span className="fy-your-answer__who">{lead}</span>}
+          {time === undefined ? null : <time className="fy-your-answer__time">{time}</time>}
+        </span>
       </div>
       {question === undefined ? null : (
         <div className="fy-your-answer__question" data-ask-part="needed">
@@ -129,12 +134,19 @@ export function YourAnswer({ round, ask, lead, question, facts }: YourAnswerProp
           <WorkProse docKey={`agenda:${round?.id ?? ask?.id ?? 'ask'}:asked-facts`} text={facts} />
         </div>
       )}
-      {several && !ownerAnswered ? <p className="fy-your-answer__lead">{lead}</p> : null}
       {lines.map(line => (
-        <div className="fy-your-answer__line" data-ask-given-line="" key={line.key}>
+        <div
+          className="fy-your-answer__line"
+          data-ask-given-line=""
+          data-form-field={formed && line.ask !== undefined ? '' : undefined}
+          data-form-words={formed && line.key === 'text' ? '' : undefined}
+          key={line.key}
+        >
           {line.ask === undefined ? null : <p className="fy-given__ask">{line.ask}</p>}
-          <p className="fy-your-answer__text" data-long={line.words.length > 120 ? '' : undefined}>
-            {several && ownerAnswered ? '' : `${lead}: `}
+          <p
+            className="fy-your-answer__text"
+            data-long={formed || line.words.length > 120 || /\n\s*\n/u.test(line.words) ? '' : undefined}
+          >
             {line.words}
           </p>
         </div>
