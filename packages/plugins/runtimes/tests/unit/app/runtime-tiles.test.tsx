@@ -438,6 +438,20 @@ describe('the runtime tiles', () => {
     expect(codex.textContent).not.toContain('@');
   });
 
+  it('say the name a person gave first on line two, and none when there is no name or it is the CLI name', async () => {
+    const { view } = await draw(
+      storeOf(
+        { wrapper: 'claude-a', displayName: 'Studio', called: 'Studio' },
+        { wrapper: 'claude-d', displayName: 'Claude D' },
+      ),
+    );
+    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__called')?.textContent).toBe('Studio');
+    expect(tile(view, 'claude-a').querySelector('.fy-agent-row__second')?.firstElementChild?.className).toContain(
+      'fy-agent-row__called',
+    );
+    expect(tile(view, 'claude-d').querySelector('.fy-agent-row__called')).toBeNull();
+  });
+
   it('say above the tiles, once, that none can start and when the first is back, and prefill nothing', async () => {
     const { view, seen } = await draw(
       storeOf(

@@ -763,6 +763,32 @@ describe('Add runtime: Model and the closed Instructions row', () => {
   });
 });
 
+describe('Add runtime: what the model note says', () => {
+  /** The same models, but the one the runtime starts on is not on offer: nothing is chosen for it. */
+  const NO_START: MachineData = {
+    ...WITH_MODELS,
+    runtimes: {
+      ...WITH_MODELS.runtimes,
+      runtimes: WITH_MODELS.runtimes.runtimes.map(item =>
+        item.models === undefined ? item : { ...item, models: { ...item.models, default: 'Haiku 5.5' } },
+      ),
+    } as MachineData['runtimes'],
+  };
+
+  it('says a new ferret starts with the model when one is chosen, and the agent picks it when none is', async () => {
+    const chosen = await mountHost({ data: WITH_MODELS });
+    expect(text(chosen.container, '[data-add-runtime-model-note]')).toStartWith('A new ferret starts with this model.');
+    const none = await mountHost({ data: NO_START });
+    expect(shownBy(modelBox(none.container))).not.toBe('');
+    const note = text(none.container, '[data-add-runtime-model-note]');
+    expect(note).toStartWith('Claude Code picks the model.');
+    expect(note).not.toContain('starts with this model');
+    // Choosing one brings the first sentence back.
+    await chooseBox(modelBox(none.container), 'Opus 5.5 (catalog)');
+    expect(text(none.container, '[data-add-runtime-model-note]')).toStartWith('A new ferret starts with this model.');
+  });
+});
+
 describe('Add runtime: Create', () => {
   const made = (data: MachineData, name: string, over: Partial<Parameters<typeof runtime>[0]>) =>
     withRuntime(data, runtime({ ...over, name }));

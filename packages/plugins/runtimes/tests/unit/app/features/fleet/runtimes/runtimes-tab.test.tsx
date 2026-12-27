@@ -418,6 +418,26 @@ describe('Runtimes tab: the agents', () => {
     await view.unmount();
   });
 
+  it('says a name a person gave first on line two of the row, and none when there is no name or it is the CLI name', async () => {
+    const view = await open({
+      routes: reads([
+        runtime({ name: 'claude-a', label: 'Studio' }),
+        runtime({ name: 'claude-b', label: 'claude-b' }),
+        runtime({ name: 'claude-c' }),
+      ]),
+    });
+    const called = (name: string) =>
+      view.container.querySelector(`[data-agent-row="${name}"] .fy-agent-row__called`)?.textContent ?? null;
+    expect(called('claude-a')).toBe('Studio');
+    expect(called('claude-b')).toBeNull();
+    expect(called('claude-c')).toBeNull();
+    expect(
+      must(view.container.querySelector('[data-agent-row="claude-a"] .fy-agent-row__second'), 'line two')
+        .firstElementChild?.className,
+    ).toContain('fy-agent-row__called');
+    await view.unmount();
+  });
+
   it('turns a button of an agent that has accounts into Add runtime', async () => {
     const view = await open();
     for (const key of ['claude-code', 'codex'])

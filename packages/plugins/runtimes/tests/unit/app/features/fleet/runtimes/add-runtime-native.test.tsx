@@ -120,6 +120,10 @@ describe('Add runtime: a first runtime on a native login (the daemon’s own eli
     const model = view.container.querySelector('[data-add-runtime-model-select]');
     expect(model).not.toBeNull();
     expect(model?.textContent).toContain('Pick it when I start a ferret');
+    // With no model chosen the note does not say a model is started with.
+    const note = view.container.querySelector('[data-add-runtime-model-note]')?.textContent ?? '';
+    expect(note).toContain('asks which model when you start it');
+    expect(note).not.toContain('starts with this model');
   });
 });
 
@@ -322,7 +326,7 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     expect(sent).toMatchObject([{ change: { harness: 'antigravity', createPlainProfile: true } }]);
     const note = mounted_.container.querySelector('[data-add-runtime-machine-sign-in]');
     expect(note?.textContent).toContain(
-      'Antigravity signs in once on this computer. Sign in below, then start a ferret on it.',
+      'Antigravity signs in once on this computer. Not signed in yet? Sign in below.',
     );
   });
 
