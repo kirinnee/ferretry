@@ -394,7 +394,6 @@ export function AskPage({
   const [usable, setUsable] = useState<boolean | undefined>(undefined);
   const canType = drawsComposer && usable === true;
   /** Whether the answers fit over the box, each in one line: measured there (`DockAnswers`). */
-  const [dockFits, setDockFits] = useState(true);
   // Conversation's half can fail to load, or its first read can hang: then nothing ever says so, and the answer must not wait for it.
   const [waited, setWaited] = useState(false);
   const unsaid = drawsComposer && usable === undefined;
@@ -1153,7 +1152,7 @@ export function AskPage({
     choices.length <= MOST_IN_DOCK &&
     !answers.some(answer => answer.needsText) &&
     !choices.some(choice => asksForWords(subject, choice.key));
-  const inDock = plainAnswers && dockFits;
+  const inDock = plainAnswers;
   const changeShown =
     changeOpen &&
     open &&
@@ -1747,8 +1746,6 @@ export function AskPage({
             <DockAnswers
               choices={choices}
               disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
-              fits={dockFits}
-              onFits={setDockFits}
               pressed={phase.kind === 'sending' ? pressed : null}
             />
           ) : null}
