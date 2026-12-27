@@ -91,7 +91,7 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
                   const option = accountOption(account);
                   return (
                     <li className="fy-cl__item" key={account.id} data-github-account={account.id}>
-                      <div className="fy-cl__row" data-selected="true">
+                      <div className="fy-cl__row" data-selected="true" style={{ cursor: 'default' }}>
                         <span className="fy-cl__icon" aria-hidden="true">
                           {option.icon}
                         </span>
