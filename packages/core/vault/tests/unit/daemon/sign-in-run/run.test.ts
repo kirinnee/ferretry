@@ -121,6 +121,7 @@ function build() {
   const cleared = { count: 0, heldAtClear: undefined as boolean | undefined };
   const kept: unknown[] = [];
   const run = new VaultSignInRun({
+    timers: { after: async () => await new Promise<void>(() => undefined) },
     request: 'req-1' as never,
     page: 'page-1',
     lifetime: 'life-1',
@@ -541,8 +542,11 @@ describe('VaultSignInRun: the Vault ends it', () => {
     t.holder.take('password', ORIGIN, SECRET);
     const pending = t.run.step(stepOf('password'));
     await flush();
-    await t.run.abort('owner');
+    // The stop waits for the write that has begun (bounded), so that what it typed can be emptied: it ends when the write does.
+    const stopping = t.run.abort('owner');
+    await flush();
     release();
+    await stopping;
 
     should(await pending).equal('over');
     should(t.typed[0]?.proceeded).equal(false);
@@ -672,6 +676,37 @@ describe('VaultSignInRun: the end', () => {
         ],
       },
     ]);
+  });
+
+  it('should put where the sign-in landed into the Save question, beside what was pressed', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    await answerStep(t, stepOf('password'), { password: SECRET });
+    await t.run.end('worked', { pressed: true, landed: 'https://app.example.com' });
+
+    should(t.shown.at(-1)?.card.save?.landed).equal('https://app.example.com');
+  });
+
+  it('should empty the box a stop found being written, once the write is done and before the tab goes back', async () => {
+    const t = build();
+    t.world.facts = page(['password']);
+    let release: () => void = () => undefined;
+    t.world.typeGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    t.holder.take('password', ORIGIN, SECRET);
+    const pending = t.run.step(stepOf('password'));
+    await flush();
+    const stopping = t.run.abort('owner');
+    await flush();
+    // The write has not ended: nothing is emptied yet, and the tab has not gone back.
+    should(t.cleared.count).equal(0);
+    release();
+    await stopping;
+    await pending;
+
+    should(t.cleared.count).equal(1);
+    should(t.order.filter(step => step === 'clear' || step === 'open').slice(0, 2)).eql(['clear', 'open']);
   });
 
   it('should close the Save question with the time over: nothing is kept and the tab stays open', async () => {

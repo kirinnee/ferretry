@@ -210,6 +210,10 @@ export function SignInCard({
   const name = typedName ?? card?.save?.name ?? '';
   const [codeFrom, setCodeFrom] = useState<CodeSource | undefined>(undefined);
   const pending = useRef<string | null>(null);
+  /** The owner has been in THIS card (a box or a button of it had the focus): only then may a box that wakes up take the focus. */
+  const mine = useRef(false);
+  /** The address of the step the card was at last: a value typed for one address is never left standing for another. */
+  const stepOrigin = useRef<string | undefined>(undefined);
 
   const clear = useCallback((): void => {
     for (const node of nodes.current.values()) node.value = '';
@@ -242,7 +246,19 @@ export function SignInCard({
     setTypedName(undefined);
     setCodeFrom(undefined);
     pending.current = null;
+    mine.current = false;
   }, [request.id]);
+
+  // The step is at another address of the sign-in: a password typed but not sent is emptied, so it cannot be sent to the new one.
+  const hereOrigin = card?.steps[nowAt]?.origin;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs when the address of the step changes
+  useEffect(() => {
+    if (stepOrigin.current !== undefined && hereOrigin !== undefined && stepOrigin.current !== hereOrigin) {
+      for (const node of nodes.current.values()) node.value = '';
+      setFilled({});
+    }
+    if (hereOrigin !== undefined) stepOrigin.current = hereOrigin;
+  }, [hereOrigin]);
 
   // What belongs to one step (a shown password, a refusal, "Emptied because") is gone when the step is another one, and the
   // filled marks are read again from the boxes that stand now.
@@ -261,10 +277,10 @@ export function SignInCard({
     );
   }, [stepKey]);
 
-  // A box that wakes up takes the focus only when the person types nowhere else.
+  // A box that wakes up takes the focus only when the owner was already in THIS card and types nowhere else.
   // biome-ignore lint/correctness/useExhaustiveDependencies: it runs again when the step or the sending changes
   useEffect(() => {
-    if (askedKey === '' || sending) return;
+    if (askedKey === '' || sending || !mine.current) return;
     const active = document.activeElement;
     const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
     if (typing && formRef.current?.contains(active) === true) return;
@@ -487,6 +503,14 @@ export function SignInCard({
       className={`mx-auto flex w-full min-w-0 max-w-[460px] flex-col gap-3${embedded === true ? '' : ' kt-panel p-[16px]'}`}
       data-sign-in-card=""
       data-sign-in-phase={card.phase}
+      onBlurCapture={event => {
+        // The focus went to something outside the card: the owner is no longer in it.
+        if (event.relatedTarget instanceof Node && formRef.current?.contains(event.relatedTarget) !== true)
+          mine.current = false;
+      }}
+      onFocusCapture={() => {
+        mine.current = true;
+      }}
       onSubmit={event => void send(event)}
       ref={formRef}
     >

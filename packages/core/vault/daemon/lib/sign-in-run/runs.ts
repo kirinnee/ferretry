@@ -244,6 +244,7 @@ export class SignInRuns {
       scheduled: false,
     } as Active;
     const run = new VaultSignInRun({
+      timers: deps.timers,
       request: requestId as never,
       page: ask.page,
       lifetime,

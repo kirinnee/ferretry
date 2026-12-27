@@ -83,6 +83,12 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   push still names the ferret's chat), so the tap lands on the machine's home, not the chat. `?ask=A3` on a notification's
   routed address (`notificationOpened`), an app opened cold by that address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
   API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
+  dispatch. **A request is drawn once, never twice:** a page that draws a request itself (the item's page, through `InputCardHost`) holds
+  that ask with `useRequestOnScreen` once it has READ the request (not while it loads, is gone or failed) and gives it back
+  when it unmounts; the hold is counted (two places can hold one ask). From its first frame the page says the request is COMING
+  (`useRequestComing`), for 3 seconds at most, so the modal never stands there for a frame. The modal leaves such an ask out of its
+  queue and its seat and takes it back when the page goes, and `openRequest` for it opens no modal: it brings the request into view
+  and into its first field. Only an ask id, a machine id and the request's own title pass the seam. **While a page draws a request (held, or coming) the modal opens no OTHER ask by itself**: that ask waits in Needs you with its count, and the modal may open when the page goes. A modal that is already open stays, and what the owner presses for another ask (a tap, `openRequest`, Next) opens it as before. A code is no exception.
   dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
   opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
   Asks), so only a 10 s deadline gives it up; a tap made while the app runs is also given up once every registered kind has
@@ -2529,7 +2535,7 @@ request carries `signIn`; its words and the reading of addresses are a file of t
   never what was typed. Past `save.until` it says "Too late: nothing was saved." and offers neither. Save and Not now are
   `POST …/input-requests/:requestId/save` (`SignInSaveBodySchema` → `SignInSaveResultSchema`); the request shows the sentence it returns.
 - On a phone the box and its button are brought into view when a box takes the focus and when the keyboard changes the visible
-  area; a box that wakes up takes the focus only when the person types nowhere else.
+  area; a box that wakes up takes the focus only when the owner was already in THIS sign-in card (a box or a button of it had the focus) and types nowhere else; another sign-in in the same place starts with no focus taken. A password typed but not sent is emptied when the sign-in moves on to a step at another address.
 
 The saved-account request ("all fields", "Use automatically") is not this one.
 

@@ -727,6 +727,11 @@ describe('the sign-in card: one card walked from the first step to the Save ques
   const focused = () => (document.activeElement as HTMLElement | null)?.getAttribute('data-input-field') ?? null;
   const boxes = (root: ParentNode) =>
     [...root.querySelectorAll('input[data-input-field]')].map(box => box.getAttribute('data-input-field'));
+  /** The owner puts the cursor in a box of the card: from then on the card is theirs and a box that wakes up takes the focus. */
+  const enter = async (box: Element | null): Promise<void> => {
+    const target = must(box, 'a box') as HTMLElement;
+    await interact(() => target.focus());
+  };
 
   it('should hold one mounted card over every change the daemon makes, with nothing left over from the step before', async () => {
     let failNext = false;
@@ -744,6 +749,9 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     );
     const user = q<HTMLInputElement>(root, 'input[data-input-field="username"]');
     expect(boxes(root)).toEqual(['username']);
+    // The owner has not been in the card yet: nothing is taken from wherever they were.
+    expect(focused()).toBe(null);
+    await enter(user);
     expect(focused()).toBe('username');
     expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
 
@@ -828,6 +836,7 @@ describe('the sign-in card: one card walked from the first step to the Save ques
 
   it('should take the focus back to the box when the focus was lost and the same box is asked again', async () => {
     const { root, again } = await card(at(1, { phase: 'ask', steps: [step('password', 'now')] }, ['password']));
+    await enter(q(root, 'input[data-input-field="password"]'));
     expect(focused()).toBe('password');
     // A browser drops the focus of a box that was disabled while its value was on its way.
     (document.activeElement as HTMLElement).blur();
@@ -835,6 +844,58 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     await again(at(2, { phase: 'ask', steps: [step('password', 'now', 'refused')] }, ['password']));
     expect(boxes(root)).toEqual(['password']);
     expect(focused()).toBe('password');
+  });
+
+  it('should leave its box empty and take no focus when a window opens over an input the owner is typing in', async () => {
+    const elsewhere = document.createElement('input');
+    elsewhere.setAttribute('data-elsewhere', '');
+    document.body.append(elsewhere);
+    try {
+      await interact(() => elsewhere.focus());
+      const { root, again } = await card(at(1, { phase: 'ask', steps: [step('password', 'now')] }, ['password']));
+      expect(document.activeElement).toBe(elsewhere);
+      expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
+      // The card is drawn again (a read, a refusal): still not the owner's, so still no focus.
+      await again(at(2, { phase: 'ask', steps: [step('password', 'now', 'refused')] }, ['password']));
+      expect(document.activeElement).toBe(elsewhere);
+      expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it('should take no focus when one sign-in ends and another takes its place in the same window', async () => {
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [step('password', 'now')] }, ['password']));
+    await enter(q(root, 'input[data-input-field="password"]'));
+    expect(focused()).toBe('password');
+    // The first request ends; the next one is another request in the same place, asking for a box of its own.
+    await interact(() => (document.activeElement as HTMLElement | null)?.blur());
+    await again(
+      signIn({ phase: 'ask', steps: [step('username', 'now')] }, ['username'], {
+        observedDigest: digest(2),
+        id: 'b'.repeat(32),
+      }),
+    );
+    expect(boxes(root)).toEqual(['username']);
+    expect(focused()).toBe(null);
+    // The owner goes into it: the steps after that still take the focus.
+    await enter(q(root, 'input[data-input-field="username"]'));
+    await again(
+      signIn({ phase: 'ask', steps: [step('username', 'done'), step('password', 'now')] }, ['password'], {
+        observedDigest: digest(3),
+        id: 'b'.repeat(32),
+      }),
+    );
+    expect(focused()).toBe('password');
+  });
+
+  it('should empty a password typed but not sent when the sign-in moves on to a password at another address', async () => {
+    const other = (origin: string) => ({ origin, kind: 'password', state: 'now' as const });
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [other(START)] }, ['password']));
+    await typeInto(q(root, 'input[data-input-field="password"]'), 'half-typed');
+    await again(at(2, { phase: 'ask', steps: [other(SITE)] }, ['password']));
+    expect(q<HTMLInputElement>(root, 'input[data-input-field="password"]').value).toBe('');
+    expect(q<HTMLButtonElement>(root, '[data-input-send]').disabled).toBe(true);
   });
 
   it('should not keep "Emptied because" over to the next step', async () => {

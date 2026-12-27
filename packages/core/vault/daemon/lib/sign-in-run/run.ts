@@ -19,7 +19,7 @@ import {
 import { InstantSchema } from '@ferretry/std';
 import { digestValue } from '../inputs/digest.ts';
 import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled } from '../inputs/field-kinds.ts';
-import type { InputFieldValue, TypeResult } from '../inputs/ports.ts';
+import type { InputFieldValue, InputTimers, TypeResult } from '../inputs/ports.ts';
 import type { InputFieldElement } from '../inputs/wire.ts';
 import type { HeldRole, KeepOutcome, KeptAccount, SignInHolder } from './holder.ts';
 
@@ -103,7 +103,12 @@ export interface RunDeps {
   readonly tab: RunTab;
   /** What Accounts keeps of a site's way. Required, so a forgotten binding does not type-check. */
   readonly ways: RunWays;
+  /** Bounds the wait for a write that has begun, when the run is stopped (the daemon's timer, a fake in tests). */
+  readonly timers: InputTimers;
 }
+
+/** How long a stop waits for a write that has begun, so that what it typed can be emptied before the tab goes back. */
+const WRITE_WAIT_MS = 10_000;
 
 const REFUSALS_BEFORE_STOP = 3;
 const ROLES_OF: Readonly<Record<'username' | 'password' | 'login' | 'code', readonly HeldRole[]>> = {
@@ -185,6 +190,8 @@ export class VaultSignInRun implements SignInRun {
   }[] = [];
   /** A write that has begun: a later call waits for it to be written down. */
   #writing: Promise<void> | undefined;
+  /** A stop is waiting for a write that has begun: nothing more is typed from here on. */
+  #stopping = false;
   /** The latest `step` call and its answer to come: what `withdraw` waits for. */
   #walking: Promise<unknown> | undefined;
   /** How many boxes a code is typed into, when the page shows one for each character. */
@@ -526,6 +533,11 @@ export class VaultSignInRun implements SignInRun {
 
   /** Every end: the call is over, the tab is the ferret's again, in the same moment and with no timer after it. */
   async #finish(emptyFirst: boolean): Promise<void> {
+    // A write that has begun is waited for (bounded): it records what it typed, and that is emptied below before the tab opens.
+    if (emptyFirst && this.#writing !== undefined) {
+      this.#stopping = true;
+      await Promise.race([this.#writing, this.#deps.timers.after(WRITE_WAIT_MS)]);
+    }
     this.#ended = true;
     this.#closed = false;
     const stands = this.#stands;
@@ -578,7 +590,7 @@ export class VaultSignInRun implements SignInRun {
     // The browser's own word, read a moment ago, not the step that was handed in: the holder compares it with the address
     // each value was taken for.
     const here = { page: facts.pageId, lifetime: facts.pageLifetime ?? '', origin: facts.origin };
-    const proceed = (): boolean => !this.#ended && epoch === this.#epoch;
+    const proceed = (): boolean => !this.#ended && !this.#stopping && epoch === this.#epoch;
     const wasClosed = this.#closed;
     const boxes = boxIdsOf(at);
     let scripted = false;
@@ -647,6 +659,7 @@ export class VaultSignInRun implements SignInRun {
       return 'over';
     }
     if (outcome !== 'typed') return 'moved';
+    if (this.#stopping) return 'over';
     await this.#show();
     return 'typed';
   }
@@ -679,6 +692,7 @@ export class VaultSignInRun implements SignInRun {
       return;
     }
     const pressed = detail?.pressed;
+    const landed = detail?.landed;
     this.#phase = 'save';
     this.#saveOffer = {
       uses: origins,
@@ -686,6 +700,7 @@ export class VaultSignInRun implements SignInRun {
       ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
       askCodeFrom,
       ...(pressed === undefined ? {} : { pressed }),
+      ...(landed === undefined ? {} : { landed }),
       until: InstantSchema.parse(new Date(until).toISOString()),
     };
     // The ferret reads `delivered` now; the Save question is the owner's alone.
