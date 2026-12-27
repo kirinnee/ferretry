@@ -17,7 +17,9 @@ const RowSchema = z.looseObject({
   folderName: z.string().optional(),
   renamed: z.boolean().optional(),
   nowCalled: z.string().optional(),
-  why: z.enum(['in-project', 'on-computer', 'no-room', 'renamed', 'gone', 'too-many']).optional(),
+  why: z
+    .enum(['in-project', 'on-computer', 'no-room', 'renamed', 'gone', 'too-many', 'project-is-repository'])
+    .optional(),
   words: z.string().optional(),
 });
 
