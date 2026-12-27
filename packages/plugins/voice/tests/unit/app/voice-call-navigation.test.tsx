@@ -167,7 +167,10 @@ const rig = (options: { readonly viaShell?: Record<string, unknown> | string | n
     deviceSpeaker: () => speaker,
   };
   // The host as the shell mounts it: beside the page, not inside any provider the page has.
-  const shellHost = options.viaShell === undefined ? null : callHostView(board, settings, session)({ daemon: '' });
+  const shellHost =
+    options.viaShell === undefined
+      ? null
+      : callHostView(board, settings, session)({ daemon: '', client: client as never });
   const follow = {
     follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
       followed.push(ferretId);
