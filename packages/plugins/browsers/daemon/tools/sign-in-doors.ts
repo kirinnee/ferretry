@@ -181,6 +181,10 @@ class HeldTabs {
   }
 }
 
+/** How often a page that is still drawing itself is looked at again, and how long a window is given (door 2) before it is "no step". */
+export const LOOK_EVERY_MS = 700;
+export const FRESH_LOOK_MS = 15_000;
+
 /** What the ferret is told when its call opened a run. */
 export const OFFER_WORDS =
   'The machine takes this sign-in to its end: the owner answers one request, step by step. Wait with input_wait; this tab is closed to you until it ends.';
@@ -228,12 +232,20 @@ export class SignInDoors {
       if ((await this.deps.secure(ferret).catch(() => true)) !== false) return no('secure-ferret');
       const identity = await this.deps.profileOf(ferret, page.id).catch(() => undefined);
       if (identity === undefined) return no('no-profile');
-      const first = await this.look(ferret, page.id, identity);
+      let first = await this.look(ferret, page.id, identity);
       if (first === undefined) return no('no-look');
       // A run that ended before any value was typed (Stop included) offers no second run on the same document: today's request.
       if (this.spent.get(page.id) === first.look.document) return no('spent');
-      const read = readableStep(first.look);
-      if (read === undefined) return no('no-step');
+      let read = readableStep(first.look);
+      if (read === undefined) {
+        // The ferret may ask while the page still loads: ONE more look after a short wait, then today's request.
+        await this.deps.sleep(LOOK_EVERY_MS);
+        first = await this.look(ferret, page.id, identity);
+        if (first === undefined) return no('no-look');
+        if (this.spent.get(page.id) === first.look.document) return no('spent');
+        read = readableStep(first.look);
+        if (read === undefined) return no('no-step');
+      }
       // The ferret's boxes must be exactly the boxes the reader proved: the same ELEMENTS of the same document, looked at once each.
       if (ask.boxes.length === 0 || ask.boxes.length !== read.step.fields.length) return no('other-boxes');
       const ferretsLook = await this.deps.boxes(ferret, page.id, ask.boxes).catch(() => undefined);
@@ -307,12 +319,12 @@ export class SignInDoors {
     const pageId = page.id;
     const close = async (): Promise<void> => await this.deps.window.close(ferret, pageId).catch(() => undefined);
     try {
-      const first = await this.look(ferret, pageId, profile);
-      const read = first === undefined ? undefined : readableStep(first.look);
-      if (first === undefined || read === undefined) {
+      const steady = await this.steady(ferret, pageId, profile);
+      if (steady === undefined) {
         await close();
         return stopped(FRESH_NO_STEP);
       }
+      const { first, read } = steady;
       const lease = await guide.beginSignIn({ ferret, page: pageId }).catch(() => undefined);
       if (lease === undefined || 'refused' in lease) {
         await close();
@@ -343,6 +355,37 @@ export class SignInDoors {
     } catch {
       await close();
       return stopped(FRESH_OFF);
+    }
+  }
+
+  /**
+   * A page that draws its boxes by its own script a second or two after it opened: look again every {@link LOOK_EVERY_MS} until the
+   * reader is sure of a step AND the next look shows the SAME step on the SAME document, for at most {@link FRESH_LOOK_MS}. A page
+   * that moves on (a redirect to the provider's own login page) is looked at again; a step that is there and gone again is not taken.
+   */
+  private async steady(
+    ferret: string,
+    page: string,
+    identity: string,
+  ): Promise<
+    | {
+        readonly first: { readonly look: RecoverySnapshot; readonly tab: DriveTab };
+        readonly read: NonNullable<ReturnType<typeof readableStep>>;
+      }
+    | undefined
+  > {
+    const until = this.deps.nowMs() + FRESH_LOOK_MS;
+    let before: string | undefined;
+    for (;;) {
+      const first = await this.look(ferret, page, identity);
+      const read = first === undefined ? undefined : readableStep(first.look);
+      if (first !== undefined && read !== undefined) {
+        const key = `${first.look.document}\n${JSON.stringify(read.step)}`;
+        if (key === before) return { first, read };
+        before = key;
+      } else before = undefined;
+      if (this.deps.nowMs() >= until) return undefined;
+      await this.deps.sleep(LOOK_EVERY_MS);
     }
   }
 

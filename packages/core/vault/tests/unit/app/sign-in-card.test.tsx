@@ -335,6 +335,23 @@ describe('the sign-in card: what stands where', () => {
     expect(has(typing.root, '[data-sign-in-wrong]')).toBe(false);
   });
 
+  it('should keep Stop and Send (Not now and Save) at the foot of the scrolling part, on the card ground', async () => {
+    const ask = await card(asked());
+    const pair = q(ask.root, '[data-input-cancel]').parentElement as HTMLElement;
+    for (const word of ['sticky', 'bottom-0', 'bg-surface']) expect(pair.className).toContain(word);
+    const save = await card(saving({}));
+    const saved = q(save.root, '[data-sign-in-not-now]').parentElement as HTMLElement;
+    for (const word of ['sticky', 'bottom-0', 'bg-surface']) expect(saved.className).toContain(word);
+  });
+
+  it('should put a real space between the address and "not encrypted"', async () => {
+    const plain = 'http://localhost:3000';
+    const { root } = await card(
+      asking('password', [{ origin: plain, kind: 'password', state: 'now' }], { start: plain }),
+    );
+    expect(text(root, '[data-sign-in-address]')).toContain('localhost:3000 not encrypted');
+  });
+
   it('should keep the lock in the first part of the address, in front of the first letter', async () => {
     const { root } = await card(asked());
     const first = q(root, '[data-sign-in-address-text]').firstElementChild;
