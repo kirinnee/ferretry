@@ -7,7 +7,7 @@ import { afterEach, describe as describeAnywhere, expect, test as testAnywhere }
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { insideFence } from '../../../packages/core/kernel/contract/home.ts';
-import { ARCHIVE, BASH, type Machine, SCRIPT, cleanUp, machine } from './update-machine.ts';
+import { ARCHIVE, BASH, type Machine, SCRIPT, STAMP, cleanUp, machine } from './update-machine.ts';
 
 // The script refuses every other system before it does anything.
 const describe = describeAnywhere.skipIf(process.platform !== 'linux');
@@ -15,8 +15,6 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 
 afterEach(cleanUp);
 
-/** The time of the commit the release here was built from, as `preview.txt` names it. */
-const STAMP = 1_798_300_000;
 const INSTALLED = 'installer v5-preview preview service=1 pair=0';
 
 describe('a computer it must not touch', () => {
