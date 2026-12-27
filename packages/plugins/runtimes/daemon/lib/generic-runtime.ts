@@ -262,6 +262,10 @@ export class GenericRuntimes {
   private file(name: string): RuntimeFile | undefined {
     return this.deps.kernel.config.collection(runtimeItems).get(name) ?? this.#derived.get(name);
   }
+  /** {@link derive}, unless `name` is held by a file of the person's: its answer never depends on a derived row, so no login is read for it. */
+  private async deriveFor(name: string | undefined): Promise<void> {
+    if (name === undefined || !this.deps.kernel.config.collection(runtimeItems).has(name)) await this.derive();
+  }
   /** Whether this name is a derived row only (no file of the person's holds it). */
   private derivedOnly(name: string): boolean {
     return !this.deps.kernel.config.collection(runtimeItems).has(name) && this.#derived.has(name);
@@ -628,7 +632,7 @@ export class GenericRuntimes {
     return {
       ...base,
       get: async name => {
-        await this.derive();
+        await this.deriveFor(name);
         return this.nativeFile(name) ? (await list()).find(row => row.id === name) : await base.get(name);
       },
       list,
@@ -652,7 +656,7 @@ export class GenericRuntimes {
       },
       default: standing,
       resolve: async (name, harness) => {
-        await this.derive();
+        await this.deriveFor(name);
         name ??= await standing();
         if (name === undefined || !this.nativeFile(name)) return await base.resolve(name, harness);
         try {
@@ -677,7 +681,7 @@ export class GenericRuntimes {
     return {
       ...base,
       resolve: async (name, harness, mode) => {
-        await this.derive();
+        await this.deriveFor(name);
         // A machine sign-in runtime spends no login record: Runtimes answers alone, and the answer names none.
         if (this.machineFile(name)) {
           try {
@@ -707,7 +711,7 @@ export class GenericRuntimes {
         }
       },
       catalog: async name => {
-        await this.derive();
+        await this.deriveFor(name);
         if (!this.nativeFile(name)) return await base.catalog?.(name);
         const row = await this.read(name);
         return {
@@ -728,7 +732,7 @@ export class GenericRuntimes {
     return {
       ...base,
       layers: async id => {
-        await this.derive();
+        await this.deriveFor(id);
         const file = this.file(id);
         if (this.nativeFile(id) && file !== undefined && !this.derivedOnly(id))
           this.profile(file.profile, this.require(file.harness ?? '').label);
@@ -749,7 +753,7 @@ export class GenericRuntimes {
   }
   async decide(input: StartDecideInput): Promise<HookDecision | undefined> {
     if (input.runtime === undefined) return undefined;
-    await this.derive();
+    await this.deriveFor(input.runtime);
     if (!this.nativeFile(input.runtime)) return undefined;
     try {
       const row = await this.read(input.runtime);
@@ -913,7 +917,7 @@ export class GenericRuntimes {
     return this.view(record);
   }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
-    await this.derive();
+    await this.deriveFor(undefined);
     // A row made by itself has no file to edit: it can be removed, or the person adds a runtime of their own on its login (which then wins).
     if (
       (change.kind === 'runtime.put' && !change.create) ||
@@ -931,7 +935,11 @@ export class GenericRuntimes {
       return refused(
         `Use only letters, digits and dashes. Use ${freeName(slugName(change.name, 'runtime'), name => config.collection(runtimeItems).has(name))}?`,
       );
-    const current = this.file(change.name);
+    // A new runtime under the name of a derived row is the person's own file, and it wins over that row.
+    const current =
+      change.kind === 'runtime.put' && change.create === true && this.derivedOnly(change.name)
+        ? undefined
+        : this.file(change.name);
     const revision = await config.etag(runtimeItems, change.name);
     const dependencies: Staged['dependencies'][number][] = [];
     const documents: ConfigWriteAllDocument[] = [];
@@ -1213,6 +1221,12 @@ export class GenericRuntimes {
           await base.setup.reviewClone(this.forThisMachine(request), governance),
         scan: async options => {
           const old = await base.setup.scan(options);
+          // The agents that already have a row a ferret can start on (made by a person or by itself): setup has nothing to bring over for them.
+          const ready = new Set(
+            (await this.views())
+              .filter(row => row.launch.available && row.disabled === undefined)
+              .map(row => row.harness),
+          );
           const tools = await Promise.all(
             this.registrations().map(async item => {
               const found = await this.detect(item);
@@ -1223,6 +1237,7 @@ export class GenericRuntimes {
                   label: item.label,
                   installed: true as const,
                   ...(note === undefined ? {} : { note }),
+                  ...(ready.has(item.key) ? { hasReadyRow: true as const } : {}),
                 };
               }
               const manualCommand = Object.entries(item.runtime.install ?? {}).map(([manager, args]) =>

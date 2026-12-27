@@ -40,6 +40,12 @@ export const SetupToolSchema = z.discriminatedUnion('installed', [
     installed: z.literal(true),
     /** One sentence, only when the copy found is the person's own (configured or on PATH) and not Ferretry's pinned one. */
     note: NonEmptyStringSchema.optional(),
+    /**
+     * Present (true) only for an agent outside Claude Code and Codex that already has a runtime a ferret can start on, one a person
+     * made or one made by itself from a ready login (`derived-generic.ts`). Setup then has nothing to bring over for it, so its page
+     * skips the question. Absent: no such row.
+     */
+    hasReadyRow: z.literal(true).optional(),
   }),
   z.strictObject({
     harness: HarnessKeySchema,

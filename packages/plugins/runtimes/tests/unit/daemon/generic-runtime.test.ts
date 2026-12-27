@@ -1528,7 +1528,8 @@ test('a machine whose only runtime is on a registered harness is set up, and one
     return [setUp, runtimeCount];
   };
   expect(await setUp({ only: { harness: 'fourth', login: 'key', profile: 'plain' } })).toEqual([true, 1]);
-  expect(await setUp({})).toEqual([false, 0]);
+  // A ready login only this tool takes yields its row by itself (E0), as one does for Claude Code and Codex: that counts as a runtime.
+  expect(await setUp({})).toEqual([true, 1]);
 });
 
 test('a machine sign-in harness allows a second and a third runtime on the one sign-in: same login id, nothing copied, the first untouched', async () => {
@@ -2436,4 +2437,43 @@ test('a blocked download, as the daemon words it, reaches the card as words a pe
       `Fourth could not be installed: this computer could not reach ${where}. Check its internet connection, or whether a firewall or proxy blocks that address, then try again. (${code})`,
     );
   }
+});
+
+describe('E0: a ready row by itself for a tool outside Claude Code and Codex', () => {
+  const ids = async (f: Awaited<ReturnType<typeof fixture>>) => (await f.api.list()).map(row => row.id as string);
+
+  test('a login only this tool takes yields a row named by the login, which can be read and started on', async () => {
+    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    expect(await ids(f)).toEqual(['key']);
+    const row = await f.api.get('key' as never);
+    expect(row).toMatchObject({ id: 'key', harness: 'fourth', login: 'key' });
+    expect(await f.api.resolve('key' as never)).toMatchObject({ ok: true });
+  });
+
+  test('a file of the person that names the login wins: no second row is made', async () => {
+    const f = await fixture({
+      keyOfThisToolOnly: true,
+      files: { mine: { harness: 'fourth', login: 'key', profile: 'plain' } },
+    });
+    expect(await ids(f)).toEqual(['mine']);
+  });
+
+  test('removing the derived row keeps it removed, and it cannot be edited in place', async () => {
+    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    const edit = await f.proposal({ kind: 'runtime.label', name: 'key', label: 'Mine' });
+    expect(edit.status).toBe(409);
+    expect(JSON.stringify(edit.body)).toContain('made by itself');
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'key' });
+    expect(staged.status).toBe(200);
+    expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+    expect(await ids(f)).toEqual([]);
+  });
+
+  test('the setup scan says which tools have a ready row', async () => {
+    const f = await fixture({ keyOfThisToolOnly: true, files: {} });
+    const scan = (await f.host.request('GET', '/v1/runtimes/setup/scan')).json<{
+      tools: { harness: string; hasReadyRow?: true }[];
+    }>();
+    expect(scan.tools.find(tool => tool.harness === 'fourth')?.hasReadyRow).toBe(true);
+  });
 });

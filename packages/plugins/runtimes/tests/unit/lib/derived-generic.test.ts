@@ -13,7 +13,7 @@ const opencode: GenericAgent = { key: 'opencode', installed: true, machine: fals
 const agy: GenericAgent = { key: 'antigravity', installed: true, machine: true };
 const nothing = new Map<string, RuntimeFile>();
 const login = (id: string, harnesses: readonly string[], more: Record<string, unknown> = {}) =>
-  sampleLogin(id, { harness: harnesses[0] as HarnessKey, harnesses: harnesses as HarnessKey[], ...more });
+  sampleLogin(id, { harnesses: harnesses as HarnessKey[], ...more });
 const derive = (logins: ReturnType<typeof login>[], extra: Partial<Parameters<typeof deriveGenericRuntimes>[0]> = {}) =>
   deriveGenericRuntimes({ logins, agents: [kiro, opencode, agy], explicit: nothing, withoutRuntime: [], ...extra });
 
