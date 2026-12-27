@@ -81,7 +81,7 @@ class FakePairing implements PairingSubsystem {
   /** Why no code could be redeemed, when a fixture says so: said to the person asking, before any code is made. */
   block: PairingMintBlock | undefined = undefined;
 
-  mintBlock(): PairingMintBlock | undefined {
+  async mintBlock(): Promise<PairingMintBlock | undefined> {
     return this.block;
   }
 

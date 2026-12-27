@@ -553,21 +553,15 @@ export class PairingService {
   }
 
   /**
-   * A live code, replacing any code still outstanding.
-   *
-   * IT ASKS NOTHING ABOUT THIS MACHINE. Who may mint is the `pairing` capability's question, answered
-   * at the boundary before this runs: the owner's admin token at the machine is ungoverned, and every
-   * other caller — a browser on the host included — needs the grant AND a live passkey step-up from the
-   * device already paired. The code itself is single-use and
-   * short-lived, so there is no machine-level precondition left for this method to check.
-   */
-  /**
    * Whether a code made now could never be redeemed, so the person making it is told BEFORE it is made. A redeemer is
    * always refused with the one answer a wrong code gets (a stranger learns nothing); only the person who may make
    * codes reads this. The hourly limit blocks only when EVERY carrier is full, since a device can still come in over
-   * the other one.
+   * the other one. (A computer reached by one way only hears nothing when that way alone is spent: the code then fails as it
+   * always did.)
    */
-  mintBlock(): PairingMintBlock | undefined {
+  async mintBlock(): Promise<PairingMintBlock | undefined> {
+    // A device past its idle time no longer counts: it is ended first, as the list of devices does.
+    await this.expireIdleDevices();
     const known = this.options.credentials.all();
     if (known.length >= PAIRING_MAX_DEVICES) {
       const idle = [...known].sort((left, right) => this.#lastSeenMs(left) - this.#lastSeenMs(right))[0];
@@ -587,6 +581,15 @@ export class PairingService {
     return { kind: 'hour', most: PAIRING_GRANTS_PER_HOUR, retryInMs: Math.min(...waits) };
   }
 
+  /**
+   * A live code, replacing any code still outstanding.
+   *
+   * IT ASKS NOTHING ABOUT THIS MACHINE. Who may mint is the `pairing` capability's question, answered
+   * at the boundary before this runs: the owner's admin token at the machine is ungoverned, and every
+   * other caller — a browser on the host included — needs the grant AND a live passkey step-up from the
+   * device already paired. The code itself is single-use and
+   * short-lived, so there is no machine-level precondition left for this method to check.
+   */
   mint(
     grants: PairingGrantSet = 'full',
     form: DeviceForm = DEFAULT_DEVICE_FORM,

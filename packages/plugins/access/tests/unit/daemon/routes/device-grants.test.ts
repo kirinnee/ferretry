@@ -161,7 +161,7 @@ async function mount(world: World = {}) {
       mints += 1;
       throw new Error('not under test');
     },
-    mintBlock: () => undefined,
+    mintBlock: async () => undefined,
     status: () => undefined,
     revoke: () => undefined,
     devices: async () => [...devices].map(([id, own]) => record(id, own)),
