@@ -1,6 +1,6 @@
 /**
  * THE HEAD OF AN OPEN ASK, ONE LINE (the owner, 2026-12-25: "super compact"): its topic, cut at the end of the line and shown whole on a
- * press, where it stands in Sort quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
+ * press, where it stands in Answer quickly, its tools and an X. What else is to be said of the item stands in its text, which scrolls.
  */
 
 import { X } from 'lucide-react';

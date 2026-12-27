@@ -141,7 +141,7 @@ export function SortSettingsView({ preferences, onChange }: SortSettingsViewProp
         )}
       </div>
       <div className="flex flex-col gap-2 border-b border-border-soft pb-4">
-        <span className="text-ui text-fg">In Sort quickly, show Skip and Later as</span>
+        <span className="text-ui text-fg">In Answer quickly, show Skip and Later as</span>
         <Choice
           name="Show Skip and Later as"
           value={preferences.show}
