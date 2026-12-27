@@ -4098,6 +4098,7 @@ unit	0.0	packages/plugins/logins/tests/unit/models/sources.test.ts
 unit	0.4	packages/plugins/logins/tests/unit/models/suggestions-source.test.ts
 unit	0.1	packages/plugins/logins/tests/unit/models/suggestions.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/models/view.test.ts
+unit	0.0	packages/plugins/logins/tests/unit/one-key-copilot-glm.test.tsx
 unit	0.0	packages/plugins/logins/tests/unit/opencode-login.test.ts
 unit	0.1	packages/plugins/logins/tests/unit/opencode-provider-login.test.ts
 unit	0.0	packages/plugins/logins/tests/unit/parity/host-claude-list.test.ts
