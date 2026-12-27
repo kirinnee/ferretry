@@ -408,3 +408,41 @@ describe('the way of a site, through the hook', () => {
     await new SavedLoginsThroughHook(() => undefined).keepWay(WAY);
   });
 });
+
+describe('a saved account of a run that worked, through the hook', () => {
+  const report = {
+    account: 'GITHUB' as never,
+    page: 'agent-pg-1',
+    lifetime: 'lifetime-1',
+    host: 'github.com',
+    at: '2026-12-27T10:00:00.000Z',
+  };
+
+  it('should hand Accounts one kind-tagged signed-in report, names and times only, beside the saved fill', async () => {
+    const reports: unknown[] = [];
+    await new SavedLoginsThroughHook(() => provider({ noticed: async each => void reports.push(each) })).signedIn(
+      report,
+    );
+
+    should(reports).eql([{ kind: 'signed-in', ...report }]);
+  });
+
+  it('should hand nothing when Accounts is off or has no such method, and pass on a refusal for the run to drop', async () => {
+    await new SavedLoginsThroughHook(() => undefined).signedIn(report);
+    await new SavedLoginsThroughHook(() => provider({})).signedIn(report);
+
+    let refused = false;
+    await new SavedLoginsThroughHook(() =>
+      provider({
+        noticed: async () => {
+          throw new Error('Accounts does not take it');
+        },
+      }),
+    )
+      .signedIn(report)
+      .catch(() => {
+        refused = true;
+      });
+    should(refused).equal(true);
+  });
+});
