@@ -58,21 +58,21 @@ export const createWideTableMarks = (Observer: typeof ResizeObserver | undefined
   };
   return {
     watch: boxes => {
-      for (const box of boxes) {
+      // The pairs are kept: when the box is let go, its table may already be another one, and the old one must not stay watched.
+      const pairs = boxes.map((box): readonly [HTMLElement, Element | null] => [box, box.firstElementChild]);
+      for (const [box, table] of pairs) {
         box.addEventListener('scroll', onScroll, { passive: true });
         owner.set(box, box);
         observer?.observe(box);
-        const table = box.firstElementChild;
         if (table !== null) {
           owner.set(table, box);
           observer?.observe(table);
         }
       }
       return () => {
-        for (const box of boxes) {
+        for (const [box, table] of pairs) {
           box.removeEventListener('scroll', onScroll);
           observer?.unobserve(box);
-          const table = box.firstElementChild;
           if (table !== null) observer?.unobserve(table);
         }
       };

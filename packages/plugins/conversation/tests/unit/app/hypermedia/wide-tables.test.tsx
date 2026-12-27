@@ -191,4 +191,17 @@ describe('the marks of many tables in one frame', () => {
     first.dispatchEvent(new Event('scroll'));
     expect(log).toEqual([]);
   });
+
+  it('lets go of the table it watched, even when the box holds another table by then', () => {
+    ensureDom();
+    const watched = fakeObserver();
+    const marks = createWideTableMarks(watched.Observer);
+    const box = recorded([], 360, 500);
+    const old = box.firstElementChild;
+    const leave = marks.watch([box]);
+    expect(watched.targets.has(old as Element)).toBe(true);
+    box.replaceChildren(document.createElement('table'));
+    leave();
+    expect(watched.targets.size).toBe(0);
+  });
 });
