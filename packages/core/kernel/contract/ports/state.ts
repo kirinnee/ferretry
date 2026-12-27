@@ -62,6 +62,12 @@ export interface StateAppended {
   readonly length: number;
 }
 
+/** Where an {@link StatePort.appendAll} landed: its first byte, and where the file ends after it. */
+export interface StateAppendedAll {
+  readonly offset: number;
+  readonly end: number;
+}
+
 /** One line of a {@link StateRange}: the checked record and the bytes it occupies (its newline is not in `length`). */
 export interface StateLine<Shape> {
   readonly value: Shape;
@@ -110,6 +116,25 @@ export interface StatePort {
   ): Promise<Result<Shape, StateDamage>>;
   /** Adds one record on a line of its own, and says where the line landed (a torn last line is cut off first). */
   append<Shape>(file: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<StateAppended>;
+  /**
+   * Adds several records in ONE write and one flush, each on a line of its own, and says where the first began and where the file
+   * now ends (`end` - `offset` is {@link encodedBytes} of the same entries). A step of a journal that must be "all or none" over a
+   * crash uses it. What is true: it is one `write`, so a SIGKILL almost always leaves all of it or none of it; a SIGKILL or a power
+   * cut can still leave a SHORT write of a big step, and the caller must read a length that is neither the old one nor the old plus
+   * `encodedBytes` as torn. Rare, not impossible. No entries: nothing is written; a closed or cut last line is only repaired and
+   * `offset` and `end` both say where the file ends.
+   */
+  appendAll<Shape>(
+    file: StateFileDef<string, Shape>,
+    entries: readonly Shape[],
+    name?: string,
+  ): Promise<StateAppendedAll>;
+  /**
+   * How many bytes {@link appendAll} will add for `entries`: every record as it is encoded, its newline counted. Pure: reads and
+   * writes nothing, throws what an append would for a record that does not satisfy its file or is over the record cap. It does not
+   * count the newline that closes a last line which had none (a file only this port and `appendAll` wrote never has one).
+   */
+  encodedBytes<Shape>(file: StateFileDef<string, Shape>, entries: readonly Shape[]): number;
   /**
    * Explicitly flushes an existing declared file and its directory chain through the state root. Creates nothing when
    * absent; any failure rejects without marking the whole subsystem damaged. A store that needs durable names calls

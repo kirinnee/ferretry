@@ -131,6 +131,8 @@ export function antigravityHarness(
       mcpServers: [],
       resume: 'session/resume',
       permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+      // The only agent held so far. Another harness says it only after its own try with the real agent.
+      runsOn: true,
       ...(choice === undefined ? {} : { config: choice }),
     };
     const run: RunSpec = {

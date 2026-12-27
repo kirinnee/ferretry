@@ -551,6 +551,8 @@ describe('Antigravity on one machine sign-in', () => {
     expect(run.acp).toEqual({
       mcpServers: [],
       resume: 'session/resume',
+      // The only agent held so far.
+      runsOn: true,
       permissions: 'allow-once',
       config: { model: 'gemini-3.8-flash', thought_level: 'high' },
     });

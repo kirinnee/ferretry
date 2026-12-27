@@ -24,7 +24,7 @@ const held = (
   toolCall: Record<string, unknown>,
   mask: (text: string) => string = text => text,
   names?: [string, string],
-) => holdRequest(7, ID, asked(toolCall, names), 'fake-acp', mask);
+) => holdRequest(7, ID, asked(toolCall, names), 'fake-acp', mask, 'tool-key');
 const view = (request: ReturnType<typeof held>) =>
   request.view as Record<string, unknown> & { options: { kind: string; label: string }[] };
 const allowRows = (request: ReturnType<typeof held>) => view(request).options.filter(option => option.kind === 'allow');

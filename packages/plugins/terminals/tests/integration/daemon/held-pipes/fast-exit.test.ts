@@ -11,7 +11,7 @@ afterEach(async () => {
   for (const w of worlds.splice(0)) await w.cleanup();
 });
 
-test('a child that left while its writer was starting is held without a writer, never refused as writer-busy', async () => {
+test('a child that left while its writer was starting is held without a writer, never refused', async () => {
   // The race is the one a fast child loses under load: the proof still reads it as running when the writer is
   // created, and by the time the writer opens the FIFO the pane shell (its only reader) has left. Pinned exactly:
   // the shell is gone first, then the proof is made to believe the child is alive for the one look that builds a writer.
@@ -22,11 +22,12 @@ test('a child that left while its writer was starting is held without a writer, 
       proof: {
         startOf: async pid => believed ?? (await hostProof.startOf(pid)),
         gone: (pid, start) => hostProof.gone(pid, start),
+        leadsGroup: (pid, start) => hostProof.leadsGroup(pid, start),
       },
     },
   );
   worlds.push(w);
-  const first = await w.pipes.launch({ ferret: w.ferret, cwd: w.root, command: [process.execPath, '-e', ''] });
+  const first = await w.pipes.launch(w.spec([process.execPath, '-e', '']));
   if (!first.ok) throw new Error(first.error);
   handles.push(first.value);
   expect(await first.value.exited).toBe(0);
@@ -41,6 +42,7 @@ test('a child that left while its writer was starting is held without a writer, 
   const again = await w.pipes.reattach(w.ferret, { generation: first.value.generation, offset: 0 });
   if (!again.ok) throw new Error(again.error);
   const held = again.value;
+  if (held?.kind !== 'held') throw new Error('the finished generation was not held');
   if (held === undefined) throw new Error('the finished generation was not held');
   handles.push(held);
   expect(() => held.write('{"id":1}\n')).toThrow('gone');
