@@ -126,6 +126,13 @@ describe("readOwnerReply: the ask's own delivery", () => {
     expect(readOwnerReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'size: Large\nnote: By Friday' });
   });
 
+  test('a form answered in words alone shows the words, never the note the program adds for the ferret', () => {
+    const field = { id: 'size', type: 'text', label: 'Size?' } as never;
+    const text = deliveryText('^A4', 'Pick a size', { effect: 'clarify', text: 'Later.' }, 'host', [field]);
+    expect(text).toContain('not filled in');
+    expect(readOwnerReply(text)?.parts[0]).toMatchObject({ act: 'clarify', words: 'Later.' });
+  });
+
   test('a burst of several replies is one card each, in order', () => {
     const first = deliveryText('^A2', TITLE, { effect: 'choose', choice: 'Blue' }, 'host');
     const second = deliveryText('^A3', 'Ship it?', { effect: 'choose', choice: 'Yes', text: 'Monday.' }, 'host');
