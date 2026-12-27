@@ -3,7 +3,7 @@
  * beside a chat draw, in what order, and how many. Every fact and word of a repository is `repoFacts`' (one fold, one set of words);
  * this file only orders and cuts. Nothing here asks GitHub anything: it reads what the watch holds.
  */
-import type { WatchedPull, WatchedRepo, WatchProjectView } from '../../../contract/index.ts';
+import type { WatchedPull, WatchedRepo } from '../../../contract/index.ts';
 import { type RepoFacts, repoFacts } from '../../../contract/repo-facts.ts';
 
 export type OverviewLayout = 'wide' | 'narrow';
@@ -49,7 +49,7 @@ export interface OverviewPull {
 }
 
 /** Open PRs of all repositories, newest movement first. */
-export const openPullsOf = (view: Pick<WatchProjectView, 'repos'>): readonly OverviewPull[] =>
+export const openPullsOf = (view: { readonly repos: readonly WatchedRepo[] }): readonly OverviewPull[] =>
   view.repos
     .flatMap(repo => repo.pulls.map(pull => ({ repo: repo.repo, pull })))
     .toSorted((left, right) => (Date.parse(right.pull.updatedAt) || 0) - (Date.parse(left.pull.updatedAt) || 0));
