@@ -2250,6 +2250,9 @@ export class InputRequestService {
       };
     } catch (error) {
       if (held.request.state === 'delivering') held.request = { ...held.request, state: 'pending' };
+      // A Send that did not go through leaves the request waiting again (it was told as delivering a moment ago, and a check
+      // that failed has set it pending before this): the list says so, or a bar on another screen stays gone.
+      if (!isFinal(held.request)) this.moved();
       throw error;
     }
   }
@@ -2994,7 +2997,6 @@ export class InputRequestService {
     await this.journal(request, kind, reason, submitted).catch(() => undefined);
   }
 
-  /** A move that has NOT happened yet (a request, a write): it must be recorded first, and a failure is the caller's. */
   /** The list of open requests holds a new state: told to whoever listens, never with a word of it. */
   private moved(): void {
     try {
@@ -3004,6 +3006,7 @@ export class InputRequestService {
     }
   }
 
+  /** A move that has NOT happened yet (a request, a write): it must be recorded first, and a failure is the caller's. */
   async journal(
     request: InputRequest,
     kind: keyof typeof INPUT_JOURNAL_EVENT_TYPES,
