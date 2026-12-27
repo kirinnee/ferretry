@@ -509,7 +509,12 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
           wish({
             ...{ title: 'Say tomatoes', ask: { text: 'It says tomatos.', source: 'session:lead' }, askedBy: 'agent' },
             work: { kind: 'make', stage: 'triage', triage: record },
-            history: [{ seq: 1, at: TRIAGED, actor: { kind: 'daemon' }, type: 'triaged' }] as never,
+            history: [
+              {
+                ...{ seq: 1, at: TRIAGED, actor: { kind: 'daemon' }, type: 'triaged' },
+                ...{ kind: 'make', size: 'tiny', risk: 'low', route: 'spec', made: [], lane: 'new' },
+              },
+            ] as never,
             ...over,
           }),
         ],
@@ -541,9 +546,18 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
         () => 'moved',
         (error: unknown) => String(error),
       );
-      // Whatever else a move asks for, it is not his words.
-      expect(moved).not.toContain('always gets a plan first');
+      expect(moved).toBe('moved');
     }
+    // One that was at work, was parked and goes on: it began before those words, and a triage is not taken there.
+    const parked = waits('and delete the old accounts', {
+      work: { kind: 'make', stage: 'parked', resumeTo: 'work', triage: record } as never,
+    });
+    const back = await parked.work.move(F8, { stage: 'work', reason: 'it goes on' }, LEAD).then(
+      () => 'moved',
+      (error: unknown) => String(error),
+    );
+    expect(back).toBe('moved');
+
     // The owner moves their own task as they like.
     const his = await waits('and delete the old accounts')
       .work.move(F8, go, OWNER)
