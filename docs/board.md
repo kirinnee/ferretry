@@ -393,7 +393,9 @@ stage <id> work --reason 'the owner said: "…"'`, for a `make` and an `act` tas
 words: "the session list is too narrow", "the login page has two titles" and up to three words in quotes stay tiny. Not in the list, so as small as the ferret says: who may see or do what, making a page public to
 everybody, and how data is stored. GAPs: a deed the list does not know passes ("Make it live.", "Empty the diary."): of 33 plain wishes about the four it stops all, of 41 that another reader wrote to find holes 24. An `act` task has no
 rounds, so it gets the plan and the owner's yes (also on a topic left to run on its own) but no second look. A brief one ferret wrote for another is not read, only its title; a task nobody triaged (a helper's, a quick start) is not held against it;
-and what a tiny task then really changes is not looked at. Words beside a "Build it" pressed after the triage, or that Asks could not give at that moment, are not held against it.
+and what a tiny task then really changes is not looked at. **The words beside a "Build it" brake in doubt** (`besideWarning`): the press is the yes to a plan only when it is sure which one, but its words count for every task they may be about. Left out is
+only what is clearly about another: the item names that one and not this, it was the yes to its plan, or he pressed before this task was made and the ferret made another in between. They are read at the triage, and once
+more when a task called tiny earlier goes to work. When they cannot be read, a tiny task waits and the ferret is told to try again. GAP: words pressed when a tiny task is at work already.
 
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain

@@ -68,7 +68,8 @@ import {
   loopChange,
   OWNER_WANTS_LOOP,
 } from './loop-decisions.ts';
-import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
+import { neverTinyBeside } from './never-small.ts';
+import { besideUnread, heldToTheFour, neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
@@ -127,11 +128,11 @@ export type WorkPorts = Pick<
   readonly loops?: LoopDecisions;
   /** Says a line in a task's history (a loop decision turned round): by the board, as a note. */
   readonly loopNote?: (task: TaskId, text: string, requestId: string) => Promise<void>;
-  /** What the owner wrote beside the "Build it" this task stands on. Absent, or a read that fails: nothing is known of such words. */
-  readonly beside?: (task: Task) => Promise<string | undefined>;
+  /** What the owner wrote beside a "Build it" that may be about this task (`besideWarning`), from `since` on. Absent: nobody looks. A read that fails throws. */
+  readonly beside?: (task: Task, since?: string) => Promise<string | undefined>;
 };
 
-/** The task with the owner's words beside their press: what `neverTiny` has to read as well. */
+/** The task with the owner's words beside their press: what `neverTiny` has to read as well. Words that cannot be read are left out: only a TINY task is held then ({@link WorkService}). */
 export const withBeside = async (
   task: Task,
   ports: Pick<WorkPorts, 'beside'>,
@@ -225,7 +226,7 @@ export class WorkService {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
         const never = neverTinyRefusal(
-          await withBeside(task, this.ports),
+          await this.withBesideOf(task, record),
           record,
           this.ports.loops?.asked() === true,
           request.title,
@@ -344,6 +345,29 @@ export class WorkService {
     // Whatever the size, the tasks a helper holds under his ask were waiting for this triage: they start now.
     if (isHisAsk(done.task)) await this.startHeldUnder(done.task);
     return done.response;
+  }
+
+  /** {@link withBeside} for a ferret that calls the task tiny: words that cannot be read refuse it, for nobody can say that they ask for nothing big. */
+  private async withBesideOf(task: Task, record: TriageRecord, since?: string) {
+    if (record.size !== 'tiny' || !heldToTheFour(task, record)) return await withBeside(task, this.ports);
+    try {
+      return { ...task, beside: await this.ports.beside?.(task, since) };
+    } catch (error) {
+      throw new BoardError('blocked-by', besideUnread(task, error));
+    }
+  }
+
+  /**
+   * A tiny task that did not go to work at its triage goes there now, with no plan and no yes: what the owner wrote beside "Build it" SINCE
+   * that triage was never looked at, so it is looked at here, with the same sentence. Older words were judged with the triage.
+   */
+  private async requireStillTiny(task: Task): Promise<void> {
+    const { triage, spec, stage } = task.work;
+    if (triage?.size !== 'tiny' || spec !== undefined || stage === 'work') return;
+    const read = await this.withBesideOf(task, triage, task.history.findLast(event => event.type === 'triaged')?.at);
+    if (neverTinyBeside(read.beside ?? '') === undefined) return;
+    const never = neverTinyRefusal(read, triage, this.ports.loops?.asked() === true);
+    if (never !== undefined) throw new BoardError('invalid', never);
   }
 
   /**
@@ -549,6 +573,8 @@ export class WorkService {
         requestId === undefined ? undefined : `${requestId}.built`,
       );
     const onHisWord = await this.beforeMove?.(id, request, caller);
+    if (caller.kind === 'ferret' && request.stage === 'work' && onHisWord === undefined)
+      await this.requireStillTiny(standing);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
     const write = (inSection: boolean) =>
