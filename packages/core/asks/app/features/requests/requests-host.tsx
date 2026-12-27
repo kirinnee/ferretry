@@ -1,7 +1,7 @@
 /**
  * THE REQUESTS MODAL: the cards waiting on THIS machine show as a modal, one at a time, lowest rank first (a code) and the newest
  * first, WHEN THE OWNER ASKS FOR IT (a tap, `openRequest`, Next, the bar's Open). The app never opens it by itself over a page:
- * with cards waiting and no window up, ONE quiet line in the frame's status strip says so ("A82 waits", or "3 wait") with Open and
+ * with cards waiting and no window up, ONE quiet line in the frame's status strip says so (the request's title, or "3 requests wait for you") with Open and
  * Put away, and the Needs-you count stays. The shell mounts it once per paired
  * machine at the frame root (`shell.background`, so it is there on every page, phone included), and it draws nothing
  * while no card is waiting. Asks owns it; a plugin gives it cards through the shell's request seam
@@ -468,7 +468,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           role="status"
         >
           <p className="m-0 min-w-0 flex-1 text-ui leading-base text-fg">
-            {barCards.length === 1 ? `${barCards[0]?.title ?? 'A ferret'} waits` : `${barCards.length} wait`}
+            {barCards.length === 1
+              ? (barCards[0]?.title ?? 'A ferret waits')
+              : `${barCards.length} requests wait for you`}
           </p>
           <button
             className="kt-btn shrink-0"
