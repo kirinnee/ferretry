@@ -10,7 +10,6 @@ import {
   applyFixedLayer,
   BROWSER_INSTRUCTION,
   BROWSER_STEALTH_ENV,
-  CLAUDE_NO_QUESTIONS_FLAG,
   CLAUDE_PROMPTS_SEEN,
   CODEX_NO_ALT_SCREEN_FLAG,
   FERRET_SECTIONS,
@@ -31,11 +30,13 @@ import {
   SUB_FERRET_INSTRUCTION,
   tomlString,
 } from '../../../daemon/lib/account/fixed-layer.ts';
+
 import { type ResolvedProfile, resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { HarnessKind } from '../../../daemon/lib/manifest.ts';
 import { REAL_KITS } from '../../support/real-kits.ts';
 import { FERRETRY_MCP_ENV_VARS } from '../../../contract/index.ts';
+import { CLAUDE_NO_QUESTIONS_FLAG } from '../../support/question-flag.ts';
 
 /** What every lead agent is told (a lead's notify, board and lessons rules come from the plugins, not the wrapper): the always-on sections, in order, joined as the wrapper joins them. */
 const leadInstruction = (fy: string): string =>
@@ -792,7 +793,7 @@ describe('Pack mode teaching', () => {
       'Done ends a helper; to go on: `zz resume <id> "<message>"`.',
       'Label sends: `--kind blocker|action|fyi` (fyi rarely)',
       '`zz status --subtree` instead of asking them',
-      'Delegate screenshot review to a sub-agent and keep only its verdict.',
+      'Delegate screenshot review to a sub-ferret and keep only its verdict.',
       '`zz stop children',
     ])
       should(teaching).containEql(step);

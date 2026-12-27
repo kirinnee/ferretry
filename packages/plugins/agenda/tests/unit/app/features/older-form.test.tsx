@@ -9,8 +9,10 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { FORM_ANSWER_LIMIT, formAnswer } from '../../../../app/lib/ask-answer.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
