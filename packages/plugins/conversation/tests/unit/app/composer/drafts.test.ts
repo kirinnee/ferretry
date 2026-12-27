@@ -90,10 +90,10 @@ describe('daemon-scoped drafts', () => {
     should(removeDaemonDrafts(store, daemonA.daemonId).drafts).deepEqual({});
   });
 
-  it('should drop blank and oversized drafts and keep the newest entries within the LRU cap', () => {
+  it('should drop blank drafts, leave an older copy where one is too long, and keep the newest within the LRU cap', () => {
     const seeded = upsertDraft(emptyDraftStore(), scopeA, 'saved', 1);
     should(upsertDraft(seeded, scopeA, ' ', 2).drafts).deepEqual({});
-    should(upsertDraft(seeded, scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2).drafts).deepEqual({});
+    should(upsertDraft(seeded, scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2)).equal(seeded);
 
     let store = emptyDraftStore();
     for (let index = 0; index < MAX_DRAFTS + 1; index++) {
@@ -102,6 +102,50 @@ describe('daemon-scoped drafts', () => {
     should(Object.keys(store.drafts)).have.length(MAX_DRAFTS);
     should(Object.values(store.drafts).map(entry => entry.text)).not.containEql('0');
     should(evictDraftLru(store, MAX_DRAFTS)).equal(store);
+  });
+
+  it('should keep a long paste over a reload, and say when it cannot', () => {
+    const storage = new MemoryStorage();
+    const long = 'x'.repeat(16_001);
+    should(new DaemonDraftStore(storage).save(scopeA, long, 1)).be.true();
+    should(new DaemonDraftStore(storage).load(scopeA)).equal(long);
+    should(new DaemonDraftStore(storage).save(scopeA, 'x'.repeat(MAX_DRAFT_LEN + 1), 2)).be.false();
+    should(new DaemonDraftStore(storage).load(scopeA)).equal(long);
+  });
+
+  it('should never drop another chat’s long text for room: short ones go first, else the new one is said not to be kept', () => {
+    const long = (letter: string): string => letter.repeat(20_000);
+    let value: string | null = null;
+    const little: DraftStorage = {
+      getItem: () => value,
+      setItem: (_key, candidate) => {
+        if (candidate.length > 45_000) throw new Error('quota');
+        value = candidate;
+      },
+    };
+    const drafts = new DaemonDraftStore(little);
+    const short = daemonFerretScope(daemonA, 'short');
+    const third = daemonFerretScope(daemonA, 'third');
+    should(drafts.save(scopeA, long('a'), 1)).be.true();
+    should(drafts.save(short, 's'.repeat(10_000), 2)).be.true();
+    // The short one makes room: the machine holds it as well.
+    should(drafts.save(scopeB, long('b'), 3)).be.true();
+    should(drafts.load(short)).equal('');
+    should(drafts.save(third, long('c'), 4)).be.false();
+    should(drafts.load(scopeA)).equal(long('a'));
+    should(drafts.load(scopeB)).equal(long('b'));
+    should(drafts.load(third)).equal('');
+    // Sent or emptied, a text frees its room.
+    drafts.clear(scopeA);
+    should(drafts.save(third, long('c'), 5)).be.true();
+  });
+
+  it('should not cut a long text at the number of drafts either', () => {
+    let store = upsertDraft(emptyDraftStore(), scopeA, 'x'.repeat(20_000), 0);
+    for (let index = 1; index <= MAX_DRAFTS + 1; index += 1)
+      store = upsertDraft(store, daemonFerretScope(daemonA, `session-${index}`), String(index), index);
+    should(Object.keys(store.drafts)).have.length(MAX_DRAFTS);
+    should(store.drafts[daemonFerretKey(scopeA)]?.text).have.length(20_000);
   });
 
   it('should load, save, and clear only the requested daemon scope', () => {
@@ -215,7 +259,7 @@ describe('daemon-scoped drafts', () => {
     };
     const drafts = new DaemonDraftStore(overflowing);
 
-    should(() => drafts.save(scopeB, oversized, 2)).not.throw();
+    should(drafts.save(scopeB, oversized, 2)).be.false();
     // the full two-entry document (2) and the lone oversized draft (1) both overflow; the empty
     // document is never tried, so the previously persisted good draft survives untouched
     should(attempts).deepEqual([2, 1]);

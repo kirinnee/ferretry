@@ -854,7 +854,7 @@ export function Composer({
     onRestored?.();
   }, [restore, draftStore, scope, setDraft, onRestored]);
 
-  useSavedDraft(draftStore, scope, draft);
+  const unkept = useSavedDraft(draftStore, scope, draft);
 
   // Every device's files, not only this one's: a send names what every screen shows.
   const attachmentIds = sharedItems.attachmentIds;
@@ -1438,7 +1438,7 @@ export function Composer({
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
         {answering === undefined ? 'Message' : `Answer to ${answering}`}
       </label>
-      {appNote.element}
+      {unkept ?? appNote.element}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
