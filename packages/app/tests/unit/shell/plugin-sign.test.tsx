@@ -37,7 +37,7 @@ describe('PluginSign', () => {
   test('the large tile is 48 px with the larger sign', () => {
     const markup = renderToStaticMarkup(<PluginSign name="Vault" icon="lock" large />);
     expect(markup).toContain('size-12');
-    expect(markup).toContain('size="25"');
+    expect(markup).toContain('width="25"');
     expect(renderToStaticMarkup(<PluginSign name="Vault" large />)).toContain('text-[17px]');
   });
   test('hasIcon answers for the set only, not for what every object has', () => {
