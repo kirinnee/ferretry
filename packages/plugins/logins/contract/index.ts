@@ -50,6 +50,7 @@ import {
   type ModelPriceCatalog,
   ModelsStateSchema,
   PassiveAssignmentsStateSchema,
+  QuotaHistoryStateSchema,
   type ProviderPresetCatalog,
   LOGIN_NAME,
 } from './wire.ts';
@@ -70,6 +71,7 @@ export * from './renewal-words.ts';
 export * from './budget-words.ts';
 export * from './budget-place.ts';
 export * from './wire.ts';
+export { barsOf, firstRead, ultrasNeeded } from './quota-burn.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
 export * from './plan-rules.ts';
@@ -378,6 +380,18 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   store: 'json',
   format: 1,
   schema: PassiveAssignmentsStateSchema,
+});
+
+/** What the daemon keeps of each login's week so the Status page can say how fast it is spent (ids, instants and percentages only). */
+export const LOGINS_QUOTA_HISTORY = defineState({
+  name: 'quota-history',
+  path: 'quota-history.json',
+  store: 'json',
+  format: 1,
+  onDamaged: {
+    narrower: 'a damaged history reads as none held, so the spending bars start again; the next write replaces it',
+  },
+  schema: QuotaHistoryStateSchema,
 });
 
 /**
