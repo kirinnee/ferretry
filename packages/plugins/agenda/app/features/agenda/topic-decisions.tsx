@@ -350,7 +350,12 @@ function Decision({
             variant="primary"
           >
             <span className="fy-topic__answer-label">{choice.label}</span>
-            {choice.recommended && choices.length > 1 ? <span className="fy-topic__pick">My pick</span> : null}
+            {choice.recommended && choices.length > 1 ? (
+              <span aria-hidden="true" className="fy-topic__pick">
+                My pick
+              </span>
+            ) : null}
+            {choice.recommended && choices.length > 1 ? <span className="sr-only">, my pick</span> : null}
           </Button>
         ))}
       </div>

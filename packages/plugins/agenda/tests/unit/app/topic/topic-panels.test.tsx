@@ -72,7 +72,7 @@ describe('Decisions', () => {
           each.textContent,
       ),
     ).toEqual(['Later', 'Yes', 'No']);
-    expect(first.querySelector('button[data-recommended]')?.textContent).toBe('Yes');
+    expect(first.querySelector('button[data-recommended] .fy-topic__answer-label')?.textContent).toBe('Yes');
   });
 
   it('draws a held change with one Open in Settings and no answers, and keeps the answers of any other agenda', async () => {
