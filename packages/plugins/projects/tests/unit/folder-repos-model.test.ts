@@ -25,24 +25,26 @@ const answer = (repos: FolderRepo[], extra: Partial<FolderReposAnswer> = {}): Fo
 
 describe('folder-repos page model', () => {
   test('absent is not asked, empty is no account, hidden says why — never "none"', () => {
-    expect(rowState(repo('a'), false).kind).toBe('not-asked');
-    expect(rowState(repo('a', { accounts: [] }), false).kind).toBe('no-accounts');
-    expect(rowState(repo('a'), true).kind).toBe('hidden');
-    expect(rowLine(rowState(repo('a'), true))).toBe('This device may not see your GitHub accounts.');
+    expect(rowState(repo('a'), undefined).kind).toBe('not-asked');
+    expect(rowState(repo('a', { accounts: [] }), undefined).kind).toBe('no-accounts');
+    expect(rowState(repo('a'), 'no-right').kind).toBe('hidden');
+    expect(rowLine(rowState(repo('a'), 'no-right'))).toBe('This device may not see your GitHub accounts.');
   });
   test('push first, a read-only account only when nobody can push, none only when every word is none', () => {
-    expect(rowState(repo('a', { accounts: [account('r', 'read'), account('p', 'push')] }), false).kind).toBe('push');
-    expect(rowState(repo('a', { accounts: [account('r', 'read')] }), false).kind).toBe('read-only');
-    expect(rowState(repo('a', { accounts: [account('x', 'none'), account('y', 'unknown')] }), false).kind).toBe(
+    expect(rowState(repo('a', { accounts: [account('r', 'read'), account('p', 'push')] }), undefined).kind).toBe(
+      'push',
+    );
+    expect(rowState(repo('a', { accounts: [account('r', 'read')] }), undefined).kind).toBe('read-only');
+    expect(rowState(repo('a', { accounts: [account('x', 'none'), account('y', 'unknown')] }), undefined).kind).toBe(
       'cannot-say',
     );
-    expect(rowState(repo('a', { accounts: [account('x', 'none')] }), false).kind).toBe('none');
+    expect(rowState(repo('a', { accounts: [account('x', 'none')] }), undefined).kind).toBe('none');
   });
   test('a repository in another project and one off GitHub are said so and do not count for the account', () => {
     const elsewhere = repo('e', { project: { id: 'p1', name: 'Shop' } });
-    expect(rowLine(rowState(elsewhere, false))).toBe('Already in Shop.');
+    expect(rowLine(rowState(elsewhere, undefined))).toBe('Already in Shop.');
     const off = { path: 'g', name: 'g' } as FolderRepo;
-    expect(rowLine(rowState(off, false))).toBe('A repository that is not on GitHub.');
+    expect(rowLine(rowState(off, undefined))).toBe('A repository that is not on GitHub.');
     expect(planAccount(answer([elsewhere, off]))).toEqual({ kind: 'none-needed' });
   });
   test('one account that may push to every repository is suggested; else the person picks; none = Connect', () => {
@@ -55,6 +57,6 @@ describe('folder-repos page model', () => {
   });
   test('not asked or hidden: no account is suggested', () => {
     expect(planAccount(answer([repo('a')]))).toEqual({ kind: 'none-needed' });
-    expect(planAccount(answer([repo('a')], { accountsHidden: true }))).toEqual({ kind: 'none-needed' });
+    expect(planAccount(answer([repo('a')], { accountsHidden: 'no-right' }))).toEqual({ kind: 'none-needed' });
   });
 });

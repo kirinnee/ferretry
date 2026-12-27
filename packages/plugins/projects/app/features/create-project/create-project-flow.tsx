@@ -104,7 +104,7 @@ export function CreateProjectFlow({
       }),
     [client, project?.id],
   );
-  const openInstead = (other: ProjectRef): void => {
+  const openInstead = (other: Pick<ProjectRef, 'id'>): void => {
     const href = projectHref?.(other.id);
     if (href !== undefined) onNavigate?.(href);
     onClose();
@@ -146,6 +146,11 @@ export function CreateProjectFlow({
             progress={progress}
             onDraftChange={setDraft}
             onNext={() => setStep('name')}
+            onMade={(made, linkedToAccount) => {
+              setProject(made);
+              setStep(linkedToAccount ? 'defaults' : 'github');
+            }}
+            onOpenProject={id => openInstead({ id })}
           />
         )}
         {step === 'name' && (

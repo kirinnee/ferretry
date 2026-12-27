@@ -11,6 +11,8 @@ import type { CommitResult } from '../folder-explorer/explorer-model.ts';
 import { FolderPicker } from '../folder-explorer/folder-picker.tsx';
 import { type CreateDraft, nextLine, projectFolder } from './create-project-model.ts';
 import { CloneNote } from './clone-note.tsx';
+import { FolderReposCard } from '../folder-repos/folder-repos-card.tsx';
+import type { ProjectInfo } from '../../../contract/index.ts';
 
 export interface FolderStepProps {
   readonly client: ProjectsClient;
@@ -18,6 +20,9 @@ export interface FolderStepProps {
   readonly progress: StepProgressProps;
   readonly onDraftChange: (draft: CreateDraft) => void;
   readonly onNext: () => void;
+  /** A project was made here by the one press of "a folder that is there already". */
+  readonly onMade: (project: ProjectInfo, linked: boolean) => void;
+  readonly onOpenProject: (projectId: string) => void;
 }
 
 const SOURCES = [
@@ -35,7 +40,7 @@ const SOURCES = [
   },
 ] as const;
 
-export function FolderStep({ client, draft, progress, onDraftChange, onNext }: FolderStepProps) {
+export function FolderStep({ client, draft, progress, onDraftChange, onNext, onMade, onOpenProject }: FolderStepProps) {
   const urlId = useId();
   // On a phone the cards drop their second line, so the folder list gets the room.
   const phone = useLayoutMode() === 'drawer';
@@ -101,6 +106,10 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
           commitRef={commitRef}
           warnBroad={draft.source !== 'clone'}
         />
+
+        {draft.source === 'folder' && opened !== null && !busy && (
+          <FolderReposCard client={client} folder={opened} onProject={onMade} onOpenProject={onOpenProject} />
+        )}
 
         {/* A folder is said by the bar above. A clone is not: the project lands in a folder the bar does not name. */}
         {target !== null && draft.source === 'clone' && (

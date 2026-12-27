@@ -29,7 +29,15 @@ export const folderReposRoute =
     const path = await realFolder(scan.browser, sent);
     // Bounded like the plain `GET .../repos`: a person picks "Documents" too, so the walk stops at the same time and says so (`truncated`).
     // The folder part is `filesystem.use`; the accounts (logins, what each may do) need the right to SEE them too, else none is asked.
-    const mayReach = call.governance?.decide(secretsUse).allowed === true;
+    const seeing = call.governance?.decide(secretsUse);
+    const mayReach = seeing?.allowed === true;
+    // A step-up the machine wants asked every time is spent at the decision (as the outside-home gate does).
+    if (seeing?.allowed === true && seeing.steppedUp === true) call.spendStepUp?.();
+    const hidden = mayReach
+      ? undefined
+      : seeing?.refusal === 'step-up-required'
+        ? ('step-up' as const)
+        : ('no-right' as const);
     const started = now();
     const result = await scanRepos(path, {
       ...scan,
@@ -44,7 +52,7 @@ export const folderReposRoute =
       home: await home(),
       reach: mayReach ? pairs => reach()(pairs) : async () => undefined,
     });
-    return jsonResponse(mayReach ? answer : { ...answer, accountsHidden: true });
+    return jsonResponse(hidden === undefined ? answer : { ...answer, accountsHidden: hidden });
   };
 
 /** The folder with its links resolved and no slash at the end; the spelling it was sent in when it cannot be resolved. */

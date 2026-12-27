@@ -11,7 +11,7 @@ import type { FolderRepo, FolderReposAnswer } from '../../../contract/index.ts';
 export type RowState =
   | { readonly kind: 'elsewhere'; readonly projectId: string; readonly projectName: string }
   | { readonly kind: 'not-github' }
-  | { readonly kind: 'hidden' }
+  | { readonly kind: 'hidden'; readonly why: 'no-right' | 'step-up' }
   | { readonly kind: 'not-asked' }
   | { readonly kind: 'no-accounts' }
   | { readonly kind: 'push'; readonly accounts: readonly { readonly id: string; readonly login: string }[] }
@@ -19,12 +19,12 @@ export type RowState =
   | { readonly kind: 'none' }
   | { readonly kind: 'cannot-say'; readonly cause: string | undefined };
 
-export const rowState = (repo: FolderRepo, hidden: boolean): RowState => {
+export const rowState = (repo: FolderRepo, hidden: FolderReposAnswer['accountsHidden']): RowState => {
   if (repo.project !== undefined)
     return { kind: 'elsewhere', projectId: repo.project.id, projectName: repo.project.name };
   if (repo.provider !== undefined && repo.provider !== 'github') return { kind: 'not-github' };
   if (repo.remote === undefined) return { kind: 'not-github' };
-  if (hidden) return { kind: 'hidden' };
+  if (hidden !== undefined) return { kind: 'hidden', why: hidden };
   if (repo.accounts === undefined) return { kind: 'not-asked' };
   if (repo.accounts.length === 0) return { kind: 'no-accounts' };
   const pick = (word: 'push' | 'read') =>
@@ -46,7 +46,7 @@ export type AccountPlan =
 
 /** Which account the project is suggested to be linked with. Repositories "elsewhere" and "not on GitHub" do not count. */
 export const planAccount = (answer: FolderReposAnswer): AccountPlan => {
-  const states = answer.repos.map(repo => rowState(repo, answer.accountsHidden === true));
+  const states = answer.repos.map(repo => rowState(repo, answer.accountsHidden));
   const counted = states.filter(state => state.kind !== 'elsewhere' && state.kind !== 'not-github');
   if (counted.length === 0) return { kind: 'none-needed' };
   if (counted.some(state => state.kind === 'hidden' || state.kind === 'not-asked')) return { kind: 'none-needed' };
@@ -79,7 +79,9 @@ export const rowLine = (state: RowState): string => {
     case 'not-github':
       return 'A repository that is not on GitHub.';
     case 'hidden':
-      return 'This device may not see your GitHub accounts.';
+      return state.why === 'step-up'
+        ? 'Unlock this device to see which of your GitHub accounts can reach it.'
+        : 'This device may not see your GitHub accounts.';
     case 'not-asked':
       return 'Ferretry did not ask GitHub about this one.';
     case 'no-accounts':

@@ -50,7 +50,21 @@ describe('folder-repos: the right to see the accounts', () => {
     expect(answer.repos.map(repo => repo.path)).toEqual(['app']);
     expect(answer.repos.every(repo => repo.accounts === undefined)).toBe(true);
     expect(answer.accountsNotAsked).toBe(0);
-    expect(answer.accountsHidden).toBe(true);
+    expect(answer.accountsHidden).toBe('no-right');
+  });
+
+  test('a caller who only lacks a fresh passkey is told so, not that it has no right', async () => {
+    const call = callOf(['filesystem.use']) as unknown as { governance: { decide: () => unknown } };
+    call.governance.decide = () => ({ allowed: false, refusal: 'step-up-required' });
+    const { registry } = registryOver(fakeMachine(['/home/me/work']));
+    const route = folderReposRoute(
+      registry,
+      { browser: listingBrowser('/home/me/work', () => ['app']) },
+      async () => '/home/me',
+      () => async () => undefined,
+    );
+    const response = await route(call as unknown as CallContext);
+    expect((JSON.parse(String(response.body)) as FolderReposAnswer).accountsHidden).toBe('step-up');
   });
 
   test('a call with no standing at all is treated as without the right', async () => {
