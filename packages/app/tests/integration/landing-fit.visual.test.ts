@@ -388,3 +388,53 @@ describe('every part is one screen', () => {
     expect(cut).toEqual([]);
   });
 });
+
+describe('the chosen feature name', () => {
+  test('390 wide: after a press the chosen name stands whole inside its strip, 16 px from each edge, in every part', async () => {
+    const browser = await sharedChromium();
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      reducedMotion: 'reduce',
+    });
+    const cut: string[] = [];
+    try {
+      const page = await context.newPage();
+      await page.goto(`${server.url.origin}/`);
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(400);
+      for (const id of PARTS) {
+        const tabs = await page.locator(`#${id} .names [role=tab]`).count();
+        // forward, then back to the first: both ends and the middle
+        const order = [...Array(tabs).keys(), 0];
+        for (const i of order) {
+          const tab = page.locator(`#${id} .names [role=tab]`).nth(i);
+          if (!(await tab.isVisible())) continue;
+          await tab.click();
+          await page.mouse.move(2, 2);
+          await page.waitForTimeout(700);
+          const read = await page.evaluate(
+            ([part, k]) => {
+              const strip = document.querySelector(`#${part} .names`) as HTMLElement;
+              const item = (strip.querySelectorAll('[role=tab]')[k as number] as HTMLElement).getBoundingClientRect();
+              const s = strip.getBoundingClientRect();
+              return {
+                left: Math.round(item.left - s.left),
+                right: Math.round(s.right - item.right),
+                scrolls: strip.scrollWidth > strip.clientWidth,
+                scrollLeft: Math.round(strip.scrollLeft),
+              };
+            },
+            [id, i] as const,
+          );
+          if (read.scrolls && (read.left < 15 || read.right < 15))
+            cut.push(
+              `${id} tab ${i + 1}: ${read.left} px from the left edge, ${read.right} from the right (scrolled ${read.scrollLeft})`,
+            );
+        }
+      }
+    } finally {
+      await context.close();
+    }
+    expect(cut).toEqual([]);
+  });
+});
