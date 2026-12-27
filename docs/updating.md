@@ -153,7 +153,7 @@ Every preview is `5.0.0`, so a version says nothing. Each program carries the ti
 - **The version from before stays** in that folder after a good update too, for [the way back](#going-back-to-an-older-build): a copy of the data alone is none.
   Only the one of the last update is kept; the older ones go when an update ended well.
 - **The copies stay** beside the folder (`~/.ferretry-before-<date>`); each update says how many there are and how big. Nothing deletes them by itself. Settings › Updates
-  shows them, and one press there (asked twice, with a fresh passkey) deletes the older ones. The newest three always stay, and so does the copy the way back would use, also when it is older than those.
+  shows them, and one press there (asked twice, with a passkey given for exactly that act, `delete-older-copies`) deletes the older ones. A copy to keep for good has to be moved to another folder first. The newest three always stay, and so does the copy the way back would use, also when it is older than those.
 - **Only the daemon in `fyd.service` offers the press**, because that is the one the scripts stop and start. Any other one, a Mac, and a Nix module show
   how to do it by hand.
 
