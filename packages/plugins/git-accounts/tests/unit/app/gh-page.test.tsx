@@ -199,7 +199,7 @@ describe('confirm and discard that did not take', () => {
       [{ confirmed: false }, 'The waiting change is another one now. Look again.'],
     ] as const) {
       const setup = world({ waiting: ['"Labels" goes from Off to On for ferrets on GitHub'] });
-      const call = setup.client.call as (route: string, init?: unknown) => Promise<unknown>;
+      const call = (setup.client as unknown as { call: (route: string, init?: unknown) => Promise<unknown> }).call;
       const root = await open({
         client: {
           call: async (route: string, init?: unknown) =>
