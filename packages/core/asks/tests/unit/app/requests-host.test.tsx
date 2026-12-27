@@ -899,6 +899,18 @@ describe('the quiet bar and what was put off', () => {
     }
   });
 
+  it('names one request by its words alone, without the ask’s number', async () => {
+    const world = rig([card('a', { title: '^A237 · Christine needs a password' })]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(bar()?.textContent).toContain('Christine needs a password');
+      expect(bar()?.textContent).not.toContain('A237');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('keeps a closed request closed after a reload, and a request raised later brings the bar back', async () => {
     const world = rig([card('a')]);
     let mounted = await mount(<Machine daemon="m" kind={world.kind} />);

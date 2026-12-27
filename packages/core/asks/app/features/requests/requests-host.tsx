@@ -43,6 +43,7 @@
  *
  * The one Dialog call is below; the full-screen variant is a one-line change there.
  */
+import { ASK_REFERENCE_SIGIL_CLASS } from '../../../contract/v2/index.ts';
 import {
   type BackgroundViewProps,
   type RequestCard,
@@ -61,6 +62,10 @@ import { readClosed, writeClosed } from './requests-closed.ts';
 import { holdModalSignal, modalSeat, takeColdAsk, tappedAsks } from './requests-seat.ts';
 
 const POLL_MS = 3_000;
+
+/** The bar's words for one request: its title without the ask's number ("^A237 · "), which a person does not need to read. */
+const barWords = (title: string | undefined): string =>
+  title === undefined ? 'A ferret waits' : title.replace(new RegExp(`^${ASK_REFERENCE_SIGIL_CLASS}A\\d+ · `, 'u'), '');
 
 /** One kind's own read model: what it last listed, whether a read of it is out, and whether it changed meanwhile. */
 interface KindState {
@@ -468,9 +473,7 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
           role="status"
         >
           <p className="m-0 min-w-0 flex-1 text-ui leading-base text-fg">
-            {barCards.length === 1
-              ? (barCards[0]?.title ?? 'A ferret waits')
-              : `${barCards.length} requests wait for you`}
+            {barCards.length === 1 ? barWords(barCards[0]?.title) : `${barCards.length} requests wait for you`}
           </p>
           <button
             className="kt-btn shrink-0"
