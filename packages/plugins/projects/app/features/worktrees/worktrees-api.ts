@@ -13,7 +13,6 @@ import {
   type WorktreeMoveOffer,
 } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '../../../contract/index.ts';
-import { type FewAtOnce, fewAtOnce } from '../../lib/few-at-once.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { baseName, normalizeProjectPath } from '../../lib/folders.ts';
 
@@ -64,17 +63,6 @@ export const worktreeSources = (project: ProjectInfo): readonly WorktreeSource[]
   return sources;
 };
 
-/** Worktree lists are read eight at a time per daemon: the other reads of the page (ferrets, files) are never queued behind all of them. */
-const WORKTREE_READS_AT_ONCE = 8;
-const READERS = new WeakMap<ProjectsClient, FewAtOnce>();
-const readerOf = (client: ProjectsClient): FewAtOnce => {
-  const known = READERS.get(client);
-  if (known !== undefined) return known;
-  const made = fewAtOnce(WORKTREE_READS_AT_ONCE);
-  READERS.set(client, made);
-  return made;
-};
-
 export const readRepoWorktrees = async (
   client: ProjectsClient,
   source: WorktreeSource,
@@ -82,17 +70,15 @@ export const readRepoWorktrees = async (
   full = false,
 ): Promise<RepoWorktreeListResponse> =>
   RepoWorktreeListResponseSchema.parse(
-    await readerOf(client)(() =>
-      client.call(LIST_ROUTE, {
-        query: {
-          ...(source.project === undefined
-            ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
-            : { project: source.project }),
-          ...(full ? { full: '1' } : {}),
-        },
-        ...(full ? { quiet: false } : {}),
-      }),
-    ),
+    await client.call(LIST_ROUTE, {
+      query: {
+        ...(source.project === undefined
+          ? { commonDir: source.commonDir, ...(project === undefined ? {} : { moveProject: project }) }
+          : { project: source.project }),
+        ...(full ? { full: '1' } : {}),
+      },
+      ...(full ? { quiet: false } : {}),
+    }),
   );
 
 /** The checkouts Ferrets manages and still holds, each with the repository it was cut from: what joins a ferret's checkout to its project. */
