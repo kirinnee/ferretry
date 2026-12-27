@@ -75,6 +75,36 @@ describe('unit-real-guard', () => {
     },
   );
 
+  test('with the preloads of the unit tier, a refused row is still cleaned up: the next row does not find what it left', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'unit-real-'));
+    made.push(directory);
+    const tier = Bun.TOML.parse(readFileSync(join(ROOT, 'bunfig.unit.toml'), 'utf8')) as {
+      test: { preload: string[] };
+    };
+    const preload = tier.test.preload.map(file => resolve(ROOT, file));
+    writeFileSync(join(directory, 'bunfig.toml'), `[test]\npreload = ${JSON.stringify(preload)}\n`);
+    writeFileSync(join(directory, 'allow.txt'), '# a list\n');
+    writeFileSync(
+      join(directory, 'planted.test.ts'),
+      `import { expect, test } from 'bun:test';
+const kept = new Map<string, string>();
+Reflect.set(globalThis, 'localStorage', { removeItem: (key: string) => kept.delete(key) });
+test('refused', async () => { kept.set('fy:agenda:kept', 'left'); await new Promise(done => setTimeout(done, 60)); });
+test('next', () => { expect(kept.size).toBe(0); });
+`,
+    );
+    const child = Bun.spawnSync(['bun', 'test'], {
+      cwd: directory,
+      env: { ...process.env, UNIT_REAL_RECORD: '', UNIT_REAL_ALLOW: join(directory, 'allow.txt') },
+      stderr: 'pipe',
+      stdout: 'pipe',
+    });
+    const said = child.stderr.toString() + child.stdout.toString();
+    expect(said).toContain('a unit test may not use a real wait: setTimeout of 60 ms');
+    expect(said).toMatch(/\(fail\) refused/u);
+    expect(said).toMatch(/\(pass\) next/u);
+  });
+
   test('a refusal the code under test swallowed still fails its test', () => {
     const { status, said } = run(one(`try { Bun.spawn(['true']); } catch {}`));
     expect(status).toBe(1);
