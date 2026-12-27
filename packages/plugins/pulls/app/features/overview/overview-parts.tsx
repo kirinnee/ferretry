@@ -47,7 +47,7 @@ export interface OverviewPartProps {
  * failed, is not here yet or names no such project is said once, never three times; the others draw nothing in its place.
  */
 function useProjectView(client: PullsClient, project: string, speaks: boolean) {
-  const { reading } = useStoredOverview(client, 'passive');
+  const { reading } = useStoredOverview(client, 'passive', project);
   if (!speaks && (reading.status !== 'ready' || !reading.overview.projects.some(each => each.project === project)))
     return { sentence: null } as const;
   if (reading.status === 'loading') return { sentence: <Loading kind="bar" label="Reading…" /> } as const;

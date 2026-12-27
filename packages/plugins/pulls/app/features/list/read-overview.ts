@@ -11,10 +11,19 @@ const PROJECTS_ROUTE = 'GET /v1/projects';
  * `passive` asks for the same snapshot WITHOUT telling the watch a screen is open (the default read does, and keeps the
  * watch at its faster pace): a surface that only wants a count, like a project page's strip, reads this way.
  */
-export const readOverview = (client: PullsClient, signal?: AbortSignal, press: ReadPress = {}, passive = false) =>
+export const readOverview = (
+  client: PullsClient,
+  signal?: AbortSignal,
+  press: ReadPress = {},
+  passive = false,
+  /** The project this screen shows: its repositories are looked at first. */
+  project?: string,
+) =>
   pullsApi(client).overview({
     quiet: true,
-    ...(passive ? { query: { passive: '1' } } : {}),
+    ...(passive || project !== undefined
+      ? { query: { ...(passive ? { passive: '1' } : {}), ...(project === undefined ? {} : { project }) } }
+      : {}),
     ...(signal ? { signal } : {}),
     ...press,
   });

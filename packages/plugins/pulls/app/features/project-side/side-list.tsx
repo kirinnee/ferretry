@@ -96,7 +96,7 @@ export function ProjectSideList({
 }) {
   const part = { client, daemon, project, layout: 'narrow', onNavigate } as const;
   // The panel on show is a screen the watch should know about; a hidden one reads what is kept.
-  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive');
+  const { reading } = useStoredOverview(client, shown ? 'active' : 'passive', project);
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   // With no repository in the answer the two parts would say only "No open PRs": the reason is the true sentence (no account, watch off, not read yet).

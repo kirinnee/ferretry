@@ -190,6 +190,9 @@ export class WatchService {
     this.#lastRead = this.deps.nowMs();
   }
 
+  /** Which project a screen shows, and when it last said so: that project's repositories are looked at before the others'. */
+  readonly #onScreen = new Map<string, number>();
+
   /** One pass over every project that is due. Total: a failure is logged, never thrown. */
   tick(): Promise<void> {
     this.#running ??= this.#pass().finally(() => {
@@ -229,7 +232,9 @@ export class WatchService {
         }
       }
       // A poked repository first (up to its share of the pass), then the longest-waiting, and only a few: the rest are due again.
-      const all = [...due.values()].sort((a, b) => a.last - b.last);
+      // The project on a screen comes first (its repositories before any other's), then the longest-waiting.
+      const shown = (look: DueLook): boolean => look.projects.some(each => isViewed(this.#onScreen.get(each.id), now));
+      const all = [...due.values()].sort((a, b) => Number(shown(b)) - Number(shown(a)) || a.last - b.last);
       const pokedFirst = all.filter(look => look.poked).slice(0, POKED_PER_PASS);
       const chosenKeys = new Set(pokedFirst.map(look => look.key));
       // The level timer's looks come next, then any poked ones left over: a burst of pokes never starves the timer.
@@ -494,8 +499,15 @@ export class WatchService {
    * same answer (the daemon's own snapshot, never GitHub) without telling the watch a screen is looking, so a quiet
    * repository keeps its slow pace. The project page's "needs you" strip reads this way.
    */
-  async overview(options: { readonly passive?: boolean } = {}): Promise<WatchOverview> {
+  async overview(options: { readonly passive?: boolean; readonly project?: string } = {}): Promise<WatchOverview> {
     if (options.passive !== true) this.markViewed();
+    if (options.project !== undefined) {
+      this.#onScreen.delete(options.project);
+      this.#onScreen.set(options.project, this.deps.nowMs());
+      // A screen names one project at a time: a few remembered is plenty, and the table never grows.
+      for (const old of [...this.#onScreen.keys()].slice(0, Math.max(0, this.#onScreen.size - 16)))
+        this.#onScreen.delete(old);
+    }
     const config = this.deps.config();
     const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
     const out: WatchProjectView[] = [];
