@@ -62,13 +62,17 @@ describe('a segment of an item', () => {
     expect(texts[2]).not.toContain('You asked');
   });
 
-  it('is a card on a push question, a permission, a notice and a program item too: no item is plain any more', async () => {
-    const approval = 'No pull request: deletes main. Yes lets only this one deletion through.';
-    mounted = await mountShell(<AskSection docKey="k:w2" label="What this is about" part="about" text={approval} />);
+  it('is "What this is about" on a push question, a permission, a notice and a program item: never "What you wanted", "You asked:" and every word as written', async () => {
+    const approval = 'You asked: No pull request: deletes main. Yes lets only this one deletion through.';
+    mounted = await mountShell(
+      <AskSection program docKey="k:w2" idea label="What this is about" part="about" text={approval} />,
+    );
     const part = mounted.container.querySelector('[data-ask-part="about"]');
-    expect(part?.getAttribute('data-seg')).toBe('wanted');
-    expect(part?.querySelector('[data-seg-sign]')).not.toBeNull();
+    expect(part?.getAttribute('aria-label')).toBe('What this is about');
+    expect(part?.querySelector('.fy-ask-part__label')?.textContent).toBe('What this is about');
     expect(part?.querySelector('.fy-ask-part__text')?.textContent).toContain(approval);
+    expect(mounted.container.textContent).not.toContain('What you wanted');
+    expect(mounted.container.textContent).not.toContain('The ferret’s own idea');
   });
 
   it('puts the name INSIDE the box that may be cut, as its first piece, so a cut part has no column beside the name', async () => {

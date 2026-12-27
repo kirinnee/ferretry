@@ -945,6 +945,8 @@ export function AskPage({
     shown?.type === 'permission' ||
     (readyRound?.request !== undefined &&
       (readyRound.request.match !== undefined || readyRound.request.yes.length > 0));
+  /** A PROGRAM asks (not a ferret's own item): a permission, a merge or push question, a sign-in, a Request, a program's item. */
+  const program = shown !== undefined && (subject.raisedBy !== 'agent' || allows || readyRound?.request !== undefined);
   const confirmTyped = confirming.etag === readyRound?.etag ? confirming.typed : '';
   /** A held configuration change is opened, never answered here: one button, to its card in Settings › Files. */
   const heldChange =
@@ -1137,6 +1139,9 @@ export function AskPage({
       shown.type === 'input' ||
       olderForm.state !== 'none' ||
       readyRound?.action.type === 'form');
+  /** What a program wrote about what it asks (the command, the folder, the repository and number) is read INSIDE the need's card, over the buttons it explains. */
+  const factsInside =
+    program && open && shown !== undefined && asksSomething && !itemAnswers && once.about !== undefined;
   /**
    * ONE TO THREE PLAIN ANSWERS STAND ON THE MESSAGE BOX, and the item then says what each one means. Only answers that one press gives: never
    * what allows something, never one that opens words or a form, never a secret's, and never without the box they stand on.
@@ -1542,6 +1547,13 @@ export function AskPage({
               <AskNeed
                 after={itemAnswers ? undefined : after}
                 asksNothing={shown.type === 'notice'}
+                facts={
+                  factsInside ? (
+                    <div className="fy-ask-need__facts" data-ask-part="about">
+                      <WorkProse docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`} text={once.about as string} />
+                    </div>
+                  ) : undefined
+                }
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
                 asWords={inDock}
@@ -1641,9 +1653,9 @@ export function AskPage({
                 )}
               </AskNeed>
             )}
-            {once.about === undefined && once.basis === undefined ? null : (
+            {(once.about === undefined || factsInside) && once.basis === undefined ? null : (
               <div data-ask-why="">
-                {once.about === undefined ? null : (
+                {once.about === undefined || factsInside ? null : (
                   <AskSection
                     allows={allows}
                     brief={once.needStands && !allows}
@@ -1651,6 +1663,7 @@ export function AskPage({
                     docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
                     label="What this is about"
                     part="about"
+                    program={program}
                     // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
                     // an option, an answer or the record of what was approved is drawn exactly as written).
                     postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}

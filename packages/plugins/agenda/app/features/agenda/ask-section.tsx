@@ -35,6 +35,8 @@ export interface AskSectionProps {
   readonly allows?: boolean | undefined;
   /** The part keeps its own `label` as its name (the card of a task's result, "What Nova says"), not its segment's. */
   readonly ownName?: boolean | undefined;
+  /** A PROGRAM asks (a permission, a merge or push question, a sign-in, a Request, a program's own item): the about card is "What this is about", never "What you wanted", and its words stand as written. */
+  readonly program?: boolean | undefined;
 }
 // Every part that is one of the cards (what I need, about, based on, context, where we are) is drawn as a named card in every item, old form or new: no item is
 // "plain" any more (Kirin, Dec 26 10:06 PM: "where are all the agenda fields?"). A part that is no card (links, a tab's words) keeps its label.
@@ -50,9 +52,10 @@ export function AskSection({
   idea = false,
   allows = false,
   ownName = false,
+  program = false,
 }: AskSectionProps) {
   const segment = segmentOfPart(part);
-  const wanted = part === 'about' && segment !== undefined;
+  const wanted = part === 'about' && segment !== undefined && !program;
   const ownIdea = wanted && (idea || NOT_ASKED.test(text));
   const words = wanted ? text.replace(ASKED, '') : text;
   const shut = allows ? false : shutAsked;
@@ -60,9 +63,11 @@ export function AskSection({
   const name =
     segment === undefined || ownName
       ? label
-      : ownIdea && segment.ownIdeaName !== undefined
-        ? segment.ownIdeaName
-        : segment.name;
+      : program && segment.otherName !== undefined
+        ? segment.otherName
+        : ownIdea && segment.ownIdeaName !== undefined
+          ? segment.ownIdeaName
+          : segment.name;
   const body = useId();
   const [open, setOpen] = useState(!shut);
   const [whole, setWhole] = useState(false);

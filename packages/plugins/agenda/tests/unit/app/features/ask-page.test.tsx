@@ -492,8 +492,14 @@ it('never folds what a permission allows, while Approve is in sight', async () =
   mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={tableOf(world).runtime} />);
   expect(labels(mounted.container)).toEqual(['Approve', 'Reject']);
   expect(mounted.container.querySelector('[data-ask-part="about"]')?.textContent).toContain('He may sell the bench.');
-  // Every item is drawn as cards, a permission too: its about words stand in their own named card.
-  expect(mounted.container.querySelector('[data-ask-part="about"]')?.getAttribute('data-seg')).toBe('wanted');
+  // A permission is no ferret's wish: what the program wrote stands in the need's card over Approve, word for word, and "What you wanted" is nowhere.
+  const facts = mounted.container.querySelector('[data-ask-part="about"]') as HTMLElement;
+  expect(facts.closest('[data-ask-answer]')).not.toBeNull();
+  expect(
+    facts.compareDocumentPosition(mounted.container.querySelector('[data-answer]') as HTMLElement) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(mounted.container.textContent).not.toContain('What you wanted');
   expect(mounted.container.querySelector('[data-ask-more-words], [data-brief]')).toBeNull();
 });
 

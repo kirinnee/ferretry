@@ -20,7 +20,7 @@ const mixOf = (pattern: RegExp): string => {
   return found?.[1] as string;
 };
 const INK = mixOf(/color:\s*color-mix\(in srgb, var\(--seg\) (\d+)%, var\(--fg\)\)/u);
-const GROUND = mixOf(/background:\s*color-mix\(in srgb, var\(--seg\) (\d+)%, var\(--surface\)\)/u);
+const GROUND = mixOf(/--card-ground:\s*color-mix\(in srgb, var\(--seg\) (\d+)%, var\(--surface\)\);\s*--card-edge/u);
 
 const mapOf = (mode: ThemeMode, id: string = palette): Map<string, string> =>
   new Map(
@@ -62,26 +62,36 @@ describe('the four segments', () => {
     expect(mapOf('dark').get('seg-based')).toBe('#d58ac0');
   });
 
-  it('draws the name into the first line of a narrow segment, in a 184 px column of its own on a wide one, 8 px apart', () => {
-    expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*float: inline-start/u);
+  it('draws a card with its own ground and a border all round, no stripe at the left; the name over the words, in a 248 px column from 640 px of the card', () => {
     expect(css).toMatch(
-      /@container \(min-width: 640px\) \{[^@]*grid-template-columns: var\(--seg-column\) minmax\(0, 1fr\)/u,
+      /\.fy-ask-part\[data-seg\],\s*\.fy-ask-need\[data-seg\] \{[^}]*container-type: inline-size[^}]*border: 1px solid[^}]*border-radius: 14px/u,
     );
-    // One variable for the column: the grid and the "More" button of a folded part use it, nothing else says a number of pixels for it.
-    expect(css).toMatch(/--seg-column: 184px/u);
-    expect(css.match(/var\(--seg-column\)/gu)).toHaveLength(2);
-    expect(css).not.toMatch(/156px/u);
-    // On a wide page the name stands on the first line of its words and a long name wraps inside its column.
-    expect(css).toMatch(/\.fy-ask-part__head \{[^}]*align-self: start/u);
-    expect(css).toMatch(/\.fy-ask-part__label \{[^}]*white-space: normal[^}]*overflow-wrap: anywhere/u);
-    expect(css).toMatch(/\.fy-ask-part\[data-seg\] \{[^}]*container-type: inline-size/u);
-    // The name is one em tall (the second line goes under it at every text size); where the words begin with a list, a table or a heading it does not float at all.
-    expect(css).toMatch(/\.fy-ask-part__box \.fy-ask-part__head \{[^}]*height: 1em/u);
+    expect(css).not.toMatch(/border-inline-start/u);
+    expect(css).toMatch(/grid-template-columns: 248px minmax\(0, 1fr\)/u);
+    expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 12px/u);
+    // The grounds counted in the drawing: dark 14 / need 17 / choices 8; light 9 / need 8 in the warning ground / choices the warning ground 45 %.
+    expect(css).toMatch(/--card-ground: color-mix\(in srgb, var\(--seg\) 14%, var\(--surface\)\)/u);
     expect(css).toMatch(
-      /:has\(\.fy-ask-part__prose :is\(ul, ol, table, pre, h1[^)]*\):first-child\)\s*\.fy-ask-part__head \{\s*float: none/u,
+      /data-seg='need'\] \{[^}]*--card-ground: color-mix\(in srgb, var\(--seg\) 17%, var\(--surface\)\)/u,
     );
-    expect(css).toMatch(/\.fy-ask-parts,\s*\[data-ask-why\] \{\s*gap: 8px/u);
+    expect(css).toMatch(
+      /data-seg='choices'\] \{[^}]*--card-ground: color-mix\(in srgb, var\(--seg\) 8%, var\(--surface\)\)/u,
+    );
+    expect(css).toMatch(/--card-ground: color-mix\(in srgb, var\(--seg\) 9%, var\(--surface\)\)/u);
+    expect(css).toMatch(/--card-ground: color-mix\(in srgb, var\(--seg\) 8%, var\(--warn-bg\)\)/u);
+    expect(css).toMatch(/--card-ground: color-mix\(in srgb, var\(--warn-bg\) 45%, var\(--surface\)\)/u);
   });
+
+  /** The ground a card has in a mode, as the sheet says it. */
+  const groundOf = (token: string, id: string, mode: ThemeMode): string => {
+    if (mode === 'dark') {
+      const pct = id === 'need' ? 17 : id === 'choices' ? 8 : GROUND;
+      return `color-mix(in srgb, var(${token}) ${pct}%, var(--surface))`;
+    }
+    if (id === 'need') return `color-mix(in srgb, var(${token}) 8%, var(--warn-bg))`;
+    if (id === 'choices') return 'color-mix(in srgb, var(--warn-bg) 45%, var(--surface))';
+    return `color-mix(in srgb, var(${token}) 9%, var(--surface))`;
+  };
 
   for (const mode of ['light', 'dark'] as const)
     for (const each of SEGMENTS)
@@ -89,7 +99,7 @@ describe('the four segments', () => {
         for (const entry of PALETTES) {
           const map = mapOf(mode, entry.id);
           map.set('seg-ink', `color-mix(in srgb, var(${each.token}) ${INK}%, var(--fg))`);
-          map.set('seg-ground', `color-mix(in srgb, var(${each.token}) ${GROUND}%, var(--surface))`);
+          map.set('seg-ground', groundOf(each.token, each.id, mode));
           const ink = resolveColour(map, 'seg-ink');
           const ground = resolveColour(map, 'seg-ground');
           const page = resolveColour(map, 'bg');
