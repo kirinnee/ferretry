@@ -167,5 +167,10 @@ export async function topicCards(
       (a.changedAt < b.changedAt ? 1 : a.changedAt > b.changedAt ? -1 : 0) ||
       idNumber(b.id) - idNumber(a.id),
   );
-  return { cards: cards.slice(0, TOPIC_CARDS_LIMIT), more: cards.length > TOPIC_CARDS_LIMIT, asOf: now };
+  return {
+    cards: cards.slice(0, TOPIC_CARDS_LIMIT),
+    more: cards.length > TOPIC_CARDS_LIMIT,
+    total: cards.length,
+    asOf: now,
+  };
 }

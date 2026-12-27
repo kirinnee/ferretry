@@ -25,8 +25,8 @@ export const TopicCardSchema = z.object({
   decisions: z.number().int().nonnegative(),
   /** The instant of the last change of the topic or of what is on it. */
   changedAt: z.string(),
-  /** The ferret that leads it, or null for a topic with none. The daemon knows only the id (names are the app's, as on the topic page): `name` is there only when a build can say it. */
-  lead: z.object({ id: z.string(), name: z.string().optional() }).nullable(),
+  /** The ferret that leads it (its id alone: the app finds the name as the topic page does), or null for a topic with none. */
+  lead: z.object({ id: z.string() }).nullable(),
 });
 export type TopicCard = z.infer<typeof TopicCardSchema>;
 
@@ -35,6 +35,8 @@ export const TopicCardsSchema = z.object({
   cards: z.array(TopicCardSchema),
   /** More topics are open than are here. */
   more: z.boolean(),
+  /** The TRUE number of open topics (after `?ferret=`), whatever the cut: the page says this number, never "200+". */
+  total: z.number().int().nonnegative(),
   asOf: z.string(),
 });
 export type TopicCards = z.infer<typeof TopicCardsSchema>;

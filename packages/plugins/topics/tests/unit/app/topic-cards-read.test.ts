@@ -30,14 +30,20 @@ const CARD = {
 
 describe('reading the cards', () => {
   test('asks the one address, with the ferret when it is wanted, and ignores a key it does not know', async () => {
-    const world = answering(() => ({ cards: [CARD], more: false, asOf: '2026-12-27T08:01:00.000Z', futureKey: 1 }));
+    const world = answering(() => ({
+      cards: [CARD],
+      more: false,
+      total: 1,
+      asOf: '2026-12-27T08:01:00.000Z',
+      futureKey: 1,
+    }));
     const read = await readTopicCards(world.client, 'my0-abc');
     expect(world.calls).toEqual([{ route: 'GET /v1/topic-cards', init: { query: { ferret: 'my0-abc' } } }]);
     expect(String(read?.cards[0]?.id)).toBe('A12');
     expect(read?.cards[0]?.waiting).toBe(2);
   });
   test('no ferret is no query', async () => {
-    const world = answering(() => ({ cards: [], more: false, asOf: 'x' }));
+    const world = answering(() => ({ cards: [], more: false, total: 0, asOf: 'x' }));
     await readTopicCards(world.client);
     expect(world.calls[0]?.init).toEqual({});
   });

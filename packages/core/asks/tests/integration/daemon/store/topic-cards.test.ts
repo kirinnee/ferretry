@@ -171,6 +171,7 @@ describe('the order, the cut and one ferret', () => {
     const read = await cards();
     expect(read.cards).toHaveLength(TOPIC_CARDS_LIMIT);
     expect(read.more).toBe(true);
+    expect(read.total).toBeGreaterThan(TOPIC_CARDS_LIMIT);
     expect(read.cards.some(card => card.id === last.id)).toBe(true);
   });
   test('time with 200 topics, ten of them full size: the first read and the second (the line is kept by id and version)', async () => {
