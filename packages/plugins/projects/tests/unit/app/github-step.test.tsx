@@ -75,7 +75,11 @@ describe('the Connect GitHub step', () => {
     expect(text).toContain('@octocat');
     expect(text).not.toContain('ghp_');
     // The same row New project picks from: a letter, the login, a tick.
-    const row = must(mounted.container.querySelector('[data-choice="github-1"]'), 'the account row');
+    const row = must(mounted.container.querySelector('[data-github-account="github-1"]'), 'the account row');
+    // Not a control: no checkbox, no radio, nothing focusable in it, and a tick that is only drawn.
+    expect(mounted.container.querySelector('[data-github-accounts] input, [data-github-accounts] button')).toBeNull();
+    expect(row.querySelector('.fy-cl__tick')).not.toBeNull();
+    expect(row.getAttribute('role')).toBeNull();
     expect(row.textContent).toContain('@octocat');
     expect(row.textContent).toContain('o');
     expect(mounted.container.querySelector('[data-github-empty]')).toBeNull();
@@ -183,10 +187,9 @@ describe('the Connect GitHub step', () => {
     await settled(mounted, c => (c.textContent ?? '').includes('@newcomer'), 'the second account');
     await press(must(mounted.container.querySelector('[data-fake-connect]'), 'the connect card again'));
     await settled(mounted, c => (c.textContent ?? '').includes('@third'), 'the third account');
-    // The rows are the ones New project picks from; here each connected account is shown ticked, none is a choice.
-    const ticks = [...mounted.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(ticks).toHaveLength(3);
-    expect(ticks.every(tick => tick.checked)).toBe(true);
+    // The look of New project's rows; here each connected account is shown with its tick, none is a choice.
+    expect(mounted.container.querySelectorAll('[data-github-account] .fy-cl__tick')).toHaveLength(3);
+    expect(mounted.container.querySelector('input[type="checkbox"]')).toBeNull();
     expect(recorder.committed).toBeNull();
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     await mounted.unmount();

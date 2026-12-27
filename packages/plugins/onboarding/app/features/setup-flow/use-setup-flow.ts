@@ -513,7 +513,8 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const offers = [...pages, ...unasked].filter(
     (step, index, all) =>
       isOffer(step.key) &&
-      !(step.key === 'projects.github' && githubRead === 'there') &&
+      // No card while the read is out (it would be drawn and go): it comes with the answer "none" or "unknown".
+      !(step.key === 'projects.github' && (githubRead === 'there' || githubRead === 'reading')) &&
       all.findIndex(other => other.key === step.key) === index &&
       !answered.has(step.key) &&
       (unsettled(step) || outcomes[step.key] === 'later' || outcomes[step.key] === 'skipped'),

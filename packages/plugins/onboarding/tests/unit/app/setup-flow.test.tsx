@@ -438,7 +438,7 @@ function setup(options: {
     readonly available?: boolean;
   }[];
   /** What `GET /v1/git-accounts` answers: the connected accounts, or `passkey` (the step-up refusal a machine gives a read it did not ask for). Default: nothing answers. */
-  readonly gitAccounts?: readonly { readonly id: string; readonly login: string }[] | 'passkey';
+  readonly gitAccounts?: readonly { readonly id: string; readonly login: string }[] | 'passkey' | 'hang';
   /** What the permission files say (`GET /v1/config/file`), by file name; a missing one is an empty file. `null` refuses the read. */
   readonly configFiles?: Record<string, string | null>;
   /** What the machine says about its tools (`GET /v1/onboarding/host-tools`): rows, or `fails` when the read is refused. */
@@ -509,6 +509,7 @@ function setup(options: {
         if (route === 'GET /v1/claude-code/update' || route === 'GET /v1/codex/update') return null;
         if (route === 'GET /v1/logins/presets') return REAL_PROVIDER_PRESET_CATALOG;
         if (route === 'GET /v1/git-accounts' && options.gitAccounts !== undefined) {
+          if (options.gitAccounts === 'hang') return new Promise(() => undefined);
           if (options.gitAccounts === 'passkey')
             throw Object.assign(new Error('passkey first'), { status: 403, code: 'grant_step_up_required' });
           return options.gitAccounts;
@@ -3746,6 +3747,15 @@ describe('steps the setup never asks (asked: false)', () => {
       await view?.unmount();
       view = undefined;
     }
+  });
+
+  it('draws no card while the account read is still out (it would show and go), and the card comes with a "none"', async () => {
+    reset();
+    const run = setup({ machines: [machine()], gitAccounts: 'hang' });
+    await reachEnd(run);
+    await settleAll();
+    expect(view?.container.querySelector('[data-flow-end]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-flow-end-offer="github"]')).toBeNull();
   });
 
   it('a page that is never drawn and remembers "unfinished" (Lessons headless) is set, not left: the heading reads "You\'re set."', async () => {

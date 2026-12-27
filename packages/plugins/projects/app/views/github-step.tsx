@@ -13,11 +13,11 @@
  * - No GitHub account at all: the card itself links to GitHub's own sign-up.
  * - Git accounts off on this machine: the page says so and the way out is still "Skip for now".
  */
-import { ChoiceList, daemonOfClient, useAppHook } from '@ferretry/app';
+import { daemonOfClient, useAppHook } from '@ferretry/app';
 import { ConfirmToSee } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { TriangleAlert } from 'lucide-react';
+import { Check, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   isProjectsConnectAccount,
@@ -81,15 +81,36 @@ export function GithubStep({ step, client, connectAccount }: GithubStepProps) {
         project, on the project&apos;s page.
       </p>
       {rows.length > 0 ? (
-        // The SAME row as New project's account pick (letter, name, tick); here every connected account is ticked and none is a choice.
-        <div data-github-accounts="">
-          <ChoiceList
-            mode="many"
-            label="Connected GitHub accounts"
-            groups={[{ id: 'accounts', label: 'Connected accounts', options: rows.map(accountOption) }]}
-            value={rows.map(account => account.id)}
-            onChange={() => undefined}
-          />
+        // The look of New project's account row (letter, name, tick), drawn as a plain list item: nothing here is a control, a screen
+        // reader hears a list of accounts, and a press changes nothing because there is nothing to press.
+        <div className="fy-cl" data-choice-list="" data-mode="static" data-github-accounts="">
+          <div className="fy-cl__groups">
+            <div className="fy-cl__group">
+              <ul className="fy-cl__list m-0 list-none p-0" aria-label="Connected GitHub accounts">
+                {rows.map(account => {
+                  const option = accountOption(account);
+                  return (
+                    <li className="fy-cl__item" key={account.id} data-github-account={account.id}>
+                      <div className="fy-cl__row" data-selected="true">
+                        <span className="fy-cl__icon" aria-hidden="true">
+                          {option.icon}
+                        </span>
+                        <span className="fy-cl__text">
+                          <span className="fy-cl__head-line">
+                            <span className="fy-cl__title">{option.title}</span>
+                          </span>
+                          <span className="fy-cl__value">{option.value}</span>
+                        </span>
+                        <span className="fy-cl__tick" aria-hidden="true">
+                          <Check size={14} strokeWidth={3} />
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
         </div>
       ) : accounts.accounts !== null ? (
         <p className="m-0 text-meta text-faint" data-github-empty="">

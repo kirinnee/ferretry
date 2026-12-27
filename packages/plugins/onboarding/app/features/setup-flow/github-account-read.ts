@@ -21,8 +21,12 @@ export function useGithubAccountRead(
   const [read, setRead] = useState<GithubAccountRead>('reading');
   // biome-ignore lint/correctness/useExhaustiveDependencies: `returns` asks again; its value is not read.
   useEffect(() => {
-    if (!active || client === undefined) {
+    if (!active) {
       setRead('reading');
+      return;
+    }
+    if (client === undefined) {
+      setRead('unknown');
       return;
     }
     let live = true;
