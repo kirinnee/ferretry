@@ -12,7 +12,7 @@ import {
 import daemon from '../../daemon/index.ts';
 import { ferretPullRoutes, prFlowLaunchParts } from '../../daemon/features/ferret/index.ts';
 import { tallyChecks } from '../../daemon/features/ferret/read.ts';
-import { scopeOfFolder } from '../../daemon/features/ferret/scope.ts';
+import { scopeOfFolder, standsIn } from '../../daemon/features/ferret/scope.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
@@ -467,12 +467,13 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
       path: '/work/demo/far',
       repos: [{ path: '.', remote: 'https://github.com/octo/far.git', provider: 'github' }],
     } as Partial<ProjectInfo>);
-    const ask = async (folder: string | undefined, projects: readonly ProjectInfo[] = [several], branch = 'feat/x') => {
+    const ask = async (folder: string | undefined, projects: readonly ProjectInfo[] = [several], own = '/work/demo') => {
+      const branch = 'feat/x';
       const github = new FakeGithub();
       github.rate(5000, NOW_SEC + 3000);
       seed(github, []);
       github.set(listPath('main'), []);
-      const host = await boot(github, projects, '/work/demo');
+      const host = await boot(github, projects, own);
       const query = { branch, ...(folder === undefined ? {} : { folder }) };
       const answer = await host.request('GET', path('f1'), { query, as: owner() });
       return answer.status === 200 ? FerretPullSchema.parse(answer.json()) : answer.status;
@@ -486,6 +487,20 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
       });
       // The strip on the screen names no folder: its sentence is as it was.
       expect(await ask(undefined)).toMatchObject({ why: 'no-repo', message: FERRET_PULL_WORDS['no-repo'] });
+    });
+
+    test('a neighbour repository of the same project is not lent: only what lies in its own folder counts', async () => {
+      expect(await ask('/work/demo/tool', [several], '/work/demo/demo')).toMatchObject({ repo: { name: 'demo' } });
+      for (const [folder, inside] of [
+        ['/w/a', true],
+        ['/w/a/b/', true],
+        ['/w', false],
+        ['/w/ab', false],
+        ['/w/a/../b', false],
+        ['/w/a/./b', false],
+        ['/w/a//b', false],
+      ] as const)
+        expect(standsIn('/w/a', folder), folder).toBe(inside);
     });
 
     test('a folder outside its own, one of another project, or one that is no plain path counts for nothing', async () => {
