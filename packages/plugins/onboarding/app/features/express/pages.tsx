@@ -241,7 +241,7 @@ export function HavePage({
           <Go
             id="else"
             title="Something else"
-            line="Your own address, Ollama, Copilot, Vercel and more"
+            line="OpenCode, Ferretry Free, Ferretry Strict, Ollama, Copilot and more"
             onPress={onElse}
           />
         </section>

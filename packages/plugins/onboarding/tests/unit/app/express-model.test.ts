@@ -37,7 +37,7 @@ describe('the four tiles of "What do you have?"', () => {
     expect(TILES.map(tile => tile.line).slice(2)).toEqual(['Google account, runs Antigravity', 'Kiro account']);
   });
   it('say only the coding agents Express really runs a key in; a Mistral key ends with Codex, not Claude Code', () => {
-    expect(KEYS_RUN_LINE).toBe('Runs in Claude Code or Codex, depending on the key. We pick one that fits.');
+    expect(KEYS_RUN_LINE).toBe('Runs in Claude Code or Codex. We pick one that fits.');
     expect(have('mistral').tools).toEqual(['codex']);
     expect(have('glm').tools[0]).toBe('claude-code');
   });
