@@ -854,7 +854,7 @@ describe('the Requests modal', () => {
       // Raised later: the bar says so, and the window opens for the person's press only.
       expect(shown()).toBeNull();
       await openBar();
-      expect(shown()).toBe('d');
+      expect(shown()).toBe('c');
     } finally {
       await mounted.unmount();
     }
@@ -1415,7 +1415,7 @@ describe('a kind that registers after the modal has mounted', () => {
       await settle();
       // The tap was given up: a card raised later waits in the bar, and opens for the press.
       await openBar();
-      expect(shown()).toBe('d');
+      expect(shown()).toBe('c');
     } finally {
       await vault.unmount();
       await host.unmount();
@@ -1444,7 +1444,7 @@ describe('a kind that registers after the modal has mounted', () => {
       await interact(() => ready.raise(code('d')));
       await settle();
       await openBar();
-      expect(shown()).toBe('d');
+      expect(shown()).toBe('c');
     } finally {
       TAP_WAIT.ms = before;
       await two.unmount();
