@@ -182,9 +182,8 @@ describe('SignInRuns: the card after a press', () => {
     const run = await open(t);
     const pending = run.step(step('login'));
     await flush();
-    const first = press(t, FERRET, run, { username: NAME, password: SECRET });
-    await first;
-    await flush();
+    await press(t, FERRET, run, { username: NAME, password: SECRET });
+    // Read the moment the press is answered: the card the app reads then already says typing.
     const [request] = await t.service.list(HOST, FERRET);
     const second = await refusedWith(press(t, FERRET, run, { username: NAME, password: SECRET }));
 
