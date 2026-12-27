@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readLiveDocument, writeMdComposePref } from '@ferretry/app';
 import { ensureDom, interact, mount, must, runAsync } from '@ferretry/app/testing';
 import { Composer } from '../../../../app/composer/composer.tsx';
+import { keepWords } from '../../../../app/composer/keep-words.ts';
 import { daemonConnection, daemonFerretScope } from '../../../../app/composer/seam.ts';
 import { DaemonDraftStore, type DraftStorage } from '../../../../app/composer/drafts.ts';
 import { MemoryOutboxBackend, type OutboxSender } from '../../../../app/composer/send-outbox.ts';
@@ -368,6 +369,47 @@ describe('the composer drawn again right after a key (F8188)', () => {
 
     // Assert — the newer words stay in the box.
     expect(second.shown()).toBe('. and newer words');
+    await second.unmount();
+    outbox.stop();
+  });
+});
+
+describe('words that arrive while no box is drawn (a dictation that outlived its box)', () => {
+  test('are in the box when it is drawn again, after the machine has said its draft: nothing older takes their place', async () => {
+    // Arrange — the person typed with the signal up (the machine has "Please add"), then the box went (a sign was pressed).
+    const machine = new Machine();
+    const { drafts, scope, outbox, draw } = await setup(socketOf(machine.open));
+    const first = await draw();
+    await first.type('Please add');
+    expect(machine.text).toBe('Please add');
+    await first.unmount();
+
+    // Act — the take finishes while NO box is there; then the item is opened again, and the machine greets it with its older draft.
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+    await settle();
+
+    // Assert — the words stand in the box, once, behind what was typed.
+    expect(second.shown()).toBe('Please add the second form');
+    expect(machine.text).toBe('Please add the second form');
+    expect(drafts.load(scope)).toBe('Please add the second form');
+    await second.unmount();
+    outbox.stop();
+  });
+
+  test('without a signal too: the words stand behind the typed words', async () => {
+    // Arrange
+    const { drafts, scope, outbox, draw } = await setup();
+    const first = await draw();
+    await first.type('Please add');
+    await first.unmount();
+
+    // Act
+    keepWords(drafts, scope, 'the second form');
+    const second = await draw();
+
+    // Assert
+    expect(second.shown()).toBe('Please add the second form');
     await second.unmount();
     outbox.stop();
   });

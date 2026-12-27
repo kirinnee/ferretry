@@ -83,6 +83,7 @@ import {
   waitingMessages,
 } from './instant-send.ts';
 import { useSendOutbox } from './send-outbox-wiring.ts';
+import { useLateWords } from './keep-words.ts';
 import { useSavedDraft } from './use-saved-draft.ts';
 import { useShownBox } from './use-shown-box.ts';
 import { useViewerImages } from './use-viewer-images.ts';
@@ -669,6 +670,7 @@ export function Composer({
       };
     },
   });
+  useLateWords(scope, draft, setDraft, shared.live);
   const typingHint = sharedDraftTypingHint(shared.typing);
   /** The files and place, shared the same way: this device's, the others', and their uploads in progress. */
   const sharedItems = useSharedComposerItems({ client, scope, shared, attachments, location, setLocation });
