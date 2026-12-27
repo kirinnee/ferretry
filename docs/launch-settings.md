@@ -45,6 +45,9 @@ held or being written, an options change, or an approved extension call (it runs
 sentence "The agent is in the middle of a turn. Try again when this turn has ended.", as a model change is, and `setOptions` reads the
 same function. A runner that cannot answer is NOT free: it refuses. An agent nothing runs is not in anybody's way. A force press says
 that what the agent was in the middle of is lost.
+An agent that runs in a **pane** (Copilot by default; Kiro, Antigravity and OpenCode when their channel is the pane) has no
+`quiet`: its runner is read once (`look`), and only a prompt with nothing working, no permission question, no dialog and no request is
+at rest; a look that answers nothing or fails refuses ("could not look" is never "free").
 
 Speed (fast) is not offered for these agents, and the app shows no control for it. Claude and Codex keep their pane switch unchanged.
 

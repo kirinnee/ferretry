@@ -1,3 +1,4 @@
+import { agentStateOf } from '../lib/moves/agent-state.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -117,10 +118,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           const ferret = id as unknown as FerretId;
           const record = registry.get(ferret);
           if (record?.handle === undefined) return 'gone';
-          const runner = runnerOf(ferret);
-          // A runner that cannot say is NOT "free". One with nothing live behind the handle has no agent to hurt.
-          if (runner?.quiet === undefined) return 'unanswered';
-          return (await runner.quiet(record.handle as RunnerHandle, ferret)) ?? 'gone';
+          return await agentStateOf(runnerOf(ferret), record.handle as RunnerHandle, ferret);
         },
         // No tool names are read from the transcript yet, so an open tool is classified unknown and the gate refuses on it
         // (the fail-closed answer a session with no transcript always gave).
