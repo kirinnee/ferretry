@@ -127,7 +127,7 @@ export function MachineStopPage({
         </h1>
         <p className="fy-stop__why">{stop.why}</p>
         {stop.next === undefined ? null : <p className="fy-stop__why">{stop.next}</p>}
-        {hold.view.door?.can === 'press' ? <UpdateNow hold={hold} /> : null}
+        {hold.view.door?.can === 'press' ? <UpdateNow hold={hold} onStopPage /> : null}
         {hold.view.door?.can === 'press' && sendsToTerminal(hold.view) ? (
           <CommandRow command={UPDATE_DAEMON_COMMAND} label="Copy command" write={write} />
         ) : null}
