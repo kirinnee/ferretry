@@ -238,12 +238,12 @@ export class HeldAgentChild implements AgentPeer {
     this.#write(encodeNotification(method, params));
   }
 
-  respond(id: string | number, result: unknown): void {
-    this.#write(encodeResult(id, result));
+  respond(id: string | number, result: unknown): boolean {
+    return this.#write(encodeResult(id, result));
   }
 
-  respondError(id: string | number, code: number, message: string): void {
-    this.#write(encodeError(id, code, message));
+  respondError(id: string | number, code: number, message: string): boolean {
+    return this.#write(encodeError(id, code, message));
   }
 
   /**

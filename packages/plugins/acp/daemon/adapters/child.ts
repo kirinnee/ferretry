@@ -54,8 +54,9 @@ export interface AgentPeer {
     settled?: (result: Result<unknown, RpcFailure>) => void,
   ): Promise<Result<unknown, RpcFailure>>;
   notify(method: string, params: unknown): void;
-  respond(id: string | number, result: unknown): void;
-  respondError(id: string | number, code: number, message: string): void;
+  /** Whether the line was WRITTEN: an answer that was not written is not given. */
+  respond(id: string | number, result: unknown): boolean;
+  respondError(id: string | number, code: number, message: string): boolean;
   kill(signal: 'SIGTERM' | 'SIGKILL'): void;
   sweepGroup(): void;
 }
@@ -129,12 +130,12 @@ export class AgentChild implements AgentPeer {
     this.#write(encodeNotification(method, params));
   }
 
-  respond(id: string | number, result: unknown): void {
-    this.#write(encodeResult(id, result));
+  respond(id: string | number, result: unknown): boolean {
+    return this.#write(encodeResult(id, result));
   }
 
-  respondError(id: string | number, code: number, message: string): void {
-    this.#write(encodeError(id, code, message));
+  respondError(id: string | number, code: number, message: string): boolean {
+    return this.#write(encodeError(id, code, message));
   }
 
   /**
