@@ -5,6 +5,7 @@
 import type { Word } from '@ferretry/kernel/contract';
 
 export * from './config.ts';
+export * from './copy.ts';
 export * from './endpoints.ts';
 export * from './backup.ts';
 export * from './files.ts';

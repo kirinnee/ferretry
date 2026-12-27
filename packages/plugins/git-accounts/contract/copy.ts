@@ -1,0 +1,93 @@
+/**
+ * A person's press of "copy these repositories". The daemon owns placement, addresses and the picked account's project key.
+ * These jobs live in memory only; repository names never enter a job log or a saved job. Refreshing the page reads them here.
+ */
+import { endpoint, endpoints } from '@ferretry/kernel/contract';
+import { z } from 'zod';
+import { GIT_COPY_MAX_QUEUED, GitPlacementRequestSchema, GitPlacementSchema } from './placement.ts';
+
+/**
+ * The words of every state, in one place, so the page and the daemon say the same sentence. Plain sentences: no stack, no address,
+ * no key. `place` is a folder path the daemon built (shown as is). The daemon fills `GitCopyJob.words` with these or with a more
+ * specific plain reason (a refused key names the account; a taken name names the folder).
+ */
+export const GIT_COPY_WORDS = {
+  next: `Next. Copies run one at a time, at most ${GIT_COPY_MAX_QUEUED} for each project.`,
+  copying: 'Copying. Do not work in this folder until the copy is done.',
+  here: 'The repository is here.',
+  cancelled: 'Cancelled.',
+  incomplete: 'The repository is in the folder, but not all files are.',
+  /** After a daemon restart nothing is shown as copying: the part folder is named, never deleted; Try again starts new. */
+  halfCopied: (place: string): string => `Half copied in ${place}. Try again starts new.`,
+  /** A failure or Cancel where the part folder could not be removed: it is named, never shown as here. */
+  leftover: (place: string): string => `A part of the copy is left in ${place}. Nothing else was changed.`,
+  /** The account is still linked after copies failed or were cancelled; it is never taken off in silence. */
+  stillLinked: (login: string): string =>
+    `The account @${login} is still linked to this project. You can take it off in the project's settings.`,
+  /** A refused key or a removed account stops every copy still waiting. */
+  restStopped: (login: string): string =>
+    `@${login} can no longer be used, so the copies still waiting were not started.`,
+} as const;
+
+/** The 409 of a copy press whose placement changed since it was shown: `extra.placement` carries the new `GitPlacement`. */
+export const GIT_COPY_CODES = { placementChanged: 'placement_changed' } as const;
+
+export const GitCopyRequestSchema = GitPlacementRequestSchema.safeExtend({
+  /** The exact answer shown before the press. A changed destination answers 409 with the new `extra.placement`. */
+  placement: GitPlacementSchema,
+});
+export type GitCopyRequest = z.infer<typeof GitCopyRequestSchema>;
+
+export const GitCopyJobSchema = z.strictObject({
+  id: z.uuid(),
+  repositoryId: z.number().int().positive(),
+  /**
+   * next: "Next. Copies run one at a time, at most 100 per project."
+   * copying: "Copying. Do not work in this folder until the copy is done."
+   * here: "The repository is here." (Only after the copy and the project's repository row both stand.)
+   * not-copied: a plain reason; one failure does not stop the other copies, a refused key or removed account does.
+   * cancelled: "Cancelled." A leftover that could not be removed is named in `words`, never shown as here.
+   * incomplete: "The repository is in the folder, but not all files are." Missing and differing names are told apart.
+   * After a restart nothing is shown as copying: "Half copied in <place>. Try again starts new." An interrupted straight-in
+   * write says what is missing instead; Try again writes only missing files, using read-tree and checkout-index without force.
+   */
+  state: z.enum(['next', 'copying', 'here', 'not-copied', 'cancelled', 'incomplete']),
+  path: z.string().max(4096).optional(),
+  /** A sentence for the page to show as it stands: no stack, address, token or key material. */
+  words: z.string().min(1).max(4096),
+  /** A bounded percentage when Git reports one; absent rather than an invented number. */
+  progress: z.number().int().min(0).max(100).optional(),
+});
+export type GitCopyJob = z.infer<typeof GitCopyJobSchema>;
+
+export const GitCopyAnswerSchema = z.strictObject({
+  project: z.string().min(1).max(200),
+  jobs: z.array(GitCopyJobSchema).max(GIT_COPY_MAX_QUEUED),
+  /** Also says when an existing project's account remains linked after failures, with how to take it off. */
+  words: z.string().min(1).max(1000),
+});
+export type GitCopyAnswer = z.infer<typeof GitCopyAnswerSchema>;
+
+/** All four are PERSON routes, noStore; reads need the folder gate too, writes need clone + account-link rights before linking. */
+export const GitCopyEndpoints = endpoints({
+  placement: endpoint('POST /v1/git-accounts/:id/repositories/placement', {
+    request: GitPlacementRequestSchema,
+    response: GitPlacementSchema,
+    maxBytes: 16 * 1024,
+    names: { id: 'account id' },
+  }),
+  copy: endpoint('POST /v1/git-accounts/:id/repositories/copy', {
+    request: GitCopyRequestSchema,
+    response: GitCopyAnswerSchema,
+    maxBytes: 1024 * 1024,
+    names: { id: 'account id' },
+  }),
+  read: endpoint('GET /v1/git-accounts/:id/repositories/copy', {
+    response: GitCopyAnswerSchema,
+    names: { id: 'account id' },
+  }),
+  cancel: endpoint('DELETE /v1/git-accounts/:id/repositories/copy/:job', {
+    response: GitCopyJobSchema,
+    names: { id: 'account id', job: 'copy job id' },
+  }),
+});
