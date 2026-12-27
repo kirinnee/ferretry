@@ -201,9 +201,10 @@ describe('every door waits for its own ferret', () => {
     slow.hold();
     const next = w.restarted();
     next.boot();
-    await next.stop(handle, 'now', FERRET);
-    expect(await pipes.alive(FERRET)).toBe(false);
+    const stopping = next.stop(handle, 'now', FERRET);
     slow.release();
+    await stopping;
+    expect(await pipes.alive(FERRET)).toBe(false);
   });
 
   test('one slow join holds no other ferret', async () => {
