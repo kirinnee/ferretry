@@ -8,6 +8,7 @@ import {
 import { FerretPullEndpoints, type FerretPull } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { branchOfFolder } from './branch.ts';
+import { projectLines } from './project-lines.ts';
 import { logCommand, statusLines } from './render.ts';
 
 const OK = 0;
@@ -24,24 +25,30 @@ const wantsJson = (invocation: VerbInvocation): boolean => invocation.options.js
 export function prVerbs(context: CliContext<typeof manifest>): {
   readonly 'pr status': VerbHandler;
   readonly 'pr logs': VerbHandler;
+  readonly 'project status': VerbHandler;
 } {
   const { io } = context;
   const pulls = endpointsClient(FerretPullEndpoints, context.client);
 
+  /** This ferret's id, or `undefined` after saying that this is no ferret. */
+  const self = (verb: string): string | undefined => {
+    const ferret = context.env?.['FY_SESSION_ID'];
+    if (ferret !== undefined && ferret !== '') return ferret;
+    io.err(`fy ${verb} works from inside a ferret: this terminal is not one.\n`);
+    return undefined;
+  };
+
   /** The answer for THIS ferret's folder, or `undefined` after saying why not. */
   const read = async (): Promise<FerretPull | undefined> => {
-    const ferret = context.env?.['FY_SESSION_ID'];
+    const ferret = self('pr');
     const cwd = context.env?.['PWD'];
-    if (ferret === undefined || ferret === '') {
-      io.err('fy pr works from inside a ferret: this terminal is not one.\n');
-      return undefined;
-    }
+    if (ferret === undefined) return undefined;
     if (cwd === undefined || !cwd.startsWith('/')) {
       io.err('Ferretry could not tell which folder you are in.\n');
       return undefined;
     }
     const branch = await branchOfFolder(cwd, context);
-    return await pulls.forFerret({ params: { ferret }, ...(branch === undefined ? {} : { query: { branch } }) });
+    return await pulls.forFerret({ params: { ferret }, query: { folder: cwd, ...(branch === undefined ? {} : { branch }) } });
   };
 
   return {
@@ -50,6 +57,15 @@ export function prVerbs(context: CliContext<typeof manifest>): {
       if (answer === undefined) return FAILED;
       if (wantsJson(invocation)) io.out(`${JSON.stringify(answer, null, 2)}\n`);
       else io.out(`${statusLines(answer).join('\n')}\n`);
+      return answer.outcome === 'unavailable' ? FAILED : OK;
+    },
+
+    'project status': async invocation => {
+      const ferret = self('project status');
+      if (ferret === undefined) return FAILED;
+      const answer = await pulls.projectForFerret({ params: { ferret } });
+      if (wantsJson(invocation)) io.out(`${JSON.stringify(answer, null, 2)}\n`);
+      else io.out(`${projectLines(answer).join('\n')}\n`);
       return answer.outcome === 'unavailable' ? FAILED : OK;
     },
 

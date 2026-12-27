@@ -44,7 +44,7 @@ const rawPull = (number: number, over: Record<string, unknown> = {}) => ({
 function serve(github: FakeGithub, repo: string, list: unknown[], checks: unknown[] = []): void {
   const base = `/repos/octo/${repo}`;
   github.set(LIST(repo), list);
-  github.set(`${base}/actions/runs?per_page=20`, { workflow_runs: [] });
+  github.set(`${base}/actions/runs?per_page=30`, { workflow_runs: [] });
   for (const pull of list as { number: number; head: { sha: string } }[]) {
     github.set(`${base}/commits/${pull.head.sha}/check-runs?per_page=100`, { check_runs: checks });
     github.set(`${base}/actions/runs?head_sha=${pull.head.sha}&per_page=50`, { workflow_runs: [] });
@@ -186,7 +186,7 @@ describe('finding 4: CI with no open PR is hot', () => {
     const github = new FakeGithub();
     serve(github, 'a', []);
     const active = { workflow_runs: [{ id: 5, name: 'ci', status: 'in_progress', conclusion: null }] };
-    github.set('/repos/octo/a/actions/runs?per_page=20', active);
+    github.set('/repos/octo/a/actions/runs?per_page=30', active);
     const t = await boot(github, { projects: [project(P1, ['a'])] });
     await t.pass();
     expect(lists(github, 'a')).toBe(1);
@@ -195,7 +195,7 @@ describe('finding 4: CI with no open PR is hot', () => {
     await t.pass(20_000);
     expect(lists(github, 'a')).toBe(3);
     // The run ends: the next look sees none, and the repository goes back to its 5 minutes.
-    github.set('/repos/octo/a/actions/runs?per_page=20', {
+    github.set('/repos/octo/a/actions/runs?per_page=30', {
       workflow_runs: [{ id: 5, name: 'ci', status: 'completed', conclusion: 'success' }],
     });
     await t.pass(20_000);
