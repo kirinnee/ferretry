@@ -8769,6 +8769,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/waited",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/ferrets/auto-preview",
       "minimum": "operator",
       "caller": "any",

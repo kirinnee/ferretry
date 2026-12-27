@@ -5,6 +5,7 @@
  * name), and two parts added at once merge without a conflict. A part owns its members (each `Harness` member lives in
  * exactly one part); `codex-harness.ts` composes them and a unit test pins member -> part.
  */
+export * as background from './background.ts';
 export * as conversation from './conversation.ts';
 export * as credentials from './credentials.ts';
 export * as deliver from './deliver.ts';
