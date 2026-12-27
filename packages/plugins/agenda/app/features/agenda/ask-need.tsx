@@ -66,7 +66,7 @@ export interface AskNeedProps {
   readonly note?: ReactNode;
   /** A notice asks nothing: no "What I need from you" heading, only what it offers (Got it). */
   readonly asksNothing?: boolean;
-  /** A program asks: what follows the answer stands INSIDE this card, before the buttons (its facts stand in the children, after the need's words). */
+  /** A program asks: what follows the answer stands INSIDE this card, before any form and button (the page puts it in the children after the facts), not under the card. */
   readonly afterInside?: boolean;
 }
 
@@ -165,7 +165,6 @@ export function AskNeed({
       >
         <NeedFrame card={card}>
           {children}
-          {afterInside && after !== undefined ? <AfterLine words={after} /> : null}
           {owned}
           {said ? (
             <ul className="fy-ask-said" data-ask-said="">

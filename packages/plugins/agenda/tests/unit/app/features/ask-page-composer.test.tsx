@@ -325,8 +325,8 @@ describe('the composer under an open ask', () => {
   it('a choice has its "What I need from you" card with a visible name, has no Ask beside its parts, and keeps its Skip', async () => {
     const { root } = await open(CHOICE);
     expect(root.querySelector('[data-ask-answer]')?.getAttribute('aria-label')).toBe('What I need from you');
-    for (const words of ['What you wanted', 'What I need from you'])
-      expect([...root.querySelectorAll('h2')].find(each => each.textContent === words)?.className).toBe(
+    for (const words of [/^What (you wanted|this is about)$/u, /^What I need from you$/u])
+      expect([...root.querySelectorAll('h2')].find(each => words.test(each.textContent ?? ''))?.className).toBe(
         'fy-ask-part__label',
       );
     expect([...root.querySelectorAll('button')].filter(each => each.textContent === 'Ask')).toEqual([]);

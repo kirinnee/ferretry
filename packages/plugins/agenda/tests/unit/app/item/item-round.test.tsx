@@ -167,9 +167,9 @@ describe('an item on the ask page', () => {
     expect(order(root).slice(0, 5)).toEqual([
       'What I need from you',
       'answers',
+      'What happens after your answer',
       'What you wanted',
       'Where we are',
-      'Links',
     ]);
     const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
     for (const below of ['[data-agenda-tasks]', '[role="tablist"]'])

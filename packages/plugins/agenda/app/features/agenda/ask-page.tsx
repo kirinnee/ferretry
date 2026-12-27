@@ -113,7 +113,7 @@ import {
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
 import { DockAnswers, MOST_IN_DOCK } from './dock-answers.tsx';
-import { type AskChoice, AskNeed } from './ask-need.tsx';
+import { AfterLine, type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound, ItemRoundAsk } from './item/item-round.tsx';
@@ -1613,6 +1613,7 @@ export function AskPage({
                     />
                   </div>
                 ) : null}
+                {program && after !== undefined && !itemAnswers ? <AfterLine words={after} /> : null}
                 {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
                 {olderForm.state === 'reading' ? (
                   <p className="fy-ask-page__line" data-ask-form-reading="" role="status">
@@ -1709,6 +1710,15 @@ export function AskPage({
                 <AgendaRoundRest daemon={daemon} id={id} round={readyRound} words={once} />
               </ItemRound>
             )}
+            {readyRound !== undefined || once.background === undefined ? null : (
+              <AskSection
+                allows={allows}
+                docKey={`agenda:${id}:context`}
+                label="Background"
+                part="background"
+                text={once.background}
+              />
+            )}
             {(readyRound === undefined
               ? where.filter(tab => !repeats(tab.body, [title, once.about, once.need]))
               : where
@@ -1722,15 +1732,6 @@ export function AskPage({
                 text={tab.body}
               />
             ))}
-            {readyRound !== undefined || once.background === undefined ? null : (
-              <AskSection
-                allows={allows}
-                docKey={`agenda:${id}:context`}
-                label="Background"
-                part="background"
-                text={once.background}
-              />
-            )}
             {given.map(tab => (
               <AskSection
                 docKey={`agenda:${id}:tab:${tab.name}`}
