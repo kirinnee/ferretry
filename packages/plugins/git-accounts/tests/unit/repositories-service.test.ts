@@ -12,6 +12,7 @@ import {
   type GitApiAnswer,
   type GitApiCall,
 } from '../../contract/index.ts';
+import { forgeFor } from '../../daemon/forges/index.ts';
 import { REPOSITORY_REFRESH_MIN_MS, RepositoryService } from '../../daemon/features/repositories/service.ts';
 
 const ANNA = 'github-1' as GitAccountId;
@@ -445,5 +446,111 @@ describe('search', () => {
     await expect(w.service.search(ANNA, 'a b')).rejects.toThrow('letters, digits');
     await expect(w.service.search(ANNA, 'org:evil')).rejects.toThrow('letters, digits');
     expect(w.calls).toEqual([]);
+  });
+});
+
+describe('rows that two reviewers asked for', () => {
+  test('a push between page 1 and page 2 moves one row onto the next page: it still stands ONCE', async () => {
+    const all = many(150);
+    const w = world({
+      override: call => {
+        const page = Number(/page=([0-9]+)/u.exec(call.path)?.[1] ?? '0');
+        if (page === 1) return { status: 200, body: all.slice(0, 100), headers: { link: '<x>; rel="next"' } };
+        if (page === 2) return { status: 200, body: all.slice(99), headers: {} };
+        return undefined;
+      },
+    });
+    const list = await w.service.read(ANNA);
+    expect(list.repositories).toHaveLength(150);
+    expect(new Set(list.repositories.map(r => r.id)).size).toBe(150);
+  });
+
+  test('a slow read, a new sign-in, a new ask: the whole new list, not the old read and no 409', async () => {
+    let second: Promise<unknown> = Promise.resolve();
+    let started = false;
+    const w = world({
+      repos: many(3),
+      override: call => {
+        if (!started && call.path.startsWith('/user/repos')) {
+          started = true;
+          w.signInAgain(ANNA);
+          second = w.service.read(ANNA).catch(error => error);
+        }
+        return undefined;
+      },
+    });
+    await expect(w.service.read(ANNA)).rejects.toThrow('signed in again');
+    const fresh = (await second) as { repositories: unknown[] };
+    expect(fresh.repositories).toHaveLength(3);
+    expect((await w.service.read(ANNA)).repositories).toHaveLength(3);
+  });
+
+  test('the account removed while GitHub is read is "no such Git account", not "GitHub did not answer"', async () => {
+    const w = world({
+      repos: many(2),
+      override: call => {
+        if (call.path.startsWith('/user/repos')) {
+          w.forget(ANNA);
+          return new Error('socket closed');
+        }
+        return undefined;
+      },
+    });
+    await expect(w.service.read(ANNA)).rejects.toThrow('no such Git account');
+  });
+
+  test('organisations that could not be read are said, never an empty "none"', async () => {
+    const w = world({
+      repos: many(2),
+      override: call => (call.path.startsWith('/user/orgs') ? { status: 502, body: {}, headers: {} } : undefined),
+    });
+    const list = await w.service.read(ANNA);
+    expect(list.organisations).toEqual([]);
+    expect(list.problem?.words).toContain('organisations of this account could not be read');
+  });
+
+  test('a list cut by the limit says "search for them" for an organisation with none shown', async () => {
+    const w = world({ repos: many(1200), orgs: ['acme'] });
+    const list = await w.service.read(ANNA);
+    expect(list.organisations[0]?.words).toBe("None of acme's among the first 1,000; search for them.");
+  });
+
+  test('search beyond the limit is never complete, also when GitHub says it found everything', async () => {
+    const w = world({
+      repos: many(1200),
+      search: () => ({ status: 200, body: { total_count: 0, items: [] }, headers: {} }),
+    });
+    const hits = await w.service.search(ANNA, 'nothing');
+    expect(hits.complete).toBe(false);
+    expect(hits.incompleteBecause).toBe('limit');
+  });
+
+  test("the first page, the organisation call and a search with ten long organisation names all pass the api's own rules", async () => {
+    const forge = forgeFor('github');
+    const refused: string[] = [];
+    const check = (call: GitApiCall): void => {
+      const at = call.path.search(/[?#]/u);
+      const path = at < 0 ? call.path : call.path.slice(0, at);
+      const query = at < 0 ? '' : call.path.slice(at);
+      const rules = forge.apiRules[call.method] ?? [];
+      if (!rules.some(rule => rule.test(path)) || (query !== '' && !forge.apiQuery.test(query)))
+        refused.push(call.path);
+    };
+    const longNames = Array.from({ length: 12 }, (_, i) =>
+      `${'organisation-with-a-long-name-'.slice(0, 28)}${i}`.padEnd(39, 'x').slice(0, 39),
+    );
+    const w = world({
+      repos: many(1200),
+      orgs: longNames,
+      override: call => {
+        check(call);
+        return undefined;
+      },
+      search: () => ({ status: 200, body: { total_count: 0, items: [] }, headers: {} }),
+    });
+    await w.service.search(ANNA, 'a'.repeat(64));
+    expect(refused).toEqual([]);
+    expect(w.calls.some(call => call.path.startsWith('/search/repositories'))).toBe(true);
+    expect(w.calls.every(call => call.path.length <= 1024)).toBe(true);
   });
 });

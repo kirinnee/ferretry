@@ -30,7 +30,13 @@ export const REPOSITORY_REFRESH_MIN_MS = 10_000;
 const HELD_ACCOUNTS = 20;
 /** A search names at most this many organisations (the query stays short). */
 const SEARCH_ORGANISATIONS = 10;
+/** Said when GitHub's list of organisations could not be read, so "none" and "not read" never look alike. */
+const NO_ORGANISATIONS = ' The organisations of this account could not be read.';
 const GITHUB_NAME = /^[A-Za-z0-9._-]{1,100}$/u;
+/** A user or organisation login on GitHub: at most 39 letters, digits and hyphens. */
+const GITHUB_LOGIN = /^[A-Za-z0-9-]{1,39}$/u;
+/** The api accepts a query of at most 1,024 characters; the search stays well inside it, leaving organisations out (never complete) rather than being refused. */
+const SEARCH_PATH_MAX = 960;
 
 export interface RepositoryDeps {
   readonly accounts: {
@@ -102,16 +108,21 @@ export class RepositoryService {
   async search(id: GitAccountId, words: string): Promise<GitRepositoryList> {
     if (!GIT_REPOSITORY_SEARCH_PATTERN.test(words))
       throw new ApiError(400, 'a search is letters, digits and . _ - only', GIT_ACCOUNT_CODES.invalidRequest);
+    const epoch = this.deps.accounts.signInEpoch(id);
     const list = await this.read(id);
     const needle = words.toLowerCase();
     const local = list.repositories.filter(row => `${row.owner}/${row.name}`.toLowerCase().includes(needle));
     if (list.complete) return { ...list, repositories: local, search: true };
     const account = await this.#account(id);
-    const epoch = this.deps.accounts.signInEpoch(id);
-    const logins = list.organisations.map(org => org.login).filter(login => GITHUB_NAME.test(login));
-    const query = [`${words} in:name fork:true`, `user:${account.login}`]
-      .concat(logins.slice(0, SEARCH_ORGANISATIONS).map(login => `org:${login}`))
-      .join(' ');
+    const logins = list.organisations.map(org => org.login).filter(login => GITHUB_LOGIN.test(login));
+    const ownLogin = GITHUB_LOGIN.test(account.login) ? [`user:${account.login}`] : [];
+    const base = [`${words} in:name fork:true`, ...ownLogin];
+    const fits = (parts: readonly string[]): boolean =>
+      `/search/repositories?q=${encodeURIComponent(parts.join(' '))}&per_page=${PAGE}`.length <= SEARCH_PATH_MAX;
+    const asked = [...base];
+    for (const login of logins.slice(0, SEARCH_ORGANISATIONS))
+      if (fits([...asked, `org:${login}`])) asked.push(`org:${login}`);
+    const query = asked.join(' ');
     const searchFor = (q: string): GitApiCall => ({
       method: 'GET',
       path: `/search/repositories?q=${encodeURIComponent(q)}&per_page=${PAGE}`,
@@ -120,7 +131,7 @@ export class RepositoryService {
     // GitHub answers 422 when a `user:` or `org:` in the question is something this sign-in may not search (its page is not explicit for several
     // organisations at once): ask once more about the person alone, so one closed organisation cannot make every search fail.
     if (answer.answer?.status === 422)
-      answer = await this.#ask(id, searchFor(`${words} in:name fork:true user:${account.login}`));
+      answer = await this.#ask(id, searchFor([`${words} in:name fork:true`, ...ownLogin].join(' ')));
     const failure = answer.failure ?? this.#failureOf(answer.answer, account.login);
     if (failure !== undefined) {
       return {
@@ -298,8 +309,13 @@ export class RepositoryService {
               ...(problem.until === undefined ? {} : { until: problem.until }),
             },
           }
-        : skipped > 0
-          ? { problem: { kind: 'partial' as const, words: oddWords(skipped).trim() } }
+        : skipped > 0 || !organisationsRead.read
+          ? {
+              problem: {
+                kind: 'partial' as const,
+                words: (oddWords(skipped) + (organisationsRead.read ? '' : NO_ORGANISATIONS)).trim(),
+              },
+            }
           : {}),
     };
     return list;
@@ -333,16 +349,16 @@ export class RepositoryService {
   }
 
   /** The account's organisations (one page of GitHub's list); a failure here says nothing about them rather than guessing. */
-  async #organisations(id: GitAccountId): Promise<string[]> {
+  async #organisations(id: GitAccountId): Promise<{ logins: string[]; read: boolean }> {
     const got = await this.#ask(id, { method: 'GET', path: `/user/orgs?per_page=${PAGE}` });
     const body = got.answer?.status === 200 ? got.answer.body : undefined;
-    if (!Array.isArray(body)) return [];
+    if (!Array.isArray(body)) return { logins: [], read: false };
     const logins: string[] = [];
     for (const item of body) {
       const org = OrganisationSchema.safeParse(item);
-      if (org.success && GITHUB_NAME.test(org.data.login)) logins.push(org.data.login);
+      if (org.success && GITHUB_LOGIN.test(org.data.login)) logins.push(org.data.login);
     }
-    return logins.slice(0, 100);
+    return { logins: logins.slice(0, 100), read: true };
   }
 
   /** Judged row by row: an odd row is left out and counted, it never fails the list. */
@@ -461,6 +477,7 @@ function sorted(rows: readonly GitRepository[]): GitRepository[] {
 function organisationRows(
   logins: readonly string[],
   rows: readonly GitRepository[],
+  complete: boolean,
 ): GitRepositoryList['organisations'] {
   return logins.map(login => {
     const seen = rows.filter(row => row.owner.toLowerCase() === login.toLowerCase()).length;
@@ -469,7 +486,9 @@ function organisationRows(
       : {
           login,
           seen,
-          words: `No repositories of ${login} are shown. It may limit apps or need its own sign-in; GitHub does not say which.`,
+          words: complete
+            ? `No repositories of ${login} are shown. It may limit apps or need its own sign-in; GitHub does not say which.`
+            : `None of ${login}'s among the first ${GIT_REPOSITORY_LIMIT.toLocaleString('en-US')}; search for them.`,
         };
   });
 }
