@@ -82,6 +82,14 @@ describe('agenda off for one ferret', () => {
     expect(AGENDA_OFF_REFUSAL).toContain('Say all of it in this chat now');
   });
 
+  test('a ferret asking for a yes (a permission) or a value (an input) is refused like every question: it asks in its chat', async () => {
+    expect(refusal(await add(OFF, agentIn(OFF), { ask: { kind: 'permission' } }))).toEqual([409, AGENDA_OFF_REFUSAL]);
+    expect(refusal(await add(OFF, agentIn(OFF), { ask: { kind: 'open-question' } }))).toEqual([
+      409,
+      AGENDA_OFF_REFUSAL,
+    ]);
+  });
+
   test('a notice still goes out, and so does everything of another ferret and of the owner', async () => {
     expect(
       (await add(OFF, agentIn(OFF), { notice: true, subject: 'The pond leaks', kind: 'info', ask: undefined })).status,

@@ -38,3 +38,5 @@ export * from './voice-markers.ts';
 export * from './voice-tag.ts';
 export * from './app-hooks.ts';
 export * from './reference-proof.ts';
+export * from './mode-switch.ts';
+export * from './mode-switch-wiring.ts';

@@ -10,6 +10,7 @@ import { RouteLink } from '@ferretry/app/ui';
 import { useEffect } from 'react';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { type AsksClient, readEveryBoard } from './asks-api.ts';
+import { callsignWords } from '../requests/requests-who.ts';
 import { RequestRows } from './requests-rows.tsx';
 import { useAsks } from './use-asks.ts';
 import { useQuestions } from './use-questions.ts';
@@ -73,7 +74,7 @@ function Everything({ client, daemon }: WaitingScreenProps) {
             to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
             {...(router === null ? {} : { onNavigate: router.navigate })}
           >
-            {ask.ferret.name}
+            {callsignWords(ask.ferret.name)}
           </RouteLink>
         )}
         questions={questions}

@@ -204,7 +204,14 @@ export interface Declared {
  * Line schemas for jsonl files whose def carries none (adding `schema` to such a def would change the reader, so the schema
  * the lines are really parsed with is named here instead). Key: the store id. The hash is the same one a def's schema gets.
  */
-export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; readonly name: string }>> = {
+export interface NamedSchema {
+  readonly file: string;
+  readonly name: string;
+  /** The reader parses `{ <wrap>: [entry, …] }` by hand, entry by entry: the check puts that envelope together over `name`. */
+  readonly wrap?: string;
+}
+
+export const LINE_SCHEMAS: Readonly<Record<string, NamedSchema>> = {
   'conversation:*/queue.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'QueueEventSchema' },
   'conversation:*/sends.jsonl': { file: 'packages/core/mailbox/contract/lines.ts', name: 'SendLineSchema' },
   'conversation:*/inbox.jsonl': { file: 'packages/plugins/conversation/contract/lines.ts', name: 'InboxLineSchema' },
@@ -219,6 +226,98 @@ export const LINE_SCHEMAS: Readonly<Record<string, { readonly file: string; read
     file: 'packages/plugins/accounts/contract/routes/sign-in-rules.ts',
     name: 'SignInRulesDocumentSchema',
   },
+  // Documents whose def carries no schema because the reader (in `daemon/`) parses with its own: a `schema` on a def would change
+  // the read, so the schema the reader really uses is named here. Nothing about how a file is read or written changes.
+  'accounts:accounts.json': {
+    file: 'packages/plugins/accounts/contract/routes/accounts.ts',
+    name: 'AccountIndexDocumentSchema',
+  },
+  'accounts:copy-rules.json': {
+    file: 'packages/plugins/accounts/daemon/adapters/secure-copy/file-paste-rules.ts',
+    name: 'RulesDocumentSchema',
+  },
+  'connections:tunnel.json': {
+    file: 'packages/plugins/connections/daemon/adapters/tunnel/file-tunnel-holding.ts',
+    name: 'HoldingSchema',
+  },
+  'ferrets:auto-resume.json': {
+    file: 'packages/core/ferrets/daemon/lib/session/auto-resume/types.ts',
+    name: 'AutoResumeLedgerSchema',
+  },
+  'ferrets:auto-resume-summary.json': {
+    file: 'packages/core/ferrets/daemon/lib/protocol/auto-resume.ts',
+    name: 'AutoResumeSummarySchema',
+  },
+  // The restart queue is read by hand (`{ queued }`, then each entry on its own so one bad entry is dropped, not the file).
+  'ferrets:restarts.json': {
+    file: 'packages/core/ferrets/contract/session-restart.ts',
+    name: 'RestartQueueEntrySchema',
+    wrap: 'queued',
+  },
+  'registry:registries.json': {
+    file: 'packages/plugins/registry/daemon/lib/shared-registries/document.ts',
+    name: 'RegistryDocumentSchema',
+  },
+  'registry:links.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-links/document.ts',
+    name: 'LinksDocumentSchema',
+  },
+  'registry:members.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-members/document.ts',
+    name: 'MembersDocumentSchema',
+  },
+  'registry:shares.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-members/document.ts',
+    name: 'SharesDocumentSchema',
+  },
+  'registry:installs.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/store.ts',
+    name: 'RegistryInstallStateSchema',
+  },
+  'registry:install-prefs.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/prefs.ts',
+    name: 'RegistryInstallPrefsStateSchema',
+  },
+  'registry:first-seen.json': {
+    file: 'packages/plugins/registry/daemon/lib/registry-installs/first-seen.ts',
+    name: 'FirstSeenStateSchema',
+  },
+  'registry:pulls.json': {
+    file: 'packages/plugins/registry/daemon/lib/pulls/state.ts',
+    name: 'RegistryPullsStateSchema',
+  },
+  'registry:sites.json': {
+    file: 'packages/plugins/registry/daemon/lib/sites/service.ts',
+    name: 'RegistrySitesDocumentSchema',
+  },
+  'registry:member-passkeys.json': {
+    file: 'packages/plugins/registry/daemon/adapters/member-passkey-store.ts',
+    name: 'MemberPasskeysDocumentSchema',
+  },
+  'registry:member-unlocks.json': {
+    file: 'packages/plugins/registry/daemon/adapters/member-unlocks.ts',
+    name: 'MemberUnlocksDocumentSchema',
+  },
+};
+
+/** The schema a map entry names, put together as the reader reads (an envelope parsed by hand is rebuilt over its entry schema). */
+export function schemaOf(mod: Readonly<Record<string, unknown>>, entry: NamedSchema): z.ZodType | undefined {
+  const schema = mod[entry.name] as z.ZodType | undefined;
+  if (schema === undefined) return undefined;
+  return entry.wrap === undefined ? schema : z.strictObject({ [entry.wrap]: z.array(schema) });
+}
+
+/**
+ * Declared stores that no code parses as a document: a recorded gap with THIS reason (never the generic "no schema"). A def
+ * deleted from here is a separate piece; the row stays a gap until a reader exists.
+ */
+export const NO_DOCUMENT: Readonly<Record<string, string>> = {
+  'connections:advertisement.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:limits-applied.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:moves/*.json':
+    'declared, but no code reads or writes it through the def (the move report is move-inflight.md, opaque)',
+  'browsers:data.json': 'declared, but no code reads or writes it through the def: no shape to protect',
+  'ferrets:monitor-tick.json': 'rewritten at every tick, nothing kept; written from a JSON text, read by no schema',
 };
 
 /** The pure part: what the code declares + what each worker serves → computed stores, the gaps and the id collisions. */
@@ -229,6 +328,8 @@ export function compute(
   options: {
     readonly gaps?: readonly Uncovered[];
     readonly external?: ReadonlyMap<string, z.ZodType>;
+    /** Why a named schema could not be taken (its module did not import, or the name is not exported). */
+    readonly unnamed?: ReadonlyMap<string, string>;
     /** Whether a test in the package folder names this hash (the proof an `earlier` rebuild was run). */
     readonly tested?: (pkg: string, hash: string) => boolean;
   } = {},
@@ -279,7 +380,11 @@ export function compute(
     } else if (def.store === 'json' || def.store === 'jsonl') {
       const schema = def.schema ?? options.external?.get(id);
       if (schema === undefined) {
-        uncovered.push({ id, where, why: `a ${def.store} file with no zod schema on its def` });
+        uncovered.push({
+          id,
+          where,
+          why: NO_DOCUMENT[id] ?? options.unnamed?.get(id) ?? `a ${def.store} file with no zod schema on its def`,
+        });
         continue;
       }
       try {
@@ -778,12 +883,17 @@ export async function load(root: string): Promise<Loaded> {
     }
   // The line schemas of jsonl files whose defs carry none.
   const external = new Map<string, z.ZodType>();
-  for (const [id, { file, name }] of Object.entries(LINE_SCHEMAS)) {
+  const unnamed = new Map<string, string>();
+  for (const [id, entry] of Object.entries(LINE_SCHEMAS)) {
     try {
-      const schema = ((await import(join(root, file))) as Record<string, unknown>)[name];
-      if (schema !== undefined) external.set(id, schema as z.ZodType);
-    } catch {
-      // stays UNCOVERED, with its reason
+      const schema = schemaOf((await import(join(root, entry.file))) as Record<string, unknown>, entry);
+      if (schema === undefined) unnamed.set(id, `its named schema ${entry.name} is not exported by ${entry.file}`);
+      else external.set(id, schema);
+    } catch (error) {
+      unnamed.set(
+        id,
+        `its named schema ${entry.name} (${entry.file}) does not import here (${(error as Error).message})`,
+      );
     }
   }
   const testTexts = new Map<string, string>();
@@ -797,7 +907,7 @@ export async function load(root: string): Promise<Loaded> {
     }
     return text.includes(hash);
   };
-  const computed = compute(declared, served, kernel, { gaps, external, tested });
+  const computed = compute(declared, served, kernel, { gaps, external, unnamed, tested });
   for (const extra of EXTRA) {
     try {
       const list = ((await import(join(root, extra.file))) as Record<string, readonly string[]>)[extra.name] ?? [];

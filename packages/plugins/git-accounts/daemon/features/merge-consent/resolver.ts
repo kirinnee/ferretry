@@ -24,9 +24,13 @@
 import { randomUUID } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
+  ANSWER_IN_APP,
+  type AnswerInput,
   type AsksApiV2,
   type AskId,
   clipAtWord,
+  isDevice,
+  MERGE_QUESTION_KEY,
   ferretInTitle,
   type RaiseInput,
 } from '@ferretry/core-asks/contract/v2';
@@ -137,6 +141,38 @@ const oneLine = (text: string, max: number): string =>
     .replace(/\p{Cc}+/gu, ' ')
     .trim()
     .slice(0, max);
+
+/**
+ * What the key of every merge question starts with (Asks takes its yes from a paired device alone by it). Until the press on one was heard they were
+ * raised as `merge:`, and a yes given to such a question did nothing: it must not merge something later, so a question without this start is
+ * never read, only replaced.
+ */
+const RAISED_AS = MERGE_QUESTION_KEY;
+
+/** The longest part of the owner's words a refusal carries (a whole refusal is at most 1,000 characters). */
+const MAX_WORDS = 500;
+
+/** What an answer says about the merge. Only a plain yes is a yes; `nothing` is an answer that says neither (a Done, another option). */
+type Said =
+  | { readonly kind: 'yes' | 'nothing' }
+  | { readonly kind: 'no'; readonly words?: string }
+  | { readonly kind: 'words'; readonly words: string };
+
+/**
+ * The owner's answer to a merge question. It is raised as a yes-or-no, so a press is `choose` with that very label (`Yes`, or the option's id `yes`);
+ * `approve` and `reject` say the same. WORDS BESIDE A YES are no yes: they may hold a condition ("yes, but first …"), and a condition must not be lost.
+ */
+function saidBy(answer: Pick<AnswerInput, 'effect' | 'choice' | 'text'>): Said {
+  const { effect, choice, text } = answer;
+  // Blanks alone are no words.
+  const words = clipAtWord(oneLine(text ?? '', 2 * MAX_WORDS), MAX_WORDS) || undefined;
+  if (effect === 'reject' || (effect === 'choose' && (choice === 'No' || choice === 'no')))
+    return { kind: 'no', ...(words === undefined ? {} : { words }) };
+  if (words !== undefined) return { kind: 'words', words };
+  return {
+    kind: effect === 'approve' || (effect === 'choose' && (choice === 'Yes' || choice === 'yes')) ? 'yes' : 'nothing',
+  };
+}
 
 const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:');
 const EXPIRED = 'This merge question expired. Run the command again to ask a new question.';
@@ -409,13 +445,17 @@ export class MergeConsent {
         const row = current === undefined ? undefined : await asks.show(current.ask as AskId);
         // A yes already spent buys nothing more (the send may have failed): he is asked again.
         const spent = row !== undefined && (await this.deps.claimed?.(question.identity, row.id)) === true;
-        if (row !== undefined && !spent) {
+        if (row !== undefined && row.raiseKey?.startsWith(RAISED_AS) !== true) {
+          // Asked before a press was heard ({@link RAISED_AS}): whatever lies on it lets nothing through, he is asked anew.
+          if (row.state === 'open')
+            await asks.close(row.id, { reason: 'superseded' }, { requestId: `merge-superseded:${row.id}` });
+        } else if (row !== undefined && !spent) {
           const age = this.deps.nowMs() - Date.parse(row.at);
           if (Number.isFinite(age) && age < WINDOW_MS) return current!;
           if (row.state === 'open')
             await asks.close(row.id, { reason: 'expired' }, { requestId: `merge-expired:${row.id}` });
         }
-        const id = `merge:${question.identity}:${randomUUID()}`;
+        const id = `${RAISED_AS}${question.identity}:${randomUUID()}`;
         const ask = await asks.raise(question.raise, { requestId: id, raiseKey: id });
         return { format: 1 as const, ask: String(ask) };
       },
@@ -438,29 +478,42 @@ export class MergeConsent {
         }
         if (row.state === 'dismissed' || row.state === 'archived')
           return { allowed: false, sentence: 'The owner closed this merge question. Ask them before trying again.' };
-        const [answer] = (await asks.answers({ ask: row.id as AskId })).rows;
-        if (answer !== undefined) {
+        // The answer that CLOSED the question is its last: a question asked back leaves it open and comes before.
+        const answer = (await asks.answers({ ask: row.id as AskId })).rows.at(-1);
+        if (answer !== undefined && row.state !== 'open') {
           if (!isOwner(answer.by)) return { allowed: false, sentence: 'Only the owner can approve this merge.' };
-          if (answer.answer.effect === 'approve') return { allowed: true, source: { kind: 'owner-yes', ask: row.id } };
-          if (answer.answer.effect === 'reject')
+          const said = saidBy(answer.answer);
+          // Asks already refuses a yes that is no paired device's; said once more where it is read.
+          if (said.kind === 'yes' && !isDevice(answer.by))
+            return { allowed: false, sentence: `${ANSWER_IN_APP} (^${row.id})` };
+          if (said.kind === 'yes') return { allowed: true, source: { kind: 'owner-yes', ask: row.id } };
+          if (said.kind === 'no')
             return {
               allowed: false,
-              sentence: `The owner said no to merging ${where} (^${row.id}). Do not try again unless they say otherwise.`,
+              sentence: `The owner said no to merging ${where} (^${row.id}). Do not try again unless they say otherwise.${said.words === undefined ? '' : ` They said: “${said.words}”`}`,
             };
+          if (said.kind === 'words') {
+            // Told once: the question is spent by it, so the next try asks the owner anew.
+            await this.deps.claim?.(question.identity, row.id);
+            return {
+              allowed: false,
+              sentence: `The owner gave no plain yes to merging ${where} (^${row.id}), so it was not merged. They said: “${said.words}” Do what they ask, then run the same command again: it asks them anew.`,
+            };
+          }
         }
         if (row.state === 'open') return { allowed: false, sentence: waiting(where, row.id) };
       }
       return undefined;
     };
     const first = await asked();
-    if (first !== undefined && (first.allowed || !first.sentence.includes('Still waiting'))) return first;
+    if (first !== undefined && (first.allowed || !first.sentence.startsWith('Still waiting'))) return first;
     // A short wait, so a ferret that asked and an owner who is looking agree in one call; otherwise the ferret runs it again.
     for (let waited = 0; waited < question.waitMs; waited += POLL_MS) {
       await this.deps.sleep(Math.min(POLL_MS, question.waitMs - waited));
       if ((await this.deps.setting(question.project)) === 'never')
         return { allowed: false, sentence: 'This project is now set to never let ferrets merge.' };
       const verdict = await asked();
-      if (verdict !== undefined && (verdict.allowed || !verdict.sentence.includes('Still waiting'))) return verdict;
+      if (verdict !== undefined && (verdict.allowed || !verdict.sentence.startsWith('Still waiting'))) return verdict;
     }
     return { allowed: false, sentence: waiting(where, raised) };
   }

@@ -50,6 +50,11 @@ const TESTS: Readonly<Record<string, Readonly<Record<string, Allowed>>>> = {
       '@ferretry/plugin-loops': LOOPS_JUDGE,
     },
   },
+  '@ferretry/plugin-topics': {
+    // The Topics switch holds back a topic's word on merging: asked by the real Asks through the kernel's own hook table, whose missing line a
+    // stand-in had hidden (off refused nothing). Asks' daemon half alone.
+    'tests/unit/topics-mode-real-asks.test.ts': { '@ferretry/core-asks': ['daemon/index.ts'] },
+  },
   '@ferretry/plugin-loops': {
     // A round's outcome (passed, tripped) lands on a real Board task.
     'tests/unit/rounds-board-outcome.test.ts': { '@ferretry/plugin-board': BOARD_FACTS },

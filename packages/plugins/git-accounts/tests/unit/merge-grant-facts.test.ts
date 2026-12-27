@@ -79,6 +79,18 @@ describe('the merge grant’s facts', () => {
     expect(await facts.judgePassed('F2', 'a')).toBe(true);
   });
 
+  test('Topics on for a ferret: an Asks with no switch is on, one that says off is off, one that cannot be read is off', async () => {
+    const withAsks = (topicsOnFor?: (ferret: string) => Promise<boolean>) =>
+      mergeGrantFacts({ ...off, asks: () => ({ topicFields: async () => undefined, topicsOnFor }) as never });
+    expect(await withAsks().topicsOn('lead')).toBe(true);
+    expect(await withAsks(async () => false).topicsOn('lead')).toBe(false);
+    expect(
+      await withAsks(async () => {
+        throw new Error('down');
+      }).topicsOn('lead'),
+    ).toBe(false);
+  });
+
   test('with the plugins off there is nothing to grant from', async () => {
     const facts = mergeGrantFacts(off);
     expect(await facts.gate('url')).toBeUndefined();

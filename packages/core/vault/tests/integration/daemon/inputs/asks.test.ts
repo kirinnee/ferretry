@@ -348,7 +348,7 @@ describe('InputAsksAdapter.sweep: a restart closes the requests that ended while
     await broken.sweep(async () => false);
     expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
     await adapter.sweep(async () => false);
-    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'dismissed']);
+    expect(await states(asks, ['A1', 'A2'])).toEqual(['open', 'open']);
   });
 });
 

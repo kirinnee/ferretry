@@ -45,7 +45,10 @@ const DONE_OPTIONS: readonly VerbOptionDecl[] = [
 const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '-t, --title <text>', help: 'REQUIRED: what this is about, plain words, aim for 40 characters, no IDs' },
   { flag: '--ask <line>', help: 'the ask, when it is not given as words' },
-  { flag: '-k, --kind <kind>', help: 'what the human does: reply, choice, permission, review, todo, form …' },
+  {
+    flag: '-k, --kind <kind>',
+    help: 'GONE (only "info", a notice, stays): write an item file with a type and use --file',
+  },
   { flag: '--todo', help: 'a to-do: the human does something; nothing to choose' },
   { flag: '--premise <point>', help: 'REQUIRED: the situation, what is going on (repeat for more points)' },
   { flag: '-c, --context <point>', help: 'REQUIRED: the facts around the situation that bear on the ask (repeat)' },
@@ -54,7 +57,7 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '-o, --option <label>', help: 'a choice label, or "Label: why"; repeat for each option' },
   {
     flag: '--field <spec>',
-    help: 'one field of a form (--kind form): "id|one/many/yesno/text|Question|option…"; repeat',
+    help: 'GONE: write a form as an item file (type: form) and use --file',
   },
   { flag: '-q, --question <text>', help: 'one thing the human must answer; repeat' },
   { flag: '-w, --why <reason>', help: 'why this needs the human now (defaults to the ask)' },

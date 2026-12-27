@@ -128,8 +128,11 @@ covered). The hash is **computed**, never typed:
   from a contract list is in the hash exactly as it is in the file.
 - **`json` / `jsonl` with a zod `schema`:** sha-256 of the canonical JSON Schema of the reader's input side (`.strict()`, enums,
   literals, defaults, `format` fields). There is no kernel hash for a document, so this is the one hash the check defines. The
-  conversation `*.jsonl` files carry no `schema` on their defs (a schema there would change the reader), so the check hashes the
-  line schema `LINE_SCHEMAS` names for each.
+  conversation `*.jsonl` files, and every document whose reader parses in `daemon/`, carry no `schema` on their defs (a schema there
+  would change the read), so the check hashes the schema `LINE_SCHEMAS` names for each: the export the reader really parses with
+  (`file` + `name`). Where the reader walks an envelope by hand (`restarts.json`: `{ queued: [entry] }`), the entry says `wrap` and the
+  check puts the envelope together over the entry schema; `store-schemas-writers.test.ts` proves what the REAL writer writes passes it,
+  strictly. A name that no longer imports is a gap that says so, red when the base had hashed it.
 
 The check says:
 
@@ -155,7 +158,10 @@ The check says:
 3. **A store the check cannot hash is a recorded gap, never silence.** Its row has kind `uncovered` and the reason; a NEW such
    store is red until the row is committed on purpose, a hashed store that stops being hashable (a worker module no longer
    readable) is red, and so is one the base had hashed. `bun scripts/validate/store-schemas.ts --list` prints them. **Declared
-   gap:** a change to the shape of an `uncovered` file is not caught. Giving its def a zod `schema` (or exporting it) closes it.
+   gap:** a change to the shape of an `uncovered` file is not caught. Naming its reader's schema in `LINE_SCHEMAS` (or giving its def a
+   zod `schema`) closes it. Five declared files are gaps today because no code parses them as a document (`NO_DOCUMENT` in the check
+   holds each reason): `advertisement.json`, `limits-applied.json`, `moves/*.json`, browsers `data.json`, and `monitor-tick.json` (rewritten
+   at every tick, nothing kept). The day a reader appears, its row turns into a hashed one in the same change.
    `sqlite-cache` (dropped and rebuilt), `secret` and `opaque` files carry nothing an upgrade could keep and have no row.
 
 **Declared gap, document hash:** the hash is of the JSON Schema, so a `.refine()`, `.superRefine()`, `.transform()` or
