@@ -43,559 +43,1820 @@
       crossorigin
     />
     <link rel="stylesheet" href="/landing/landing.css" />
+    <link rel="stylesheet" href="/landing/alive.css" />
+    <link rel="stylesheet" href="/landing/chapters.css" />
+    <link rel="stylesheet" href="/landing/ui.css" />
+    <link rel="stylesheet" href="/landing/stage.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <a class="btn sm persistent-start" href="/get-started/">Get started ↗</a>
+    <a class="btn sm persistent-start" href="/start">Get started ↗</a>
     <header>
       <a class="brand" href="/?stay" aria-label="Ferretry home"
         ><img src="/landing/mark.svg" alt="" width="40" height="40" />Ferretry</a
       >
       <nav aria-label="Primary">
         <a href="/app" title="Already set up? Go to your machines.">Open the app</a>
-        <a class="btn sm" href="/get-started/" data-hides-start>Get started</a>
+        <a class="btn sm" href="/start" data-hides-start>Get started</a>
       </nav>
     </header>
     <main id="main">
       <section class="hero" aria-labelledby="hero-title">
         <div class="t">
-          <h1 id="hero-title">Orchestrate agents from anywhere</h1>
+          <h1 id="hero-title">One app for your coding agents</h1>
           <p>
-            Claude Code, Codex and other coding agents, working on your own computers. You lead them from your laptop or
-            your phone.
+            Claude Code, Codex and more, side by side on your own computers. Split the work, let another model check it,
+            lead it from your phone.
           </p>
           <div class="cta" data-hides-start>
-            <a class="btn" href="/get-started/">Get started</a>
+            <a class="btn" href="/start">Get started</a>
             <a class="btn alt" href="/app">Open the app</a>
           </div>
         </div>
-        <div class="hill" style="top: var(--h); height: 460px">
-          <span class="pop" style="left: 530px; top: 46px; width: 92px; height: 102px; --d: 3.55s"
-            ><img src="/landing/f-wave-moss.svg" alt="" width="904" height="1000" style="--b: 2.9s"
-          /></span>
-          <span class="pop" style="left: 608px; top: 69px; width: 80px; height: 88px; --d: 4.25s"
-            ><img src="/landing/f-sit-letter-cinnamon.svg" alt="" width="904" height="1000" style="--b: 3.2s"
-          /></span>
-          <span class="pop" style="left: 1017px; top: 89px; width: 62px; height: 69px; --d: 4.7s"
-            ><img src="/landing/f-peek-cinnamon.svg" alt="" width="904" height="1000" style="--b: 2.8s"
-          /></span>
-          <span class="pop" style="left: 450px; top: 65px; width: 60px; height: 66px; --d: 4.8s"
-            ><img src="/landing/f-sit-silver.svg" alt="" width="904" height="1000" style="--b: 4.7s"
-          /></span>
-          <span class="pop far" style="left: 381px; top: 74px; width: 54px; height: 60px; --d: 5.05s"
-            ><img src="/landing/f-sit-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.4s"
-          /></span>
-          <span class="pop far" style="left: 1171px; top: 102px; width: 58px; height: 64px; --d: 4.95s"
-            ><img src="/landing/f-sit-moss.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.4s"
-          /></span>
-          <span class="pop far" style="left: 1340px; top: 104px; width: 56px; height: 62px; --d: 5.1s"
-            ><img src="/landing/f-wave-night.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.2s"
-          /></span>
-          <span class="pop far" style="left: 1474px; top: 82px; width: 60px; height: 66px; --d: 5.2s"
-            ><img src="/landing/f-sit-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.8s"
-          /></span>
-          <span class="pop far" style="left: 59px; top: 90px; width: 58px; height: 64px; --d: 5.15s"
-            ><img src="/landing/f-wave-teal.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3s"
-          /></span>
-          <span class="pop" style="left: 940px; top: 64px; width: 88px; height: 97px; --d: 3.75s"
-            ><img src="/landing/f-sit-letter-plum.svg" alt="" width="904" height="1000" style="--b: 4.7s; scale: -1 1"
-          /></span>
-          <span class="pop" style="left: 1072px; top: 64px; width: 96px; height: 106px; --d: 3.3s"
-            ><img src="/landing/f-cheer-teal.svg" alt="" width="904" height="1000" style="--b: 3.1s"
-          /></span>
-          <span class="pop far" style="left: 1238px; top: 79px; width: 84px; height: 93px; --d: 4.4s"
-            ><img src="/landing/f-peek-silver.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.8s"
-          /></span>
-          <span class="pop far" style="left: 306px; top: 35px; width: 92px; height: 102px; --d: 4.1s"
-            ><img src="/landing/f-peek-night.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.1s"
-          /></span>
-          <span class="pop far" style="left: 180px; top: 61px; width: 88px; height: 97px; --d: 4.55s"
-            ><img src="/landing/f-think-cinnamon.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.6s"
-          /></span>
-          <img class="paint" src="/landing/ridge1.webp" alt="" width="1600" height="460" />
-        </div>
-        <div class="hill" style="top: calc(var(--h) + 92px); height: 460px">
-          <span class="pop" style="left: 411px; top: -19px; width: 138px; height: 153px; --d: 2.75s"
-            ><img src="/landing/f-sit-laptop-cinnamon.svg" alt="" width="904" height="1000" style="--b: 4.7s"
-          /></span>
-          <span class="pop" style="left: 584px; top: -2px; width: 128px; height: 142px; --d: 3.1s"
-            ><img src="/landing/f-sit-chart-silver.svg" alt="" width="904" height="1000" style="--b: 3.2s"
-          /></span>
-          <span class="pop" style="left: 894px; top: 50px; width: 132px; height: 146px; --d: 2.9s"
-            ><img src="/landing/f-sit-browser-plum.svg" alt="" width="904" height="1000" style="--b: 4.6s"
-          /></span>
-          <span class="pop" style="left: 1082px; top: 51px; width: 140px; height: 155px; --d: 3.4s"
-            ><img src="/landing/f-think-moss.svg" alt="" width="904" height="1000" style="--b: 3.2s"
-          /></span>
-          <span class="pop far" style="left: 1310px; top: 43px; width: 132px; height: 146px; --d: 3.9s"
-            ><img src="/landing/f-sleep-cinnamon.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.2s"
-          /></span>
-          <span class="pop far" style="left: 192px; top: 40px; width: 128px; height: 142px; --d: 3.8s"
-            ><img
-              src="/landing/f-sit-plugin-teal.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="--b: 3.7s"
-          /></span>
-          <img class="paint" src="/landing/ridge2.webp" alt="" width="1600" height="460" />
-        </div>
-        <div class="hill" style="top: calc(var(--h) + 196px); height: 460px">
-          <span class="pop far" style="left: 262px; top: -27px; width: 196px; height: 217px; --d: 2.35s"
-            ><img
-              src="/landing/f-wave-headset-teal.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="--b: 4.2s"
-          /></span>
-          <span class="pop" style="left: 491px; top: -32px; width: 176px; height: 195px; --d: 1.75s"
-            ><img src="/landing/f-sit-terminal-teal.svg" alt="" width="904" height="1000" style="--b: 2.9s"
-          /></span>
-          <span class="pop" style="left: 957px; top: -74px; width: 182px; height: 201px; --d: 2.05s"
-            ><img src="/landing/f-sit-key-night.svg" alt="" width="904" height="1000" style="--b: 2.8s"
-          /></span>
-          <span class="pop far" style="left: 1153px; top: -87px; width: 190px; height: 210px; --d: 2.55s"
-            ><img
-              src="/landing/f-sit-mug-silver.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="--b: 3.7s; scale: -1 1"
-          /></span>
-          <img class="paint" src="/landing/ridge3.webp" alt="" width="1600" height="460" />
-        </div>
-        <div class="hill" style="top: calc(var(--h) + 318px); height: 420px">
-          <span class="pop" style="left: 635px; top: -215px; width: 330px; height: 365px; --d: 0.35s"
-            ><img src="/landing/f-wave.svg" alt="" width="904" height="1000" style="--b: 3.9s"
-          /></span>
-          <img class="paint" src="/landing/ridge4.webp" alt="" width="1600" height="420" />
-        </div>
-      </section>
-
-      <section class="prob" aria-labelledby="prob-title">
-        <div>
-          <h2 id="prob-title">One agent is easy. A whole pack is a mess.</h2>
-          <p>
-            Every agent wants its own terminal. Replies slip past you. Somebody is waiting for a yes, and nothing tells
-            you who.
-          </p>
-        </div>
-        <div class="mess">
-          <div class="win" data-t="fix-login" style="--r: -7deg; left: 2%; top: 6%">working...</div>
-          <div class="win" data-t="tests" style="--r: 4deg; left: 36%; top: 0%">Allow this command? (y/n)</div>
-          <div class="win" data-t="docs" style="--r: -3deg; left: 56%; top: 20%">done. what next?</div>
-          <div class="win" data-t="release" style="--r: 6deg; left: 12%; top: 40%">connection lost</div>
-          <div class="win" data-t="design" style="--r: -5deg; left: 46%; top: 52%">waiting for you</div>
-          <img src="/landing/f-worried.svg" alt="A worried ferret" width="904" height="1000" loading="lazy" />
-        </div>
-      </section>
-
-      <section class="ans" aria-labelledby="ans-title">
-        <h2 id="ans-title">One place for all of them</h2>
-        <p>
-          See every ferret at once, on your laptop and on your phone. You can tell at a glance who is working and who
-          waits for you.
-        </p>
-        <div class="duo">
-          <img
-            class="perch"
-            src="/landing/f-sit-laptop.svg"
-            alt=""
-            width="904"
-            height="1000"
-            loading="lazy"
-            style="left: 8%; width: 190px"
-          />
-          <img
-            class="perch"
-            src="/landing/f-peek-plum.svg"
-            alt=""
-            width="904"
-            height="1000"
-            loading="lazy"
-            style="left: 40%; width: 150px"
-          />
-          <img
-            class="perch"
-            src="/landing/f-wave-teal.svg"
-            alt=""
-            width="904"
-            height="1000"
-            loading="lazy"
-            style="left: 62%; width: 170px"
-          />
-          <div class="desk">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/list-desktop-dark.webp" />
-              <img
-                src="/landing/shots/list-desktop-light.webp"
-                alt="The ferret list and an open chat on a laptop"
-                width="1360"
-                height="850"
+        <div class="herd">
+          <div class="hill" style="top: var(--h); height: 460px">
+            <span class="pop" style="left: 530px; top: 46px; width: 92px; height: 102px; --d: 3.55s"
+              ><img src="/landing/f-wave-moss.svg" alt="" width="904" height="1000" style="--b: 2.9s"
+            /></span>
+            <span class="pop" style="left: 608px; top: 69px; width: 80px; height: 88px; --d: 4.25s"
+              ><img src="/landing/f-sit-letter-cinnamon.svg" alt="" width="904" height="1000" style="--b: 3.2s"
+            /></span>
+            <span class="pop" style="left: 1017px; top: 89px; width: 62px; height: 69px; --d: 4.7s"
+              ><img src="/landing/f-peek-cinnamon.svg" alt="" width="904" height="1000" style="--b: 2.8s"
+            /></span>
+            <span class="pop" style="left: 450px; top: 65px; width: 60px; height: 66px; --d: 4.8s"
+              ><img src="/landing/f-sit-silver.svg" alt="" width="904" height="1000" style="--b: 4.7s"
+            /></span>
+            <span class="pop far" style="left: 381px; top: 74px; width: 54px; height: 60px; --d: 5.05s"
+              ><img src="/landing/f-sit-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.4s"
+            /></span>
+            <span class="pop far" style="left: 1171px; top: 102px; width: 58px; height: 64px; --d: 4.95s"
+              ><img src="/landing/f-sit-moss.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.4s"
+            /></span>
+            <span class="pop far" style="left: 1340px; top: 104px; width: 56px; height: 62px; --d: 5.1s"
+              ><img src="/landing/f-wave-night.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.2s"
+            /></span>
+            <span class="pop far" style="left: 1474px; top: 82px; width: 60px; height: 66px; --d: 5.2s"
+              ><img src="/landing/f-sit-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.8s"
+            /></span>
+            <span class="pop far" style="left: 59px; top: 90px; width: 58px; height: 64px; --d: 5.15s"
+              ><img src="/landing/f-wave-teal.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3s"
+            /></span>
+            <span class="pop" style="left: 940px; top: 64px; width: 88px; height: 97px; --d: 3.75s"
+              ><img
+                src="/landing/f-sit-letter-plum.svg"
+                alt=""
+                width="904"
+                height="1000"
+                style="--b: 4.7s; scale: -1 1"
+            /></span>
+            <span class="pop" style="left: 1072px; top: 64px; width: 96px; height: 106px; --d: 3.3s"
+              ><img src="/landing/f-cheer-teal.svg" alt="" width="904" height="1000" style="--b: 3.1s"
+            /></span>
+            <span class="pop far" style="left: 1238px; top: 79px; width: 84px; height: 93px; --d: 4.4s"
+              ><img src="/landing/f-peek-silver.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.8s"
+            /></span>
+            <span class="pop far" style="left: 306px; top: 35px; width: 92px; height: 102px; --d: 4.1s"
+              ><img src="/landing/f-peek-night.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.1s"
+            /></span>
+            <span class="pop far" style="left: 180px; top: 61px; width: 88px; height: 97px; --d: 4.55s"
+              ><img
+                src="/landing/f-think-cinnamon.svg"
+                alt=""
+                width="904"
+                height="1000"
                 loading="lazy"
-                decoding="async"
-              />
-            </picture>
+                style="--b: 3.6s"
+            /></span>
+            <img class="paint" src="/landing/ridge1.webp" alt="" width="1600" height="460" />
           </div>
-          <div class="phone">
-            <picture>
-              <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/list-phone-dark.webp" />
-              <img
-                src="/landing/shots/list-phone-light.webp"
-                alt="The ferret list on a phone"
-                width="660"
-                height="1428"
+          <div class="hill" style="top: calc(var(--h) + 92px); height: 460px">
+            <span class="pop" style="left: 411px; top: -19px; width: 138px; height: 153px; --d: 2.75s"
+              ><img src="/landing/f-sit-laptop-cinnamon.svg" alt="" width="904" height="1000" style="--b: 4.7s"
+            /></span>
+            <span class="pop" style="left: 584px; top: -2px; width: 128px; height: 142px; --d: 3.1s"
+              ><img src="/landing/f-sit-chart-silver.svg" alt="" width="904" height="1000" style="--b: 3.2s"
+            /></span>
+            <span class="pop" style="left: 894px; top: 50px; width: 132px; height: 146px; --d: 2.9s"
+              ><img src="/landing/f-sit-browser-plum.svg" alt="" width="904" height="1000" style="--b: 4.6s"
+            /></span>
+            <span class="pop" style="left: 1082px; top: 51px; width: 140px; height: 155px; --d: 3.4s"
+              ><img src="/landing/f-think-moss.svg" alt="" width="904" height="1000" style="--b: 3.2s"
+            /></span>
+            <span class="pop far" style="left: 1310px; top: 43px; width: 132px; height: 146px; --d: 3.9s"
+              ><img
+                src="/landing/f-sleep-cinnamon.svg"
+                alt=""
+                width="904"
+                height="1000"
                 loading="lazy"
-                decoding="async"
-              />
-            </picture>
+                style="--b: 4.2s"
+            /></span>
+            <span class="pop far" style="left: 192px; top: 40px; width: 128px; height: 142px; --d: 3.8s"
+              ><img
+                src="/landing/f-sit-plugin-teal.svg"
+                alt=""
+                width="904"
+                height="1000"
+                loading="lazy"
+                style="--b: 3.7s"
+            /></span>
+            <img class="paint" src="/landing/ridge2.webp" alt="" width="1600" height="460" />
+          </div>
+          <div class="hill" style="top: calc(var(--h) + 196px); height: 460px">
+            <span class="pop far" style="left: 262px; top: -27px; width: 196px; height: 217px; --d: 2.35s"
+              ><img
+                src="/landing/f-wave-headset-teal.svg"
+                alt=""
+                width="904"
+                height="1000"
+                loading="lazy"
+                style="--b: 4.2s"
+            /></span>
+            <span class="pop" style="left: 491px; top: -32px; width: 176px; height: 195px; --d: 1.75s"
+              ><img src="/landing/f-sit-terminal-teal.svg" alt="" width="904" height="1000" style="--b: 2.9s"
+            /></span>
+            <span class="pop" style="left: 957px; top: -74px; width: 182px; height: 201px; --d: 2.05s"
+              ><img src="/landing/f-sit-key-night.svg" alt="" width="904" height="1000" style="--b: 2.8s"
+            /></span>
+            <span class="pop far" style="left: 1153px; top: -87px; width: 190px; height: 210px; --d: 2.55s"
+              ><img
+                src="/landing/f-sit-mug-silver.svg"
+                alt=""
+                width="904"
+                height="1000"
+                loading="lazy"
+                style="--b: 3.7s; scale: -1 1"
+            /></span>
+            <img class="paint" src="/landing/ridge3.webp" alt="" width="1600" height="460" />
+          </div>
+          <div class="hill" style="top: calc(var(--h) + 318px); height: 420px">
+            <span class="pop" data-big style="left: 635px; top: -215px; width: 330px; height: 365px; --d: 0.35s"
+              ><img src="/landing/f-wave.svg" alt="" width="904" height="1000" style="--b: 3.9s"
+            /></span>
+            <img class="paint" src="/landing/ridge4.webp" alt="" width="1600" height="420" />
           </div>
         </div>
       </section>
 
-      <div class="rows">
-        <section class="voice" id="voice" aria-labelledby="voice-title">
-          <div class="wash w3"></div>
-          <img class="big" src="/landing/f-wave-headset-teal.svg" alt="" width="904" height="1000" loading="lazy" />
-          <div class="say">
-            <h3 id="voice-title">Talk to them, out loud</h3>
-            <p>Speak to a ferret and hear it answer. The speech runs on your own machine.</p>
-          </div>
-          <div class="frame phone f-voice">
-            <div class="pic">
-              <picture>
-                <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/voice-phone-dark.webp" />
-                <img
-                  src="/landing/shots/voice-phone-light.webp"
-                  alt="A live voice call with a ferret on a phone"
-                  width="660"
-                  height="1428"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </div>
-          </div>
-        </section>
+      <section class="logos" data-marks="off" aria-labelledby="works-title">
+        <h2 id="works-title" class="vh">What it works with</h2>
+        <div class="grp first">
+          <b>Works with</b>
+          <ul>
+            <li>
+              <span class="tile"><span class="nm tx">Claude Code</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Codex</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Ferretry’s own agent</span></span>
+            </li>
+          </ul>
+        </div>
+        <div class="grp">
+          <b>Early</b>
+          <ul>
+            <li>
+              <span class="tile"><span class="nm tx">OpenCode</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">GitHub Copilot</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Kiro</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Google Antigravity</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">DeepSeek dsh</span></span>
+            </li>
+          </ul>
+          <p class="note">Early means it starts and runs, but we have tested it less.</p>
+        </div>
+        <div class="grp">
+          <b>Your provider, and more</b>
+          <ul>
+            <li>
+              <span class="tile"><span class="nm tx">GLM</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">MiniMax</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">OpenRouter</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Vertex AI</span></span>
+            </li>
+            <li>
+              <span class="tile"><span class="nm tx">Ollama</span></span>
+            </li>
+          </ul>
+        </div>
+        <p class="legal">Names belong to their owners. Ferretry works with these programs and is not made by them.</p>
+      </section>
 
-        <section class="cross" id="cross" aria-labelledby="cross-title">
-          <div class="say">
-            <h3 id="cross-title">They talk to each other</h3>
-            <p>Ferrets can message each other and hand work on. You see every message.</p>
-          </div>
-          <div class="wash w4"></div>
-          <div class="frame desktop f-cross">
-            <img
-              class="perch"
-              src="/landing/f-sit-letter-plum.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="left: 14%; width: 170px"
-            />
-            <img
-              class="perch"
-              src="/landing/f-wave-moss.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="left: 66%; width: 160px; scale: -1 1"
-            />
-            <div class="pic">
-              <picture>
-                <source
-                  media="(max-width: 760px) and (prefers-color-scheme: dark)"
-                  srcset="/landing/shots/cross-phone-dark.webp"
-                  width="660"
-                  height="1428"
-                />
-                <source
-                  media="(max-width: 760px)"
-                  srcset="/landing/shots/cross-phone-light.webp"
-                  width="660"
-                  height="1428"
-                />
-                <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/cross-desktop-dark.webp" />
-                <img
-                  src="/landing/shots/cross-desktop-light.webp"
-                  alt="Two ferrets messaging each other in the app"
-                  width="1360"
-                  height="850"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </div>
-          </div>
-        </section>
-
-        <section class="pair" aria-label="Browser and terminal">
-          <div>
-            <div class="wash w2"></div>
-            <div class="frame desktop f-browser">
-              <img
-                class="perch"
-                src="/landing/f-sit-browser-cinnamon.svg"
-                alt=""
-                width="904"
-                height="1000"
-                loading="lazy"
-                style="left: 58%; width: 150px"
-              />
-              <div class="pic">
-                <picture>
-                  <source
-                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
-                    srcset="/landing/shots/browser-phone-dark.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source
-                    media="(max-width: 760px)"
-                    srcset="/landing/shots/browser-phone-light.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/browser-desktop-dark.webp" />
-                  <img
-                    src="/landing/shots/browser-desktop-light.webp"
-                    alt="A web page open in the shared browser, beside the chat"
-                    width="1360"
-                    height="850"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </div>
-            </div>
-            <div class="say">
-              <h3 id="browser-title">A browser you both use</h3>
-              <p>Watch and steer the browser your agents use, right from your phone.</p>
-            </div>
-          </div>
-          <div class="low">
-            <div class="wash w1"></div>
-            <div class="frame desktop f-terminal">
-              <img
-                class="perch"
-                src="/landing/f-sit-terminal.svg"
-                alt=""
-                width="904"
-                height="1000"
-                loading="lazy"
-                style="left: 10%; width: 150px"
-              />
-              <div class="pic">
-                <picture>
-                  <source
-                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
-                    srcset="/landing/shots/terminal-phone-dark.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source
-                    media="(max-width: 760px)"
-                    srcset="/landing/shots/terminal-phone-light.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/terminal-desktop-dark.webp" />
-                  <img
-                    src="/landing/shots/terminal-desktop-light.webp"
-                    alt="A terminal running a dev server, beside the chat"
-                    width="1360"
-                    height="850"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </div>
-            </div>
-            <div class="say">
-              <h3 id="terminal-title">A terminal in your pocket</h3>
-              <p>Open a real terminal on your machine, from your phone.</p>
-            </div>
-          </div>
-        </section>
-
-        <section class="rel" id="reliable" aria-labelledby="reliable-title">
-          <div class="frame phone f-reliable">
-            <img
-              class="perch"
-              src="/landing/f-think-silver.svg"
-              alt=""
-              width="904"
-              height="1000"
-              loading="lazy"
-              style="left: 22%; width: 150px"
-            />
-            <div class="pic">
-              <picture>
-                <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/reliable-phone-dark.webp" />
-                <img
-                  src="/landing/shots/reliable-phone-light.webp"
-                  alt="Two messages waiting in the queue on a phone"
-                  width="660"
-                  height="1428"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
-            </div>
-          </div>
-          <div class="wash w1"></div>
-          <div class="say">
-            <h3 id="reliable-title">Your words wait for you</h3>
-            <p>Messages you write offline are kept, and sent when you reconnect. Every message shows how far it got.</p>
-          </div>
-        </section>
-
-        <section class="pair" aria-label="Plugins and insights">
-          <div>
-            <div class="wash w3"></div>
-            <div class="frame desktop f-plugins">
-              <img
-                class="perch"
-                src="/landing/f-sit-plugin-moss.svg"
-                alt=""
-                width="904"
-                height="1000"
-                loading="lazy"
-                style="left: 12%; width: 150px"
-              />
-              <div class="pic">
-                <picture>
-                  <source
-                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
-                    srcset="/landing/shots/plugins-phone-dark.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source
-                    media="(max-width: 760px)"
-                    srcset="/landing/shots/plugins-phone-light.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/plugins-desktop-dark.webp" />
-                  <img
-                    src="/landing/shots/plugins-desktop-light.webp"
-                    alt="The list of skills and tools to add"
-                    width="1360"
-                    height="850"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </div>
-            </div>
-            <div class="say">
-              <h3 id="plugins-title">Add what you need</h3>
-              <p>Pick skills and tools from signed lists, or write your own plugins.</p>
-            </div>
-          </div>
-          <div class="low">
-            <div class="wash w2"></div>
-            <div class="frame desktop f-insights">
-              <img
-                class="perch"
-                src="/landing/f-sit-chart-silver.svg"
-                alt=""
-                width="904"
-                height="1000"
-                loading="lazy"
-                style="left: 56%; width: 150px"
-              />
-              <div class="pic">
-                <picture>
-                  <source
-                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
-                    srcset="/landing/shots/insights-phone-dark.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source
-                    media="(max-width: 760px)"
-                    srcset="/landing/shots/insights-phone-light.webp"
-                    width="660"
-                    height="1428"
-                  />
-                  <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/insights-desktop-dark.webp" />
-                  <img
-                    src="/landing/shots/insights-desktop-light.webp"
-                    alt="The Insights page with cost per day and by model"
-                    width="1360"
-                    height="850"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                </picture>
-              </div>
-            </div>
-            <div class="say">
-              <h3 id="insights-title">See where it all went</h3>
-              <p>See what each ferret used and what it cost, by chat, runtime and model.</p>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <section class="lock" id="passkey" aria-labelledby="passkey-title">
-        <div class="in">
-          <div class="say">
-            <h3 id="passkey-title">Guarded by your passkey</h3>
-            <p>
-              Your phone holds a key that can’t be copied. Adding a device from the app always asks for your passkey.
+      <section class="part" id="agents" aria-labelledby="agents-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="agents-title">One beautiful app for every terminal coding agent.</h2>
+            <p class="part-lead">
+              Claude Code and Codex, in the same chat. OpenCode, Kiro and Antigravity run too, tested less.
             </p>
+            <ul class="names" role="tablist" aria-label="One beautiful app for every terminal coding agent.">
+              <li>
+                <button type="button" role="tab" id="agents-t1" aria-controls="agents-s1" aria-selected="true">
+                  One chat for Claude Code and Codex
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t2"
+                  aria-controls="agents-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Every change as a diff
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t3"
+                  aria-controls="agents-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Talk to it, it talks back
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="agents-t4"
+                  aria-controls="agents-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Charts in the answer
+                </button>
+              </li>
+            </ul>
           </div>
-          <div class="frame phone f-passkey">
-            <div class="pic">
-              <picture>
-                <source media="(prefers-color-scheme: dark)" srcset="/landing/shots/passkey-phone-dark.webp" />
-                <img
-                  src="/landing/shots/passkey-phone-light.webp"
-                  alt="The unlock screen, asking for a passkey"
-                  width="660"
-                  height="1428"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </picture>
+          <div class="part-scene">
+            <div class="scene pairs" id="agents-s1" role="tabpanel" aria-labelledby="agents-t1" data-on>
+              <div class="stack">
+                <div class="winw" data-pair="claude">
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1w-claude-ph-dark.webp"
+                      width="340"
+                      height="378"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1w-claude-ph-light.webp"
+                      width="340"
+                      height="378"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1w-claude-lap-dark.webp"
+                      width="860"
+                      height="620"
+                    />
+                    <img
+                      src="/landing/ui/p1w-claude-lap-light.webp"
+                      alt="A Ferretry window: the list of ferrets, and the chat where Kai fixed the login form, with the message box under it."
+                      width="860"
+                      height="620"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </picture>
+                </div>
+                <div class="winw" data-pair="codex">
+                  <picture>
+                    <source
+                      media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1w-codex-ph-dark.webp"
+                      width="340"
+                      height="378"
+                    />
+                    <source
+                      media="(max-width: 760px)"
+                      srcset="/landing/ui/p1w-codex-ph-light.webp"
+                      width="340"
+                      height="378"
+                    />
+                    <source
+                      media="(prefers-color-scheme: dark)"
+                      srcset="/landing/ui/p1w-codex-lap-dark.webp"
+                      width="860"
+                      height="620"
+                    />
+                    <img
+                      src="/landing/ui/p1w-codex-lap-light.webp"
+                      alt="A Ferretry window: the list of ferrets, and the chat where Mika fixed the login form with Codex, with the message box under it."
+                      width="860"
+                      height="620"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  </picture>
+                </div>
+                <div class="term">
+                  <picture data-pair="claude"
+                    ><source media="(max-width: 760px)" srcset="/landing/ui/p1t-claude-ph.webp" />
+                    <img
+                      src="/landing/ui/p1t-claude-lap.webp"
+                      alt="The terminal of Claude Code: it changed two lines, ran the tests and said it was done."
+                      width="420"
+                      height="260"
+                      loading="lazy"
+                      decoding="async" /></picture
+                  ><picture data-pair="codex"
+                    ><source media="(max-width: 760px)" srcset="/landing/ui/p1t-codex-ph.webp" />
+                    <img
+                      src="/landing/ui/p1t-codex-lap.webp"
+                      alt="The terminal of Codex: it changed two lines, ran the tests and said it was done."
+                      width="420"
+                      height="260"
+                      loading="lazy"
+                      decoding="async"
+                  /></picture>
+                  <div class="pairsw" role="group" aria-label="Choose the program">
+                    <button type="button" aria-pressed="true" data-k="claude">Claude Code</button
+                    ><button type="button" aria-pressed="false" data-k="codex">Codex</button>
+                  </div>
+                </div>
+                <span class="pop sitter" style="--d: 0.5s" data-no-say
+                  ><img src="/landing/f-peek-silver.svg" alt="" width="904" height="1000" style="--b: 3.4s"
+                /></span>
+              </div>
+            </div>
+            <div class="scene wins" id="agents-s2" role="tabpanel" aria-labelledby="agents-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-diff-ph-dark.webp"
+                    width="340"
+                    height="387"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p1w-diff-ph-light.webp"
+                    width="340"
+                    height="387"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-diff-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p1w-diff-lap-light.webp"
+                    alt="A Ferretry window with the file open as a diff: two lines out, two lines in, with the old and new line numbers."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene pairs wins" id="agents-s3" role="tabpanel" aria-labelledby="agents-t3">
+              <div class="pairsw" role="group" aria-label="Listening or answering">
+                <button type="button" aria-pressed="true" data-k="claude">You speak</button
+                ><button type="button" aria-pressed="false" data-k="codex">It answers</button>
+              </div>
+              <div class="winw" data-pair="claude">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-voice-ph-dark.webp"
+                    width="340"
+                    height="181"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p1w-voice-ph-light.webp"
+                    width="340"
+                    height="181"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-voice-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p1w-voice-lap-light.webp"
+                    alt="A Ferretry window while you speak: a live sound wave in the message box."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+              <div class="winw" data-pair="codex">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-voice-speak-ph-dark.webp"
+                    width="340"
+                    height="227"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p1w-voice-speak-ph-light.webp"
+                    width="340"
+                    height="227"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-voice-speak-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p1w-voice-speak-lap-light.webp"
+                    alt="The same window while the reply is read aloud, with a Stop button."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="agents-s4" role="tabpanel" aria-labelledby="agents-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-chart-ph-dark.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p1w-chart-ph-light.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p1w-chart-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p1w-chart-lap-light.webp"
+                    alt="A Ferretry window where the answer holds a bar chart of tokens used each day, with its legend."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
             </div>
           </div>
-          <img class="big" src="/landing/f-sit-key-silver.svg" alt="" width="904" height="1000" loading="lazy" />
+        </div>
+      </section>
+
+      <section class="part" id="pack" aria-labelledby="pack-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="pack-title">Not subagents. Sub-ferrets.</h2>
+            <p class="part-lead">Each helper is a ferret with its own chat.</p>
+            <ul class="names" role="tablist" aria-label="Not subagents. Sub-ferrets.">
+              <li>
+                <button type="button" role="tab" id="pack-t1" aria-controls="pack-s1" aria-selected="true">
+                  A lead and its helpers
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="pack-t2"
+                  aria-controls="pack-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  A model for each job
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="pack-t3"
+                  aria-controls="pack-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Another login when one is full
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="pack-t4"
+                  aria-controls="pack-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  The Warden watches
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="pack-s1" role="tabpanel" aria-labelledby="pack-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-tree-ph-dark.webp"
+                    width="340"
+                    height="307"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p2-tree-ph-light.webp"
+                    width="340"
+                    height="307"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-tree-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p2-tree-lap-light.webp"
+                    alt="Kai, the lead ferret, with Mika and Nova listed under it as its helpers; the chat shows the messages sent to them and Nova’s reply."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="pack-s2" role="tabpanel" aria-labelledby="pack-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-models-ph-dark.webp"
+                    width="340"
+                    height="385"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p2-models-ph-light.webp"
+                    width="340"
+                    height="385"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-models-lap-dark.webp"
+                    width="860"
+                    height="609"
+                  />
+                  <img
+                    src="/landing/ui/p2-models-lap-light.webp"
+                    alt="The runtimes screen: lead on Opus 5.6, reviewer on Sonnet 5.5, tester on GPT-6.2 Sol, builder on glm-5.4."
+                    width="860"
+                    height="609"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="pack-s3" role="tabpanel" aria-labelledby="pack-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-login-ph-dark.webp"
+                    width="340"
+                    height="282"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p2-login-ph-light.webp"
+                    width="340"
+                    height="282"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-login-lap-dark.webp"
+                    width="860"
+                    height="608"
+                  />
+                  <img
+                    src="/landing/ui/p2-login-lap-light.webp"
+                    alt="The Warden settings: when a login runs out, the ferret moves to a login you marked."
+                    width="860"
+                    height="608"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="pack-s4" role="tabpanel" aria-labelledby="pack-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-warden-ph-dark.webp"
+                    width="340"
+                    height="292"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p2-warden-ph-light.webp"
+                    width="340"
+                    height="292"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p2-warden-lap-dark.webp"
+                    width="860"
+                    height="489"
+                  />
+                  <img
+                    src="/landing/ui/p2-warden-lap-light.webp"
+                    alt="The Warden page: what it flagged, moved and cleared, and the ferrets it is watching."
+                    width="860"
+                    height="489"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-plum.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="remote" aria-labelledby="remote-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="remote-title">See what your agent sees. Take over when it needs you.</h2>
+            <p class="part-lead">
+              Your computer keeps working. Your phone is a window into it. The relay carries your data and cannot read
+              it.
+            </p>
+            <ul class="names" role="tablist" aria-label="See what your agent sees. Take over when it needs you.">
+              <li>
+                <button type="button" role="tab" id="remote-t1" aria-controls="remote-s1" aria-selected="true">
+                  The page your agent is stuck on
+                </button>
+              </li>
+              <li class="lap-only">
+                <button
+                  type="button"
+                  role="tab"
+                  id="remote-t2"
+                  aria-controls="remote-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Its terminal, live
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="remote-t3"
+                  aria-controls="remote-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  It says which way it is connected
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="remote-t4"
+                  aria-controls="remote-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  On a bad connection
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="remote-s1" role="tabpanel" aria-labelledby="remote-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-browser-ph-dark.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p3-browser-ph-light.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-browser-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p3-browser-lap-light.webp"
+                    alt="A Ferretry window: the browser page your agent works in, with a Take over button in its chip."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins lap-only" id="remote-s2" role="tabpanel" aria-labelledby="remote-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-terminal-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p3-terminal-lap-light.webp"
+                    alt="A Ferretry window: the Console tab, the live terminal of the ferret."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="remote-s3" role="tabpanel" aria-labelledby="remote-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-connection-ph-dark.webp"
+                    width="340"
+                    height="417"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p3-connection-ph-light.webp"
+                    width="340"
+                    height="417"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-connection-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p3-connection-lap-light.webp"
+                    alt="The Connection page: the route in use, via the relay, and how fast it is."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="remote-s4" role="tabpanel" aria-labelledby="remote-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-network-ph-dark.webp"
+                    width="340"
+                    height="415"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p3-network-ph-light.webp"
+                    width="340"
+                    height="415"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p3-network-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p3-network-lap-light.webp"
+                    alt="A Ferretry window on a slow link: a small snail button and the note Slow connection, saving data."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-night.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="safe" aria-labelledby="safe-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="safe-title">Pair with a code. Guard what matters with your passkey.</h2>
+            <p class="part-lead">
+              A new device needs a code from your computer. It works once, for two minutes. Adding a device asks for
+              your passkey, and that confirmation covers this one change.
+            </p>
+            <ul class="names" role="tablist" aria-label="Pair with a code. Guard what matters with your passkey.">
+              <li>
+                <button type="button" role="tab" id="safe-t1" aria-controls="safe-s1" aria-selected="true">
+                  A code and a QR, made on your computer
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="safe-t2"
+                  aria-controls="safe-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Your passkey confirms the change
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="safe-t3"
+                  aria-controls="safe-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Give it a secret it never sees
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="safe-t4"
+                  aria-controls="safe-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Big steps wait for you
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="safe-s1" role="tabpanel" aria-labelledby="safe-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-pair-ph-dark.webp"
+                    width="340"
+                    height="413"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p4-pair-ph-light.webp"
+                    width="340"
+                    height="413"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-pair-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p4-pair-lap-light.webp"
+                    alt="The Add a device card in Settings, Devices: a two-minute pairing code and its QR."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="safe-s2" role="tabpanel" aria-labelledby="safe-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-passkey-ph-dark.webp"
+                    width="340"
+                    height="299"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p4-passkey-ph-light.webp"
+                    width="340"
+                    height="299"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-passkey-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p4-passkey-lap-light.webp"
+                    alt="A passkey prompt over the Devices page: it asks you to confirm adding a device with your face, finger or PIN."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="safe-s3" role="tabpanel" aria-labelledby="safe-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-secret-ph-dark.webp"
+                    width="340"
+                    height="294"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p4-secret-ph-light.webp"
+                    width="340"
+                    height="294"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-secret-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p4-secret-lap-light.webp"
+                    alt="The secrets screen: the names of secrets and a form to add one, never the values."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="safe-s4" role="tabpanel" aria-labelledby="safe-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-approve-ph-dark.webp"
+                    width="340"
+                    height="282"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p4-approve-ph-light.webp"
+                    width="340"
+                    height="282"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p4-approve-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p4-approve-lap-light.webp"
+                    alt="A ferret’s chat with an open card from the agenda: Delete the old tokens table and write it again? It waits until you answer."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-cinnamon.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="observe" aria-labelledby="observe-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="observe-title">Every minute, every token, every dollar.</h2>
+            <p class="part-lead">See where one ferret’s time and tokens went, and what each model and login cost.</p>
+            <ul class="names" role="tablist" aria-label="Every minute, every token, every dollar.">
+              <li>
+                <button type="button" role="tab" id="observe-t1" aria-controls="observe-s1" aria-selected="true">
+                  Where the time went
+                </button>
+              </li>
+              <li class="lap-only">
+                <button
+                  type="button"
+                  role="tab"
+                  id="observe-t2"
+                  aria-controls="observe-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Cost per model
+                </button>
+              </li>
+              <li class="lap-only">
+                <button
+                  type="button"
+                  role="tab"
+                  id="observe-t3"
+                  aria-controls="observe-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  What ran, what failed
+                </button>
+              </li>
+              <li class="lap-only">
+                <button
+                  type="button"
+                  role="tab"
+                  id="observe-t4"
+                  aria-controls="observe-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  How full are my plans
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="observe-s1" role="tabpanel" aria-labelledby="observe-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-time-ph-dark.webp"
+                    width="340"
+                    height="401"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p5-time-ph-light.webp"
+                    width="340"
+                    height="401"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-time-lap-dark.webp"
+                    width="960"
+                    height="563"
+                  />
+                  <img
+                    src="/landing/ui/p5-time-lap-light.webp"
+                    alt="The Time tab of one ferret: a sentence on where its hour went, each kind of minute with its share, and the work drawn in order."
+                    width="960"
+                    height="563"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins lap-only" id="observe-s2" role="tabpanel" aria-labelledby="observe-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-cost-ph-dark.webp"
+                    width="340"
+                    height="407"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p5-cost-ph-light.webp"
+                    width="340"
+                    height="407"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-cost-lap-dark.webp"
+                    width="860"
+                    height="593"
+                  />
+                  <img
+                    src="/landing/ui/p5-cost-lap-light.webp"
+                    alt="Insights, By model: five models with a bar each and what each would cost at API prices."
+                    width="860"
+                    height="593"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins lap-only" id="observe-s3" role="tabpanel" aria-labelledby="observe-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-runs-ph-dark.webp"
+                    width="340"
+                    height="412"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p5-runs-ph-light.webp"
+                    width="340"
+                    height="412"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-runs-lap-dark.webp"
+                    width="860"
+                    height="609"
+                  />
+                  <img
+                    src="/landing/ui/p5-runs-lap-light.webp"
+                    alt="Insights, Commands: tests, builds and git, how often, how long, and how many failed."
+                    width="860"
+                    height="609"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins lap-only" id="observe-s4" role="tabpanel" aria-labelledby="observe-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-plans-ph-dark.webp"
+                    width="340"
+                    height="362"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p5-plans-ph-light.webp"
+                    width="340"
+                    height="362"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p5-plans-lap-dark.webp"
+                    width="860"
+                    height="430"
+                  />
+                  <img
+                    src="/landing/ui/p5-plans-lap-light.webp"
+                    alt="The Status screen: how much is left in all, by plan, and when it refreshes."
+                    width="860"
+                    height="430"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-silver.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="change" aria-labelledby="change-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="change-title">Ask for a feature. A ferret builds it.</h2>
+            <p class="part-lead">
+              What a ferret writes runs in a sealed panel of its own. A plugin it saves does not run until you approve
+              it.
+            </p>
+            <ul class="names" role="tablist" aria-label="Ask for a feature. A ferret builds it.">
+              <li>
+                <button type="button" role="tab" id="change-t1" aria-controls="change-s1" aria-selected="true">
+                  A ferret builds it
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="change-t2"
+                  aria-controls="change-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  A sealed panel of its own
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="change-t3"
+                  aria-controls="change-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Everything is a plugin
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="change-t4"
+                  aria-controls="change-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Every setting is a file
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="change-s1" role="tabpanel" aria-labelledby="change-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-build-ph-dark.webp"
+                    width="340"
+                    height="316"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p6-build-ph-light.webp"
+                    width="340"
+                    height="316"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-build-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p6-build-lap-light.webp"
+                    alt="A Ferretry window: you ask for a little game beside your chat, and the ferret answers that it saved a plugin called tic-tac-toe, which does not run until you approve it."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="change-s2" role="tabpanel" aria-labelledby="change-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-panel-ph-dark.webp"
+                    width="340"
+                    height="311"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p6-panel-ph-light.webp"
+                    width="340"
+                    height="311"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-panel-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p6-panel-lap-light.webp"
+                    alt="The same window with the game open in a panel under the chat: a tic-tac-toe board, X to move, and a New game button."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="change-s3" role="tabpanel" aria-labelledby="change-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-plugins-ph-dark.webp"
+                    width="340"
+                    height="385"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p6-plugins-ph-light.webp"
+                    width="340"
+                    height="385"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-plugins-lap-dark.webp"
+                    width="860"
+                    height="490"
+                  />
+                  <img
+                    src="/landing/ui/p6-plugins-lap-light.webp"
+                    alt="Settings, Plugins: parts of Ferretry with a switch each, Access, Accounts, ACP runner, Agenda and Board."
+                    width="860"
+                    height="490"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="change-s4" role="tabpanel" aria-labelledby="change-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-files-ph-dark.webp"
+                    width="340"
+                    height="361"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p6-files-ph-light.webp"
+                    width="340"
+                    height="361"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p6-files-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p6-files-lap-light.webp"
+                    alt="Settings, Files: each setting is a file on this computer, with its path, an Edit as YAML button and a green OK."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-plum.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="share" aria-labelledby="share-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="share-title">Skills, MCP servers and tools, in one link.</h2>
+            <p class="part-lead">Make a link. A teammate opens it and sees everything before it installs.</p>
+            <ul class="names" role="tablist" aria-label="Skills, MCP servers and tools, in one link.">
+              <li>
+                <button type="button" role="tab" id="share-t1" aria-controls="share-s1" aria-selected="true">
+                  You make the link
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="share-t2"
+                  aria-controls="share-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  A teammate sees it first
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="share-t3"
+                  aria-controls="share-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Every file, printed whole
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="share-t4"
+                  aria-controls="share-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Its secrets stay yours
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="share-s1" role="tabpanel" aria-labelledby="share-t1" data-on>
+              <div class="winw narrow">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-make-ph-dark.webp"
+                    width="340"
+                    height="414"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p7-make-ph-light.webp"
+                    width="340"
+                    height="414"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-make-lap-dark.webp"
+                    width="720"
+                    height="501"
+                  />
+                  <img
+                    src="/landing/ui/p7-make-lap-light.webp"
+                    alt="The Send a copy sheet: the link opens once, a Copy link button, a QR code, and a button to make another link."
+                    width="720"
+                    height="501"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="share-s2" role="tabpanel" aria-labelledby="share-t2">
+              <div class="winw narrow">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-open-ph-dark.webp"
+                    width="340"
+                    height="380"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p7-open-ph-light.webp"
+                    width="340"
+                    height="380"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-open-lap-dark.webp"
+                    width="720"
+                    height="554"
+                  />
+                  <img
+                    src="/landing/ui/p7-open-lap-light.webp"
+                    alt="The review sheet a teammate sees: who signed it, how old it is, and what it will run, with the exact command and the network host."
+                    width="720"
+                    height="554"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="share-s3" role="tabpanel" aria-labelledby="share-t3">
+              <div class="winw narrow">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-files-ph-dark.webp"
+                    width="340"
+                    height="363"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p7-files-ph-light.webp"
+                    width="340"
+                    height="363"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-files-lap-dark.webp"
+                    width="720"
+                    height="570"
+                  />
+                  <img
+                    src="/landing/ui/p7-files-lap-light.webp"
+                    alt="The review sheet of a skill: what it brings, in full, with its files printed whole, and an Install button that asks for your passkey."
+                    width="720"
+                    height="570"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="share-s4" role="tabpanel" aria-labelledby="share-t4">
+              <div class="winw narrow">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-keys-ph-dark.webp"
+                    width="340"
+                    height="300"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p7-keys-ph-light.webp"
+                    width="340"
+                    height="300"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p7-keys-lap-dark.webp"
+                    width="720"
+                    height="395"
+                  />
+                  <img
+                    src="/landing/ui/p7-keys-lap-light.webp"
+                    alt="The review sheet where you choose which of your own secrets the tool receives."
+                    width="720"
+                    height="395"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-night.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="part" id="long" aria-labelledby="long-title">
+        <div class="part-in">
+          <div class="part-copy">
+            <h2 id="long-title">Plans, tasks and decisions that outlive the chat.</h2>
+            <p class="part-lead">One list of what needs you, and a page that shows where each task is.</p>
+            <ul class="names" role="tablist" aria-label="Plans, tasks and decisions that outlive the chat.">
+              <li>
+                <button type="button" role="tab" id="long-t1" aria-controls="long-s1" aria-selected="true">
+                  Open one: the ask, your answer
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="long-t2"
+                  aria-controls="long-s2"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  What waits for you, in one list
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="long-t3"
+                  aria-controls="long-s3"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  Every task, in its place
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="tab"
+                  id="long-t4"
+                  aria-controls="long-s4"
+                  aria-selected="false"
+                  tabindex="-1"
+                >
+                  The plan comes first
+                </button>
+              </li>
+            </ul>
+          </div>
+          <div class="part-scene">
+            <div class="scene wins" id="long-s1" role="tabpanel" aria-labelledby="long-t1" data-on>
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-ask-ph-dark.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p8-ask-ph-light.webp"
+                    width="340"
+                    height="420"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-ask-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p8-ask-lap-light.webp"
+                    alt="One opened ask: what it is about, two options, and a message box to reply."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="long-s2" role="tabpanel" aria-labelledby="long-t2">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-inbox-ph-dark.webp"
+                    width="340"
+                    height="353"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p8-inbox-ph-light.webp"
+                    width="340"
+                    height="353"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-inbox-lap-dark.webp"
+                    width="860"
+                    height="439"
+                  />
+                  <img
+                    src="/landing/ui/p8-inbox-lap-light.webp"
+                    alt="The Inbox: Needs you, Updates, Later and Done, with three requests on top."
+                    width="860"
+                    height="439"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="long-s3" role="tabpanel" aria-labelledby="long-t3">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-tasks-ph-dark.webp"
+                    width="340"
+                    height="407"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p8-tasks-ph-light.webp"
+                    width="340"
+                    height="407"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-tasks-lap-dark.webp"
+                    width="860"
+                    height="587"
+                  />
+                  <img
+                    src="/landing/ui/p8-tasks-lap-light.webp"
+                    alt="The Tasks tab: each task in a lane, Spec, Ready, with who owns it."
+                    width="860"
+                    height="587"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <div class="scene wins" id="long-s4" role="tabpanel" aria-labelledby="long-t4">
+              <div class="winw">
+                <picture>
+                  <source
+                    media="(max-width: 760px) and (prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-plan-ph-dark.webp"
+                    width="340"
+                    height="409"
+                  />
+                  <source
+                    media="(max-width: 760px)"
+                    srcset="/landing/ui/p8-plan-ph-light.webp"
+                    width="340"
+                    height="409"
+                  />
+                  <source
+                    media="(prefers-color-scheme: dark)"
+                    srcset="/landing/ui/p8-plan-lap-dark.webp"
+                    width="860"
+                    height="620"
+                  />
+                  <img
+                    src="/landing/ui/p8-plan-lap-light.webp"
+                    alt="A task page: the ask, the brief with its four plan steps, and the history."
+                    width="860"
+                    height="620"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </picture>
+              </div>
+            </div>
+            <span class="pop part-ferret" style="--d: 0.4s" data-no-say
+              ><img src="/landing/f-peek-cinnamon.svg" alt="" width="904" height="1000" style="--b: 3.6s"
+            /></span>
+          </div>
         </div>
       </section>
 
       <section class="end" aria-labelledby="end-title">
         <div class="t">
-          <h2 id="end-title">Bring the pack home</h2>
-          <p>Set up a computer, then pair your phone.</p>
+          <h2 id="end-title">Put your agents to work</h2>
+          <p>One line to install. Then pair your phone.</p>
           <div class="cta" data-hides-start>
-            <a class="btn" href="/get-started/">Get started</a>
+            <a class="btn" href="/start">Get started</a>
             <a class="btn alt" href="/app">Open the app</a>
           </div>
+          <p class="more">
+            <a href="%FY_REPO_URL%/tree/main/docs">Docs</a> · <a href="%FY_REPO_URL%">Code on GitHub</a>
+          </p>
         </div>
-        <div class="hill" style="top: var(--h); height: 460px">
-          <span class="pop" style="left: 523px; top: -30px; width: 170px; height: 188px; --d: 0s"
-            ><img src="/landing/f-cheer-teal.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.1s"
-          /></span>
-          <span class="pop" style="left: 907px; top: -61px; width: 170px; height: 188px; --d: 0s"
-            ><img src="/landing/f-wave-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.7s"
-          /></span>
-          <img class="paint" src="/landing/ridge3.webp" alt="" width="1600" height="460" loading="lazy" />
-        </div>
-        <div class="hill" style="top: calc(var(--h) + 100px); height: 420px">
-          <span class="pop" style="left: 675px; top: -135px; width: 250px; height: 277px; --d: 0s"
-            ><img src="/landing/f-cheer.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.9s"
-          /></span>
-          <img class="paint" src="/landing/ridge4.webp" alt="" width="1600" height="420" loading="lazy" />
+        <div class="herd endherd">
+          <div class="hill" style="top: var(--h); height: 460px">
+            <span class="pop" style="left: 523px; top: -30px; width: 170px; height: 188px; --d: 0s"
+              ><img src="/landing/f-cheer-teal.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.1s"
+            /></span>
+            <span class="pop" style="left: 907px; top: -61px; width: 170px; height: 188px; --d: 0s"
+              ><img src="/landing/f-wave-plum.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 4.7s"
+            /></span>
+            <img class="paint" src="/landing/ridge3.webp" alt="" width="1600" height="460" loading="lazy" />
+          </div>
+          <div class="hill" style="top: calc(var(--h) + 100px); height: 420px">
+            <span class="pop" style="left: 675px; top: -135px; width: 250px; height: 277px; --d: 0s"
+              ><img src="/landing/f-cheer.svg" alt="" width="904" height="1000" loading="lazy" style="--b: 3.9s"
+            /></span>
+            <img class="paint" src="/landing/ridge4.webp" alt="" width="1600" height="420" loading="lazy" />
+          </div>
         </div>
       </section>
     </main>
@@ -603,6 +1864,7 @@
       <span>Ferretry v%FY_RELEASE_VERSION%</span>
       <span>Runs on your own machines</span>
     </footer>
+    <script src="/landing/alive.js" defer></script>
     <script>
       !(function () {
         var start = document.querySelector('.persistent-start');
@@ -622,7 +1884,7 @@
     </script>
     <noscript
       ><p style="margin: 0; padding: 12px; background: #15151a; color: white; font-family: sans-serif">
-        JavaScript is optional here. <a href="/get-started/" style="color: white">Get started</a>
+        JavaScript is optional here. <a href="/start" style="color: white">Get started</a>
       </p></noscript
     >
   </body>

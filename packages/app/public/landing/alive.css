@@ -1,0 +1,74 @@
+/*
+ * What the ferret pictures answer with (`alive.js`): the pointer, the focus ring of the big one, and the small bubble.
+ * Only `opacity` and `transform` move. The bubble takes no pointer, so it never lies over a link or a button.
+ */
+.pop,
+.sf,
+.hero-ferret,
+.perch,
+.big,
+.mess > img {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pop:focus-visible {
+  outline: 3px solid #23264f;
+  outline-offset: 4px;
+  border-radius: 18px;
+  background: #f3c97166;
+}
+.fy-say {
+  position: absolute;
+  z-index: 40;
+  max-width: 220px;
+  padding: 7px 13px 8px;
+  border-radius: 16px 18px 16px 6px;
+  background: #fdfaf2;
+  color: #23264f;
+  box-shadow:
+    0 0 0 2px #23264f,
+    0 6px 16px #23264f40;
+  font:
+    700 16px / 1.2 Av,
+    Georgia,
+    serif;
+  text-align: center;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  animation: fy-say 2.1s ease-out both;
+}
+@keyframes fy-say {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -80%) scale(0.85);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -112%);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -120%);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .fy-say {
+    background: #f6f0e3;
+    box-shadow:
+      0 0 0 2px #f3c971,
+      0 6px 16px #0008;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-say {
+    animation: none;
+    transform: translate(-50%, -100%);
+  }
+}

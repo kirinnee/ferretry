@@ -1,0 +1,649 @@
+/*
+ * Segments built on pictures of the real app (`public/landing/ui/*.webp`, taken from the app's own components with made-up
+ * data; light and dark, phone width and laptop width). A segment is: one headline, one short line, one big picture on a calm
+ * stage, then three to five features, each with its own small picture. No text or button ever lies on a picture.
+ * Motion moves whole layers only (transform and opacity), once, when the scene comes into view (`.run`, set by alive.js);
+ * without the script or under reduced motion the finished picture shows.
+ */
+:root {
+  --stage: #f1e7cf;
+  --tile: #fdfaf2;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --stage: #1f2149;
+    --tile: #fdfaf2;
+  }
+}
+
+/* The row of marks: what Ferretry works with */
+.logos {
+  max-width: 1100px;
+  margin: 44px auto 0;
+  padding: 0 clamp(20px, 5vw, 72px);
+  display: grid;
+  gap: 26px;
+  justify-items: center;
+  text-align: center;
+}
+.logos .grp {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  width: 100%;
+}
+.logos .grp > b {
+  font-family: Av, Georgia, serif;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.logos ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px 18px;
+  list-style: none;
+  padding: 0;
+}
+.logos li {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  width: 128px;
+}
+.logos .tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 128px;
+  height: 72px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1.5px #23264f66;
+}
+.logos .tile img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.logos .tile .tx {
+  font-family: Av, Georgia, serif;
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.1;
+  color: #23264f;
+}
+.logos .nm {
+  font:
+    600 16px / 1.3 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+.logos .first li,
+.logos .first .tile {
+  width: 164px;
+}
+.logos .first .tile {
+  height: 88px;
+}
+.logos .note,
+.logos .legal {
+  font:
+    400 16px / 1.5 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  max-width: 44em;
+}
+
+/* A segment: head, stage, features */
+.ch.ui {
+  max-width: 1240px;
+}
+.ui .u-head {
+  max-width: 42em;
+}
+.ui .u-head h2 {
+  font-size: clamp(34px, 4.6vw, 62px);
+  margin-top: 18px;
+}
+.ui .u-head .lead {
+  font:
+    400 clamp(18px, 1.6vw, 21px) / 1.6 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  margin-top: 18px;
+  max-width: 36em;
+}
+.u-stage {
+  margin-top: 34px;
+  padding: clamp(14px, 3vw, 38px);
+  border-radius: 30px;
+  background: var(--stage);
+}
+.u-win {
+  margin: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 14px 30px #23264f30;
+}
+.u-win picture,
+.u-win img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.u-cap {
+  margin: 12px 4px 0;
+  font:
+    700 17px / 1.4 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+.u-flow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(22px, 3.4vw, 48px);
+}
+.u-lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.u-lane .u-cap {
+  margin-bottom: 14px;
+}
+.u-down {
+  align-self: center;
+  position: relative;
+  width: 3px;
+  height: 34px;
+  margin: 12px 0 22px;
+  background: var(--ink);
+  border-radius: 2px;
+}
+.u-down::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -12px;
+  transform: translateX(-50%);
+  border: 9px solid transparent;
+  border-top: 13px solid var(--ink);
+  border-bottom: 0;
+}
+.u-feats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 30px 26px;
+  margin: 44px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.u-feat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.u-feat h3 {
+  font-size: clamp(22px, 2.2vw, 27px);
+  margin-top: 6px;
+}
+.u-feat p {
+  font:
+    400 17px / 1.6 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  max-width: 30em;
+}
+.u-feat .u-win {
+  align-self: stretch;
+}
+
+/* Whole layers move: the terminal settles, the arrow draws, the chat rises into place. Once. */
+@keyframes u-rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+@keyframes u-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@keyframes u-draw {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+}
+.u-flow.run .u-term {
+  animation: u-settle 0.7s ease-out both;
+}
+.u-flow.run .u-down {
+  transform-origin: top;
+  animation: u-draw 0.5s ease-out 0.45s both;
+}
+.u-flow.run .u-chat {
+  animation: u-rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) 0.8s both;
+}
+.u-flow.run .u-lane:nth-child(2) .u-term {
+  animation-delay: 0.15s;
+}
+.u-flow.run .u-lane:nth-child(2) .u-down {
+  animation-delay: 0.6s;
+}
+.u-flow.run .u-lane:nth-child(2) .u-chat {
+  animation-delay: 1s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-flow.run .u-term,
+  .u-flow.run .u-down,
+  .u-flow.run .u-chat {
+    animation: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .u-flow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 34px;
+  }
+  .u-stage {
+    border-radius: 22px;
+    padding: 12px;
+  }
+  .logos li,
+  .logos .tile {
+    width: 104px;
+  }
+  .logos .tile {
+    height: 64px;
+  }
+  .logos .first li,
+  .logos .first .tile {
+    width: 140px;
+  }
+}
+.logos .wide li,
+.logos li.wide,
+.logos li.wide .tile {
+  width: 208px;
+}
+@media (max-width: 760px) {
+  .logos li.wide,
+  .logos li.wide .tile {
+    width: 156px;
+  }
+}
+.u-flow .u-lane {
+  width: 100%;
+  max-width: 460px;
+  margin-inline: auto;
+}
+
+/* Segment 2: the tree on top, two chats beneath */
+.u-pack .u-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(22px, 3.4vw, 48px);
+  margin-top: 30px;
+}
+.u-pack .u-lane {
+  width: 100%;
+  max-width: 460px;
+  margin-inline: auto;
+}
+.u-pack > .u-cap {
+  margin: 14px 4px 0;
+}
+.u-pack.run .u-tree {
+  animation: u-settle 0.8s ease-out both;
+}
+.u-pack.run .u-chat {
+  animation: u-rise 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) 0.6s both;
+}
+.u-pack.run .u-lane:nth-child(2) .u-chat {
+  animation-delay: 0.9s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-pack.run .u-tree,
+  .u-pack.run .u-chat {
+    animation: none;
+  }
+}
+@media (max-width: 760px) {
+  .u-pack .u-two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 34px;
+  }
+}
+
+/* A picture cut to the part that matters (the real component, from its top) */
+.u-win.crop {
+  aspect-ratio: var(--ar);
+}
+.u-win.crop picture,
+.u-win.crop img {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+/* Features: two columns on a laptop, each picture cut at a clean place and faded out beneath */
+:root {
+  --appbg: #fafafa;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --appbg: #0b0b0c;
+  }
+}
+.logos ul {
+  align-items: flex-start;
+}
+.u-win.crop {
+  position: relative;
+}
+.u-win.crop::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 56px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--appbg));
+}
+.u-win.crop.mid::after {
+  display: none;
+}
+.u-win.crop.mid img {
+  object-position: center;
+}
+@media (min-width: 761px) {
+  .u-feats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 46px 44px;
+    align-items: start;
+  }
+}
+.u-feat .u-win {
+  max-width: 520px;
+}
+.u-pack > .u-cap {
+  margin: 0 4px 14px;
+}
+.u-pack .u-lane .u-cap {
+  margin: 0 4px 14px;
+}
+.u-flow .u-cap {
+  margin: 0 4px 14px;
+}
+.u-flow .u-down {
+  margin: 14px 0 20px;
+}
+
+@media (max-width: 760px) {
+  /* a phone shows the pictures as wide as the screen allows: the app's own text stays readable */
+  .u-stage {
+    margin-inline: -20px;
+    padding: 16px 8px 22px;
+    border-radius: 0;
+  }
+  .u-feat .u-win {
+    margin-inline: -12px;
+    max-width: none;
+  }
+  .u-win.crop.mid {
+    aspect-ratio: auto;
+  }
+  .u-win.crop.mid img {
+    height: auto;
+  }
+  .u-win.crop.mid::after {
+    display: none;
+  }
+}
+.u-two .u-lane {
+  display: flex;
+  flex-direction: column;
+}
+.u-two .u-win {
+  flex: 1;
+  background: var(--appbg);
+}
+.u-flow .u-chat {
+  aspect-ratio: 390 / 392;
+}
+.u-flow .u-chat img {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.u-win.crop img {
+  margin-top: calc(var(--skip, 0) / 390 * -100%);
+}
+.u-win.pad {
+  padding: 16px;
+  background: var(--appbg);
+}
+.u-win.pad img {
+  border-radius: 8px;
+}
+.u-win.crop[style*='--skip'] img {
+  height: auto;
+  width: 100%;
+  object-fit: fill;
+}
+.u-win.crop[style*='--skip'] picture {
+  height: auto;
+}
+
+/* Codex and Kiro ask first: the plain name is the default; ONE switch (data-marks="on" on .logos) shows their marks */
+.logos .ask .mk,
+.logos .ask .under {
+  display: none;
+}
+.logos .ask .pl {
+  display: inline;
+}
+.logos[data-marks='on'] .ask .mk {
+  display: inline;
+}
+.logos[data-marks='on'] .ask .under {
+  display: block;
+}
+.logos[data-marks='on'] .ask .pl {
+  display: none;
+}
+
+/* One program at a time on a phone: a press, no timer */
+.u-switch {
+  display: none;
+}
+.u-switch button {
+  min-height: 44px;
+  padding: 0 18px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: transparent;
+  border: 2px solid var(--ink);
+  cursor: pointer;
+}
+.u-switch button:first-child {
+  border-radius: 999px 0 0 999px;
+}
+.u-switch button:last-child {
+  border-radius: 0 999px 999px 0;
+  margin-left: -2px;
+}
+.u-switch button[aria-pressed='true'] {
+  color: var(--paper, #fff);
+  background: var(--ink);
+}
+@media (max-width: 760px) {
+  .u-switch:not([hidden]) {
+    display: flex;
+    justify-content: center;
+    margin: 4px 0 16px;
+  }
+  .u-flow[data-show='claude'] .u-lane:nth-child(2),
+  .u-flow[data-show='codex'] .u-lane:nth-child(1) {
+    display: none;
+  }
+}
+
+/* A segment's main picture: one real screen, large; or two side by side on a laptop */
+.u-main {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+}
+.u-main > .u-cap {
+  justify-self: start;
+  margin: 0 4px;
+}
+.u-main .u-win {
+  width: 100%;
+  max-width: 500px;
+}
+@media (min-width: 761px) {
+  .u-main.two {
+    grid-template-columns: repeat(2, minmax(0, 500px));
+    justify-content: center;
+    gap: 28px;
+  }
+  .u-main.two > .u-cap {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .u-main .u-win {
+    max-width: none;
+  }
+}
+
+/* Rows of features: one frame height for the row (--ar), a shorter picture sits at the top of the same frame */
+.u-win.fixh {
+  aspect-ratio: var(--ar);
+  overflow: hidden;
+  background: var(--appbg);
+}
+.u-win.fixh picture,
+.u-win.fixh img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: fill;
+}
+.u-feats + .u-feats {
+  margin-top: 40px;
+}
+@media (min-width: 761px) {
+  .u-feats.c3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 32px;
+  }
+  .u-feats.c1 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .u-feats .u-feat.full {
+    justify-self: center;
+    width: 100%;
+    max-width: 760px;
+  }
+  .u-feats .u-feat.full .u-win {
+    max-width: none;
+  }
+}
+@media (max-width: 760px) {
+  .u-win.fixh {
+    max-width: none;
+  }
+}
+
+/* Real laptop shots are shown as wide as they were taken (up to their own width): their text stays readable */
+.u-main .u-win.wide {
+  max-width: min(100%, var(--mw, 500px));
+}
+.u-feats .u-feat.full {
+  max-width: min(100%, calc(var(--fw, 400px) * 1.2));
+}
+/* a shorter picture in a row sits in the middle of the shared frame, not at its top */
+.u-win.fixh {
+  display: flex;
+  align-items: center;
+}
+.u-win.fixh picture {
+  flex: 1;
+}
+.u-win.pad {
+  padding: 14px;
+}
+.u-win.pad.fixh {
+  box-sizing: border-box;
+}
+@media (max-width: 760px) {
+  .u-main .u-win.wide {
+    max-width: none;
+  }
+}
+
+.u-mcol {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  align-content: start;
+  width: 100%;
+}
+.u-mcol > .u-cap {
+  justify-self: start;
+  margin: 0 4px;
+}
+
+/* round 3 */
+.u-main .u-win.wide {
+  max-width: min(100%, calc(var(--mw, 500px) * 1.35));
+}
+.logos .tile .nm.tx {
+  font-family: var(--sans, system-ui, sans-serif);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.u-main.two .u-win.fixh {
+  align-items: flex-start;
+}
+@media (max-width: 760px) {
+  .u-main .u-win.wide {
+    max-width: none;
+  }
+}
+
+/* round 4: a one-line note under a main scene */
+.u-note {
+  margin: 18px 0 0;
+  max-width: 72ch;
+  font-size: clamp(17px, 1.4vw, 19px);
+  line-height: 1.6;
+}
