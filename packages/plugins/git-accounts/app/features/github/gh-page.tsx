@@ -22,6 +22,8 @@ import {
   type GhActsView,
   type GhRow,
   isLooser,
+  ON_NOT_YET,
+  ON_NOT_YET_WORDS,
   RISK_WORDS,
   SMALL_LINES,
 } from '../../../contract/index.ts';
@@ -65,6 +67,11 @@ function Row({
       <div className="min-w-0 flex-1 basis-48">
         <p className="m-0 text-ui text-fg">{GH_ROWS[row].name}</p>
         {small === undefined ? null : <p className="m-0 mt-0.5 text-cell leading-base text-muted">{small}</p>}
+        {ON_NOT_YET.has(row) && !closed ? (
+          <p className="m-0 mt-0.5 text-cell leading-base text-muted" data-gh-not-yet={row}>
+            {ON_NOT_YET_WORDS}
+          </p>
+        ) : null}
         {risk === undefined ? null : (
           <p className="m-0 mt-0.5 text-cell leading-base text-warn" data-gh-risk={row}>
             {risk}
