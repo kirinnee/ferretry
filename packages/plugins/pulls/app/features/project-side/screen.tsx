@@ -19,6 +19,9 @@ import { useFerretProject } from './use-ferret-project.ts';
 import { addressOfLink, setOpenPull } from './open-pr.ts';
 import { useOpenPull } from './use-open-pr.ts';
 
+/** Said when the project of the ferret could not be read and the ferret's own PR answer has no sentence of its own. */
+export const PROJECT_NOT_READ = 'Could not read this ferret’s project. It is tried again.';
+
 export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
   function ProjectSidePanel({ subject }: PanelProps) {
     const place = useViewPlace();
@@ -27,7 +30,7 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     const hrefOf = useScreenHref();
     const answer = useFerretPull(client, subject);
     // The ferret's PR names its project only when its folder is one repository on a branch; the folder above the repositories has the project too.
-    const placed = useFerretProject(client, subject);
+    const { project: placed, failed: placedFailed } = useFerretProject(client, subject);
     const { address: open, byPress } = useOpenPull(daemon, subject);
 
     const close = useCallback(() => {
@@ -83,7 +86,13 @@ export const createPanel = (client: PullsClient): AppComponent<PanelProps> =>
     if (project === undefined)
       return (
         <p className="m-panel text-meta text-muted" data-project-side="none" role="status">
-          {placed?.outcome === 'unavailable' ? placed.message : 'Reading this ferret’s project…'}
+          {placed?.outcome === 'unavailable'
+            ? placed.message
+            : placedFailed
+              ? answer?.outcome === 'unavailable'
+                ? answer.message
+                : PROJECT_NOT_READ
+              : 'Reading this ferret’s project…'}
         </p>
       );
     return (
