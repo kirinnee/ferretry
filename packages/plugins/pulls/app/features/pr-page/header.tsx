@@ -13,7 +13,7 @@ const MERGE_VERB: Readonly<Record<PullDetail['state'], string>> = {
   merged: 'merged',
 };
 const STATE_TONE: Readonly<Record<PullDetail['state'], BadgeTone>> = { open: 'ok', closed: 'err', merged: 'accent' };
-export const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
+const CI_TONE: Readonly<Record<CiState, BadgeTone>> = {
   none: 'pend',
   queued: 'pend',
   running: 'warn',
