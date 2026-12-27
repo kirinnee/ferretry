@@ -9,7 +9,6 @@ import {
   clipAtWord,
   clipLines,
   closeRequest,
-  closeTwin,
   openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
@@ -294,7 +293,6 @@ export class LoginNotices {
         BLOCKING_URGENCY,
         endedHowTo(row),
       );
-      await closeTwin(asks, key);
     });
     this.#tellWaiters(key, row);
     this.#warned.delete(`${row.id}:pass`);

@@ -70,11 +70,8 @@ describe('A Request is not an agenda item', () => {
     for (const query of [OPEN_QUERY, TOPICS_QUERY]) expect(query.requests).toBe('none');
     expect(REQUESTS_QUERY.requests).toBe('only');
     expect(CLOSED_QUERY.requests).toBeUndefined();
-    const over = [
-      row(1, { state: 'answered', request: 'own', requestKey: 'a' }),
-      row(2, { state: 'dismissed', request: 'twin', requestKey: 'a' }),
-    ];
-    expect(ids(doneOf(over)), 'the small agenda of an older build is not a second line').toEqual(['A1']);
+    const over = [row(1, { state: 'answered', request: 'own', requestKey: 'a' })];
+    expect(ids(doneOf(over))).toEqual(['A1']);
   });
 
   it('is what the machine marked, each once: the ones that wait most urgent first and then the oldest, the parked ones by when they come back', () => {
@@ -84,7 +81,6 @@ describe('A Request is not an agenda item', () => {
       row(1, { ...own, urgency: 2, at: at(12) }),
       row(2, { ...own, urgency: 2, at: at(11) }),
       row(3, { ...own, urgency: 3, at: at(13), requestKey: 'k' }),
-      row(4, { request: 'twin', urgency: 3, at: at(13), requestKey: 'k' }),
       row(5, { ...own, waiting: 'snoozed', snoozedUntil: at(20) }),
       row(6, { ...own, waiting: 'snoozed', snoozedUntil: at(18) }),
       row(7, { ...own, waiting: 'ferret' }),
@@ -95,12 +91,10 @@ describe('A Request is not an agenda item', () => {
     expect(ids(parkedRequestsOf(rows))).toEqual(['A6', 'A5']);
   });
 
-  it('is never an Inbox row, neither the Request nor its twin, even in a page that was held before the change', () => {
+  it('is never an Inbox row, even in a page that was held before the change', () => {
     const own = row(1, { type: 'input', request: 'own', requestKey: 'a'.repeat(16) });
-    const twin = row(2, { type: 'agenda', request: 'twin', requestKey: 'a'.repeat(16) });
-    for (const filter of ['needs', 'updates', 'later'] as const)
-      expect(ids(inboxRows([own, twin], filter))).toEqual([]);
-    expect(inboxCounts([own, twin])).toEqual({ needs: 0, updates: 0, later: 0 });
+    for (const filter of ['needs', 'updates', 'later'] as const) expect(ids(inboxRows([own], filter))).toEqual([]);
+    expect(inboxCounts([own])).toEqual({ needs: 0, updates: 0, later: 0 });
   });
 });
 

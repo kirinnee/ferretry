@@ -478,7 +478,6 @@ describe('a standing recovery task', () => {
       ...CHOICE,
       title: 'Review the plan',
       subject: 'Is the migration plan good?',
-      kind: 'review',
       ask: { kind: 'answer-review' },
     });
     mounted = await mount(

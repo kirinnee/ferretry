@@ -158,7 +158,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       await f.rig.dispose();
     }
   });
-  test('a home of an older build: after the start each request stands once and unchanged, a cut after the first is finished by the next start, and one more start writes nothing', async () => {
+  test('a home of an older build: after the start each request stands once and unchanged, the small agendas an older build made beside them stay (ordinary items), and one more start writes nothing', async () => {
     const f = await fixture();
     try {
       const ids = ['1', '2', '3'].map(each => each.repeat(32));
@@ -181,11 +181,11 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       await f.rig.restart();
       now = f.connect();
       await now.adapter.reconcile(ids[0] as string);
-      expect(await twins()).toBe(2);
+      expect(await twins()).toBe(3);
       await f.rig.restart();
       now = f.connect();
       await now.adapter.sweep();
-      expect(await twins()).toBe(0);
+      expect(await twins()).toBe(3);
       expect(await own()).toEqual(before);
 
       await f.rig.restart();

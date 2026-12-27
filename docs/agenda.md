@@ -329,7 +329,7 @@ you": its ask is on the agenda. A notice is context, never an ask.
 
 The CLI sends `task` only to a daemon that reports `agenda.task.1`; an older one refuses the whole add over the
 field, so the item is raised without it and the CLI says so. A to-do is `--todo`, and its kind is
-named `--kind todo` — "task" means a board task. The wire value stays `task`, so a released daemon keeps accepting
+named `todo` — "task" means a board task. The wire value stays `task`, so a released daemon keeps accepting
 the add.
 
 ### Done · closes &F12
@@ -339,7 +339,7 @@ AND closes the task, through the same shared Done the board uses (the Closed lan
 plain message to its ferret — nothing here is a second path).
 
 - **Opt in**: the daemon offers it; `fy agenda add --offer-close` is not shown yet and is refused. It is **on by default**
-  for a to-do (`--kind todo`) or a review on a task that is in the board's to-test lane when the item is raised —
+  for a to-do or a review on a task that is in the board's to-test lane when the item is raised —
   the lane `release.published` enters ("Released"), the one notion the board's lane facts already use. A
   notice never offers it, and an add that names no task (and the session has no focus task) is refused the flag.
 - **Where it sits**: one more answer in the one A/B/C row, in the → slot while the task gave fewer than three
@@ -1003,7 +1003,7 @@ says that nothing the ferret runs confirms it. A ferret that needs the change as
 plain to-do, never an item whose answer reads as an approval (a sub-ferret tells its lead instead):
 
 ```
-fy agenda add "Please review the held change to warden.yaml" --kind todo --title "Held config change" \
+fy agenda add "Please review the held change to warden.yaml" --todo --title "Held config change" \
   --premise "I turned on the Jev price correction in warden.yaml; it is held for you" \
   --context "It turns on the Jev price correction; the Warden overcharges every run until it is on"
 ```
@@ -1117,8 +1117,9 @@ ticks. `packages/core/asks/contract/v2/item-page.ts` owns the shape and the one 
 - **Verbs.** `fy agenda add --file f` and `fy agenda put <id> --file f` take a file with `type:`; a file without it is today's document (`put`
   keeps working for every item without a page; `add` without `type` is told what a file needs). `fy agenda show <id> --yaml` prints today's
   document and, for an item with a page, the item file with his ticks as a comment. A `fy` talking to a daemon from before the page says
-  "update the daemon" instead of a schema error. Flag-only `add` still works; refusing it for the question kinds waits for the one change that
-  also rewrites every text that teaches it.
+  "update the daemon" instead of a schema error. `--kind` (but `info`, a notice) and `--field` are refused by `fy agenda add` and by the add route for a ferret, with one
+  sentence that shows the item file; a yes is asked as `type: choice` with the options Approve and Deny, and a password or a code through
+  `terminal_request_input` or `browser_request_input`. Flag-only `add` without `--kind` (`--option`, `--todo`, `--step`) and `fy notify` still work.
 - **His ticks** are `PUT /v1/agendas/:id/ticks {round, step, text, done}`: the owner or a paired device only (never a ferret, its lead included),
   only while the item is open, only for the current round and a step the item has, and `text` is the step's words EXACTLY as he saw them: a
   step that says something else now (a rewrite came first), a round that is not the current one and a step that is gone are all refused 409
@@ -1387,7 +1388,7 @@ Every item wears one chip that says what the OWNER does with it, in plain words.
 Inbox chip, the item header and the row's meta line read it; the app keeps only the tone. The open item's head says
 its STAGE instead ([The item view](#the-item-view)), which is what it needs from the owner right now.
 
-| Kind (`--kind`)   | Chip     | The owner…                                      |
+| Kind              | Chip     | The owner…                                      |
 | ----------------- | -------- | ----------------------------------------------- |
 | `reply`           | Question | answers in words                                |
 | `choice`, `yesno` | Decision | picks an option                                 |
@@ -1553,7 +1554,7 @@ from you**. It holds exactly the ask and
 ends with one plain instruction, so the owner always knows what to do. The ask itself is a short **bold line at body size** — never heading-sized, however long it is; a long ask wraps
 and the item stays the item:
 
-| Kind (`--kind`)                     | The segment shows                                   | The buttons                                                         |
+| Kind                                | The segment shows                                   | The buttons                                                         |
 | ----------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------- |
 | `choice`                            | ONE question, then each option with what it means   | the options (three on the row), recommended tagged                  |
 | `yesno`                             | one yes-or-no question                              | No · Yes (always: No ←, Yes →)                                      |
@@ -1574,7 +1575,7 @@ and the item stays the item:
   hints and `fy agenda list` say the same words, through one function. The options list may name long options by
   letter; the buttons never do.
 - **Options are only for a choice; steps only for a to-do.** Several questions, or a question mixed with anything
-  else, are `--kind reply` with one `--question` each: never option buttons. The owner answers them in one reply, by
+  else, are one `--question` each: never option buttons. The owner answers them in one reply, by
   number, and may skip any (&F922). When the questions are a ferret's own question form (a harness prompt), the
   daemon reads a plain numbered reply (`1. EU`, then `3. yes`; a number with nothing, `skip` or `skipped` after it
   counts as skipped) as well as the board's own `1. <question>` then `→ <answer>` shape, and fills a skipped question in the
@@ -1587,7 +1588,7 @@ and the item stays the item:
 - **It is enforced where an item is raised.** `fy agenda add` refuses a raise that mixes shapes before anything is
   sent, and the daemon refuses the same raise from a ferret (`invalid`), each naming the shape to write instead —
   "several questions → write them as a numbered list for the owner to answer in the reply: one --question each,
-  --kind reply; no --option". Only a to-do takes steps. The daemon's and the
+  no --option". Only a to-do takes steps. The daemon's and the
   Warden's own raises keep their fixed shapes, and a notice and a confirmation have theirs.
 - **An item already on the board reads in its shape too**, from its stored fields (`agendaShape`): an old item with
   several questions loses its per-question pickers (any options it had are said in words), an old to-do keeps only
@@ -1599,16 +1600,16 @@ and the item stays the item:
 
 ### Forms
 
-A **form** (`--kind form`) is several structured answers at once. Its `fields` are an ordered list, one per question:
+A **form** (an item with `type: form`; `--kind form` and `--field` are gone) is several structured answers at once. Its `fields` are an ordered list, one per question:
 
-| Field type (`--field`)                 | Drawn as                               | Answer                       |
+| Field type                             | Drawn as                               | Answer                       |
 | -------------------------------------- | -------------------------------------- | ---------------------------- |
 | `one` (options `Label: meaning`, 2–12) | radio buttons, each with what it means | the chosen label             |
 | `many` (options as above)              | checkboxes                             | the chosen labels            |
 | `yesno`                                | a No \| Yes segment                    | `Yes` or `No`                |
 | `text`                                 | "Type it below."                       | whatever the reply box holds |
 
-Write a field as `--field "id|type|Question|option|option…"`, one flag per field, in order: `--field "1|one|Which region?|EU: data
+A field is written as `id|type|Question|option|option…` in the item file (`--field` is gone): `--field "1|one|Which region?|EU: data
 stays in Europe|*US: cheapest"` is a pick-one with two options. A leading `*` on an option (or `*Yes` / `*No` on a yes/no) marks the
 recommended value; a trailing `optional` segment is still accepted (every field may stay empty); `Name~Question` sets the short word the numbered
 answer uses (`Region~Which region?` → "1. Region: EU"). The same list can be the `fields` of a `--json-file`. Ids are short and

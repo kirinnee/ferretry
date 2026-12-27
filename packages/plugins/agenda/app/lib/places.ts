@@ -7,7 +7,6 @@
  * What counts as a Request is the MACHINE's word, never this file's: a row carries `request` when it is one (`requestMark`, Asks).
  */
 
-import { withoutTwins } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
@@ -69,7 +68,7 @@ export const REQUESTS_QUERY: AskQuery = {
 
 /** An open row the machine marked as a Request; a row without the mark is an item, whatever list it came in. */
 const openRequests = (rows: readonly AskRow[], waiting: AskRow['waiting']): readonly AskRow[] =>
-  withoutTwins(rows.filter(row => row.state === 'open' && row.request !== undefined && row.waiting === waiting));
+  rows.filter(row => row.state === 'open' && row.request !== undefined && row.waiting === waiting);
 
 /** The Requests that wait on the owner, each once, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
@@ -114,11 +113,11 @@ export const inboxRows = (rows: readonly AskRow[], filter: Exclude<InboxFilter, 
 export const olderNotices = (rows: readonly AskRow[]): readonly AskRow[] => rows.filter(row => row.noticeAs === 'old');
 
 /**
- * What is over, newest first; a topic is never a Done row, nor the small agenda an older build made beside a Request. A notice the owner has seen
+ * What is over, newest first; a topic is never a Done row. A notice the owner has seen
  * is over for him though its raiser still holds it open, so the open rows are given too.
  */
 export const doneOf = (closed: readonly AskRow[], open: readonly AskRow[] = []): readonly AskRow[] => {
-  const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic' && row.request !== 'twin');
+  const over = closed.filter(row => row.state !== 'open' && row.type !== 'topic');
   const known = new Set(over.map(row => row.id));
   const seen = open.filter(row => row.noticeAs === 'seen' && !known.has(row.id));
   return [...over, ...seen].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

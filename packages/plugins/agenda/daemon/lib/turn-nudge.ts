@@ -212,7 +212,7 @@ export function agendaNudgeMessage(
 ): string {
   const listed = asks.map(ask => `- ${ask}`).join('\n');
   const already = raised > 0 ? ` You raised ${raised} this turn; raise the rest.` : '';
-  const add = `\`${binary} agenda add --title "<what>" "<the ask>" --premise … --context … --step …\` (a to-do) or with \`--kind choice --option\` (a choice)`;
+  const add = `\`${binary} agenda add --title "<what>" "<the ask>" --premise … --context … --step …\` (a to-do) or with \`--option A --option B\` (a choice)`;
   const how = subject.mode === 'interactive' ? `${add}, or your question tool` : add;
   return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
 }

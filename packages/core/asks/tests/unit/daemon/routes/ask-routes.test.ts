@@ -3,7 +3,6 @@ import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../..
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
-import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
@@ -170,8 +169,10 @@ describe('the list is the snapshot the app reads', () => {
   });
 });
 
-describe('verbs 5.0 removed answer 410, whoever asks', () => {
-  for (const action of [...GONE_ACTIONS, 'resolve-with-confirms']) {
+const REMOVED_ACTIONS = ['edit', 'progress', 'needs-info', 'discuss', 'surface', 'rest', 'log', 'merge', 'split'];
+
+describe('verbs 5.0 removed are refused as an invalid request (no special 410), whoever asks', () => {
+  for (const action of [...REMOVED_ACTIONS, 'resolve-with-confirms']) {
     test(`${action}`, async () => {
       const body =
         action === 'resolve-with-confirms'
@@ -190,11 +191,70 @@ describe('verbs 5.0 removed answer 410, whoever asks', () => {
             };
       for (const who of [human, agentIn(FERRET)]) {
         const answer = await send(FERRET, who, body);
-        expect([action, answer.status]).toEqual([action, 410]);
-        expect(answer.body).toContain('removed in 5.0');
+        // A body with `confirms` is refused by the schema itself, never taken with the field passed over.
+        expect([action, answer.status]).toEqual([action, 400]);
+        expect(answer.body).not.toContain('removed in 5.0');
       }
     });
   }
+});
+
+describe('--kind and --field are gone for a ferret: one sentence that shows the item form', () => {
+  test.each([
+    ['--kind choice', { kind: 'choice' }],
+    ['--kind permission', { kind: 'permission' }],
+    ['--kind form', { kind: 'form' }],
+    ['a form body with fields', { fields: [{ id: '1', type: 'text', label: 'Anything?' }] }],
+  ])('%s is refused 400 and nothing is raised', async (_name, extra) => {
+    const answer = await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Refused by kind', ...extra });
+    expect(answer.status).toBe(400);
+    // `--kind form` is refused by the schema's own shape check first (a form needs its fields); the others by the sentence.
+    if (!('kind' in extra && extra.kind === 'form')) {
+      expect(answer.body).toContain('fy agenda add --file');
+      expect(answer.body).toContain('Approve and Deny');
+      expect(answer.body).toContain('terminal_request_input');
+    }
+  });
+
+  test('--kind info (a notice) is never refused', async () => {
+    const answer = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'A notice by kind info',
+      kind: 'info',
+      ask: undefined,
+    });
+    expect(answer.status).toBe(200);
+  });
+});
+
+describe('a removed verb never wakes an item that is put off', () => {
+  test.each(REMOVED_ACTIONS)('%s, with a whole body, is refused and the item stays put off', async action => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: `Put off ${action}` })),
+    );
+    const id = added.items.find(item => item.subject === `Put off ${action}`)?.id as string;
+    await send(FERRET, device('phone'), { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' });
+    const whole = {
+      action,
+      id,
+      step: 0,
+      done: true,
+      note: 'n',
+      why: 'w',
+      from: 'A2',
+      text: 't',
+      mode: 'reply',
+      item: ADD,
+    };
+    for (const who of [human, agentIn(FERRET)]) expect((await send(FERRET, who, whole)).status).toBe(400);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.waiting).toBe('snoozed');
+    // The rig is shared by the file: a ferret holds at most 20 open asks, so this one is closed again.
+    await send(FERRET, agentIn(FERRET), { action: 'dismiss', id });
+  });
 });
 
 describe('who may do what', () => {
@@ -509,7 +569,7 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
     // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
     expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'x' })).status).toBe(410);
-    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(400);
   });
 
   test('an ask raised by a lead is tied to the task Board says it focuses on, and an unknown ferret has no board', async () => {
@@ -745,7 +805,8 @@ describe('every kind of ask is raised and answered in the words the app sends', 
     test(name, async () => {
       const subject = `Kind ${name}`;
       const { ask: _drop, ...plain } = ADD;
-      const made = await send(FERRET, agentIn(FERRET), {
+      // A ferret no longer raises a form by flags (`--field` is gone); the form stays readable and answerable, so it is raised by the owner's door here.
+      const made = await send(FERRET, name === 'form' ? human : agentIn(FERRET), {
         ...plain,
         ...shape,
         subject,
@@ -793,7 +854,7 @@ describe('an older form answered as words (what the page sends)', () => {
     ];
     const subject = 'Older form as words';
     const { ask: _drop, ...plain } = ADD;
-    const made = await send(FERRET, agentIn(FERRET), {
+    const made = await send(FERRET, human, {
       ...plain,
       ask: { kind: 'open-question' },
       fields,
