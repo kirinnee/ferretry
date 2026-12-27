@@ -87,6 +87,8 @@ describe('the empty project question after a press', () => {
   it('stays with its rows and says "Repositories added" once the one repository is here', async () => {
     ensureDom();
     window.sessionStorage.clear();
+    // An earlier file of the same process may have left the page on another tab (More): the router reads the address.
+    window.history.replaceState(null, '', '/');
     const copied = { done: false };
     const mounted = await mount(
       <WithAppHooks provided={{}}>
@@ -125,6 +127,7 @@ describe('the empty project question after a press', () => {
     expect(mounted.container.querySelector('[data-project-question]')?.textContent).toContain('/work/ferretry/harbour');
     await mounted.unmount();
 
+    window.history.replaceState(null, '', '/');
     // The page opened again: the project has a repository, no press was made on this visit: no block.
     const again = await mount(
       <WithAppHooks provided={{}}>
