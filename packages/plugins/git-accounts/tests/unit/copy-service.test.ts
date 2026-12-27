@@ -72,6 +72,8 @@ interface Options {
   folder?: string;
   /** Runs inside the account's repository read: after the press first looked at the project, before it links the account. */
   onRead?: { run?: () => void };
+  /** The service's clock (milliseconds); a test moves it. */
+  clock?: { at: number };
 }
 
 function world(options: Options = {}) {
@@ -178,7 +180,7 @@ function world(options: Options = {}) {
     platform: options.platform ?? 'linux',
     disk,
     newId: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
-    now: () => 1_000_000,
+    now: () => options.clock?.at ?? 1_000_000,
   });
   const outside = async () => undefined;
   const placement = async (ids: number[], extra: Record<string, unknown> = {}) =>
@@ -621,6 +623,28 @@ describe('a press', () => {
     await w.service.copy(ANNA, { project: PROJECT, ids: [1], placement: shown }, w.outside);
     await w.settled();
     expect(w.linked).toEqual([[ANNA]]);
+  });
+  test('a copy that stopped and left a part folder: the half-copied words stay after the job is forgotten (10 minutes), until a Try again', async () => {
+    const names: string[] = [];
+    const clock = { at: 1_000_000 };
+    const w = world({
+      names,
+      clock,
+      ends: { timetable: { kind: 'failed', words: 'The copy did not finish. Check the connection and try again.' } },
+    });
+    await w.press([1]);
+    const first = await w.settled();
+    const left = `.fy-copy-${first.jobs[0]?.id}`;
+    names.push(left);
+    // while the job is remembered, its own words carry it
+    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).not.toContain('Half copied');
+    clock.at += 11 * 60 * 1000;
+    const later = await w.service.read(ANNA, PROJECT, w.outside);
+    expect(later.jobs).toEqual([]);
+    expect(later.words).toContain(GIT_COPY_WORDS.halfCopied(`${w.project.path}/${left}`));
+    // and it is still said an hour on
+    clock.at += 60 * 60 * 1000;
+    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).toContain('Half copied');
   });
   test('"still linked" is not said once the project no longer lists the account', async () => {
     const w = world({ githubStatus: { 1: { status: 404 } } });

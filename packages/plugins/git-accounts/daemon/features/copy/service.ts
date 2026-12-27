@@ -619,7 +619,13 @@ export class CopyService {
 
   #prune(): void {
     const cut = this.deps.now() - COPY_KEEP_MS;
-    for (const [id, job] of this.#jobs) if (job.endedAt !== undefined && job.endedAt < cut) this.#jobs.delete(id);
+    for (const [id, job] of this.#jobs) {
+      if (job.endedAt === undefined || job.endedAt >= cut) continue;
+      this.#jobs.delete(id);
+      // What a stopped copy left on the disk is the DISK's fact, not the job's: once the job is forgotten the folder is looked at again
+      // (the next read), so "half copied" stays said until a Try again clears it, however long the page was away.
+      if (job.state !== 'here') this.#swept.delete(job.project);
+    }
   }
 
   /** Cancel: a waiting copy is ended at once; a running one has git (and its children) ended and WAITED for, then its part folder is dealt with. */
