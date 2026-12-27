@@ -271,19 +271,25 @@ describe('VaultSignInRun: nothing typed unless every fact holds (each is red wit
     should(t.holder.has('password')).equal(false);
   });
 
-  it('should not type a value held past the 15 minutes: the owner is asked anew', async () => {
+  it('should not type a value held past the 15 minutes: the run ends as the time over and types nothing', async () => {
     const t = build();
     held(t);
     t.world.facts = page(['password']);
     t.clock.ms += 15 * 60 * 1000;
-    const pending = t.run.step(stepOf('password'));
-    await flush();
 
+    should(await t.run.step(stepOf('password'))).equal('over');
     should(t.typed).eql([]);
-    should(t.shown.at(-1)?.card.phase).equal('ask');
-    t.run.answer(new Map([['password', SECRET_2]]));
-    should(await pending).equal('typed');
-    should(t.typed[0]?.values[0]?.text).equal(SECRET_2);
+    should(t.settled.at(-1)).eql({ end: { how: 'vault', why: 'time' }, final: true });
+    should(t.tab.opened).be.aboveOrEqual(1);
+  });
+
+  it('should not type at 14:59 minutes less a second more, and still type at 14:59', async () => {
+    const t = build();
+    held(t);
+    t.world.facts = page(['password']);
+    t.clock.ms += 15 * 60 * 1000 - 1000;
+
+    should(await t.run.step(stepOf('password'))).equal('typed');
   });
 
   it('should answer moved and keep the value when the target refused before the first key', async () => {
@@ -399,7 +405,8 @@ describe('VaultSignInRun: a later call takes the place of a waiting one', () => 
 
     should(t.shown.at(-1)?.card.steps.every(row => row.problem === undefined)).equal(true);
     await t.run.end('unclear');
-    should(await second).equal('over');
+    should(await second).equal('moved');
+    should(await t.run.step(stepOf('username'))).equal('over');
   });
 
   it('should refuse a press that comes after the ask was taken over', async () => {

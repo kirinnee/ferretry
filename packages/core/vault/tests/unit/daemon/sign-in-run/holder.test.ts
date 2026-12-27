@@ -76,7 +76,7 @@ describe('SignInHolder: use once', () => {
 
     should(holder.has('password')).equal(false);
     should(holder.canKeep()).equal(true);
-    should(await holder.use('password', AT, () => true)).equal('nothing');
+    should(await holder.use('password', AT, () => undefined)).equal('nothing');
   });
 
   it('should let go of a code after use, also for saving', async () => {
@@ -268,7 +268,7 @@ describe('SignInHolder: a code from an app', () => {
     young.holder.take('code', ORIGIN, ONE_TIME, 'app');
     young.advance(SIGN_IN_APP_CODE_SECONDS - 1);
     should(young.holder.has('code')).equal(true);
-    should(await young.holder.use('code', AT, () => true)).equal('typed');
+    should(await young.holder.use('code', AT, () => undefined)).equal('typed');
 
     const old = build();
     old.holder.take('code', ORIGIN, ONE_TIME, 'app');
@@ -506,7 +506,7 @@ describe('SignInHolder: several values in one write', () => {
         ['password', SECRET],
       ],
     ]);
-    should(await holder.spendAll(['username', 'password'], AT, () => undefined)).equal('nothing');
+    should(await holder.spendAll(['username', 'password'], AT, () => true)).equal('nothing');
   });
 
   it('should mark none used when one role has nothing held', async () => {
@@ -538,7 +538,7 @@ describe('SignInHolder: several values in one write', () => {
     should(await holder.spendAll(['password', 'code'], AT, () => false)).equal('untouched');
     should(holder.has('password')).equal(true);
     should(holder.has('code')).equal(true);
-    should(await holder.spendAll(['password', 'code'], AT, () => undefined)).equal('typed');
+    should(await holder.spendAll(['password', 'code'], AT, () => true)).equal('typed');
     should(holder.has('code')).equal(false);
   });
 

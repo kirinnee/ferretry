@@ -15,6 +15,7 @@ import {
   type SignInStepKind,
   type SignInWay,
 } from '../../../contract/index.ts';
+import { InstantSchema } from '@ferretry/std';
 import { digestValue } from '../inputs/digest.ts';
 import { FIELD_LABELS, barredFromLoginPassword, pageFieldKind, passwordSignalled } from '../inputs/field-kinds.ts';
 import type { InputFieldValue, TypeResult } from '../inputs/ports.ts';
@@ -184,7 +185,7 @@ export class VaultSignInRun implements SignInRun {
   // ─── what the drive calls ────────────────────────────────────────────────────────────────────────────────────────
 
   async step(at: SignInPageStep): Promise<'typed' | 'over' | 'moved'> {
-    if (this.#ended) return 'over';
+    if (await this.#timedOut()) return 'over';
     const epoch = this.#takeTurn();
     const roles = ROLES_OF[at.kind];
     // The same kind on the same address again is the site saying no to what was typed.
@@ -233,7 +234,7 @@ export class VaultSignInRun implements SignInRun {
   }
 
   async person(at: SignInPersonStep): Promise<'noted' | 'over'> {
-    if (this.#ended) return 'over';
+    if (await this.#timedOut()) return 'over';
     this.#takeTurn();
     // The owner does this step by hand, so nothing held is typed any more without asking anew.
     this.#deps.holder.letGoUnused();
@@ -247,7 +248,7 @@ export class VaultSignInRun implements SignInRun {
   }
 
   async yours(_why: string): Promise<'open' | 'closed' | 'over'> {
-    if (this.#ended) return 'over';
+    if (await this.#timedOut()) return 'over';
     this.#takeTurn();
     // Only once no typed secret stands in the tab: the page is asked to empty the nodes this run typed into.
     if (this.#closed && this.#stands !== undefined) {
@@ -351,6 +352,17 @@ export class VaultSignInRun implements SignInRun {
   }
 
   // ─── the parts ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Whether the run is over: ended already, or its 15 minutes ran out (the holder says so by the injected clock), in which case it
+   * ends now as the Vault's own end, so a late call never asks the owner for a value nothing can hold.
+   */
+  async #timedOut(): Promise<boolean> {
+    if (this.#ended) return true;
+    if (!this.#deps.holder.over) return false;
+    await this.abort('time');
+    return true;
+  }
 
   #takeTurn(): number {
     this.#epoch += 1;
@@ -464,7 +476,7 @@ export class VaultSignInRun implements SignInRun {
       ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
       askCodeFrom: this.#typedCode() && !(await this.#codeKnown()),
       ...(pressed === undefined ? {} : { pressed }),
-      until: new Date(until).toISOString(),
+      until: InstantSchema.parse(new Date(until).toISOString()),
     };
     // The ferret reads `delivered` now; the Save question is the owner's alone.
     await this.#deps.board.settle({ how: 'worked' }, false);
@@ -570,7 +582,7 @@ function secretJob(facts: PageFacts, roles: readonly HeldRole[]): ClearJob | und
   const ids = roles.filter(role => role !== 'username');
   if (ids.length === 0) return undefined;
   const fields = facts.fields
-    .filter(field => ids.includes(field.fieldId as HeldRole))
+    .filter(field => (ids as readonly string[]).includes(field.fieldId))
     .map(field => ({ frameId: field.frameId, backendNodeId: field.backendNodeId }));
   return fields.length === 0 ? undefined : { navigationId: facts.navigationId, fields };
 }
