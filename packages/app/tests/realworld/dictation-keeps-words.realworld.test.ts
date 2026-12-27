@@ -115,6 +115,7 @@ describe('a dictation left mid-take at 390 px', () => {
     const shown = (await back.textContent()) ?? '';
     expect(shown.split('the whole answer after stop').length).toBe(2);
     expect(shown).toContain('typed before');
+    console.log('PROBE1 box after row one = ' + JSON.stringify(shown));
     // Nothing started to listen again.
     expect((await counts()).starts).toBe(1);
   });
@@ -126,6 +127,8 @@ describe('a dictation left while its words wait in the review box (390 px)', () 
     await page.goto(chatUrl(world));
     const editor = page.locator('[data-live-editor]').first();
     await editor.waitFor({ timeout: 90_000 });
+    await page.waitForTimeout(3000);
+    console.log('PROBE2 box at start of row two = ' + JSON.stringify((await editor.textContent()) ?? ''));
     await editor.click();
     await page.keyboard.type('typed in review');
     const before = (await counts()).starts;
