@@ -210,10 +210,9 @@ const closeBanners = async (): Promise<void> => {
   }
 };
 
-/** "Sort quickly" stands in the "…" of the Inbox's one line. */
+/** "Answer quickly" stands as a button in the Inbox's one line. */
 const sortQuickly = async (): Promise<void> => {
-  await page.locator('[data-agenda-more]').click();
-  await page.locator('[data-sort-quickly]').click();
+  await page.locator('[data-answer-quickly]').click();
 };
 
 const laterBar = () => page.locator('[data-deck-later]');
@@ -223,7 +222,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(3_000);
   await closeBanners();
   await sortQuickly();
@@ -396,7 +395,7 @@ test('a real touch swipe only skips or puts off, and a pressed answer leaves by 
 
   // X goes back to the list.
   await page.locator('[data-deck] [data-deck-close]').click();
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 20_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 20_000 });
 });
 
 test('an item rewritten in the middle of a drag is not put off', async () => {
@@ -404,7 +403,7 @@ test('an item rewritten in the middle of a drag is not put off', async () => {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await raise('r', 'Fruit for the picnic', opts('Apples', 'Pears', 'Plums'));
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
@@ -488,7 +487,7 @@ test('Later works on an agenda round (a choice and a got-it); Undo wakes it; Cha
   await page.setViewportSize({ width: 390, height: 844 });
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sortQuickly();
   await page.locator('[data-deck] [data-ask-page]').waitFor({ timeout: 60_000 });
   await sleep(2_000);
@@ -538,7 +537,7 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: size.touch });
     await page.goto(agendaUrl());
-    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(3_000);
     await closeBanners();
     await sortQuickly();
@@ -640,12 +639,16 @@ const formAction = {
 /** What the ferret reads back of the round: the daemon's own text for the agenda. */
 const agendaText = async (key: string): Promise<string> => (await asTalk('GET', '/v1/agendas/' + ids[key])).text;
 
+/** The one Send of a form is the arrow of the message box under it (Kirin, 2026-12-26): the form itself has none. */
+const ARROW = '[data-ask-page] [data-ask-reply] [data-composer-send]';
+
 const answerForm = async (): Promise<void> => {
   await page.locator('[data-form-field="restart"] button', { hasText: /^Yes/u }).first().click();
   await page.locator('[data-form-field="region"]').getByText('EU', { exact: true }).first().click();
   await sleep(300);
   expect(await page.locator('[data-form-count]').innerText()).toContain('2 of 2');
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(2_500);
 };
 
@@ -675,7 +678,7 @@ test('A form answered in the deck: the ferret gets exactly the picks', async () 
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();
@@ -734,7 +737,8 @@ const fillOlder = async (): Promise<void> => {
   await words.click();
   await page.keyboard.type(OWN_WORDS);
   await sleep(300);
-  await page.locator('[data-form-send]').click();
+  expect(await page.locator('[data-form-send]').count(), 'the form has no Send of its own').toBe(0);
+  await page.locator(ARROW).first().click();
   await sleep(3_000);
 };
 
@@ -754,10 +758,8 @@ const answerOf = (value: unknown): string | undefined => {
 };
 
 const expectEmptyFormOff = async (): Promise<void> => {
-  expect(await page.locator('[data-form-send]').isDisabled(), 'Send is off on the empty form').toBe(true);
-  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe(
-    '0 of 4 answered. Answer at least one, or write something.',
-  );
+  expect(await page.locator(ARROW).first().isDisabled(), 'the arrow sleeps over an empty form').toBe(true);
+  expect((await page.locator('[data-form-count]').innerText()).trim()).toBe('0 of 4 answered');
 };
 
 const showOlder = async (key: string): Promise<void> => {
@@ -770,8 +772,8 @@ test('An older form on the item page: numbered lines, (skipped) for the empty on
   const row = await inboxRow('Older form on the page');
   await row.click();
   await page.locator('[data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  // The empty form, scrolled to its end: Send is off and says why.
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  // The empty form, scrolled to its end: the arrow is asleep.
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-empty-390.jpg', type: 'jpeg', quality: 80 });
@@ -785,7 +787,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();
@@ -802,7 +804,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
   }
   expect(await title()).toBe('Older form in the deck');
   await page.locator('[data-deck] [data-agenda-form]').first().waitFor({ timeout: 30_000 });
-  await page.locator('[data-form-send]').scrollIntoViewIfNeeded();
+  await page.locator('[data-form-count]').scrollIntoViewIfNeeded();
   await expectEmptyFormOff();
   if (shots !== undefined)
     await page.screenshot({ path: shots + '/older-form-deck-empty-390.jpg', type: 'jpeg', quality: 80 });
@@ -812,7 +814,7 @@ test('An older form in the deck: the same lines, the same skipped, the same word
 
 const settingsUrl = () => `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/agenda`;
 
-/** The mode is set the owner's way: Settings > Agenda, "In Sort quickly, show Skip and Later as". */
+/** The mode is set the owner's way: Settings > Agenda, "In Answer quickly, show Skip and Later as". */
 const setMode = async (label: 'Swipe' | 'Menu' | 'Buttons'): Promise<void> => {
   await page.goto(settingsUrl());
   const pick = page.locator('[data-choice]', { hasText: new RegExp(`^${label}$`, 'u') }).first();
@@ -930,7 +932,7 @@ for (const mode of ['Menu', 'Buttons', 'Swipe'] as const)
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await setMode(mode);
     await page.goto(agendaUrl());
-    await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+    await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
     await sleep(1_500);
     await closeBanners();
     await sortQuickly();
@@ -1025,7 +1027,7 @@ test('After a Later without Undo the item stands under Inbox > Later, opens, and
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await setMode('Swipe');
   await page.goto(agendaUrl());
-  await page.locator('[data-agenda-more]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-inbox-filter="needs"]').waitFor({ timeout: 90_000 });
   await sleep(1_500);
   await closeBanners();
   await sortQuickly();

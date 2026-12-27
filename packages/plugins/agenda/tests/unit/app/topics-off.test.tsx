@@ -255,7 +255,7 @@ describe('a page of a topic inside an item', () => {
   const NOTES = { id: 'notes', title: 'Notes', body: 'Bring gloves.' };
   const GARDEN = { id: 'garden', fromTopic: 'status' };
 
-  /** The whole page of the item, or its card in Sort quickly, with nothing pressed yet. */
+  /** The whole page of the item, or its card in Answer quickly, with nothing pressed yet. */
   const whole = async (says: Says, tabs: readonly unknown[], where: 'page' | 'deck') => {
     const world = placesWorld({});
     world.daemon.asks.A9 = full(9, { type: 'agenda', title: 'Garden chores' });

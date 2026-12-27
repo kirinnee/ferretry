@@ -89,6 +89,8 @@ export function AgendaRoundForm({
   wordsStay,
   taken,
   onSend,
+  byArrow,
+  onReply,
 }: {
   readonly round: AgendaRound;
   /** What the page keeps its words beside (the device's store). */
@@ -100,6 +102,9 @@ export function AgendaRoundForm({
   /** The answer was accepted: the kept picks are let go. */
   readonly taken: boolean;
   readonly onSend: (reply: FormReply) => void;
+  /** See `AskForm`. */
+  readonly byArrow?: boolean | undefined;
+  readonly onReply?: ((reply: FormReply | undefined) => void) | undefined;
 }) {
   const { action } = round;
   if (action.type !== 'form') return null;
@@ -113,6 +118,8 @@ export function AgendaRoundForm({
       key={slot}
       keptKey={slot}
       onSend={onSend}
+      byArrow={byArrow}
+      onReply={onReply}
       owner={owner}
       sending={sending}
       taken={taken}
