@@ -821,6 +821,30 @@ describe('the WebRTC dialer', () => {
     should(requests).have.length(1);
   });
 
+  it('should say a connection stands only while it is up, and only for the daemon it reaches', async () => {
+    // Arrange
+    const { subject, peers, attempt, connectNewest } = dialer();
+    const before = subject.standing('daemon-a');
+    const dialled = subject.dial(attempt('daemon-a'));
+    await settle();
+    const negotiating = subject.standing('daemon-a');
+
+    // Act
+    await connectNewest();
+    await dialled;
+
+    // Assert
+    should([before, negotiating, subject.standing('daemon-a'), subject.standing('daemon-b')]).deepEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    subject.release('daemon-a');
+    should(peers[0]?.closed).be.true();
+    should(subject.standing('daemon-a')).be.false();
+  });
+
   it('should release one daemon’s connection and no other, and release nothing it never held', async () => {
     // Arrange
     const { subject, peers, attempt, connectNewest } = dialer();
