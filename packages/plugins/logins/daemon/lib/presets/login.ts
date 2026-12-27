@@ -21,7 +21,7 @@ import { harnessName } from '../../../contract/harness-words.ts';
 import { COPILOT_NAME } from '../shared/copilot-half.ts';
 import { OPENCODE_NAME } from '../shared/opencode-half.ts';
 import { copilotEnvIssues } from '../../../contract/copilot-provider.ts';
-import { atOwnAddress, opencodeEnvIssues } from '../../../contract/opencode-provider.ts';
+import { opencodeEnvIssues, standsAtPresetAddress } from '../../../contract/opencode-provider.ts';
 import { type PresetVariable, type ProviderPreset, presetHarnesses } from './schema.ts';
 
 /** What a person sends to add a login from a preset. */
@@ -60,20 +60,12 @@ const wantsCopilot = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'hal
   (input.copilot !== undefined || input.halves === undefined);
 
 /**
- * Whether the address the person gave is another one than the preset's own: a plain `*_BASE_URL` variable of a half whose preset value is
- * an address, given as another origin. OpenCode's half carries no address (it always talks to the maker's default), so a login gets the
- * preset's opencode half only at the preset's own address.
+ * Whether the addresses the person gave stand at another origin than the preset's own: the ONE question of the contract
+ * (`standsAtPresetAddress`), asked of the login's by-name variables. OpenCode's half carries no address (it always talks to the maker's
+ * default), so a login gets the preset's opencode half only at the preset's own address.
  */
 const atAnotherAddress = (preset: ProviderPreset, input: Pick<PresetLoginInput, 'env'>): boolean =>
-  Object.values(preset.halves).some(half =>
-    Object.entries(half?.env ?? {}).some(
-      ([name, variable]) =>
-        name.endsWith('_BASE_URL') &&
-        variable.value !== undefined &&
-        variable.value.length > 0 &&
-        !atOwnAddress(input.env[name], variable.value),
-    ),
-  );
+  !standsAtPresetAddress({ preset: preset.id, env: input.env });
 
 /** Whether the login gets the preset's opencode half: it has one, is offered, the input did not leave it out, and the address is the preset's own. */
 const wantsOpencode = (

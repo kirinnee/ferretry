@@ -62,6 +62,42 @@ const oldLogin = (maker: (typeof MAKERS)[number], address?: string) =>
     },
   }) as never;
 
+/**
+ * A login made for Codex alone, made by the preset's own code: the Codex provider stands AT THE TOP of the file, in no half. (GLM's
+ * Codex half is switched off in the shipped data, so the row switches it on in a copy of the preset.)
+ */
+const codexAlone = (baseUrl?: string) => {
+  const zai = presetOf('zai-glm');
+  const preset = { ...zai, halves: { ...zai.halves, codex: { ...zai.halves.codex, unavailable: undefined } } } as typeof zai;
+  const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset), halves: ['codex'] }) as unknown as Record<string, any>;
+  return (baseUrl === undefined ? made : { ...made, codexProvider: { ...made.codexProvider, baseUrl } }) as never;
+};
+
+describe('EVERY address the login holds is asked, each by itself', () => {
+  test('a login for Codex alone keeps its provider at the top: another address = other address, the own one = key', () => {
+    const own = codexAlone() as unknown as Record<string, any>;
+    expect(own.codexProvider?.baseUrl).toBeDefined();
+    expect(own.codex).toBeUndefined();
+    expect(opencodeKeyAnswer(codexAlone()).kind).toBe('key');
+    expect(opencodeKeyAnswer(codexAlone('https://other.example.com/api/v1'))).toEqual({ kind: 'other-address' });
+    expect(opencodeKeyAnswer(codexAlone('https://API.z.ai/api/v1/'))).toMatchObject({ kind: 'key' });
+  });
+
+  test('OPENAI_BASE_URL elsewhere in the Codex half, an address in the Copilot half, and an empty one that hides another at the top', () => {
+    const base = { preset: 'zai-glm', claude: { env: { ANTHROPIC_AUTH_TOKEN: ZAI_KEY } } };
+    expect(standsAtPresetAddress({ ...base, codex: { env: { OPENAI_BASE_URL: 'https://other.example.com/v1' } } } as never)).toBe(false);
+    expect(standsAtPresetAddress({ ...base, copilot: { env: { COPILOT_PROVIDER_BASE_URL: 'https://other.example.com/v1' } } } as never)).toBe(false);
+    expect(
+      standsAtPresetAddress({
+        ...base,
+        claude: { env: { ANTHROPIC_BASE_URL: '' } },
+        codexProvider: { baseUrl: 'https://other.example.com/v1' },
+      } as never),
+    ).toBe(false);
+    expect(standsAtPresetAddress({ ...base, claude: { env: { ANTHROPIC_BASE_URL: '' } } } as never)).toBe(true);
+  });
+});
+
 describe('the address of a login is compared as a whole origin', () => {
   test('scheme, host and port; case and a trailing slash do not count; an address that cannot be read is another one', () => {
     const own = 'https://api.z.ai/api/anthropic';
@@ -126,14 +162,36 @@ for (const maker of MAKERS) {
       expect(opencodeKeyAnswer(own(maker.other))).toEqual({ kind: 'other-address' });
     });
 
-    test('no key to take over is its own answer, and a half written by hand stays', () => {
+    test('no key to take over is its own answer', () => {
       expect(opencodeKeyAnswer({ preset: maker.preset, claude: { env: {} } } as never)).toEqual({ kind: 'no-key' });
-      const byHand = {
-        ...(oldLogin(maker, maker.other) as object),
-        opencode: { env: { [maker.variable]: maker.key } },
-      } as never;
-      expect(opencodeKeyAnswer(byHand)).toEqual({ kind: 'key', env: { [maker.variable]: maker.key } });
-      expect(opencodeAddressChanged(byHand)).toBe(false);
+    });
+
+    test('the half the preset wrote carries the SAME secret: another address = other address; the own address = key; a key of its own choice = key', () => {
+      const own = oldLogin(maker, maker.own) as Record<string, any>;
+      const half = { env: { [maker.variable]: maker.key } };
+      expect(opencodeKeyAnswer({ ...own, opencode: half } as never)).toEqual({ kind: 'key', env: half.env });
+      const moved = oldLogin(maker, maker.other) as Record<string, any>;
+      expect(opencodeKeyAnswer({ ...moved, opencode: half } as never)).toEqual({ kind: 'other-address' });
+      expect(opencodeAddressChanged({ ...moved, opencode: half } as never)).toBe(true);
+      const chosen = { env: { [maker.variable]: secretReference('MY_OWN_OPENCODE_KEY') } };
+      expect(opencodeKeyAnswer({ ...moved, opencode: chosen } as never)).toEqual({ kind: 'key', env: chosen.env });
+      expect(opencodeAddressChanged({ ...moved, opencode: chosen } as never)).toBe(false);
+    });
+
+    test('made at the own address by the preset, THEN its address changed in the file = other address', () => {
+      const preset = presetOf(maker.preset);
+      const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) }) as unknown as Record<string, any>;
+      // (a preset without an opencode half makes none, at any address)
+      if (made.opencode === undefined) return;
+      expect(opencodeKeyAnswer(made as never).kind).toBe('key');
+      const changed = { ...made, claude: { ...made.claude, env: { ...made.claude.env, ANTHROPIC_BASE_URL: maker.other } } };
+      expect(opencodeKeyAnswer(changed as never)).toEqual({ kind: 'other-address' });
+    });
+
+    test('the addresses the preset itself writes are the maker’s own (one fact, the code and the data agree)', () => {
+      const preset = presetOf(maker.preset);
+      const made = credentialFromPreset(preset, { env: presetDefaultEnv(preset) });
+      expect(standsAtPresetAddress(made as never)).toBe(true);
     });
 
     test('a new login from the preset gets the opencode half at the own address only, and asking for it elsewhere says so', () => {
@@ -188,20 +246,27 @@ describe('a launch on such a login says one sentence', () => {
         logins: {
           'glm-own': oldLogin(zai) as unknown as LoginFile,
           'glm-other': oldLogin(zai, zai.other) as unknown as LoginFile,
-          'glm-hand': {
+          'glm-chosen': {
+            ...(oldLogin(zai, zai.other) as object),
+            opencode: { env: { ZHIPU_API_KEY: secretReference('MY_OWN_OPENCODE_KEY') } },
+          } as unknown as LoginFile,
+          'glm-preset-half': {
             ...(oldLogin(zai, zai.other) as object),
             opencode: { env: { ZHIPU_API_KEY: ZAI_KEY } },
           } as unknown as LoginFile,
+          'glm-codex-alone': codexAlone('https://other.example.com/api/v1') as unknown as LoginFile,
         },
       },
     });
     try {
       const api = host.provided(LoginsPort);
       expect(await api.launchRefusal('glm-own', 'opencode')).toBeUndefined();
-      expect(await api.launchRefusal('glm-other', 'opencode')).toBe(
-        "OpenCode uses Z.ai's own address, this login uses another one. To use its key with OpenCode anyway, write an opencode part for this login.",
-      );
-      expect(await api.launchRefusal('glm-hand', 'opencode')).toBeUndefined();
+      const sentence =
+        "OpenCode uses Z.ai's own address, this login uses another one. To use OpenCode anyway, give its part a key of its own.";
+      expect(await api.launchRefusal('glm-other', 'opencode')).toBe(sentence);
+      expect(await api.launchRefusal('glm-preset-half', 'opencode')).toBe(sentence);
+      expect(await api.launchRefusal('glm-codex-alone', 'opencode')).toBe(sentence);
+      expect(await api.launchRefusal('glm-chosen', 'opencode')).toBeUndefined();
     } finally {
       await host.stop();
     }
