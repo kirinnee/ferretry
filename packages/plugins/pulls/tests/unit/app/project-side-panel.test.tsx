@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
 import { interact, mount, RouterProvider, settleUntil, WithViewPlace } from '@ferretry/app/testing';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { createPanel } from '../../../app/features/project-side/screen.tsx';
 import type { PullsClient } from '../../../app/lib/client.ts';
 import { overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
@@ -39,7 +39,7 @@ const clientOf = (own: unknown, project: unknown): PullsClient => ({
     throw new Error(`unexpected ${route}`);
   }) as PullsClient['call'],
 });
-const panel = (client: PullsClient): ReactNode => {
+const panel = (client: PullsClient): ReactElement => {
   const Component = createPanel(client) as unknown as (props: { readonly subject: string }) => ReactNode;
   return (
     <WithViewPlace place={place}>

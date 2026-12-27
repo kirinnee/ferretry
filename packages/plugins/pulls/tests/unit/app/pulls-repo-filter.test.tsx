@@ -13,7 +13,10 @@ import { NOW, overview, PROJECT, pull, view } from '../../fixtures/pulls-list-vi
 
 const DEMO = { provider: 'github', owner: 'octo', name: 'demo' } as const;
 const OTHER_REPO = { provider: 'github', owner: 'octo', name: 'garden' } as const;
-const repo = (ref: typeof DEMO, ...pulls: ReturnType<typeof pull>[]) => ({
+const repo = (
+  ref: { readonly provider: 'github'; readonly owner: string; readonly name: string },
+  ...pulls: ReturnType<typeof pull>[]
+) => ({
   repo: ref,
   account: 'github-1',
   login: 'me',
