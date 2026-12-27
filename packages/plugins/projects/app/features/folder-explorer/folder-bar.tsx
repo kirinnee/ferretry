@@ -1,0 +1,245 @@
+/**
+ * THE FOLDER BAR: the open folder as ONE slim bar. By default it is [Up] and the breadcrumbs, each a press; a small pencil at
+ * its end (or a press on the free part) turns THE SAME bar into a text field holding the whole path, selected. The bar keeps
+ * its height and width, so nothing grows or jumps. Enter goes, Escape (or leaving the field unchanged) goes back to the crumbs.
+ * There is no Go button and no second path line; a phone's own "go" key sends it (`enterKeyHint`).
+ *
+ * The bar only ASKS. The daemon decides whether a path may be opened (the fence stays there), so a refusal comes back as the
+ * daemon's own sentence under the bar while the typed text and the old listing stay where they are.
+ *
+ * A long path stays on ONE line with no measuring: past `FOLD_AFTER` crumbs the middle folds into "…", which opens them as a
+ * menu (the last two always stand); the last folder never shrinks before the ones in front of it. The tick that replaces the
+ * pencil while typing sends the path; a refused path keeps its text until Escape, also when the field is left.
+ */
+import { ArrowUp, Check, ChevronRight, Ellipsis, Pencil } from 'lucide-react';
+import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
+import { ContextMenu, type MenuAnchor, cn } from '@ferretry/app/ui';
+
+/** More crumbs than this fold their FRONT into a "…" menu; the last two always stand. */
+export const FOLD_AFTER = 4;
+
+export interface BarCrumb {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** What the bar draws for a crumb list: the crumbs that show, and the ones folded into "…" (in path order). */
+export const foldCrumbs = (
+  crumbs: readonly BarCrumb[],
+): { readonly folded: readonly BarCrumb[]; readonly tail: readonly BarCrumb[] } =>
+  crumbs.length > FOLD_AFTER ? { folded: crumbs.slice(0, -2), tail: crumbs.slice(-2) } : { folded: [], tail: crumbs };
+
+export interface FolderBarProps {
+  readonly crumbs: readonly BarCrumb[];
+  /** The open folder, spelled the way the field shows it (`~`, `~/work`). */
+  readonly current: string;
+  /** The daemon's sentence when the last typed path was refused, else `null`. */
+  readonly refusal: string | null;
+  /** The folder above, or `null` at the home folder (no Up is drawn). */
+  readonly up: string | null;
+  readonly onOpen: (path: string) => void;
+  readonly onGo: (typed: string) => void;
+  /** Escape: the field goes back to `current`, and a refusal is cleared by the caller. */
+  readonly onRestore: () => void;
+}
+
+const BAR_HEIGHT = 'h-[max(var(--control-h),var(--target-floor,0px))]';
+const INNER_BUTTON =
+  'inline-flex h-full shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg focus-visible:ring-2 focus-visible:ring-focus aspect-square';
+
+export function FolderBar({ crumbs, current, refusal, up, onOpen, onGo, onRestore }: FolderBarProps) {
+  const errorId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const foldRef = useRef<HTMLButtonElement>(null);
+  const [typing, setTyping] = useState(false);
+  const [fold, setFold] = useState<MenuAnchor | null>(null);
+  // An edit belongs to the folder it was typed in: the moment another folder is open the edit is dropped and the crumbs return.
+  const [seen, setSeen] = useState(current);
+  const [edit, setEdit] = useState<string | null>(null);
+  if (seen !== current) {
+    setSeen(current);
+    setEdit(null);
+    setTyping(false);
+  }
+  const text = edit ?? current;
+  const { folded, tail } = foldCrumbs(crumbs);
+
+  useEffect(() => {
+    if (!typing) return;
+    field.current?.focus();
+    field.current?.select();
+  }, [typing]);
+
+  // Ctrl+L / Cmd+L while the page has the focus: the browser's own "address bar" key types the path here instead.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.key.toLowerCase() !== 'l' || !(event.ctrlKey || event.metaKey)) return;
+      if (event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      setEdit(current);
+      setTyping(true);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [current]);
+
+  const stopTyping = (): void => {
+    setEdit(null);
+    setTyping(false);
+  };
+  const submit = (): void => {
+    const typed = text.trim();
+    if (typed === '') {
+      stopTyping();
+      onRestore();
+    } else if (typed !== current || refusal !== null) onGo(typed);
+    else stopTyping();
+  };
+  const startTyping = (): void => {
+    setEdit(current);
+    setTyping(true);
+  };
+  const crumb = (item: BarCrumb, last: boolean, first: boolean) => (
+    <li key={item.path} className={cn('flex items-center gap-0.5', last ? 'max-w-full shrink-0' : 'min-w-0 shrink')}>
+      {!first && <ChevronRight className="shrink-0 text-faint" size={12} aria-hidden="true" />}
+      <button
+        type="button"
+        className={cn(
+          'h-[calc(100%-4px)] min-h-0 min-w-0 max-w-full truncate rounded-control px-1.5 text-ui hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-focus',
+          last ? 'font-semibold text-fg' : 'text-muted',
+        )}
+        aria-current={last ? 'page' : undefined}
+        data-explorer-crumb={item.path}
+        title={item.name}
+        onClick={() => onOpen(item.path)}
+      >
+        {item.name}
+      </button>
+    </li>
+  );
+
+  return (
+    <div className="grid gap-1" data-explorer-path-box="" data-explorer-bar="">
+      <div
+        className={cn(
+          'flex w-full min-w-0 items-center gap-0.5 rounded-control border border-border bg-surface-2 p-0.5',
+          BAR_HEIGHT,
+          typing && 'ring-2 ring-focus',
+        )}
+        data-explorer-bar-mode={typing ? 'text' : 'crumbs'}
+      >
+        {up !== null && (
+          <button
+            type="button"
+            className={INNER_BUTTON}
+            aria-label="Up one folder"
+            title="Up one folder"
+            data-explorer-up={up}
+            onClick={() => onOpen(up)}
+          >
+            <ArrowUp size={14} aria-hidden="true" />
+          </button>
+        )}
+        {typing ? (
+          <input
+            ref={field}
+            type="text"
+            className="mono h-full min-w-0 flex-1 border-0 bg-transparent px-1.5 text-ui text-fg outline-none"
+            aria-label="Folder path"
+            aria-invalid={refusal === null ? undefined : true}
+            aria-describedby={refusal === null ? undefined : errorId}
+            value={text}
+            enterKeyHint="go"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={event => setEdit(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                submit();
+              } else if (event.key === 'Escape') {
+                // Escape inside a dialog closes it; here it only goes back to the crumbs.
+                event.preventDefault();
+                event.stopPropagation();
+                stopTyping();
+                onRestore();
+              }
+            }}
+            // Leaving the field goes back to the old path, except after a refusal: that typing stays until Escape.
+            onBlur={() => {
+              if (refusal === null) stopTyping();
+            }}
+          />
+        ) : (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the pencil beside the bar (and Ctrl+L) is the keyboard way to the same state
+          <nav
+            aria-label="Folder path"
+            className="flex h-full min-w-0 flex-1 cursor-text items-center"
+            onClick={(event: MouseEvent<HTMLElement>) => {
+              if ((event.target as HTMLElement).closest('button') === null) startTyping();
+            }}
+          >
+            <ol className="m-0 flex h-full min-w-0 list-none items-center gap-0.5 overflow-hidden p-0">
+              {folded.length > 0 && (
+                <li className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    ref={foldRef}
+                    type="button"
+                    className={cn(INNER_BUTTON, 'aspect-auto px-1.5')}
+                    aria-label={`${folded.length} folders in between`}
+                    aria-haspopup="menu"
+                    aria-expanded={fold !== null}
+                    title="Folders in between"
+                    data-explorer-fold=""
+                    onClick={() => {
+                      const box = foldRef.current?.getBoundingClientRect();
+                      setFold({
+                        x: box?.left ?? 0,
+                        y: box?.bottom ?? 0,
+                        ...(box === undefined ? {} : { end: box.right }),
+                      });
+                    }}
+                  >
+                    <Ellipsis size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              )}
+              {tail.map((item, index) => crumb(item, index === tail.length - 1, folded.length === 0 && index === 0))}
+            </ol>
+          </nav>
+        )}
+        <button
+          type="button"
+          className={cn(INNER_BUTTON, typing && 'text-accent')}
+          aria-label={typing ? 'Go to this path' : 'Type a path'}
+          title={typing ? 'Go to this path' : 'Type a path'}
+          data-explorer-bar-switch=""
+          // A press on the tick must not first blur the field (which would drop the typing): the press itself sends it.
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => (typing ? submit() : startTyping())}
+        >
+          {typing ? <Check size={14} aria-hidden="true" /> : <Pencil size={14} aria-hidden="true" />}
+        </button>
+      </div>
+      {refusal !== null && (
+        <p id={errorId} className="m-0 text-meta text-err" role="alert" data-explorer-path-error="">
+          {refusal}
+        </p>
+      )}
+      <ContextMenu
+        open={fold !== null}
+        anchor={fold ?? { x: 0, y: 0 }}
+        ariaLabel="Folders in between"
+        triggerRef={foldRef}
+        items={folded.map(item => ({
+          key: item.path,
+          label: item.name,
+          onSelect: () => onOpen(item.path),
+        }))}
+        onClose={() => setFold(null)}
+      />
+    </div>
+  );
+}

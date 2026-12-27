@@ -96,9 +96,9 @@ const press = async (element: Element): Promise<void> => {
   await interact(() => element.dispatchEvent(clickEvent()));
 };
 
-/** The folder the create flow has chosen: what the old typed path field held. */
+/** The folder the create flow has chosen: the folder the bar says, its last crumb. */
 const chosenFolder = (mounted: Mounted): string =>
-  must(mounted.container.querySelector('[data-create-chosen] .mono'), 'the chosen folder').textContent ?? '';
+  [...mounted.container.querySelectorAll('[data-explorer-crumb]')].at(-1)?.getAttribute('data-explorer-crumb') ?? '';
 
 const buttonNamed = (mounted: Mounted, text: string): Element =>
   must(

@@ -4,19 +4,21 @@
  * Presentational on purpose: a listing in, callbacks out, so the unit tier and the screenshot harness drive the shipped
  * component. `folder-picker.tsx` is the half bound to a daemon.
  *
- * - A path box (type a path, Enter) above breadcrumbs from the home folder down; each is a link back up, and an Up button goes one level.
+ * - ONE bar (`folder-bar.tsx`): Up and the breadcrumbs, which a pencil turns into a text field in the same box. The tools (New folder,
+ *   hidden folders, cards or list) stand in that row from 640 px of the explorer's own width, in one quiet row under it below.
  * - The fence: the explorer never leaves the home folder, and at the home it SAYS so instead of drawing a dead Up.
- * - Card or list, remembered per device (the toggle is a native radio group).
- * - A git badge on repository folders; New folder inline.
+ * - Card or list, remembered per device (ONE button that shows the other one).
+ * - A git badge on repository folders; New folder opens a small window (`new-folder-dialog.tsx`).
  * - Keyboard: arrows move the one highlight, Enter opens it, Backspace goes up, Home/End jump.
  * - NO FLICKER: while the next folder is read the current one stays drawn (`aria-busy`), and a failed read is stated
  *   beside it instead of blanking it.
  */
-import { ArrowUp, ChevronRight, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
+import { Eye, EyeOff, FolderPlus, LayoutGrid, List, TriangleAlert } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { Button, cn, Spinner } from '@ferretry/app/ui';
 import type { FolderEntry, FolderListing } from '../../../contract/index.ts';
 import { BROAD_ROOT_WARNING } from '../../lib/registration-model.ts';
+import { FolderBar } from './folder-bar.tsx';
 import { ExplorerEntries } from './explorer-entries.tsx';
 import {
   childPath,
@@ -29,8 +31,7 @@ import {
   parentPath,
   truncationSentence,
 } from './explorer-model.ts';
-import { NewFolderRow } from './new-folder-row.tsx';
-import { PathBox } from './path-box.tsx';
+import { NewFolderDialog } from './new-folder-dialog.tsx';
 
 export interface FolderExplorerProps {
   readonly listing: FolderListing | null;
@@ -129,115 +130,62 @@ export function FolderExplorer(props: FolderExplorerProps) {
   };
 
   return (
-    <div className="grid min-h-0 gap-sm" data-compact-controls="" data-explorer-state="ready" aria-busy={loading}>
-      <PathBox
-        current={displayPath(listing)}
-        refusal={pathRefusal}
-        lead={
-          up !== null && (
-            <Button
-              type="button"
-              icon={<ArrowUp size={14} aria-hidden="true" />}
-              aria-label="Up one folder"
-              title="Up one folder"
-              data-explorer-up={up}
-              onClick={() => open(up)}
-            >
-              <span className="max-sm:sr-only">Up</span>
-            </Button>
-          )
-        }
-        onGo={typed => {
-          setTypedIn(listing.path);
-          onOpen(typed);
-        }}
-        onRestore={() => {
-          setTypedIn(null);
-          // A refused read left the picker pointing at the refused path: point it back at the open folder.
-          if (pathRefusal !== null) onOpen(listing.path);
-        }}
-      />
-      <nav aria-label="Folder path" className="min-w-0">
-        <ol className="-ms-1.5 m-0 flex min-w-0 list-none flex-wrap items-center gap-0.5 p-0 text-ui" id={headingId}>
-          {listing.crumbs.map((crumb, index) => {
-            const last = index === listing.crumbs.length - 1;
-            return (
-              <li key={crumb.path} className="flex items-center gap-0.5">
-                {index > 0 && <ChevronRight className="text-faint" size={12} aria-hidden="true" />}
-                <button
-                  type="button"
-                  className={cn(
-                    'min-h-control rounded-control px-1.5 hover:bg-surface-2',
-                    last ? 'font-semibold text-fg' : 'text-muted',
-                  )}
-                  aria-current={last ? 'page' : undefined}
-                  data-explorer-crumb={crumb.path}
-                  onClick={() => open(crumb.path)}
-                >
-                  {crumb.name}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-
-      {/* ONE toolbar row where it fits: New folder, the hidden switch, and the view choice pushed to the end. A style with wider
-          controls wraps the row as a fallback rather than push a control off the screen. */}
-      <div className="flex flex-wrap items-center gap-sm" data-explorer-toolbar="">
-        <Button
-          type="button"
-          className="shrink-0"
-          icon={<FolderPlus size={14} aria-hidden="true" />}
-          onClick={() => setCreating(open => !open)}
-          aria-expanded={creating}
-        >
-          New folder
-        </Button>
-        <label className="flex min-h-control min-w-0 items-center gap-xs text-meta text-muted">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={showHidden}
-            className="relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-border-strong transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-bg after:transition-transform checked:bg-accent checked:after:translate-x-4 focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none motion-reduce:after:transition-none"
-            checked={showHidden}
-            onChange={event => onShowHiddenChange(event.target.checked)}
-          />
-          <span className="truncate">
-            Show hidden<span className="max-sm:sr-only"> folders</span>
-          </span>
-        </label>
-        <fieldset className="relative m-0 ms-auto flex shrink-0 gap-0.5 border-0 p-0">
-          <legend className="sr-only">How to show folders</legend>
-          {(
-            [
-              ['card', 'Cards', LayoutGrid],
-              ['list', 'List', List],
-            ] as const
-          ).map(([choice, label, Icon]) => (
-            <label
-              key={choice}
-              data-explorer-view-choice={choice}
-              title={label}
-              className={cn(
-                'inline-flex min-h-control min-w-[var(--target-floor,0px)] cursor-pointer items-center justify-center gap-1 rounded-control border px-2 text-meta has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
-                view === choice
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-border text-muted hover:border-accent',
-              )}
-            >
-              <input
-                type="radio"
-                name={`explorer-view-${listId}`}
-                className="sr-only"
-                checked={view === choice}
-                onChange={() => onViewChange(choice)}
-              />
-              <Icon size={14} aria-hidden="true" />
-              <span className="max-sm:sr-only">{label}</span>
-            </label>
-          ))}
-        </fieldset>
+    <div
+      className="grid min-h-0 gap-sm"
+      style={{ containerType: 'inline-size' }}
+      data-compact-controls=""
+      data-explorer-state="ready"
+      aria-busy={loading}
+    >
+      <div
+        className="grid min-w-0 gap-xs [@container(min-width:640px)]:grid-cols-[minmax(0,1fr)_auto] [@container(min-width:640px)]:items-center [@container(min-width:640px)]:gap-sm"
+        data-explorer-toolbar=""
+      >
+        <FolderBar
+          crumbs={listing.crumbs}
+          current={displayPath(listing)}
+          refusal={pathRefusal}
+          up={up}
+          onOpen={open}
+          onGo={typed => {
+            setTypedIn(listing.path);
+            onOpen(typed);
+          }}
+          onRestore={() => {
+            setTypedIn(null);
+            // A refused read left the picker pointing at the refused path: point it back at the open folder.
+            if (pathRefusal !== null) onOpen(listing.path);
+          }}
+        />
+        <div className="flex min-h-[40px] items-center gap-xs [@container(min-width:640px)]:min-h-0">
+          <Button
+            type="button"
+            className="order-first shrink-0 [@container(min-width:640px)]:order-last"
+            icon={<FolderPlus size={14} aria-hidden="true" />}
+            onClick={() => setCreating(true)}
+            aria-haspopup="dialog"
+          >
+            New folder
+          </Button>
+          <div className="ms-auto flex items-center gap-xs [@container(min-width:640px)]:ms-0">
+            <ToolToggle
+              on={showHidden}
+              icon={showHidden ? Eye : EyeOff}
+              label="Hidden folders"
+              title={showHidden ? 'Hide hidden folders' : 'Show hidden folders'}
+              data-explorer-hidden-toggle=""
+              onPress={() => onShowHiddenChange(!showHidden)}
+            />
+            <ToolToggle
+              on={false}
+              icon={view === 'card' ? List : LayoutGrid}
+              label={view === 'card' ? 'Show as list' : 'Show as cards'}
+              title={view === 'card' ? 'Show as list' : 'Show as cards'}
+              data-explorer-view-choice={view === 'card' ? 'list' : 'card'}
+              onPress={() => onViewChange(view === 'card' ? 'list' : 'card')}
+            />
+          </div>
+        </div>
       </div>
 
       {up === null && (
@@ -257,16 +205,12 @@ export function FolderExplorer(props: FolderExplorerProps) {
         </p>
       )}
 
-      {creating && (
-        <NewFolderRow
-          onCancel={() => setCreating(false)}
-          onMake={async name => {
-            const sentence = await props.onMakeFolder(name);
-            if (sentence === null) setCreating(false);
-            return sentence;
-          }}
-        />
-      )}
+      <NewFolderDialog
+        open={creating}
+        parent={displayPath(listing)}
+        onClose={() => setCreating(false)}
+        onMake={props.onMakeFolder}
+      />
 
       {error !== null && pathRefusal === null && (
         <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
@@ -275,6 +219,9 @@ export function FolderExplorer(props: FolderExplorerProps) {
         </p>
       )}
 
+      <span id={headingId} className="sr-only">
+        Folders in {listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}
+      </span>
       {folders.length === 0 ? (
         <p
           className="m-0 rounded-control border border-border-soft bg-surface-2 p-panel text-meta text-faint"
@@ -301,15 +248,50 @@ export function FolderExplorer(props: FolderExplorerProps) {
       )}
 
       {onChoose !== undefined && (
-        <div className="flex flex-wrap items-center gap-sm">
-          <Button type="button" variant="primary" onClick={() => onChoose(listing.path)}>
+        <div className="sticky bottom-0 flex">
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-[44px] max-sm:w-full"
+            aria-label={`${props.chooseLabel ?? 'Use this folder'}, ${listing.crumbs[listing.crumbs.length - 1]?.name ?? listing.path}`}
+            onClick={() => onChoose(listing.path)}
+          >
             {props.chooseLabel ?? 'Use this folder'}
           </Button>
-          <span className="mono min-w-0 break-all text-meta text-muted" data-explorer-path="">
-            {listing.path}
-          </span>
         </div>
       )}
     </div>
+  );
+}
+
+interface ToolToggleProps {
+  readonly on: boolean;
+  readonly icon: typeof Eye;
+  /** The screen-reader name; the `title` is the tooltip. */
+  readonly label: string;
+  readonly title: string;
+  readonly onPress: () => void;
+  readonly 'data-explorer-hidden-toggle'?: string;
+  readonly 'data-explorer-view-choice'?: string;
+}
+
+/** A small icon button of the tool row: a title, a name for a screen reader, and on / off clearly to see. */
+function ToolToggle({ on, icon: Icon, label, title, onPress, ...marks }: ToolToggleProps) {
+  const pressable = 'data-explorer-hidden-toggle' in marks;
+  return (
+    <button
+      type="button"
+      className={cn(
+        'inline-flex aspect-square min-h-control items-center justify-center rounded-control border focus-visible:ring-2 focus-visible:ring-focus',
+        on ? 'border-accent bg-accent-soft text-accent' : 'border-border text-muted hover:border-accent hover:text-fg',
+      )}
+      aria-label={label}
+      aria-pressed={pressable ? on : undefined}
+      title={title}
+      onClick={onPress}
+      {...marks}
+    >
+      <Icon size={16} aria-hidden="true" />
+    </button>
   );
 }

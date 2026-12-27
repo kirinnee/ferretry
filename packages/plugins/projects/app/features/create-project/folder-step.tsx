@@ -93,10 +93,10 @@ export function FolderStep({ client, draft, progress, onDraftChange, onNext }: F
           warnBroad={draft.source !== 'clone'}
         />
 
-        {target !== null && (
+        {/* A folder is said by the bar above. A clone is not: the project lands in a folder the bar does not name. */}
+        {target !== null && draft.source === 'clone' && (
           <p className="m-0 text-meta text-muted" data-create-chosen="">
-            {draft.source === 'clone' ? 'Will be cloned to' : 'Chosen'}:{' '}
-            <span className="mono break-all text-fg">{target}</span>
+            Will be cloned to: <span className="mono break-all text-fg">{target}</span>
           </p>
         )}
       </div>

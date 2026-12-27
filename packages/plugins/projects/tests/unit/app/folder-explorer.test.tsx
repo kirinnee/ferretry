@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, pressKey, settleUntil } from '@ferretry/app/testing';
+import { foldCrumbs } from '../../../app/features/folder-explorer/folder-bar.tsx';
 import { FolderPicker } from '../../../app/features/folder-explorer/folder-picker.tsx';
 import { explorerViewPreference } from '../../../app/features/folder-explorer/explorer-view-preference.ts';
 import { BROAD_ROOT_WARNING } from '../../../app/lib/registration-model.ts';
@@ -114,11 +115,15 @@ describe('FolderExplorer', () => {
     const mounted = await open();
     // A desktop-sized happy-dom window is not a phone: cards.
     expect(listbox(mounted).getAttribute('data-explorer-view')).toBe('card');
-    const list = must(
-      mounted.container.querySelector<HTMLInputElement>('[data-explorer-view-choice="list"] input'),
-      'the list radio',
-    );
+    // ONE button that shows the other view.
+    const list = must(mounted.container.querySelector('[data-explorer-view-choice="list"]'), 'the list button');
+    expect(list.getAttribute('aria-label')).toBe('Show as list');
     await press(list);
+    expect(
+      must(mounted.container.querySelector('[data-explorer-view-choice]'), 'the view button').getAttribute(
+        'aria-label',
+      ),
+    ).toBe('Show as cards');
     expect(listbox(mounted).getAttribute('data-explorer-view')).toBe('list');
     expect(explorerViewPreference.read()).toBe('list');
     await mounted.unmount();
@@ -154,7 +159,7 @@ describe('FolderExplorer', () => {
     const calls: Call[] = [];
     const mounted = await open(calls);
     expect(names(mounted)).not.toContain('.config');
-    await press(must(mounted.container.querySelector('input[type="checkbox"]'), 'the hidden toggle'));
+    await press(must(mounted.container.querySelector('[data-explorer-hidden-toggle]'), 'the hidden toggle'));
     await settled(mounted, c => c.querySelector('[data-explorer-entry=".config"]') !== null, 'hidden shown');
     expect(calls.at(-1)?.query).toEqual({ hidden: '1' });
     await mounted.unmount();
@@ -167,11 +172,13 @@ describe('FolderExplorer', () => {
     await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work');
     await press(button(mounted, 'Use this folder'));
     expect(chosen).toEqual(['/home/k/work']);
-    expect(must(mounted.container.querySelector('[data-explorer-path]'), 'the path').textContent).toBe('/home/k/work');
+    // The foot is that one button alone, named with the folder for a screen reader; the bar says the path.
+    expect(button(mounted, 'Use this folder').getAttribute('aria-label')).toBe('Use this folder, work');
+    expect(mounted.container.querySelector('[data-explorer-path]')).toBeNull();
     await mounted.unmount();
   });
 
-  it('makes a folder inline, checks the name as you type, opens the new folder, and says a refusal as worded', async () => {
+  it('makes a folder in a small window, checks the name as you type, opens the new folder, and says a refusal as worded', async () => {
     const calls: Call[] = [];
     const mounted = await open(calls, {
       [MAKE]: (call: Call) => {
@@ -185,36 +192,58 @@ describe('FolderExplorer', () => {
         return { path: `${body.parent}/${body.name}` };
       },
     });
+    // No field in the page: the window is the app's dialog, drawn in the body.
+    expect(mounted.container.querySelector('[data-explorer-new-folder]')).toBeNull();
     await press(button(mounted, 'New folder'));
-    const field = must(
-      mounted.container.querySelector<HTMLInputElement>('[data-explorer-new-folder] input'),
-      'the name field',
-    );
+    const dialog = must(document.querySelector('[role="dialog"]'), 'the New folder window');
+    expect(dialog.textContent).toContain('New folder');
+    expect(dialog.textContent).toContain('in ~');
+    const field = must(dialog.querySelector<HTMLInputElement>('[data-explorer-new-folder] input'), 'the name field');
+    const inDialog = (text: string): Element =>
+      must(
+        [...dialog.querySelectorAll('button')].find(node => (node.textContent ?? '').trim() === text),
+        `the "${text}" button`,
+      );
     await interact(() => typeInto(field, '.nope'));
-    expect(
-      must(mounted.container.querySelector('[data-explorer-new-folder-problem]'), 'the problem').textContent,
-    ).toContain('dot');
+    expect(must(dialog.querySelector('[data-explorer-new-folder-problem]'), 'the problem').textContent).toContain(
+      'dot',
+    );
     expect(calls.some(call => call.route === MAKE)).toBe(false);
 
     await interact(() => typeInto(field, 'taken'));
-    await press(button(mounted, 'Create'));
-    await settled(
-      mounted,
-      c => c.querySelector('[data-explorer-new-folder-problem]')?.textContent === 'a folder named taken already exists',
+    await press(inDialog('Create'));
+    await settleUntil(
+      () =>
+        dialog.querySelector('[data-explorer-new-folder-problem]')?.textContent ===
+        'a folder named taken already exists',
       'the refusal',
+      interact,
     );
-    // The name stays so nothing is retyped.
+    // The window stays and the name stays, so nothing is retyped.
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog);
     expect(field.value).toBe('taken');
 
     await interact(() => typeInto(field, 'fresh'));
-    await press(button(mounted, 'Create'));
-    await settled(
-      mounted,
-      c => c.querySelector('[data-explorer-path]')?.textContent === '/home/k/fresh',
-      'the new folder open',
-    );
+    await press(inDialog('Create'));
+    await settled(mounted, () => crumbs(mounted).at(-1) === '/home/k/fresh', 'the new folder open');
     expect(calls.filter(call => call.route === MAKE).at(-1)?.body).toEqual({ parent: '/home/k', name: 'fresh' });
-    expect(mounted.container.querySelector('[data-explorer-new-folder]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('closes the New folder window with Cancel, and nothing is made', async () => {
+    const calls: Call[] = [];
+    const mounted = await open(calls);
+    await press(button(mounted, 'New folder'));
+    const dialog = must(document.querySelector('[role="dialog"]'), 'the window');
+    await press(
+      must(
+        [...dialog.querySelectorAll('button')].find(n => n.textContent === 'Cancel'),
+        'Cancel',
+      ),
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(calls.some(call => call.route === MAKE)).toBe(false);
     await mounted.unmount();
   });
 
@@ -284,10 +313,8 @@ describe('FolderExplorer', () => {
     explorerViewPreference.write('auto');
     const calls: Call[] = [];
     const mounted = await open(calls);
-    const toggle = must(
-      mounted.container.querySelector<HTMLInputElement>('input[role="switch"]'),
-      'the Show hidden folders switch',
-    );
+    const toggle = must(mounted.container.querySelector('[data-explorer-hidden-toggle]'), 'the hidden folders button');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(names(mounted)).not.toContain('.config');
     await press(toggle);
     await settled(mounted, c => c.querySelector('[data-explorer-entry=".config"]') !== null, 'the dotfolder');
@@ -310,18 +337,45 @@ describe('FolderExplorer', () => {
   });
 });
 
-describe('FolderExplorer path box', () => {
+describe('FolderExplorer bar', () => {
   const pathInput = (mounted: Mounted): HTMLInputElement =>
-    must(mounted.container.querySelector<HTMLInputElement>('[data-explorer-path-box] input'), 'the path box');
-  const submit = (mounted: Mounted) =>
-    interact(() =>
-      must(mounted.container.querySelector('[data-explorer-path-box]'), 'the path form').dispatchEvent(
-        new Event('submit', { bubbles: true, cancelable: true }),
-      ),
-    );
+    must(mounted.container.querySelector<HTMLInputElement>('[data-explorer-bar] input'), 'the path field');
+  const pencil = (mounted: Mounted): Element =>
+    must(mounted.container.querySelector('[data-explorer-bar-switch]'), 'the pencil');
   const type = (mounted: Mounted, value: string) => interact(() => typeInto(pathInput(mounted), value));
+  const toText = async (mounted: Mounted) => {
+    await press(pencil(mounted));
+  };
+  const sentence = 'that folder is not there, or cannot be listed';
+  const refusing = {
+    [LIST]: (call: Call) => {
+      if (call.query?.path === '/etc') throw refusal(403, sentence, 'folder_refused');
+      return listingFor(call);
+    },
+  };
 
-  it('shows the open folder as ~, types a path through to the daemon and follows the listing', async () => {
+  it('is one bar at rest: crumbs and no field, no Go button', async () => {
+    const mounted = await open();
+    expect(mounted.container.querySelectorAll('[data-explorer-bar]').length).toBe(1);
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    expect([...mounted.container.querySelectorAll('button')].some(node => node.textContent === 'Go')).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('the pencil makes the same bar a field holding the whole path as ~, all of it selected', async () => {
+    const mounted = await open();
+    const bar = must(mounted.container.querySelector('[data-explorer-bar-mode]'), 'the bar');
+    expect(bar.getAttribute('data-explorer-bar-mode')).toBe('crumbs');
+    expect(pencil(mounted).getAttribute('aria-label')).toBe('Type a path');
+    await toText(mounted);
+    expect(bar.getAttribute('data-explorer-bar-mode')).toBe('text');
+    expect(pathInput(mounted).value).toBe('~');
+    // The pencil became a tick.
+    expect(pencil(mounted).getAttribute('aria-label')).toBe('Go to this path');
+    await mounted.unmount();
+  });
+
+  it('types a path through to the daemon (Enter) and follows the listing back to crumbs', async () => {
     const calls: Call[] = [];
     // Like the daemon, expand `~` to the home folder.
     const mounted = await open(calls, {
@@ -330,35 +384,79 @@ describe('FolderExplorer path box', () => {
           ? listingFor(call)
           : listingFor({ ...call, query: { ...call.query, path: call.query.path.replace(/^~/, '/home/k') } }),
     });
-    expect(pathInput(mounted).value).toBe('~');
+    await toText(mounted);
     await type(mounted, '~/work');
-    await submit(mounted);
+    await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
     expect(calls.at(-1)?.query?.path).toBe('~/work');
     expect(crumbs(mounted)).toEqual(['/home/k', '/home/k/work']);
-    expect(pathInput(mounted).value).toBe('~/work');
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
     await mounted.unmount();
   });
 
-  it("states the daemon's refusal under the box, keeps the old listing, and Escape restores", async () => {
+  it('the tick sends the typed path too, and a press on it is not swallowed by leaving the field', async () => {
     const calls: Call[] = [];
-    const sentence = 'that folder is not there, or cannot be listed';
-    const mounted = await open(calls, {
-      [LIST]: (call: Call) => {
-        if (call.query?.path === '/etc') throw refusal(403, sentence, 'folder_refused');
-        return listingFor(call);
-      },
-    });
+    const mounted = await open(calls);
+    await toText(mounted);
+    await type(mounted, '/home/k/work');
+    await press(pencil(mounted));
+    await settled(mounted, c => c.querySelector('[data-explorer-entry="scratch"]') !== null, 'work opened');
+    expect(calls.at(-1)?.query?.path).toBe('/home/k/work');
+    await mounted.unmount();
+  });
+
+  it('leaving the field goes back to the crumbs with the old path', async () => {
+    const mounted = await open();
+    await toText(mounted);
+    await type(mounted, '/home/k/work');
+    await interact(() => pathInput(mounted).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    expect(crumbs(mounted)).toEqual(['/home/k']);
+    await toText(mounted);
+    expect(pathInput(mounted).value).toBe('~');
+    await mounted.unmount();
+  });
+
+  it("states the daemon's refusal under the bar, keeps the old listing and the typed text, also when the field is left; Escape goes back", async () => {
+    const mounted = await open([], refusing);
+    await toText(mounted);
     await type(mounted, '/etc');
-    await submit(mounted);
+    await key(pathInput(mounted), 'Enter');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') !== null, 'the refusal');
     expect(mounted.container.querySelector('[data-explorer-path-error]')?.textContent).toBe(sentence);
     expect(names(mounted)).toEqual(['work']);
-    expect(crumbs(mounted)).toEqual(['/home/k']);
-    await interact(() => pressKey(pathInput(mounted), 'Escape'));
+    expect(crumbs(mounted)).toEqual([]);
+    expect(pathInput(mounted).value).toBe('/etc');
+    // Leaving the field does not throw the refused words away.
+    await interact(() => pathInput(mounted).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(pathInput(mounted).value).toBe('/etc');
+    await key(pathInput(mounted), 'Escape');
     await settled(mounted, c => c.querySelector('[data-explorer-path-error]') === null, 'the refusal cleared');
+    expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
+    expect(crumbs(mounted)).toEqual(['/home/k']);
+    await mounted.unmount();
+  });
+
+  it('Ctrl+L types the path, as the browser address bar key would', async () => {
+    const mounted = await open();
+    await interact(() =>
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    );
     expect(pathInput(mounted).value).toBe('~');
     await mounted.unmount();
+  });
+
+  it('folds the FRONT of a long path into "...", and the last two always stand', () => {
+    const crumbsOf = (names: readonly string[]) =>
+      names.map((name, index) => ({ name, path: `/${names.slice(0, index + 1).join('/')}` }));
+    const short = foldCrumbs(crumbsOf(['~', 'a', 'b', 'c']));
+    expect(short.folded).toEqual([]);
+    expect(short.tail.map(c => c.name)).toEqual(['~', 'a', 'b', 'c']);
+    const long = foldCrumbs(crumbsOf(['~', 'a', 'b', 'c', 'd', 'e']));
+    expect(long.folded.map(c => c.name)).toEqual(['~', 'a', 'b', 'c']);
+    expect(long.tail.map(c => c.name)).toEqual(['d', 'e']);
   });
 });
 
