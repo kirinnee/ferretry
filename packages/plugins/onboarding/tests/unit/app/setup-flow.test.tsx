@@ -1937,7 +1937,7 @@ describe('the Google and Kiro tiles of "What do you have?"', () => {
     expect(box('kiro')?.checked).toBe(true);
   });
 
-  it('"Something else" opens the agents page with no agent ticked beside what was ticked before, and names its tools', async () => {
+  it('"Something else" adds nothing by itself: with nothing decided the ticks are the list\'s own (all three installed ones), and it names its tools', async () => {
     await onHave();
     expect(view?.container.querySelector('[data-express-go="else"]')?.textContent).toContain(
       'OpenCode, Ferretry Free, Ferretry Strict, Ollama, Copilot and more',
@@ -1945,7 +1945,22 @@ describe('the Google and Kiro tiles of "What do you have?"', () => {
     await press('[data-express-go="else"]');
     await later(20);
     expect(pageKey()).toBe('onboarding.agents');
-    expect(box('antigravity')?.checked).toBe(false);
+    expect(box('claude-code')?.checked).toBe(true);
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('kiro')?.checked).toBe(true);
+  });
+
+  it('after the Google tile, Back and "Something else": only antigravity stays ticked', async () => {
+    await onHave();
+    await press('[data-express-go="google"]');
+    await later(20);
+    await back();
+    await later(20);
+    await press('[data-express-go="else"]');
+    await later(20);
+    expect(pageKey()).toBe('onboarding.agents');
+    expect(box('antigravity')?.checked).toBe(true);
+    expect(box('claude-code')?.checked).toBe(false);
     expect(box('kiro')?.checked).toBe(false);
   });
 });
