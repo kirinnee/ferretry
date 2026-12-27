@@ -7,6 +7,9 @@ import {
   WORK_SWITCH,
 } from '../../../contract/mode-switch.ts';
 import { isCarriedNote, partOfNote } from '@ferretry/core-mailbox/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { deviceStanding, ferretStanding, ownerStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
+import type { CallStanding } from '@ferretry/kernel/contract';
 
 const make = (lines = WORK_SWITCH, name = 'Work mode') => {
   let enabled = true;
@@ -112,26 +115,60 @@ describe('Topics on is the owner’s alone', () => {
     } as never;
     const routes = modeSwitchRoutes('topics', service, { mayTouch: () => true }, undefined, OWNERS);
     const patch = routes['PATCH /v1/ferrets/:ferretId/topics-mode'];
-    const call = (enabled: boolean, ferret?: string) =>
+    const call = (enabled: boolean, by: CallStanding) =>
       ({
         params: new Map([['ferretId', 'f2']]),
         request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
-        ...(ferret === undefined ? {} : { credential: { tokenClass: 'ferret', ferret } }),
+        ...by,
       }) as never;
     return { patch: patch as (call: never) => Promise<{ status: number }>, call, written };
   };
 
   test('a ferret turns it on: 403 and nothing written, also for its helper and when it is on already', async () => {
     const { patch, call, written } = await build();
-    expect(await patch(call(true, 'f1')).catch((error: { status: number }) => error.status)).toBe(403);
-    expect(await patch(call(true, 'lead')).catch((error: { status: number }) => error.status)).toBe(403);
+    expect(
+      await patch(call(true, ferretStanding('f1' as FerretId))).catch((error: { status: number }) => error.status),
+    ).toBe(403);
+    expect(
+      await patch(call(true, ferretStanding('lead' as FerretId))).catch((error: { status: number }) => error.status),
+    ).toBe(403);
     expect(written).toEqual([]);
   });
 
   test('a ferret turns its own off: 200; the owner turns it on: 200', async () => {
     const { patch, call, written } = await build();
-    expect((await patch(call(false, 'f1'))).status).toBe(200);
-    expect((await patch(call(true))).status).toBe(200);
+    expect((await patch(call(false, ferretStanding('f1' as FerretId)))).status).toBe(200);
+    expect((await patch(call(true, ownerStanding()))).status).toBe(200);
     expect(written).toEqual([false, true]);
+  });
+
+  const connector = {
+    actor: 'connector:abc',
+    credential: { kind: 'authenticated', tokenClass: 'connector', grant: 'abc' },
+  } as CallStanding;
+  test.each<[string, CallStanding]>([
+    ['the Warden', wardenStanding('w1' as FerretId)],
+    ['a connector', connector],
+    ['the machine\u2019s own token with a ferret behind it', { ...ownerStanding(), actor: 'ferret:f1' }],
+    ['the machine\u2019s own token with an agent that has no id', { ...ownerStanding(), actor: 'ferret:' as never }],
+    [
+      'a ferret\u2019s own token that names no ferret',
+      { credential: { kind: 'authenticated', tokenClass: 'ferret' } } as never,
+    ],
+    ['a call nobody stands behind', {}],
+  ])('%s turns it on: 403 and nothing written', async (_who, by) => {
+    const { patch, call, written } = await build();
+    expect(await patch(call(true, by)).catch((error: { status: number }) => error.status)).toBe(403);
+    expect(written).toEqual([]);
+  });
+
+  test.each<[string, CallStanding]>([
+    ['a paired device', deviceStanding('phone')],
+    ['the owner at the computer, in the app', ownerStanding('ui')],
+    ['the owner at the computer, by fy', ownerStanding('cli')],
+  ])('%s turns it on: 200', async (_who, by) => {
+    const { patch, call, written } = await build();
+    expect((await patch(call(true, by))).status).toBe(200);
+    expect(written).toEqual([true]);
   });
 });

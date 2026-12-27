@@ -1,9 +1,11 @@
-import { ferretOf } from '@ferretry/core-gate/contract';
+import { callerIsAgent, ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   ApiError,
   type CallContext,
+  callerOf,
   decodeParameter,
+  isPerson,
   jsonResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
@@ -100,6 +102,8 @@ export function modeSwitchRoutes<const Key extends string>(
     if (caller !== undefined && !ferrets.mayTouch(caller, target as FerretId))
       throw new ApiError(403, `a ferret may switch only its own ${key} mode (a lead also its helpers’)`, 'forbidden');
   };
+  const isPersonCall = (call: CallContext): boolean =>
+    isPerson(callerOf(call, call.request)) && !callerIsAgent(call.credential, call.actor);
   const failure = (error: unknown): never => {
     if (error instanceof ModeSwitchError) throw new ApiError(404, error.message, 'not-found');
     throw error;
@@ -116,7 +120,8 @@ export function modeSwitchRoutes<const Key extends string>(
     const parsed = ModePatchSchema.safeParse(text === '' ? {} : JSON.parse(text));
     if (!parsed.success) throw new ApiError(400, 'say {"enabled": true} or {"enabled": false}', 'invalid');
     // Already on and asked for on is the same refusal: no special case, and the file is not touched.
-    if (ownerTurnsOn !== undefined && parsed.data.enabled && ferretOf(call) !== undefined)
+    // ON is a PERSON's: a ferret, the Warden, a connector or an agent with no usable id all get the same 403 (only who is NOT a person is judged, never a ferret id alone).
+    if (ownerTurnsOn !== undefined && parsed.data.enabled && !isPersonCall(call))
       throw new ApiError(403, ownerTurnsOn, 'forbidden');
     const outcome = await modes.set(ferret, parsed.data.enabled).catch(failure);
     changed(ferret, parsed.data.enabled);
