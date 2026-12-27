@@ -715,4 +715,65 @@ describe('Choose from GitHub', () => {
     expect(mounted.container.textContent).not.toContain('not running any more');
     await mounted.unmount();
   });
+
+  it('a straight copy (the project folder itself, path ".") is found by the repository remote; a failed ask is not a no', async () => {
+    const jobs = [
+      {
+        ...job('copying', 'Copying.'),
+        progress: 90,
+        account: 'github-1',
+        login: 'anna',
+        owner: 'anna',
+        name: 'harbour',
+      },
+    ];
+    const resume = { accountId: 'github-1', answer: { jobs, words: 'x' } };
+    const straight = ProjectInfoSchema.parse({
+      ...PROJECT,
+      repos: [{ path: '.', remote: 'https://github.com/anna/harbour', provider: 'github' }],
+    });
+    const found = await mount(
+      <ChooseFromGithub
+        client={scripted({
+          [ACCOUNTS]: [],
+          'GET /v1/projects': [straight],
+          [STATE]: { jobs: [], words: 'Nothing is running.' },
+        })}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(
+      () => found.container.querySelector('[data-repo-copy="1"][data-repo-copy-state="here"]') !== null,
+      'the straight copy is here',
+      interact,
+    );
+    await found.unmount();
+
+    // The ask for the project fails: the row is not called broken (it waits and asks again).
+    let asked = 0;
+    const lost = await mount(
+      <ChooseFromGithub
+        client={scripted({
+          [ACCOUNTS]: [],
+          'GET /v1/projects': () => {
+            asked += 1;
+            throw new Error('offline');
+          },
+          [STATE]: { jobs: [], words: 'Nothing is running.' },
+        })}
+        daemon="workstation"
+        project={PROJECT}
+        onCloned={() => undefined}
+        wait={async () => undefined}
+        resume={resume as never}
+      />,
+    );
+    await settleUntil(() => asked >= 2, 'asked again', interact);
+    expect(lost.container.textContent).not.toContain('not running any more');
+    await lost.unmount();
+  });
 });

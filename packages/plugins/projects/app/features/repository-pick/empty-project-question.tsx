@@ -30,7 +30,7 @@ export function EmptyProjectQuestion({
   /** The daemon found or copied something: the page reads the registry again. */
   readonly onChanged: () => void;
   /** True while any copy is not yet here: the caller keeps this block on screen. */
-  readonly onWorking: (working: boolean) => void;
+  readonly onWorking: (working: boolean, anyHere: boolean) => void;
   /** "Paste a link": the caller goes to the field for it (under More). */
   readonly onPasteLink: () => void;
   readonly resume: UnfinishedCopies | null;
@@ -38,8 +38,8 @@ export function EmptyProjectQuestion({
   const hasRepository = (project.repos ?? []).length > 0 || (project.extraRepos ?? []).length > 0;
   // A press was made on this visit and its copies have ended (all here): the block says it is done, with its rows, until the page is left.
   const [phase, setPhase] = useState<'idle' | 'working' | 'added'>('idle');
-  const track = (working: boolean): void => {
-    setPhase(now => (working ? 'working' : now === 'working' ? 'added' : now));
+  const track = (working: boolean, anyHere: boolean): void => {
+    setPhase(now => (working ? 'working' : now === 'working' ? (anyHere ? 'added' : 'idle') : now));
     onWorking(working);
   };
   // Looked at once, and only while the project has no repository yet.

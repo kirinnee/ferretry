@@ -39,13 +39,34 @@ import { type PickedRepository, type PressGroup, RepositoryPicker } from './repo
 import { halfCopiedWords, type UnfinishedCopies } from './use-unfinished-copies.ts';
 
 /** The paths of the repositories the project holds now (the project is read again; any failure = none known). */
-const repositoriesOfProject = async (client: ProjectsClient, projectId: string): Promise<readonly string[]> => {
+const repositoriesOfProject = async (
+  client: ProjectsClient,
+  projectId: string,
+): Promise<readonly { path: string; remote?: string }[] | undefined> => {
   try {
     const projects = ProjectInfoSchema.array().parse(await client.call('GET /v1/projects'));
-    return (projects.find(one => one.id === projectId)?.repos ?? []).map(repo => repo.path);
+    return (projects.find(one => one.id === projectId)?.repos ?? []).map(repo => ({
+      path: repo.path,
+      remote: repo.remote,
+    }));
   } catch {
-    return [];
+    // A failed ask is not a no: nothing is said about the row.
+    return undefined;
   }
+};
+
+/** Whether the project holds this repository: its remote names owner/name (a straight copy lies in "."), or its folder is the copy's folder. */
+const holdsRepository = (
+  held: readonly { path: string; remote?: string }[],
+  row: { owner: string; name: string },
+  folder: string | undefined,
+): boolean => {
+  const slug = (row.owner === '' ? row.name : `${row.owner}/${row.name}`).toLowerCase();
+  return held.some(
+    repo =>
+      repo.remote?.toLowerCase().endsWith(`/${slug}`) === true ||
+      (folder !== undefined && (folder === repo.path || folder.endsWith(`/${repo.path}`))),
+  );
 };
 
 const NO_PROJECT_FACTS = { here: new Set<number>(), takenFolders: new Set<string>() } as const;
@@ -85,7 +106,8 @@ export function ChooseFromGithub({
   /** Copies the daemon still holds for this project (found on load): their rows stand again, and the ones still going are followed. */
   readonly resume?: UnfinishedCopies | null;
   /** True while any row is not yet here: the caller keeps the place of the rows on screen. */
-  readonly onWorking?: (working: boolean) => void;
+  /** `anyHere`: at least one of the copies ended here (a press whose copies were all cancelled added nothing). */
+  readonly onWorking?: (working: boolean, anyHere: boolean) => void;
   /** "Paste a link": absent = the list closes (the link field is right below, under More). */
   readonly onPasteLink?: () => void;
   /** Tests' clock for the pause between two asks of the jobs. */
@@ -154,6 +176,10 @@ export function ChooseFromGithub({
         if (gone.length > 0) {
           // The computer forgets ended jobs after ten minutes: a good copy must not be called broken. The project says first.
           const inProject = await repositoriesOfProject(client, project.id);
+          if (inProject === undefined) {
+            await wait(LOST_MS);
+            continue;
+          }
           const cut = halfCopiedWords(answer.words) ? ` ${answer.words}` : '';
           const goneIds = new Set(gone.map(row => row.id));
           setShown(current =>
@@ -164,7 +190,7 @@ export function ChooseFromGithub({
                   rows: current.rows.map(row => {
                     if (!goneIds.has(row.id)) return row;
                     const folder = shownPaths.current.get(row.id);
-                    if (folder !== undefined && inProject.some(path => folder === path || folder.endsWith(`/${path}`)))
+                    if (holdsRepository(inProject, row, folder))
                       return { ...row, state: { kind: 'here' as const, folder } };
                     return {
                       ...row,
@@ -220,9 +246,10 @@ export function ChooseFromGithub({
     if (jobs.some(job => STILL_GOING.has(job.state))) void follow(resume.accountId, resume.answer);
   }, [resume]);
   const working = shown?.rows.some(row => row.state.kind !== 'here' && row.state.kind !== 'cancelled') ?? false;
+  const anyHere = shown?.rows.some(row => row.state.kind === 'here') ?? false;
   useEffect(() => {
-    onWorking?.(working);
-  }, [working, onWorking]);
+    onWorking?.(working, anyHere);
+  }, [working, anyHere, onWorking]);
 
   /** One account's ticks, pressed with a placement that was SHOWN (the picker's, or the new one a 409 brought). */
   /** Presses ONE account's group (the ask and the press); following the jobs is one thing for the whole project, after every press went out. */
