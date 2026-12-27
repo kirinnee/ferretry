@@ -7,7 +7,8 @@
  *
  * It decides itself on mount, the way every conditional page does: nothing to ask (no ticked tool, or each already works) is
  * `notNeeded()` before anything is drawn. A page that was shown stays: signing in flips its rows to Ready, it never hides itself.
- * Next is REFUSED while a ticked tool has no login that works; Later is the shell's and never runs the save.
+ * Next is REFUSED only while NO ticked tool has a login that works (one ready tool lights it, the others can be signed in later in Settings);
+ * Later is the shell's and never runs the save.
  */
 import type { StepHost } from '@ferretry/kernel/contract';
 import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
@@ -19,9 +20,9 @@ import { MachineSignIn, programOf } from './machine-sign-in.tsx';
 import {
   type SignInRow,
   type Way,
-  blocksNext,
   holdWords,
   missingLine,
+  nextIsDark,
   needsLogin,
   nothingToAsk,
   offersKey,
@@ -182,8 +183,8 @@ export function SignInPage({
     } else host.current?.ready();
   }, [read, rows]);
 
-  // Next is the answer: refused while a ticked tool has no login that works (Later never asks).
-  const blocked = read.kind === 'ready' && rows.some(blocksNext);
+  // Next is the answer: refused only while NO ticked tool has a login that works; one ready tool is enough (Later never asks).
+  const blocked = read.kind === 'ready' && nextIsDark(rows);
   const words = holdWords(rows);
   /** The key login that made the built-in row Ready: Next then makes its runtime(s). Later never has one, so it makes nothing. */
   const builtinLogin = rows.find(row => row.key === BUILTIN_ROW && row.state.kind === 'ready')?.loginId;
@@ -206,7 +207,7 @@ export function SignInPage({
     );
   }, [blocked, passed, words, builtinLogin, makeRuntimes]);
 
-  // The footer is only Next, and it is DARK until every ticked tool has a login that works; the line near it says what is missing.
+  // The footer is only Next, and it is DARK until one ticked tool has a login that works; the line near it says what is missing, or what can wait.
   // A sign-in below draws its own buttons in its own lines; none of them is handed to the footer.
   useEffect(() => {
     host.current?.act?.(blocked ? { label: 'Next', disabled: true, onClick: () => undefined } : null);
@@ -355,7 +356,11 @@ export function SignInPage({
         <p className="sr-only" data-sign-in-missing="">
           {missingLine(rows)}
         </p>
-      ) : null}
+      ) : missingLine(rows) === '' ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-sign-in-later="">
+          {missingLine(rows)}
+        </p>
+      )}
     </div>
   );
 }
