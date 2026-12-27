@@ -61,6 +61,8 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
   const seen = new Set<string>();
   const rows: BoardListRow[] = [];
   const mores = new Map<string, ListMore[]>();
+  // A stage whose count the app does not know: its number is only what was read, so it is drawn "N+", never as a true number.
+  const unknown = new Set<string>();
   // What each lane of each board holds, once: the open and the closed read are different lanes, but a lane read twice counts once.
   const laneTotals = new Map<string, { readonly id: string; readonly total: number }>();
   for (const model of models) {
@@ -76,6 +78,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
         const kept = laneTotals.get(key);
         laneTotals.set(key, { id, total: Math.max(kept?.total ?? 0, lane.total, lane.cards.length) });
         if (lane.more) mores.set(id, [...(mores.get(id) ?? []), { group, laneId: lane.id }]);
+        if (lane.countUnknown === true) unknown.add(id);
       }
   }
   const byGroup = new Map<string, BoardListRow[]>();
@@ -110,7 +113,7 @@ export const listGroups = (models: readonly BoardModel[]): readonly ListGroup[] 
         title: titleOf(id),
         waits: id === WAITS_FOR_YOU,
         foldedAtStart: FOLDED_AT_START.has(id),
-        incomplete: id === WAITS_FOR_YOU && moreOpen,
+        incomplete: (id === WAITS_FOR_YOU && moreOpen) || unknown.has(id),
         total,
         rows: sorted,
         more: mores.get(id) ?? [],

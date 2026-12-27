@@ -226,6 +226,32 @@ describe('a Work board', () => {
     expect(laneOf(behind, 'new')?.total).toBe(10);
   });
 
+  it('says a lane with a page unread whose daemon count is not known has an unknown count', () => {
+    const cards = [laned('F1', 'new', { laneId: 'new', lane: 'new' })];
+    const unknown = mergeBoardAt(
+      [
+        data(cards, {
+          moreLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(unknown, 'new')?.countUnknown).toBe(true);
+    const counted = mergeBoardAt(
+      [
+        data(cards, {
+          laneCounts: new Map([[PROJECT, new Map([['new', 30]])]]),
+          moreLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+          readLanes: new Set([laneKeyOf(PROJECT, 'new')]),
+        }),
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(laneOf(counted, 'new')?.countUnknown).toBeUndefined();
+    expect(laneOf(counted, 'new')?.total).toBe(30);
+  });
+
   it('applies the lane filter by Work lane id or name', () => {
     const task = laned('F1', 'doing', { laneId: 'doing', lane: 'doing' });
     expect(inLane('doing', task)).toBe(true);

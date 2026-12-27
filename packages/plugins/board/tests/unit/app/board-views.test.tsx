@@ -171,6 +171,23 @@ describe('the List: one line a task, grouped by stage, folds', () => {
         `${node.querySelector('.fy-board-list__group-name')?.textContent}:${node.querySelector('.fy-board-list__count')?.firstChild?.textContent}`,
     );
 
+  it('draws a stage whose count the app does not know as N+, never as a true number', async () => {
+    const base = await boardModelOf([boardTask('F1', { laneId: 'spec', lane: 'spec' })]);
+    const withSpec = (extra: Record<string, unknown>) =>
+      ({
+        ...base,
+        groups: base.groups.map(group => ({
+          ...group,
+          lanes: group.lanes.map(lane => (lane.id === 'spec' ? { ...lane, total: 59, more: true, ...extra } : lane)),
+        })),
+      }) as BoardModel;
+    view = await mount(list(withSpec({})));
+    expect(heads(view.container)).toEqual(['Spec:59']);
+    await view.unmount();
+    view = await mount(list(withSpec({ total: 1, countUnknown: true })));
+    expect(heads(view.container)).toEqual(['Spec:1+']);
+  });
+
   it('holds a task of EVERY stage: what the board read is drawn or folded, never left out', async () => {
     const model = await boardModelOf(every);
     view = await mount(list(model));
