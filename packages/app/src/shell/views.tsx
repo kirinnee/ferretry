@@ -384,11 +384,18 @@ export function PanelSlot({
   include,
   mountEarly,
   onPanelFailed,
+  quietWhenOff = false,
 }: {
   readonly daemon: string;
   readonly slot: string;
   readonly subject?: string;
   readonly props?: Readonly<Record<string, unknown>>;
+  /**
+   * An OPTIONAL place (a notice above the message box, a readout in the composer): a panel whose plugin is off, missing, paused or
+   * needing an update on THIS machine is left out WITHOUT a word, instead of the shell's "X is off on this daemon" line. A page a person
+   * opened by name leaves this off and still says why it is empty.
+   */
+  readonly quietWhenOff?: boolean;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
   /**
@@ -414,7 +421,14 @@ export function PanelSlot({
 }) {
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
   const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
-  const panels = include === undefined ? placed : placed.filter(include);
+  const shell = useOptionalShell();
+  // Re-read when the runtime changes: an inventory read can turn a plugin on or off on this machine.
+  useSyncExternalStore(shell?.runtime.subscribe ?? NEVER_CHANGES, shell?.runtime.version ?? NO_VERSION);
+  const wanted = include === undefined ? placed : placed.filter(include);
+  const panels =
+    quietWhenOff && shell !== null
+      ? wanted.filter(panel => shell.runtime.blockedLine(daemon, panel.plugin) === undefined)
+      : wanted;
   // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
   const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
   const onShow = phone?.active;
