@@ -119,6 +119,7 @@ interface AgendaReadShape {
           readonly choice?: string;
           readonly text?: string;
           readonly values?: Readonly<Record<string, string | readonly string[]>>;
+          readonly fromBefore?: readonly string[];
         };
       };
     }[];
