@@ -14,7 +14,7 @@ import './runtime-list.css';
 import { type AgentGroup, agentAbout, agentGroups } from './agents-model.ts';
 import { machineDetailHash, type ToolWay } from './machine-data.ts';
 import type { RuntimeRow } from './runtime-rows.ts';
-import { runtimeModelWords } from './runtimes-model.ts';
+import { calledOf, runtimeModelWords } from './runtimes-model.ts';
 
 export interface AgentsListProps {
   readonly machine: MachineView | null;
@@ -72,6 +72,7 @@ function Group({ group, list }: { group: AgentGroup; list: AgentsListProps }): R
           key={row.runtime.name}
           cliName={row.runtime.name}
           agent={group.label}
+          called={calledOf(row.runtime)}
           account={list.accountOf(row)}
           model={runtimeModelWords(row.runtime)}
           quiet={row.isDefault && row.runtime.disabled === undefined ? 'Default' : undefined}

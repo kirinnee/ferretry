@@ -12,11 +12,13 @@ import { inToolOrder } from '@ferretry/plugin-logins/contract';
 import type { ReactNode } from 'react';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { type MachineView, modelWords, type RuntimeView } from '../../contract/index.ts';
+import { calledOf } from '../features/fleet/runtimes/runtimes-model.ts';
 import { currentDaemon, followInApp } from '../features/fleet/shell/machine-route.ts';
 
 export interface AccountUsesProps {
   readonly machine: MachineView | null;
-  readonly runtimes: readonly RuntimeView[];
+  /** `null`: the list could not be read, which is not the same as nobody using the account. */
+  readonly runtimes: readonly RuntimeView[] | null;
   readonly loginId: string;
   /** The account as its page calls it. */
   readonly name: string;
@@ -51,7 +53,7 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses }: Acc
   const daemon = currentDaemon();
   const tools = inToolOrder(machine?.tools ?? [], tool => tool.harness);
   const label = (harness: string): string => tools.find(tool => tool.harness === harness)?.label ?? harness;
-  const used = runtimes.filter(runtime => runtime.credential.id === loginId);
+  const used = (runtimes ?? []).filter(runtime => runtime.credential.id === loginId);
   const offered = tools.filter(tool => offeredWith(machine, loginId, harnesses, tool.harness));
   const left = tools.filter(tool => !offered.includes(tool));
   const button = 'kt-btn relative min-h-[44px] no-underline hover:no-underline';
@@ -59,7 +61,11 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses }: Acc
     <div className="flex min-w-0 flex-col gap-4" data-login-uses="">
       <section className="flex min-w-0 flex-col gap-2" data-login-used-by="">
         <h4 className="m-0 text-meta font-semibold uppercase text-muted">Used by</h4>
-        {used.length === 0 ? (
+        {runtimes === null ? (
+          <p className="m-0 text-cell text-muted" data-login-used-by-unread="">
+            Could not read which coding agents use this account. Try again in a moment.
+          </p>
+        ) : used.length === 0 ? (
           <p className="m-0 text-cell text-muted">No coding agent uses this account yet.</p>
         ) : (
           <div className="kt-panel flex min-w-0 flex-col overflow-hidden p-0">
@@ -68,6 +74,7 @@ export function AccountUses({ machine, runtimes, loginId, name, harnesses }: Acc
                 key={runtime.name}
                 nested={false}
                 cliName={runtime.name}
+                called={calledOf(runtime)}
                 agent={label(runtime.harness)}
                 account={name}
                 action={

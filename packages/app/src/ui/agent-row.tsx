@@ -3,7 +3,7 @@
  * It reads nothing: the owner of the facts hands it words that are already words.
  *
  *   - Line one: the CLI NAME (what one types: `claude-anna`) in the code face, and at its right end the model, quiet.
- *   - Line two: the agent and the account ("Claude Code · anna@studio.example"). Never a third line.
+ *   - Line two: the name a person gave it (when it is not the CLI name), the agent and the account ("Studio · Claude Code · anna@studio.example"). Never a third line.
  *   - On a phone the row is indented under its agent, as on a computer; the action stands at the right end and is a real button
  *     (BUTTON-RULE: an action of a line is a button in that line, never a small link).
  *
@@ -58,6 +58,8 @@ export interface AgentRowProps {
   readonly cliName: string;
   /** "Claude Code". */
   readonly agent: string;
+  /** The name a person gave it, when it is not the CLI name: said first on line two, so a rename shows where one chooses. */
+  readonly called?: string | undefined;
   /** The account as the app names it everywhere (its email, or the name of a key); left out when there is none to name. */
   readonly account?: string | undefined;
   /** The model in words, quiet at the right end of line one; left out when nobody set one. */
@@ -78,6 +80,7 @@ export function AgentRow({
   cliName,
   agent,
   account,
+  called,
   model,
   problem,
   action,
@@ -97,6 +100,7 @@ export function AgentRow({
           {model === undefined || model === '' ? null : <span className="fy-agent-row__model">{model}</span>}
         </div>
         <div className="fy-agent-row__second">
+          {called === undefined || called === '' ? null : <span className="fy-agent-row__called">{called}</span>}
           <span>{second}</span>
           {quiet === undefined ? null : <span className="fy-agent-row__quiet">{quiet}</span>}
           {problem === undefined ? null : <span className="fy-agent-row__problem">{problem}</span>}

@@ -201,7 +201,6 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
   return plural(stack === undefined ? 0 : stack.applied.length + stack.skipped.length, 'part');
 };
 
-/** Whether this runtime's harness is installed here (R5, E29). */
 /**
  * The agents a login is OFFERED for when something new is made on it: the daemon's `offeredFor`, else every agent that can run it
  * (`harnesses`). A runtime set up another way keeps running; this only decides what the Add page and the counts offer.
@@ -209,6 +208,16 @@ export const profileSummary = (profile: LayeredProfileView, harness?: HarnessKin
 export const offeredAgents = (login: Pick<PickableLogin, 'harnesses' | 'offeredFor'>): readonly HarnessKind[] =>
   login.offeredFor ?? login.harnesses;
 
+/** The name a person gave a runtime, when it is not its CLI name; `undefined` otherwise. */
+export const calledOf = (runtime: {
+  readonly name: string;
+  readonly label?: string | undefined;
+}): string | undefined =>
+  runtime.label === undefined || runtime.label.trim() === '' || runtime.label === runtime.name
+    ? undefined
+    : runtime.label;
+
+/** Whether this runtime's harness is installed here (R5, E29). */
 export const harnessInstalled = (machine: MachineView | null, harness: HarnessKind): boolean =>
   machine === null || machine.tools.some(tool => tool.harness === harness && tool.installed);
 

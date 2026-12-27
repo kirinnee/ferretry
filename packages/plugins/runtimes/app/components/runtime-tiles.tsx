@@ -61,6 +61,7 @@ function TileRow({
           nested={false}
           cliName={option.wrapper}
           agent={option.toolName}
+          called={option.called}
           account={accountWords(option)}
           model={option.defaultModel === null ? undefined : modelWords(option.defaultModel, option.models)}
           problem={health === null || health.tone === 'ok' ? undefined : health.label.toLowerCase()}

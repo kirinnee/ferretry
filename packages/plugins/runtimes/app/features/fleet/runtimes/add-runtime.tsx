@@ -293,7 +293,7 @@ export function AddRuntimeForm({
           {tool !== undefined ? (
             <>
               <p className="m-0 text-ui text-muted" data-add-runtime-machine-sign-in="">
-                {tool.label} signs in once on this computer. Sign in below, then start a ferret on it.
+                {tool.label} signs in once on this computer. Not signed in yet? Sign in below.
               </p>
               <MachineSignInSlot tool={tool.harness} />
             </>
@@ -519,7 +519,11 @@ export function AddRuntimeForm({
           )}
           {credential === undefined || offered.length === 0 ? null : (
             <p className="m-0 text-ui text-muted" data-add-runtime-model-note="">
-              A new ferret starts with this model. You can change it in every chat.
+              {model === undefined
+                ? native
+                  ? 'A new ferret asks which model when you start it. You can change it in every chat.'
+                  : `${harness === undefined ? 'The agent' : harnessLabel(harness)} picks the model. You can change it in every chat.`
+                : 'A new ferret starts with this model. You can change it in every chat.'}
             </p>
           )}
 

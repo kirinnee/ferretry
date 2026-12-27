@@ -33,7 +33,7 @@ export function createWorksWithPanel(client: LiveRuntimesClient): AppComponent<P
   return function WorksWithPanel(props: PanelProps): ReactNode {
     const [seen, setSeen] = useState<{
       readonly machine: MachineView | null;
-      readonly runtimes: readonly RuntimeView[];
+      readonly runtimes: readonly RuntimeView[] | null;
     } | null>(null);
     useEffect(() => {
       let live = true;
@@ -41,8 +41,8 @@ export function createWorksWithPanel(client: LiveRuntimesClient): AppComponent<P
         client.call<MachineView>('GET /v1/runtimes/machine', { quiet: true }).catch(() => null),
         readRuntimeCatalog(client, { quiet: true })
           .then(catalog => catalog.runtimes)
-          // The catalog cannot be read now: nothing is said of who uses it, which is not the same as nobody.
-          .catch(() => [] as readonly RuntimeView[]),
+          // The catalog cannot be read now: the page says so, which is not the same as nobody using the account.
+          .catch(() => null),
       ]).then(([machine, runtimes]) => {
         if (live) setSeen({ machine, runtimes });
       });

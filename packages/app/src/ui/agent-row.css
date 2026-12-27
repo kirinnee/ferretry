@@ -97,6 +97,16 @@
   font-size: max(12px, var(--text-sm));
   overflow-wrap: anywhere;
 }
+.fy-agent-row__called {
+  color: var(--fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fy-agent-row__called::after {
+  content: ' · ';
+  font-weight: 400;
+  color: inherit;
+}
 .fy-agent-row__quiet::before {
   content: ' · ';
 }
