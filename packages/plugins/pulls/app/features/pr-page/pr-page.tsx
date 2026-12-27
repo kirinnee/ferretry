@@ -212,7 +212,7 @@ export function PullPageView({
       data-pull-side={side === undefined ? undefined : ''}
     >
       <div
-        className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start gap-panel${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
+        className={`mx-auto grid w-full min-w-0 ${side === undefined ? 'max-w-4xl' : ''} content-start ${side === undefined ? 'gap-panel' : 'gap-xs'}${reading.status === 'loading' ? ' min-h-full grid-rows-[auto_1fr]' : ''}`}
       >
         {(side === undefined || page === undefined) && (
           <div className="flex items-center justify-between gap-md">
