@@ -12,7 +12,7 @@ import { processSpawn } from '../../support/daemon/process-spawn.ts';
  * THE PRIORITY OF EACH THREAD OF THE REAL VOICE HOST (Linux: a priority belongs to a thread, read back from `/proc/<pid>/task/*\/stat`,
  * field 19). The host lowers nothing at its start, so its real-time lane (speaking, hearing, voice detection, Opus) runs at the level the host
  * was STARTED with, whatever that is (0 for a person's shell, 10 under a `nice -n 10` or a unit); only the BULK thread (hashes, downloads) lowers
- * itself, at its own start, ten behind that level and at most 19. The old host lowered the whole process to 10 at its start, so every lane,
+ * itself when the HOST tells it to (`bulk.behind`, sent on Linux alone, before the first request), ten behind that level and at most 19. The old host lowered the whole process to 10 at its start, so every lane,
  * speech included, ran behind the ferrets' work.
  */
 const spawns = processSpawn();
@@ -54,8 +54,13 @@ describe.skipIf(process.platform !== 'linux')('the priority of each thread of th
       const level = before.get(pid) as number;
       expect([...before.values()].every(nice => nice === level)).toBe(true);
       const hashing = host.bulk.hash({ dir: root, name: 'big', bytes: 2 * 1024 * 1024 * 1024, sha256: '0'.repeat(64) });
-      await Bun.sleep(400);
-      const after = await nices(pid);
+      // Look every 50 ms until a thread is behind, at most 10 s: a loaded computer may not have the worker up after a fixed 400 ms.
+      let after = await nices(pid);
+      for (let waited = 0; waited < 10_000 && level < 19; waited += 50) {
+        if ([...after.entries()].some(([tid, nice]) => !before.has(tid) && nice > level)) break;
+        await Bun.sleep(50);
+        after = await nices(pid);
+      }
       // No thread that was there moved (a normal process never raises itself, and this one lowers nothing but the bulk lane).
       for (const [tid, nice] of before) if (after.has(tid)) expect(after.get(tid)).toBe(nice);
       // At least one thread is behind, by ten and at most 19: the bulk lane.
