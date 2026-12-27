@@ -3,7 +3,7 @@
  * many, closed; a press opens what was said in place, each round as its own "Your answer" card, oldest first. Nothing here sends anything.
  */
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { AgendaRound } from '../../lib/agenda-round.ts';
 import type { FerretName } from '../../lib/ferret-names.ts';
 import { answeredLead } from './answered-by.ts';
@@ -29,6 +29,11 @@ export function SaidBefore({
   const earlier = earlierRounds(round);
   const [open, setOpen] = useState(false);
   const body = useId();
+  const list = useRef<HTMLDivElement>(null);
+  // A press that opens the list on a phone would show nothing (the list opens below the buttons and the message box): the first answer comes into view.
+  useEffect(() => {
+    if (open) list.current?.firstElementChild?.scrollIntoView?.({ block: 'start' });
+  }, [open]);
   if (earlier.length === 0) return null;
   return (
     <div className="fy-said-before" data-said-before="">
@@ -43,7 +48,7 @@ export function SaidBefore({
         Said before, {earlier.length}
       </button>
       {open ? (
-        <div className="fy-said-before__list" data-said-before-list="" id={body}>
+        <div className="fy-said-before__list" data-said-before-list="" id={body} ref={list}>
           {earlier.map((each, at) => {
             // Each earlier round is read as the page would read it if it were the last: its own action and its own reply. How the WHOLE item
             // ended (closedAs) says nothing of this round: it was answered, whatever became of the item after.

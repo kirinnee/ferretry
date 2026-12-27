@@ -73,13 +73,14 @@ describe('the cards of an agenda item', () => {
             if (kind === 'notice') {
               // This scene HAS a message box under the item: the notice's Got it stays on the box as today, and is not drawn a second time in the card.
               // (With no box it stands at the end of the first card: the unit row in ask-page.test.tsx.)
-              const got = await page.evaluate(() => ({
-                inCard: document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
-                all: document.querySelectorAll('[data-got-it]').length,
-                onBox: document.querySelector('[data-got-it]')?.closest('[data-session-input]') !== null,
-              }));
-              expect(got.inCard, 'with a box, Got it is not in the card').toBe(false);
-              expect(got.all, 'one Got it on the page').toBe(1);
+              const inCard = await page.evaluate(
+                () => document.querySelector('[data-ask-part="about"] [data-got-it]') !== null,
+              );
+              expect(inCard, 'with a box, Got it is not in the card').toBe(false);
+              expect(
+                await page.getByRole('button', { name: 'Got it' }).count(),
+                'one Got it on the page, on the box',
+              ).toBe(1);
             }
             if (kind === 'permission' || kind === 'merge' || kind === 'merge12') {
               expect(facts.factsBeforeButton, 'the facts stand before the first button').toBe(true);
@@ -149,6 +150,16 @@ describe('the cards of an agenda item', () => {
               await toggle.click();
               await page.waitForSelector('[data-said-before-list] [data-ask-part="yours"]', { timeout: 10_000 });
               expect(await page.locator('[data-said-before-list] [data-ask-part="yours"]').count()).toBe(2);
+              // The press is seen to have done something: the first answer is in view, above the buttons and the message box.
+              await page.waitForTimeout(400);
+              const first = await page.evaluate(() => {
+                const card = document.querySelector('[data-said-before-list] [data-ask-part="yours"]');
+                const box = card?.getBoundingClientRect();
+                return box === undefined ? null : { top: box.top, height: box.height, view: window.innerHeight };
+              });
+              expect(first, 'the first earlier answer is there').not.toBeNull();
+              expect(first?.top ?? -1, 'in view, not behind the box').toBeGreaterThanOrEqual(0);
+              expect(first?.top ?? 9999, 'in the upper part of the screen').toBeLessThan((first?.view ?? 0) * 0.6);
               await run.shot(page, `said-open-${width}-${scheme}`);
             }
           }));

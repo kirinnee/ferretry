@@ -1000,6 +1000,24 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/* An arrow after the line that turns when the list is open, so a press is seen to have done something. */
+.fy-said-before__toggle::after {
+  content: '';
+  display: inline-block;
+  margin-left: 8px;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+.fy-said-before__toggle[aria-expanded='true']::after {
+  transform: rotate(45deg);
+}
+.fy-said-before__list > :first-child {
+  scroll-margin-top: 12px;
+}
 .fy-said-before__list {
   display: flex;
   flex-direction: column;

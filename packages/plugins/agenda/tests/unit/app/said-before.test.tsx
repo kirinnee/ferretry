@@ -81,8 +81,13 @@ describe('Said before', () => {
       <SaidBefore names={new Map()} round={thread([answered('wait'), answered('wait'), answered('merge'), open])} />,
     );
     const root = mounted.container;
+    const scrolled: Element[] = [];
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
     const toggle = root.querySelector('[data-said-before-toggle]') as HTMLButtonElement;
     expect(toggle.textContent).toBe('Said before, 3');
+    expect(scrolled, 'nothing scrolls while it is shut').toHaveLength(0);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-said-before-list]')).toBeNull();
     toggle.click();
@@ -92,6 +97,9 @@ describe('Said before', () => {
       card => card.querySelector('[data-ask-given-line]')?.textContent,
     );
     expect(given).toEqual(['Not now', 'Not now', 'Merge it']);
+    // The press is seen to have done something: the first answer is scrolled into view.
+    expect(scrolled).toHaveLength(1);
+    expect(scrolled[0]?.getAttribute('data-ask-part')).toBe('yours');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 });
