@@ -1,0 +1,24 @@
+/* THE SIZES OF A WIDE PAGE, and only the sizes (lizzette, 2026-12-26): from 640 px of the ask page's OWN width (a container, since an item also stands in a
+   side panel) the answers' names are 15 px, the lines under them and "Then: ..." 14, the "My pick" badge 13, what is needed ("Pick one quay.") 15, and a form's
+   field names 15 with their grey lines 14. A narrow page keeps the sizes it has. */
+.fy-ask-page {
+  container: ask-page / inline-size;
+}
+@container ask-page (min-width: 640px) {
+  .fy-ask-choice__label,
+  .fy-ask-need__words,
+  .fy-ask-form__label {
+    font-size: 15px;
+  }
+  .fy-ask-choice__detail,
+  .fy-ask-choice__why,
+  .fy-ask-need__why,
+  [data-agenda-after],
+  .fy-ask-form__count,
+  .fy-ask-form__line {
+    font-size: 14px;
+  }
+  .fy-ask-choice__mark {
+    font-size: 13px;
+  }
+}

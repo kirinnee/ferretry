@@ -90,3 +90,34 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* "What changed" is one quiet line with an arrow that folds open in place: no border, no fill, 13 px, muted, 44 px of finger room. */
+.fy-changes__line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  margin-block: -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.fy-changes__line:hover {
+  color: var(--fg);
+}
+.fy-changes__arrow {
+  flex: none;
+  transition: transform 120ms ease-out;
+}
+.fy-changes__line[aria-expanded='true'] .fy-changes__arrow {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-changes__arrow {
+    transition: none;
+  }
+}
