@@ -30,7 +30,7 @@ import {
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 
-export const GH_ACTS_FILE = 'git-accounts.yaml';
+const GH_ACTS_FILE = 'git-accounts.yaml';
 
 const WORDS: Readonly<Record<ActSetting, string>> = { off: 'Off', ask: 'Ask me', on: 'On' };
 
