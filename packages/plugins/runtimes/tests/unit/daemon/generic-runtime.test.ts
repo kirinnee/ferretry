@@ -1066,6 +1066,36 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(f.spawns).toEqual([]);
 });
 
+test('Codex’s own installer tells how far its download is: the progress carries those bytes while it installs, and none once it is finished', async () => {
+  const f = await fixture();
+  f.installed(false);
+  let whileInstalling: unknown;
+  const assembled = f.generic.assembly({
+    ...f.base,
+    setup: {
+      ...f.base.setup,
+      exclusively: async work => await work(),
+      installTools: async (request, _governance, onProgress) => {
+        onProgress?.({ harness: 'codex', stage: 'waiting', command: 'download Codex', pinned: true });
+        onProgress?.({ harness: 'codex', stage: 'running', command: 'download Codex' });
+        onProgress?.({ harness: 'codex', stage: 'bytes', received: 10, total: 100 });
+        whileInstalling = assembled.installProgress?.().items.find(item => item.harness === 'codex');
+        onProgress?.({
+          harness: 'codex',
+          stage: 'finished',
+          outcome: { harness: 'codex', outcome: 'installed', command: 'x', path: '/bin/codex', output: [] },
+        });
+        return { outcomes: request.harnesses.map(harness => ({ harness, outcome: 'already-installed' as const })) };
+      },
+    },
+  });
+  await assembled.setup.installTools({ harnesses: ['codex'] }, undefined);
+  expect(whileInstalling).toMatchObject({ harness: 'codex', stage: 'installing', bytes: { received: 10, total: 100 } });
+  const after = assembled.installProgress?.().items.find(item => item.harness === 'codex');
+  expect(after?.stage).toBe('done');
+  expect(after?.bytes).toBeUndefined();
+});
+
 test('a pinned download tells how far it is: the progress route carries the bytes while it installs (at most twice a second), and none once it is checked', async () => {
   const f = await fixture({
     noInstall: true,
