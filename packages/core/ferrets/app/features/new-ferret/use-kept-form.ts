@@ -177,7 +177,7 @@ export function useKeptForm(options: {
     const sent = before?.attempt;
     if (before === undefined || sent === undefined) return undefined;
     let live = true;
-    void startedByAttempt(client, sent).then(ferret => {
+    void startedByAttempt(client, restoredAttempt(sent)).then(ferret => {
       if (!live || over.current || ferret === undefined) return;
       // Pressed again meanwhile: that press answers by itself.
       if (attempt.current !== undefined && attempt.current.requestId !== sent.requestId) return;
