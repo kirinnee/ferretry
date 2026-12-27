@@ -3,7 +3,8 @@ import { type ProjectIndex, ProjectFolderRefused } from './build.ts';
 /** A read of an index older than this answers the old one and starts a rebuild (owner decision D5: no watcher). */
 export const STALE_AFTER_MS = 30_000;
 
-/** The most projects held in memory at once; the oldest idle one goes first. A project's index is a few MB of names. */
+/** The most projects held in memory at once; the oldest idle one goes first. A project's index is a few MB
+ * of names, and some tens of MB for one at the file cap. */
 export const MAX_CACHED_PROJECTS = 16;
 
 /**
@@ -52,7 +53,7 @@ export interface CachedStatus {
  * read once they are {@link STALE_AFTER_MS} old (stale-while-revalidate).
  *
  * MEMORY ONLY, deliberately. A list of every file name written into `state/` is one more place names could leak from
- * (backups, copies) for no real speed gain: a rebuild costs well under a second on a 14,000-file project. One build per
+ * (backups, copies) for no real speed gain: a rebuild costs a second or so for an ordinary project and some seconds for a very large one. One build per
  * project runs at a time and a second request joins it; at most {@link MAX_CONCURRENT_BUILDS} run at once and the rest
  * queue; at most {@link MAX_CACHED_PROJECTS} projects are held, and when every one of them is building another is
  * refused ({@link IndexCacheBusy}) rather than held past the bound. The clock is injected so staleness is proved without
@@ -72,7 +73,12 @@ export class ProjectIndexCache {
   }[] = [];
 
   constructor(
-    private readonly build: (path: string, holdSlot: (work: Promise<unknown>) => void) => Promise<ProjectIndex>,
+    /** `patient`: nobody waits for this build, so it may take longer (a first build has a reader on an open connection). */
+    private readonly build: (
+      path: string,
+      holdSlot: (work: Promise<unknown>) => void,
+      patient: boolean,
+    ) => Promise<ProjectIndex>,
     private readonly nowMs: () => number,
     private readonly staleMs: number = STALE_AFTER_MS,
   ) {}
@@ -115,7 +121,7 @@ export class ProjectIndexCache {
     const entry = this.entry(key);
     if (entry.index === undefined) {
       const index = await this.run(key, entry, path);
-      return { index, rebuilding: false };
+      return { index, rebuilding: entry.running !== undefined };
     }
     if (entry.running === undefined && due(entry, this.nowMs(), this.staleMs)) this.background(key, entry, path);
     return { index: entry.index, rebuilding: entry.running !== undefined };
@@ -177,7 +183,8 @@ export class ProjectIndexCache {
     };
     let started: Promise<ProjectIndex>;
     try {
-      started = this.build(path, work => void outliving.push(work));
+      // Whoever reads while there is no index yet waits for this very build; behind an index nobody does.
+      started = this.build(path, work => void outliving.push(work), entry.index !== undefined);
     } catch (error) {
       started = Promise.reject(error);
     }
@@ -190,6 +197,7 @@ export class ProjectIndexCache {
   private run(key: string, entry: Entry, path: string): Promise<ProjectIndex> {
     // What the build is told it is building for: a change that arrives after this is not covered by it.
     const changes = entry.changes;
+    const first = entry.index === undefined;
     entry.running ??= this.start(path, entry)
       .then(
         index => {
@@ -211,6 +219,9 @@ export class ProjectIndexCache {
       )
       .finally(() => {
         entry.running = undefined;
+        // The first build ran out of the time a reader can wait: what it found is answered, and one that may take longer
+        // follows at once, so a large project on a slow machine is whole a little later instead of never.
+        if (first && entry.index?.late === true && this.entries.get(key) === entry) this.background(key, entry, path);
       });
     return entry.running;
   }
