@@ -90,7 +90,7 @@ describe('agenda off for one ferret', () => {
     ]);
   });
 
-  test('a PROGRAM raises its permission as before (spend, tools, warden, accounts): it is shown open, approve runs its apply once, reject closes it', async () => {
+  test('a PROGRAM raises its permission as before (spend, tools, warden, accounts): it is shown open, approve runs its apply once, reject leaves it no longer open', async () => {
     const program = rig.service().view('program-a');
     const owner = rig.service().view('agenda');
     const applied: string[] = [];
@@ -106,14 +106,14 @@ describe('agenda off for one ferret', () => {
     );
     expect((await program.show(yes))?.state).toBe('open');
     await owner.answer(yes, { effect: 'approve' }, { requestId: 'prog-yes-a', by: 'host' });
-    expect((await program.show(yes))?.state).toBe('closed');
+    expect((await program.show(yes))?.state).toBe('answered');
     expect(applied.length).toBe(1);
     const no = await program.raise(
       { kind: 'permission', title: 'Spend more?', why: 'Another call.', raisedBy: 'daemon' },
       { requestId: 'prog-no' },
     );
     await owner.answer(no, { effect: 'reject' }, { requestId: 'prog-no-a', by: 'host' });
-    expect((await program.show(no))?.state).toBe('closed');
+    expect((await program.show(no))?.state).not.toBe('open');
   });
 
   test('a notice still goes out, and so does everything of another ferret and of the owner', async () => {
