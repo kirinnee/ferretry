@@ -6,6 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import { ensureDom, interact, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
+import { EmptyProjectQuestion } from '../../../app/features/repository-pick/empty-project-question.tsx';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { type Call, clickEvent, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
@@ -143,5 +144,24 @@ describe('the empty project question after a press', () => {
     );
     expect(again.container.querySelector('[data-project-question]')).toBeNull();
     await again.unmount();
+  });
+});
+
+describe('the empty project question while the folder is looked at', () => {
+  it('says "Looking for repositories…" in its own text from the start, not only in a loader that waits 300 ms', async () => {
+    ensureDom();
+    const mounted = await mount(
+      <EmptyProjectQuestion
+        client={scripted({ 'POST /v1/projects/:id/repos/scan': () => new Promise(() => undefined) })}
+        daemon="workstation"
+        project={PROJECT}
+        onChanged={() => undefined}
+        onWorking={() => undefined}
+        onPasteLink={() => undefined}
+        resume={null}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-project-looking]')?.textContent).toBe('Looking for repositories…');
+    await mounted.unmount();
   });
 });
