@@ -80,6 +80,8 @@ interface Press {
   readonly project: ProjectInfo;
   readonly jobs: readonly Job[];
   readonly gate: FolderGate;
+  /** The caller's own outside-the-home decision, asked once; the adoption of a copied repository uses it too. */
+  readonly outsideHome: () => Promise<void>;
   /** The account was linked by THIS press (said after failures, never taken off). */
   readonly linked: boolean;
 }
@@ -231,7 +233,7 @@ export class CopyService {
       this.#jobs.set(made.id, made);
       return made;
     });
-    const press: Press = { account, project, jobs, gate, linked };
+    const press: Press = { account, project, jobs, gate, outsideHome, linked };
     const tail = this.#tails.get(project.id) ?? Promise.resolve();
     // One copy at a time for a project, whichever account asked: the next press waits for this one's turn.
     const run = tail.then(async () => await this.#run(press, now));
@@ -367,7 +369,7 @@ export class CopyService {
       const adopted = await this.deps.projects.adoptCopy?.(
         press.project.id as ProjectId,
         { path: relative, ...(pinned === undefined ? {} : { account: pinned }) },
-        async () => undefined,
+        press.outsideHome,
       );
       if (adopted !== undefined && !adopted.ok && end.kind === 'here') {
         this.#end(

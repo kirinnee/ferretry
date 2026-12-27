@@ -64,7 +64,8 @@ export interface ProjectsApi {
   adoptCopy?(
     id: ProjectId,
     copied: { readonly path: string; readonly account?: string },
-    outsideHome?: () => Promise<void>,
+    /** REQUIRED: the caller's own outside-the-home decision (`outsideHomeGate`). Without one the copy is refused, never allowed. */
+    outsideHome: () => Promise<void>,
   ): Promise<Result<ProjectInfo, ProjectRefusal>>;
 }
 
