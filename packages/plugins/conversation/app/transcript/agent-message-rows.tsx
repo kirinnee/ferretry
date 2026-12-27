@@ -230,7 +230,7 @@ export function InstructionsUpdateRow({
       {...rhythm}
     >
       <Cog aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={update.sections.length === 0 ? undefined : ''}>
         <span className="sr-only">Ferretry: </span>
         {update.headline}
         {update.sections.length === 0 ? null : (
@@ -285,7 +285,7 @@ export function HandoffNoticeRow({
       {...rhythm}
     >
       <Cog aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={details === null ? undefined : ''}>
         <span className="sr-only">Ferretry: </span>
         {headline}
         {details === null ? null : (
@@ -385,7 +385,7 @@ export function FerretryMessageRow({
       {...rhythm}
     >
       <Icon aria-hidden="true" className="fy-system-icon" size={12} />
-      <span className="fy-system-text">
+      <span className="fy-system-text" data-system-more={long ? '' : undefined}>
         <span className="fy-system-label" data-sender-chip>
           Ferretry · {feature}
         </span>

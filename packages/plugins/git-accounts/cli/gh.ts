@@ -4,13 +4,15 @@
  * stdout, stderr and `gh`'s own exit code. The daemon alone decides (account, repository, which commands run); there is no
  * second policy here, so nothing here can widen it.
  *
- * What it does NOT send: stdin and files the argv names. B9's run seam refuses every flag that reads a local file, so
- * there is nothing to send them to (a declared GAP, docs/secrets.md "Ferretry's gh").
+ * What it does NOT send: a file's name for the daemon to open. A `--body-file` is read here and sent as text (`gh-text.ts`); every other flag
+ * that reads a local file is refused (docs/secrets.md "Ferretry's gh").
  */
 import { type CliContext, endpointsClient, type VerbHandler, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { GitGhEndpoints } from '../contract/index.ts';
 import type manifest from '../manifest.ts';
+import { isOwnFile } from './adapters/own-file.ts';
 import { isRegularFile } from './adapters/regular-file.ts';
+import { withFileTexts } from './gh-text.ts';
 
 const OK = 0;
 const FAILED = 1;
@@ -83,9 +85,10 @@ const MAX_GIT_TEXT = 4096;
  */
 export interface GhPorts {
   readonly isRegularFile: (path: string) => Promise<boolean>;
+  readonly isOwnFile: (path: string, cwd: string) => Promise<boolean>;
 }
 
-const REAL_PORTS: GhPorts = { isRegularFile };
+const REAL_PORTS: GhPorts = { isRegularFile, isOwnFile };
 
 /** `path` read as text (at most {@link MAX_GIT_TEXT} bytes), or `''` when it is not a regular file or cannot be read. */
 const gitText = async (
@@ -157,7 +160,18 @@ export function ghVerbs(
         io.err("Ferretry's gh could not tell which folder you are in, so it cannot choose an account.\n");
         return FAILED;
       }
-      const argv = await withHead(typedArgv, cwd, context, ports);
+      const texts = await withFileTexts(typedArgv, cwd, {
+        isOwnFile: async path => await ports.isOwnFile(path, cwd),
+        readText: async (path, limit) => {
+          if (context.readText === undefined) throw new Error('no reader');
+          return await context.readText(path, limit);
+        },
+      });
+      if ('refused' in texts) {
+        io.err(`${texts.refused}\n`);
+        return USAGE;
+      }
+      const argv = await withHead(texts.argv, cwd, context, ports);
       const answer = await endpointsClient(GitGhEndpoints, client).run({
         body: { argv: [...argv], cwd, ...(account === undefined ? {} : { account }) },
         timeoutMs: GH_REQUEST_MS,
