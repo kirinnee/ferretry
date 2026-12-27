@@ -1,32 +1,41 @@
 import { useAppHook } from '@ferretry/app';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, ChevronRight } from 'lucide-react';
 import { createElement, useCallback, useState } from 'react';
 import {
   isProjectsNeedsSource,
+  type ProjectNeedItem,
   type ProjectNeedReading,
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
 } from '../../../contract/index.ts';
 import { type NeedKind, needItems, NO_NEEDS, type NeedsReading, sameReading } from './needs-model.ts';
 
+/** How many things the strip names before "N more". */
+export const NEEDS_SHOWN = 4;
+
 /**
- * THE "NEEDS YOU" STRIP (Projects design, "Project page"): this project's asks and red checks, one tap each to where they
- * are. Each count comes from the plugin that owns it, through its source hook: Projects reads no other plugin's store.
- * Every source says which of four it is (ready, failed, hidden, loading), so a read that failed never looks like "nothing":
- * the strip is off the page only when every source it has is ready and zero.
+ * THE "NEEDS YOU" STRIP (Projects design, "Project page"): what a person must do or what is broken on main, each thing by its NAME on its
+ * own row with a sign and an arrow ("checkout: CI fails on main", "#118 needs your Yes to merge", "Tansy asks you"), and a press goes
+ * there. At most four, then "3 more". No heading, and it is not on the page when nothing is wrong. Each source says which of four it is
+ * (ready, failed, hidden, loading), so a read that failed never looks like "nothing": the strip is off the page only when every source it
+ * has is ready and empty. The ferrets that ask come in from the Ferrets plugin (`extra`), named once here.
  */
 export function NeedsStrip({
   daemon,
   project,
   onNavigate,
+  extra = [],
 }: {
   readonly daemon: string;
   readonly project: string;
   readonly onNavigate: (to: string) => void;
+  /** Rows the page already knows (the ferrets that ask), after the sources' own. */
+  readonly extra?: readonly ProjectNeedItem[];
 }) {
   const asks = useAppHook(daemon, PROJECTS_NEEDS_ASKS_HOOK);
   const checks = useAppHook(daemon, PROJECTS_NEEDS_CHECKS_HOOK);
   const [reading, setReading] = useState<NeedsReading>(NO_NEEDS);
+  const [all, setAll] = useState(false);
   // A report equal by value to the one held changes nothing (the same object back, so React draws nothing).
   const reportAsks = useCallback(
     (next: ProjectNeedReading) => setReading(r => (sameReading(r.asks, next) ? r : { ...r, asks: next })),
@@ -37,8 +46,8 @@ export function NeedsStrip({
     [],
   );
   const offered: readonly NeedKind[] = [
-    ...(isProjectsNeedsSource(asks) ? (['asks'] as const) : []),
     ...(isProjectsNeedsSource(checks) ? (['checks'] as const) : []),
+    ...(isProjectsNeedsSource(asks) ? (['asks'] as const) : []),
   ];
   const sources = [
     ...(isProjectsNeedsSource(asks)
@@ -49,36 +58,55 @@ export function NeedsStrip({
       : []),
   ];
   const shown = needItems(offered, reading);
+  const rows: readonly ProjectNeedItem[] = [
+    ...shown.flatMap(item => [
+      ...(item.rows ?? []),
+      ...(item.button === undefined ? [] : [{ id: `${item.id}-count`, words: item.button.words, to: item.button.to }]),
+    ]),
+    ...extra,
+  ];
+  const notes = shown.flatMap(item => (item.note === undefined ? [] : [{ id: item.id, note: item.note }]));
+  const visible = all ? rows : rows.slice(0, NEEDS_SHOWN);
   return (
     <>
       {sources}
-      {shown.length > 0 && (
+      {(rows.length > 0 || notes.length > 0) && (
         <nav
           aria-label="Needs you"
-          className="kt-panel flex flex-wrap items-center gap-sm p-panel"
+          className="grid min-w-0 rounded-panel border border-warn px-[16px] py-xs md:grid-cols-2 md:gap-x-panel"
           data-project-needs=""
         >
-          <span className="flex items-center gap-xs text-ui font-semibold text-fg">
-            <AlertCircle size={16} aria-hidden="true" className="text-warn" />
-            Needs you
-          </span>
-          {shown.map(({ id, button, note }) => (
-            <span className="flex flex-wrap items-center gap-xs" key={id}>
-              {button !== undefined && (
-                <button
-                  className="kt-btn min-h-[44px]"
-                  data-project-need={id}
-                  type="button"
-                  onClick={() => onNavigate(button.to)}
-                >
-                  {button.words}
-                </button>
-              )}
-              {note !== undefined && (
-                <span className="text-meta text-muted" data-project-need-note={id} role="status">
-                  {note}
-                </span>
-              )}
+          {visible.map(row => (
+            <button
+              className="flex min-h-[44px] min-w-0 items-center gap-xs border-0 bg-transparent p-0 text-left text-ui text-fg"
+              data-project-need={row.id}
+              key={row.id}
+              type="button"
+              onClick={() => onNavigate(row.to)}
+            >
+              <AlertCircle aria-hidden="true" className="shrink-0 text-warn" size={16} />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{row.words}</span>
+              <ChevronRight aria-hidden="true" className="shrink-0 text-muted" size={16} />
+            </button>
+          ))}
+          {!all && rows.length > NEEDS_SHOWN && (
+            <button
+              className="flex min-h-[44px] items-center border-0 bg-transparent p-0 text-left text-meta text-muted underline"
+              data-project-needs-more=""
+              type="button"
+              onClick={() => setAll(true)}
+            >
+              {rows.length - NEEDS_SHOWN} more
+            </button>
+          )}
+          {notes.map(({ id, note }) => (
+            <span
+              className="min-h-[44px] self-center text-meta text-muted"
+              data-project-need-note={id}
+              key={id}
+              role="status"
+            >
+              {note}
             </span>
           ))}
         </nav>

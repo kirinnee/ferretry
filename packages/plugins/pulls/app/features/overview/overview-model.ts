@@ -58,9 +58,16 @@ export const WIDE_PULLS = 8;
 export const NARROW_PULLS = 5;
 export const pullsShown = (layout: OverviewLayout): number => (layout === 'wide' ? WIDE_PULLS : NARROW_PULLS);
 
+/**
+ * Whether a PR is waiting for the person's Yes to merge: ready (not a draft), CI passing (the project's rule asks only after CI passes), and
+ * either asked of the person or their own and approved. A red or draft PR is never "waiting for your Yes", whoever asked.
+ */
+export const waitsForYes = (pull: WatchedPull): boolean =>
+  !pull.draft && pull.ci === 'passing' && (pull.requestedMe || (pull.mine && pull.review === 'approved'));
+
 /** The one word at the end of a PR row, the first that is true in this order: needs your Yes, CI fails, draft, N comments. */
 export const pullWord = (pull: WatchedPull): string | undefined =>
-  pull.requestedMe
+  waitsForYes(pull)
     ? 'needs your Yes'
     : pull.ci === 'failing'
       ? 'CI fails'
@@ -134,3 +141,48 @@ export const openTotal = (repos: readonly WatchedRepo[]): { readonly count: numb
 
 export const totalWord = (total: { readonly count: number; readonly more: boolean }): string =>
   total.more ? `${total.count}+` : String(total.count);
+
+/** A repository's name for a card or a row: just the name, and the owner only where two repositories of the list share a name. */
+export const repoLabel = (repo: WatchedRepo['repo'], all: readonly WatchedRepo['repo'][]): string =>
+  all.filter(each => each.name === repo.name && each.owner !== repo.owner).length > 0
+    ? `${repo.owner}/${repo.name}`
+    : repo.name;
+
+export interface NeedRow {
+  readonly id: string;
+  readonly words: string;
+  readonly to: string;
+}
+
+/**
+ * What needs the person in this project, each thing by its name: a repository whose CI of main fails, and a PR that waits for their Yes.
+ * Only what a press really solves or shows (a red PR check is not in it); what the watch does not know is left out, never guessed.
+ */
+export const needsOf = (
+  repos: readonly WatchedRepo[],
+  where: { readonly ci: string; readonly pull: (repo: WatchedRepo['repo'], number: number) => string | undefined },
+): readonly NeedRow[] => {
+  const all = repos.map(repo => repo.repo);
+  const main = orderedRepos(repos)
+    .filter(model => model.facts.ci.code === 'failing')
+    .map(model => ({
+      id: `main-${model.repo.repo.owner}/${model.repo.repo.name}`,
+      words: `${repoLabel(model.repo.repo, all)}: CI fails on main`,
+      to: where.ci,
+    }));
+  const yes = openPullsOf({ repos })
+    .filter(({ pull }) => waitsForYes(pull))
+    .flatMap(({ repo, pull }) => {
+      const to = where.pull(repo, pull.number);
+      return to === undefined
+        ? []
+        : [
+            {
+              id: `yes-${repo.owner}/${repo.name}#${pull.number}`,
+              words: `#${pull.number} needs your Yes to merge`,
+              to,
+            },
+          ];
+    });
+  return [...main, ...yes];
+};

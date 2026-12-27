@@ -1,19 +1,21 @@
 /**
  * THE THREE PARTS PRs & CI GIVES THE OVERVIEW AND THE PANEL BESIDE A CHAT (hook `projects.overview-parts`): repositories, open PRs and
- * latest. `wide` is the Overview; `narrow` is the phone and the side panel (rows, at most 5 a part, then "All"). The words and the facts
- * are `repoFacts`' alone; nothing here asks GitHub anything (it reads the one kept overview, passively).
+ * latest. `wide` is the Overview (cards); `narrow` is the phone and the side panel (one block with lines between, at most 5 rows a part,
+ * then "All"). Each part's heading stands on the page itself with its one quiet action at the right; under it stands ONE block (a box in a
+ * box costs width twice). The words and the facts are `repoFacts`' alone; nothing here asks GitHub anything (it reads the one kept
+ * overview, passively).
  */
 import { useScreenHref } from '@ferretry/app';
 import { Loading, RouteLink, useNow } from '@ferretry/app/ui';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { WatchedPull, WatchedRepo } from '../../../contract/index.ts';
 import { NO_COMMITS_WORD, NO_RELEASE_WORD } from '../../../contract/repo-facts.ts';
 import { repoSegment } from '../../../contract/repo-segment.ts';
 import type { PullsClient } from '../../lib/client.ts';
 import { projectPagePath } from '../../lib/paths.ts';
-import { CI_STATUS } from '../list/pull-row.tsx';
-import { agoLabel } from '../list/model.ts';
 import { StatusIcon, STATUS_TEXT } from '../ci-run/ci-status.tsx';
+import { agoLabel } from '../list/model.ts';
+import { CI_STATUS } from '../list/pull-row.tsx';
 import { useStoredOverview } from '../list/use-stored-overview.ts';
 import {
   latestOf,
@@ -24,6 +26,7 @@ import {
   pullsShown,
   pullWord,
   type RepoCardModel,
+  repoLabel,
   repoShape,
   totalWord,
 } from './overview-model.ts';
@@ -36,8 +39,6 @@ export interface OverviewPartProps {
   readonly onNavigate: (to: string) => void;
   readonly nowMs?: number;
 }
-
-const nameOf = (repo: WatchedRepo['repo']): string => `${repo.owner}/${repo.name}`;
 
 /** One reading of this project's watch, or the sentence that stands in its place. */
 function useProjectView(client: PullsClient, project: string) {
@@ -57,77 +58,123 @@ function useProjectView(client: PullsClient, project: string) {
     : ({ view, stale: reading.stale } as const);
 }
 
-const Part = ({ title, id, children }: { title: string; id: string; children: React.ReactNode }) => (
-  <section aria-label={title} className="kt-panel grid min-w-0 gap-sm p-panel" data-overview-part={id}>
-    <h2 className="m-0 text-title font-semibold text-fg">{title}</h2>
-    {children}
-  </section>
-);
+const QUIET =
+  'inline-flex min-h-[44px] cursor-pointer items-center border-0 bg-transparent px-0 text-meta text-muted underline hover:text-fg no-underline-offset-2';
 
-/** CI of main: sign AND word. In a row the sign stands alone (the word is spoken for it). */
+/** A part: its heading on the page with the one quiet action at the right, then the block (or blocks) under it. */
+function Part({
+  id,
+  title,
+  action,
+  children,
+}: {
+  readonly id: string;
+  readonly title: string;
+  readonly action?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="grid min-w-0 gap-xs" data-overview-part={id}>
+      <div className="flex min-w-0 items-center justify-between gap-sm">
+        <h2 className="m-0 min-w-0 truncate text-title font-semibold text-fg">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const BLOCK = 'min-w-0 overflow-hidden rounded-panel border border-border-strong bg-surface-2';
+
+/** CI of main: sign AND word; in a row the sign stands alone (the word is spoken for it). */
 function CiMark({ model, signOnly }: { readonly model: RepoCardModel; readonly signOnly: boolean }) {
   const { facts } = model;
   const status = facts.ci.code === 'not-read' ? undefined : CI_STATUS[facts.ci.code];
-  const unread = facts.unread;
   return (
     <span
-      className={`inline-flex items-center gap-1 text-meta font-medium ${status === undefined ? 'text-warn' : STATUS_TEXT[status]}`}
+      className={`inline-flex shrink-0 items-center gap-1 text-meta font-medium ${status === undefined ? 'text-warn' : STATUS_TEXT[status]}`}
       data-repo-ci={facts.ci.code}
     >
       {status !== undefined && <StatusIcon status={status} />}
       {signOnly ? <span className="sr-only">{facts.ci.word}</span> : <span>{facts.ci.word}</span>}
-      {unread !== undefined && !signOnly && <span className="text-warn">Not read since {unread.since}</span>}
     </span>
   );
 }
 
-function RepoCard({
+function RepoEntry({
   model,
+  label,
   project,
   daemon,
   nowMs,
   onNavigate,
   row,
+  framed,
 }: {
   readonly model: RepoCardModel;
+  readonly label: string;
   readonly project: string;
   readonly daemon: string;
   readonly nowMs: number;
   readonly onNavigate: (to: string) => void;
+  /** A short row (the phone with more than three repositories): the CI is a sign only and the facts are fewer. */
   readonly row: boolean;
+  /** Its own box (wide cards) and not a line of the one block. */
+  readonly framed: boolean;
 }) {
   const { facts, repo } = model;
   const to = `${projectPagePath(daemon, project)}?tab=prs&repo=${encodeURIComponent(repoSegment(repo.repo))}`;
-  const commit =
-    facts.mainState === 'empty' ? (
-      NO_COMMITS_WORD
-    ) : facts.commit === undefined ? null : (
-      <>
-        <bdi>{facts.commit.line}</bdi> · {facts.commit.by === undefined ? '' : `${facts.commit.by}, `}
-        {agoLabel(nowMs, facts.commit.at)}
-      </>
-    );
+  const unread = facts.unread;
   return (
     <RouteLink
-      className={`grid min-w-0 gap-1 no-underline ${row ? 'px-control-x py-row-y' : 'kt-panel p-panel'}`}
-      data-repo-card={nameOf(repo.repo)}
+      className={`grid min-w-0 gap-0.5 no-underline ${framed ? `${BLOCK} p-panel` : 'px-panel py-xs'}`}
+      data-repo-card={label}
       onNavigate={onNavigate}
       to={to}
     >
       <span className="flex min-w-0 items-center justify-between gap-xs">
-        <span className="min-w-0 truncate text-ui font-semibold text-fg">{nameOf(repo.repo)}</span>
+        <span className="min-w-0 truncate text-ui font-semibold text-fg">{label}</span>
         <CiMark model={model} signOnly={row} />
       </span>
-      {!row && commit !== null && (
-        <span className="min-w-0 text-meta text-muted [overflow-wrap:anywhere]">{commit}</span>
-      )}
-      <span className="flex min-w-0 flex-wrap gap-x-sm text-meta text-muted">
-        <span>
-          {facts.openPulls === 1 ? '1 PR' : `${facts.openPulls} PRs`}
-          {facts.failingPulls > 0 && <span className="text-err"> · {facts.failingPulls} fail</span>}
+      {unread !== undefined && !row && (
+        <span className="text-meta text-warn" data-repo-unread="">
+          Not read since {unread.since}
         </span>
-        {!row && facts.releaseState === 'empty' && <span>{NO_RELEASE_WORD}</span>}
-        {!row && facts.release !== undefined && <span>{facts.release.tag}</span>}
+      )}
+      {facts.mainState === 'empty' ? (
+        <span className="text-meta text-muted">{NO_COMMITS_WORD}</span>
+      ) : facts.commit === undefined ? null : (
+        <>
+          <span className="min-w-0 truncate text-ui text-fg">
+            <bdi>{facts.commit.line}</bdi>
+          </span>
+          {!row && (
+            <span className="min-w-0 truncate text-meta text-muted">
+              {facts.commit.by === undefined ? '' : `${facts.commit.by}, `}
+              {agoLabel(nowMs, facts.commit.at)}
+            </span>
+          )}
+        </>
+      )}
+      <span className="flex min-w-0 items-center justify-between gap-sm text-meta text-muted">
+        <span>{facts.openPulls === 1 ? '1 PR' : `${facts.openPulls} PRs`}</span>
+        {row ? (
+          facts.failingPulls > 0 && <span className="text-err">{facts.failingPulls} fail</span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-xs">
+            {facts.failingPulls > 0 && <span className="text-err">{facts.failingPulls} fail</span>}
+            {facts.releaseState === 'empty' ? (
+              <span>{NO_RELEASE_WORD}</span>
+            ) : (
+              facts.release !== undefined && (
+                <span className="truncate">
+                  {facts.release.tag}
+                  {facts.release.at === undefined ? '' : ` · ${agoLabel(nowMs, facts.release.at)}`}
+                </span>
+              )
+            )}
+          </span>
+        )}
       </span>
     </RouteLink>
   );
@@ -141,46 +188,70 @@ export function OverviewRepositories({ client, daemon, project, layout, onNaviga
   const models = orderedRepos(read.view.repos);
   const shape = repoShape(models.length, layout, expanded);
   if (shape.form === 'none') return null;
+  const all = models.map(model => model.repo.repo);
   const shown = models.slice(0, shape.shown);
-  const card = (model: RepoCardModel, row: boolean) => (
-    <RepoCard daemon={daemon} model={model} nowMs={now} onNavigate={onNavigate} project={project} row={row} />
+  const only = models[0]?.repo.repo;
+  const title = shape.form === 'one' && only !== undefined ? repoLabel(only, all) : 'Repositories';
+  const add = (
+    <RouteLink
+      className={`${QUIET} no-underline`}
+      data-overview-add="repositories"
+      onNavigate={onNavigate}
+      to={`${projectPagePath(daemon, project)}?tab=settings&card=repositories`}
+    >
+      Add repositories
+    </RouteLink>
+  );
+  const more =
+    shape.hidden > 0 ? (
+      <button className={QUIET} data-overview-all="repositories" onClick={() => setExpanded(true)} type="button">
+        All {models.length}
+      </button>
+    ) : null;
+  const entry = (model: RepoCardModel, row: boolean, framed: boolean) => (
+    <RepoEntry
+      daemon={daemon}
+      framed={framed}
+      label={repoLabel(model.repo.repo, all)}
+      model={model}
+      nowMs={now}
+      onNavigate={onNavigate}
+      project={project}
+      row={row}
+    />
   );
   return (
     <Part
+      action={
+        <span className="flex shrink-0 items-center gap-sm">
+          {more}
+          {shape.form === 'one' || shape.form === 'cards' || shape.form === 'rows' ? add : null}
+        </span>
+      }
       id="repositories"
-      title={shape.form === 'one' ? nameOf(models[0]?.repo.repo as WatchedRepo['repo']) : 'Repositories'}
+      title={title}
     >
       {read.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">
           Could not refresh ({read.stale}). These are the last facts that were read.
         </p>
       )}
-      {shape.form === 'rows' ? (
-        <ul className="m-0 grid list-none divide-y divide-border-soft p-0">
+      {layout === 'wide' ? (
+        <ul className="m-0 grid list-none gap-sm p-0 sm:grid-cols-2 lg:grid-cols-3">
           {shown.map(model => (
-            <li className="flex min-w-0 flex-col" key={nameOf(model.repo.repo)}>
-              {card(model, true)}
+            <li className="flex min-w-0 flex-col" key={`${model.repo.repo.owner}/${model.repo.repo.name}`}>
+              {entry(model, false, true)}
             </li>
           ))}
         </ul>
       ) : (
-        <ul className="m-0 grid list-none gap-sm p-0 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
           {shown.map(model => (
-            <li className="flex min-w-0 flex-col" key={nameOf(model.repo.repo)}>
-              {card(model, false)}
+            <li className="flex min-w-0 flex-col" key={`${model.repo.repo.owner}/${model.repo.repo.name}`}>
+              {entry(model, shape.form === 'rows', false)}
             </li>
           ))}
         </ul>
-      )}
-      {shape.hidden > 0 && (
-        <button
-          className="kt-btn kt-btn--sm min-h-[44px] w-fit"
-          data-overview-all="repositories"
-          onClick={() => setExpanded(true)}
-          type="button"
-        >
-          All {models.length}
-        </button>
       )}
     </Part>
   );
@@ -190,6 +261,7 @@ function PullLine({
   daemon,
   project,
   repo,
+  label,
   pull,
   nowMs,
   onNavigate,
@@ -197,6 +269,7 @@ function PullLine({
   readonly daemon: string;
   readonly project: string;
   readonly repo: WatchedRepo['repo'];
+  readonly label: string;
   readonly pull: WatchedPull;
   readonly nowMs: number;
   readonly onNavigate: (to: string) => void;
@@ -208,7 +281,7 @@ function PullLine({
   return (
     <li className="flex min-w-0" data-overview-pull={pull.number}>
       <RouteLink
-        className="flex min-h-[44px] min-w-0 flex-1 items-start gap-xs px-control-x py-row-y no-underline"
+        className="flex min-h-[44px] min-w-0 flex-1 items-start gap-xs px-panel py-xs no-underline"
         onNavigate={onNavigate}
         to={to ?? `${projectPagePath(daemon, project)}?tab=prs`}
       >
@@ -220,7 +293,7 @@ function PullLine({
             <bdi>{pull.title}</bdi>
           </span>
           <span className="min-w-0 text-meta text-muted [overflow-wrap:anywhere]">
-            {nameOf(repo)}, #{pull.number}, <bdi>{pull.author.login}</bdi>, {agoLabel(nowMs, pull.updatedAt)}
+            {label}, #{pull.number}, <bdi>{pull.author.login}</bdi>, {agoLabel(nowMs, pull.updatedAt)}
           </span>
         </span>
         {word !== undefined && <span className="shrink-0 text-meta text-muted">{word}</span>}
@@ -234,17 +307,34 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
   const now = useNow(nowMs);
   if ('sentence' in read) return <>{read.sentence}</>;
   const all = openPullsOf(read.view);
+  const names = read.view.repos.map(repo => repo.repo);
   const shown = all.slice(0, pullsShown(layout));
   return (
-    <Part id="open-prs" title="Open PRs">
+    <Part
+      action={
+        all.length > shown.length ? (
+          <RouteLink
+            className={`${QUIET} no-underline`}
+            data-overview-all="open-prs"
+            onNavigate={onNavigate}
+            to={`${projectPagePath(daemon, project)}?tab=prs`}
+          >
+            All {totalWord(openTotal(read.view.repos))}
+          </RouteLink>
+        ) : undefined
+      }
+      id="open-prs"
+      title="Open PRs"
+    >
       {all.length === 0 ? (
         <p className="m-0 text-meta text-muted">No open PRs.</p>
       ) : (
-        <ul className="m-0 grid list-none divide-y divide-border-soft p-0">
+        <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
           {shown.map(({ repo, pull }) => (
             <PullLine
               daemon={daemon}
-              key={`${nameOf(repo)}#${pull.number}`}
+              key={`${repo.owner}/${repo.name}#${pull.number}`}
+              label={repoLabel(repo, names)}
               nowMs={now}
               onNavigate={onNavigate}
               project={project}
@@ -253,16 +343,6 @@ export function OverviewOpenPulls({ client, daemon, project, layout, onNavigate,
             />
           ))}
         </ul>
-      )}
-      {all.length > shown.length && (
-        <RouteLink
-          className="kt-btn kt-btn--sm min-h-[44px] w-fit no-underline"
-          data-overview-all="open-prs"
-          onNavigate={onNavigate}
-          to={`${projectPagePath(daemon, project)}?tab=prs`}
-        >
-          All {totalWord(openTotal(read.view.repos))}
-        </RouteLink>
       )}
     </Part>
   );
@@ -274,21 +354,22 @@ export function OverviewLatest({ client, daemon, project, onNavigate, nowMs }: O
   if ('sentence' in read) return <>{read.sentence}</>;
   const items = latestOf(read.view.repos);
   if (items.length === 0) return null;
+  const names = read.view.repos.map(repo => repo.repo);
   return (
     <Part id="latest" title="Latest">
-      <ul className="m-0 grid list-none gap-xs p-0">
+      <ul className={`m-0 list-none divide-y divide-border-soft p-0 ${BLOCK}`}>
         {items.map(item => (
-          <li className="min-w-0 text-meta" key={`${item.kind}|${nameOf(item.repo)}|${item.at}|${item.text}`}>
+          <li className="min-w-0" key={`${item.kind}|${item.repo.owner}/${item.repo.name}|${item.at}|${item.text}`}>
             <RouteLink
-              className="grid min-w-0 gap-0.5 no-underline"
+              className="grid min-w-0 gap-0.5 px-panel py-xs no-underline"
               onNavigate={onNavigate}
               to={`${projectPagePath(daemon, project)}?tab=${item.kind === 'release' ? 'releases' : 'ci'}`}
             >
               <span className="min-w-0 text-ui text-fg [overflow-wrap:anywhere]">
                 <bdi>{item.kind === 'release' ? `Release ${item.text}` : item.text}</bdi>
               </span>
-              <span className="min-w-0 text-muted">
-                {nameOf(item.repo)} · {item.by === undefined ? '' : `${item.by}, `}
+              <span className="min-w-0 text-meta text-muted">
+                {repoLabel(item.repo, names)} · {item.by === undefined ? '' : `${item.by}, `}
                 {agoLabel(now, item.at)}
               </span>
             </RouteLink>

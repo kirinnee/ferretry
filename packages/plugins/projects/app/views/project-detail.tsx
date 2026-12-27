@@ -20,9 +20,9 @@ import { OverviewTab } from '../features/project-page/overview-tab.tsx';
 import { PluginTab } from '../features/project-page/plugin-tab.tsx';
 import { ProjectHeader } from '../features/project-page/project-header.tsx';
 import { ProjectNotices } from '../features/project-page/project-notices.tsx';
-import { ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
+import { ProjectGear, ProjectTabList, ProjectTabPanel } from '../features/project-page/project-tabs.tsx';
 import { useFerretRoster } from '../features/project-page/roster-store.ts';
-import { tabHref } from '../features/project-page/tabs-model.ts';
+import { type ProjectTab, tabHref } from '../features/project-page/tabs-model.ts';
 import { useOfferedTabs } from '../features/project-page/offered-tabs.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { projectsStoreFor } from './context.ts';
@@ -79,6 +79,7 @@ function ProjectDetailView({
     const told = next.state === 'ready' ? next.need : next.state === 'failed' ? next.last : undefined;
     if (told !== undefined) setPrCount({ count: told.count, more: told.more === true });
   }, []);
+  const select = (tab: ProjectTab): void => onNavigate(tabHref(projectPath(daemon, project.id), tab));
   const panel = (provided: ProjectsInsights | undefined) =>
     provided === undefined ? null : <PluginTab provided={provided} project={project.id} daemon={daemon} />;
   return (
@@ -102,9 +103,10 @@ function ProjectDetailView({
             selected={offered.selected}
             prCount={prCount?.count}
             prCountMore={prCount?.more}
-            onSelect={tab => onNavigate(tabHref(projectPath(daemon, project.id), tab))}
+            onSelect={select}
           />
         }
+        gear={<ProjectGear selected={offered.selected} onSelect={select} />}
       />
       {offered.prCount === undefined
         ? null

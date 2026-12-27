@@ -120,7 +120,16 @@ export const isProjectsOverviewParts = (value: unknown): value is ProjectsOvervi
   );
 
 /** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
+/** One thing by its name, with where a press goes: "checkout: CI fails on main", "#118 needs your Yes to merge". */
+export interface ProjectNeedItem {
+  readonly id: string;
+  readonly words: string;
+  readonly to: string;
+}
+
 export interface ProjectNeed {
+  /** When the source can name each thing, it does: the strip draws one row for each and not a count. */
+  readonly items?: readonly ProjectNeedItem[];
   readonly count: number;
   /** The count is a floor (the watch holds only the newest PRs of a repository): say "N+" and never an exact-looking sum. */
   readonly more?: boolean;
