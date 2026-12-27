@@ -163,7 +163,7 @@ export const machine = (made: Machine = {}) => {
   writeFileSync(join(release, 'preview.txt'), `commit=${'0'.repeat(40)}\nstamp=${String(STAMP)}\n`);
   writeFileSync(
     join(release, 'install.sh'),
-    `echo "installer $VERSION $CHANNEL service=$FY_INSTALL_SERVICE pair=$FY_INSTALL_PAIR" >>'${log}'; echo "$FY_HOME" >'${root}/named'
+    `echo "installer $VERSION $CHANNEL service=$FY_INSTALL_SERVICE pair=$FY_INSTALL_PAIR yes=\${FY_INSTALL_YES:-unset}" >>'${log}'; echo "$FY_HOME" >'${root}/named'
 ${made.installer ?? `tar -xzf "\${FY_INSTALL_RELEASES_URL#file://}/download/v5-preview/${ARCHIVE}" -C "$BIN_DIR"; [ "$FY_INSTALL_SERVICE" = 0 ] || : >'${root}/running'`}
 `,
   );
