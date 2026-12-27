@@ -11,7 +11,7 @@ import {
   type ProjectNeedItem,
   PROJECTS_OVERVIEW_PARTS_HOOK,
 } from '../../../contract/index.ts';
-import type { FerretRow } from '../../lib/ferrets.ts';
+import { type FerretRow, askName, ferretNames } from '../../lib/ferrets.ts';
 import { ferretPath, projectPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
 import type { FerretsPhase } from './ferrets-tab.tsx';
@@ -70,7 +70,7 @@ export function OverviewTab({
       const ask = needing.get(ferret.id)?.ask.trim() ?? '';
       return {
         id: `ask-${ferret.id}`,
-        words: ask === '' ? `${ferret.name} asks you` : `${ferret.name} asks: ${ask}`,
+        words: ask === '' ? `${askName(ferret)} asks you` : `${askName(ferret)} asks: ${ask}`,
         to: ferretPath(daemon, ferret.id),
       };
     });
@@ -184,7 +184,12 @@ function OverviewFerrets({
                   <FerretSign asks={asks !== undefined} state={ferret.state} />
                 </span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="min-w-0 truncate text-ui font-medium text-fg">{ferret.name}</span>
+                  <span className="min-w-0 truncate text-ui font-medium text-fg">{ferretNames(ferret).title}</span>
+                  {ferretNames(ferret).ferret !== null && (
+                    <span className="min-w-0 truncate text-meta text-muted" data-overview-ferret-callsign={ferret.id}>
+                      {ferretNames(ferret).ferret}
+                    </span>
+                  )}
                   {lines.get(ferret.id) !== undefined && (
                     <span className="min-w-0 truncate text-meta text-muted">{lines.get(ferret.id)}</span>
                   )}
