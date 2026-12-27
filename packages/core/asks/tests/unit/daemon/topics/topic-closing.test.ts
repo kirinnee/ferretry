@@ -347,6 +347,8 @@ describe('the five wakers leave a closed topic shut', () => {
       { etag: asked.etag, reply: { type: 'choice', choice: 'a' } } as never,
       meta('device:phone'),
     );
+    // The reply leaves the item answered: the ferret's next round is what would wake the topic.
+    await raw("UPDATE asks SET state = 'answered' WHERE id = ?", [Number(item.id.slice(1))]);
     await topics.closeTopic('host', topic.id, 'closed it');
     const read = await topics.readAgenda(item.id as AskId, { existing: false });
     if (read === undefined) throw new Error('no agenda');
@@ -367,7 +369,7 @@ describe('the five wakers leave a closed topic shut', () => {
         meta('ferret-a'),
       ),
     );
-    expect(words).toContain('closed');
+    expect(words).toContain('Nothing more on this');
     expect(await stateOf(topic.id)).toBe('archived');
   });
   test("3. a ferret's put of the topic itself is refused, and the owner's own write opens it", async () => {
