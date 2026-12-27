@@ -9,7 +9,7 @@ import type { EarlySend } from '../../contract/index.ts';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
 
 /** Whether a machine row IS the send of `sendId`: by its id, by a later try of it, or by the turn it was delivered inside. */
-export const isTheSend = (row: LedgerSendRecord, sendId: string): boolean =>
+const isTheSend = (row: LedgerSendRecord, sendId: string): boolean =>
   row.sendId === sendId || row.sendId.startsWith(`${sendId}~`) || row.queue?.deliveredAs === sendId;
 
 export interface EarlyJoin {
