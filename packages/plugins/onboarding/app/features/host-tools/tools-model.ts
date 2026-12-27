@@ -144,7 +144,7 @@ export const listedRows = (
 
 /** What a row says of a newer release of Ferretry's own copy. */
 export const updateWords = (load: { readonly version: string; readonly sizeMb: number }): string =>
-  `Update to ${load.version} · from Cloudflare · ${load.sizeMb} MB`;
+  `Update to ${load.version} · from Cloudflare · ${load.sizeMb} MB · used at the tunnel’s next start`;
 
 /** Where a tool comes from, in a word or two, said on its row: Chrome from Google's own source, the rest from the way chosen. */
 export function sourceOf(view: ToolsView, row: ToolRow, viaNix: boolean): string {

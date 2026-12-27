@@ -115,6 +115,7 @@ test('a machine without cloudflared says what is missing and how to get it, and 
 
 test('the card offers the press where it is placed, and an install tries the tunnel again once', async () => {
   let turnedOn = 0;
+  let answer: 'applied' | 'held' = 'applied';
   let handed: { onInstalled?: () => void } = {};
   const card = (daemon: string | undefined) =>
     createElement(
@@ -144,7 +145,7 @@ test('the card offers the press where it is placed, and an install tries the tun
             { kind: 'known', view: MISSING },
             async () => {
               turnedOn += 1;
-              return { kind: 'applied' };
+              return { kind: answer };
             },
             async () => undefined,
             { daemon },
@@ -157,6 +158,11 @@ test('the card offers the press where it is placed, and an install tries the tun
   expect(turnedOn).toBe(0);
   await interact(async () => handed.onInstalled?.());
   expect(turnedOn).toBe(1);
+  // The computer holds the switch for the owner's OK: the card says so and how, and it is no failure.
+  answer = 'held';
+  await interact(async () => handed.onInstalled?.());
+  expect(mounted.container.querySelector('[data-tunnel-held]')).not.toBeNull();
+  expect(mounted.container.querySelector('[role="alert"]')).toBeNull();
   await mounted.unmount();
   // Where the page cannot say which machine: the sentence and the link stand alone.
   const without = await mount(card(undefined));

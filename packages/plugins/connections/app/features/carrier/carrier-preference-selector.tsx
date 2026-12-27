@@ -199,25 +199,10 @@ const CARD = 'flex min-w-0 flex-col gap-1 rounded-panel border border-border bg-
 /** The same card after "Turn on": as high as it on a phone, so nothing moves under the finger. */
 const FOLLOWS = `${CARD} fy-cp__follows`;
 
-/**
- * "Turn on a Cloudflare tunnel for this machine?" — asked under the group, never as a modal: the choice
- * is already made and kept, and this is only whether to give it a tunnel to walk.
- */
-function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
+/** The switch waits for the owner's OK: how to give it, asked about again by itself, and never drawn as a failure. */
+function TunnelHeld({ offer, onBack }: { readonly offer: TunnelSwitchOffer; readonly onBack: () => void }) {
   const id = useId();
-  const [phase, setPhase] = useState<'asking' | 'held'>('asking');
   const [stillWaiting, setStillWaiting] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const turnOn = async (): Promise<void> => {
-    setError(undefined);
-    try {
-      // A held switch is not a failure: the owner has to approve it, and the card says how.
-      setPhase((await offer.turnOn()) === 'held' ? 'held' : 'asking');
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-      setPhase('asking');
-    }
-  };
   const check = async (): Promise<void> => {
     setStillWaiting(false);
     try {
@@ -231,7 +216,6 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
   const recheck = useRef(offer.recheck);
   recheck.current = offer.recheck;
   useEffect(() => {
-    if (phase !== 'held') return;
     // One at a time: on a slow link the last answer may still be on its way.
     let asking = false;
     const timer = setInterval(() => {
@@ -245,45 +229,65 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
         });
     }, HELD_ASK_MS);
     return () => clearInterval(timer);
-  }, [phase]);
-  if (phase === 'held')
-    return (
-      <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
-        <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
-          {TUNNEL_HELD_TITLE}
+  }, []);
+  return (
+    <section aria-labelledby={`${id}-question`} data-tunnel-offer="held" className={CARD}>
+      <p id={`${id}-question`} role="status" className="m-0 text-ui font-semibold text-fg" data-tunnel-held="">
+        {TUNNEL_HELD_TITLE}
+      </p>
+      <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
+        {TUNNEL_HELD_DETAIL}
+      </p>
+      <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-app="">
+        {TUNNEL_APPROVE_IN_APP}
+      </p>
+      <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
+        {TUNNEL_APPROVE_AT_MACHINE}
+        <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>
+      </p>
+      {stillWaiting ? (
+        <p className="m-0 text-meta leading-tight text-warn" data-tunnel-still-waiting="">
+          Still waiting: it has not been approved yet.
         </p>
-        <p className="m-0 text-meta leading-tight text-muted" data-tunnel-held-detail="">
-          {TUNNEL_HELD_DETAIL}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-app="">
-          {TUNNEL_APPROVE_IN_APP}
-        </p>
-        <p className="m-0 text-meta leading-tight text-fg" data-tunnel-approve-machine="">
-          {TUNNEL_APPROVE_AT_MACHINE}
-          <code className="mt-1 block overflow-x-auto whitespace-nowrap font-mono">{TUNNEL_APPROVE_COMMAND}</code>
-        </p>
-        {stillWaiting ? (
-          <p className="m-0 text-meta leading-tight text-warn" data-tunnel-still-waiting="">
-            Still waiting: it has not been approved yet.
-          </p>
-        ) : null}
-        <div className="mt-1 flex flex-wrap gap-2">
-          <ActionButton
-            type="button"
-            variant="primary"
-            size="sm"
-            className="min-h-[44px]"
-            busyLabel="Checking…"
-            onAction={check}
-          >
-            Check again
-          </ActionButton>
-          <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={() => setPhase('asking')}>
-            Back
-          </Button>
-        </div>
-      </section>
-    );
+      ) : null}
+      <div className="mt-1 flex flex-wrap gap-2">
+        <ActionButton
+          type="button"
+          variant="primary"
+          size="sm"
+          className="min-h-[44px]"
+          busyLabel="Checking…"
+          onAction={check}
+        >
+          Check again
+        </ActionButton>
+        <Button type="button" variant="ghost" size="sm" className="min-h-[44px]" onClick={onBack}>
+          Back
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * "Turn on a Cloudflare tunnel for this machine?" — asked under the group, never as a modal: the choice
+ * is already made and kept, and this is only whether to give it a tunnel to walk.
+ */
+function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
+  const id = useId();
+  const [phase, setPhase] = useState<'asking' | 'held'>('asking');
+  const [error, setError] = useState<string | undefined>(undefined);
+  const turnOn = async (): Promise<void> => {
+    setError(undefined);
+    try {
+      // A held switch is not a failure: the owner has to approve it, and the card says how.
+      setPhase((await offer.turnOn()) === 'held' ? 'held' : 'asking');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setPhase('asking');
+    }
+  };
+  if (phase === 'held') return <TunnelHeld offer={offer} onBack={() => setPhase('asking')} />;
   return (
     <section aria-labelledby={`${id}-question`} data-tunnel-offer="" className={CARD}>
       <p id={`${id}-question`} className="m-0 text-ui font-semibold text-fg">
@@ -319,13 +323,18 @@ function TunnelOffer({ offer, unused }: { readonly offer: TunnelSwitchOffer; rea
 /** What became of a tunnel that is switched on, for as long as there is something to say or do about it. */
 function TunnelProgress({ offer, unused }: { readonly offer: TunnelSwitchOffer; readonly unused: string | undefined }) {
   const [error, setError] = useState<string | undefined>(undefined);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (offer.state !== 'unavailable') setHeld(false);
+  }, [offer.state]);
+  if (offer.state === 'unavailable' && held) return <TunnelHeld offer={offer} onBack={() => setHeld(false)} />;
   if (offer.state === 'unavailable') {
     const changed = offer.sentence.includes(TUNNEL_PROGRAM_CHANGED);
     const missing = changed || offer.sentence.includes(TUNNEL_PROGRAM_MISSING);
     const again = async (): Promise<void> => {
       setError(undefined);
       try {
-        await offer.turnOn();
+        setHeld((await offer.turnOn()) === 'held');
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : String(reason));
       }
