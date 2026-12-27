@@ -83,6 +83,10 @@ export const UPDATE_HOST_CODES = {
   settingRefused: 'update_setting_refused',
   /** A restart that could not be started, and was not: nothing would bring the daemon back (the answer says how by hand). */
   restartUnavailable: 'daemon_restart_unavailable',
+  /** The copies are not the ones the person was shown any more: nothing was deleted. */
+  copiesChanged: 'update_copies_changed',
+  /** An update or another deletion runs. */
+  copiesBusy: 'update_copies_busy',
 } as const;
 
 /** `POST /v1/daemon/restart` answered 202: the restart was started and the daemon is going down for a moment. */

@@ -1,4 +1,5 @@
 /** `@ferretry/plugin-updates/contract` (§2.1): wire schemas, port + token, events, policy refs, words. */
+export * from './copies.ts';
 export * from './install.ts';
 export * from './keys.ts';
 export * from './policy.ts';

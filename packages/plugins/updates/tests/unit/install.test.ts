@@ -96,6 +96,22 @@ const cases: SchemaCase[] = [
   { name: 'config', schema: update.UpdatesConfigSchema, value: { autoInstall: false } },
   { name: 'settings patch', schema: update.DaemonUpdateSettingsPatchSchema, value: { autoInstall: true } },
   { name: 'restart answer', schema: update.DaemonRestartAnswerSchema, value: { restarting: true } },
+  {
+    name: 'copies of the data',
+    schema: update.UpdateCopiesViewSchema,
+    value: {
+      copies: [{ stamp: '20261227-121100', kilobytes: 5, older: true }],
+      back: '20261227-121100',
+      unfinishedKilobytes: 0,
+      deleting: false,
+      failed: false,
+    },
+  },
+  {
+    name: 'copies to delete',
+    schema: update.DeleteUpdateCopiesRequestSchema,
+    value: { stamps: ['20261227-121100'] },
+  },
 ];
 
 describe('daemon update schemas', () => {
