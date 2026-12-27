@@ -1,0 +1,33 @@
+name: Nix without its cache, one try
+on:
+  push:
+    branches: [nixreal/cut-cache]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04-arm, ubuntu-24.04]
+    name: Cache on ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - run: |
+          set +e
+          case "$(uname -m)" in aarch64) f=nix-installer-aarch64-linux ;; *) f=nix-installer-x86_64-linux ;; esac
+          curl -fsSL -o /tmp/i "https://releases.nixos.org/nix/nix-2.36.1/$f"; chmod +x /tmp/i; sudo /tmp/i install linux --no-confirm >/dev/null 2>&1
+          export PATH=/nix/var/nix/profiles/default/bin:$PATH; nix --version
+          A='github:NixOS/nixpkgs/0954f7ee2f6bb3dc7d4e3d0d8bcb8fd4bde4cfc5?narHash=sha256-dN6Ou5x%2F%2B23FZLEpYP3IffO%2BNyJFzUlGumt1uu3MMaY%3D'
+          t() { n=$1; shift; B0=$(date +%s); timeout 240 nix --extra-experimental-features 'nix-command flakes' profile install --profile /tmp/p-$n/profile "$@" >/tmp/o-$n 2>&1; r=$?; echo "WALK $n: exit $r after $(( $(date +%s) - B0 )) s, tmux $(/tmp/p-$n/profile/bin/tmux -V 2>/dev/null || echo none), jq $(/tmp/p-$n/profile/bin/jq --version 2>/dev/null || echo none), builds started: $(grep -c "^building '" /tmp/o-$n)"; grep -v '^ *$' /tmp/o-$n | tail -4 | cut -c1-220 | sed "s/^/WALK $n says: /"; }
+          mkdir -p /tmp/p-silent /tmp/p-silent15 /tmp/p-later
+          echo "WALK trusted-users: $(nix --extra-experimental-features nix-command config show trusted-users 2>/dev/null), I am $(id -un)"
+          # silent, not refused: packets to this address are dropped
+          echo '10.255.255.1 cache.nixos.org' | sudo tee -a /etc/hosts >/dev/null; sudo iptables -I OUTPUT -d 10.255.255.1 -j DROP
+          t silent15 --max-jobs 0 --option connect-timeout 15 "$A#tmux"; grep -i 'ignoring\|restricted\|not a trusted' /tmp/o-silent15 | head -3 | sed 's/^/WALK silent15 warns: /'
+          sudo systemctl restart nix-daemon; sleep 2
+          t silent --max-jobs 0 "$A#tmux"; grep -i 'ignoring\|restricted\|not a trusted' /tmp/o-silent | head -3 | sed 's/^/WALK silent warns: /'
+          sudo sed -i '/cache.nixos.org/d' /etc/hosts; sudo iptables -D OUTPUT -d 10.255.255.1 -j DROP
+          for i in 1 2 3 4 5 6 7 8; do echo "WALK network whole since $(( (i-1)*15 )) s"; t later --max-jobs 0 "$A#tmux"; [ -x /tmp/p-later/profile/bin/tmux ] && break; sleep 15; done
+          sudo pkill -f 'nix.*build' ; true
