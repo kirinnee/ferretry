@@ -419,6 +419,28 @@ describe('a press', () => {
     release();
     await w.settled();
   });
+  test('two accounts one after the other: the second press gets its name through the 409, nothing is copied under a name not shown', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(done => {
+      release = done;
+    });
+    const w = world({
+      repos: [repo(1, 'app', 'anna'), repo(2, 'app', 'ben')],
+      ends: { app: async () => (await hold, { kind: 'here', path: '/x', words: 'here' }) },
+    });
+    // the page asks for the second account BEFORE the first press runs: both say "app"
+    const shown = await w.service.placement(BEN, { project: PROJECT, ids: [2], alsoTicked: 1 }, w.outside);
+    expect(shown.rows[0]?.folderName).toBe('app');
+    await w.press([1], { alsoTicked: 1 });
+    const error = await w.service
+      .copy(BEN, { project: PROJECT, ids: [2], alsoTicked: 1, placement: shown }, w.outside)
+      .catch((e: unknown) => e);
+    expect((error as ApiError).status).toBe(409);
+    expect(JSON.stringify((error as ApiError).extra)).toContain('ben-app');
+    release();
+    await w.settled();
+    expect(w.ran.map(run => run.name)).toEqual(['app']);
+  });
   test('capitals do not matter between the folder and the repository: Home-Manager goes straight into home-manager', async () => {
     const w = world({ folder: '/home/anna/home-manager', repos: [repo(1, 'Home-Manager')] });
     expect((await w.placement([1])).mode).toBe('straight-in');
