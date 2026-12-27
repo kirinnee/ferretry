@@ -198,8 +198,9 @@
         const item = tabs[i].closest('li') || tabs[i];
         const s = strip.getBoundingClientRect();
         const r = item.getBoundingClientRect();
-        if (r.left < s.left + 16) strip.scrollLeft -= s.left + 16 - r.left;
-        else if (r.right > s.right - 16) strip.scrollLeft += r.right - (s.right - 16);
+        // The row snaps to the start of a name: to land on one, put the chosen name at the start (16 px from the edge); a name that cannot reach it stands at the end.
+        if (r.left < s.left + 15 || r.right > s.right - 15)
+          strip.scrollTo({ left: strip.scrollLeft + r.left - (s.left + 16), behavior: 'instant' });
       }
     };
     tabs.forEach((t, i) => {
