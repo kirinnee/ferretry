@@ -94,6 +94,11 @@ export class GitAccountsService {
     this.#signInChanged(id, false);
   }
 
+  /** How many times this account's token was replaced or removed: a held read is only good for the count it began under. */
+  signInEpoch(id: GitAccountId): number {
+    return this.#epochOf(id);
+  }
+
   #epochOf(id: GitAccountId): number {
     return this.#epochs.get(id) ?? 0;
   }

@@ -33,6 +33,8 @@ import { ghShimLaunchParts } from './features/gh-shim/parts.ts';
 import { closeGhConfig, type GhShimFolders, installGhShim } from './features/gh-shim/shim.ts';
 import { ghRunRoutes } from './features/gh-run/routes.ts';
 import { backupRoutes } from './features/backup/routes.ts';
+import { repositoryRoutes } from './features/repositories/routes.ts';
+import { repositoryService } from './features/repositories/wire.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
@@ -290,6 +292,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         folderExists: async path => (await kernel.paths.checkDirectory(path)).ok,
         log: kernel.log,
       });
+      const repositories = repositoryService(service, kernel.clock); // the repositories an account may see; memory only
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
@@ -314,6 +317,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           ),
           ...keyRoutes(keyService, gpgService),
           ...backupRoutes(backup, async draft => await needs.gate.audit(draft)),
+          ...repositoryRoutes(repositories),
           ...ghRunRoutes(gh),
           ...gitSshRoutes(ssh),
           ...merge.routes,
@@ -376,6 +380,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           'git-accounts.removed': payload => {
             void signedOut.reconcile();
             void backup.accountGone((payload as { id: string }).id);
+            repositories.drop((payload as { id: string }).id as never);
           },
         },
         beforeListen: async () => {
