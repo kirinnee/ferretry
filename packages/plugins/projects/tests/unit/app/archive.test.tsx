@@ -28,11 +28,12 @@ const afterNext = async (mounted: Mounted, waitForNext = true): Promise<void> =>
   await settled(mounted, c => c.querySelector('[data-folder-repos="found"]') !== null, 'the folder read');
   await press(buttonNamed(mounted, 'Make it a project'));
   if (!waitForNext) return;
+  const probe = (): string => (mounted.container.textContent ?? '').slice(0, 400);
   await settled(
     mounted,
     c =>
       c.querySelector('[data-create-step="name"]') !== null || c.querySelector('[data-create-step="repos"]') !== null,
-    'the page after the press',
+    `the page after the press (PROBE: ${probe()})`,
   );
   if (mounted.container.querySelector('[data-create-step="name"]') !== null)
     await press(buttonNamed(mounted, 'Create project'));
