@@ -185,6 +185,7 @@ export function buildConnect(
     // A directory that was asked and could not answer is not "no relay": the router says it fell back (quietly).
     relayUndetermined: async () => relayReadFailed(await discovery.fallback()),
     ...(webrtc === undefined ? {} : { webrtc }),
+    seen: () => globalThis.document?.visibilityState !== 'hidden',
     introduce: daemonId => introducers.request(daemonId),
     stored: daemonId => ports.daemons.get(daemonId),
     introducerLock: daemonId => introducers.lock(daemonId),
@@ -215,9 +216,13 @@ export function buildConnect(
       router.dialAgain(daemonId);
       health.retryNow(daemonId);
     },
-    networkChanged: () => webrtc?.networkChanged(),
+    networkChanged: () => {
+      webrtc?.networkChanged();
+      router.networkChanged();
+    },
     checkLiveness: () => router.checkLiveness(),
     askForLife: () => router.askForLife(),
+    shown: () => router.shown(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {

@@ -169,6 +169,8 @@ export class LinkKeeper {
       this.deps.onOpen();
     };
     const listeners: SocketListeners = {
+      // Every object is taken up again from the version held, so the stream may move under it.
+      moves: true,
       onOpen: () => {
         if (!current()) return;
         // A constructor may call back before returning its handle. Subscribing must wait until send can use it.

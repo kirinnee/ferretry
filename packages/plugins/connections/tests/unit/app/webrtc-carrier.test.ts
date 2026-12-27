@@ -514,6 +514,32 @@ describe('the WebRTC carrier, browser side', () => {
     should(built.offers).have.length(2);
   });
 
+  /** One ping on a connected session's channel, answered after `ms`. */
+  const answeredAfter = async (built: Harness, ms: number) => {
+    const socket = await connected(built);
+    socket.sendText('fy-ping');
+    built.timers.advance(ms);
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+    return socket;
+  };
+
+  it.each([
+    ['a line whose pongs take 2 s keeps its connection, only the channel is given up', 2_000, false],
+    ['a pong that a sleeping page kept for a minute says nothing about the line', 60_000, true],
+  ])('when a channel does not open in time, %s', async (_name, pongMs, closed) => {
+    // Arrange
+    const built = harness();
+    await answeredAfter(built, pongMs);
+    const stalled = built.subject.dial(new AbortController().signal);
+
+    // Act
+    built.timers.advance(WEBRTC_CHANNEL_OPEN_DEADLINE_MS);
+    await should(stalled).be.rejected();
+
+    // Assert
+    should(built.peers[0]?.closed).equal(closed);
+  });
+
   /** Chrome over a path that died: every new channel says it is open at once, and nothing is ever heard. */
   const died = async (built: Harness) => {
     const socket = await connected(built);
@@ -1010,6 +1036,30 @@ describe('the WebRTC dialer', () => {
     should(peers.map(peer => peer.closed)).deepEqual([false]);
     should(peers[0]?.channels.map(channel => channel.closed)).deepEqual([false, true, false]);
     should(requests).have.length(1);
+  });
+
+  it('should say a connection stands only while it is up, and only for the daemon it reaches', async () => {
+    // Arrange
+    const { subject, peers, attempt, connectNewest } = dialer();
+    const before = subject.standing('daemon-a');
+    const dialled = subject.dial(attempt('daemon-a'));
+    await settle();
+    const negotiating = subject.standing('daemon-a');
+
+    // Act
+    await connectNewest();
+    await dialled;
+
+    // Assert
+    should([before, negotiating, subject.standing('daemon-a'), subject.standing('daemon-b')]).deepEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    subject.release('daemon-a');
+    should(peers[0]?.closed).be.true();
+    should(subject.standing('daemon-a')).be.false();
   });
 
   it('should release one daemon’s connection and no other, and release nothing it never held', async () => {
