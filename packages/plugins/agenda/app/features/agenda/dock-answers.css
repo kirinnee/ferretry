@@ -17,6 +17,8 @@
 }
 .fy-dock-answers[data-stack] {
   grid-auto-flow: row;
+  /* Each answer its whole height: a greatest height on the row must make the row scroll, never squeeze the answers (their words would overflow). */
+  grid-auto-rows: max-content;
   /* Under each other they take their height from the item: with the keyboard up that must never be most of the screen, so the row has a
      greatest height and scrolls inside itself. */
   max-height: calc(var(--app-h, 100dvh) * 0.4);
