@@ -313,6 +313,27 @@ describe('the door of a computer on the preview', () => {
     expect(again.world.launched).toBe(0);
   });
 
+  test('the report pays for the start it belongs to only: a start that died with no report is counted by the next press', async () => {
+    // A good update, its report, and the press that frees its start (the press takes the report away with it).
+    const first = updates({ disk: { starts: [T0] } });
+    first.world.now = T0 + 5 * 60_000;
+    first.world.report = report('succeeded', new Date(T0 + 60_000).toISOString());
+    await first.it.start();
+    expect(first.world.starts).toEqual([T0 + 5 * 60_000]);
+    expect(first.world.report).toBeUndefined();
+    // That start died without writing a report: the old good one is gone, so it is counted, as are the ones after it.
+    const dead = updates({ disk: { starts: first.world.starts } });
+    dead.world.now = T0 + 10 * 60_000;
+    await dead.it.start();
+    expect(dead.world.starts).toEqual([T0 + 5 * 60_000, T0 + 10 * 60_000]);
+    // A report that finished BEFORE every start of the hour frees nothing.
+    const early = updates({ disk: { starts: [T0 + 10 * 60_000, T0 + 11 * 60_000, T0 + 12 * 60_000] } });
+    early.world.now = T0 + 15 * 60_000;
+    early.world.report = report('succeeded', new Date(T0 + 60_000).toISOString());
+    await expect(early.it.start()).rejects.toMatchObject({ code: 'update_too_often' });
+    expect(early.world.launched).toBe(0);
+  });
+
   test('a count from the future is of now: the hour is full, and it ends', async () => {
     const { it, world } = updates({ disk: { starts: [T0 + 9e9, T0 + 9e9, T0 + 9e9] } });
     await expect(it.start()).rejects.toMatchObject({ message: expect.stringContaining('in 60 minutes') });
