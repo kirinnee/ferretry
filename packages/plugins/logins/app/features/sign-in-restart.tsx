@@ -27,7 +27,7 @@ export function ResumedNote({ flow }: { readonly flow: HarnessLoginFlow | null }
 }
 
 /** An alternative to the running sign-in, so outlined — never the filled main action. */
-export function StartOverButton({
+function StartOverButton({
   onStartOver,
   busy,
 }: {

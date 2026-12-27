@@ -104,7 +104,7 @@ const onLink = (flow: HarnessLoginFlow | null): boolean =>
   flow !== null && isHarnessKey(flow, 'codex') && (flow.state === 'awaiting-callback' || flow.state === 'finishing');
 
 /** The link a flow shows, when it shows one. */
-export const linkOf = (flow: HarnessLoginFlow | null): string | undefined =>
+const linkOf = (flow: HarnessLoginFlow | null): string | undefined =>
   flow !== null &&
   (flow.state === 'awaiting-code' || flow.state === 'awaiting-approval' || flow.state === 'awaiting-callback')
     ? flow.verificationUrl
