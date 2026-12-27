@@ -4,7 +4,9 @@
  * own unsent words — in the box on screen for it, else in the saved draft, saved at once — never sent, never put in another scope.
  *
  * A box drawn again starts from the saved draft, and the machine's draft then greets it as a first contact whose OLDER words can win
- * (`use-shared-draft.ts`). So the words are also remembered here until the box's stream is live, and then added as an ordinary edit.
+ * (`use-shared-draft.ts`). So the words are also remembered here — whether or not a box is drawn — until the box has had its first answer
+ * from the machine, and are then added as an ordinary edit if they are not already at its end. Words the person has changed meanwhile
+ * (deleted, or sent) are theirs and are never added again.
  */
 import { useEffect } from 'react';
 import type { DaemonDraftStore } from './drafts.ts';
@@ -15,8 +17,20 @@ import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
 export const appendedWords = (now: string, words: string): string =>
   now.trim() === '' ? words : `${now}${/\s$/.test(now) ? '' : ' '}${words}`;
 
-/** The words kept while no box was drawn, by scope, until a box has made first contact with the machine's draft. */
-const late = new Map<string, string>();
+/** Whether `words` already stand at the END of `text`, as whole words ("yes" does not end "yesterday", "no" is not in "know"). */
+export const endsWithWords = (text: string, words: string): boolean => {
+  const body = text.trimEnd();
+  const tail = words.trim();
+  return tail !== '' && body.endsWith(tail) && (body.length === tail.length || /\s/.test(body[body.length - tail.length - 1] ?? ''));
+};
+
+/** The words kept for a scope until its box is greeted, and the text of the box when they were put there (what is not the person's yet). */
+interface Late {
+  words: string;
+  /** The text the box showed with the words in it, once known: a different text before the machine's answer is the person's edit. */
+  shown: string | undefined;
+}
+const late = new Map<string, Late>();
 
 /** Puts `words` at the end of the unsent words of `scope`; returns the new text. */
 export const keepWords = (
@@ -28,23 +42,33 @@ export const keepWords = (
   const box = shownBoxFor(scope);
   const text = appendedWords(box?.read() ?? store.load(scope), words);
   store.save(scope, text);
-  if (box !== undefined) box.write(text);
-  else late.set(daemonFerretKey(scope), appendedWords(late.get(daemonFerretKey(scope)) ?? '', words));
+  box?.write(text);
+  const key = daemonFerretKey(scope);
+  const before = late.get(key);
+  late.set(key, { words: appendedWords(before?.words ?? '', words), shown: box === undefined ? undefined : text });
   return text;
 };
 
-/** The box of `scope` says it is live: kept words the machine's draft did not carry are added to it as an ordinary edit. */
+/**
+ * The box of `scope` shows `draft`; `contact` says the machine has answered with its draft. Before that, a change of the text is the person's
+ * (the kept words are theirs then); after it, kept words that are not at the end of the box are added to it as an ordinary edit.
+ */
 export const useLateWords = (
   scope: DaemonFerretScope,
   draft: string,
   setDraft: (text: string) => void,
-  live: boolean,
+  contact: boolean,
 ): void => {
   const key = daemonFerretKey(scope);
   useEffect(() => {
-    const words = late.get(key);
-    if (!live || words === undefined) return;
+    const kept = late.get(key);
+    if (kept === undefined) return;
+    if (!contact) {
+      if (kept.shown === undefined) kept.shown = draft;
+      else if (kept.shown !== draft) late.delete(key);
+      return;
+    }
     late.delete(key);
-    if (!draft.includes(words)) setDraft(appendedWords(draft, words));
-  }, [draft, key, live, setDraft]);
+    if (!endsWithWords(draft, kept.words)) setDraft(appendedWords(draft, kept.words));
+  }, [contact, draft, key, setDraft]);
 };

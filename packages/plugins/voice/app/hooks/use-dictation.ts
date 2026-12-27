@@ -406,8 +406,13 @@ export function useMachineVoice(daemonName: string | undefined): MachineVoice | 
   );
 }
 
-/** A departing take's engine has this long to give its words before they are taken as heard and the engine is ended. */
-export const DEPART_GUARD_MS = 1000;
+/**
+ * The longest a departing take waits for an engine that never answers, before what had been heard is taken as the words and the engine is ended.
+ * It is NOT the microphone's second (finish() closes the microphone itself, at once): an engine that shows nothing while it hears (Parakeet) or
+ * decodes on the machine gives its words only after Stop, which takes seconds, and the words wait for it as an open box's would (the machine's
+ * own budget is 15 s).
+ */
+export const DEPART_GUARD_MS = 60_000;
 
 export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);
@@ -580,20 +585,26 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
     }
     let landed = false;
     const land = (words: string): void => {
-      if (landed) return;
-      landed = true;
       const spoken = words.trim();
-      if (spoken !== '') keep(spoken);
+      // An empty landing never closes the door: the real words may still be on their way.
+      if (landed || spoken === '') return;
+      landed = true;
+      keep(spoken);
     };
     const phaseNow = phaseRef.current;
     const reviewing = reviewRef.current;
     if (phaseNow === 'review' && reviewing !== null) {
-      land(reviewing.raw);
+      // What the person sees on the screen: the clean-up is already done.
+      const words = reviewing.cleaned.trim() === '' ? reviewing.raw : reviewing.cleaned;
+      land(words);
+      settleLog('inserted', words);
       invalidate();
       return;
     }
+    // The two sessions say what the take is doing, not the drawn phase: a Stop and an exit in one moment leave the phase on "recording" with the
+    // live session already finishing.
     const recording = liveSessionRef.current;
-    if (phaseNow === 'recording' && recording !== null) {
+    if (recording !== null && phaseNow !== 'requesting') {
       // Finish the take by itself: the engine gives its words (its microphone closes in finish), a guard ends one that does not answer
       // within DEPART_GUARD_MS and lands what had been heard.
       liveSessionRef.current = null;
@@ -622,20 +633,20 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
       return;
     }
     const finishing = finishingSessionRef.current;
-    if (phaseNow === 'transcribing' && finishing !== null) {
+    if (finishing !== null) {
       const known = rawRef.current;
       if (known !== null && known.token === generationRef.current) {
         // The engine has answered and only the clean-up is running: the words as heard land, the request is dropped.
         land(known.raw);
         invalidate();
-        return;
+          return;
       }
       // The engine is still working: finish() goes on by itself and lands its words by the keeper.
       departedRef.current = land;
       return;
     }
     invalidate();
-  }, [invalidate, releaseMeter]);
+  }, [invalidate, releaseMeter, settleLog]);
 
   // Unmount: the take departs with its words, or ends, and every other continuation is suppressed.
   useEffect(() => () => depart(), [depart]);

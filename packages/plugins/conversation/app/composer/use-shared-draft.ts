@@ -197,6 +197,11 @@ export interface SharedDraft {
   readonly abandonSend: (mark: SharedDraftSendMark) => void;
   /** Whether a stream is open right now. */
   readonly live: boolean;
+  /**
+   * Whether the machine has ANSWERED on this stream with its draft (a snapshot, or a caught-up ready) and the box has taken it: before that the
+   * box shows only this device's own copy, and the machine's older draft may still replace it. `live` is only the stream being open.
+   */
+  readonly contact: boolean;
   /** The files and places every device agrees on, this device's unanswered changes included. */
   readonly items: readonly DraftItem[];
   /** Adds and removes items; `remove` goes first, so an id in both replaces the item. */
@@ -262,6 +267,7 @@ export function useSharedDraft({
     setConflict(joinRestore(copies));
   }, []);
   const [live, setLive] = useState(false);
+  const [contact, setContact] = useState(false);
   const [items, setItems] = useState<readonly DraftItem[]>(state.current.items);
   /** What this device last told the others, so a report about typing does not drop the uploads. */
   const presence = useRef<{ typing: boolean; uploading: readonly string[] }>({ typing: false, uploading: [] });
@@ -482,7 +488,10 @@ export function useSharedDraft({
       if (frame.kind === 'ready' || frame.kind === 'snapshot') attempt = 0;
       // Words of this box not yet made an edit go first, so the frame is merged with them, never drawn over them.
       publish();
-      run(applyServerFrame(state.current, frame, ids));
+      const step = applyServerFrame(state.current, frame, ids);
+      // Set in the same batch as the text the frame carries: a box that sees the machine's draft sees the contact with it.
+      if (step.state.position !== undefined && (frame.kind === 'snapshot' || frame.kind === 'ready')) setContact(true);
+      run(step);
     };
     /**
      * The person sent and left before the machine had answered their last key, so the send could not carry its clear: this
@@ -533,6 +542,7 @@ export function useSharedDraft({
             state.current =
               code === DRAFT_STREAM_RESYNC_CLOSE ? applyResync(state.current) : applyDisconnect(state.current);
             setLive(false);
+            setContact(false);
             setPeers(new Map());
             // No place for this stream now: the app says so without a dial, so asking again soon costs nothing.
             if (code === DRAFT_STREAM_NO_PLACE_CLOSE) attempt = 0;
@@ -574,6 +584,7 @@ export function useSharedDraft({
         leaveAfterSend(stream, send.op, send.itemIds);
       } else stream?.close();
       setLive(false);
+            setContact(false);
       setPeers(new Map());
     };
     // `scope` is memoised by the composer, and `timers` and `ids` are fixed for its life, so this runs
@@ -770,6 +781,7 @@ export function useSharedDraft({
     sent,
     abandonSend,
     live,
+    contact,
     items,
     changeItems,
     uploads,
