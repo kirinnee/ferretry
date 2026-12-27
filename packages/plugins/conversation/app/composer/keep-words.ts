@@ -11,7 +11,9 @@
 import { useEffect } from 'react';
 import type { DaemonDraftStore } from './drafts.ts';
 import { shownBoxFor } from './instant-send.ts';
+import { late } from './late-words.ts';
 import { type DaemonFerretScope, daemonFerretKey } from './seam.ts';
+import { addToLeftCopy } from './use-shared-draft.ts';
 
 /** What the words become when put after `now`: one space between them unless there is a break already. */
 export const appendedWords = (now: string, words: string): string =>
@@ -28,17 +30,6 @@ export const endsWithWords = (text: string, words: string): boolean => {
   );
 };
 
-/** The words kept for a scope until its box is greeted, and the text of the box when they were put there (what is not the person's yet). */
-interface Late {
-  words: string;
-  /** The text the box showed with the words in it, once known: a different text before the machine's answer is the person's edit. */
-  shown: string | undefined;
-}
-const late = new Map<string, Late>();
-
-/** Whether words were kept for this scope and its box has not had its first answer yet (the box's text is then partly those words). */
-export const hasLateWords = (key: string): boolean => late.has(key);
-
 /** Puts `words` at the end of the unsent words of `scope`; returns the new text. */
 export const keepWords = (
   store: Pick<DaemonDraftStore, 'load' | 'save'>,
@@ -47,12 +38,21 @@ export const keepWords = (
 ): string => {
   if (words.trim() === '') return store.load(scope);
   const box = shownBoxFor(scope);
-  const text = appendedWords(box?.read() ?? store.load(scope), words);
+  const now = box?.read() ?? store.load(scope);
+  const text = appendedWords(now, words);
   store.save(scope, text);
   box?.write(text);
   const key = daemonFerretKey(scope);
+  // No box, but this tab still holds the copy the box left: the words become an edit of THAT copy, so the box drawn again takes it up and the
+  // typed words and the said words go to the machine together, with no first contact at all.
+  // The words stay remembered as well (a send's leaving copy may write over the left one): the box drawn again lets them go when it takes the copy up.
+  if (box === undefined) addToLeftCopy(scope, now, text);
   const before = late.get(key);
-  late.set(key, { words: appendedWords(before?.words ?? '', words), shown: box === undefined ? undefined : text });
+  late.set(key, {
+    words: appendedWords(before?.words ?? '', words),
+    before: before?.before ?? now,
+    shown: box === undefined ? undefined : text,
+  });
   return text;
 };
 
