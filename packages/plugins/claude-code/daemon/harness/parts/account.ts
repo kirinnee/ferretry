@@ -219,6 +219,13 @@ type Judged =
       readonly account: NonNullable<LaunchSpec['account']>;
     };
 
+/** Whether this ferret has no home folder at all: it was never started. A home that cannot be looked at is not missing (that throws). */
+async function homeIsMissing(core: ClaudeCore, spec: LaunchSpec): Promise<boolean> {
+  const homes = core.deps.roots.root('agent-homes');
+  const own = homes.resolve(spec.ferret);
+  return own.ok && (await homes.lstat(own.value)) === undefined;
+}
+
 /**
  * The decision half of {@link resumableAs}, READ-ONLY: everything a launch decides about a resumed conversation before it
  * writes anything. The launch acts on the answer; {@link resumeRefusalOf} gives it to a move BEFORE a live pane is stopped.
@@ -229,9 +236,9 @@ async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: str
   // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
   const home = claudeHome(core, spec.ferret);
   const projectsInHome = home.resolve('projects');
-  const kind = projectsInHome.ok ? (await home.lstat(projectsInHome.value))?.kind : undefined;
   // A ferret that is not made yet has no home: asked about its first launch, the conversation is where the launch will link it.
-  const first = unborn && kind === undefined;
+  const first = unborn && (await homeIsMissing(core, spec));
+  const kind = projectsInHome.ok && !first ? (await home.lstat(projectsInHome.value))?.kind : undefined;
   if (kind !== 'symlink' && kind !== 'directory' && !first) return as(conversation);
   const pooled = kind === 'symlink' || first;
   const pool = pooled ? core.deps.roots.historyPool() : home;

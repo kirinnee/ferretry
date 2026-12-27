@@ -131,6 +131,15 @@ describe.each(['claude-code', 'codex'] as const satisfies readonly HarnessKey[])
     expect(harness.pool.has(ORIGINAL)).toBe(true);
   });
 
+  test('a question the harness cannot answer decides nothing: the start goes on to the launch, which judges again', async () => {
+    const { harness, h } = await world([ORIGINAL]);
+    harness.resumeRefusal = async () => {
+      throw new Error('its home is not there yet');
+    };
+    expect((await start(h, ORIGINAL)).status).toBe(201);
+    expect(harness.resumed).toEqual([ORIGINAL]);
+  });
+
   test('a transcript the harness still proves absent after staging refuses the start; it is never a silent fresh start', async () => {
     const { runner, harness, h } = await world([ORIGINAL]);
     // Staging says yes, but the harness's own home still does not have it (a copy that landed where it cannot find it).

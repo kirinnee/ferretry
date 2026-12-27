@@ -1472,7 +1472,8 @@ export class FerretsService
               createdAt: asked,
               stateAt: asked,
             });
-            if (unresumable !== undefined) {
+            // A question that could not be answered decides nothing here: the launch makes the same judgment again and refuses itself.
+            if (unresumable !== undefined && unresumable !== RESUME_UNJUDGED) {
               await this.ports
                 .harness(harnessKey)
                 ?.takeBackImport?.(named)
