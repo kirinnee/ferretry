@@ -72,8 +72,8 @@ const world = async (
     async () => EMPTY,
     () => 0,
   );
-  const route = (given: { readProjectFileAsPerson?: unknown } | undefined = ferrets) =>
-    fileContentRoute(base.registry, cache, options.place ?? IN_HOME, () => given as never, pins);
+  const route = (given: { readProjectFileAsPerson?: unknown } | null = ferrets) =>
+    fileContentRoute(base.registry, cache, options.place ?? IN_HOME, () => (given ?? undefined) as never, pins);
   return { id: made.value.id, asked, judged, closed, route };
 };
 
@@ -123,7 +123,7 @@ describe('GET /v1/projects/:id/files/content', () => {
 
   test('without Ferrets, or a Ferrets that has no such method, it says so (503) and reads nothing', async () => {
     const w = await world();
-    expect((await failure(() => w.route(undefined as never)(callWith(w.id, { path: 'a.txt' })))).status).toBe(503);
+    expect((await failure(() => w.route(null)(callWith(w.id, { path: 'a.txt' })))).status).toBe(503);
     expect((await failure(() => w.route({})(callWith(w.id, { path: 'a.txt' })))).status).toBe(503);
   });
 
