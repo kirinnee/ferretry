@@ -99,7 +99,7 @@ describe('a plugin that is off on one computer, in a place nobody asked for', ()
 });
 
 describe('only a POSITIVE off leaves a panel out', () => {
-  test('a computer that has not answered yet is not off: the quiet place holds what the other place holds', async () => {
+  test('a computer that has not answered yet is not off: nothing is left out for it (the rule PanelSlot asks)', async () => {
     let answer: (value?: unknown) => void = () => undefined;
     const held = new Promise(resolve => {
       answer = resolve;
@@ -113,11 +113,11 @@ describe('only a POSITIVE off leaves a panel out', () => {
     });
     view = app.view;
     await settle();
-    // Unread is QUIET, not off: the place is still there (its view is not taken out) as it is in the place that is not quiet.
-    expect(slotDrawn('chat-d1')).toBe(true);
-    expect(slotDrawn('named-d1')).toBe(true);
+    expect(app.runtime.pluginOff('d1', 'pulls')).toBe(false);
     answer();
     await settle();
+    expect(app.runtime.pluginOff('d1', 'pulls')).toBe(true);
+    expect(app.runtime.pluginOff('d2', 'pulls')).toBe(false);
     expect(slotDrawn('chat-d1')).toBe(false);
     expect(within('named-d1')).toContain('is off on this daemon');
   });
