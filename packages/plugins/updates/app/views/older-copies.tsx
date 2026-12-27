@@ -5,7 +5,7 @@
 import { Button, SettingRow } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useState } from 'react';
-import { copiesWords, copyDate, olderCopies, sizeOf } from '../../contract/copies.ts';
+import { copiesWords, copyDate, keptWords, olderCopies, sizeOf } from '../../contract/copies.ts';
 import { type UpdateCopiesView, UpdateCopiesViewSchema } from '../../contract/index.ts';
 
 /** How often the page looks while a deletion runs. */
@@ -24,8 +24,17 @@ export function OlderCopies({ client }: { readonly client: PluginClient }) {
   const deleting = view?.deleting === true;
   useEffect(() => {
     if (!deleting) return;
-    const timer = setInterval(() => void read(), LOOK_AGAIN_MS);
-    return () => clearInterval(timer);
+    // The next look waits for the answer of this one: a slow disk gets one question, not one every three seconds.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let over = false;
+    const look = (): void => {
+      timer = setTimeout(() => void read().finally(() => (over ? undefined : look())), LOOK_AGAIN_MS);
+    };
+    look();
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
   }, [deleting, read]);
 
   const remove = async (stamps: readonly string[]): Promise<void> => {
@@ -57,7 +66,11 @@ export function OlderCopiesRow({
   const first = older.stamps.at(-1);
   const last = older.stamps[0];
   return (
-    <SettingRow name="Copies of your data" hint={copiesWords(view)} wide>
+    <SettingRow
+      name="Copies of your data"
+      hint={view.deleting ? 'The older ones are being deleted.' : copiesWords(view)}
+      wide
+    >
       <div className="flex flex-col gap-2 px-panel pb-3 text-ui" data-older-copies="">
         {view.deleting ? (
           <p className="m-0 text-muted" role="status">
@@ -68,7 +81,7 @@ export function OlderCopiesRow({
             <p className="m-0">
               {first === undefined || last === undefined
                 ? 'This deletes what an earlier deletion left.'
-                : `This deletes ${older.stamps.length === 1 ? `the copy of ${copyDate(first)}` : `${String(older.stamps.length)} copies, from ${copyDate(first)} to ${copyDate(last)}`}, ${sizeOf(older.kilobytes)}. It cannot be undone. The ${String(view.copies.length - older.stamps.length)} newest stay, so you can still go back.`}
+                : `This deletes ${older.stamps.length === 1 ? `the copy of ${copyDate(first)}` : `${String(older.stamps.length)} copies, from ${copyDate(first)} to ${copyDate(last)}`}, ${sizeOf(older.kilobytes)}. It cannot be undone. ${keptWords(view)}`}
             </p>
             <span className="flex flex-wrap gap-2">
               <Button
@@ -88,6 +101,12 @@ export function OlderCopiesRow({
             <Button onClick={() => setAsked(true)}>{`Delete older copies, ${sizeOf(older.kilobytes)}`}</Button>
           </span>
         )}
+        {view.failed && !view.deleting ? (
+          <p className="m-0" role="status">
+            Not everything could be deleted. What is left is in a folder that ends in .deleting, beside your Ferretry
+            folder.
+          </p>
+        ) : null}
         {note === null ? null : (
           <p className="m-0" role="status">
             {note}

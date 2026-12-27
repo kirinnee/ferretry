@@ -36,10 +36,14 @@ export interface HomeCopy {
 export interface HomeCopies {
   /** The newest first. */
   readonly copies: readonly HomeCopy[];
+  /** The copy the way back would take, `null` when there is none with its programs beside it. Never `older`. */
+  readonly back: string | null;
   /** What a deletion that was cut off left; the next press takes it too. */
   readonly unfinishedKilobytes: number;
-  /** A deletion runs now. */
+  /** A deletion runs now. The sizes are the ones known before it. */
   readonly deleting: boolean;
+  /** The last deletion could not take everything away. */
+  readonly failed: boolean;
 }
 
 /** `changed`: the copies are not the ones that were shown any more; nothing was deleted. `busy`: a deletion runs already. */

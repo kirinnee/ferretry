@@ -308,7 +308,7 @@ describe('the install facts, from real links and real programs', () => {
       launchUpdate: async () => ({ kind: 'started' }),
       launchPreview: async () => ({ kind: 'started' }),
       previewRun: async () => undefined,
-      homeCopies: async () => ({ copies: [], unfinishedKilobytes: 0, deleting: false }),
+      homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
       deleteOlderCopies: async () => ({ kind: 'started' as const }),
       launchRestart: async () => ({ kind: 'started' }),
     };

@@ -10,9 +10,13 @@ export const UpdateCopiesViewSchema = z.strictObject({
   copies: z.array(
     z.strictObject({ stamp: CopyStampSchema, kilobytes: z.number().int().nonnegative(), older: z.boolean() }),
   ),
+  /** The copy the way back would take; `null` when none has its programs beside it. */
+  back: CopyStampSchema.nullable(),
   /** What a deletion that was cut off left. */
   unfinishedKilobytes: z.number().int().nonnegative(),
   deleting: z.boolean(),
+  /** The last deletion could not take everything away. */
+  failed: z.boolean(),
 });
 export type UpdateCopiesView = z.infer<typeof UpdateCopiesViewSchema>;
 
@@ -40,6 +44,17 @@ export function olderCopies(view: UpdateCopiesView): {
     stamps: older.map(copy => copy.stamp),
     kilobytes: older.reduce((sum, copy) => sum + copy.kilobytes, view.unfinishedKilobytes),
   };
+}
+
+/** "The newest three stay, and the one Ferretry can go back to (Dec 24, 12:11)." */
+export function keptWords(view: UpdateCopiesView): string {
+  const kept = view.copies.filter(copy => !copy.older);
+  const newest = kept.length === 1 ? 'The newest one stays' : `The newest ${kept.length >= 3 ? 'three' : 'two'} stay`;
+  if (view.back === null)
+    return `${newest}. None of these copies has its old version beside it, so none can be gone back to by itself.`;
+  return kept.slice(0, 3).some(copy => copy.stamp === view.back)
+    ? `${newest}, and Ferretry can go back to the one of ${copyDate(view.back)}.`
+    : `${newest}, and also the one Ferretry can go back to (${copyDate(view.back)}).`;
 }
 
 /** "16 copies, 18.1 GB together. Every update keeps one, so you can go back. Nothing deletes them by itself." */

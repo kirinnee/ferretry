@@ -1,9 +1,10 @@
 /** The copies an update leaves, on a real disk: which ones the press may delete, and that nothing else beside the folder is touched. */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HomeCopiesOnDisk, KEPT_COPIES } from '../../../host/adapters/home-copies.ts';
+import { insideFence, isOtherHome } from '../../../contract/home.ts';
+import { deletingCopy, HomeCopiesOnDisk, KEPT_COPIES } from '../../../host/adapters/home-copies.ts';
 import { undeclaredUpdateHost, updateHostFor } from '../../../host/adapters/update-host.ts';
 
 const folders: string[] = [];
@@ -80,7 +81,77 @@ describe('the copies beside the Ferretry folder', () => {
     expect(await older(copies)).toEqual([day(3), day(1)]);
     await writeFile(`${home}-before-${day(1)}.nix-generation`, '7\n/nix/store/x\n');
     expect(await older(copies)).toEqual([day(3)]);
+    expect((await copies.read()).back).toBe(day(2));
     expect(KEPT_COPIES).toBe(3);
+  });
+
+  test('programs an older installer left under their first name are a way back too; a home that is a link is looked up', async () => {
+    const { parent, home } = await place([1, 3, 4, 5]);
+    const kept = `${home}-before-${day(1)}.programs.kept`;
+    await mkdir(kept);
+    for (const program of ['fy', 'fyd']) await writeFile(join(kept, program), '');
+    const link = join(parent, 'link');
+    await symlink(home, link);
+    const view = await new HomeCopiesOnDisk(link).read();
+    expect([view.copies.length, view.back, view.copies.some(copy => copy.older)]).toEqual([4, day(1), false]);
+  });
+
+  test('a copy that is being deleted stays behind the fence of every other home, by the very name it is given', () => {
+    const name = deletingCopy('/u/.ferretry', day(1));
+    expect(insideFence('/u/.ferretry', `${name}/state/vault/vault.key`)).toBe(true);
+    expect(isOtherHome('.ferretry', name.slice('/u/'.length))).toBe(true);
+  });
+
+  test('each copy is measured once, once for everybody who asks, and never while a deletion runs', async () => {
+    const { home } = await place([1, 3, 4, 5]);
+    const { promise, resolve } = Promise.withResolvers<{ code: number; out: string }>();
+    const measured: (readonly string[])[] = [];
+    const copies = new HomeCopiesOnDisk(home, async argv => {
+      if (argv[0] === 'rm') return await promise;
+      measured.push(argv.slice(3));
+      return {
+        code: 0,
+        out: argv
+          .slice(3)
+          .map(path => `7\t${path}\n`)
+          .join(''),
+      };
+    });
+    const [one, two] = await Promise.all([copies.read(), copies.read()]);
+    expect([one.copies[0]?.kilobytes, two.copies[0]?.kilobytes, measured.length]).toEqual([7, 7, 1]);
+    await copies.read();
+    expect(measured.length).toBe(1);
+    await copies.deleteOlder([day(1)]);
+    const during = await copies.read();
+    expect([during.deleting, during.copies.map(copy => copy.kilobytes), measured.length]).toEqual([true, [7, 7, 7], 1]);
+    resolve({ code: 0, out: '' });
+    await finished(copies);
+  });
+
+  test('a folder that may not be written to goes too', async () => {
+    const { parent, home } = await place([1, 3, 4, 5]);
+    const module = join(`${home}-before-${day(1)}`, 'state', 'module');
+    await mkdir(module);
+    await writeFile(join(module, 'go.mod'), 'x');
+    await chmod(module, 0o500);
+    const copies = new HomeCopiesOnDisk(home);
+    await copies.deleteOlder([day(1)]);
+    await finished(copies);
+    expect((await copies.read()).failed).toBe(false);
+    expect((await readdir(parent)).some(name => name.includes(day(1)))).toBe(false);
+  });
+
+  test('what cannot be deleted at all is said, and the next press may try again', async () => {
+    const { home } = await place([1, 3, 4, 5]);
+    let answer = async (): Promise<{ code: number; out: string }> => ({ code: 1, out: '' });
+    const copies = new HomeCopiesOnDisk(home, async argv => (argv[0] === 'du' ? { code: 0, out: '' } : await answer()));
+    await copies.deleteOlder([day(1)]);
+    await finished(copies);
+    expect((await copies.read()).failed).toBe(true);
+    answer = async () => await Promise.reject(new Error('no such program'));
+    expect(await copies.deleteOlder([])).toEqual({ kind: 'started' });
+    await finished(copies);
+    expect((await copies.read()).failed).toBe(true);
   });
 
   test('a link with a copy’s name is not listed and what it points at is not touched', async () => {
@@ -109,8 +180,8 @@ describe('the copies beside the Ferretry folder', () => {
 
   test('one that was cut off half way never looks like a copy, is said by its size, and goes with the next press', async () => {
     const { parent, home } = await place([4, 5, 6]);
-    await mkdir(`${home}-deleting-${day(1)}`);
-    await writeFile(join(`${home}-deleting-${day(1)}`, 'half'), 'x'.repeat(8192));
+    await mkdir(deletingCopy(home, day(1)));
+    await writeFile(join(deletingCopy(home, day(1)), 'half'), 'x'.repeat(8192));
     const copies = new HomeCopiesOnDisk(home);
     const view = await copies.read();
     expect(view.copies.length).toBe(3);
@@ -134,12 +205,12 @@ describe('the copies beside the Ferretry folder', () => {
     expect(await copies.deleteOlder([day(1)])).toEqual({ kind: 'started' });
     expect(await copies.deleteOlder([])).toEqual({ kind: 'busy' });
     expect((await copies.read()).deleting).toBe(true);
-    expect(ran[0]).toEqual(['rm', '-rf', '--one-file-system', '--', `${home}-deleting-${day(1)}`]);
+    expect(ran[0]).toEqual(['rm', '-rf', '--one-file-system', '--', deletingCopy(home, day(1))]);
     resolve({ code: 0, out: '' });
     await finished(copies);
 
     const blocked = await place([1, 3, 4, 5]);
-    await mkdir(join(`${blocked.home}-deleting-${day(1)}`, 'full'), { recursive: true });
+    await mkdir(join(deletingCopy(blocked.home, day(1)), 'full'), { recursive: true });
     const stuck = new HomeCopiesOnDisk(blocked.home);
     await expect(stuck.deleteOlder([day(1)])).rejects.toThrow();
     expect((await stuck.read()).deleting).toBe(false);
@@ -147,7 +218,7 @@ describe('the copies beside the Ferretry folder', () => {
 
   test('no copies are an empty list, and the port of the daemon answers the same', async () => {
     const { home } = await place([]);
-    const none = { copies: [], unfinishedKilobytes: 0, deleting: false };
+    const none = { copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false };
     expect(await new HomeCopiesOnDisk(home).read()).toEqual(none);
     const port = updateHostFor({ home, binary: 'fy', release: '5.0.0' })('updates', { report: 'r.json', log: 'u.log' });
     expect(await port.homeCopies()).toEqual(none);

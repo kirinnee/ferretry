@@ -410,7 +410,7 @@ describe('turning automatic install on is the owner’s act; turning it off is n
       }),
       launchPreview: async () => ({ kind: 'failed' as const, reason: 'x' }),
       previewRun: async () => undefined,
-      homeCopies: async () => ({ copies: [], unfinishedKilobytes: 0, deleting: false }),
+      homeCopies: async () => ({ copies: [], back: null, unfinishedKilobytes: 0, deleting: false, failed: false }),
       deleteOlderCopies: async () => ({ kind: 'started' as const }),
       launchRestart: async () => ({
         kind: 'failed' as const,
@@ -441,8 +441,10 @@ describe('turning automatic install on is the owner’s act; turning it off is n
 describe('the copies the updates left', () => {
   const VIEW = {
     copies: [{ stamp: '20261227-121100', kilobytes: 5, older: true }],
+    back: null,
     unfinishedKilobytes: 0,
     deleting: false,
+    failed: false,
   };
   const SHOWN = { stamps: ['20261227-121100'] };
   const over = (kind: 'started' | 'changed' | 'busy' = 'started', alive = false) => {

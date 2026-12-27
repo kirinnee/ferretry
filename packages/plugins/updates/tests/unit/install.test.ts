@@ -101,8 +101,10 @@ const cases: SchemaCase[] = [
     schema: update.UpdateCopiesViewSchema,
     value: {
       copies: [{ stamp: '20261227-121100', kilobytes: 5, older: true }],
+      back: '20261227-121100',
       unfinishedKilobytes: 0,
       deleting: false,
+      failed: false,
     },
   },
   {

@@ -2,7 +2,7 @@ import { ensureDom, interact, mount } from '@ferretry/app/testing';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { describe, expect, test } from 'bun:test';
 import { OlderCopies } from '../../../app/views/older-copies.tsx';
-import { copiesWords, copyDate, olderCopies, sizeOf } from '../../../contract/copies.ts';
+import { copiesWords, copyDate, keptWords, olderCopies, sizeOf } from '../../../contract/copies.ts';
 import type { UpdateCopiesView } from '../../../contract/index.ts';
 
 ensureDom();
@@ -10,8 +10,10 @@ const GB = 1024 * 1024;
 const copy = (day: number, older: boolean) => ({ stamp: `202612${String(day)}-121100`, kilobytes: GB, older });
 const five: UpdateCopiesView = {
   copies: [copy(27, false), copy(26, false), copy(25, false), copy(24, true), copy(23, true)],
+  back: '20261227-121100',
   unfinishedKilobytes: 0,
   deleting: false,
+  failed: false,
 };
 const three: UpdateCopiesView = { ...five, copies: five.copies.slice(0, 3) };
 
@@ -52,6 +54,19 @@ describe('the words of the copies', () => {
       kilobytes: 3 * GB,
     });
   });
+  test('what stays, and which one Ferretry can go back to', () => {
+    expect(keptWords(five)).toBe('The newest three stay, and Ferretry can go back to the one of Dec 27, 12:11.');
+    const old = {
+      ...five,
+      back: '20261224-121100',
+      copies: five.copies.map((each, at) => ({ ...each, older: at > 3 })),
+    };
+    expect(keptWords(old)).toBe('The newest three stay, and also the one Ferretry can go back to (Dec 24, 12:11).');
+    const none = 'None of these copies has its old version beside it, so none can be gone back to by itself.';
+    expect(keptWords({ ...five, back: null })).toBe(`The newest three stay. ${none}`);
+    expect(keptWords({ ...five, back: null, copies: five.copies.slice(0, 2) })).toBe(`The newest two stay. ${none}`);
+    expect(keptWords({ ...five, back: null, copies: five.copies.slice(0, 1) })).toBe(`The newest one stays. ${none}`);
+  });
 });
 
 describe('Settings › Updates › copies of your data', () => {
@@ -61,7 +76,7 @@ describe('Settings › Updates › copies of your data', () => {
     await settle();
     await press(v.container, 'Delete older copies, 2.0 GB');
     expect(v.container.textContent).toContain(
-      'This deletes 2 copies, from Dec 23, 12:11 to Dec 24, 12:11, 2.0 GB. It cannot be undone. The 3 newest stay, so you can still go back.',
+      'This deletes 2 copies, from Dec 23, 12:11 to Dec 24, 12:11, 2.0 GB. It cannot be undone. The newest three stay, and Ferretry can go back to the one of Dec 27, 12:11.',
     );
     await press(v.container, 'Keep them');
     expect(v.container.textContent).toContain('Delete older copies');
@@ -81,6 +96,15 @@ describe('Settings › Updates › copies of your data', () => {
     });
     expect(v.container.textContent).toContain('Deleting the older copies…');
     expect(v.container.querySelector('button')).toBeNull();
+    await v.unmount();
+  });
+
+  test('what could not be deleted is said, with where it is', async () => {
+    const v = await mount(
+      <OlderCopies client={computer([{ ...three, unfinishedKilobytes: GB, failed: true }]).client} />,
+    );
+    await settle();
+    expect(v.container.textContent).toContain('Not everything could be deleted.');
     await v.unmount();
   });
 
