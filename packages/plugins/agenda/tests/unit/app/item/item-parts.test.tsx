@@ -336,6 +336,58 @@ describe('parts left out', () => {
   });
 });
 
+describe('the segments an item with a page draws', () => {
+  const withPage = (page: Record<string, unknown>) => {
+    const read = roundOf(page, { type: 'got-it' });
+    (read.agenda as { whereWeAre: string }).whereWeAre = 'Two chores are left.';
+    return read;
+  };
+  it('draws Context, then Where we are, from the new optional parts; one that is not written is not drawn', async () => {
+    mounted = await mountShell(
+      <Rest round={withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'The shed is next door.' })} />,
+    );
+    const order = [...mounted.container.querySelectorAll('[data-seg]')].map(each => each.getAttribute('data-seg'));
+    expect(order).toEqual(['around', 'where']);
+    expect(mounted.container.querySelector('[data-ask-part="around"]')?.textContent).toContain(
+      'The shed is next door.',
+    );
+  });
+
+  it('draws Context once for a page with around, never the item\u2019s own context beside it, and no Context part for a page without around', async () => {
+    const both = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (both.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={both} />);
+    const names = [...mounted.container.querySelectorAll('.fy-ask-part__label')].map(each => each.textContent);
+    expect(names.filter(each => each === 'Context')).toHaveLength(1);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+    await mounted.unmount();
+    const none = withPage({ type: 'got-it', leftOut: [], tabs: [] });
+    (none.agenda as { context: string }).context = 'The plain copy of the whole page.';
+    mounted = await mountShell(<Rest round={none} />);
+    expect(mounted.container.querySelector('[data-seg="around"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain('The plain copy');
+  });
+
+  it('draws the around words PLAIN, never hidden, on an item that is no ferret\u2019s own (a Request)', async () => {
+    const asked = withPage({ type: 'got-it', leftOut: [], tabs: [], around: 'Beside the shed.' });
+    (asked as { request?: unknown }).request = { yes: ['go'] };
+    mounted = await mountShell(<Rest round={asked} />);
+    expect(mounted.container.textContent).toContain('Beside the shed.');
+    expect(mounted.container.querySelector('[data-seg]')).toBeNull();
+  });
+
+  it('reads basis, around and idea from the page, and none of them from an item without them', () => {
+    const words = roundWords(
+      withPage({ type: 'got-it', leftOut: [], tabs: [], basis: 'A note.', around: 'Beside.', idea: true }),
+      undefined,
+    );
+    expect([words.basis, words.around, words.idea]).toEqual(['A note.', 'Beside.', true]);
+    const old = roundWords(withPage({ type: 'got-it', leftOut: [], tabs: [] }), undefined);
+    expect([old.basis, old.around, old.idea]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('the card of a task\u2019s result', () => {
   const long = `nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
   const resultRound = (tasks: string[]) => {

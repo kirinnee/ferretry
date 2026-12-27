@@ -10,6 +10,7 @@ import {
   needOf,
   plainTitle,
   quotesPart,
+  saidOnce,
   recommendedOf,
   sectionQuote,
 } from '../../../app/lib/ask-view.ts';
@@ -100,5 +101,13 @@ describe('the words of an ask', () => {
     expect(long.length).toBeLessThan(110);
     // The marks of a list are not words of the quote.
     expect(sectionQuote('Where we are', '- **One**\n- two')).toBe('Where we are: One; two');
+  });
+});
+
+describe('the ferret’s own idea', () => {
+  it('keeps its part even when the words only repeat the title, the one place that says nobody asked for it', () => {
+    const kept = saidOnce('Move the bench', { about: 'Move the bench', idea: true });
+    expect(kept.about).toBe('Move the bench');
+    expect(saidOnce('Move the bench', { about: 'Move the bench' }).about).toBeUndefined();
   });
 });
