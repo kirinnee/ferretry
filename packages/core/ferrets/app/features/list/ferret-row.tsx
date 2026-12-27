@@ -54,8 +54,8 @@ export interface FerretRowProps {
   readonly children?: ReactNode;
 }
 
-/** What the number's own link says aloud: "3 open items, open the oldest". */
-const oldestWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the oldest`;
+/** What the number's own link says aloud: "3 open items, open the first" (the first in the order the next item follows by itself). */
+const oldestWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the first`;
 
 /**
  * Where the number stands in the row's line (the middle of its box, against the line), measured after every draw and whenever the line changes

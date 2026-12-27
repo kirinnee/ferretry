@@ -39,4 +39,40 @@ describe('the number on the ferret row', () => {
           else expect(path, 'the item, over the chat').toMatch(/\/agenda\/zoe\/A\d+$/u);
           expect(run.errors).toEqual([]);
         }));
+
+  it('1280 px, mouse over a row with a LONG title: the number, the pin and the menu do not overlap, the menu opens from its button, the number opens the item', () =>
+    scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
+      const longTitle = encodeURIComponent('Prepare the whole harbour timetable for the autumn season and check every ferry crossing twice');
+      await run.goto(`/d/ws/ferrets/zoe/chat?asks=3&title=${longTitle}`);
+      const row = page.locator('[data-sbar-row="zoe"]').first();
+      const link = row.locator('[data-sbar-number-link]').first();
+      await link.waitFor({ timeout: 60_000 });
+      await settled(page, { within: 30_000 });
+      await row.hover();
+      await settled(page, { within: 5_000 });
+      const boxes = async () => ({
+        number: await link.boundingBox(),
+        pin: await row.locator('[data-sbar-pin]').first().boundingBox(),
+        more: await row.locator('[data-sbar-more]').first().boundingBox(),
+      });
+      const b = await boxes();
+      process.stdout.write(`NR boxes ${JSON.stringify(b)}\n`);
+      await run.shot(page, '1280-long-hover');
+      const over = (a: NonNullable<typeof b.number>, c: NonNullable<typeof b.number>) =>
+        a.x < c.x + c.width && c.x < a.x + a.width && a.y < c.y + c.height && c.y < a.y + a.height;
+      expect(b.number && b.pin && b.more, 'the number, the pin and the menu are all drawn').toBeTruthy();
+      if (b.number === null || b.pin === null || b.more === null) return;
+      expect(over(b.number, b.pin), 'the number is not over the pin').toBe(false);
+      expect(over(b.number, b.more), 'the number is not over the menu').toBe(false);
+      await page.mouse.click(b.more.x + b.more.width / 2, b.more.y + b.more.height / 2);
+      await expect(page.locator('[role="menu"]').first().isVisible(), 'a press on the menu button opens the menu').resolves.toBe(true);
+      await page.keyboard.press('Escape');
+      await row.hover();
+      const again = await boxes();
+      if (again.number === null) throw new Error('the number link went');
+      await page.mouse.click(again.number.x + again.number.width / 2, again.number.y + again.number.height / 2);
+      await settled(page, { within: 30_000 });
+      expect(new URL(page.url()).pathname, 'a press on the number opens the item').toMatch(/\/agenda\/zoe\/A\d+$/u);
+      expect(run.errors).toEqual([]);
+    }));
 });

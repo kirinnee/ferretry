@@ -60,12 +60,12 @@ describe('the number on a ferret row', () => {
     expect(link.tagName).toBe('A');
     expect(link.closest('[data-sbar-session]'), 'not inside the row’s link').toBeNull();
     expect(link.getAttribute('href')).toMatch(/\/ferrets\/p\/chat$|chat/u);
-    expect(link.textContent).toBe('3 open items, open the oldest');
+    expect(link.textContent).toBe('3 open items, open the first');
   });
 
   it('says "1 open item" for one', async () => {
     const { root } = await draw(entry(() => target, 1));
-    expect(root.querySelector('[data-sbar-number-link]')?.textContent).toBe('1 open item, open the oldest');
+    expect(root.querySelector('[data-sbar-number-link]')?.textContent).toBe('1 open item, open the first');
   });
 
   it('a plain press opens the chat of THIS ferret and then the item over it (the chat stands under the item)', async () => {
