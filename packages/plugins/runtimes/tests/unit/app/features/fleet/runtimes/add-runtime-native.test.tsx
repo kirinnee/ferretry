@@ -263,7 +263,9 @@ describe('Add runtime: a tool whose own CLI holds the machine’s sign-in (the m
     expect(line).toBe('antigravity-plain and antigravity-2 will both use this account and share its limits.');
     // It is two rows on one sign-in: nothing to ask, and the change names the same login, not a copy.
     const sent = await addIt(view, calls);
-    expect(sent).toMatchObject([{ credential: 'antigravity', harness: 'antigravity', create: true }]);
+    expect(sent).toMatchObject([
+      { credential: 'antigravity', harness: 'antigravity', create: true, label: 'antigravity-2' },
+    ]);
   });
 
   it('says nothing of a shared account when the sign-in has no runtime yet, or the login is a key', async () => {

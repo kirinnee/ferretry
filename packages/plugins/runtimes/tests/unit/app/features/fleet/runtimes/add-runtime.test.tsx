@@ -569,6 +569,28 @@ describe('Add runtime: Name', () => {
     expect(proposed(calls)).toMatchObject([{ change: { kind: 'runtime.put', label: 'Work Claude', create: true } }]);
   });
 
+  it('sends no label while the name is left as filled in, and the label once the person changed it', async () => {
+    const untouched: Call[] = [];
+    const view = await mountHost({ calls: untouched, routes: STAGED_ROUTES() });
+    await click(view.container, '[data-change-submit]');
+    await waitFor(view.container, '[data-add-runtime-done]');
+    expect(proposed(untouched)).toMatchObject([{ change: { kind: 'runtime.put', create: true } }]);
+    expect(proposed(untouched)[0]).not.toHaveProperty('change.label');
+    // Typing the very same words back is not a change either.
+    const same: Call[] = [];
+    const again = await mountHost({ calls: same, routes: STAGED_ROUTES() });
+    await typeName(again.container, nameInput(again.container).value);
+    await click(again.container, '[data-change-submit]');
+    await waitFor(again.container, '[data-add-runtime-done]');
+    expect(proposed(same)[0]).not.toHaveProperty('change.label');
+    const edited: Call[] = [];
+    const third = await mountHost({ calls: edited, routes: STAGED_ROUTES() });
+    await typeName(third.container, 'Studio');
+    await click(third.container, '[data-change-submit]');
+    await waitFor(third.container, '[data-add-runtime-done]');
+    expect(proposed(edited)).toMatchObject([{ change: { kind: 'runtime.put', label: 'Studio' } }]);
+  });
+
   it('is refused while it is the name of another runtime, and the sentence says which name', async () => {
     const view = await mountHost();
     await typeName(view.container, ' claude · WORK');
@@ -802,13 +824,12 @@ describe('Add runtime: Create', () => {
     await click(view.container, '[data-change-submit]');
     await waitFor(view.container, '[data-add-runtime-done]');
     await settle();
-    // Two runtimes on one account are two rows: nothing to ask, and the form says so by sending it.
+    // Two runtimes on one account are two rows: nothing to ask, and the form says so by sending it. The name was left as filled in, so no label is sent.
     expect(proposed(calls)).toEqual([
       {
         change: {
           kind: 'runtime.put',
           name: 'claude-default-2',
-          label: 'Claude · personal 4',
           credential: 'claude-personal',
           profile: 'Default',
           create: true,

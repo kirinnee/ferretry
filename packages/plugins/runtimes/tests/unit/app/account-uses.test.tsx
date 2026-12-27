@@ -58,4 +58,18 @@ describe('Used by, on an account’s page', () => {
     expect(second.firstElementChild?.className).toContain('fy-agent-row__called');
     await view.unmount();
   });
+
+  it('leaves out a name that only repeats the account, whatever its case', async () => {
+    const view = await draw([
+      runtime({ name: 'claude-a', label: 'claude · PERSONAL' }),
+      runtime({ name: 'claude-b', label: ' Claude · personal ' }),
+      runtime({ name: 'claude-c', label: 'Studio' }),
+    ]);
+    const called = (name: string) =>
+      view.container.querySelector(`[data-agent-row="${name}"] .fy-agent-row__called`)?.textContent ?? null;
+    expect(called('claude-a')).toBeNull();
+    expect(called('claude-b')).toBeNull();
+    expect(called('claude-c')).toBe('Studio');
+    await view.unmount();
+  });
 });
