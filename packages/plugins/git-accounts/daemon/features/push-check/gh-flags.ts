@@ -40,8 +40,24 @@ const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'issue unlock': flags(''),
   'issue pin': flags(''),
   'issue unpin': flags(''),
+  'label create': flags('--force -f', '--color -c --description -d'),
+  'label edit': flags('', '--color -c --description -d --name -n'),
   'run rerun': flags('--failed --debug -d', '--job -j'),
   'run cancel': flags('--force'),
 };
 
 export const commandFlags = (command: string): Flags | undefined => COMMAND_FLAGS[command];
+
+/** What stands in a command beside its flags and their values (`gh pr ready 12 --undo` is `12`); `undefined` with a flag nobody listed. */
+export function positionals(argv: readonly string[]): readonly string[] | undefined {
+  const known = commandFlags(`${argv[0]} ${argv[1]}`);
+  const found: string[] = [];
+  for (let at = 2; at < argv.length; at++) {
+    const arg = argv[at] as string;
+    const name = arg.split('=', 1)[0] as string;
+    if (!arg.startsWith('-')) found.push(arg);
+    else if (known?.value.has(name) === true) at += arg.includes('=') ? 0 : 1;
+    else if (known?.boolean.has(name) !== true) return undefined;
+  }
+  return found;
+}

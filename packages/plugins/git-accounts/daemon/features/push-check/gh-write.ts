@@ -1,70 +1,21 @@
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
-import type { GitAccount } from '../../../contract/index.ts';
+import { apiCall, closedRow, ghRows, type GitAccount, onlyLooks } from '../../../contract/index.ts';
 import { repositoryPath } from '../../../contract/repository.ts';
 import { projectWriteRefusal } from './policy.ts';
 import { commandFlags } from './gh-flags.ts';
-import { projectRestWrite } from './rest-write.ts';
+import { closedSentence } from '../gh-run/gh-policy.ts';
 
-const READS: ReadonlySet<string> = new Set([
-  'pr list',
-  'pr view',
-  'pr diff',
-  'pr checks',
-  'pr status',
-  'issue list',
-  'issue view',
-  'issue status',
-  'run list',
-  'run view',
-  'run watch',
-  'workflow list',
-  'workflow view',
-  'release list',
-  'release view',
-  'repo view',
-]);
-interface ApiTarget {
-  readonly write: boolean;
-  readonly repository?: string;
-  readonly refused?: string;
-}
+/** What a ferret may say beside its question. Another header can change what is asked (`X-HTTP-Method-Override` makes a DELETE of a POST). */
+const PLAIN_HEADER = /^(?:accept|x-github-api-version|if-none-match)\s*:/iu;
+const ODD_HEADER =
+  'Refused: with gh api a ferret sends only the headers Accept, X-GitHub-Api-Version and If-None-Match.';
+const apiHeaders = (argv: readonly string[]): readonly string[] =>
+  argv.flatMap((arg, at) =>
+    arg === '-H' || arg === '--header' ? [argv[at + 1] ?? ''] : arg.startsWith('--header=') ? [arg.slice(9)] : [],
+  );
 
-/** Mirrors gh's method selection. GraphQL queries read; raw mutations remain refused by the account seam. */
-function apiTarget(argv: readonly string[]): ApiTarget {
-  let method: string | undefined;
-  let fields = false;
-  let endpoint: string | undefined;
-  for (let at = 1; at < argv.length; at++) {
-    const arg = argv[at] as string;
-    const [name, inline] = arg.startsWith('--') ? arg.split(/=(.*)/su, 2) : [arg, undefined];
-    if (name === '-X' || name === '--method') method = inline ?? argv[++at];
-    else if (name === '-f' || name === '--raw-field' || name === '-F' || name === '--field') {
-      fields = true;
-      if (inline === undefined) at++;
-    } else if (name === '-H' || name === '--header' || name === '--input') {
-      if (inline === undefined) at++;
-    } else if (!arg.startsWith('-')) {
-      if (endpoint !== undefined) return { write: true };
-      endpoint = arg;
-    }
-  }
-  const selectedMethod = method ?? (fields ? 'POST' : 'GET');
-  const write = selectedMethod !== 'GET';
-  const resource = (endpoint ?? '')
-    .replace(/^https:\/\/api\.github\.com\//u, '')
-    .replace(/^\//u, '')
-    .split('?')[0];
-  if (resource === 'graphql') return { write: argv.some(arg => /\bmutation\b/u.test(arg)) };
-  const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/u.exec(resource ?? '');
-  const repository = match === null ? undefined : repositoryPath(`${match[1]}/${match[2]}`);
-  if (write && repository !== undefined && !projectRestWrite(selectedMethod, match?.[3] ?? ''))
-    return {
-      write,
-      refused:
-        'Refused: this API write is not a supported project repository operation. Use a project PR, issue or CI command.',
-    };
-  return { write, ...(repository === undefined ? {} : { repository }) };
-}
+const UNKNOWN_WRITE =
+  'Refused: this API write is not a supported project repository operation. Use a project PR, issue or CI command.';
 
 /** Scan independently of flag arity. Even a token consumed as another flag's value must be fenced as a selector. */
 function repositorySelectors(argv: readonly string[]): readonly string[] | undefined {
@@ -112,12 +63,20 @@ export function ghWriteRefusal(
   account: GitAccount,
   accounts: readonly GitAccount[],
 ): string | undefined {
-  if (argv[0] === 'search' || READS.has(`${argv[0]} ${argv[1]}`)) return undefined;
-  const api = argv[0] === 'api' ? apiTarget(argv) : undefined;
-  if (api !== undefined && !api.write) return undefined;
-  if (api?.refused !== undefined) return api.refused;
-  const targets =
-    api === undefined ? commandTargets(argv, fallback) : api.repository === undefined ? undefined : [api.repository];
+  if (argv[0] === 'api' && apiHeaders(argv).some(header => !PLAIN_HEADER.test(header))) return ODD_HEADER;
+  const rows = ghRows(argv);
+  if (rows !== undefined && onlyLooks(rows)) return undefined;
+  const api = argv[0] === 'api';
+  const path = api ? /^repos\/([^/]+\/[^/]+)\/./iu.exec(apiCall(argv)?.resource ?? '')?.[1] : undefined;
+  const repository = path === undefined ? undefined : repositoryPath(path);
+  if (rows === undefined && repository !== undefined) return UNKNOWN_WRITE;
+  const closed = rows === undefined ? undefined : closedRow(rows);
+  if (closed !== undefined) return closedSentence(closed);
+  const targets = !api
+    ? commandTargets(argv, fallback)
+    : rows === undefined || repository === undefined
+      ? undefined
+      : [repository];
   if (project === undefined || targets === undefined)
     return 'Refused: this write must name a repo of this project. Use -R OWNER/REPO, or a repos/OWNER/REPO API endpoint.';
   for (const target of targets) {
