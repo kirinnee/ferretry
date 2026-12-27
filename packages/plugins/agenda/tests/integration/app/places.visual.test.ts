@@ -424,7 +424,7 @@ for (const [width, wide] of [
           const head = shown('.fy-inbox-head');
           const inHead = shown('[data-answer-quickly="head"]');
           const line = shown('[data-answer-quickly="line"]');
-          const page = shown('.fy-places');
+          const page = shown('.fy-inbox-row');
           const chosen = document.querySelector('.fy-inbox-head__filters .kt-tab[aria-pressed="true"]');
           const number = chosen?.querySelector('.fy-inbox-head__n');
           const style = chosen === null ? null : getComputedStyle(chosen);
