@@ -543,6 +543,13 @@ export interface Harness extends HarnessBackground {
    */
   importConversation?(input: ConversationImport): Promise<Result<void, { readonly reason: string }>>;
   /**
+   * Additive (a start that continues a past conversation was refused before anything was written): takes back the pool copy
+   * {@link importConversation} made of this conversation, so the next try copies the owner's file as it is then. Only a copy THIS
+   * daemon made since its boot, that no launch has resumed and nobody has written since; any other name in the pool stays, and
+   * the owner's original is never touched. Absent: the copy stays.
+   */
+  takeBackImport?(harnessConversation: string): Promise<void>;
+  /**
    * Additive (codex-resume-id): the conversation this ferret's LAST launch is PROVED to have written, for a harness that
    * names its own conversation after launch (Codex), so Ferrets can record it and a later resume names it. Proved means
    * by the harness's own evidence of this launch (Codex: the correlation marker only this launch typed, in a rollout that

@@ -60,6 +60,7 @@ function core(): ClaudeCore {
   return {
     deps: { roots, warn: (message: string) => warnings.push(message) } as never,
     delivered: new Set(),
+    imported: new Map(),
   };
 }
 
