@@ -1,0 +1,54 @@
+/* THE ANSWERS RIGHT ON THE MESSAGE BOX (dock-answers.tsx). Moved here whole from ask-page.css, unchanged; the look follows in its own commit.
+   --ask-dock-gutter is ask-page.css's: the same edges as the box under them. */
+/* They touch the box: its own room above it is theirs. */
+.fy-dock-answers:not([data-measure]) ~ * .fy-chat-input {
+  padding-top: 0;
+}
+.fy-dock-answers {
+  display: flex;
+  gap: var(--gap-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--ask-dock-gutter) 6px;
+  border: 0;
+}
+.fy-dock-answers[data-measure] {
+  height: 0;
+  padding-block: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.kt-btn.fy-dock-answer {
+  flex: 0 1 auto;
+  gap: var(--gap-sm);
+  min-width: 7.5rem;
+  max-width: 20rem;
+  height: 36px;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.fy-dock-answer__label {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-strong);
+}
+.fy-dock-answer__pick {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@media (max-width: 767.98px) {
+  /* 8 px between an answer and the box, so that nobody answers who means Send. */
+  .fy-dock-answers:not([data-measure]) {
+    padding-bottom: 8px;
+  }
+  .kt-btn.fy-dock-answer {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    height: 44px;
+    min-height: 44px;
+  }
+}
