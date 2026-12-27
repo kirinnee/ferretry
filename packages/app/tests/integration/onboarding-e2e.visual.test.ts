@@ -629,6 +629,12 @@ describe('the first run, end to end', () => {
         expect(await proposalsOf(tab, A), 'one import proposal per tool').toBe(2);
         expect(await recorded(tab, A, 'runtimes.your-setup')).toBe('done');
 
+        // ── Connect GitHub: a real page of this run (before the first ferret), seen in the whole walk; Skip for now goes on ──
+        await reach(tab, 'projects.github');
+        walked.push('projects.github');
+        expect(await tab.locator('[data-projects-step="github"]').count(), 'the GitHub page is drawn').toBe(1);
+        await tab.locator('[data-flow-later]').click();
+
         // ── the steps the setup never asks answer themselves at the closing page ──────────────────────────────────────
         await reach(tab, 'end');
         await tab.locator('[data-flow-end]').waitFor();
@@ -681,7 +687,8 @@ describe('the first run, end to end', () => {
           await tab.locator('[data-defaults-row] [data-defaults-change]').count(),
           'each row has a Change link',
         ).toBe(defaultRows.length);
-        expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'GitHub is offered, not set').toBe(1);
+        // Connect GitHub was a real page of the run and was skipped, so the end page keeps its small card for it.
+        expect(await tab.locator('[data-flow-end-offer="github"]').count(), 'skipped once: offered at the end').toBe(1);
 
         // ── ONE counter model for the whole run (item 1): the number never goes backwards, and the bar says the same ──
         const run = countersOf(variant);
