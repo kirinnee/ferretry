@@ -67,7 +67,7 @@ describe('the agenda number when something waits', () => {
     await spin();
     expect(key()?.hasAttribute('data-grew'), 'a fall moves nothing').toBe(false);
 
-    world.daemon.pages[''] = page([mine(1), mine(2)]);
+    world.daemon.pages[''] = page([mine(1), mine(4)]);
     world.changed();
     await spin();
     expect(key()?.hasAttribute('data-grew'), 'a second rise plays the movement again').toBe(true);
