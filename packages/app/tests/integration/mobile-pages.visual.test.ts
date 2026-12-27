@@ -247,6 +247,7 @@ const PAGES = [
   { name: 'agenda', path: '/d/ws/agenda', ready: 'text=Invented question number 1?' },
   { name: 'board', path: '/d/ws/board', ready: 'text=Invented card number 1' },
   { name: 'projects', path: '/d/ws/projects', ready: '#projects-heading' },
+  { name: 'status', path: '/d/ws/status', ready: '[data-status]' },
   { name: 'insights', path: '/d/ws/insights', ready: '[data-fold-toggle]' },
   { name: 'insights-system', path: '/d/ws/insights/system', ready: '[data-tile="memory"]' },
   { name: 'insights-query', path: '/d/ws/insights/query', ready: 'main[aria-label="Insights query"]' },
@@ -389,7 +390,14 @@ describe('the places on a phone (r11 S1, owner C2: in the drawer at its foot, no
             }),
           };
         });
-        expect(seen.cells.map(cell => cell.text)).toEqual(['Ferrets', 'Inbox', 'Projects', 'Insights', 'Settings']);
+        expect(seen.cells.map(cell => cell.text)).toEqual([
+          'Ferrets',
+          'Inbox',
+          'Projects',
+          'Status',
+          'Insights',
+          'Settings',
+        ]);
         for (const cell of seen.cells) {
           expect(cell.height, `${cell.text} is a finger tall`).toBeGreaterThanOrEqual(44);
           expect(cell.width, `${cell.text} is a finger wide`).toBeGreaterThanOrEqual(40);

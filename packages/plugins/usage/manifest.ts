@@ -314,6 +314,8 @@ export default definePlugin({
 
   ui: {
     screens: [
+      // What is LEFT (Insights is what was USED): its own entry in the menu, before Insights.
+      screen('status', { path: 'status', nav: { label: 'Status', icon: 'gauge', order: 69 } }),
       screen('insights', { path: 'insights', nav: { label: 'Insights', icon: 'chart', order: 70 } }),
       screen('insights-query', { path: 'insights/query' }),
       screen('insights-system', { path: 'insights/system' }),
