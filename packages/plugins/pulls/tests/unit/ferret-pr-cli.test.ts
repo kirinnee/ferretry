@@ -60,7 +60,10 @@ describe('fy pr status', () => {
     expect(text).toContain('502  lint');
     expect(text).toContain('fy pr logs');
     expect(w.calls).toEqual([
-      { route: 'GET /v1/pulls/for-ferret/:ferret', init: { params: { ferret: 'f1' }, query: { branch: 'feat/x' } } },
+      {
+        route: 'GET /v1/pulls/for-ferret/:ferret',
+        init: { params: { ferret: 'f1' }, query: { folder: '/work/demo/src', branch: 'feat/x' } },
+      },
     ]);
   });
 
@@ -84,12 +87,15 @@ describe('fy pr status', () => {
     const w = world({ outcome: 'unavailable', why: 'no-account', message: 'Link an account.' }, {}, ENV);
     expect(await w.verbs['pr status']({ args: [], options: {} })).toBe(1);
     expect(w.out.join('')).toContain('Link an account.');
-    expect(w.calls[0]?.init).toEqual({ params: { ferret: 'f1' } });
+    expect(w.calls[0]?.init).toEqual({ params: { ferret: 'f1' }, query: { folder: '/work/demo/src' } });
   });
 
   test('no PR yet tells how to open one; a paused GitHub says to wait', () => {
     expect(statusLines({ outcome: 'none', ...where, fetchedAt: red.fetchedAt }).join('\n')).toContain(
       'gh pr create --head feat/x',
+    );
+    expect(statusLines({ outcome: 'none', ...where, branch: 'x;id', fetchedAt: red.fetchedAt }).join('\n')).toContain(
+      'gh pr create --head <branch>',
     );
     expect(
       statusLines({ outcome: 'unknown', ...where, code: 'pulls_paused', fetchedAt: red.fetchedAt }).join(' '),
@@ -129,6 +135,21 @@ describe('the branch of a folder', () => {
       ENV,
     );
     expect(await branchOfFolder('/wt/x', linked.context as never)).toBe('wt-branch');
+    const deep = world(red, { '/w/.git/HEAD': 'ref: refs/heads/feat/x\n' }, ENV);
+    expect(
+      await branchOfFolder('/w/src/main/java/com/acme/shop/apples/sorted/by/size/big', deep.context as never),
+    ).toBe('feat/x');
+    // Git allows more in a name than letters: what a call may carry is sent as it is.
+    for (const [name, sent] of [
+      ['fix#12', 'fix#12'],
+      ['feat/ü', 'feat/ü'],
+      ['a b', undefined],
+      ['x'.repeat(300), undefined],
+    ] as const)
+      expect(
+        await branchOfFolder('/w', world(red, { '/w/.git/HEAD': `ref: refs/heads/${name}\n` }, ENV).context as never),
+        name,
+      ).toBe(sent as never);
   });
 
   test('a detached head or no repository answers nothing', async () => {

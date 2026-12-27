@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BranchPullsAnswerSchema } from './branches.ts';
 import { PullContentAnswerSchema } from './content.ts';
 import { PullFilesAnswerSchema } from './files.ts';
+import { FERRET_PROJECT_ROUTE, FerretProjectSchema } from './ferret-project.ts';
 import { FERRET_PULL_ROUTE, FerretPullSchema } from './ferret-pull.ts';
 import { CiJobLogSchema } from './job-log.ts';
 import { IssuePageAnswerSchema, IssuesAnswerSchema, MadeCardAnswerSchema, MakeCardRequestSchema } from './issues.ts';
@@ -117,6 +118,8 @@ export const PullEndpoints = endpoints({
 /** The ferret's own branch PR and CI. A ferret may ask only about itself. */
 export const FerretPullEndpoints = endpoints({
   forFerret: endpoint(FERRET_PULL_ROUTE, { response: FerretPullSchema, names: { ferret: 'ferret id' } }),
+  /** Its project: every repository, the default branch's CI and the open PRs, out of what the watch holds. */
+  projectForFerret: endpoint(FERRET_PROJECT_ROUTE, { response: FerretProjectSchema, names: { ferret: 'ferret id' } }),
 });
 
 // ─── acting on GitHub as the person ──────────────────────────────────────────────────────────────────────────────

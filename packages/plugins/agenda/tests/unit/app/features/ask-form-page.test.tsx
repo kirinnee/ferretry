@@ -11,6 +11,7 @@ import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
 import { flushKept } from '../../../../app/hooks/use-kept.ts';
 import { askWorld, full } from '../../../support/app/ask-world.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { FERRET, openWithBox } from '../../../support/app/item-box.tsx';
 
 ensureDom();
 
@@ -18,6 +19,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  // "Answered …" outlives a page: the next row's page would take itself for the one a press led to, and hold touches for 500 ms.
+  answeredNotice.clear();
 });
 
 const SIX = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(label => ({ label }));
@@ -358,17 +361,27 @@ describe('answering a form in the app', () => {
   });
 
   it('leaves words in the message box alone and says they did not travel', async () => {
-    const table = setup();
-    const root = await open(table);
-    const box = root.querySelector(
-      'textarea[aria-label*="essage" i], [data-ask-reply] textarea',
-    ) as HTMLTextAreaElement | null;
-    if (box === null) return;
-    await typeInto(box, 'a note for the ferret');
-    await pick(root, 'restart', 'Yes');
-    expect(root.querySelector('[data-form-words]')).not.toBeNull();
-    await send(root);
-    expect(sent(table)).toHaveLength(1);
-    expect(box.value).toBe('a note for the ferret');
+    // A form a part of the program raised about a ferret: that ferret's message box stands under it, and only the form is its answer.
+    const table = tableOf(askWorld());
+    const about = { from: FERRET, type: 'agenda', raisedBy: 'daemon', raiser: 'board' } as const;
+    table.world.daemon.asks.A1 = full(1, about);
+    table.world.daemon.agendas.A1 = { ...round(), id: 'A1' };
+    const page = await openWithBox(table);
+    mounted = page.mounted;
+    try {
+      const { root, box } = page;
+      expect(root.querySelector('[data-ask-reply] [data-stand-in-composer]')).not.toBeNull();
+      await pick(root, 'restart', 'Yes');
+      expect(root.querySelector('[data-form-words]')).toBeNull();
+      await page.type('a note for the ferret');
+      expect(root.querySelector('[data-form-words]')?.textContent).toContain('They stay there.');
+      await send(root);
+      expect(sent(table).map(each => each.body)).toEqual([
+        { etag: 'etag-1', reply: { type: 'form', values: { restart: 'Yes' } } },
+      ]);
+      expect(box.draft).toBe('a note for the ferret');
+    } finally {
+      page.release();
+    }
   });
 });

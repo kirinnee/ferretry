@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { MoveProjectAnswer } from '../../../contract/index.ts';
 import { FolderMissing } from '../../../app/features/move-folder/folder-missing.tsx';
-import { type Call, clickEvent, PROJECT, refusal, scripted } from './support/client.ts';
+import { type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
 
 const LIST = 'GET /v1/projects/folders';
 const MOVE = 'POST /v1/projects/:id/move';
@@ -52,6 +52,29 @@ describe('FolderMissing (Folder not found)', () => {
       body: { folder: NEW_FOLDER },
     });
     expect(mounted.container.querySelector('[data-folder-missing-picker]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a typed path is opened first: Use this folder moves the project to it', async () => {
+    const calls: Call[] = [];
+    let moved = 0;
+    const TYPED = '/work/typed';
+    const client = scripted(
+      {
+        [LIST]: (call: Call) =>
+          call.query?.path === TYPED
+            ? { path: TYPED, crumbs: [{ name: 'typed', path: TYPED }], entries: [], truncated: false }
+            : listing,
+        [MOVE]: { ...PROJECT, path: TYPED },
+      },
+      calls,
+    );
+    const mounted = await opened(client, () => (moved += 1));
+    await press(find(mounted, '[data-explorer-bar-switch]'));
+    await interact(() => typeInto(find(mounted, '[data-explorer-bar] input') as HTMLInputElement, TYPED));
+    await press(button(mounted, 'Use this folder'));
+    await settleUntil(() => moved === 1, 'the page told', interact);
+    expect(calls.find(call => call.route === MOVE)).toMatchObject({ body: { folder: TYPED } });
     await mounted.unmount();
   });
 

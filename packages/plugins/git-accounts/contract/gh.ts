@@ -4,11 +4,13 @@ import { z } from 'zod';
  * Ferretry's `gh` (r9 B9): the daemon runs `gh` as the account the caller's folder is linked to, and answers its masked
  * output. Use, never read: the answer has no field that could hold a token, and the request names no account's secret.
  *
- * NOT here (a declared GAP, docs/secrets.md "Ferretry's `gh`"): stdin and file slots. The seam under this route
- * (`GitAccountsApi.run`) refuses every flag that reads a local file, so there is nothing to send them to.
+ * NOT here: files. The ferret's own side reads a `--body-file` with its own rights and sends the text (`cli/gh-text.ts`); the seam under
+ * this route (`GitAccountsApi.run`) refuses every flag that reads a local file.
  */
 export const MAX_GH_ARGS = 64;
-export const MAX_GH_ARG_LENGTH = 16 * 1024;
+/** A pull request's or an issue's text holds 65,536 characters at GitHub. */
+export const MAX_GH_ARG_LENGTH = 65_536;
+export const MAX_GH_REQUEST_BYTES = 1024 * 1024;
 /** The most output of either stream one run answers (the same bound as `fy secret use`). */
 export const MAX_GH_OUTPUT_BYTES = 4 * 1024 * 1024;
 
