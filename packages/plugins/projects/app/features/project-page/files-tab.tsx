@@ -36,7 +36,6 @@ export function FilesTab({
       ) : (
         <ProjectFileView
           key={`${project.id}|${address.path}`}
-          client={client}
           daemon={daemon}
           project={project}
           address={address}

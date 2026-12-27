@@ -4,6 +4,7 @@ import { FERRETS_FILE_READER_HOOK, isFerretsFileReader } from '../../../../contr
 import {
   createFileReader,
   NO_READER_WORDS,
+  selectedIn,
   PRIVATE_FILE_WORDS,
   PRIVATE_FOLDER_WORDS,
 } from '../../../../app/features/files/project-file-reader.tsx';
@@ -81,6 +82,32 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
     await settled(view, c => (c.textContent ?? '').includes('two'), 'the text');
     expect(view.container.querySelector('[data-ask-slot]')).not.toBeNull();
     expect(about?.() as unknown).toEqual({ path: 'src/a.ts', text: 'two\nthree', selection: { line: 2, endLine: 3 } });
+    await view.unmount();
+  });
+
+  it('takes a selection only when it lies inside the file body; one anywhere else is not about this file', async () => {
+    const view = await mount(
+      <div>
+        <p data-outside="">outside words</p>
+        {draw(clientWith(() => ({ path: 'src/a.ts', size: 12, content: 'one\ntwo\nthree\n' })))}
+      </div>,
+    );
+    await settled(view, c => (c.textContent ?? '').includes('three'), 'the text');
+    const body = view.container.querySelector<HTMLElement>('[data-file-reader-body]');
+    const outside = view.container.querySelector<HTMLElement>('[data-outside]');
+    const select = (node: Node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const picked = globalThis.getSelection();
+      picked?.removeAllRanges();
+      picked?.addRange(range);
+    };
+    select(outside as Node);
+    expect(selectedIn(body)).toBe('');
+    select(body as Node);
+    expect(selectedIn(body)).toContain('two');
+    globalThis.getSelection()?.removeAllRanges();
+    expect(selectedIn(body)).toBe('');
     await view.unmount();
   });
 });

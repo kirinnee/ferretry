@@ -7,7 +7,7 @@
  * marks lines (the caller keeps them in the address), copies, and carries one slot the caller fills (Projects' "Ask a ferret").
  */
 import { Check, Copy } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   FerretsFileAbout,
   FerretsFileReader,
@@ -46,6 +46,18 @@ const failureWords = (failure: unknown): string => {
 };
 
 /** The lines of `content` from `from` to `to` (1-based, inclusive). */
+/**
+ * The text the person selected INSIDE the file's own body, or '' — a selection anywhere else on the page (the menu, the path, another
+ * paragraph) is not about this file and is never taken as its quote: it falls back to the marked lines.
+ */
+export const selectedIn = (body: HTMLElement | null): string => {
+  const picked = globalThis.getSelection?.();
+  if (body === null || picked === undefined || picked === null || picked.rangeCount === 0) return '';
+  const { anchorNode, focusNode } = picked;
+  if (anchorNode === null || focusNode === null || !body.contains(anchorNode) || !body.contains(focusNode)) return '';
+  return picked.toString().trim();
+};
+
 const linesOf = (content: string, selection: FerretsFileReaderSelection): string =>
   content
     .split(/\r?\n/u)
@@ -158,9 +170,10 @@ function ProjectFileReaderView({
   const [copied, setCopied] = useState(false);
   const file = read.state === 'ready' ? read.file : undefined;
   const content = file?.content;
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const about = useCallback((): FerretsFileAbout => {
-    const picked = globalThis.getSelection?.()?.toString().trim() ?? '';
+    const picked = selectedIn(bodyRef.current);
     const marked = selection !== undefined && content !== undefined ? linesOf(content, selection) : '';
     const text = picked !== '' ? picked : marked;
     return { path, text, ...(selection === undefined ? {} : { selection }) };
@@ -209,7 +222,11 @@ function ProjectFileReaderView({
         </Note>
       )}
       {read.state === 'failed' && <Failed what="the file" error={read.error} onRetry={retry} />}
-      {file !== undefined && <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />}
+      {file !== undefined && (
+        <div ref={bodyRef} data-file-reader-body="">
+          <FileBody file={file} path={path} {...(selection === undefined ? {} : { selection })} />
+        </div>
+      )}
     </div>
   );
 }

@@ -3,7 +3,6 @@ import { FERRETS_FILE_READER_HOOK, FERRETS_PLUGIN, isFerretsFileReader } from '@
 import type { ReactNode } from 'react';
 import { RouteLink } from '@ferretry/app/ui';
 import type { ProjectInfo } from '../../../contract/index.ts';
-import type { ProjectsClient } from '../../lib/client.ts';
 import type { FerretRow } from '../../lib/ferrets.ts';
 import { projectPath } from '../../lib/paths.ts';
 import { tabHref } from '../project-page/tabs-model.ts';
@@ -31,14 +30,12 @@ export const repositoryOf = (project: Pick<ProjectInfo, 'repos'>, path: string):
  * them. Where Ferrets does not offer the viewer the page says so and reads nothing itself.
  */
 export function ProjectFileView({
-  client,
   daemon,
   project,
   address,
   ferrets,
   onNavigate,
 }: {
-  readonly client: ProjectsClient;
   readonly daemon: string;
   readonly project: ProjectInfo;
   readonly address: FileAddress;
@@ -49,7 +46,6 @@ export function ProjectFileView({
   const reader = isFerretsFileReader(provided) ? provided : undefined;
   const projectHref = projectPath(daemon, project.id);
   const repository = repositoryOf(project, address.path);
-  const active = ferrets.filter(ferret => ferret.state !== 'stopped');
   return (
     <div className="grid gap-sm" data-project-file={address.path}>
       <div className="flex flex-wrap items-center justify-between gap-xs">
@@ -79,10 +75,9 @@ export function ProjectFileView({
           onSelect: selection => onNavigate(fileHref(projectHref, address.path, selection)),
           renderAsk: about => (
             <AskFerretMenu
-              client={client}
               daemon={daemon}
               folder={project.path}
-              ferrets={active}
+              ferrets={ferrets}
               about={about}
               onNavigate={onNavigate}
             />

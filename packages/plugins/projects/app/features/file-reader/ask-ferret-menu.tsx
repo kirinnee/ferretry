@@ -1,51 +1,79 @@
-import { daemonOfClient } from '@ferretry/app';
+import { useAppHook } from '@ferretry/app';
+import { ContextMenu, type ContextMenuItem, type MenuAnchor, useInputModality } from '@ferretry/app/ui';
 import { newFerretHandoff, type FerretsFileAbout } from '@ferretry/core-ferrets/contract';
+import { CONVERSATION_KEEP_WORDS_HOOK, CONVERSATION_PROVIDED_APP_HOOKS } from '@ferretry/plugin-conversation/contract';
 import { MessageSquareQuote } from 'lucide-react';
-import { useState } from 'react';
-import type { ProjectsClient } from '../../lib/client.ts';
+import { useRef, useState } from 'react';
 import type { FerretRow } from '../../lib/ferrets.ts';
 import { ferretPath } from '../../lib/paths.ts';
 import { startFerretHref } from '../../lib/start-href.ts';
-import { askWords, putWordsInBox } from './ask-words.ts';
+import { askWords } from './ask-words.ts';
 
 const STATE_WORDS: Readonly<Record<FerretRow['state'], string>> = {
-  starting: 'starting',
-  working: 'working',
-  idle: 'waiting',
-  stopped: 'stopped',
+  starting: 'Starting',
+  working: 'Working',
+  idle: 'Waiting for you',
+  stopped: 'Stopped',
+};
+
+/** Said on a ferret's row when no Conversation on this machine can put words in its box. */
+export const NO_BOX_WORDS = 'Needs Conversation on this machine';
+
+/** Running ferrets first (the order they came in), stopped ones after them behind a "Stopped" heading. */
+export const askMenuItems = (
+  ferrets: readonly FerretRow[],
+  choose: (ferret: FerretRow) => void,
+  chooseNew: () => void,
+  canPut: boolean,
+): readonly ContextMenuItem[] => {
+  const live = ferrets.filter(ferret => ferret.state !== 'stopped');
+  const stopped = ferrets.filter(ferret => ferret.state === 'stopped');
+  const row = (ferret: FerretRow, heading?: string): ContextMenuItem => ({
+    key: ferret.id,
+    label: ferret.name,
+    hint: canPut ? STATE_WORDS[ferret.state] : NO_BOX_WORDS,
+    disabled: !canPut,
+    onSelect: () => choose(ferret),
+    ...(heading === undefined ? {} : { heading, separatorBefore: true }),
+  });
+  return [
+    ...live.map(ferret => row(ferret)),
+    ...stopped.map((ferret, index) => row(ferret, index === 0 ? 'Stopped' : undefined)),
+    { key: '', label: 'A new ferret', separatorBefore: live.length + stopped.length > 0, onSelect: chooseNew },
+  ];
 };
 
 /**
- * "ASK A FERRET ABOUT THIS": the list of this project's ferrets, by name and state (it always opens, also with one ferret, and
- * ends with "A new ferret"). Choosing one opens ITS chat with the path (and the marked or selected lines as `> ` lines) in its
- * message box; "A new ferret" opens New ferret with the same words in its "what to do" box. NOTHING is sent.
+ * "ASK A FERRET ABOUT THIS": the app's own menu (Escape, arrows, a height that fits the screen) listing this project's ferrets, running
+ * ones first, and ending with "A new ferret" (it always opens, also with one ferret). Choosing a ferret opens ITS chat with the path (and
+ * the marked or selected lines as `> ` lines) put after the words already in its box, through Conversation's `conversation.keep-words`,
+ * which keeps them until the box has read its saved draft; "A new ferret" opens New ferret with the same words. NOTHING is sent.
  */
 export function AskFerretMenu({
-  client,
   daemon,
   folder,
   ferrets,
   about,
   onNavigate,
 }: {
-  readonly client: ProjectsClient;
   readonly daemon: string;
   readonly folder: string;
   readonly ferrets: readonly FerretRow[];
   readonly about: () => FerretsFileAbout;
   readonly onNavigate: (to: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   // The words are read when the menu OPENS, while the person's selection still stands (a press elsewhere would clear it).
   const [words, setWords] = useState('');
-  const daemonId = daemonOfClient(client);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const { touchAffected } = useInputModality();
+  const provided = useAppHook(daemon, CONVERSATION_KEEP_WORDS_HOOK);
+  const keeper = CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_KEEP_WORDS_HOOK](provided) ? provided : undefined;
   const choose = (ferret: FerretRow): void => {
-    setOpen(false);
-    if (daemonId !== undefined) putWordsInBox(daemonId, ferret.id, words);
+    keeper?.keep(ferret.id, words);
     onNavigate(ferretPath(daemon, ferret.id));
   };
   const chooseNew = (): void => {
-    setOpen(false);
     newFerretHandoff.give(daemon, words);
     onNavigate(startFerretHref(daemon, folder));
   };
@@ -55,49 +83,27 @@ export function AskFerretMenu({
         type="button"
         className="kt-btn kt-btn--sm"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={anchor !== null}
+        ref={trigger}
         onMouseDown={event => event.preventDefault()}
         onClick={() => {
-          if (!open) setWords(askWords(about()));
-          setOpen(!open);
+          const rect = trigger.current?.getBoundingClientRect();
+          setWords(askWords(about()));
+          setAnchor({ x: rect?.left ?? 0, y: rect?.bottom ?? 0, end: rect?.right ?? 0 });
         }}
       >
         <MessageSquareQuote size={13} aria-hidden="true" />
         Ask a ferret about this
       </button>
-      {open && (
-        <div
-          className="kt-panel absolute right-0 z-10 m-0 mt-1 grid min-w-48 list-none gap-0 p-1"
-          role="menu"
-          aria-label="Ask a ferret about this"
-        >
-          {ferrets.map(ferret => (
-            <div key={ferret.id} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                className="flex min-h-control w-full items-center justify-between gap-sm rounded-control px-xs text-left hover:bg-surface-2"
-                onClick={() => choose(ferret)}
-                data-ask-ferret-row={ferret.id}
-              >
-                <span className="min-w-0 truncate text-ui">{ferret.name}</span>
-                <span className="text-2xs text-muted">{STATE_WORDS[ferret.state]}</span>
-              </button>
-            </div>
-          ))}
-          <div role="none">
-            <button
-              type="button"
-              role="menuitem"
-              className="flex min-h-control w-full items-center rounded-control px-xs text-left text-ui hover:bg-surface-2"
-              onClick={chooseNew}
-              data-ask-ferret-new=""
-            >
-              A new ferret
-            </button>
-          </div>
-        </div>
-      )}
+      <ContextMenu
+        open={anchor !== null}
+        anchor={anchor ?? { x: 0, y: 0 }}
+        ariaLabel="Ask a ferret about this"
+        items={askMenuItems(ferrets, choose, chooseNew, keeper !== undefined)}
+        onClose={() => setAnchor(null)}
+        touch={touchAffected}
+        triggerRef={trigger}
+      />
     </span>
   );
 }
