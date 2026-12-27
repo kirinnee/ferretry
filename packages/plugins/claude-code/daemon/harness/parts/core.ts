@@ -64,7 +64,7 @@ export interface ClaudeHarnessDeps {
 }
 
 /** One copy `importConversation` made: its name in the pool, and the size and time it had then (another write to it makes it somebody's own). */
-export interface ImportedCopy {
+interface ImportedCopy {
   readonly relative: string;
   readonly size: number;
   readonly modified: string;
