@@ -731,7 +731,9 @@ export function AgentsPage({
     // A failed tool the person left out is not done: it stays off this page.
     ...(afterRead
       ? asked
-          .filter(key => !progressItems.some(item => item.harness === key) && !watch.own.has(key) && !left.includes(key))
+          .filter(
+            key => !progressItems.some(item => item.harness === key) && !watch.own.has(key) && !left.includes(key),
+          )
           .map((key): InstallRow => ({ key, label: harnessLabel(installed, key), stage: 'done' }))
       : []),
   ];

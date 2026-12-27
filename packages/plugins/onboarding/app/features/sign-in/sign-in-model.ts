@@ -244,7 +244,9 @@ export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-
 export const missingLine = (rows: readonly SignInRow[]): string => {
   if (nextIsDark(rows)) return holdWords(rows).replace(/, or press Skip for now\.$/u, '.');
   // Only a tool that is here and waits for its sign-in can wait: one not installed, or still being checked, is not said (the foot already says "later in Settings").
-  const open = rows.filter(row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking');
+  const open = rows.filter(
+    row => needsLogin(row) && row.notHere !== true && row.state.kind !== 'missing' && row.state.kind !== 'checking',
+  );
   return open.length === 0 ? '' : `${namesOf(open)} can wait.`;
 };
 
