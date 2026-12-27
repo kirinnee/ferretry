@@ -772,6 +772,22 @@ describe('the sign-in card: one card walked from the first step to the Save ques
     expect(focused()).toBe('password');
   });
 
+  it('should not keep "Emptied because" over to the next step', async () => {
+    const { root, again } = await card(at(1, { phase: 'ask', steps: [step('username', 'now')] }, ['username']));
+    await typeInto(q(root, 'input[data-input-field="username"]'), 'ada@example.com');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    try {
+      await interact(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState');
+    }
+    expect(has(root, '[data-sign-in-emptied]')).toBe(true);
+    await again(at(2, { phase: 'ask', steps: [step('username', 'done'), step('password', 'now')] }, ['password']));
+    expect(has(root, '[data-sign-in-emptied]')).toBe(false);
+  });
+
   it('should send where the code came from with "Not now" too, when one is chosen', async () => {
     const { root, calls } = await card(saving({ askCodeFrom: true }), {
       answer: route => (route === SAVE_ROUTE ? { saved: false, sentence: 'Nothing was saved.' } : undefined),
