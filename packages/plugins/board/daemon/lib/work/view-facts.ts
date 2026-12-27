@@ -52,6 +52,8 @@ export const workViewFacts = (
   const world = openNonCardBlocks(task);
   // A task that only waits for the owner reads "needs you" and never "blocked": what holds it back is him, not something that is stuck.
   const ownerBlock = world.some(block => isOwnerBlock(block));
+  // An owner-action wait is the owner's to do whatever a question says; only decision and approval follow Asks' word.
+  const ownerAction = world.some(block => block.kind === 'owner-action');
   const stuck = world.some(block => !isOwnerBlock(block));
   return {
     lane: workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds: inputs.onRounds }),
@@ -63,7 +65,7 @@ export const workViewFacts = (
         blocked: inputs.blockedBy.length > 0 || stuck,
         dangling: inputs.dangling,
         // Where Asks says whose turn it is, that word stands (a decision whose question lies with the ferret does not say "needs you"); without it, an open ask or an owner wait does.
-        asksOwner: inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock),
+        asksOwner: ownerAction || (inputs.ownerWaits ?? (inputs.openAsks.length > 0 || ownerBlock)),
         review: inputs.review,
       }),
     ],
