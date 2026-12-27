@@ -493,6 +493,20 @@ describe('GET /v1/pulls/for-ferret/:ferret', () => {
       expect(await ask(undefined)).toMatchObject({ why: 'no-repo', message: FERRET_PULL_WORDS['no-repo'] });
     });
 
+    test('an inner repository that is detached has no branch: the one of the ferret’s own folder is never lent to it', async () => {
+      const github = new FakeGithub();
+      github.rate(5000, NOW_SEC + 3000);
+      seed(github, []);
+      const host = await boot(github, several, '/work/demo', true, { state: 'branch', branch: 'feat/x' });
+      const told = async (query: Record<string, string>) =>
+        FerretPullSchema.parse((await host.request('GET', path('f1'), { query, as: owner() })).json());
+      expect(await told({ folder: '/work/demo/demo' })).toMatchObject({ outcome: 'unavailable', why: 'no-branch' });
+      expect(await told({ folder: '/work/demo/demo', branch: 'feat/x' })).toMatchObject({ number: 9 });
+      const alone = await boot(github, info(), '/work/demo', true, { state: 'branch', branch: 'feat/x' });
+      const own = await alone.request('GET', path('f1'), { query: { folder: '/work/demo' }, as: owner() });
+      expect(FerretPullSchema.parse(own.json())).toMatchObject({ number: 9 });
+    });
+
     test('a neighbour repository of the same project is not lent: only what lies in its own folder counts', async () => {
       expect(await ask('/work/demo/tool', [several], '/work/demo/demo')).toMatchObject({ repo: { name: 'demo' } });
       for (const [folder, inside] of [
