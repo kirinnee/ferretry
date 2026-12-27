@@ -228,7 +228,14 @@ function ReadyTopic({
       >
         {page === undefined ? null : (
           <div className="fy-topic__page" data-page-open={page.id}>
-            <TopicTabBody docKey={`topic:${topic.id}`} key={page.id} tab={page} tabs={pages} />
+            <TopicTabBody
+              daemon={daemon}
+              docKey={`topic:${topic.id}`}
+              key={page.id}
+              lead={topic.lead}
+              tab={page}
+              tabs={pages}
+            />
           </div>
         )}
         {Body === undefined ? null : <Body key={builtIn} {...place} />}

@@ -35,7 +35,7 @@ describe('attachment delivery', () => {
     ).equal(
       'see these\n\nAttached files — open them from these paths:\n' +
         '- /state/attachments/d/s/att_1/shot.png (image/png)\n' +
-        '- /state/attachments/d/s/att_2/note.m4a (audio/mp4)',
+        '- /state/attachments/d/s/att_2/note.m4a (audio/mp4) — You cannot look at this kind directly. Use a program on this computer to read it.',
     );
   });
 });

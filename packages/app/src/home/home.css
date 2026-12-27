@@ -101,6 +101,10 @@
   gap: 2px 16px;
   padding-block: 2px 12px;
 }
+/* A phone draws the page name in its title bar: the h1 is then out of the grid, and the empty first column would keep 16 px before "New ferret". */
+.fy-home__head:has(> [data-phone-title-duplicate]) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .fy-home__head > .fy-home__say {
   grid-column: 1 / -1;
 }

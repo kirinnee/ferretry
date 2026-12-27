@@ -198,6 +198,8 @@ interface ResolvedAgentReference extends AgentReference {
 export interface ResolvedSurfaceReference extends SurfaceReference {
   readonly daemonId: DaemonId;
   readonly sessionId: string;
+  /** What the chip says instead of the token: a stored file's own NAME (`%attachment:` keys carry a long id). Plain text, never an address. */
+  readonly label?: string;
 }
 
 export type ResolvedReference =
@@ -520,6 +522,8 @@ interface ResolvedSurface {
   readonly sessionId: string;
   readonly surface: SurfaceKind;
   readonly key: string;
+  /** The thing's own name, shown on the chip in place of the token (an attachment's file name). */
+  readonly label?: string;
 }
 
 /**
@@ -638,6 +642,14 @@ function resolvedProject(value: ProjectProof | null | undefined): ResolvedProjec
  * neighbouring surface is the exact bug this family exists to prevent, and it
  * would otherwise be invisible — the link would open a real terminal.
  */
+/** A label a chip may show: plain text of at most 255 characters with no control characters; anything else is no label. */
+function chipLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused here
+  const text = value.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim();
+  return text === '' ? undefined : text.slice(0, 255);
+}
+
 function resolvedSurface(
   asked: SurfaceReference,
   value: SurfaceProof | null | undefined,
@@ -652,6 +664,7 @@ function resolvedSurface(
     sessionId: value.sessionId,
     surface: value.surface,
     key: value.key,
+    ...(chipLabel(value.label) === undefined ? {} : { label: chipLabel(value.label) as string }),
   };
   return validSurfaceReference(resolved) ? resolved : null;
 }
@@ -954,15 +967,25 @@ export function referenceTitle(reference: ResolvedReference): string {
         ? `Open project ${PROJECT_SIGIL}${reference.handle} (archived)`
         : `Open project ${PROJECT_SIGIL}${reference.handle}`;
     case 'surface':
+      // A proved file has its own name: a screen reader reads that, never a long id.
+      if (reference.label !== undefined) return `Open ${reference.label}`;
       return `Open this session's ${reference.surface} ${reference.key}`;
     case 'skill':
       return `Open the /${reference.name} skill`;
   }
 }
 
+/** What a tombstone SAYS: a file its name (the token carries a digit run of its id), anything else the token as written. */
+export function closedSurfaceText(reference: SurfaceReference, raw: string): string {
+  if (reference.surface !== 'attachment') return raw;
+  const name = reference.key.slice(reference.key.indexOf('/') + 1);
+  return name === '' ? raw : name;
+}
+
 /** The tombstone's own hover text. It names the SESSION, because that is the
  *  scope in which the surface no longer exists. */
 function closedSurfaceTitle(reference: SurfaceReference): string {
+  if (reference.surface === 'attachment') return 'This file is not on this computer';
   return `This ${reference.surface} (${reference.key}) is no longer open in this session`;
 }
 
@@ -1096,7 +1119,7 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
             title: closedSurfaceTitle(match.reference),
           },
         },
-        children: [{ type: 'text', value: match.raw }],
+        children: [{ type: 'text', value: closedSurfaceText(match.reference, match.raw) }],
       });
       cursor = match.end;
       changed = true;
@@ -1114,7 +1137,13 @@ function linkifyText(value: string, resolvers: ReferenceResolvers, alignment: So
           ...(resolved.kind === 'project' && resolved.archived ? { [REFERENCE_ARCHIVED_ATTRIBUTE]: '' } : {}),
         },
       },
-      children: [{ type: 'text', value: match.raw }],
+      // A proved surface may carry its own name (a file's), shown instead of the token with its long id.
+      children: [
+        {
+          type: 'text',
+          value: resolved.kind === 'surface' && resolved.label !== undefined ? resolved.label : match.raw,
+        },
+      ],
     });
     cursor = match.end;
     changed = true;
