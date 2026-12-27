@@ -3217,7 +3217,8 @@ through `FY_USAGE_PROBE_ORIGIN` — a server on this machine; any other origin i
 **The person's own terminal sign-in** (`store: host`) gets the same one read, by the owner's decision of 2026-12-23 ("Yes, only for that"),
 when a person presses Check now or finishes a sign-in, and when a login file appears, that one at most once in 10 minutes for
 each tool, because a ferret can write a file too. Never on a timer, a list read or a start; a ferret's own Check now is refused. The kernel lets
-Logins open exactly two files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and follows no link. The file is read and its
+Logins open exactly two sign-in files, `~/.claude/.credentials.json` and `~/.codex/auth.json`, and beside them only Claude Code's account
+file `~/.claude.json`, from which two ids (the account's and its organisation's, never a token) are taken when a conversation is continued on this sign-in; it follows no link. The file is read and its
 token used and dropped inside ONE function on the main thread (`host-sign-in-usage.ts`), not on the worker, whose protocol is kept
 without any field a sign-in could travel in; only percentages, reset times and the instant come back, no digest. Nothing is ever renewed or written there, and an
 expired sign-in sends no request. A Mac's keychain is not opened for it.

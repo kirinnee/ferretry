@@ -19,7 +19,7 @@ const SERVED = {
   draftPart: ['replyDraft'],
   followedPart: ['followConversation', 'followedConversation'],
   forkPart: ['fork'],
-  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation'],
+  historyPart: ['conversations', 'hasConversation', 'historySources', 'importConversation', 'takeBackImport'],
   homePart: ['homeFor', 'prepareHome'],
   identityPart: ['accepts', 'facts', 'key', 'sendNow', 'turnStop'],
   launchSettingsPart: ['launchSettings'],
@@ -51,7 +51,7 @@ const NOT_SERVED = [
   'directSwitch',
 ] as const satisfies readonly (keyof Harness)[];
 
-const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
+const core = { deps: {} as never, delivered: new Set<string>(), imported: new Map() } satisfies ClaudeCore;
 
 describe('the Claude harness parts', () => {
   it('serves each member from exactly one part', () => {
@@ -117,6 +117,7 @@ describe('the Claude harness parts', () => {
       stagesRelaunch: true,
       stop: true,
       subscriptionRefusal: true,
+      takeBackImport: true,
       loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,
