@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { headerProblem } from '../../../../daemon/lib/topics/header-limit.ts';
 
 /**
- * The limit of a header: the one-line words a reader scans before opening anything (a topic's `premise` and `context`, an item's
- * `about`). The check is pure; the topic routes call it for a write a FERRET sends. Every sentence it returns is pinned here, because
+ * The limit of a header: the one-line words a reader scans before opening anything (a topic's `premise`, an item's `about`),
+ * and of a topic's `context`: 2 to 3 short sentences. The check is pure; the topic routes call it for a write a FERRET sends. Every sentence it returns is pinned here, because
  * a ferret reads it once and must know what to do without another try.
  */
 const text = (size: number): string => 'x'.repeat(size);
@@ -19,8 +19,14 @@ describe('the limit of a header', () => {
     expect(headerProblem({ premise: text(412) })).toBe(
       'premise is 412 characters: a header of one short line (160 at most); put the rest on a page (tabs)',
     );
-    expect(headerProblem({ context: text(300) })).toBe(
-      'context is 300 characters: a header of one short line (160 at most); put the rest on a page (tabs)',
+  });
+
+  test('a topic’s context has 2 to 3 short sentences: 320 characters, on more than one line if it likes', () => {
+    expect(headerProblem({ context: text(320) })).toBeUndefined();
+    expect(headerProblem({ context: 'The fence fell.\nA new one is being built.' })).toBeUndefined();
+    expect(headerProblem({ context: `  ${text(320)}\n` })).toBeUndefined();
+    expect(headerProblem({ context: text(412) })).toBe(
+      'context is 412 characters: 2 to 3 short sentences (320 at most); put the rest on a page (tabs)',
     );
   });
 
@@ -31,15 +37,16 @@ describe('the limit of a header', () => {
   });
 
   test('names EVERY part that is too long in the one sentence, never the first only', () => {
-    const both = headerProblem({ premise: text(412), context: text(300) }) ?? '';
+    const both = headerProblem({ premise: text(412), context: text(400) }) ?? '';
     expect(both).toContain('premise is 412 characters');
-    expect(both).toContain('context is 300 characters');
+    expect(both).toContain('context is 400 characters');
     expect(both).toContain('160 at most');
+    expect(both).toContain('320 at most');
     // One sentence: no full stop but the last character's, and no line break.
     expect(both).not.toMatch(/[.\n]/u);
     // A part that is fine is not named.
-    const one = headerProblem({ premise: 'Short.', context: text(300) }) ?? '';
-    expect(one).toContain('context is 300 characters');
+    const one = headerProblem({ premise: 'Short.', context: text(400) }) ?? '';
+    expect(one).toContain('context is 400 characters');
     expect(one).not.toContain('premise');
   });
 
@@ -58,8 +65,8 @@ describe('the limit of a header', () => {
     expect(headerProblem({ premise: 'First line.\nSecond line.' })).toBe(
       'premise is 2 lines: a header of one short line (160 at most); put the rest on a page (tabs)',
     );
-    expect(headerProblem({ context: `${text(200)}\nmore` })).toBe(
-      'context is 205 characters on 2 lines: a header of one short line (160 at most); put the rest on a page (tabs)',
+    expect(headerProblem({ premise: `${text(200)}\nmore` })).toBe(
+      'premise is 205 characters on 2 lines: a header of one short line (160 at most); put the rest on a page (tabs)',
     );
   });
 

@@ -1,0 +1,84 @@
+/**
+ * What `fy agenda guide` prints: how to write a context and a page for the owner. It is read when a ferret writes one, never at its start
+ * (`plugins/agenda/instructions/agenda.md` names the command), so it may be longer than a start text.
+ */
+export const WRITING_GUIDE = `# Writing for the owner
+
+They read it cold, often on a phone, days later, with other work in their head. Nothing you know from this chat is known to them.
+
+## The fields of an item
+
+Each field stands by itself, in its own colour, in this order and with this name:
+
+- \`need\`, "What I need from you": the one thing they do now. It is always there.
+- \`about\`, "What this is about": their wish, in one short line.
+- \`basis\`, "Based on": what your answer or your pick rests on.
+- \`context\`, "Context": what somebody has to know first who knows nothing of it.
+- \`where\`, "Where we are": the answer, or how far it is.
+- \`after\`, "What happens after your answer": one sentence, what you do the moment they answer.
+
+The first tab stands open under these fields, without a press: put the one they need most there. No tab says again what a field says.
+
+## The context of an item
+
+For somebody who knows nothing of it. 2 to 5 short sentences, at most 600 characters, in this order:
+
+1. What this thing is, and what it is for.
+2. What happened until now.
+3. Why it comes up now.
+
+Bad, only you understand it:
+  context: "P95 in r3 is still over the gate, B did not help."
+
+Good, anybody can answer after it:
+  context: "Your shop page shows the opening hours and a map. On phones it takes six seconds to open, and you wanted two. Smaller pictures brought it to three. Only the map is left, and it can only get faster by showing less."
+
+- Every name, short form and number says what it is, or stays out.
+- It does not repeat the question or the answer.
+- Test: could a friend who has never seen this project answer now?
+
+## A page: a tab of an item, or a page of a topic
+
+Bad, says nothing:
+  Title "Analysis". "We looked at several options and there are trade-offs."
+
+Good, says it all:
+  Title "What makes it slow". "The map takes half of the time. Without it the page opens in 1.5 seconds, with a picture of the map in 1.8. My pick: the picture."
+
+- **The answer first.** The first two lines say what it comes to. The reasons come after.
+- **One page, one purpose.** Its title says which: "Costs", "How it works". Never "Details" or "Notes".
+- **Headings that say something.** "The map takes half of the time", not "Analysis". Somebody who reads only the headings knows the result.
+- **Short parts.** One idea in a line, 2 to 4 lines in a paragraph.
+- **Nothing twice.** What stands on another page is named there, not copied.
+- **Old text goes out.** Rewrite the page as it is true today. No "update:" under the old words.
+
+The \`context\` of a topic follows the rules above, in 2 to 3 short sentences (at most 320 characters): what it is and why it is there. The news stands on the first page.
+
+A topic is one report, for somebody who opens it today. When the state really changes, read all of its pages, then write the whole anew:
+
+1. What is true now comes first, on the first page (\`type: status\`). Its first sentence says where it stands, in at most 90 characters: the list of topics shows exactly that, and cuts what is longer.
+2. Two places that say the same become one.
+3. What is settled becomes one line, or goes out.
+4. Pages stand in the order of what matters now. A page with two lines left goes into another.
+5. What the owner decided, and their own words, may move to another place. They never go out.
+
+What goes where:
+
+- In the item itself: what they need to answer now. Never "see the tab" for the one thing that decides it.
+- In a tab of the item: what they may want to look up before they answer, like the comparison or the numbers.
+- On a page of a topic: what stays true after this question is answered.
+
+Pick the form that is quickest to read:
+
+- Two or more things compared on the same points: a table, at most 4 columns, and 3 when the cells hold words (a phone is narrow).
+- Steps in order: a numbered list.
+- Who talks to whom, or what leads to what: a \`mermaid\` fence, top to bottom, at most about 8 boxes.
+- Folders and files: a \`filetree\` fence. Commands and what they print: a \`terminal\` fence.
+- One fact: a sentence. No picture, no table.
+
+How to write each fence: \`fy render guide <name>\`.
+
+## Before you send
+
+Read it once as somebody who was never here. Take out every line that does not help them to understand or to decide.
+`;
