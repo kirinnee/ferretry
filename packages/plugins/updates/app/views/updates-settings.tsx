@@ -103,7 +103,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         door={door}
         note={note}
         readError={readError}
-        copies={view.previewBehind === undefined ? null : <OlderCopies client={client} />}
+        copies={<OlderCopies client={client} />}
         onStart={(target, when) => void start(target, when)}
         onAutoInstall={next => void setAutoInstall(next)}
       />
