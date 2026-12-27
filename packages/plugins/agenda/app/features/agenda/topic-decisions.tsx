@@ -14,7 +14,8 @@
  */
 
 import { type AgendaSummaryRead, isTold, type MoreOpen } from '@ferretry/core-asks/contract/v2';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Clock } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
@@ -174,9 +175,34 @@ function Decision({
   const guarded = offered.find(choice => choice.key === read?.request?.match?.yes);
   /** Change on the Board's plan question needs the owner's words: a row never sends it, it opens the item (where the box is). */
   const wordy = offered.find(choice => asksForWords({ raiser }, choice.key));
-  const choices = offered.filter(choice => choice !== guarded && choice !== wordy);
+  const pickable = offered.filter(choice => choice !== guarded && choice !== wordy);
+  /** Later is a small clock beside the age, never a big button among the answers: the row holds ANSWERS only. */
+  const later = pickable.find(choice => choice.reply.type === 'later');
+  const choices = pickable.filter(choice => choice !== later);
+  const answerRow = useRef<HTMLDivElement>(null);
+  const [stacked, setStacked] = useState(false);
+  // An answer of more than two lines puts them all under each other: measured side by side (what two lines clip, hides).
+  useLayoutEffect(() => {
+    const row = answerRow.current;
+    if (row === null) return;
+    const measure = (): void => {
+      row.removeAttribute('data-stack');
+      // More than three answers always stand under each other; with fewer, a label of more than two lines does it too.
+      const over =
+        choices.length > 3 ||
+        [...row.querySelectorAll<HTMLElement>('.fy-topic__answer-label')].some(
+          label => label.scrollHeight > label.clientHeight + 1,
+        );
+      setStacked(over);
+      if (over) row.setAttribute('data-stack', '');
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(row.parentElement ?? row);
+    return () => watch.disconnect();
+  });
   const press = async (key: string): Promise<void> => {
-    const choice = choices.find(each => each.key === key);
+    const choice = pickable.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
     pressing.current = true;
     setPhase({ kind: 'sending', key });
@@ -207,7 +233,23 @@ function Decision({
     <li className="fy-topic__decision kt-panel" data-agenda={summary.id} data-urgency={summary.urgency}>
       <div className="fy-topic__decision-head">
         <h3 className="fy-topic__decision-title">{summary.title}</h3>
-        <span className="fy-topic__muted">{askAge(summary.at)}</span>
+        <span className="fy-topic__decision-side">
+          <span className="fy-topic__muted">{askAge(summary.at)}</span>
+          {later === undefined ? null : (
+            <Button
+              aria-label="Later"
+              busy={phase.kind === 'sending' && phase.key === later.key}
+              className="fy-topic__later"
+              data-decision-later=""
+              disabled={away || phase.kind === 'sending' || phase.kind === 'sent'}
+              onClick={() => void press(later.key)}
+              type="button"
+              variant="quiet"
+            >
+              <Clock aria-hidden="true" size={18} />
+            </Button>
+          )}
+        </span>
       </div>
       {frees === undefined || frees === 0 ? null : (
         <p className="fy-topic__muted" data-frees="">
@@ -295,18 +337,20 @@ function Decision({
           </Button>
         </div>
       ) : null}
-      <div className="fy-topic__answers">
+      <div className="fy-topic__answers" data-stack={stacked ? '' : undefined} ref={answerRow}>
         {choices.map(choice => (
           <Button
             busy={phase.kind === 'sending' && phase.key === choice.key}
+            className="fy-topic__answer"
             data-recommended={choice.recommended ? '' : undefined}
             disabled={away || phase.kind === 'sending' || phase.kind === 'sent'}
             key={choice.key}
             onClick={() => void press(choice.key)}
             type="button"
-            variant={choice.recommended ? 'primary' : 'outline'}
+            variant="primary"
           >
-            {choice.label}
+            <span className="fy-topic__answer-label">{choice.label}</span>
+            {choice.recommended && choices.length > 1 ? <span className="fy-topic__pick">My pick</span> : null}
           </Button>
         ))}
       </div>

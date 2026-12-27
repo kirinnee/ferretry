@@ -3,7 +3,7 @@
 .fy-topic__list {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-sm);
+  gap: 14px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -16,11 +16,15 @@
   padding: var(--gap-sm);
   min-width: 0;
 }
+.fy-topic__decision.kt-panel {
+  gap: 12px;
+  padding: 16px;
+}
 .fy-topic__decision-head {
   display: flex;
   justify-content: space-between;
   gap: var(--gap-sm);
-  align-items: baseline;
+  align-items: center;
 }
 .fy-topic__decision-title {
   font-size: var(--text-md);
@@ -34,19 +38,97 @@
   margin: 0;
 }
 .fy-topic__answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-sm);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.fy-topic__answers:empty {
+  display: none;
+}
+/* One answer: 44 px, all filled ALIKE, words at most two lines. "My pick" is a badge on the upper edge, never another fill. */
+.fy-topic__answers .fy-topic__answer.kt-btn {
+  position: relative;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 5px 12px;
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.25;
+  clip-path: none;
+  overflow: visible;
+  font-size: 15px;
+  font-weight: 700;
+}
+/* ONE single answer is no bar over the whole card: 160 to 240 px, at the start, and it has no badge. */
+.fy-topic__answers:has(> .fy-topic__answer:only-child) {
+  grid-auto-flow: row;
+  grid-auto-columns: minmax(160px, 240px);
+  justify-content: start;
+}
+/* Side by side a label is two lines at most; under each other (data-stack) nothing is cut: the whole label is read before a press. */
+.fy-topic__answer-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+}
+.fy-topic__answers:not([data-stack]) .fy-topic__answer-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* PLAIN in every look: Paint draws brush marks, its own corners and an inner shade on a filled button (6 class-weights); these have 7. */
+.fy-topic__decision
+  .fy-topic__answers
+  .kt-btn.fy-topic__answer:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+  background-image: none;
+  border-radius: 12px;
+}
+.fy-topic__decision
+  .fy-topic__answers
+  .kt-btn.fy-topic__answer:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:focus-visible):not(
+    :active
+  ) {
+  box-shadow: none;
+}
+.kt-btn.fy-topic__answer::before,
+.kt-btn.fy-topic__answer::after {
+  content: none;
+}
+/* "My pick": on the upper edge, 9 px over it, on the surface colour with an accent edge, so it costs the words no room. A single answer has none. */
+.fy-topic__pick {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  white-space: nowrap;
 }
 .fy-topic__error {
   color: var(--err);
   font-size: var(--text-sm);
   margin: 0;
 }
-@media (max-width: 640px) {
-  .fy-topic__answers .kt-btn {
-    flex: 1 1 100%;
-    min-height: var(--control-h);
+/* Where the answers do not fit side by side (a phone, a narrow panel: the PAGE's own width), they stand under each other. */
+@container topic (max-width: 520px) {
+  .fy-topic__answers {
+    grid-auto-flow: row;
+    grid-auto-columns: auto;
+    gap: 11px;
+  }
+  .fy-topic__decision.kt-panel {
+    padding: 14px;
   }
 }
 /* A task's title in the Log opens that task: a tap target of the floor's height (the phone's 44 px; no change where the floor is 0). */
@@ -59,4 +141,29 @@
   display: flex;
   flex-direction: column;
   gap: var(--gap-md);
+}
+/* An answer of more than two lines puts them all under each other, 11 px between (measured in the page). */
+.fy-topic__answers[data-stack] {
+  grid-auto-flow: row;
+  grid-auto-columns: auto;
+  gap: 11px;
+}
+.fy-topic__answers {
+  padding-top: 9px;
+}
+/* The age and, beside it, Later as a small clock: the row of answers holds answers only. */
+.fy-topic__decision-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.kt-btn.fy-topic__later {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-block: -12px;
+  margin-inline-end: -10px;
+  padding: 0;
+  justify-content: center;
 }

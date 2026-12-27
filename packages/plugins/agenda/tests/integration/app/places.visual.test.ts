@@ -543,6 +543,165 @@ for (const [width, wide, column] of [
     }),
   );
 
+/**
+ * A TOPIC'S DECISIONS TAB AND ITS "WHAT CHANGED" LINE (point 8): air between the parts (18 px, 14 on a phone and in a narrow panel: the PAGE'S
+ * own width, never the window's), a calm card for each decision, its answers in equal parts 44 px high and filled alike with "My pick" as a badge on
+ * the edge and no second fill, and a quiet line that folds open. The numbers are the drawing's (`draw.css`, "8. THE TOPIC").
+ */
+const topicLook = (page: import('playwright-core').Page) =>
+  page.evaluate(() => {
+    const px = (value: string): number => Number.parseFloat(value);
+    const box = (node: Element) => node.getBoundingClientRect();
+    const page = getComputedStyle(document.querySelector('.fy-topic') as Element);
+    const cards = [...document.querySelectorAll<HTMLElement>('.fy-topic__decision')];
+    const card = getComputedStyle(cards[0] as Element);
+    const answers = [...(cards[0] as HTMLElement).querySelectorAll<HTMLElement>('.fy-topic__answers .kt-btn')];
+    const rects = answers.map(each => box(each));
+    const fills = answers.map(each => getComputedStyle(each).backgroundColor);
+    const pick = answers.find(each => each.hasAttribute('data-recommended')) as HTMLElement;
+    const badgeBox = pick.querySelector('.fy-topic__pick') as HTMLElement;
+    const badge = getComputedStyle(badgeBox);
+    const line = document.querySelector<HTMLElement>('[data-what-changed] button') as HTMLElement;
+    const lineStyle = getComputedStyle(line);
+    return {
+      gap: px(page.rowGap),
+      padding: [px(page.paddingTop), px(page.paddingRight)],
+      cardPadding: px(card.paddingTop),
+      cardGap: Math.round(box(cards[1] as Element).top - box(cards[0] as Element).bottom),
+      count: answers.length,
+      heights: rects.map(each => Math.round(each.height)),
+      widths: rects.map(each => each.width),
+      sameRow: new Set(rects.map(each => Math.round(each.top))).size === 1,
+      fills: [...new Set(fills)],
+      answerFont: Number.parseFloat(getComputedStyle(answers[0] as Element).fontSize),
+      badge: { text: badgeBox.textContent, above: box(badgeBox).top < box(pick).top - 4 },
+      badgeFill: badge.backgroundColor,
+      later: (() => {
+        const clock = cards[0]?.querySelector<HTMLElement>('[data-decision-later]');
+        return clock == null
+          ? null
+          : {
+              label: clock.getAttribute('aria-label'),
+              w: Math.round(box(clock).width),
+              h: Math.round(box(clock).height),
+              inRow: clock.closest('.fy-topic__answers') !== null,
+            };
+      })(),
+      stackGap: rects.length < 2 ? 0 : Math.round((rects[1] as DOMRect).top - (rects[0] as DOMRect).bottom),
+      lineHeight: Math.round(box(line).height),
+      lineFont: px(lineStyle.fontSize),
+      lineBorder: px(lineStyle.borderTopWidth),
+      lineText: line.textContent,
+      expanded: line.getAttribute('aria-expanded'),
+      sideways: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+const topicQuery = 'theme=watercolour-dark&style=paint&topic=1';
+for (const [width, panel, gap, padding, stacked] of [
+  [390, '', 14, [14, 14], true],
+  [1280, '', 18, [20, 24], false],
+  [1280, '&panel=1', 14, [14, 14], true],
+] as const)
+  check(
+    `a topic's Decisions tab has its air and calm cards at ${width}${panel === '' ? '' : ' in a 400 px panel'}`,
+    () =>
+      scene.open({ width, height: 844, scheme: 'dark' }, async (page, run) => {
+        await run.goto(`/?${topicQuery}${panel}`);
+        await page
+          .waitForSelector('.fy-topic__decision .fy-topic__answers .kt-btn', { timeout: 15_000 })
+          .catch(async () => {
+            throw new Error(
+              `the topic drew no answers: ${(await page.textContent('body'))?.slice(0, 500)} ${run.errors.join(' | ')}`,
+            );
+          });
+        await page.waitForSelector('[data-what-changed] button');
+        await settled(page);
+        const look = await topicLook(page);
+        expect(look.gap, 'the parts are this far apart').toBe(gap);
+        expect(look.padding, 'the room round the page').toEqual([...padding]);
+        expect(look.cardPadding, 'inside a card').toBe(stacked ? 14 : 16);
+        expect(look.cardGap, 'between two cards').toBe(14);
+        expect(look.count).toBe(3);
+        expect(Math.min(...look.heights), 'every answer is at least 44 px').toBeGreaterThanOrEqual(44);
+        expect(Math.max(...look.widths) - Math.min(...look.widths), 'equal parts').toBeLessThanOrEqual(1);
+        expect(look.sameRow, 'side by side, or each on its own line when they do not fit').toBe(!stacked);
+        expect(look.later, 'Later is a small clock of 44 px, named, outside the answers').toEqual({
+          label: 'Later',
+          w: 44,
+          h: 44,
+          inRow: false,
+        });
+        if (stacked) expect(look.stackGap, 'under each other, 11 px between').toBe(11);
+        expect(look.answerFont, 'the words of an answer are 15 px').toBeGreaterThanOrEqual(15);
+        expect(look.fills, 'all filled alike: the pick is a badge, not another fill').toHaveLength(1);
+        expect(look.badge.text).toBe('My pick');
+        expect(look.badge.above, 'the badge sits on the upper edge').toBe(true);
+        expect(look.lineBorder, 'What changed has no border').toBe(0);
+        expect(look.lineFont).toBe(13);
+        expect(look.lineHeight, 'a finger fits').toBeGreaterThanOrEqual(44);
+        expect(look.lineText).toMatch(/^What changed since /u);
+        expect(look.expanded, 'closed at first').toBe('false');
+        // a keyboard finds it, and it says so when it opens
+        await page.focus('[data-what-changed] button');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#changes-A40:not([hidden]) .fy-changes__empty');
+        expect(await page.getAttribute('[data-what-changed] button', 'aria-expanded')).toBe('true');
+        await settled(page);
+        await run.shot(page, `topic-decisions-${width}${panel === '' ? '' : '-panel'}-dark`);
+        if (width === 390) {
+          await page.setViewportSize({ width: 344, height: 844 });
+          await settled(page);
+          expect((await topicLook(page)).sideways, 'nothing scrolls sideways at 344').toBe(false);
+        }
+        expect(run.errors).toEqual([]);
+      }),
+  );
+
+/** Answers that cannot be read are the worst fault of a decision: twelve of 120 characters, and three of which one is long, stand under each other and whole. */
+check(
+  'a topic card with many or long answers: under each other, whole, none over another, no badge on a single one, at 1280',
+  () =>
+    scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
+      await run.goto(`/?${topicQuery}&long=1`);
+      await page.waitForSelector('[data-agenda="A73"] .fy-topic__answers .kt-btn', { timeout: 15_000 });
+      await settled(page);
+      const cards = await page.evaluate(() =>
+        ['A71', 'A73', 'A74', 'A75'].map(id => {
+          const card = document.querySelector(`[data-agenda="${id}"]`) as HTMLElement;
+          const answers = [...card.querySelectorAll<HTMLElement>('.fy-topic__answers .kt-btn')];
+          const rects = answers.map(each => each.getBoundingClientRect());
+          const labels = answers.map(each => each.querySelector<HTMLElement>('.fy-topic__answer-label') as HTMLElement);
+          return {
+            id,
+            count: answers.length,
+            under: rects.every((rect, at) => at === 0 || rect.top >= (rects[at - 1] as DOMRect).bottom - 0.5),
+            inside: rects.every(rect => rect.right <= card.getBoundingClientRect().right + 0.5 && rect.width > 100),
+            whole: labels.every(label => label.scrollHeight <= label.clientHeight + 1),
+            picks: card.querySelectorAll('.fy-topic__pick').length,
+          };
+        }),
+      );
+      const by = Object.fromEntries(cards.map(card => [card.id, card]));
+      expect(by.A73, 'twelve long answers').toMatchObject({
+        count: 12,
+        under: true,
+        inside: true,
+        whole: true,
+        picks: 1,
+      });
+      expect(by.A74, 'three answers of which one is long').toMatchObject({
+        count: 3,
+        under: true,
+        inside: true,
+        whole: true,
+      });
+      expect(by.A75, 'a single answer has no "My pick"').toMatchObject({ count: 1, picks: 0 });
+      expect(by.A71?.picks, 'side by side there is still one badge').toBe(1);
+      await run.shot(page, 'topic-decisions-long-1280-dark');
+      expect(run.errors).toEqual([]);
+    }),
+);
+
 // A ferret's own item with a page draws the four coloured segments: 8 px between two of them, the name in a 156 px column on a wide page, the words under the
 // name on a phone (also in the cut one), and the answers still in the FIRST SCREEN.
 for (const width of [390, 1280])
