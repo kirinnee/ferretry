@@ -70,6 +70,8 @@ interface Job {
   path?: string;
   progress?: number;
   until?: string;
+  /** GitHub's limit stopped this one: the rest are told that reason. */
+  limited?: boolean;
   endedAt?: number;
   readonly abort: AbortController;
   /** Runs after the job's own end (cancel waits on it). */
@@ -317,9 +319,12 @@ export class CopyService {
         // A refused key or a removed account stops ALL the rest; one failed copy does not.
         if (await this.#one(press, placement, job))
           stopped =
-            job.until === undefined
-              ? { words: GIT_COPY_WORDS.restStopped(press.account.login) }
-              : { words: GIT_COPY_WORDS.restLimit(press.account.login), until: job.until };
+            job.limited === true
+              ? {
+                  words: GIT_COPY_WORDS.restLimit(press.account.login),
+                  ...(job.until === undefined ? {} : { until: job.until }),
+                }
+              : { words: GIT_COPY_WORDS.restStopped(press.account.login) };
       } catch {
         this.#end(job, 'not-copied', 'The copy could not be done.');
       }
@@ -345,6 +350,7 @@ export class CopyService {
       return false;
     }
     if (again.words !== undefined) {
+      if (again.limited === true) job.limited = true;
       this.#end(job, 'not-copied', again.words, undefined, again.until);
       return again.stop;
     }
@@ -429,7 +435,7 @@ export class CopyService {
   async #still(
     account: GitAccount,
     job: Job,
-  ): Promise<{ readonly words?: string; readonly stop: boolean; readonly until?: string }> {
+  ): Promise<{ readonly words?: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean }> {
     let answer: GitApiAnswer;
     try {
       answer = await this.deps.accounts.api(account.id, {
@@ -635,7 +641,7 @@ function refusedBy(
   until: string | undefined,
   remaining: string | undefined,
   reset?: string,
-): { readonly words: string; readonly stop: boolean; readonly until?: string } | undefined {
+): { readonly words: string; readonly stop: boolean; readonly until?: string; readonly limited?: boolean } | undefined {
   if (status === 404 || status === 410 || status === 451)
     return { words: 'This account cannot see that repository any more, so it was not copied.', stop: false };
   if (status === 401)
@@ -646,6 +652,7 @@ function refusedBy(
     return {
       words: `GitHub's limit for @${account.login} is used up, so the repository was not copied. Try again when it opens again.`,
       stop: true,
+      limited: true,
       ...(Number.isFinite(at) ? { until: new Date(at * 1000).toISOString() } : {}),
     };
   }

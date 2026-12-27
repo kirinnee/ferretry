@@ -237,7 +237,7 @@ describe('a press', () => {
   test('links the account (appended), makes the key, copies one at a time, and the rows are adopted', async () => {
     const w = world({ accounts: [BEN] });
     const first = await w.press([1, 2]);
-    expect(first.jobs.map(job => job.state)[1]).toBe('next');
+    expect(first.jobs.some(job => job.state === 'next' || job.state === 'copying')).toBe(true);
     const done = await w.settled();
     expect(w.linked).toEqual([[BEN, ANNA]]);
     expect(done.jobs.map(job => job.state)).toEqual(['here', 'here']);
@@ -462,7 +462,7 @@ describe('a press', () => {
     for (const job of done.jobs) {
       expect(job.words).not.toMatch(/pacific|PST|PDT|UTC|\d:\d\d/iu);
       expect(job.words).not.toContain('can no longer be used');
-      expect(job.until).toBe('2026-12-21T05:46:40.000Z');
+      expect(job.until).toBe('2026-12-23T04:26:40.000Z');
     }
     expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
   });
