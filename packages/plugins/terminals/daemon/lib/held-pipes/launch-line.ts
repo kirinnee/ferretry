@@ -126,7 +126,10 @@ const STOP_BLOCK = [
 /**
  * The ONE watcher beside the blocked holder (a subshell, with its own sleep): every `watcherEveryMs` it looks at the two limits the
  * holder keeps without any daemon. When one is reached it writes the reason, then HUPs its parent (after proving the holder is still
- * its parent) and the holder's trap ends the agent as always. The holder ends it (TERM, which also ends its sleep) when the agent ends.
+ * its parent) and the holder's trap ends the agent as always. The HUP is REPEATED at every look, each time after
+ * proving again that the holder is still its parent, until the holder's own stop ends the watcher (the stop TERMs the watcher first
+ * and ignores any later HUP): a HUP that met the watcher's own exit inside the shell's `wait` was lost once under load, and with it
+ * the only chance to end the agent. The holder ends it (TERM, which also ends its sleep) when the agent ends.
  *
  * It counts its OWN LOOKS and never reads a clock: a computer that slept for a day, or a clock that jumps, changes nothing. "Nobody
  * came" is `seen` unchanged for N looks AND `out.jsonl` unchanged for M looks (N = nobodyAfterMs / watcherEveryMs, M = quietAfterMs /
@@ -135,7 +138,7 @@ const STOP_BLOCK = [
 const WATCHER_BLOCK = [
   'mark() { @@stat@@ -c "%y %s" "$1" 2>/dev/null || echo none; }',
   // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-  'watch() { trap \'kill "$SL" 2>/dev/null; exit 0\' TERM; SEEN=$(mark ./seen); OUT=$(mark ./out.jsonl); NOSEEN=0; NOOUT=0; while :; do @@sleep@@ "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(@@du@@ -k ./out.jsonl 2>/dev/null); if [ "${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(mark ./seen); if [ "$NOW" = "$SEEN" ]; then NOSEEN=$((NOSEEN + 1)); else SEEN=$NOW; NOSEEN=0; fi; NOW=$(mark ./out.jsonl); if [ "$NOW" = "$OUT" ]; then NOOUT=$((NOOUT + 1)); else OUT=$NOW; NOOUT=0; fi; if [ "$NOSEEN" -ge "$NOBODY" ] && [ "$NOOUT" -ge "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; kill -s HUP "$HOLDER"; exit 0; }; done; }',
+  'watch() { trap \'kill "$SL" 2>/dev/null; exit 0\' TERM; SEEN=$(mark ./seen); OUT=$(mark ./out.jsonl); NOSEEN=0; NOOUT=0; while :; do @@sleep@@ "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; REASON=; set -- $(@@du@@ -k ./out.jsonl 2>/dev/null); if [ "${1:-0}" -gt "$MAXKB" ] 2>/dev/null; then REASON=too-much-unread; else NOW=$(mark ./seen); if [ "$NOW" = "$SEEN" ]; then NOSEEN=$((NOSEEN + 1)); else SEEN=$NOW; NOSEEN=0; fi; NOW=$(mark ./out.jsonl); if [ "$NOW" = "$OUT" ]; then NOOUT=$((NOOUT + 1)); else OUT=$NOW; NOOUT=0; fi; if [ "$NOSEEN" -ge "$NOBODY" ] && [ "$NOOUT" -ge "$QUIET" ]; then REASON=nobody-came; fi; fi; [ -z "$REASON" ] || { write_atomic ./ended "$REASON"; while :; do kill -s HUP "$HOLDER" 2>/dev/null; @@sleep@@ "$EVERY" & SL=$!; wait "$SL"; read -r STAT 2>/dev/null </proc/self/stat || exit 0; REST=${STAT##*) }; set -- $REST; [ "$2" = "$HOLDER" ] || exit 0; done; }; done; }',
 ].join('; ');
 
 function watcherNumbers(limits: HeldPipeLimits): string {

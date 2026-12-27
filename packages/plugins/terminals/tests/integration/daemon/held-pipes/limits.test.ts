@@ -94,13 +94,12 @@ test('nobody coming for the (shortened) time ends the agent; output still coming
   expect(await endedFile(talking, ticking.generation)).toBe('');
 });
 
-test('a normal exit is seen within a second, with no reason', async () => {
+test('a normal exit is seen with its status and no reason', async () => {
+  // The status and the empty reason are the claim; a wall-clock bound here would only measure how loaded the box is.
   const w = await world();
   const pipe = await launch(w);
-  const started = Date.now();
   pipe.write('{"exit":5}\n');
   expect(await pipe.exited).toBe(5);
-  expect(Date.now() - started).toBeLessThan(1_500);
   expect(await pipe.ended).toEqual({ status: 5 });
 });
 
@@ -134,6 +133,46 @@ test('a clock that jumps does no harm: both files dated years back while the hol
   }
   expect(await endedFile(w, pipe.generation)).toBe('');
   expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
+});
+
+test('a limit the holder cannot hear is asked again at every look, and a holder killed hard ends its watcher without a signal to anybody', async () => {
+  const w = await world({ nobodyAfterMs: 2_000, quietAfterMs: 2_000, watcherEveryMs: 1_000 });
+  const pipe = await launch(w, [process.execPath, PROBE, 'log', join(w.root, 'silent.log')]);
+  await pipe.detach();
+  const holder = Number((await Bun.$`tmux -S ${w.socket} list-panes -a -F ${'#{pane_pid}'}`.text()).trim());
+  const children = async (): Promise<number[]> =>
+    (await readFile(`/proc/${holder}/task/${holder}/children`, 'utf8').catch(() => ''))
+      .trim()
+      .split(' ')
+      .filter(Boolean)
+      .map(Number);
+  // A holder that is stopped hears nothing: every HUP it is sent stays pending, the same as one that was lost.
+  process.kill(holder, 'SIGSTOP');
+  try {
+    await waitFor(async () => (await endedFile(w, pipe.generation)) === 'nobody-came', 'the watcher gives its reason', {
+      within: 20_000,
+    });
+    const watcher = (await children()).find(pid => pid !== pipe.pid) as number;
+    expect(watcher).toBeGreaterThan(0);
+    const written = (await stat(join(w.folder(pipe.generation), 'ended'))).mtimeMs;
+    // It keeps asking (it is still there after more looks) and never writes its reason a second time.
+    await Bun.sleep(2_500);
+    expect(await hostProof.startOf(watcher)).toBeGreaterThan(0);
+    expect((await stat(join(w.folder(pipe.generation), 'ended'))).mtimeMs).toBe(written);
+    // The holder dies without a word: the watcher's next look finds another parent and ends itself. Nobody is signalled.
+    process.kill(holder, 'SIGKILL');
+    await waitFor(async () => (await hostProof.startOf(watcher)) === undefined, 'the watcher ended itself', {
+      within: 10_000,
+    });
+    expect(await hostProof.startOf(pipe.pid)).toBe(pipe.start);
+    expect(await endedFile(w, pipe.generation)).toBe('nobody-came');
+  } finally {
+    try {
+      process.kill(holder, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
 });
 
 test('looks are counted: seen and output unchanged for the number of looks the times ask for ends the agent', async () => {
