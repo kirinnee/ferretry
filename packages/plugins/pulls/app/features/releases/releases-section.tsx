@@ -22,6 +22,7 @@ import {
   CODE_WORDS,
   isOld,
   NO_RELEASES,
+  notListedWords,
   publishedLabel,
   READY_SHOWN,
   waitingWords,
@@ -207,6 +208,11 @@ export function ReleasesSection({ client, ...shared }: ReleasesSectionProps) {
           <RepoReleases entry={entry} key={nameOf(entry.repo)} shared={shared} />
         ))}
       </ul>
+      {reading.answer.notListed !== undefined && (
+        <p className="m-0 text-meta text-muted" data-releases-not-listed="">
+          {notListedWords(reading.answer.notListed)}
+        </p>
+      )}
     </section>
   );
 }

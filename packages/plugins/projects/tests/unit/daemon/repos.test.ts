@@ -548,7 +548,7 @@ describe("a project's accounts and repositories", () => {
     if (!project.ok) throw new Error('not registered');
     return { ...world, id: project.value.id };
   };
-  test('a record written before r9 still reads, and the file is still format 1', () => {
+  test('a record written before r9 still reads, and the file is now format 2', () => {
     const old = {
       id: '00000000-0000-4000-8000-000000000001',
       name: 'alpha',
@@ -560,7 +560,7 @@ describe("a project's accounts and repositories", () => {
     const parsed = ProjectInfoSchema.parse(old);
     expect(parsed.accounts).toBeUndefined();
     expect(parsed.repos).toBeUndefined();
-    expect(ProjectsFileSchema.safeParse({ format: 1, projects: [old] }).success).toBe(true);
+    expect(ProjectsFileSchema.safeParse({ format: 2, projects: [old] }).success).toBe(true);
   });
   test('accounts are kept in order without repeats; an empty list removes the field; an unknown project is refused', async () => {
     const { registry, id, store } = await over();
@@ -618,7 +618,7 @@ describe("a project's accounts and repositories", () => {
     expect(paths).toEqual(saved.map(repo => repo.path));
     expect(partial.ok && partial.value.repos?.at(-1)).toEqual({ path: name(MAX_PROJECT_REPOS - 1), account: 'work' });
     // room left: new ones are admitted after the saved ones
-    await registry.recordRepos(id, saved.slice(0, 40), true);
+    await registry.recordRepos(id, saved.slice(0, MAX_PROJECT_REPOS - 10), true);
     const room = await registry.recordRepos(id, fresh, false);
     expect(room.ok && room.value.repos).toHaveLength(MAX_PROJECT_REPOS);
     expect(room.ok && room.value.repos?.map(repo => repo.path)).toContain('a9');

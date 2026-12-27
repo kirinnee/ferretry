@@ -205,6 +205,14 @@ The updater proves it **from outside**, so it works from the first update and th
 its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
 downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
 
+**A project of more than 50 repositories closes the way back by the programs alone.** The limit is 500 (it was 50): an older build
+refuses the whole project list as soon as one project holds more than 50, and an older build reads a merge order of 100 lines at most
+(which is why a merge order never lists more). So the registry (`projects.json`) is format 2 since the limit moved, with a step that hands
+the old body on: the look above then sees a changed form, and an update that broke off half way keeps the NEW programs instead of putting
+the old ones over a list they refuse. Putting only the old programs back over the new data is no way back for such a computer; the way
+back that works is the one below: the copy of the Ferretry folder from before the update, put back WITH the old programs, holds the old
+list of at most 50. What was done after the update is not in it, as with every way back.
+
 | when                                                                | what is written                                                                                                      |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | **before the programs are replaced** (the old daemon may still run) | the first look, synced, in `state/updates/update/forms.json`; a look that cannot be written means nothing is changed |
