@@ -103,12 +103,15 @@ export function ProjectSideList({
   // Only the project's own record can tell "no repository in the folder" from "not read yet": the reading carries it.
   const noRepo = reading.status === 'ready' && reading.projects.get(project)?.noRepo === true;
   const reason = view !== undefined && view.repos.length === 0 ? emptyReason(view, [], 'all', noRepo) : undefined;
-  if (reason !== undefined)
+  // A project's own repositories stand in the panel with no GitHub read behind them: they are listed, and the sentence is the part's own.
+  const hasLocal = reading.status === 'ready' && (reading.projects.get(project)?.local.length ?? 0) > 0;
+  if (reason !== undefined && !hasLocal)
     return (
       <p className="m-panel text-meta text-muted" data-project-side-empty={reason} role="status">
         {EMPTY_WORDS[reason]}
       </p>
     );
+  if (reason !== undefined) return <OverviewRepositories {...part} />;
   return (
     <>
       <PanelNeeds daemon={daemon} onNavigate={onNavigate} project={project} view={view} />

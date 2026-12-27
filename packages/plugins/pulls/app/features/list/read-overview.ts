@@ -2,6 +2,7 @@
 import type { ReadPress } from '@ferretry/app/ui';
 import { z } from 'zod';
 import { type PullsClient, pullsApi } from '../../lib/client.ts';
+import { type LocalRepo, localRepoOf } from './local-repos.ts';
 
 /** Projects' own list, read by route key like every half that needs a project's name (it is not a dependency). */
 const PROJECTS_ROUTE = 'GET /v1/projects';
@@ -32,13 +33,16 @@ export const readOverview = (
 const ProjectFactsSchema = z.looseObject({
   id: z.string().min(1),
   name: z.string().min(1),
-  repos: z.array(z.unknown()).optional(),
+  path: z.string().optional(),
+  repos: z.array(z.looseObject({ path: z.string(), remote: z.string().optional() })).optional(),
 });
 
 export interface ProjectFacts {
   readonly name: string;
   /** The project record says its folder holds no repository (a scan found none). Absent or unscanned is not "none". */
   readonly noRepo: boolean;
+  /** The repositories the record names, with no GitHub read behind them. */
+  readonly local: readonly LocalRepo[];
 }
 
 /** Project facts by id. A failure is an empty map: a project then shows by its short id, and the PRs still draw. */
@@ -50,7 +54,16 @@ export async function readProjects(
     const list = z
       .array(ProjectFactsSchema)
       .parse(await client.call(PROJECTS_ROUTE, { quiet: true, ...(signal ? { signal } : {}) }));
-    return new Map(list.map(project => [project.id, { name: project.name, noRepo: project.repos?.length === 0 }]));
+    return new Map(
+      list.map(project => [
+        project.id,
+        {
+          name: project.name,
+          noRepo: project.repos?.length === 0,
+          local: (project.repos ?? []).map(repo => localRepoOf(repo, project.name)),
+        },
+      ]),
+    );
   } catch {
     return new Map();
   }
