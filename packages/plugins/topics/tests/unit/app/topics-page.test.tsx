@@ -28,16 +28,32 @@ const machine = (pages: readonly (readonly unknown[])[], refuse = false) => {
     refuse,
     asked,
     cards: undefined as unknown,
+    archived: [] as unknown[],
+    posts: [] as string[],
+    closeAnswer: true,
+    openAnswer: true,
+    failPost: false,
     listeners: [] as ((...args: never[]) => void)[],
     ferrets: [{ id: 'zoe-1', name: 'zoe' }] as unknown[],
   };
   const client = {
-    call: async (route: string, init?: { readonly query?: Record<string, string> }) => {
+    call: async (
+      route: string,
+      init?: { readonly query?: Record<string, string>; readonly params?: Record<string, string> },
+    ) => {
       if (route === 'GET /v1/topic-overview') {
         if (world.refuse) throw Object.assign(new Error('busy'), { status: 503 });
         if (world.cards !== undefined) return world.cards;
         throw Object.assign(new Error('no such address'), { status: 404 });
       }
+      if (route === 'POST /v1/topics/:id/close' || route === 'POST /v1/topics/:id/open') {
+        world.posts.push(
+          `${route.endsWith('close') ? 'close' : 'open'} ${(init as { params?: { id?: string } } | undefined)?.params?.id}`,
+        );
+        if (world.failPost) throw Object.assign(new Error('busy'), { status: 503 });
+        return route.endsWith('close') ? { closed: world.closeAnswer } : { opened: world.openAnswer };
+      }
+      if (route === 'GET /v1/topics' && init?.query?.state === 'archived') return { rows: world.archived, next: null };
       if (route === 'GET /v1/ferrets') return { ferrets: world.ferrets };
       if (route !== 'GET /v1/topics') throw new Error(`not asked for here: ${route}`);
       asked.push({ ...init?.query });
@@ -216,5 +232,79 @@ describe('the cards', () => {
     const root = await draw(failing.client);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('The topics could not be read.');
     expect(root.querySelector('[data-topic-card]')).toBeNull();
+  });
+});
+
+describe('closing a topic', () => {
+  const press = async (root: HTMLElement, id: string) => {
+    await interact(() => root.querySelector<HTMLButtonElement>(`[data-topic-more="${id}"]`)?.click());
+    await interact(() => root.querySelector<HTMLButtonElement>(`[data-topic-close="${id}"]`)?.click());
+    await interact(() => undefined);
+  };
+
+  it('closes from the "..." of a card without opening it, says what stays open, and Undo opens it again', async () => {
+    const opened: string[] = [];
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(7, { waiting: 2 }), card(8)]);
+    const root = await draw(client, topic => opened.push(topic));
+    await press(root, 'A7');
+    expect(world.posts).toEqual(['close A7']);
+    expect(opened).toEqual([]);
+    const line = root.querySelector('[data-topic-closing]');
+    expect(line?.textContent).toContain('#T7 is closed. 2 questions stay open in the Inbox.');
+    await interact(() => line?.querySelector<HTMLButtonElement>('button')?.click());
+    await interact(() => undefined);
+    expect(world.posts).toEqual(['close A7', 'open A7']);
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T7 is open again.');
+  });
+
+  it('says nothing about questions when none wait', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 is closed.');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).not.toContain('question');
+  });
+
+  it('says so when it was not open, and when the close failed', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(8)]);
+    const root = await draw(client);
+    world.closeAnswer = false;
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 was not open.');
+    world.failPost = true;
+    await press(root, 'A8');
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain('#T8 could not be closed. Try again.');
+  });
+
+  it('keeps the closed ones in a shut foot, and Open again says when it was not closed by the owner', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
+    world.archived = [row(40), row(41)];
+    const root = await draw(client);
+    const head = root.querySelector<HTMLButtonElement>('.fy-topic-closed__head');
+    expect(head?.textContent).toBe('Closed (2)');
+    expect(root.querySelector('.fy-topic-closed')).toBeNull();
+    await interact(() => head?.click());
+    expect(root.querySelectorAll('.fy-topic-closed__item')).toHaveLength(2);
+    world.openAnswer = false;
+    const again = [...root.querySelectorAll<HTMLButtonElement>('.fy-topic-closed__item button')].find(
+      each => each.textContent === 'Open again',
+    );
+    await interact(() => again?.click());
+    await interact(() => undefined);
+    expect(world.posts).toEqual(['open A40']);
+    expect(root.querySelector('[data-topic-closing]')?.textContent).toContain(
+      'was not closed by you, so it stays closed.',
+    );
+  });
+
+  it('has no foot while nothing is closed', async () => {
+    const { client, world } = machine([[]]);
+    world.cards = cardsOf([card(1)]);
+    const root = await draw(client);
+    expect(root.querySelector('[data-closed-topics]')).toBeNull();
   });
 });
