@@ -9,7 +9,7 @@ import { mergeActOf } from '../merge-consent/target.ts';
 import type { GhRunner } from './gh-runner.ts';
 
 /** `POST /v1/git-accounts/gh/run`: Ferretry's `gh`. A refusal is a 200 `{refused}`: a sentence for the caller to print. */
-export function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
+function ghRunRoutes(runner: Pick<GhRunner, 'run'>) {
   return serveEndpoints(GitGhEndpoints, {
     run: async ({ call, body: request }) => {
       const ferret = ferretOf(call);
