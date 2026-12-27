@@ -154,6 +154,14 @@ export function barsOf(rises: readonly Rise[], now: number, zone?: string): Pick
   return { hours, days };
 }
 
+/** Which hour bar and which day bar hold `at` (the last bar is now's hour / today); absent where it is outside the bars. */
+export function markIndexes(at: number, now: number, zone?: string): { readonly hour?: number; readonly day?: number } {
+  const { hours, days } = barsOf([{ at, points: 1 }], now, zone);
+  const hour = hours.indexOf(1);
+  const day = days.indexOf(1);
+  return { ...(hour < 0 ? {} : { hour }), ...(day < 0 ? {} : { day }) };
+}
+
 /** "At this speed the week needs N Ultras, you have M": the days' mean times 7 over one Ultra week, against the Ultra weeks you hold. */
 export function ultrasNeeded(
   bars: Pick<BurnBars, 'days'>,

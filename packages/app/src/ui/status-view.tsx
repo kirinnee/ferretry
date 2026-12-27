@@ -69,6 +69,106 @@ export const readAgoWords = (at: number, now: number): string => {
   return `Read ${String(days)} ${days === 1 ? 'day' : 'days'} ago`;
 };
 
+/** How fast a maker's week is spent (the daemon keeps the readings; the page draws the last 24 hours and the last 14 days). */
+export interface StatusBurnView {
+  /** Percent of one week (`unit`) spent in each of the last 24 hours, oldest first. */
+  readonly hours: readonly number[];
+  /** The same for the last 14 days, the last bar being today. */
+  readonly days: readonly number[];
+  /** What 100% is: "one Ultra week" for Claude, "one week" for a maker with no plan table. */
+  readonly unit: string;
+  /** Logins whose plan size is not known: named, not counted. */
+  readonly unknown: readonly string[];
+  /** "At this speed the week needs 1.4 Ultras, you have 3." Absent where it cannot be said. */
+  readonly line?: string;
+  /** The bar where the double quota ends, when it is within the bars. */
+  readonly hourMark?: number;
+  readonly dayMark?: number;
+}
+
+/** A spent amount in words: one decimal below 10%, whole numbers above; never "0%" for something that moved. */
+export const spentWords = (value: number): string =>
+  value > 0 && value < 0.1 ? '<0.1%' : `${String(value >= 10 ? Math.round(value) : Math.round(value * 10) / 10)}%`;
+
+/** One row of bars: the height is the share of the tallest bar (never taller than the box), with the numbers said beside it. */
+function Bars({
+  title,
+  values,
+  unit,
+  mark,
+  from,
+  to,
+}: {
+  readonly title: string;
+  readonly values: readonly number[];
+  readonly unit: string;
+  readonly mark?: number;
+  readonly from: string;
+  readonly to: string;
+}) {
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const tallest = Math.max(...values, 1);
+  return (
+    <div className="fy-status__burn" data-status-burn="">
+      <p className="fy-status__burn-title">
+        <span>{title}</span>
+        <b>{total === 0 ? 'Nothing' : `${spentWords(total)} of ${unit}`}</b>
+      </p>
+      <div
+        aria-label={`${title}: ${total === 0 ? 'nothing used' : `${spentWords(total)} of ${unit}`}`}
+        className="fy-status__bars"
+        role="img"
+        style={{ gridTemplateColumns: `repeat(${String(values.length)}, minmax(0, 1fr))` }}
+      >
+        {values.map((value, index) => (
+          <span
+            className="fy-status__bar"
+            data-mark={index === mark ? '' : undefined}
+            // biome-ignore lint/suspicious/noArrayIndexKey: the bars are a fixed row in time order
+            key={index}
+          >
+            <i style={{ height: `${String(value <= 0 ? 0 : Math.max(4, Math.round((value / tallest) * 100)))}%` }} />
+          </span>
+        ))}
+      </div>
+      <p className="fy-status__burn-axis">
+        <span>{from}</span>
+        {mark === undefined ? null : <span data-status-burn-mark="">Double quota ends</span>}
+        <span>{to}</span>
+      </p>
+    </div>
+  );
+}
+
+/** The spending of one maker: per hour and per day, and the one line of what that means. */
+function Burn({ burn }: { readonly burn: StatusBurnView }) {
+  return (
+    <div className="fy-status__spend" data-status-spend="">
+      <h3 className="fy-status__sub">Used</h3>
+      <Bars
+        from="24 hours ago"
+        mark={burn.hourMark}
+        title="Last 24 hours"
+        to="Now"
+        unit={burn.unit}
+        values={burn.hours}
+      />
+      <Bars
+        from="14 days ago"
+        mark={burn.dayMark}
+        title="Last 14 days"
+        to="Today"
+        unit={burn.unit}
+        values={burn.days}
+      />
+      {burn.line === undefined ? null : <p className="fy-status__small">{burn.line}</p>}
+      {burn.unknown.length === 0 ? null : (
+        <p className="fy-status__small">{`Plan not known for ${burn.unknown.join(', ')}: not counted.`}</p>
+      )}
+    </div>
+  );
+}
+
 /** One bar of what is LEFT. */
 function Meter({
   left,
@@ -194,9 +294,11 @@ function Maker({
   kind,
   rows,
   signInTo,
+  burn,
 }: {
   readonly kind: StatusKindView;
   readonly rows: readonly StatusRowView[];
+  readonly burn?: StatusBurnView;
   readonly signInTo?: (loginId: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -254,6 +356,7 @@ function Maker({
           {how}
         </p>
       )}
+      {burn === undefined ? null : <Burn burn={burn} />}
       <ul className="fy-status__logins">
         {rows.map(row => (
           <Login key={row.id} row={row} signInTo={signInTo} tag={tagOf(kind, row)} />
@@ -285,9 +388,12 @@ export function StatusMakers({
   said,
   readAgo,
   signInTo,
+  burn,
 }: {
   readonly kinds: readonly StatusKindView[];
   readonly rows: readonly StatusRowView[];
+  /** How fast each maker's week is spent, by maker id; a maker with none draws no bars. */
+  readonly burn?: ReadonlyMap<string, StatusBurnView>;
   /** The one button of the page ("Check now"). */
   readonly action?: ReactNode;
   readonly said?: ReactNode;
@@ -321,7 +427,13 @@ export function StatusMakers({
       )}
       <div className="fy-status__makers">
         {speaking.map(kind => (
-          <Maker key={kind.id} kind={kind} rows={rows.filter(row => row.kindId === kind.id)} signInTo={signInTo} />
+          <Maker
+            burn={burn?.get(kind.id)}
+            key={kind.id}
+            kind={kind}
+            rows={rows.filter(row => row.kindId === kind.id)}
+            signInTo={signInTo}
+          />
         ))}
         {quiet.length === 0 ? null : <NoNumbers rows={quiet} />}
       </div>
