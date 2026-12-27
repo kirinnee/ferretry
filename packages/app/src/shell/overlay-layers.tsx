@@ -53,6 +53,19 @@ const overOwnChat = (under: HeldPage, over: OverlayRoute): boolean => {
   );
 };
 
+/**
+ * THE CHAT THE PAGE UNDER IS (`computer/ferret`), whoever the overlay belongs to: an item of another ferret and the agenda list stand over this
+ * chat's COLUMN as well (the owner, 2026-12-26: "the overlay should only overlay the chat segment, not the side panel too"). This is a fact about the
+ * PLACE only; `ownChat` (whose chat the item is) stays what it was, for the rights and the box.
+ */
+const chatUnder = (under: HeldPage): string | null => {
+  const route = under.route;
+  const ferret = route.kind === 'screen' ? route.params.ferret : undefined;
+  return route.kind === 'screen' && route.daemon !== undefined && route.screen.id === 'chat' && ferret !== undefined
+    ? `${route.daemon}/${ferret}`
+    : null;
+};
+
 /** The screen routes that are drawn over a page. */
 export type OverlayRoute = Extract<Route, { readonly kind: 'screen' }> & { readonly daemon: string };
 
@@ -128,6 +141,8 @@ export function useLayers(): {
    * the whole page then (it was opened over this chat, and its X leads back there).
    */
   readonly ownChat: string | null;
+  /** The chat (`computer/ferret`) the page under is, whoever the overlay belongs to, else null: where the sheet takes only the chat's column. */
+  readonly overChat: string | null;
 } {
   const { route, entryKey, index } = useRouter();
   const held = useRef<HeldPage | undefined>(undefined);
@@ -151,24 +166,34 @@ export function useLayers(): {
   else if (opened.current === undefined) {
     opened.current = overOwnChat(under, over) ? `${over.daemon}/${over.params.ferret ?? ''}` : null;
   }
-  return { under, over, overKey: entryKey, ownChat: opened.current ?? null };
+  return {
+    under,
+    over,
+    overKey: entryKey,
+    ownChat: opened.current ?? null,
+    overChat: over === undefined ? null : chatUnder(under),
+  };
 }
 
 /** The overlay: closes by going back to the held page, taking the overlay's own history steps out. */
 export function OverlayFrame({
   over,
   overKey,
-  ownChat: chatKey,
+  ownChat,
+  overChat,
   under,
   children,
 }: {
   readonly over: OverlayRoute;
   readonly overKey: string;
   readonly ownChat: string | null;
+  readonly overChat?: string | null;
   readonly under: HeldPage;
   readonly children?: ReactNode;
 }) {
   const { index, go, navigate } = useRouter();
+  // The chat whose column the sheet takes: the chat of its own ferret as before, else (a wide screen only) the chat the page under is.
+  const chatKey = ownChat ?? overChat ?? null;
   const panel = useRef<HTMLDivElement | null>(null);
   const [ownHead, setOwnHead] = useState(false);
   const close = useCallback((): void => {
@@ -176,7 +201,6 @@ export function OverlayFrame({
     if (steps < 0 && steps >= -8) go(steps);
     else navigate(under.href, { replace: true });
   }, [go, index, navigate, under.href, under.index]);
-  const { onKeyDown } = useDialogFocus(true, panel, close);
   // THE LIST KEEPS ITS PLACE across an item and Back: the body's scroll is remembered per history entry (the entry the list had comes back
   // with Back), and put back when that entry is shown again.
   const body = useRef<HTMLDivElement | null>(null);
@@ -214,6 +238,7 @@ export function OverlayFrame({
     readonly top: number;
     readonly left: number;
     readonly width: number;
+    readonly bottom: number;
   } | null>(null);
   useLayoutEffect(() => {
     const sheet = frame.current;
@@ -226,17 +251,24 @@ export function OverlayFrame({
     const measure = (): void => {
       const chat = document.querySelector(`[data-chat-of="${chatKey}"]`);
       const columns = sheet.getBoundingClientRect();
-      if (chat === null) {
+      // An item of ANOTHER ferret and the list take the chat's column on a wide screen only: a phone keeps the whole sheet, as before.
+      const phone = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767.98px)').matches;
+      if (chat === null || (ownChat === null && phone)) {
         setChatRect(null);
         return;
       }
       if (chat !== watched && typeof ResizeObserver !== 'undefined') {
         watch?.disconnect();
+        // THE COLUMN FOLLOWS ITS SIDE PANEL: the chat's own box changes width when the side panel opens, closes or is dragged, and the row it
+        // stands in and the columns the sheet lies on change with the window; all three are watched, so the sheet keeps the same frame.
         watch = new ResizeObserver(measure);
         watch.observe(chat);
+        watch.observe(sheet);
+        const row = chat.closest('.fy-ferret-row');
+        if (row !== null) watch.observe(row);
         watched = chat;
       }
-      // The sheet is as wide as the whole page column (the chat's lines may be narrower), from the top of the chat's own area.
+      // The sheet is as wide as the chat's own column (never the side panel beside it), from the top of the chat's own area to its foot.
       const box = chat.getBoundingClientRect();
       // Too little height left under the chat's head (a phone's keyboard is open): the whole sheet again, so the item's X and its box stay in
       // sight. (No layout at all, height 0, is not "too little".)
@@ -245,14 +277,23 @@ export function OverlayFrame({
         setChatRect(null);
         return;
       }
-      const column = (chat.closest('.fy-main') ?? chat).getBoundingClientRect();
+      // No width at all: the chat is not drawn (the side column was given the whole row), so there is no chat column to stand over.
+      if (box.width <= 0) {
+        setChatRect(null);
+        return;
+      }
       const next = {
         top: Math.max(0, Math.round(box.top - columns.top)),
-        left: Math.max(0, Math.round(column.left - columns.left)),
-        width: Math.round(column.width),
+        left: Math.max(0, Math.round(box.left - columns.left)),
+        width: Math.round(box.width),
+        bottom: Math.max(0, Math.round(columns.bottom - box.bottom)),
       };
       setChatRect(previous =>
-        previous !== null && previous.top === next.top && previous.left === next.left && previous.width === next.width
+        previous !== null &&
+        previous.top === next.top &&
+        previous.left === next.left &&
+        previous.width === next.width &&
+        previous.bottom === next.bottom
           ? previous
           : next,
       );
@@ -263,7 +304,11 @@ export function OverlayFrame({
       window.removeEventListener('resize', measure);
       watch?.disconnect();
     };
-  }, [chatKey]);
+  }, [chatKey, ownChat]);
+  // NOT MODAL over a chat's column on a wide screen: the side panel beside it is in sight and is used while the item stays open, so Tab may leave
+  // and come back, nothing claims the rest of the page unreachable, and Escape typed in the side panel (a terminal, vim) is that panel's own.
+  const modal = chatRect === null;
+  const { onKeyDown } = useDialogFocus(true, panel, close, { trap: modal, escapeNotFrom: '.fy-ferret-side' });
   // The overlay is about ITS computer, which may be another one than the page under it (an item of one computer over another's chat).
   // When that one does not answer, the overlay says so itself: a full stop page when nothing of it was ever drawn or it turned this
   // device away, else a thin bar over what it drew. The head and its X stay above both, so the overlay can always be closed.
@@ -275,7 +320,7 @@ export function OverlayFrame({
   return (
     <OwnHead.Provider value={setOwnHead}>
       <CloseOverlay.Provider value={closeAll}>
-        <OwnChat.Provider value={chatKey}>
+        <OwnChat.Provider value={ownChat}>
           <div
             className={chatRect === null ? 'fy-overlay' : 'fy-overlay fy-overlay--over-chat'}
             data-overlay-screen={`${over.screen.plugin}.${over.screen.id}`}
@@ -287,13 +332,14 @@ export function OverlayFrame({
                     '--fy-chat-top': `${chatRect.top}px`,
                     '--fy-chat-left': `${chatRect.left}px`,
                     '--fy-chat-width': `${chatRect.width}px`,
+                    '--fy-chat-bottom': `${chatRect.bottom}px`,
                   } as CSSProperties)
             }
           >
             <button aria-label="Close" className="fy-overlay__scrim" onClick={close} tabIndex={-1} type="button" />
             <div
               aria-label={title}
-              aria-modal="true"
+              aria-modal={modal ? 'true' : undefined}
               className="fy-overlay__panel"
               onKeyDown={onKeyDown}
               ref={panel}
