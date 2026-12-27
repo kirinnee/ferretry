@@ -5,6 +5,8 @@
  *
  * A failure says what failed and never a path. Started on its own (`fyd --check`) it answers a probe and does nothing else.
  */
+import { setPriority } from 'node:os';
+import { isMainThread } from 'node:worker_threads';
 import { BulkError, hashFile, Puts } from './bulk-ops.ts';
 import type { BulkRequest, HostReply } from '../lib/host/protocol.ts';
 
@@ -12,6 +14,21 @@ declare const self: {
   onmessage: ((event: { readonly data: BulkRequest }) => void) | null;
   postMessage(reply: HostReply | { readonly probe: true; readonly ok: true }): void;
 };
+
+/**
+ * The bulk lane lowers ITSELF, once, here at its own start: a 700 MB hash or a download must not run level with speech (`docs/voice/host.md`).
+ * On Linux a priority belongs to a thread: `setPriority(0, ...)` lowers the calling thread (and what it starts later), nothing else of the host.
+ * On macOS it belongs to the process: this would lower the whole host, so a Mac keeps what it had (the host lowered itself at its start, as
+ * before) until its own cure has a real Mac run. A normal process can never raise itself again, so there is no way back and none is tried.
+ */
+export const BULK_NICE = 10;
+if (!isMainThread && process.platform === 'linux') {
+  try {
+    setPriority(0, BULK_NICE);
+  } catch {
+    // A system that will not say runs the lane at the priority it has: nothing to do about it.
+  }
+}
 
 const puts = new Puts();
 
