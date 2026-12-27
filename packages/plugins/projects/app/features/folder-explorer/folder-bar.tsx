@@ -16,7 +16,7 @@ import { type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { ContextMenu, type MenuAnchor, cn } from '@ferretry/app/ui';
 
 /** More crumbs than this fold their FRONT into a "…" menu; the last two always stand. */
-export const FOLD_AFTER = 4;
+const FOLD_AFTER = 4;
 
 export interface BarCrumb {
   readonly name: string;

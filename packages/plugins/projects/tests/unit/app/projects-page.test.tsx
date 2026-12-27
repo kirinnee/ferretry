@@ -586,6 +586,8 @@ describe('ProjectsPage', () => {
     const alerts = [...mounted.container.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? '');
     expect(alerts.some(text => text.includes('the old credential was revoked'))).toBe(false);
     // The draft is kept: "this app can no longer tell you what happened" is not a reason to delete what was chosen.
+    // The bar says the kept folder once the re-paired client has read it.
+    await settled(mounted, () => chosenFolder(mounted) === '/home/k/scratch', 'the kept folder in the bar');
     expect(chosenFolder(mounted)).toBe('/home/k/scratch');
     await mounted.unmount();
   });
