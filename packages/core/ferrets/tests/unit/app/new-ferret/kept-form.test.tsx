@@ -109,6 +109,20 @@ describe('what is typed on New ferret', () => {
     expect(shown(again, 'prompt')).toBe('Port the page');
   });
 
+  it('stands with a runtime picked after the one a Launch button named ran out in the open page', () => {
+    const props = { initialAgent: 'claude-b' };
+    const launched = pressed(typed(), props);
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    run(() => launched.slot()?.onValueChange(''));
+    // The page's own emptying, and the same one coming back, are no person's doing.
+    run(() => launched.slot()?.onValueChange('claude-b'));
+    expect(keptForm(HERE)?.link?.entry).toBe('e1');
+    run(() => launched.slot()?.onValueChange(''));
+    run(() => launched.slot()?.onValueChange('claude-c'));
+    const again = reload(launched, { props: { entry: 'e2', ...props } });
+    expect(shown(again, 'runtime')).toBe('claude-c');
+  });
+
   it('keeps the chosen runtime while its login is spent, and names it as the person’s own pick', () => {
     const h = typed();
     // The picker empties a pick that cannot start.

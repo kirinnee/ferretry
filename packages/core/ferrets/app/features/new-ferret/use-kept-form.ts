@@ -72,7 +72,8 @@ export function openForm(daemon: string, link: FormLink, handed?: string): Opene
 
 /**
  * Whether a person changed something between two drawings. The page fills an empty runtime and an empty folder in by itself,
- * and empties a runtime or a model that cannot be used: neither is a person's doing. From one filled value to another is.
+ * and empties a runtime or a model that cannot be used: neither is a person's doing. From one filled value to another is,
+ * an emptied field in between or not (`stillFilled`).
  */
 const changedByPerson = (before: NewFerretDraft, now: NewFerretDraft): boolean =>
   before.prompt !== now.prompt ||
@@ -83,6 +84,13 @@ const changedByPerson = (before: NewFerretDraft, now: NewFerretDraft): boolean =
   (now.model !== '' && before.model !== now.model) ||
   (before.runtime !== '' && now.runtime !== '' && before.runtime !== now.runtime) ||
   (before.folder !== '' && now.folder !== '' && before.folder !== now.folder);
+
+/** The draft as it was seen last, an emptied runtime or folder standing for what filled it before. */
+const stillFilled = (before: NewFerretDraft, now: NewFerretDraft): NewFerretDraft => ({
+  ...now,
+  runtime: now.runtime === '' ? before.runtime : now.runtime,
+  folder: now.folder === '' ? before.folder : now.folder,
+});
 
 export interface KeptFormHandle {
   /** The browser refused to keep the words (its storage is full): a reload would lose them. */
@@ -110,7 +118,7 @@ export function useKeptForm(options: {
   const [id] = useState(() => opened.kept?.id ?? crypto.randomUUID());
   const attempt = useRef<StartAttempt | undefined>(opened.attempt);
   const over = useRef(false);
-  const seen = useRef({ draft: opened.draft, picked: opened.picked });
+  const seen = useRef({ draft: opened.draft, filled: opened.draft, picked: opened.picked });
   // The page empties the runtime while its login is spent. What was chosen stays kept, or a second reload would bring another one.
   const lastRuntime = useRef(draft.runtime);
   if (draft.runtime !== '') lastRuntime.current = draft.runtime;
@@ -151,8 +159,8 @@ export function useKeptForm(options: {
     const before = seen.current;
     if (before.draft === draft && before.picked === picked) return;
     // Compared with what was SEEN last, not with what was written last: a field the page filled in is filled from then on.
-    seen.current = { draft, picked };
-    if (before.picked !== picked || changedByPerson(before.draft, draft)) touched.current = true;
+    seen.current = { draft, filled: stillFilled(before.filled, draft), picked };
+    if (before.picked !== picked || changedByPerson(before.filled, draft)) touched.current = true;
     if (touched.current) latest.current.write();
   }, [draft, picked]);
 
