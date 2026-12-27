@@ -192,7 +192,7 @@ describe('a made-up site of three pages, signed in to through both doors', () =>
 
     expect(run.steps.map(step => step.kind)).toEqual(['username', 'password', 'code']);
     expect(received).toEqual(['/login:username:right', '/password:password:right', '/code:code:right']);
-    expect(ended(run)).toEqual([{ how: 'worked' }]);
+    expect(ended(run)).toEqual([{ how: 'worked', detail: { oneSite: true } }]);
     expect(log.opened).toEqual([
       {
         page: 'page1',
@@ -232,7 +232,7 @@ describe('a made-up site of three pages, signed in to through both doors', () =>
     expect(log.windows).toEqual([`${ORIGIN}/login`]);
     expect(run.steps.map(step => step.kind)).toEqual(['username', 'password', 'code']);
     expect(received).toEqual(['/login:username:right', '/password:password:right', '/code:code:right']);
-    expect(ended(run)).toEqual([{ how: 'worked' }]);
+    expect(ended(run)).toEqual([{ how: 'worked', detail: { oneSite: true } }]);
     expect(log.closed).toEqual(['win']);
   });
 

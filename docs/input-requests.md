@@ -2361,6 +2361,8 @@ password box after it is the site asking again, so not certain.
 shows a quiet page on the same address looks the same, so a Save question can be shown for it. The save is bound to its exact address,
 so it opens nothing on the real site; a false page is the owner's to notice (the Save question names the address and the username).
 
+**`oneSite`.** A run that worked says `oneSite: true` when every address a value was TYPED at (the origins of the steps the Vault typed; a person's step does not count) is the same site as the first, by the same `sameSite` as fact 4; one single address is one site. Two names under a public ending (`a.pages.dev`, `b.pages.dev`) are two. Otherwise the word is left out, and Accounts may sign in only at the password's address.
+
 ### The two doors
 
 Both ends in the same drive; **the ferret never decides that a page is a sign-in**: the daemon's reader does.

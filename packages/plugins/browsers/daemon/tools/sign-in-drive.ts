@@ -263,6 +263,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
   const runOrigins = new Set<string>([ports.began, ports.opener]);
   let seen = ports.acts(Number.POSITIVE_INFINITY).newest;
   let typedAny = false;
+  /** Every address a value was TYPED at (a person's step, done by hand, is not one): "one site" is judged over these. */
+  const typedOrigins = new Set<string>();
   /** The page as it was when the last value went in: what "a new document or a new address" is measured against. */
   let baseline: { readonly document: string; readonly url: string } | undefined;
   let typedAt = 0;
@@ -407,6 +409,11 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
     return look;
   };
 
+  const oneSite = (): boolean => {
+    const [first, ...rest] = [...typedOrigins];
+    return first !== undefined && rest.every(other => sameSite(other, first));
+  };
+
   const landing = async (look: RecoverySnapshot, origin: string): Promise<Ended | undefined> => {
     if (!typedAny) return await end('stopped', { why: DRIVE_WORDS.notAStep });
     if (spoiled !== undefined) return await end('unclear', { why: spoiled });
@@ -428,6 +435,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
     const detail: SignInEndDetail = {
       ...(pressedAfterTyped ? { pressed: pressedWords(pressedLabel) } : {}),
       ...(origin === ports.began ? {} : { landed: origin }),
+      // One address counts as one site; two are one only when each is the same site as the first.
+      ...(oneSite() ? { oneSite: true as const } : {}),
     };
     return await end('worked', Object.keys(detail).length === 0 ? undefined : detail);
   };
@@ -568,6 +577,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<{ readonly t
             continue;
           }
           typedAny = true;
+          typedOrigins.add(here.origin);
           afterPerson = false;
           prevWasStep = true;
           // From this value on, only the Vault has acted: what was done before it does not count.
