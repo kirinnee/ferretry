@@ -1,0 +1,42 @@
+# Friendli (FriendliAI Model APIs) for Claude Code (its Anthropic Messages endpoint) and Codex (its Responses endpoint): one key, both CLIs.
+label: Friendli
+summary: Claude Code and Codex on GLM models with one Friendli key. The Messages and Responses routes are in beta.
+group: makers
+docs: https://friendli.ai/docs/examples/agents/claude-code
+verified: '2026-12-26'
+catalog: friendli
+unverified:
+  - "Friendli's own pages call its Messages and Responses routes Beta and say they may not be supported by every model; no real Claude Code or Codex run was made against them."
+  - 'GLM-5.3 is left out: its docs page and its live model list show two different prices.'
+  - "OpenCode is not offered: its own Friendli entry names the key in a form this build's OpenCode half does not take."
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://api.friendli.ai/serverless
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: FRIENDLIAI_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: zai-org/GLM-5.3-Flash
+      required: false
+      description: the small model, set so no request falls back to a model of another maker
+codex:
+  docs: https://friendli.ai/docs/examples/agents/codex
+  env:
+    FRIENDLIAI_API_KEY:
+      secretName: FRIENDLIAI_API_KEY
+  codexProvider:
+    id: friendliai
+    name: FriendliAI
+    baseUrl: https://api.friendli.ai/serverless/v1
+    keyVariable: FRIENDLIAI_API_KEY
+    model: zai-org/GLM-5.4
+test:
+  kind: none
+  reason: Friendli's model list answers without a key, so it cannot show that a key works, and its only key-checking reads (cost and usage) need a date range. Add the login, then try a message.
+quota:
+  source: transcript-pricing
+  note: Friendli shows credits in its console only; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [api.friendli.ai]
+  variables: [FRIENDLIAI_*]
+  keyPrefixes: [flp_]

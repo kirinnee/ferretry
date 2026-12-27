@@ -1,0 +1,68 @@
+# Synthetic's models for Claude Code. Prices are its own list prices, read on its pages.
+label: Synthetic
+docs: https://dev.synthetic.new/docs/api/models
+verified: '2026-12-26'
+unverified:
+  - "Prices are the usage-based prices of Synthetic's own model list; a plan spends its credits on them at a discount, and its list shows 0 for a cache write, so a written token is charged as input here."
+  - 'No page read states a price step for a very long prompt or an end day for a price.'
+  - 'Synthetic says pinning model names risks 404 errors when it rotates models (it recommends its syn: aliases, which move); these are pinned names.'
+claude:
+  tiers:
+    opus: hf:deepseek-ai/DeepSeek-V4.1-Flash-1214
+    sonnet: hf:deepseek-ai/DeepSeek-V4.1-Flash-1214
+    haiku: hf:zai-org/GLM-5.3-Flash
+    subagent: hf:zai-org/GLM-5.3-Flash
+  models:
+    - id: hf:deepseek-ai/DeepSeek-V4.1-Flash-1214
+      price:
+        provider: deepseek
+        input: 0.6
+        output: 1.2
+        cacheRead: 0.03
+        cacheWrite: 0.6
+        source: https://api.synthetic.new/openai/v1/models
+        verified: '2026-12-26'
+      label: DeepSeek V4.1 Flash 12/14
+      tier: balanced
+      context: 524288
+      reasoning: true
+      default: true
+    - id: hf:moonshotai/Kimi-K3.1-Pro
+      price:
+        provider: moonshot
+        input: 2
+        output: 10
+        cacheRead: 0.2
+        cacheWrite: 2
+        source: https://api.synthetic.new/openai/v1/models
+        verified: '2026-12-26'
+      label: Kimi K3.1 Pro
+      tier: best
+      context: 524288
+      reasoning: true
+    - id: hf:zai-org/GLM-5.3
+      price:
+        provider: zai
+        input: 1.4
+        output: 4.4
+        cacheRead: 0.26
+        cacheWrite: 1.4
+        source: https://api.synthetic.new/openai/v1/models
+        verified: '2026-12-26'
+      label: GLM-5.3 (beta)
+      tier: best
+      context: 524288
+      reasoning: true
+    - id: hf:zai-org/GLM-5.3-Flash
+      price:
+        provider: zai
+        input: 0.15
+        output: 0.5
+        cacheRead: 0.04
+        cacheWrite: 0.15
+        source: https://api.synthetic.new/openai/v1/models
+        verified: '2026-12-26'
+      label: GLM-5.3-Flash
+      tier: fast
+      context: 524288
+      reasoning: true

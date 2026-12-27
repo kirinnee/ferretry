@@ -1,0 +1,38 @@
+# Baseten Model APIs for Claude Code (its Anthropic Messages endpoint) and, on the same key, OpenCode.
+label: Baseten
+summary: Claude Code and OpenCode on open models with one Baseten key.
+group: makers
+docs: https://docs.baseten.co/reference/inference-api/messages
+verified: '2026-12-26'
+catalog: baseten
+unverified:
+  - 'Baseten accepts the key only as a bearer token, so Claude Code sends it that way.'
+  - "No Codex: Baseten's Responses side refuses previous_response_id (HTTP 501) and nobody has tried Codex on it."
+  - "Baseten's own Claude Code route is a local gateway (Baseten Switch); this login sends Claude Code straight to the Messages address its reference gives. No real Claude Code run was made."
+  - "OpenCode's own Baseten entry (models.dev) uses the same address, https://inference.baseten.co/v1."
+claude:
+  env:
+    ANTHROPIC_BASE_URL:
+      value: https://inference.baseten.co
+    ANTHROPIC_AUTH_TOKEN:
+      secretName: BASETEN_API_KEY
+    ANTHROPIC_SMALL_FAST_MODEL:
+      value: zai-org/GLM-5.3-Flash
+      required: false
+      description: the small model, set so no request falls back to a model of another maker
+opencode:
+  docs: https://docs.baseten.co/inference/model-apis/coding-agents
+  env:
+    BASETEN_API_KEY:
+      secretName: BASETEN_API_KEY
+test:
+  kind: request
+  url: https://api.baseten.co/v1/model_apis/zai-org/GLM-5.4
+  keyVariable: ANTHROPIC_AUTH_TOKEN
+  note: Reads one model's rate limits for your key. Sends no tokens.
+quota:
+  source: transcript-pricing
+  note: Baseten shows spend in its console; cost is counted from the transcript where the model has a price.
+detect:
+  hosts: [inference.baseten.co, api.baseten.co]
+  variables: [BASETEN_*]
