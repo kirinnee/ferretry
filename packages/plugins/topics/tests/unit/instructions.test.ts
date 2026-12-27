@@ -54,6 +54,11 @@ describe('the Topics instructions', () => {
       expect(TOGETHER).toContain(word);
   });
 
+  test('a lead is told where the guide to writing a topic page is, once, where the agenda runs', () => {
+    expect(TOGETHER).toContain('Before you write or rewrite a topic page or its tabs: `fy agenda guide`');
+    expect(TOPICS).not.toContain('fy agenda guide');
+  });
+
   test('every command the texts name is a verb of Asks or of Topics', () => {
     const at = new URL('../../../../core/asks/manifest/actions/', import.meta.url);
     const verbs = readdirSync(at)
