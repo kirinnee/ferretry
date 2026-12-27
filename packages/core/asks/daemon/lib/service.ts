@@ -349,7 +349,12 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
+      ? {
+          ...api,
+          // `from` is Asks' own: no plugin speaks as a ferret.
+          tell: (ferret, text, sendId, options) =>
+            this.tell(caller, ferret, text, sendId, options?.hold === true ? { hold: true } : undefined),
+        }
       : api;
   }
 
@@ -1028,7 +1033,7 @@ export class AsksService {
     ferret: string,
     text: string,
     sendId: string,
-    options?: { readonly hold?: true },
+    options?: { readonly hold?: true; readonly from?: string },
   ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
@@ -1045,6 +1050,7 @@ export class AsksService {
               text,
               at: this.#deps.clock.now(),
               ...(options?.hold === true ? { hold: true } : {}),
+              ...(options?.from === undefined ? {} : { from: options.from }),
             }),
           },
         ],
