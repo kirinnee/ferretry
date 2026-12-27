@@ -848,8 +848,8 @@ describe('WorkService: a task made to mitigate an emergency', () => {
     await world.work.triage('F7' as TaskId, { triage: { ...partly, emergency: true } }, LEAD);
 
     // Act
-    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
-    const discovery = await refusal(world.work.move('F7' as TaskId, { stage: 'discovery' }, LEAD));
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
+    const discovery = await refusal(world.work.move('F7' as TaskId, { stage: 'discovery' }, OWNER));
     // the mitigation of F1 is the first task the counter issues after F7: F8
     world.store.cards.set(
       F8,
@@ -895,10 +895,13 @@ describe('WorkService: the holds are read from the ids stored on the parent (O1)
     reparented(world, open.made[0]?.id as TaskId);
 
     // Act
-    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
-    const discovery = await refusal(world.work.move('F5' as TaskId, { stage: 'discovery' }, LEAD));
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
+    const discovery = await refusal(world.work.move('F5' as TaskId, { stage: 'discovery' }, OWNER));
 
-    // Assert
+    const said = await world.work.move(F1, { stage: 'spec', reason: 'the harm is stopped' }, LEAD);
+
+    // Assert: the strict table holds; a ferret that says where the task really stands reads what is open
+    should(said.next).containEql('its mitigation');
     should(spec.code).equal('blocked-by');
     should(spec.message).containEql('until its mitigation');
     should(discovery.code).equal('blocked-by');
@@ -934,7 +937,7 @@ describe('WorkService: the holds are read from the ids stored on the parent (O1)
         },
       },
     });
-    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+    const spec = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
 
     // Assert
     should(cleared.code).equal('blocked-by');
@@ -1363,7 +1366,7 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     // Act: the child is triaged as a make; the edge is deleted; the child is moved as far as an act goes
     await world.work.triage(F2, { triage: triage({ kind: 'make' }) }, LEAD);
     world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
-    const heldOnOrigin = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
+    const heldOnOrigin = await refusal(world.work.move(F1, { stage: 'spec' }, OWNER));
     await world.work.move(F2, { stage: 'spec' }, LEAD);
     approveSpec(world, F2);
     await world.work.move(F2, { stage: 'work' }, LEAD);
@@ -1401,7 +1404,7 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
 
     // Act
-    const cleared = await refusal(world.work.move(F1, settle, LEAD));
+    const cleared = await refusal(world.work.move(F1, settle, OWNER));
     const recorded = await refusal(
       world.work.move(F1, { stage: 'discovery', discovery: settle.discovery as never }, LEAD),
     );

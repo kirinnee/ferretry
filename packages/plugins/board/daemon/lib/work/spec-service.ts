@@ -169,6 +169,8 @@ export interface SpecAsks {
    * `'busy'`: the owner is answering it, or it was changed just now, and it was left as it is.
    */
   takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined>;
+  /** How the newest agenda of an entry stands: `no`: the owner said something other than yes, or cleared it; `over`: it ended without that. `undefined`: never raised. */
+  last(entry: string): Promise<{ readonly id: string; readonly state: 'open' | 'no' | 'over' } | undefined>;
 }
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
@@ -325,6 +327,12 @@ export class SpecService {
         throw new BoardError(
           'invalid',
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
+        );
+      // A task may stand at its plan again after the yes. A change of mind compares the bounds, stops the loop and names the tasks under it.
+      if (work.spec?.approved?.via === 'owner')
+        throw new BoardError(
+          'invalid',
+          `the owner said yes to spec version ${String(work.spec.version)} of ${formatTaskRef(held)}: go on with it (fy task stage ${held.id} work --reason "…"), or, after a change of mind, \`fy task supersede\``,
         );
       const fitted = await this.fitted(held, request.markdown);
       // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read. A refusal
@@ -1249,6 +1257,52 @@ export class SpecService {
     }
     if (needsCheck) return { notAsked: 'needs-check' };
     return taken === undefined || asked ? {} : { notAsked: 'write-again' };
+  }
+
+  /**
+   * A ferret takes the task back before its plan: a yes to that plan would go to a task that stands elsewhere, so the question is taken back
+   * first. While the owner is just answering, nothing moves. The answer puts the question back when the move was not written after all.
+   */
+  async leaving(task: Task, caller: BoardCaller): Promise<() => Promise<void>> {
+    const { spec } = task.work;
+    if (spec === undefined || spec.approved !== undefined) return async () => undefined;
+    const taken = await this.asks.takeBack(
+      specEntry(task.id, spec.version),
+      'The task went back before its plan: you are asked when the plan is up again.',
+    );
+    if (taken === 'busy')
+      throw new BoardError(
+        'blocked-by',
+        `the owner is just answering the plan of ${formatTaskRef(task)}, so it was not moved: look at the answer, then say it again if it is still true`,
+      );
+    return async () => {
+      if (taken !== undefined) await this.askAgain(task.id, caller, taken.id, false).catch(() => false);
+    };
+  }
+
+  /**
+   * A ferret put the task (back) at its plan. The owner is asked about a plan that still needs a yes: nobody answered the last question, or the yes was
+   * used up. Never again about a version they answered with something else: that one needs new words. Answers what the ferret does now.
+   */
+  async arrived(id: TaskId, caller: BoardCaller): Promise<string | undefined> {
+    const task = await this.ports.store.get(id);
+    const spec = task?.work.stage === 'spec' ? task.work.spec : undefined;
+    if (task === undefined || spec === undefined || spec.approved !== undefined) return undefined;
+    const write = `write the next version of its plan (fy task spec ${id} --file <file>)`;
+    const last = await this.asks.last(specEntry(id, spec.version));
+    if (last?.state === 'open') return undefined;
+    if (last?.state === 'no') return `The owner did not say yes to spec version ${String(spec.version)}: ${write}.`;
+    const asked = last === undefined ? await this.ensureAsks(task, caller) : await this.askAgain(id, caller, last.id, false);
+    if (!asked) return `Its plan has no yes that counts now: ${write}.`;
+    const now = this.ports.clock.now();
+    await this.host.write(id, async current => {
+      const held = current?.work.stage === 'spec' && current.work.spec?.version === spec.version ? current : undefined;
+      return {
+        task: held === undefined || held.work.spec?.approved !== undefined ? null : this.ports.valid(withSpecDecision(held, spec.version, now)),
+        result: undefined,
+      };
+    });
+    return 'The owner is asked about its plan: ask nothing about it yourself.';
   }
 
   /** Asks about the version that stands once more, in the place of the item `after`. */

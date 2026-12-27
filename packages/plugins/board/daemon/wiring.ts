@@ -421,6 +421,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
+    note: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
+    warn: (message: string) => diagnostics.warn(message),
     beside: async (task: Task, since?: string) => await builtFirst.beside(task, since),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
@@ -461,6 +463,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
     async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
+    {
+      leaving: async (task, caller) => await specs.service.leaving(task, caller),
+      arrived: async (id, caller) => await specs.service.arrived(id, caller),
+    },
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellOutcome = async (
