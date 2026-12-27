@@ -69,7 +69,11 @@ export function agentFolders(daemonHomes: readonly string[], downloads: string):
   );
 }
 
-/** The base names agy runs under (its program, from where the harness knows it: the one binary it installs is `agy`). */
+/**
+ * What the agent is called, and where it is installed: `agy` is the NAME of the program a person starts from their PATH AND the name of the folder
+ * Ferretry unpacks it into (`<plugin downloads>/agy/<version>/`); the installed FILE itself is called `antigravity`, so the name alone would never
+ * see it (and Google's own editor has that file name too). Both facts come from this one constant.
+ */
 const AGENT_PROGRAMS: readonly string[] = ['agy'];
 
 export interface RenewedFile {

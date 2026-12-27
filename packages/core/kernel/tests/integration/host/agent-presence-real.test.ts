@@ -82,6 +82,7 @@ test('a real process named agy with HOME inside the asked home is found, by prog
       uid,
       homes: ['/made/up/agent-homes/real-b'],
       programs: ['agy'],
+      folders: [],
     });
     expect(other).toEqual({ kind: 'clear' });
     agy.kill();

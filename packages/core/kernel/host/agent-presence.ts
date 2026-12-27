@@ -180,8 +180,10 @@ export const procTable: ProcessTable = {
     if (!isTheAgent(programs, path, ask) && (programs.length > 0 || path !== undefined))
       return { owner, programs, ...withPath, home: 'elsewhere' };
     const environ = await head(`${root}/environ`, ENVIRON_BYTES);
-    const homeLook = ((): ProcessLook['home'] => {
-      if (environ === undefined || environ === 'denied') return 'unreadable';
+    const homeLook = ((): ProcessLook['home'] | undefined => {
+      // It ended between the look at its program and at its environment: gone, and a process that is gone does not count.
+      if (environ === undefined) return undefined;
+      if (environ === 'denied') return 'unreadable';
       const found = environ.text.split('\0').find(entry => entry.startsWith('HOME='));
       // A zombie's environment is empty and read cleanly: no HOME, so it is no agent's home. A big environment cut at the head with no
       // HOME in it is not proved either way.
@@ -191,6 +193,6 @@ export const procTable: ProcessTable = {
       const value = found.slice('HOME='.length);
       return ask.homes.some(home => value === home || value.startsWith(`${home}/`)) ? 'inside' : 'elsewhere';
     })();
-    return { owner, programs, ...withPath, home: homeLook };
+    return homeLook === undefined ? undefined : { owner, programs, ...withPath, home: homeLook };
   },
 };
