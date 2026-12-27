@@ -42,8 +42,11 @@ export function useUpdateDoor(calls: UpdateDoorCalls | undefined): UpdateDoorHol
   return { view, press: () => void store.press() };
 }
 
-/** What stands beside the button, or in its place. Total: every phase has its words. */
-export function updateNowWords(view: UpdateDoorView): string {
+/**
+ * What stands beside the button, or in its place. Total: every phase has its words. `onStopPage`: the full page of a computer this app is
+ * newer than. There "no newer version yet" means the program is not published yet, and the sentence says so, never "newest".
+ */
+export function updateNowWords(view: UpdateDoorView, onStopPage = false): string {
   switch (view.phase) {
     case 'looking':
     case 'closed':
@@ -57,7 +60,9 @@ export function updateNowWords(view: UpdateDoorView): string {
       return view.door?.behind === true
         ? 'It keeps a copy of your data first. Ferretry stops for about a minute, and your ferrets go on running.'
         : view.door?.behind === false
-          ? 'This computer has the newest version. One that was just announced shows here within a few minutes.'
+          ? onStopPage
+            ? 'The new version is being made ready. The button comes here within two minutes.'
+            : 'This computer has the newest version. One that was just announced shows here within a few minutes.'
           : 'Could not see yet whether a newer version is there. This page looks again by itself.';
     case 'updating':
       return view.slow
@@ -80,14 +85,20 @@ export const sendsToTerminal = (view: UpdateDoorView): boolean =>
   view.note !== undefined || view.phase === 'failed' || (view.phase === 'asking' && view.slow);
 
 /** THE ONE PRESS: a machine on the preview takes the newest version. Drawn on the page of a machine that is behind and in Settings. */
-export function UpdateNow({ hold }: { readonly hold: UpdateDoorHold }) {
+export function UpdateNow({
+  hold,
+  onStopPage = false,
+}: {
+  readonly hold: UpdateDoorHold;
+  readonly onStopPage?: boolean;
+}) {
   const { view, press } = hold;
   const can = (view.phase === 'open' && view.door?.behind === true) || view.phase === 'failed';
   const busy = view.phase === 'asking' || view.phase === 'updating';
   return (
     <div className="fy-updatenow" data-update-now={view.phase} aria-busy={busy}>
       <p className="fy-updatenow__words" role="status">
-        {updateNowWords(view)}
+        {updateNowWords(view, onStopPage)}
       </p>
       {can || busy ? (
         <Button variant="primary" disabled={busy} onClick={press}>
