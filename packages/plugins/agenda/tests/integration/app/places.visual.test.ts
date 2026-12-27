@@ -337,7 +337,9 @@ for (const width of [390, 1280]) {
           page.evaluate(() => {
             const rgb = (value: string): [number, number, number, number] => {
               const found = value.match(/[\d.]+/gu)?.map(Number) ?? [0, 0, 0, 1];
-              return [found[0] ?? 0, found[1] ?? 0, found[2] ?? 0, found[3] ?? 1];
+              // A colour that was mixed is computed as `color(srgb 0.5 0.4 0.1)`: channels from 0 to 1, not to 255.
+              const scale = value.startsWith('color(srgb') ? 255 : 1;
+              return [(found[0] ?? 0) * scale, (found[1] ?? 0) * scale, (found[2] ?? 0) * scale, found[3] ?? 1];
             };
             const light = ([r, g, b]: number[]): number => {
               const f = (c: number): number => {
