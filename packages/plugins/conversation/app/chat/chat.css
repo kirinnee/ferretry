@@ -1901,11 +1901,15 @@ button.fy-receipt {
 }
 
 /* A MESSAGE FROM ANOTHER FERRET (D13 2). It arrives on the user channel but is not the person, so it sits on the left, LOW: a head line
-   (the name, one quiet word, the time and ticks at the end) and two lines of the words. No ground, no border, no round letter, no foot.
-   A press on the words opens the rest. Every colour is a theme token. */
+   (the name, one quiet word, the time and ticks at the end) and two lines of the words. No round letter, no border, no shadow, no foot.
+   It KEEPS its ground (the card colour): a received message is the one with a ground, a sent one (below) has none, and that is how the
+   two are told apart from the words of the ferret whose chat it is. A press on the words opens the rest. Every colour is a theme token. */
 .fy-message-peer {
+  background: var(--card-bg);
+  border-radius: var(--card-radius);
   margin-right: auto;
   max-width: min(85%, 640px);
+  padding: 5px 10px 6px;
   width: 100%; /* every head line ends at the same place, so the times stand in one column */
 }
 .fy-message-peer header {
@@ -2000,6 +2004,8 @@ button.fy-receipt {
 .fy-message-sent {
   margin-right: auto;
   max-width: min(85%, 640px);
+  /* No ground, but the same side room as a received one: the times of both end in one column and the words start in one. */
+  padding: 5px 10px 6px;
   width: 100%;
 }
 .fy-sent-head {
