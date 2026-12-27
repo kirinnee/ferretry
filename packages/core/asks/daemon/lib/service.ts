@@ -73,6 +73,7 @@ import {
   oneOffProducerKey,
   ownerOnly,
   parseAnswerCursor,
+  requireDeviceForRight,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
@@ -1310,7 +1311,10 @@ export class AsksService {
     };
   }
 
-  /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
+  /**
+   * An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. A bare Got
+   * it on a notice says only that the owner read it, so it is recorded and typed into nobody: it would start a turn that has nothing to do.
+   */
   #deliver(
     row: AskDb,
     by: string,
@@ -1321,6 +1325,7 @@ export class AsksService {
     choiceLabel?: string,
   ): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    if (row.kind === 'notice' && answer.effect === 'done' && (answer.text ?? answer.choice) === undefined) return [];
     return [
       {
         effectId: `deliver:${answerId}`,
@@ -1350,6 +1355,8 @@ export class AsksService {
     if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
     if (answer.version !== undefined && answer.version !== row.version)
       throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+    // BOTH answer doors end here: a yes that gives a right is a paired device's alone (right-questions.ts).
+    requireDeviceForRight(by, { raiser: row.raiser, raiseKey: row.raise_key }, answer);
     // What is applied and recorded: this request's own attempt (a reply that arrives while another is out never gets here).
     const given: PendingAnswer = {
       answerId: options.answerId ?? answerIdOf(by, requestId),

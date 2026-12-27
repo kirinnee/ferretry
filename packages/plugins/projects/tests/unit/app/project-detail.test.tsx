@@ -732,13 +732,18 @@ describe('ProjectDetailPage setup (B5-19 S11)', () => {
     });
   };
 
-  it('offers to finish setting up a project whose file does not say it was, with the steps and the settings', async () => {
+  it('offers to finish setting up a project whose file does not say it was, in one line with one outline button; Settings is in the three dots', async () => {
     const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
     await shown(mounted);
     await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
     expect(mounted.container.querySelector('[data-setup-banner]')?.textContent).toContain('Finish setting up ferretry');
 
-    await press(must(mounted.container.querySelector('[data-setup-settings]'), 'Open settings'));
+    const banner = must(mounted.container.querySelector('[data-setup-banner]'), 'the banner');
+    expect(banner.querySelectorAll('button')).toHaveLength(1);
+    expect(banner.querySelector('[data-setup-settings]')).toBeNull();
+    expect(banner.querySelector('button')?.textContent).toBe('Open the steps');
+    expect(banner.querySelector('[data-variant="primary"]')).toBeNull();
+    await press(must(mounted.container.querySelector('[data-project-settings-link]'), 'Settings in the dots'));
     expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
     await mounted.unmount();
   });

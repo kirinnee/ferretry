@@ -70,10 +70,10 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
 
   test('the app and the public build move together: found before the deploy, public only after it', async () => {
     const message = 'publish-build must be the one writer';
-    const needs = 'needs: [gate, public-build, deploy]';
+    const needs = 'needs: [gate, public-build, verify, deploy]';
     for (const [from, to] of [
       // Published beside the deploy, after a failed one, or whatever a red deploy step said.
-      [needs, 'needs: [gate, public-build]'],
+      [needs, 'needs: [gate, public-build, verify]'],
       [`${needs}\n    if: `, `${needs}\n    if: ${"github.ref == 'refs/heads/rebuild/preview' && always() && "}`],
       ['    name: Deploy PWA\n', '    name: Deploy PWA\n    continue-on-error: true\n'],
       // An app deployed without its build.
@@ -89,6 +89,15 @@ describe.concurrent('the rolling preview (rolling-preview.yaml, called by int-af
       ['checked: ${{ steps.checked.outputs.artifact-id }}', 'checked: ${{ steps.find.outputs.artifact }}'],
     ] as const)
       await refused(directory => edit(directory, app, from, to), message);
+  });
+
+  test('without a build it publishes only the release that is live now', async () => {
+    const skipped = "needs.public-build.result == 'skipped' && needs.verify.outputs.serves == github.sha";
+    for (const to of ["needs.public-build.result == 'skipped'", 'needs.verify.outputs.serves == github.sha'])
+      await refused(
+        directory => edit(directory, app, skipped, to),
+        'publish-build only with its build or for a release',
+      );
   });
 
   test('any other edit of the writer is refused until it is reviewed and pinned again', async () => {

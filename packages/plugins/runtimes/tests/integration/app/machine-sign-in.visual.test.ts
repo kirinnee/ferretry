@@ -99,13 +99,15 @@ it('offers Antigravity with no login on the machine, makes one runtime with no l
     });
     page.setDefaultTimeout(10_000);
     await page.goto(`${origin}/?${query}`);
-    await page.waitForSelector('[data-add-runtime-login-sub]');
+    // The page is opened on the agent (add:antigravity). The account rows are radios: the machine's own sign-in is the one offered.
+    await page.waitForSelector('[data-add-runtime-account]');
     // No login exists, yet the page does not say so: the machine's own sign-in is what is picked.
     expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
-    expect(await page.locator('[data-add-runtime-login-sub]').textContent()).toContain(
-      'Signs in on this machine through agy',
+    expect(await page.locator('[data-add-runtime-account]').first().textContent()).toContain(
+      'Uses the sign-in this computer already has',
     );
-    expect(await page.locator('[data-add-runtime-credential-select]').textContent()).toContain('Antigravity');
+    expect(await page.locator('[data-add-runtime-account]').first().textContent()).toContain('Antigravity');
+    expect(await page.locator('[data-add-runtime-shared-account]').count()).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const state = async () => await (await context.request.get(`${origin}/state?${query}`)).json();
     expect((await state()).runtimes).toEqual([]);
@@ -114,10 +116,16 @@ it('offers Antigravity with no login on the machine, makes one runtime with no l
     const after = await state();
     expect(after.runtimes).toHaveLength(1);
     expect(after.loginChanges, 'no login was made or changed for it').toEqual([]);
-    // A second one is allowed: the same page offers the tool again.
+    // The ready page: it says the runtime is ready and offers to start a ferret on it.
+    expect(await page.locator('[data-add-runtime-done]').textContent()).toContain('is ready');
+    expect(await page.locator('[data-add-runtime-start]').count()).toBe(1);
+    // A second one is allowed: the same page offers the tool again, and says the two share the account.
     await page.reload();
-    await page.waitForSelector('[data-add-runtime-login-sub]');
+    await page.waitForSelector('[data-add-runtime-account]');
     expect(await page.locator('[data-add-runtime-no-logins]').count()).toBe(0);
+    expect(await page.locator('[data-add-runtime-shared-account]').textContent()).toContain(
+      'will both use this account and share its limits',
+    );
     expect(errors, 'no console error').toEqual([]);
   } finally {
     await context.close();

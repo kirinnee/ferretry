@@ -45,9 +45,9 @@ import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import type { AnswerOutcome, PostedAnswer } from '../../lib/ask-answers.ts';
 import { ledHere, PressedBefore } from '../../components/answered-line.tsx';
 import { laterAct } from '../../lib/later-act.ts';
-import { noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
+import { type Correct, noteAnswered, noteApproved, noteLater } from '../../lib/answered-notice.ts';
 import { closedWord } from '../../lib/closed-words.ts';
-import { choiceSent, NOT_SURE, type Sent } from '../../lib/answer-words.ts';
+import { choiceSent, NOT_SURE, refusedLine, type Sent } from '../../lib/answer-words.ts';
 import {
   type AskAnswer,
   askAnswers,
@@ -81,11 +81,17 @@ import {
   composeQuotedDraft,
   composerQuoteTarget,
   daemonFerretScope,
+  PageStripPlace,
   PanelSlot,
   ReferenceSurfaceProvider,
+  useEnterPause,
   useFerretWorkspace,
   useOverlayOwnChat,
-  useProjectReferences,
+  useReferenceProofs,
+  useOpenBeside,
+  requestSidePanel,
+  composeAttachmentReferences,
+  useAttachmentReferences,
   useReferenceSurface,
   useRouter,
   useSlotHasUsablePanels,
@@ -107,6 +113,7 @@ import {
 } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
+import { DockAnswers, MOST_IN_DOCK } from './dock-answers.tsx';
 import { type AskChoice, AskNeed } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf, partShown } from '../../lib/item-page.ts';
@@ -120,6 +127,7 @@ import { AskLaterBar, AskTools, OwnTime } from './ask-top.tsx';
 import { AskForm } from './ask-form.tsx';
 import { useFresh } from '../../hooks/use-fresh.ts';
 import { useOlderForm } from '../../hooks/use-older-form.ts';
+import { useSeenPage } from '../../hooks/use-seen-notices.ts';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -152,6 +160,8 @@ export interface AskPageProps {
    * "make sure requests and agendas are two different things"), so its page never goes on to an item of the Agenda or to its list.
    */
   readonly ofRequest?: { readonly leave: () => void; readonly label: string } | undefined;
+  /** An old link, or the search, named a TOPIC: it is no item, so the page goes to where topics are read. Without it the topic's words stand here. */
+  readonly onTopic?: ((topic: { readonly id: string; readonly from?: string | undefined }) => void) | undefined;
 }
 
 /** What the ask's words may link to: the ferrets this machine names, the projects it holds and, for an ask from a ferret, that ferret's files. */
@@ -166,29 +176,36 @@ function AskReferences({
 }) {
   const { navigate } = useRouter();
   const workspace = useFerretWorkspace();
+  const daemon = runtime.connection.daemonId;
+  // A file (no address) is shown by its ferret's workspace, which is the page UNDER an item laid over a chat: `useOpenBeside` takes the item away.
+  const beside = useOpenBeside(daemon, ferret);
   const subject = useMemo(
     () =>
       ferret === undefined
         ? undefined
         : {
             id: ferret,
-            showFiles: () => {
-              if (workspace?.ferret === ferret) workspace.showPanel('files');
-            },
+            showFiles: () =>
+              beside(() => {
+                if (workspace?.ferret === ferret) workspace.showPanel('files');
+                else requestSidePanel({ daemon, ferret, panelId: 'files' });
+              }),
           },
-    [ferret, workspace],
+    [ferret, workspace, beside, daemon],
   );
   const facts = useAgendaReferenceFacts(runtime, navigate, subject);
   const outer = useReferenceSurface();
-  // `+project`: proved by the owner of the project list on THIS machine, unless the surface the ask sits in already proves it.
-  const projects = useProjectReferences(facts.daemonId, ferret, navigate);
-  const surface = useMemo(
-    () => ({
-      ...(outer.projectReferenceResolver === undefined ? projects : {}),
-      ...agendaReferenceSurface(outer, facts),
-    }),
-    [outer, facts, projects],
-  );
+  // The chat's own readers, once: task, item, topic, project, skill, terminal and page are proved by their owners on THIS machine, and a
+  // surface the ask sits in that already proves a kind keeps its own (it comes last).
+  const proofs = useReferenceProofs(daemon, ferret, navigate);
+  // `%attachment:`: a file of the ferret the ITEM is from, proved by Conversation's own list, over the chat of another ferret too.
+  const files = useAttachmentReferences(daemon, ferret);
+  const surface = useMemo(() => {
+    const base = { ...proofs.props, referenceAnswers: proofs.answers, ...agendaReferenceSurface(outer, facts) };
+    // Last, or `outer`'s own resolver would win: the item's own ferret decides for its files. Every other kind goes to `base`, never
+    // to `outer` alone: on the Agenda page there is no surface around the item, and a terminal or a page would be asked of nobody.
+    return { ...base, ...composeAttachmentReferences(files, base) };
+  }, [outer, facts, proofs, files]);
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }
 
@@ -227,11 +244,14 @@ export function AskPage({
   onSkip,
   closeLabel: listLabel = 'Back to the agenda',
   ofRequest,
+  onTopic,
   deck,
 }: AskPageProps) {
   const { row, read, reload } = useAsk(runtime, id);
   const links = useAgendaLinks();
   const overOwnChat = useOverlayOwnChat();
+  // The Enter that opened this item, or answered the one before it, sends nothing here.
+  const pauseEnter = useEnterPause(id, true);
   const { navigate } = useRouter();
   const names = useSyncExternalStore(runtime.names.subscribe, runtime.names.getSnapshot, runtime.names.getSnapshot);
   useEffect(() => {
@@ -298,7 +318,13 @@ export function AskPage({
   );
   const refusal = refusals.findLast(each => each.daemonId === daemon && each.itemId === id);
   const shown = read.kind === 'ready' ? read.ask : undefined;
+  useSeenPage(runtime, shown);
   const subject = shown ?? row;
+  const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told once per topic; the callback is a new one on each draw
+  useEffect(() => {
+    if (topicAt !== undefined) onTopic?.(topicAt);
+  }, [topicAt?.id]);
   const request = subject?.request === undefined ? undefined : ofRequest;
   const onBack = request?.leave ?? backToList;
   const onAnswering = useMemo(() => (request === undefined ? goOn : () => request.leave), [request, goOn]);
@@ -352,6 +378,8 @@ export function AskPage({
   /** Whether that composer can take words, as Conversation says it (a stopped, unread or moved ferret takes none); unknown until it does. */
   const [usable, setUsable] = useState<boolean | undefined>(undefined);
   const canType = drawsComposer && usable === true;
+  /** Whether the answers fit over the box, each in one line: measured there (`DockAnswers`). */
+  const [dockFits, setDockFits] = useState(true);
   // Conversation's half can fail to load, or its first read can hang: then nothing ever says so, and the answer must not wait for it.
   const [waited, setWaited] = useState(false);
   const unsaid = drawsComposer && usable === undefined;
@@ -513,13 +541,16 @@ export function AskPage({
   const deliver = async (post: () => Promise<PostedAnswer>, said: string, sent: Sent | undefined): Promise<void> => {
     // Asked for before the item leaves its list.
     const go = deck === undefined ? (onAnswering?.() ?? onBack) : undefined;
-    const leave = (): void => {
+    const title = plainTitle(subject?.title ?? '');
+    /** Goes on, and answers how to take back the line it said (a deck says its own). */
+    const leave = (): Correct | undefined => {
       if (deck !== undefined) {
         deck.onSent(id, sent);
-        return;
+        return undefined;
       }
-      noteAnswered(plainTitle(subject?.title ?? ''), sent);
+      const correct = noteAnswered(title, sent);
       if (here.current) go?.();
+      return correct;
     };
     giving.current = true;
     setHint(null);
@@ -533,7 +564,14 @@ export function AskPage({
       };
       if (posted.kept) {
         emptyBox(said);
-        leave();
+        const correct = leave();
+        // "Answered" was said at the press. The machine did not take it, or nobody knows: the page he is on now says so.
+        posted.outcome.then(
+          outcome => {
+            if (outcome === 'maybe') correct?.(refusedLine(title, NOT_SURE));
+          },
+          (failure: unknown) => correct?.(refusedLine(title, wordsOf(failure))),
+        );
         // For a frame that keeps the page open; a refusal is heard below, as it is after a reload.
         posted.outcome
           .then(outcome => {
@@ -737,7 +775,9 @@ export function AskPage({
     );
   }
 
-  // A topic opens here from an old link, the Log or the search: while topics are off it says that, and shows nothing of the topic.
+  if (topicAt !== undefined) return null;
+
+  // A topic opens here from an old link or the search: while topics are off it says that, and shows nothing of the topic.
   if (topicsOff && subject.type === 'topic')
     return (
       <section
@@ -991,6 +1031,28 @@ export function AskPage({
       shown.type === 'input' ||
       olderForm.state !== 'none' ||
       readyRound?.action.type === 'form');
+  /**
+   * ONE TO THREE PLAIN ANSWERS STAND ON THE MESSAGE BOX, and the item then says what each one means. Only answers that one press gives: never
+   * what allows something, never one that opens words or a form, never a secret's, and never without the box they stand on.
+   */
+  const plainAnswers =
+    drawsComposer &&
+    !ownBox &&
+    open &&
+    asksSomething &&
+    !allows &&
+    !heldChange &&
+    !itemAnswers &&
+    match === undefined &&
+    card === undefined &&
+    olderForm.state === 'none' &&
+    readyRound?.action.type !== 'later' &&
+    readyRound?.action.type !== 'form' &&
+    choices.length > 0 &&
+    choices.length <= MOST_IN_DOCK &&
+    !answers.some(answer => answer.needsText) &&
+    !choices.some(choice => asksForWords(subject, choice.key));
+  const inDock = plainAnswers && dockFits;
   const changeShown =
     changeOpen &&
     open &&
@@ -1373,6 +1435,7 @@ export function AskPage({
                 asksNothing={shown.type === 'notice'}
                 // ONE Later per item, with a time, Change and Undo: the clock's on the page, the deck's own in a deck. A round's own Later button is not drawn beside it.
                 choices={readyRound?.action.type === 'later' && (deck !== undefined || canLater) ? [] : choices}
+                asWords={inDock}
                 disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
                 titled={
                   itemPage === undefined || (!itemAnswers && partShown(itemPage, 'need') && itemPage.need !== undefined)
@@ -1402,7 +1465,7 @@ export function AskPage({
                         },
                       }
                 }
-                note={note}
+                note={inDock ? undefined : note}
                 owned={card}
                 pressed={phase.kind === 'sending' ? pressed : null}
                 whyLabel={readyRound === undefined && recommended.label === undefined ? 'My pick:' : 'Why:'}
@@ -1546,7 +1609,20 @@ export function AskPage({
       </article>
       {deck === undefined ? null : <DeckReporter deck={deck} id={id} later={deckLater} version={seenVersion} />}
       {drawsComposer && slot !== undefined ? (
-        <div className="fy-ask-reply" data-ask-reply="" inert={still}>
+        <div className="fy-ask-reply" data-ask-reply="" inert={still} onKeyDownCapture={pauseEnter}>
+          {/* A dictation of the chat under this item goes on: its strip stands here, over the item's words. */}
+          <PageStripPlace />
+          {/* What the press did, or what it still needs, right over the buttons that were pressed. */}
+          {inDock ? <div className="fy-dock-note">{note}</div> : null}
+          {plainAnswers ? (
+            <DockAnswers
+              choices={choices}
+              disabled={!sendable || (readyRound !== undefined && !roundIsOpen(readyRound))}
+              fits={dockFits}
+              onFits={setDockFits}
+              pressed={phase.kind === 'sending' ? pressed : null}
+            />
+          ) : null}
           <PanelSlot daemon={daemon} props={{ ...slot }} slot={AGENDA_CONVERSATION_SLOT} subject={ferret} />
         </div>
       ) : null}

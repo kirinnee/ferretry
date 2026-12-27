@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import type { SessionId } from '../../session-id.ts';
 import type { ObservedHumanInput, TranscriptBatch, TranscriptIssueCode } from '../../transcript.ts';
 
@@ -43,6 +44,12 @@ export function foldSendEvidenceBatch(watch: SendEvidenceWatch, batch: Transcrip
 /** One read of a session's transcript evidence. `readable: false` means absence cannot be proven. */
 export interface SendEvidenceReading {
   readonly readable: boolean;
+  /**
+   * Set when the read worked but was cut to the newest part: every send looked for since THIS instant was read in full, so
+   * its absence is as provable as in a whole read. Only a send older than it stays unprovable. Without it, one old send
+   * made the read "unreadable" for every newer one.
+   */
+  readonly readableFrom?: Instant;
   /** The session has no transcript the daemon can prove is its own, which no amount of waiting fixes. */
   readonly unbound?: true;
   /**
@@ -52,6 +59,11 @@ export interface SendEvidenceReading {
    */
   readonly catchingUp?: true;
   readonly inputs: readonly ObservedHumanInput[];
+}
+
+/** Whether this reading can prove a send ABSENT when it is looked for since `since`: a cut read can, from where it starts on. */
+export function readableSince(reading: SendEvidenceReading, since: number): boolean {
+  return reading.readable || (reading.readableFrom !== undefined && Date.parse(reading.readableFrom) <= since);
 }
 
 /** The transcript side: what the harness has recorded the agent receiving or holding. */

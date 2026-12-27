@@ -431,15 +431,16 @@ if [[ -f ${preview} ]]; then
   [[ ! -f scripts/ci/pwa-app-gate.sh ]] || rg -q 'git ls-remote --tags' scripts/ci/pwa-app-gate.sh ||
     fail "scripts/ci/pwa-app-gate.sh must end the preview as soon as a stable tag of the app's major exists (git ls-remote --tags), not only a public release"
   # A RELEASE MUST BE PUBLIC FIRST: `deploy` needs the read-only `wait-release` job, which holds no secret, runs only for a release and runs
-  # pwa-release-public.sh; and the rolling build's two jobs run for the preview alone, never for a tag.
+  # pwa-release-public.sh; and the rolling build's search runs for the preview alone, while its publishing runs with that build, or for the release that is live now.
   json "${preview}" | jq -e '
     (.jobs.deploy.needs | index("wait-release") != null)
     and (.jobs["wait-release"] | (.if | contains("needs.gate.outputs.mode == '"'"'release'"'"'"))
         and ((tostring | contains("secrets.")) | not) and (has("environment") | not)
         and ([.steps[]?.run // ""] | any(contains("./scripts/ci/pwa-release-public.sh"))))
-    and ([.jobs["public-build"].if, .jobs["publish-build"].if] | all(contains("needs.gate.outputs.mode == '"'"'preview'"'"'")))
+    and (.jobs["public-build"].if | contains("needs.gate.outputs.mode == '"'"'preview'"'"'"))
+    and (.jobs["publish-build"].if | contains("(needs.public-build.result == '"'"'success'"'"' || (needs.gate.outputs.mode == '"'"'release'"'"' && needs.public-build.result == '"'"'skipped'"'"' && needs.verify.outputs.serves == github.sha))"))
     and (.jobs.gate.steps | map(select(.run == "./scripts/ci/pwa-app-gate.sh")) | length == 1)' >/dev/null ||
-    fail "${preview}: deploy must need wait-release (no secret, no environment, runs pwa-release-public.sh for a release only), public-build and publish-build must run for the preview way alone, and the gate must run pwa-app-gate.sh"
+    fail "${preview}: deploy must need wait-release (no secret, no environment, runs pwa-release-public.sh for a release only), public-build must run for the preview way alone and publish-build only with its build or for a release, and the gate must run pwa-app-gate.sh"
   # NO GROUP AROUND A WAITING RUN: the workflow has no top-level concurrency (a release run waits up to ~85 minutes for its release); only
   # the `deploy` job holds the group.
   json "${preview}" | jq -e 'has("concurrency") | not' >/dev/null ||

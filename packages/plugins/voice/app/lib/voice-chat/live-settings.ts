@@ -18,7 +18,7 @@
  */
 
 import { z } from 'zod';
-import { type PauseStyle, PauseStyleSchema } from '../../../contract/index.ts';
+import { type PauseStyle, PauseStyleSchema, type SpeakerLevel, SpeakerLevelSchema } from '../../../contract/index.ts';
 import { clampSpeechRate, DEFAULT_SPEECH_RATE } from './voice-choice.ts';
 import { LIVE_VOICE_STORAGE_KEY } from '../storage-names.ts';
 
@@ -99,6 +99,8 @@ export interface LiveVoiceSettings {
    * had it stored starts OFF too. The format number stays: an older app still reads the record (and finds its own default).
    */
   readonly lockToMyVoice: boolean;
+  /** How strict "Only my voice" is (`speaker.ts`): `normal` is the lock as it was. A new field with a fallback, so an older record still reads and an older app ignores it. */
+  readonly lockLevel: SpeakerLevel;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -115,6 +117,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   pauseStyle: 'quick',
   replyRoute: 'direct',
   lockToMyVoice: false,
+  lockLevel: 'normal',
 });
 
 const fieldsSchema = z.object({
@@ -141,6 +144,7 @@ const fieldsSchema = z.object({
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
   replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
   lockToMyVoice: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.lockToMyVoice),
+  lockLevel: SpeakerLevelSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.lockLevel),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

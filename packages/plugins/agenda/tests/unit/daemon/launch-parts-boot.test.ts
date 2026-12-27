@@ -4,6 +4,7 @@ import { LaunchParts, type FerretId, type LaunchPartSource } from '@ferretry/cor
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import agenda from '../../../daemon/index.ts';
+import { modeLine } from '../../../daemon/lib/agenda-mode.ts';
 import { HELD_COMPACTION, RULES_COMPACTION } from '../../../daemon/lib/launch-parts.ts';
 import manifest from '../../../manifest.ts';
 
@@ -50,7 +51,12 @@ describe('agenda contributes FY_AGENDA to launch.parts (ports-pending: [contribu
       if (only === undefined) throw new Error('no agenda part');
       expect(await only.item.parts(spec('f1'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '1' } }]);
       await api?.setMode('f2' as FerretId, false);
-      expect(await only.item.parts(spec('f2'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '0' } }]);
+      // Off, a lead reads it at the end of its instructions; a helper never had an agenda.
+      expect(await only.item.parts(spec('f2'))).toEqual([
+        { kind: 'env', env: { FY_AGENDA: '0' } },
+        { kind: 'instruction', id: 'agenda-off', text: modeLine(false) },
+      ]);
+      expect(await only.item.parts(spec('f2', 'helper'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '0' } }]);
       expect(await only.item.parts(spec('f1'))).toEqual([{ kind: 'env', env: { FY_AGENDA: '1' } }]);
     } finally {
       await host.stop();

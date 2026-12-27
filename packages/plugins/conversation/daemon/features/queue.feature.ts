@@ -193,6 +193,7 @@ export default {
           // The stored originals a send hands to the agent (the reading feature owns the store).
           attachments: {
             lookup: (ferret, id) => built(f.late.reading, 'reading half').lookupAttachment(ferret, id),
+            list: ferret => built(f.late.reading, 'reading half').listAttachments(ferret),
             download: (ferret, id) => built(f.late.reading, 'reading half').download(ferret, id),
           },
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),

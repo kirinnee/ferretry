@@ -9,7 +9,7 @@ import { Button, Textarea } from '@ferretry/app/ui';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { hasOpenTaskAsk } from '../../../contract/index.ts';
-import { reasonOf } from './asks-api.ts';
+import { answerReasonOf } from './asks-api.ts';
 import {
   type WaitingAsk,
   choiceResponse,
@@ -54,7 +54,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       () => setBusy(null),
       (error: unknown) => {
         setBusy(null);
-        setFailure(reasonOf(error));
+        setFailure(answerReasonOf(error));
       },
     );
   };

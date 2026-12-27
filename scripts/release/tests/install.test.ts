@@ -15,7 +15,18 @@ import {
   decideHome,
   scanHomeEntries,
 } from '../../../packages/core/kernel/contract/home.ts';
-import { BASH, cleanup, DASH, type Outcome, run, SCRIPT, sandbox, writeExecutable } from './install-harness.ts';
+import {
+  BASH,
+  cleanup,
+  DASH,
+  fyLeftAlone,
+  type Outcome,
+  run,
+  runUpdate,
+  SCRIPT,
+  sandbox,
+  writeExecutable,
+} from './install-harness.ts';
 
 afterEach(cleanup);
 
@@ -40,6 +51,42 @@ describe('install.sh puts a working service behind the programs', () => {
     if (!Bun.which('script')) return;
     const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
     expect(result.calls[1]?.startsWith('pair |')).toBe(true);
+  });
+
+  // fy pair gets the keyboard at a terminal so it can ask how to connect; the stub reads what it was given as stdin. The first answer line goes to the PATH question ("Add it to ~/.rc now?"), the second is the pair's.
+  // `read` is a shell builtin: the stub's PATH holds no `cat`.
+  const PAIR_STDIN = 'IFS= read -r line; echo "$* stdin=$line" >>"$LOG"; exit 0';
+  const pairCall = (calls: readonly string[]): string | undefined => calls.find(call => call.startsWith('pair'));
+
+  test('at a terminal fy pair is handed the keyboard (the terminal file), so it can ask, and the end says one line', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      answers: 'n\n2\n',
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1' },
+      fy: PAIR_STDIN,
+    });
+    expect(pairCall(result.calls)).toBe('pair stdin=2');
+    expect(result.out).toContain('✅ Next: go on in the browser.');
+    expect(result.out).not.toContain('Open the link above');
+    expect(result.out).not.toContain('pairing a browser');
+  });
+
+  test('FY_INSTALL_YES=1 nobody answers: fy pair --link, with no keyboard', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      answers: 'n\n2\n',
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1', FY_INSTALL_YES: '1' },
+      fy: PAIR_STDIN,
+    });
+    expect(pairCall(result.calls)).toBe('pair --link stdin=');
+  });
+
+  test('a terminal with no terminal file to open: fy pair as before, no keyboard', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' }, fy: PAIR_STDIN });
+    expect(pairCall(result.calls)).toBe('pair stdin=');
   });
 
   test('FY_INSTALL_SERVICE=0 installs the programs only', async () => {
@@ -70,9 +117,10 @@ describe('install.sh puts a working service behind the programs', () => {
     if (!Bun.which('script')) return;
     const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' }, fy: NOT_PAIRED });
     expect(result.code).toBe(0);
-    expect(result.out).toContain('nothing new was paired');
-    expect(result.out).toContain('Ferretry itself is installed and running');
-    expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
+    // fy pair has said what happened and the command for a new one; the installer adds ONE line, no second command.
+    expect(result.out).toContain('ℹ️  Ferretry itself is installed and running.');
+    expect(result.out).not.toContain('nothing new was paired');
+    expect(result.out).not.toContain('For a new link');
     expect(result.out).not.toContain('no pairing link could be made');
   });
 
@@ -206,28 +254,28 @@ describe('install.sh after a cut-short `fy update`', () => {
 
 describe('install.sh preflight', () => {
   test('stops before downloading when tmux is missing, naming the apt line', async () => {
-    const result = await run({ stubs: { tmux: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
+    const result = await runUpdate({ stubs: { tmux: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
     expect(result.code).toBe(1);
     expect(result.err).toContain('tmux is missing');
     expect(result.err).toContain('sudo apt install tmux');
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(fyLeftAlone(result)).toBe(true);
     expect(result.calls).toEqual([]);
   });
 
   test('names the dnf line on a Fedora-like host', async () => {
-    const result = await run({ stubs: { tmux: null, dnf: 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
+    const result = await runUpdate({ stubs: { tmux: null, dnf: 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
     expect(result.err).toContain('sudo dnf install tmux');
   });
 
   test('names brew on a Mac, and where to get brew when it is absent', async () => {
-    const withBrew = await run({ os: 'Darwin', arch: 'arm64', stubs: { tmux: null, brew: 'exit 0' } });
+    const withBrew = await runUpdate({ os: 'Darwin', arch: 'arm64', stubs: { tmux: null, brew: 'exit 0' } });
     expect(withBrew.err).toContain('brew install tmux');
-    const noBrew = await run({ os: 'Darwin', arch: 'arm64', stubs: { tmux: null } });
+    const noBrew = await runUpdate({ os: 'Darwin', arch: 'arm64', stubs: { tmux: null } });
     expect(noBrew.err).toContain('https://brew.sh');
   });
 
   test('reports every missing tool at once so one re-run is enough', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { tmux: null, curl: null, git: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' },
     });
     expect(result.err).toContain('tmux is missing');
@@ -239,7 +287,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a computer without git installs, asks nothing about it and says at the end that git is optional', async () => {
-    const result = await run({ stubs: { git: null, 'apt-get': 'exit 0' }, env: { FY_INSTALL_YES: '1' } });
+    const result = await runUpdate({ stubs: { git: null, 'apt-get': 'exit 0' }, env: { FY_INSTALL_YES: '1' } });
     expect(result.code).toBe(0);
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
     expect(result.out).not.toContain('Install git');
@@ -258,7 +306,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac with no git at all installs with no Apple window: xcode-select is never asked to install, nothing is waited for', async () => {
-    const result = await run({
+    const result = await runUpdate({
       os: 'Darwin',
       arch: 'arm64',
       stubs: {
@@ -277,7 +325,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac whose git is the command-line-tools stub: the stub is never run, the install goes on, git is called optional', async () => {
-    const result = await run({
+    const result = await runUpdate({
       os: 'Darwin',
       arch: 'arm64',
       stubs: { git: 'echo "git was run" >>"$LOG"; exit 1', 'xcode-select': 'exit 2', brew: 'exit 0' },
@@ -290,7 +338,7 @@ describe('install.sh preflight', () => {
   });
 
   test('a Mac without Homebrew and without git names the Command Line Tools as the way, and says they are large', async () => {
-    const result = await run({ os: 'Darwin', arch: 'arm64', stubs: { git: null, 'xcode-select': 'exit 2' } });
+    const result = await runUpdate({ os: 'Darwin', arch: 'arm64', stubs: { git: null, 'xcode-select': 'exit 2' } });
     expect(result.code).toBe(0);
     expect(result.out).toContain('xcode-select --install');
     expect(result.out).toContain('several hundred megabytes');
@@ -308,14 +356,14 @@ describe('install.sh preflight', () => {
   });
 
   test('FY_INSTALL_SKIP_PREFLIGHT=1 installs without checking for tmux, and still tells that git is optional', async () => {
-    const result = await run({ stubs: { tmux: null, git: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    const result = await runUpdate({ stubs: { tmux: null, git: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
     expect(result.code).toBe(0);
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
     expect(result.out).toContain('git is optional');
   });
 
   test('the words about FY_INSTALL_SKIP_PREFLIGHT say what it does, not "only the programs"', async () => {
-    const result = await run({ stubs: { tmux: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
+    const result = await runUpdate({ stubs: { tmux: null, 'apt-get': 'exit 0', sudo: 'exit 0', id: 'echo 1000' } });
     expect(result.code).toBe(1);
     expect(result.err).toContain('FY_INSTALL_SKIP_PREFLIGHT=1');
     expect(result.err).toContain('go on without this check');
@@ -392,6 +440,17 @@ describe('install.sh channel and version', () => {
     expect(result.out).toContain('unsigned');
     expect(result.out).toContain(`installed the 5.0 test build at commit ${'ab12'.repeat(10)}`);
     expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('once the page of the preview holds a release, that is what the words say', async () => {
+    const result = await run({
+      env: { CHANNEL: 'preview' },
+      releases: [['v5-preview', true]],
+      previewTxt: `commit=${'ab12'.repeat(10)}\nversion=5.0.1\nrelease=v5.0.1\n`,
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`installed the release v5.0.1 at commit ${'ab12'.repeat(10)}`);
+    expect(result.out).not.toContain('installed the 5.0 test build');
   });
 
   test('VERSION=v5-preview is the same build as CHANNEL=preview', async () => {
@@ -602,7 +661,10 @@ describe('install.sh installs a missing tmux after one question', () => {
   const missing = { tmux: null, git: null };
 
   test('yes: runs apt-get update, then apt-get install, in plain view through sudo, and goes on with the install', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID }, answers: 'y\n' });
+    const result = await runUpdate({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      answers: 'y\n',
+    });
     expect(result.code).toBe(0);
     expect(result.out).toContain('Install tmux now? [Y/n]');
     expect(result.out).toContain('$ sudo apt-get update');
@@ -615,18 +677,21 @@ describe('install.sh installs a missing tmux after one question', () => {
       'apt-get install -y tmux',
     ]);
     expect(result.out).toContain('✅ tmux is present');
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+    expect(fyLeftAlone(result)).toBe(false);
   });
 
   test('Enter alone is yes', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID }, answers: '\n' });
+    const result = await runUpdate({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      answers: '\n',
+    });
     expect(result.code).toBe(0);
     expect(result.calls).toContain('apt-get install -y tmux');
   });
 
   for (const answer of ['n', 'no', 'maybe', 'N']) {
     test(`"${answer}" is no: today's lines, exit 1, nothing installed`, async () => {
-      const result = await run({
+      const result = await runUpdate({
         stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
         answers: `${answer}\n`,
       });
@@ -636,12 +701,15 @@ describe('install.sh installs a missing tmux after one question', () => {
       expect(result.err).toContain('sudo apt install tmux');
       expect(result.err).not.toContain('is missing');
       expect(result.calls).toEqual([]);
-      expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+      expect(fyLeftAlone(result)).toBe(true);
     });
   }
 
   test('a closed terminal (no answer at all) is no', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID }, answers: '' });
+    const result = await runUpdate({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      answers: '',
+    });
     expect(result.code).toBe(1);
     expect(result.calls).toEqual([]);
   });
@@ -657,7 +725,7 @@ describe('install.sh installs a missing tmux after one question', () => {
   });
 
   test("no terminal and no FY_INSTALL_YES: today's lines, exit 1, nothing run", async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID } });
+    const result = await runUpdate({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID } });
     expect(result.code).toBe(1);
     expect(result.err).toContain('sudo apt install tmux');
     expect(result.out).not.toContain('[Y/n]');
@@ -667,14 +735,17 @@ describe('install.sh installs a missing tmux after one question', () => {
   });
 
   test('root runs the manager without sudo', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: ROOT_ID }, answers: 'y\n' });
+    const result = await runUpdate({
+      stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: ROOT_ID },
+      answers: 'y\n',
+    });
     expect(result.code).toBe(0);
     expect(result.calls.slice(0, 2)).toEqual(['apt-get update', 'apt-get install -y tmux']);
     expect(result.out).not.toContain('sudo');
   });
 
   test('a manager that fails is named, the lines are printed, exit 1 and nothing is installed', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get', [], 100), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
@@ -686,22 +757,22 @@ describe('install.sh installs a missing tmux after one question', () => {
     );
     expect(result.err).toContain('apt-get update && apt-get install -y tmux');
     expect(result.err).not.toContain('sudo apt install');
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(fyLeftAlone(result)).toBe(true);
   });
 
   test('a manager that succeeds but leaves a tool missing says which', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get', ['git']), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
     expect(result.code).toBe(1);
     expect(result.err).toContain('tmux still cannot be found');
     expect(result.err).not.toContain('git is missing');
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(fyLeftAlone(result)).toBe(true);
   });
 
   test('only tmux missing: the question and the install name only tmux', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { tmux: null, ...manager('apt-get', ['tmux']), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
@@ -711,7 +782,7 @@ describe('install.sh installs a missing tmux after one question', () => {
   });
 
   test('only git missing: no question, no package manager run, the install goes through', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { git: null, ...manager('apt-get', ['git']), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
@@ -737,7 +808,10 @@ describe('install.sh installs a missing tmux after one question', () => {
   ];
   for (const [name, line] of flavours) {
     test(`${name}: runs "${line}" with no questions of its own`, async () => {
-      const result = await run({ stubs: { ...missing, ...manager(name), sudo: SUDO, id: USER_ID }, answers: 'y\n' });
+      const result = await runUpdate({
+        stubs: { ...missing, ...manager(name), sudo: SUDO, id: USER_ID },
+        answers: 'y\n',
+      });
       expect(result.code).toBe(0);
       expect(result.calls).toContain(line);
       expect(result.calls).not.toContain('apt-get update');
@@ -754,7 +828,7 @@ describe('install.sh installs a missing tmux after one question', () => {
 
   test('a real pseudo-terminal: the answer is read from /dev/tty, not from the script on stdin', async () => {
     if (!Bun.which('script')) return;
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
       realPty: true,
       answers: 'y\n',
@@ -782,7 +856,7 @@ describe('install.sh on a computer without curl (an Ubuntu desktop, reached with
   const env = { REAL_CURL: Bun.which('curl') ?? '/usr/bin/curl' };
 
   test('curl and tmux missing (and git too): one question names the two, one install, and the download then works', async () => {
-    const result = await run({ stubs: { ...tools, tmux: null, git: null }, env, answers: 'y\n' });
+    const result = await runUpdate({ stubs: { ...tools, tmux: null, git: null }, env, answers: 'y\n' });
     expect(result.code).toBe(0);
     expect(result.out).toContain('curl is missing. This installer downloads fy with it.');
     expect(result.out).toContain('Install curl and tmux now? [Y/n]');
@@ -790,7 +864,20 @@ describe('install.sh on a computer without curl (an Ubuntu desktop, reached with
       'apt-get update',
       'apt-get install -y curl tmux',
     ]);
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+    expect(fyLeftAlone(result)).toBe(false);
+  });
+
+  test('curl and tmux missing on a FIRST install: the one question names only curl, and tmux is only named at the end', async () => {
+    const result = await run({ stubs: { ...tools, tmux: null, git: null }, env, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Install curl now? [Y/n]');
+    expect(result.out).not.toContain('Install curl and tmux');
+    expect(result.calls.filter(call => call.startsWith('apt-get'))).toEqual([
+      'apt-get update',
+      'apt-get install -y curl',
+    ]);
+    expect(result.out).toContain('Still missing: tmux');
+    expect(result.out).toContain('The setup in the app, next, installs');
   });
 
   test('only curl missing: the question and the install name only curl', async () => {
@@ -801,7 +888,7 @@ describe('install.sh on a computer without curl (an Ubuntu desktop, reached with
   });
 
   test('curl and one more missing reads as two names', async () => {
-    const result = await run({ stubs: { ...tools, tmux: null }, env, answers: 'y\n' });
+    const result = await runUpdate({ stubs: { ...tools, tmux: null }, env, answers: 'y\n' });
     expect(result.out).toContain('Install curl and tmux now? [Y/n]');
   });
 
@@ -815,7 +902,7 @@ describe('install.sh on a computer without curl (an Ubuntu desktop, reached with
   });
 
   test('an account that may not install programs gets one line for the administrator, with curl in it', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...tools, tmux: null, git: null, sudo: SUDO_REFUSES },
       env,
       answers: 'y\n',
@@ -838,7 +925,7 @@ describe('install.sh on a Mac', () => {
   const mac = { os: 'Darwin', arch: 'arm64' } as const;
 
   test('tmux through brew, never with sudo', async () => {
-    const result = await run({
+    const result = await runUpdate({
       ...mac,
       stubs: { tmux: null, ...manager('brew', ['tmux']), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
@@ -850,7 +937,7 @@ describe('install.sh on a Mac', () => {
   });
 
   test("tmux with no brew: the line to Homebrew's own site, no question, nothing installed", async () => {
-    const result = await run({ ...mac, stubs: { tmux: null }, answers: 'y\n' });
+    const result = await runUpdate({ ...mac, stubs: { tmux: null }, answers: 'y\n' });
     expect(result.code).toBe(1);
     expect(result.err).toContain('https://brew.sh');
     expect(result.out).not.toContain('[Y/n]');
@@ -862,10 +949,10 @@ describe('install.sh checks the tmux release', () => {
 
   test('older than 3.2 is refused before anything is downloaded or installed', async () => {
     for (const version of ['3.1c', '3.0a', '2.9']) {
-      const result = await run({ stubs: tmuxIs(version) });
+      const result = await runUpdate({ stubs: tmuxIs(version) });
       expect(result.code).toBe(1);
       expect(result.err).toContain(`tmux ${version} is too old`);
-      expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+      expect(fyLeftAlone(result)).toBe(true);
     }
   });
 
@@ -1050,18 +1137,18 @@ describe('install.sh package manager, review round 1', () => {
   const missing = { tmux: null, git: null };
 
   test('a manager that exits non-zero but left both tools in place does not stop the install', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get', ['tmux', 'git'], 100), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
     expect(result.code).toBe(0);
     expect(result.err).not.toContain('was not installed');
     expect(result.out).toContain('✅ tmux is present');
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+    expect(fyLeftAlone(result)).toBe(false);
   });
 
   test('only the tool still missing is named after a partial failure', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get', ['git'], 100), sudo: SUDO, id: USER_ID },
       answers: 'y\n',
     });
@@ -1073,7 +1160,7 @@ describe('install.sh package manager, review round 1', () => {
   });
 
   test('a failed apt-get update does not stop the install itself', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: {
         ...missing,
         'apt-get': `echo "apt-get $*" >>"$LOG"\ncase "$1" in update) exit 100 ;; esac\nfor t in tmux git; do printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/$t"; chmod +x "\${0%/*}/$t"; done`,
@@ -1087,7 +1174,7 @@ describe('install.sh package manager, review round 1', () => {
   });
 
   test('a tmux this run just installed and that is too old says where to go next', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: {
         ...missing,
         'apt-get': `echo "apt-get $*" >>"$LOG"\ncase "$1" in install) printf '#!/bin/sh\\necho tmux 3.0a\\n' >"\${0%/*}/tmux"; printf '#!/bin/sh\\nexit 0\\n' >"\${0%/*}/git"; chmod +x "\${0%/*}/tmux" "\${0%/*}/git" ;; esac`,
@@ -1122,7 +1209,7 @@ describe('install.sh when sudo refuses later', () => {
   });
 
   test('a sudo that allows only apt-get update: the denied install ends with the sentence, not the sudo line', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_UPDATE_ONLY, id: USER_ID },
       answers: 'y\n',
     });
@@ -1163,7 +1250,7 @@ describe('install.sh for an account that cannot use sudo', () => {
     result.out.split(text).length - 1 + result.err.split(text).length - 1;
 
   test('sudo refuses the account: one password question, one sentence with the line for an administrator, nothing installed', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { ...missing, ...manager('apt-get'), sudo: SUDO_REFUSES, id: USER_ID },
       answers: 'y\n',
     });
@@ -1175,11 +1262,11 @@ describe('install.sh for an account that cannot use sudo', () => {
     expect(result.err).not.toContain('sudo apt');
     expect(result.out).not.toContain('trying the install anyway');
     expect(said(result, 'tmux is missing')).toBe(1);
-    expect(existsSync(join(result.binDir, 'fy'))).toBe(false);
+    expect(fyLeftAlone(result)).toBe(true);
   });
 
   test('the administrator line follows the package manager and the tools that are missing', async () => {
-    const result = await run({
+    const result = await runUpdate({
       stubs: { tmux: null, git: null, ...manager('dnf', ['tmux']), sudo: SUDO_REFUSES, id: USER_ID },
       answers: 'y\n',
     });
@@ -1188,7 +1275,7 @@ describe('install.sh for an account that cannot use sudo', () => {
   });
 
   test('no sudo and not root: the missing lines once, then the same sentence, never "sudo apt install"', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID }, answers: 'y\n' });
+    const result = await runUpdate({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID }, answers: 'y\n' });
     expect(result.code).toBe(1);
     expect(said(result, 'tmux is missing')).toBe(1);
     expect(result.err).toContain('This account may not install programs.');
@@ -1198,7 +1285,7 @@ describe('install.sh for an account that cannot use sudo', () => {
   });
 
   test('no sudo, not root and no terminal: the same single print', async () => {
-    const result = await run({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID } });
+    const result = await runUpdate({ stubs: { ...missing, ...manager('apt-get'), id: USER_ID } });
     expect(result.code).toBe(1);
     expect(said(result, 'tmux is missing')).toBe(1);
     expect(result.err).toContain('This account may not install programs.');
@@ -1505,5 +1592,236 @@ describe('the cask block says the Homebrew last step', () => {
   test('its sentence is the Homebrew one of the kernel, word for word, and does not offer FY_HOME (Homebrew never sees it)', () => {
     expect(raised).toBe(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew);
     expect(raised).not.toContain('FY_HOME');
+  });
+});
+
+// ---- a FIRST install asks only for curl; tmux comes in the setup in the app -------------------------------
+
+describe('install.sh on a FIRST install asks only for what it needs itself', () => {
+  const noTmux = { tmux: null, git: null } as const;
+  const SETUP_LINE =
+    'The setup in the app, next, installs them. Without the app, ferrets need at least:  sudo apt install tmux';
+
+  test('a missing tmux asks nothing, stops nothing, installs nothing, and the end says what to do', async () => {
+    const result = await run({ stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID }, answers: 'y\n' });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Install ');
+    expect(result.out).not.toContain('tmux is present');
+    expect(result.out).toContain(SETUP_LINE);
+    expect(result.calls.filter(call => call.includes('apt-get') || call.startsWith('sudo'))).toEqual([]);
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('with no terminal and no FY_INSTALL_YES it is the same: it installs and names tmux, never exit 1', async () => {
+    const result = await run({ stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID } });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(SETUP_LINE);
+  });
+
+  test('FY_INSTALL_YES=1 still brings tmux, as it always did, and only NAMES the rest', async () => {
+    const result = await run({
+      stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      env: { FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain('apt-get install -y tmux');
+    expect(result.out).toContain('Install tmux now? yes (FY_INSTALL_YES=1)');
+    // git and Chrome are named, never installed, with the harness's own FY_INSTALL_EXTRAS cleared the way an unset one is
+    const unset = await run({
+      stubs: { ...noTmux, ...manager('apt-get', ['tmux']), sudo: SUDO, id: USER_ID },
+      env: { FY_INSTALL_YES: '1', FY_INSTALL_EXTRAS: '' },
+    });
+    expect(unset.calls.filter(call => call.includes('git') || call.includes('chrome'))).toEqual([]);
+    expect(unset.out).toContain('Still missing: git');
+    expect(unset.out).not.toContain('Also missing, and recommended');
+  });
+
+  test('a tmux that is too old does not stop it: it is said, with the release, and the install goes on', async () => {
+    const result = await run({ stubs: { tmux: 'echo "tmux 3.0a"' } });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('tmux 3.0a is too old: fy needs tmux 3.2 or newer');
+    expect(result.out).toContain('The install goes on, but no ferret can start until a newer tmux is here');
+    // One line says it: a tmux that was just called too old is not also "present".
+    expect(result.out).not.toContain('tmux is present');
+    expect(existsSync(join(result.binDir, 'fy'))).toBe(true);
+  });
+
+  test('the release is asked of the tmux that was FOUND: one only in ~/.nix-profile/bin, not the PATH one', async () => {
+    const result = await run({
+      stubs: { tmux: null },
+      prepareHome: home => {
+        mkdirSync(join(home, '.nix-profile', 'bin'), { recursive: true });
+        writeExecutable(join(home, '.nix-profile', 'bin', 'tmux'), 'echo "tmux 3.0a"');
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('tmux 3.0a is too old');
+    expect(result.out).not.toContain('tmux is missing');
+    // Said once, as too old: not also "present".
+    expect(result.out).not.toContain('✅ tmux is present');
+  });
+
+  test('a tmux in ~/.local/bin counts as here too, and says nothing about tmux when it is new enough', async () => {
+    const result = await run({
+      stubs: { tmux: null },
+      prepareHome: home => {
+        mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+        writeExecutable(join(home, '.local', 'bin', 'tmux'), 'echo "tmux 3.7"');
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('tmux is missing');
+    expect(result.out).not.toContain('is too old');
+  });
+});
+
+describe('install.sh on a FIRST install ends with ONE line naming what is missing', () => {
+  const LINE_SUFFIX =
+    'The setup in the app, next, installs them. Without the app, ferrets need at least:  sudo apt install tmux';
+
+  test('tmux, git and Chrome missing: one line, tmux first, with the one line to run for tmux', async () => {
+    const result = await run({ stubs: { tmux: null, git: null, ...manager('apt-get'), sudo: SUDO, id: USER_ID } });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain(`ℹ️  Still missing: tmux, git, Google Chrome. ${LINE_SUFFIX}`);
+    expect(result.out).not.toContain('is optional');
+    expect(result.out).not.toContain('is missing, and no ferret can start');
+  });
+
+  test('tmux there: the line names the rest and has no last sentence', async () => {
+    const result = await run({ stubs: { git: null } });
+    expect(result.out).toContain('ℹ️  Still missing: git, Google Chrome. The setup in the app, next, installs them.');
+    expect(result.out).not.toContain('Without the app');
+  });
+
+  test('one tool missing says "it"', async () => {
+    const result = await run({ stubs: { tmux: null }, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' } });
+    expect(result.out).toMatch(/Still missing: tmux(, [^.]*)?\. The setup in the app, next, installs (it|them)/u);
+  });
+
+  // A computer with Nix (a store folder is there): the system's manager is never named and the app is not said to install anything.
+  const NIX = { FY_INSTALL_NIX_STORE: '/' };
+
+  test('a Nix computer with apt beside it and tmux missing: the Nix line, nothing about apt or the app installing', async () => {
+    const result = await run({
+      stubs: { tmux: null, git: null, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      env: NIX,
+    });
+    expect(result.out).toContain(
+      'ℹ️  Still missing: tmux, git, Google Chrome. Ferrets need at least:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
+    );
+    expect(result.out).not.toContain('apt');
+    expect(result.out).not.toContain('The setup in the app');
+  });
+
+  test('a Nix computer with tmux there: the setup shows the line for each, and no install is promised', async () => {
+    const result = await run({ stubs: { git: null, ...manager('apt-get') }, env: NIX });
+    expect(result.out).toContain(
+      'ℹ️  Still missing: git, Google Chrome. The setup in the app, next, shows the line for each.',
+    );
+    expect(result.out).not.toContain('installs');
+    expect(result.out).not.toContain('apt');
+  });
+
+  test('an UPDATE on a Nix computer with tmux missing says the Nix line for tmux, never apt (the stop and the hint)', async () => {
+    // No manager to install with: the stop prints the line, and on a Nix computer it is the Nix line.
+    const stopped = await runUpdate({ stubs: { tmux: null }, env: NIX });
+    expect(stopped.err).toContain(
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
+    );
+    const hint = await runUpdate({
+      stubs: { tmux: null, ...manager('apt-get') },
+      env: { ...NIX, FY_INSTALL_SKIP_PREFLIGHT: '1' },
+    });
+    expect(hint.out).toContain(
+      'To get it:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
+    );
+    expect(hint.out).not.toContain('sudo apt install tmux');
+  });
+
+  // A computer with Nix is never installed to by apt, dnf or brew: nothing is asked, nothing runs, the stop says the Nix line.
+  const APT_AND_SUDO = { ...manager('apt-get'), sudo: SUDO, id: USER_ID };
+
+  test('Nix + apt there, tmux missing, an UPDATE: no question, no apt or sudo call, the Nix line, exit 1', async () => {
+    const result = await runUpdate({ stubs: { tmux: null, ...APT_AND_SUDO }, env: NIX, answers: 'y\n' });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
+    );
+    expect(result.out + result.err).not.toContain('now?');
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('Nix + apt there, tmux missing, FIRST install under FY_INSTALL_YES=1: never apt, the Nix line, exit 1', async () => {
+    const result = await run({
+      stubs: { tmux: null, ...APT_AND_SUDO },
+      env: { ...NIX, FY_INSTALL_YES: '1' },
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      'Install tmux:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#tmux"',
+    );
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('Nix + apt there, curl missing: the Nix line for curl', async () => {
+    const result = await runUpdate({ stubs: { curl: null, ...APT_AND_SUDO }, env: NIX });
+    expect(result.err).toContain(
+      'Install curl:  nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#curl"',
+    );
+    expect(result.out + result.err).not.toContain('apt');
+    expect(result.calls).toEqual([]);
+  });
+
+  test('nothing of the three missing: no line at all', async () => {
+    const result = await run({ stubs: { 'google-chrome': 'exit 0' } });
+    expect(result.out).not.toContain('Still missing');
+  });
+
+  test('the sign-in window and fonts are never named on a first install', async () => {
+    const result = await run({ stubs: { tmux: null, git: null } });
+    expect(result.out).not.toContain('sign-in window');
+    expect(result.out).not.toContain('Fonts are optional');
+  });
+});
+
+describe('install.sh on an UPDATE asks as it always did', () => {
+  const noTmux = { tmux: null, git: null } as const;
+
+  test('a missing tmux is asked for, in the one question, and the install waits for the answer', async () => {
+    const result = await runUpdate({
+      stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      answers: 'y\n',
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('Install tmux now? [Y/n]');
+    expect(result.calls).toContain('apt-get install -y tmux');
+  });
+
+  test('a "no" stops it with today\'s lines, and the older fy is left as it was', async () => {
+    const result = await runUpdate({
+      stubs: { ...noTmux, ...manager('apt-get'), sudo: SUDO, id: USER_ID },
+      answers: 'n\n',
+    });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('sudo apt install tmux');
+    expect(fyLeftAlone(result)).toBe(true);
+  });
+
+  test('a tmux older than 3.2 stops it, as before', async () => {
+    const result = await runUpdate({ stubs: { tmux: 'echo "tmux 3.0a"' } });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('tmux 3.0a is too old');
+  });
+
+  test('git and Chrome are never asked for on an update (the closing lines name them)', async () => {
+    const result = await runUpdate({
+      stubs: { git: null, ...manager('apt-get', []), sudo: SUDO, id: USER_ID },
+      answers: 'y\n',
+      env: { FY_INSTALL_EXTRAS: '1' },
+    });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Install ');
   });
 });

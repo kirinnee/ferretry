@@ -32,6 +32,7 @@ import {
   nextThread,
   requireOwnerOrRaiser,
   threadProblem,
+  topicReference,
 } from '../../../contract/v2/index.ts';
 import { unwrap } from '../store/ports.ts';
 import { nearItem, nearSentence } from '../near.ts';
@@ -103,7 +104,7 @@ export async function createItem(
   input: ItemCreate,
   meta: RequestMeta,
   /** `near`: a ferret's item is compared with its own open ones, as `add` always was (felipe's check, one create at a time per ferret). */
-  options: { readonly near?: boolean } = {},
+  options: { readonly near?: boolean; readonly topicsOff?: true } = {},
 ): Promise<{ readonly id: AskId; readonly etag: string; readonly topic: AskId }> {
   const parsed = ItemCreateSchema.parse(input);
   const { requestId } = RequestMetaSchema.parse(meta);
@@ -112,7 +113,7 @@ export async function createItem(
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
   // Asked once: one write never sees topics both on and off.
-  const off = topicsOff(ctx);
+  const off = topicsOff(ctx) || options.topicsOff === true;
   const newTopic = off ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
     await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
@@ -198,11 +199,12 @@ async function itemCreatedOf(
           );
       }
       if (verdict !== undefined) {
+        const named = topicReference(verdict.item.id);
         const empty = verdict.own && !(await hasAgendas(ctx, verdict.item.id));
         throw new AskRefusedError(
           empty
-            ? `^${verdict.item.id} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${verdict.item.id}\` in your file instead of \`newTopic:\`.`
-            : nearSentence(verdict, `^${verdict.item.id}`, 'fy', 'topic', 'item'),
+            ? `${named} «${verdict.item.title}» is a topic you made with no item on it (a write that stopped half way?): put the item on it with \`topic: ${named.slice(1)}\` in your file instead of \`newTopic:\`.`
+            : nearSentence(verdict, named, 'fy', 'topic', 'item'),
           'invalid',
         );
       }
@@ -420,7 +422,7 @@ export async function replaceItem(
   const { item } = parsed;
   // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
   const off = topicsOff(ctx);
-  const unnamed = 'a rewrite names the topic it is on (`topic: A12`); an item never moves to another';
+  const unnamed = 'a rewrite names the topic it is on (`topic: T12`); an item never moves to another';
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];

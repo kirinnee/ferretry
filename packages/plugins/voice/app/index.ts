@@ -83,5 +83,5 @@ export default provideToShell(voiceApp, {
   // What a person asks a ferret for ("my voice is too fast"), bound to this device's own settings.
   settings: () => voiceSettingBindings({ store: liveVoice, inCall: () => calls.live() !== undefined }),
   // The voice call runs here, once per machine at the frame root, so it goes on whatever page is open.
-  background: { call: callHostView(calls) },
+  background: { call: callHostView(calls, liveVoice) },
 });

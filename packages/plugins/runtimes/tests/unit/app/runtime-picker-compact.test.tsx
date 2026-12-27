@@ -452,8 +452,8 @@ describe('Fast is offered only when the catalog confirms it for the model in for
   });
 });
 
-describe('the runtime picker for a ferret on a harness this build has no behaviour for (through the route parser)', () => {
-  it("draws its bar and says the one sentence in every list, never a parse error and never Claude's controls", async () => {
+describe('the runtime picker for a ferret on an agent this build has no words row for (through the route parser)', () => {
+  it("draws its bar and asks for the list its runtime serves, never a parse error and never Claude's controls", async () => {
     const { client, asked } = daemon(true, { harness: THIRD_HARNESS_KEY });
     const root = await draw(client);
     await settle();
@@ -463,8 +463,9 @@ describe('the runtime picker for a ferret on a harness this build has no behavio
     await interact(() => chip.click());
     await settle();
     const text = must(popover(), 'the popover').textContent ?? '';
-    expect(text).toContain(unsupportedHarnessSentence(THIRD_HARNESS_KEY));
+    expect(text).not.toContain(unsupportedHarnessSentence(THIRD_HARNESS_KEY));
+    // The daemon in this test answers with a Claude list, which is not this agent's: it is refused, never shown.
     expect(text).not.toContain('Opus 5');
-    expect(asked.map(call => call.route)).not.toContain('GET /v1/ferrets/:id/runtime-models');
+    expect(asked.map(call => call.route)).toContain('GET /v1/ferrets/:id/runtime-models');
   });
 });

@@ -15,6 +15,8 @@ import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { harnessCommandWord, harnessName, supportedHarnessKeys } from '../../contract/harness-words.ts';
 import {
   chipNames,
+  screenNames,
+  screenTitle,
   keyRefused,
   type LoginList,
   type LoginStatusWord,
@@ -22,6 +24,9 @@ import {
   type LoginView,
 } from '../../contract/index.ts';
 import { timeUntil } from './harness-login-model.ts';
+
+// One wording for the age of a reading, owned by the logins contract so Usage's sheet says it the same way.
+export { usageReadAgo } from '../../contract/read-ago.ts';
 
 export type HarnessKind = HarnessKey;
 
@@ -161,14 +166,6 @@ export const usageBars = (login: LoginView, nowMs: number): readonly UsageBar[] 
   return bars.every(candidate => candidate.percent === null) ? null : bars;
 };
 
-/** "Read 3 days ago": said once a reading is an hour old, because nobody reads the quota of a login that does no work. */
-export const usageReadAgo = (at: string | undefined, nowMs: number): string | null => {
-  const read = at === undefined ? Number.NaN : Date.parse(at);
-  const hours = Number.isNaN(read) ? 0 : Math.floor((nowMs - read) / 3_600_000);
-  if (hours < 1) return null;
-  return `Read ${hours < 24 ? plural(hours, 'hour') : plural(Math.floor(hours / 24), 'day')} ago`;
-};
-
 /** One bar as a phrase whose direction cannot be misread. */
 export const usageBarText = (usage: UsageBar): string =>
   usage.percent === null
@@ -216,6 +213,17 @@ export const loginGroups = (list: LoginList): readonly LoginGroup[] =>
 export const loginTitles = (list: LoginList): ReadonlyMap<string, string> => {
   const names = chipNames(list.logins);
   return new Map(list.logins.map((login, at) => [login.id as string, names[at] ?? login.id]));
+};
+
+/**
+ * What each login is called on a screen of a person: its email where the daemon sent one (a full device, the person at the computer),
+ * else the plain name above. The word the person gave it and a second tag for twins follow, so no two rows read alike.
+ */
+export const loginScreenTitles = (list: LoginList): ReadonlyMap<string, string> => {
+  const names = screenNames(list.logins);
+  return new Map(
+    list.logins.map((login, at) => [login.id as string, names[at] === undefined ? login.id : screenTitle(names[at])]),
+  );
 };
 
 /**

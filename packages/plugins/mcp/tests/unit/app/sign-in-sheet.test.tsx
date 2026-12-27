@@ -80,10 +80,11 @@ describe('McpSignInSheet — coming back by itself', () => {
     // heading mounted ahead of this one.
     expect([...root.querySelectorAll('h2')].map(heading => heading.textContent)).toContain('Sign in to linear');
     expect(root.textContent).toContain('With auth.linear.example');
-    const link = root.querySelector<HTMLAnchorElement>('[data-mcp-sign-in-open]');
-    expect(link?.getAttribute('href')).toBe(AUTHORIZE_URL);
-    expect(link?.target).toBe('_blank');
-    expect(link?.rel).toBe('noopener noreferrer');
+    // Open and Copy link are real buttons in one line; the link itself is in no attribute.
+    expect(root.querySelector('[data-sign-in-open]')?.textContent).toContain('Open auth.linear.example');
+    expect(root.querySelector('[data-sign-in-copy-link]')?.textContent).toContain('Copy link');
+    expect(root.querySelector('[data-mcp-sign-in-open]')).toBeNull();
+    expect(root.querySelector('[data-sign-in-open]')?.getAttribute('href')).toBe(AUTHORIZE_URL);
     expect(text(root, '[data-mcp-sign-in-waiting]')).toBe('After you sign in you’ll come back here automatically.');
     expect(channels.map(channel => channel.name)).toEqual(['ferretry-mcp-oauth']);
     expect(root.querySelector('[data-mcp-sign-in-note]')).toBeNull();

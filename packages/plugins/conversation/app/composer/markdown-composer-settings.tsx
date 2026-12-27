@@ -1,7 +1,7 @@
 /**
  * Settings controls for how the composer EDITS text: the Markdown
  * syntax-highlight overlay, and optional Vim-style modal keys — and how the
- * phone composer lays out its buttons (`lib/composer-dock-layout.ts`).
+ * message box is sized, Compact or Large (`composer-size.ts`).
  *
  * Ported from kteam `ui/src/components/MarkdownComposerSettings.tsx`. The
  * original deliberately keeps this separate from the contended settings page;
@@ -17,10 +17,11 @@
  * surface reads both and owns neither.
  */
 import { ChoiceCards, SettingRow, SettingSwitch } from '@ferretry/app';
+import { useLayoutMode } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
-import { type ComposerDockLayout, useComposerDockLayout, writeComposerDockLayout } from './composer-dock-layout.ts';
+import { type ComposerSize, useComposerSize, writeComposerSize } from './composer-size.ts';
 import { type MdComposePref, useMdComposePref, writeMdComposePref } from '@ferretry/app';
-import { DockLayoutSample, EditorStyleSample } from './previews/index.ts';
+import { ComposerSizeSample, EditorStyleSample } from './previews/index.ts';
 import './markdown-composer-settings.css';
 
 export const MARKDOWN_COMPOSER_EXPLANATION =
@@ -37,20 +38,24 @@ const EDITOR_STYLES: readonly { readonly pref: MdComposePref; readonly label: st
   { pref: 'off', label: 'Plain text box', detail: 'No formatting and no list continuation' },
 ];
 
-/** How the phone composer lays out attach and the mic, Interrupt & send and Send. */
-const DOCK_LAYOUTS: readonly { readonly value: ComposerDockLayout; readonly label: string; readonly detail: string }[] =
-  [
-    { value: 'stacked', label: 'Stacked', detail: 'Buttons in a column each side, always — the most room to type' },
-    {
-      value: 'row',
-      label: 'One row',
-      detail: 'The text over the whole width, all the buttons in one row under it, always.',
-    },
-    { value: 'auto', label: 'Auto', detail: 'Side by side while empty, stacked once you type' },
-  ];
+/** The two sizes of the message box, and what each is called on screen. */
+const COMPOSER_SIZES: readonly { readonly value: ComposerSize; readonly label: string; readonly detail: string }[] = [
+  {
+    value: 'compact',
+    label: 'Compact',
+    detail:
+      'One row: attach, the text and Send. A phone box with two lines of text becomes Large until it is empty again.',
+  },
+  {
+    value: 'large',
+    label: 'Large',
+    detail:
+      'The text over the whole width, at least 38 px high, and all the keys in one row under it, also while the box is empty.',
+  },
+];
 
-export const DOCK_LAYOUT_EXPLANATION =
-  'On a phone, attach and the mic sit on the left of the box, Send on the right. One row puts the text over the whole width with all the buttons in one row under it; Stacked keeps a column of buttons on each side of the text. Both never move as you start or stop typing; Auto switches between side by side and stacked, so the buttons move when the first letter goes in. A desktop always keeps its buttons in one row beside the text. Kept on this device.';
+export const COMPOSER_SIZE_EXPLANATION =
+  'Large puts the text over the whole width with all the keys in their own row under it; Compact keeps one row of keys and text, and a phone makes it Large once the text takes two lines. A phone starts Large and a computer Compact. Changing it moves nothing else: your draft, the cursor, the keyboard and the files stay. The box of an open item follows it. Kept on this device.';
 
 export const VIM_COMPOSER_EXPLANATION =
   'Modal Vim keys — normal and insert — in every editor style, with the mode shown under the message box. Off by default. Leaving insert mode is Escape, which a phone’s on-screen keyboard does not offer, so this is only useful with a physical keyboard (the mode indicator also switches modes).';
@@ -61,10 +66,10 @@ const EDITOR_OPTIONS = EDITOR_STYLES.map(style => ({
   title: style.label,
   demo: <EditorStyleSample pref={style.pref} />,
 }));
-const DOCK_OPTIONS = DOCK_LAYOUTS.map(layout => ({
-  id: layout.value,
-  title: layout.label,
-  demo: <DockLayoutSample layout={layout.value} />,
+const SIZE_OPTIONS = COMPOSER_SIZES.map(size => ({
+  id: size.value,
+  title: size.label,
+  demo: <ComposerSizeSample size={size.value} />,
 }));
 
 /** The group's one-paragraph intro, which was the section's description and now sits behind the Style row's (i). */
@@ -102,9 +107,9 @@ export function MarkdownComposerSettings({
   readonly onChangeVim: (enabled: boolean) => void;
 }) {
   const pref = useMdComposePref();
-  const dockLayout = useComposerDockLayout();
+  const size = useComposerSize(useLayoutMode() === 'drawer');
   const style = EDITOR_STYLES.find(candidate => candidate.pref === pref);
-  const layout = DOCK_LAYOUTS.find(candidate => candidate.value === dockLayout);
+  const sized = COMPOSER_SIZES.find(candidate => candidate.value === size);
 
   return (
     <>
@@ -128,16 +133,16 @@ export function MarkdownComposerSettings({
         </CardsBody>
       </SettingRow>
       <SettingRow
-        name="Button layout"
-        hint="How the phone composer lays out its buttons."
-        explanation={DOCK_LAYOUT_EXPLANATION}
+        name="Size of the box"
+        hint="How big the message box is on this device."
+        explanation={COMPOSER_SIZE_EXPLANATION}
       >
-        <CardsBody caption={layout?.detail ?? ''} captionAttribute="data-dock-layout-detail">
+        <CardsBody caption={sized?.detail ?? ''} captionAttribute="data-composer-size-detail">
           <ChoiceCards
-            label="Button layout"
-            onChange={next => writeComposerDockLayout(next as ComposerDockLayout)}
-            options={DOCK_OPTIONS}
-            value={dockLayout}
+            label="Size of the box"
+            onChange={next => writeComposerSize(next as ComposerSize)}
+            options={SIZE_OPTIONS}
+            value={size}
           />
         </CardsBody>
       </SettingRow>

@@ -14,6 +14,9 @@ export const LOOPS_PLUGIN = 'loops';
 /** The one consumer that may speak as the Board (a reminder, an alert, a red-PR notice); it never starts a stopped ferret. */
 export const BOARD_PLUGIN = 'board';
 
+/** The one consumer besides Agenda that may leave a switch's note for a ferret's next message (`{ kind: 'agenda', delivery: 'with-next' }`, and nothing else of Agenda's voice). */
+export const TOPICS_PLUGIN = 'topics';
+
 /** The one consumer that may send Terminals' notice (a terminal the owner closed). */
 export const TERMINALS_PLUGIN = 'terminals';
 
@@ -39,6 +42,8 @@ export const TERMINALS_PLUGIN = 'terminals';
 export function conversationFor(consumer: string, core: ConversationApi): ConversationApi {
   const warden = consumer === WARDEN_PLUGIN;
   const agenda = consumer === AGENDA_PLUGIN;
+  // Work and Topics leave their switch's note the same way Agenda does; any other word in Agenda's voice stays Agenda's own.
+  const noteCarrier = agenda || consumer === BOARD_PLUGIN || consumer === TOPICS_PLUGIN;
   const loops = consumer === LOOPS_PLUGIN;
   const terminals = consumer === TERMINALS_PLUGIN;
   const board = consumer === BOARD_PLUGIN;
@@ -53,7 +58,7 @@ export function conversationFor(consumer: string, core: ConversationApi): Conver
     send: (ferret, caller, request) =>
       caller.kind === 'warden' && !warden
         ? Promise.resolve(refused('speak as the Warden'))
-        : caller.kind === 'agenda' && !agenda
+        : caller.kind === 'agenda' && !(agenda || (noteCarrier && caller.delivery === 'with-next'))
           ? Promise.resolve(err({ code: 'forbidden', message: "only Ferretry's Agenda may speak as the Agenda" }))
           : caller.kind === 'loops' && !loops
             ? Promise.resolve(

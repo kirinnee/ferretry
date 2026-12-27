@@ -51,5 +51,5 @@ test('a card raised again while the restart sweep awaits the liveness answer sta
 
   // Assert
   expect(raised).toEqual(first);
-  expect([await open('vault.input:sqliteprobe'), await open('oneoff:vault.input:sqliteprobe')]).toEqual([1, 0]);
+  expect([await open('vault.input:sqliteprobe'), await open('oneoff:vault.input:sqliteprobe')]).toEqual([1, 1]);
 });

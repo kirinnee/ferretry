@@ -4,6 +4,7 @@ import { closedWord } from '../../../app/lib/closed-words.ts';
 describe('closedWord', () => {
   it('says Acknowledged for a notice the owner read, Answered for everything else he answered', () => {
     expect(closedWord({ state: 'answered', type: 'notice' })).toBe('Acknowledged');
+    expect(closedWord({ state: 'answered', type: 'notice', told: true }), 'it only told').toBe('Seen');
     expect(closedWord({ state: 'answered', type: 'choice' })).toBe('Answered');
     expect(closedWord({ state: 'answered' })).toBe('Answered');
   });

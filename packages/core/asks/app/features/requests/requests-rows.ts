@@ -6,7 +6,7 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AskRow, AskRowSchema, withoutTwins } from '../../../contract/v2/index.ts';
+import { type AskRow, AskRowSchema } from '../../../contract/v2/index.ts';
 
 type RowsClient = Pick<PluginClient, 'call'>;
 
@@ -41,7 +41,7 @@ const rowsOf = (raw: readonly unknown[]): { readonly rows: readonly AskRow[]; re
     if (parsed.success) rows.push(parsed.data);
     else unreadable += 1;
   }
-  return { rows: withoutTwins(rows), unreadable };
+  return { rows, unreadable };
 };
 
 /** When a Later comes back: tomorrow at 9 AM on the device's own clock. */

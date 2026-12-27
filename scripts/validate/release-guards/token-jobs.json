@@ -3,7 +3,7 @@
     "sign": "dab03b7a13e0e8de21bb857fa5d24c0336c3d82462bd6c7caadfc05a20568a8c",
     "project": "5d19709e7f6dda380e38f1d99fbb19f14b5f7780688d7dc6c29b3758f0eb77b7",
     "deploy": "f78b400f478fd6cc3b92128a6ad6b1d789850c7951314d4e373b035ea8b0f3e3",
-    "publish-build": "29f8b20225c9b96c7c58fc8356d4a2c32bf3da7b73735208d06ca970772cd031"
+    "publish-build": "e665a3ad8e758f97e0c274abea491b093ce432fda39f029dff1a34b883ff41dd"
   },
   ".github/workflows/relay-hosted.yaml": {
     "deploy": "3d812a836b013ac72d2529df9600bd380096781be745ad896d163ea3f4685e35",

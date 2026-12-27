@@ -753,8 +753,10 @@ never the owner on the strength of arriving at loopback: it is governed like any
   that the daemon predates public and private tasks, shows everything, and names `daemon update`.
 
 **On the Board** (Kanban, List, Tree, Dependencies, Archive) public tasks show by default and the **Show private**
-toggle brings the rest back, each private task under its `humanParent` where it has one. On a desktop the toggle sits
-in the filter bar; on a phone it is in the Filters sheet. The choice is remembered **per device** in
+toggle brings the rest back, each private task under its `humanParent` where it has one. Both on a desktop and on a phone the toggle
+is inside the opened Filters (a panel under the toolbar line, a sheet on a phone), first among the fields; while Show private
+is switched on the number on the closed Filters button counts it (one more), so tasks that stand on the board are never
+unexplained (a chosen ferret or activity is counted as its own filter). "No public tasks in this view" and its "Show private tasks" button stay where the board would be. The choice is remembered **per device** in
 `localStorage` (`fy-board-private-v1`); storage that is missing or throws just means the default (off). The URL
 parameter `agents` still overrides it for that view: `agents=1` shows private tasks and `agents=0` hides them, so a
 saved link keeps working. **Show private replaces the old "Ferret tasks" filter**: same switch, same URL parameter,
@@ -2280,3 +2282,7 @@ wherever it appears ([reference-standard.md](reference-standard.md)). It is **re
   `GET /v1/board/tasks?legacyRef=` per reference. The limit is the slice: an imported task this ferret no longer
   owns or is assigned stays plain text ([reference-standard.md](reference-standard.md)).
 - **Per-session task routes.** `/v1/sessions/:id/tasks` and `/v1/tasks` are deleted, not kept as compatibility answers: the board plugin declares no route for either (`packages/plugins/board/manifest.ts`). Nothing in the PWA requests them any more; a unit test scans its source for the spelling.
+
+## Work mode, per ferret
+
+One switch for each ferret (`GET|PATCH /v1/ferrets/:ferretId/work-mode`, `fy task mode on|off --ferret <id>`, a row beside Agenda in the ferret's Options). Off, the ferret's own `fy task new` is refused with the way out and its turn-end check does not nudge it to make tasks; the tasks it holds stay, its pull request still moves its task, and a built-without-review task is still sent back. It holds from the ferret's next message, with no restart (the same note Agenda leaves). A helper follows its lead, up to the ferret with no parent. The switch is stored in `state/board/modes.json`, written only when somebody presses it; none pressed means on. Known gap: a ferret that restarts or compacts is not told again that Work is off; the refusal itself says so.

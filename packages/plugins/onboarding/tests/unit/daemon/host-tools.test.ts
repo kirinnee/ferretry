@@ -109,7 +109,7 @@ describe('readHostTools', () => {
       'Install it with `brew install git`.',
     );
     expect(await fixOf({ platform: 'linux', commands: { nix: '/nix/var/nix/profiles/default/bin/nix' } })).toBe(
-      'Install it with `nix profile install nixpkgs#git`.',
+      'Install it with `nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#git"`.',
     );
     // The system's own manager wins over Homebrew and Nix, which come last.
     expect(
@@ -127,7 +127,7 @@ describe('readHostTools', () => {
       'Install it with `brew install git`. Then check again.',
     );
     expect(await fixOf({ nix: '/nix/var/nix/profiles/default/bin/nix' })).toBe(
-      'Install it with `nix profile install nixpkgs#git`. Then check again.',
+      'Install it with `nix --extra-experimental-features "nix-command flakes" profile install "nixpkgs#git"`. Then check again.',
     );
     expect(await fixOf({})).toContain('several hundred megabytes');
     // A Mac never reads a Linux manager.

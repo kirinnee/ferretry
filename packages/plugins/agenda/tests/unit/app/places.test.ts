@@ -7,6 +7,7 @@ import {
   inboxCounts,
   inboxRows,
   inPlaceAnswer,
+  olderNotices,
   opensInstead,
   OPEN_QUERY,
   CLOSED_QUERY,
@@ -23,6 +24,28 @@ import { needsYouCount } from '../../../app/lib/group-asks.ts';
 import { row } from '../../support/app/ask-world.ts';
 
 const ids = (rows: readonly { readonly id: string }[]): string[] => rows.map(each => each.id);
+
+describe('where a notice stands', () => {
+  const notice = (n: number, noticeAs: 'counts' | 'told' | 'seen' | 'old', over = {}) =>
+    row(n, { type: 'notice', noticeAs, version: 1, ...(noticeAs === 'told' ? { told: true as const } : {}), ...over });
+  const rows = [notice(1, 'counts'), notice(2, 'told'), notice(3, 'seen'), notice(4, 'old'), row(5)];
+
+  it('is Needs you when it counts, Updates when it only tells or is older, and Done once seen; the numbers say the same', () => {
+    expect(ids(inboxRows(rows, 'needs'))).toEqual(['A5', 'A1']);
+    expect(ids(inboxRows(rows, 'updates'))).toEqual(['A2', 'A4']);
+    expect(ids(olderNotices(inboxRows(rows, 'updates')))).toEqual(['A4']);
+    expect(inboxCounts(rows)).toEqual({ needs: 2, updates: 2, later: 0 });
+    expect(ids(doneOf([row(9, { state: 'answered' })], rows))).toEqual(['A9', 'A3']);
+    // Closed meanwhile and still open in the other list: once.
+    expect(ids(doneOf([row(3, { state: 'answered', type: 'notice' })], rows))).toEqual(['A3']);
+  });
+
+  it('has a Got it when it counts or is older, and nothing to press when it only tells', () => {
+    expect(inPlaceAnswer(notice(1, 'counts'))?.label).toBe('Got it');
+    expect(inPlaceAnswer(notice(4, 'old'))?.label).toBe('Got it');
+    expect(inPlaceAnswer(notice(2, 'told'))).toBeUndefined();
+  });
+});
 
 describe('the place an address names', () => {
   it('reads ?place=, and anything else is the Inbox', () => {
@@ -47,11 +70,8 @@ describe('A Request is not an agenda item', () => {
     for (const query of [OPEN_QUERY, TOPICS_QUERY]) expect(query.requests).toBe('none');
     expect(REQUESTS_QUERY.requests).toBe('only');
     expect(CLOSED_QUERY.requests).toBeUndefined();
-    const over = [
-      row(1, { state: 'answered', request: 'own', requestKey: 'a' }),
-      row(2, { state: 'dismissed', request: 'twin', requestKey: 'a' }),
-    ];
-    expect(ids(doneOf(over)), 'the small agenda of an older build is not a second line').toEqual(['A1']);
+    const over = [row(1, { state: 'answered', request: 'own', requestKey: 'a' })];
+    expect(ids(doneOf(over))).toEqual(['A1']);
   });
 
   it('is what the machine marked, each once: the ones that wait most urgent first and then the oldest, the parked ones by when they come back', () => {
@@ -61,7 +81,6 @@ describe('A Request is not an agenda item', () => {
       row(1, { ...own, urgency: 2, at: at(12) }),
       row(2, { ...own, urgency: 2, at: at(11) }),
       row(3, { ...own, urgency: 3, at: at(13), requestKey: 'k' }),
-      row(4, { request: 'twin', urgency: 3, at: at(13), requestKey: 'k' }),
       row(5, { ...own, waiting: 'snoozed', snoozedUntil: at(20) }),
       row(6, { ...own, waiting: 'snoozed', snoozedUntil: at(18) }),
       row(7, { ...own, waiting: 'ferret' }),
@@ -72,12 +91,10 @@ describe('A Request is not an agenda item', () => {
     expect(ids(parkedRequestsOf(rows))).toEqual(['A6', 'A5']);
   });
 
-  it('is never an Inbox row, neither the Request nor its twin, even in a page that was held before the change', () => {
+  it('is never an Inbox row, even in a page that was held before the change', () => {
     const own = row(1, { type: 'input', request: 'own', requestKey: 'a'.repeat(16) });
-    const twin = row(2, { type: 'agenda', request: 'twin', requestKey: 'a'.repeat(16) });
-    for (const filter of ['needs', 'updates', 'later'] as const)
-      expect(ids(inboxRows([own, twin], filter))).toEqual([]);
-    expect(inboxCounts([own, twin])).toEqual({ needs: 0, updates: 0, later: 0 });
+    for (const filter of ['needs', 'updates', 'later'] as const) expect(ids(inboxRows([own], filter))).toEqual([]);
+    expect(inboxCounts([own])).toEqual({ needs: 0, updates: 0, later: 0 });
   });
 });
 
@@ -133,6 +150,9 @@ describe('the Inbox filters', () => {
     expect(ids(inboxRows(rows, 'later'))).toEqual(['A4']);
     // Needs you counts the items under it AND the Requests above it, which come from their own list.
     expect(inboxCounts(rows, requestsOf(rows))).toEqual({ needs: 4, updates: 2, later: 1 });
+    // A Request put off stands under Later only, so Later's number counts it and Needs you does not.
+    const parked = row(21, { type: 'notice', request: 'own', waiting: 'snoozed' });
+    expect(inboxCounts(rows, requestsOf(rows), [parked])).toEqual({ needs: 4, updates: 2, later: 2 });
     // The chip on the Inbox and the chip above the message box count one mix alike.
     expect(inboxCounts(rows, requestsOf(rows)).needs).toBe(needsYouCount(rows));
     // An ended login is a notice, and a Request: it waits on him and counts.

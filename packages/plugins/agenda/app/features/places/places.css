@@ -336,6 +336,32 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Many notices as one row: as high as the rows beside it, the arrow where they have their "…"; the opened list stands below it. */
+.fy-notice-pile {
+  display: grid;
+  gap: var(--gap-xs);
+  justify-items: start;
+  margin-top: var(--gap-xs);
+}
+.fy-notice-pile > :is(.fy-notice-pile__row, .fy-asks__rows) {
+  justify-self: stretch;
+}
+.fy-notice-pile__row {
+  min-height: 52px;
+}
+.fy-notice-pile__row .fy-ask-row__open {
+  padding-block: var(--gap-sm);
+}
+/* A tap meant for the arrow must not land on the press for all. */
+.fy-notice-pile__row > .fy-inbox-row__slot {
+  margin-inline-end: var(--gap-sm);
+}
+.fy-ask-row.fy-notice-pile__row > .fy-notice-pile__chevron {
+  grid-column: 3;
+  grid-row: 1;
+  width: 44px;
+  pointer-events: none;
+}
 /* The "…" menu at the page's head: the rare things (clearing what background ferrets asked). */
 .fy-more-menu {
   position: relative;
@@ -374,7 +400,7 @@
   display: flex;
   align-items: center;
   margin-inline: calc(-1 * var(--gap-md));
-  padding: 2px var(--gap-xs) 2px var(--gap-sm);
+  padding: 2px var(--gap-xs) 2px var(--gap-xs);
   border-bottom: var(--divider-width) solid var(--divider-color);
   background: var(--surface);
 }
@@ -408,9 +434,16 @@
 .fy-inbox-head__filters .kt-tab {
   flex: none;
   min-height: 2.25rem;
-  /* Little side space, the letters unchanged: all four tabs fit at 390 beside the three tools with a number of two digits. */
-  padding-inline: 0.25rem;
+  /* Little side space, the words unchanged: all four tabs fit at 390 beside the three tools with a number on each (Needs you 30, Updates 12, Later 3). */
+  padding-inline: 0.09375rem;
   scroll-margin-inline: 28px;
+}
+/* The number is a little shorter than the word (the word keeps its size), so three numbers still leave room for the four words. */
+.fy-inbox-head__n {
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  word-spacing: -0.1em;
 }
 /* The chosen filter is seen at one glance. */
 .fy-inbox-head__filters .kt-tab[aria-pressed='true'] {

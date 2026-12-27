@@ -260,6 +260,8 @@ After 5.0.0, **never re-run the release workflow (CD) of a 4.x release made befo
 - **A push to `rebuild/preview` then deploys nothing.** The run stays green, `Deploy PWA` is skipped, and the job "Does this ref feed the preview" says: "the tag v5.0.0 (major 5, the app's major is 5) exists: the app at this address follows its release, so a push to rebuild/preview deploys nothing".
 - **An automatic preview rebuild that waits for `Deploy PWA` reads "skipped" as a failed deploy.** Nothing failed. It must stop there and leave the daemon alone. Keep it off (it is off since step 2); do not switch it on again after the release.
 - **Move the test machine to the release soon after 5.0.0.** 5.0.0 is cut from the code that machine runs, so it goes on working. The first later 5.x release with changed contracts would ask it to reload for an app it does not fit.
+- **Computers that follow the test build take the release by themselves.** The app's run of the tag puts the release's files on the page `v5-preview`: `fy update` and the button take them ([Updating](../../updating.md#from-the-preview-to-the-release)).
+- **A Nix computer follows the branch, not the page.** Once the tag's app run is green, move `rebuild/preview` to the release's commit: `git push origin v5.0.0^{commit}:refs/heads/rebuild/preview` (a fast-forward; a job's token may not do it). That push deploys nothing. Such an entry goes on following the branch: repeat it for each later 5.x release, or have it installed anew from `main`.
 - A test build that goes on beside the release needs an address of its own. That is not built yet.
 
 ### What to look at afterwards

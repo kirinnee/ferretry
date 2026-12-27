@@ -1,3 +1,4 @@
+import type { DownloadProgress } from '../pinned-archive.ts';
 import type { HarnessInstall, HarnessMissing } from './harness.ts';
 
 /** Public discovery only. Credentials stay behind the login/Vault launch path. */
@@ -38,7 +39,8 @@ export interface HarnessRuntimeDescriptor {
      * first, and an empty answer leaves it out. It is still installable on demand (`machine install <tool>`, the app's Install).
      */
     readonly optIn?: true;
-    readonly run: () => Promise<{ readonly installed: boolean }>;
+    /** `onBytes` is told how far the download is (received, total bytes), when the program is a pinned download. */
+    readonly run: (onBytes?: DownloadProgress) => Promise<{ readonly installed: boolean }>;
   };
   readonly models: (login: string) => Promise<HarnessRuntimeModels>;
 }

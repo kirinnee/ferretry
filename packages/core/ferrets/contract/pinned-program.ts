@@ -1,6 +1,6 @@
 import type { FencedPath, KernelPorts } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
-import { installPinnedArchive, type PinnedArchive } from './pinned-archive.ts';
+import { type DownloadProgress, installPinnedArchive, type PinnedArchive } from './pinned-archive.ts';
 
 /** One pinned archive for one machine kind; `target` is `<linux|darwin>-<x64|arm64>`, what {@link pickRelease} derives from `uname -sm`. */
 export interface PinnedRelease extends PinnedArchive {
@@ -64,14 +64,16 @@ export async function installedPinnedProgram(
  * is a plain sentence, never a guess. The plugin declares `tar` and `uname` in `permissions.spawn`, its registry host in
  * `permissions.network` and `downloads` in `permissions.roots`.
  *
- * `accept` is the plugin's own check (the exact version the program prints, say) and is REQUIRED: it is asked about a CANDIDATE
- * copy of the verified program, and only a yes publishes it where {@link installedPinnedProgram} and discovery find it. A no
- * leaves any earlier install exactly as it was and answers with `refusal`.
+ * `accept` is the plugin's own check (the exact version the program prints, say) and is REQUIRED: it is asked about
+ * the verified program at a place of its own, the very file that is then installed, and only a yes moves it to where
+ * {@link installedPinnedProgram} and discovery find it. A no leaves any earlier install exactly as it was and answers with `refusal`.
  */
 export async function installPinnedProgram(
   kernel: Pick<KernelPorts, 'fetch' | 'roots' | 'spawn'>,
   pinned: PinnedProgram,
   gate: { readonly accept: (candidate: string) => Promise<boolean>; readonly refusal: string },
+  /** Told how far the download is (received, total), after every chunk. */
+  onBytes?: DownloadProgress,
 ): Promise<PinnedProgramOutcome> {
   const machine = await kernel.spawn
     .run('uname', ['-sm'], { sealed: true, timeout: seconds(5) })
@@ -96,6 +98,7 @@ export async function installPinnedProgram(
     member: pinned.member,
     destination,
     candidate: { path: candidatePath.value, ...gate },
+    ...(onBytes === undefined ? {} : { onBytes }),
   });
   if (!done.installed) return done;
   const binary = await installedPinnedProgram(kernel, pinned);

@@ -1,14 +1,6 @@
 /** Which row is a Request: the program's word (kind, or raiser and raise key), never a ferret's, and how a Request and its twins find each other. */
 import { describe, expect, test } from 'bun:test';
-import {
-  type AskRow,
-  oneOffKey,
-  oneOffTopicKey,
-  requestFlag,
-  requestMark,
-  type RequestRowFacts,
-  withoutTwins,
-} from '../../contract/v2/index.ts';
+import { oneOffKey, oneOffTopicKey, requestFlag, requestMark, type RequestRowFacts } from '../../contract/v2/index.ts';
 
 const facts = (raiser: string, raiseKey: string | null, extra: Partial<RequestRowFacts> = {}): RequestRowFacts => ({
   type: 'task',
@@ -61,39 +53,25 @@ describe('requestMark', () => {
     expect(requestMark(facts('accounts', 'accountsX', { type: 'notice' }))).toBeUndefined();
   });
 
-  test('what was made beside a Request is its twin; the same made beside anything else is an item', () => {
-    expect(requestMark(facts('logins', oneOffKey('logins.login-ended:work'), { type: 'agenda' }))).toBe('twin');
-    expect(requestMark(facts('logins', oneOffTopicKey('logins.login-ended:work'), { type: 'topic' }))).toBe('twin');
+  test('what an older build made beside a Request is no Request any more: an ordinary item the owner closes', () => {
+    expect(requestMark(facts('logins', oneOffKey('logins.login-ended:work'), { type: 'agenda' }))).toBeUndefined();
+    expect(requestMark(facts('logins', oneOffTopicKey('logins.login-ended:work'), { type: 'topic' }))).toBeUndefined();
     expect(requestMark(facts('board', oneOffKey('board.x:1'), { type: 'agenda' }))).toBeUndefined();
   });
 
-  test('the sign-in ahead of time has no key: Logins’ own agenda is it, and the topics made for it and for a held setting are twins', () => {
+  test('the sign-in ahead of time has no key: Logins’ own agenda is it, and the topics made beside it are no Request', () => {
     expect(requestMark(facts('logins', null, { type: 'agenda' }))).toBe('own');
-    expect(requestMark(facts('logins', null, { type: 'topic' }))).toBe('twin');
-    expect(requestMark(facts('kernel', null, { type: 'topic' }))).toBe('twin');
+    expect(requestMark(facts('logins', null, { type: 'topic' }))).toBeUndefined();
+    expect(requestMark(facts('kernel', null, { type: 'topic' }))).toBeUndefined();
     expect(requestMark(facts('logins', null, { type: 'notice' }))).toBeUndefined();
   });
 });
 
-describe('a Request and its twins', () => {
-  const key = 'vault.input:0123';
-  const own = requestFlag(facts('vault', key, { type: 'input' }));
-  const twin = requestFlag(facts('vault', oneOffKey(key), { type: 'agenda' }));
-  const topic = requestFlag(facts('vault', oneOffTopicKey(key), { type: 'topic' }));
-
-  test('share one short name that says nothing of the key; an item has none', () => {
+describe('the short name of a Request', () => {
+  test('is 16 hex characters that say nothing of the key; an item has none', () => {
+    const own = requestFlag(facts('vault', 'vault.input:0123', { type: 'input' }));
     expect(own.requestKey).toMatch(/^[0-9a-f]{16}$/u);
-    expect([twin.requestKey, topic.requestKey]).toEqual([own.requestKey, own.requestKey]);
     expect(requestFlag(facts('logins', null, { type: 'agenda' }))).toEqual({ request: 'own' });
     expect(requestFlag(facts('board', 'board.plan:F1', { type: 'agenda' }))).toEqual({});
-  });
-
-  test('a twin is left out while its Request is there, and stays when it is the only one that says it', () => {
-    const row = (id: string, flag: Pick<AskRow, 'request' | 'requestKey'>) => ({ id, ...flag });
-    const other = requestFlag(facts('vault', oneOffKey('vault.input:9999'), { type: 'agenda' }));
-    const keyless = requestFlag(facts('logins', null, { type: 'topic' }));
-    const rows = [row('own', own), row('twin', twin), row('other', other), row('keyless', keyless), row('item', {})];
-    expect(withoutTwins(rows).map(each => each.id)).toEqual(['own', 'other', 'keyless', 'item']);
-    expect(withoutTwins([row('twin', twin)]).map(each => each.id)).toEqual(['twin']);
   });
 });
