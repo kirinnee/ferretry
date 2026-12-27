@@ -64,6 +64,7 @@ describe('the ferrets.needs-you provider', () => {
       count: 2,
       latestAt: '2026-08-01T12:00:00.000Z',
       ask: 'Which branch?',
+      oldest: expect.any(Function),
       waitingOnOwner: 2,
       lineShown: true,
     });
@@ -175,5 +176,63 @@ describe('the ferrets.needs-you provider', () => {
     const daemon = scripted(() => []);
     expect(needsYouOf(daemon.client)).toBe(needsYouOf(daemon.client));
     expect(needsYouOf(daemon.client)).not.toBe(needsYouOf(scripted(() => []).client));
+  });
+
+  describe('oldest: where a plain press on a ferret’s number goes', () => {
+    const open = (daemon: ReturnType<typeof scripted>, rows: () => ReturnType<typeof row>[]) => {
+      const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+      return { hook, rows };
+    };
+    it('names the FIRST item that waits on the owner, in the order the next item follows by itself, as a screen the shell can spell', async () => {
+      const rows = [
+        row(1, { from: 'f', title: 'Newer', at: '2026-08-01T12:00:00.000Z' }),
+        row(2, { from: 'f', title: 'Older', at: '2026-08-01T10:00:00.000Z' }),
+        row(3, { from: 'other', title: 'Another ferret', at: '2026-08-01T09:00:00.000Z' }),
+      ];
+      const daemon = scripted(() => rows);
+      const { hook } = open(daemon, () => rows);
+      const release = hook.watch();
+      await settle();
+      const target = hook.needing().get('f')?.oldest?.();
+      expect(target?.plugin).toBe('agenda');
+      expect(target?.screen).toBe('agenda-ask');
+      expect(target?.params['ferret']).toBe('f');
+      // The Inbox's order puts the item that has waited longest first; never an item of another ferret.
+      expect(target?.params['ask']).toBe('A2');
+      release();
+    });
+
+    it('is asked at the press: an item answered or put off meanwhile is not named, and nothing left names nothing (the chat opens)', async () => {
+      let rows = [row(1, { from: 'f', title: 'One', at: '2026-08-01T10:00:00.000Z' }), row(2, { from: 'f', title: 'Two', at: '2026-08-01T11:00:00.000Z' })];
+      const daemon = scripted(() => rows);
+      const { hook } = open(daemon, () => rows);
+      const release = hook.watch();
+      await settle();
+      const oldest = hook.needing().get('f')?.oldest;
+      expect(oldest?.()?.params['ask']).toBe('A1');
+      // The first is put off elsewhere and the machine has said so; the number on the screen is still the old one.
+      rows = [row(1, { from: 'f', title: 'One', waiting: 'snoozed', at: '2026-08-01T10:00:00.000Z' }), rows[1] as never];
+      daemon.announce();
+      await settle();
+      expect(oldest?.()?.params['ask'], 'put off elsewhere: the next one that waits').toBe('A2');
+      rows = [];
+      daemon.announce();
+      await settle();
+      expect(oldest?.(), 'none left').toBeUndefined();
+      release();
+    });
+
+    it('is the same function for the same ferret while its entry stands, so a list does not draw again for it', async () => {
+      const daemon = scripted(() => [row(1, { from: 'f' })]);
+      const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+      const release = hook.watch();
+      await settle();
+      const first = hook.needing().get('f')?.oldest;
+      expect(first).toBeDefined();
+      daemon.announce();
+      await settle();
+      expect(hook.needing().get('f')?.oldest).toBe(first);
+      release();
+    });
   });
 });
