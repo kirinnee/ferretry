@@ -590,6 +590,7 @@ describe('ProjectsPage', () => {
     const alerts = [...mounted.container.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? '');
     expect(alerts.some(text => text.includes('the old credential was revoked'))).toBe(false);
     // The draft is kept: "this app can no longer tell you what happened" is not a reason to delete what was chosen.
+    console.log('DBG-INFO ' + JSON.stringify({ state: [...mounted.container.querySelectorAll('[data-explorer-state]')].map(n => n.getAttribute('data-explorer-state')), crumbs: [...mounted.container.querySelectorAll('[data-explorer-crumb]')].map(n => n.getAttribute('data-explorer-crumb')), err: [...mounted.container.querySelectorAll('[role=alert]')].map(n => n.textContent) , text: (mounted.container.textContent ?? '').slice(0, 400)}));
     // The bar says the kept folder once the re-paired client has read it.
     await settled(mounted, () => chosenFolder(mounted) === '/home/k/scratch', 'the kept folder in the bar');
     expect(chosenFolder(mounted)).toBe('/home/k/scratch');
