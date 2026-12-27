@@ -109,6 +109,16 @@ const NAMES_A_TASK = `EXISTS (SELECT 1 FROM ask_objects o, json_each(CASE WHEN j
   WHERE o.ask_id = asks.id AND linked.value IN (SELECT value FROM json_each(?)))`;
 
 /**
+ * Every (open agenda, task) pair of the agendas an agent raised: one row for each task a document names in its links, after the pair
+ * (`id`, `task`) the caller has read, in that order, `limit` rows. The same `json_each` and the same guard as {@link NAMES_A_TASK}:
+ * a broken document is one with no links. Only ids and a state come out, never a word of the document.
+ */
+export const OPEN_TASK_LINKS_SQL = `SELECT DISTINCT asks.id AS id, asks.from_ferret AS from_ferret, asks.waiting AS waiting, asks.snoozed_until AS snoozed_until, linked.value AS task
+  FROM asks JOIN ask_objects o ON o.ask_id = asks.id, json_each(CASE WHEN json_valid(o.body_json) THEN o.body_json ELSE '{}' END, '$.links.tasks') linked
+  WHERE asks.state = 'open' AND asks.kind = 'agenda' AND asks.raised_by = 'agent' AND linked.type = 'text' AND (asks.id, linked.value) > (?, ?)
+  ORDER BY asks.id, linked.value LIMIT ?`;
+
+/**
  * The filters of a query that name an index range: kind, scope and key. A page adds its state; a delta adds none and
  * leaves out `me` (whether an ask waits on the owner is a state of the ask: the caller must hear that it stopped).
  */
