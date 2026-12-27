@@ -1891,6 +1891,8 @@ button.fy-receipt {
 .fy-message-sent {
   margin-right: auto;
   max-width: min(85%, 640px);
+  /* No ground, but the same side room as a received one: the times of both end in one column and the words start in one. */
+  padding: 5px 10px 6px;
   width: 100%;
 }
 .fy-sent-head {

@@ -68,6 +68,8 @@ describe("the chat's own stylesheet", () => {
     expect(received).not.toContain('border:');
     expect(received).not.toContain('box-shadow');
     expect(rule(css, '.fy-message-sent')).not.toContain('background');
+    // The same side room, so the times of both end in one column.
+    expect(rule(css, '.fy-message-sent')).toContain('padding: 5px 10px 6px;');
   });
 
   it('leaves 6px between bubbles and 12px where the speaker changes', () => {
