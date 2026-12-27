@@ -12,7 +12,7 @@ import { Loading } from '@ferretry/app/ui';
 import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { keyRefused, LOGIN_METER_SLOT, type LoginView, WORKS_WITH_SLOT } from '../../contract/index.ts';
+import { keyRefused, LOGIN_METER_SLOT, type LoginView, planWarnings, WORKS_WITH_SLOT } from '../../contract/index.ts';
 import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -264,6 +264,8 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
   const local = useLocalModels({ client, enabled: ollama });
   // Where Runtimes fills the works-with slot, the account's page says who uses it and who it can be used with as rows; else the old lines stand.
   const usesDrawn = useSlotHasUsablePanels(daemon ?? '', WORKS_WITH_SLOT);
+  // The line a maker's plan asks for an agent it does not list, for each agent this account is offered for (plan-rules.ts owns the rule).
+  const lines = planWarnings(login, login.offeredFor ?? login.harnesses);
 
   const check = async (): Promise<void> => {
     setNotice(null);
@@ -413,6 +415,8 @@ function LoginPage({ login, name, machineName, client, reload, onBack, now, cloc
               loginId: login.id,
               name,
               ...(login.offeredFor === undefined ? {} : { offeredFor: login.offeredFor }),
+              // A maker's plan that does not list an agent is said, not stopped (the rule is plan-rules.ts, nowhere else).
+              ...(Object.keys(lines).length === 0 ? {} : { planWarnings: lines }),
             }}
           />
         </div>

@@ -70,6 +70,7 @@ export * from './budget-place.ts';
 export * from './wire.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
+export * from './plan-rules.ts';
 export * from './codex-provider.ts';
 export { keyRouteSentences } from './key-routes.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';

@@ -19,6 +19,7 @@ import {
   profileDisplayName,
   terminalSignInWords,
 } from '../../../../contract/index.ts';
+import { planWarning } from '@ferretry/plugin-logins/contract';
 import { madeByFerretry, notChosen } from '../../../lib/chosen-runtimes.ts';
 import { loginWords } from '../../../../contract/index.ts';
 import { credentialHarnesses, HARNESSES, type HarnessKind } from '../../../lib/logins-view.ts';
@@ -198,6 +199,8 @@ export function AddRuntimeForm({
   const harnessLabel = (key: HarnessKind): string =>
     machine?.tools.find(tool => tool.harness === key)?.label ?? harnessName(key);
   const native = harness !== undefined && !HARNESSES.includes(harness);
+  // One plain line, asking nothing: the maker's plan does not list this agent (plan-rules.ts owns it); said once the account AND the agent stand.
+  const planLine = credential === undefined || harness === undefined ? undefined : planWarning(credential, harness);
 
   // What the daemon checks a model against: a runtime already on this login and harness says it with its names, else the harness does.
   const known = harness === undefined ? undefined : onLogin(harness, runtimes);
@@ -469,6 +472,12 @@ export function AddRuntimeForm({
               </p>
             )}
           </fieldset>
+
+          {planLine === undefined ? null : (
+            <p className="m-0 text-ui leading-base text-warn" data-plan-warning="">
+              {planLine}
+            </p>
+          )}
 
           {installed(harness) ? null : (
             <MissingToolSlot harness={harness} label={harnessLabel(harness)} onInstalled={() => void reload()} />
