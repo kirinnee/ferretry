@@ -1,0 +1,123 @@
+import { afterAll, expect, test } from 'bun:test';
+import { OPEN_TASK_LINKS_SQL } from '../../../../daemon/find/plans.ts';
+import { markOf } from '../../../../contract/v2/index.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+const rig = await asksRig();
+afterAll(async () => await rig.dispose());
+
+const topics = new TopicsService({
+  store: rig.store(),
+  asks: rig.service(),
+  clock: { now: () => new Date().toISOString() },
+  publish: { changed: () => undefined },
+  activity: () => 'unavailable',
+});
+const topic = await topics.createTopic(
+  'asks',
+  { topic: { title: 'Shop', premise: 'The made-up shop.', tabs: [] }, urgency: 1 },
+  { requestId: 'topic', by: 'host' },
+);
+let raised = 0;
+/** An agenda item on the topic, raised by a ferret (as a ferret's `fy agenda add` leaves it), naming these tasks in its links. */
+const ask = async (tasks: readonly string[], ferret = 'ferret-a'): Promise<number> => {
+  raised += 1;
+  const agenda = {
+    title: `question ${String(raised)}`,
+    topic: topic.id,
+    premise: 'It waits.',
+    context: '',
+    whereWeAre: 'Waiting.',
+    rounds: [{ action: { type: 'got-it' as const }, after: 'It is put away.' }],
+    links: { tasks: [...tasks], artifacts: [] },
+  };
+  const meta = { requestId: `ask-${String(raised)}`, by: 'host' as const };
+  const id = Number((await topics.createAgenda('asks', { agenda, urgency: 1 }, meta)).id.slice(1));
+  await change("UPDATE asks SET raised_by = 'agent', from_ferret = ? WHERE id = ?", ferret, id);
+  return id;
+};
+const change = async (sql: string, ...params: readonly unknown[]): Promise<void> => {
+  await rig.store().writeIndex([{ sql, params: [...params] }]);
+};
+/** Every pair, page by page, the way a reader walks it. */
+const pairs = async (size = 200) => {
+  const found: { id: number; task: string; waiting: string; from: string | null }[] = [];
+  let after: { id: number; task: string } | undefined;
+  do {
+    const page = await rig.service().openTaskLinks(after, size);
+    found.push(...page.rows);
+    after = page.next ?? undefined;
+  } while (after !== undefined);
+  return found;
+};
+const of = async (...ids: number[]) =>
+  (await pairs()).filter(pair => ids.includes(pair.id)).map(pair => `${pair.id}:${pair.task}:${pair.waiting}`);
+
+test('an agenda item on a topic names its task in its links, and one read gives the pair (today’s way)', async () => {
+  const id = await ask(['F5001']);
+  expect(await of(id)).toEqual([`${id}:F5001:owner`]);
+});
+
+test('one question that names three tasks is three pairs, and each task once', async () => {
+  const id = await ask(['F5101', 'F5102', 'F5103', 'F5101']);
+  expect((await of(id)).sort()).toEqual([`${id}:F5101:owner`, `${id}:F5102:owner`, `${id}:F5103:owner`]);
+});
+
+test('an answered question, a notice and an item nobody’s ferret raised give no pair', async () => {
+  const [over, human] = [await ask(['F5201']), await ask(['F5201'])];
+  await change("UPDATE asks SET state = 'answered' WHERE id = ?", over);
+  await change("UPDATE asks SET raised_by = 'human' WHERE id = ?", human);
+  const notice = await ask(['F5201']);
+  await change("UPDATE asks SET kind = 'notice' WHERE id = ?", notice);
+  expect(await of(over, human, notice)).toEqual([]);
+});
+
+test('a broken document gives no task and takes nothing from the others', async () => {
+  const [mine, broken, bare] = [await ask(['F5301']), await ask(['F5301']), await ask(['F5301'])];
+  await change('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', '{"links":{"tasks":["F5301"', broken);
+  await change('UPDATE ask_objects SET body_json = ? WHERE ask_id = ?', '{"links":{"tasks":[7,null,["F5301"]]}}', bare);
+  expect(await of(mine, broken, bare)).toEqual([`${mine}:F5301:owner`]);
+});
+
+test('says who the question waits on: the owner now, put off for later (and back by the clock), the ferret’s turn', async () => {
+  const [now, later, past, turn] = [
+    await ask(['F5401']),
+    await ask(['F5401']),
+    await ask(['F5401']),
+    await ask(['F5401']),
+  ];
+  await change('UPDATE asks SET snoozed_until = ? WHERE id = ?', '2999-01-01T00:00:00.000Z', later);
+  await change('UPDATE asks SET snoozed_until = ? WHERE id = ?', '2001-01-01T00:00:00.000Z', past);
+  await change("UPDATE asks SET waiting = 'ferret' WHERE id = ?", turn);
+  expect((await of(now, later, past, turn)).sort()).toEqual(
+    [`${now}:F5401:owner`, `${later}:F5401:snoozed`, `${past}:F5401:owner`, `${turn}:F5401:ferret`].sort(),
+  );
+});
+
+test('markOf: owner, owner-later, and lead for a helper’s question or the ferret’s turn', () => {
+  expect(markOf({ waiting: 'owner', raisedByHelper: false })).toBe('owner');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: false })).toBe('owner-later');
+  expect(markOf({ waiting: 'ferret', raisedByHelper: false })).toBe('lead');
+  expect(markOf({ waiting: 'owner', raisedByHelper: true })).toBe('lead');
+  expect(markOf({ waiting: 'snoozed', raisedByHelper: true })).toBe('lead');
+});
+
+test('walks in pages with no silent limit: more than one page gives every pair once, in order', async () => {
+  const ids: number[] = [];
+  for (let at = 0; at < 7; at += 1) ids.push(await ask([`F${String(6000 + at)}`, `F${String(6100 + at)}`]));
+  const small = (await pairs(3)).filter(pair => ids.includes(pair.id));
+  const whole = (await pairs(200)).filter(pair => ids.includes(pair.id));
+  expect(small).toHaveLength(14);
+  expect(small).toEqual(whole);
+  expect(new Set(small.map(pair => `${pair.id}/${pair.task}`)).size).toBe(14);
+});
+
+test('reads by its index and looks into one document a row: no scan of asks or ask_objects', async () => {
+  const read = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201]);
+  if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
+  const scans = read.value.map(row => row.detail).filter(line => /^SCAN /u.test(line));
+  expect(scans.filter(line => !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN asks USING INDEX/u.test(line))).toEqual(
+    [],
+  );
+});
