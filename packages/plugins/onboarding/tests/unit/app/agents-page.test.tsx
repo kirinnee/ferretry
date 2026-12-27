@@ -1371,7 +1371,7 @@ describe('the installing page', () => {
     expect(calls).not.toContain('next');
     finished = true;
     await settle(300);
-    expect(words()).toBe('Codex is ready|');
+    expect(words()).toBe('Codex is installed|');
     expect(calls.filter(call => call === 'next')).toEqual(['next']);
   });
 

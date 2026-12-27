@@ -1,9 +1,36 @@
-import { ReferenceSurfaceProvider, useReferenceProofs, useReferenceSurface, useViewPlace } from '@ferretry/app';
-import { type ReactNode, useMemo } from 'react';
+import {
+  ReferenceSurfaceProvider,
+  requestSidePanel,
+  useAppHook,
+  useOpenBeside,
+  useReferenceProofs,
+  useReferenceSurface,
+  useViewPlace,
+} from '@ferretry/app';
+import {
+  FERRETS_FILE_OPEN_HOOK,
+  FERRETS_PLUGIN,
+  type FleetClient,
+  type FleetPorts,
+  fleetOf,
+  fleetReferenceFields,
+  isFerretsFileOpen,
+} from '@ferretry/core-ferrets/contract';
+import { heldRead } from '@ferretry/kernel/manifest';
+import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
 import { useTaskReferenceProof } from '../hooks/use-board.ts';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonConnection } from '../lib/machine.ts';
 import { boardTaskPath } from '../lib/paths.ts';
+import { boardClientOf } from './runtime.ts';
+
+const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+
+/** The list's held read and this app's clock, handed to Ferrets' fleet reader (a contract imports neither). */
+const fleetPortsOf = (client: object): FleetPorts => ({
+  read: route => heldRead(client as Parameters<typeof heldRead>[0], route, { quiet: true }),
+  now: () => Date.now(),
+});
 
 /**
  * WHAT A TASK'S WORDS MAY LINK TO. Syntax is not proof: `&F12` in a task's text links only when that task is one this
@@ -35,8 +62,42 @@ export function TaskReferences({
   const daemon = useViewPlace()?.daemon;
   // The chat's own readers once (`+project`, `^item`, `#topic`, and with a ferret `/skill`, `%terminal`, `%browser`), unless the shell already proves a kind.
   const proofs = useReferenceProofs(daemon, ferret, onNavigate);
+  // `:ferret` and `@file`: the ferrets' list is read once, only when a text holds one of them, by Ferrets' one reader; an `@file` proves only in the
+  // folder of this task's own ferret, and a press shows Files beside that ferret's chat.
+  const client = boardClientOf(store);
+  const fleetStore = useMemo(
+    () => (client === undefined ? undefined : fleetOf(client as unknown as FleetClient, fleetPortsOf(client))),
+    [client],
+  );
+  const noFleet = useMemo(() => new Map(), []);
+  const fleet = useSyncExternalStore(
+    fleetStore?.subscribe ?? NO_SUBSCRIBE,
+    () => fleetStore?.getSnapshot() ?? noFleet,
+    () => noFleet,
+  );
+  const provided = useAppHook(daemon, FERRETS_FILE_OPEN_HOOK, FERRETS_PLUGIN);
+  const fileOpen = isFerretsFileOpen(provided) ? provided : undefined;
+  const beside = useOpenBeside(daemon, ferret);
+  const fleetFields = useMemo(
+    () =>
+      fleetStore === undefined || client === undefined || daemon === undefined
+        ? {}
+        : fleetReferenceFields({
+            daemonId: daemon,
+            ferret,
+            store: fleetStore,
+            fleet,
+            client: client as unknown as FleetClient,
+            fileOpen,
+            showFiles: () =>
+              ferret === undefined ? undefined : beside(() => requestSidePanel({ daemon, ferret, panelId: 'files' })),
+          }),
+    [fleetStore, client, daemon, ferret, fleet, fileOpen, beside],
+  );
   const surface = useMemo(
     () => ({
+      onNavigate, // how a proved `:ferret` opens its chat
+      ...fleetFields,
       ...proofs.props,
       referenceAnswers: proofs.answers,
       ...outer,
@@ -44,7 +105,7 @@ export function TaskReferences({
       taskHref: (id: string) => boardTaskPath(undefined, id.toUpperCase(), daemon),
       onTaskOpen: (id: string) => onNavigate(boardTaskPath(undefined, id.toUpperCase(), daemon)),
     }),
-    [outer, proves, proofs, onNavigate, daemon],
+    [outer, proves, proofs, fleetFields, onNavigate, daemon],
   );
   return <ReferenceSurfaceProvider surface={surface}>{children}</ReferenceSurfaceProvider>;
 }

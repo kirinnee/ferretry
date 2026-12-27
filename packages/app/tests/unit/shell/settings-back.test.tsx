@@ -119,7 +119,8 @@ describe('the ferret list is no wheel that turns for ever while the machine is a
       await pass(1_000);
       expect(words()).toContain('The ferret list can’t be read until it is back.');
       expect(app.view.container.querySelector('[data-settings-look-again]')).not.toBeNull();
-      expect(words()).not.toContain('Reading ferrets…');
+      // The side bar's list is no wheel any more (the page beside it is the computer's Home, which has its own places).
+      expect(app.view.container.querySelector('.fy-drawer__list')?.textContent ?? '').not.toContain('Reading ferrets…');
       await interact(async () => app.machine(MACHINE).transport.openFeed());
       await pass(500);
       expect(words()).not.toContain('The ferret list can’t be read');

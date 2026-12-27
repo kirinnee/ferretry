@@ -4,7 +4,19 @@ import manifest from '../../manifest.ts';
 
 describe('the Topics manifest', () => {
   test('declares exactly the five routes Asks hands it, at their old paths', () => {
-    expect(manifest.actions.routes.map(route => route.key).sort()).toEqual([...TOPIC_ROUTE_KEYS].sort());
+    expect(
+      manifest.actions.routes
+        .map(route => route.key)
+        .filter(key => !key.endsWith('/topics-mode'))
+        .sort(),
+    ).toEqual([...TOPIC_ROUTE_KEYS].sort());
+    // Beside them, the switch of one ferret's topics (the same two routes Agenda and Work have).
+    expect(
+      manifest.actions.routes
+        .map(route => route.key)
+        .filter(key => key.endsWith('/topics-mode'))
+        .sort(),
+    ).toEqual(['GET /v1/ferrets/:ferretId/topics-mode', 'PATCH /v1/ferrets/:ferretId/topics-mode']);
   });
   test('a write is applied once per request id and reconciles by reading the topic, as before', () => {
     const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
@@ -36,12 +48,13 @@ describe('the Topics manifest', () => {
   test('has one tab beside a ferret’s chat', () => {
     expect(manifest.ui.panels.filter(each => each.slot === 'ferret.side').map(each => each.id)).toEqual(['topic']);
   });
-  test('needs Asks and declares the eight topic verbs', () => {
-    expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
+  test('needs Asks and Ferrets and declares the nine topic verbs', () => {
+    expect(Object.keys(manifest.needs ?? {})).toEqual(['asks', 'ferrets']);
     expect((manifest.actions.cli ?? []).map(entry => entry.verb).sort()).toEqual([
       'topic autonomy <id> <value>',
       'topic items <id>',
       'topic ls',
+      'topic mode',
       'topic new',
       'topic pin <id> <text>',
       'topic put <id>',
@@ -51,6 +64,7 @@ describe('the Topics manifest', () => {
   });
   test('the two doors that write a topic ask for the grant alone, and reading asks for nothing', () => {
     expect(manifest.actions.routes.filter(route => route.capability !== undefined).map(route => route.key)).toEqual([
+      'PATCH /v1/ferrets/:ferretId/topics-mode',
       'POST /v1/topics',
       'PUT /v1/topics/:id',
     ]);

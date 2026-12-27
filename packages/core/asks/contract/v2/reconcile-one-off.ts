@@ -1,7 +1,6 @@
 import type { AsksApiV2 } from './api.ts';
 import type { AskId } from './ids.ts';
 import type { RaiseInput } from './input.ts';
-import { closeTwin } from './one-off.ts';
 import { oneOffHash, oneOffKey, oneOffTopicKey } from './topics.ts';
 
 export type ReconcileAsks = Pick<AsksApiV2, 'find' | 'show' | 'raise' | 'close'>;
@@ -83,6 +82,5 @@ export async function reconcileOneOff(
       requestId: `oneoff-card:${oneOffHash(desired.key)}`,
       raiseKey: desired.key,
     }));
-  if (!cancelled()) await closeTwin(asks, desired.key);
   return id;
 }

@@ -54,7 +54,9 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
     const next = document.querySelector<HTMLElement>('[data-step-next]');
     if (last === null || next === null) return -1;
     let worst = 0;
-    for (const target of [last, next]) {
+    // The line under the list (one tool ready, the other can wait) is drawn when it applies and must be in view too.
+    const later = document.querySelector<HTMLElement>('[data-sign-in-later]');
+    for (const target of later === null ? [last, next] : [last, later, next]) {
       const bottom = target.getBoundingClientRect().bottom;
       worst = Math.max(worst, bottom - window.innerHeight);
       for (let box = target.parentElement; box !== null; box = box.parentElement) {
@@ -67,7 +69,9 @@ const signShot = async (tab: Page, variant: Variant, name: string): Promise<void
     const list = document.querySelector<HTMLElement>('.fy-cl__list');
     if (list !== null) {
       worst = Math.max(worst, list.scrollHeight - list.clientHeight);
-      worst = Math.max(worst, list.getBoundingClientRect().bottom - next.getBoundingClientRect().top);
+      // The card's lower border (its last pixel) stands above the top of the foot, not only above Next.
+      const foot = document.querySelector<HTMLElement>('[data-step-footer]') ?? next;
+      worst = Math.max(worst, list.getBoundingClientRect().bottom - foot.getBoundingClientRect().top);
     }
     // A button's icon stands INSIDE its box (never on the edge, half outside).
     for (const button of document.querySelectorAll<HTMLElement>('[data-sign-in-open], [data-sign-in-copy-link]')) {
@@ -470,9 +474,9 @@ describe('the first run, end to end', () => {
             .evaluateAll(buttons => buttons.map(button => button.getAttribute('data-sign-in-way'))),
           'the open row has no Sign in press: its lines are prepared, and the one quiet button is Use a key instead',
         ).toEqual(['key']);
-        // THE BUTTON RULE: Next is dark while a ticked tool has no login, and one short line says what is missing; it is never pressed to be refused.
+        // THE BUTTON RULE: Next is dark while NO ticked tool has a login, and one short line says what is missing; it is never pressed to be refused.
         await pageSettled(tab);
-        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is dark until both tools are signed in').toBe(
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is dark until one tool is signed in').toBe(
           true,
         );
         expect(await tab.locator('[data-sign-in-missing]').innerText(), 'the line says what is missing').toContain(
@@ -524,6 +528,10 @@ describe('the first run, end to end', () => {
           await tab.locator('[data-choice="claude-code"]').innerText(),
           'the row names the account, never the login id',
         ).toContain('Signed in as anna@example.com');
+        expect(await tab.locator('[data-step-next]').isDisabled(), 'one tool ready lights Next').toBe(false);
+        expect(await tab.locator('[data-sign-in-later]').innerText(), 'the other can be signed in later').toBe(
+          'Codex can be signed in later in Settings.',
+        );
         await signShot(tab, variant, '4-claude-accepted');
         // Codex: choose its row, Sign in opens Codex's OWN flow (a device grant, approved elsewhere: the page ends by itself).
         // The next tool opens by itself with its lines prepared, like the first: nothing to choose or press.
@@ -554,7 +562,7 @@ describe('the first run, end to end', () => {
         );
         await tab.locator('[data-choice="codex"] .fy-cl__pill[data-status="ready"]').waitFor();
         await tab.locator('[data-flow-commit-error]').waitFor({ state: 'detached' });
-        // Both tools end Ready: no row offers a way to sign in any more, Next is open, nothing scrolls sideways.
+        // Both tools end Ready: no row offers a way to sign in any more, Next is open (it lit as soon as Claude was), nothing scrolls sideways.
         expect(await tab.locator('[data-sign-in-way]').count(), 'Ready rows offer no way to sign in').toBe(0);
         expect(await tab.locator('[data-step-next]').isDisabled(), 'Next is open').toBe(false);
         expect(tooTall.splice(0), 'every sign-in state fits its window: nothing scrolls').toEqual([]);
@@ -760,38 +768,17 @@ describe('the first run, end to end', () => {
         // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
         // what only this machine carries.
         await tab.waitForURL(/\/d\/fy_daemon_b+$/u);
-        // "Connected" is a toast over the machine's home, not a page; it goes by itself, and a person can send it away.
-        await tab.locator('[data-paired-toast]').waitFor();
-        expect(await tab.locator('[data-paired-toast]').innerText(), 'the toast names the machine').toContain(
+        // "Connected" is said, not drawn, on the machine's own home (its title says whose page it is): the status line stays in the page for a
+        // screen reader, one pixel, clipped, with no close button; it goes by itself.
+        await tab.locator('[data-paired-toast]').waitFor({ state: 'attached' });
+        expect(await tab.locator('[data-paired-toast]').textContent(), 'the toast names the machine').toContain(
           MACHINE_B.name,
         );
-        // The toast sits at the TOP on a phone and a computer alike, so it never covers the step footer, the pinned Next or a bar.
-        const toastBox = await tab.evaluate(chrome => {
-          const rect = (el: Element) => el.getBoundingClientRect();
-          const toast = rect(document.querySelector('[data-paired-toast]') as Element);
-          const over = [...document.querySelectorAll(chrome)]
-            .filter(el => {
-              const box = rect(el);
-              const style = getComputedStyle(el);
-              return (
-                box.width > 0 &&
-                box.height > 0 &&
-                style.visibility !== 'hidden' &&
-                box.left < toast.right &&
-                box.right > toast.left &&
-                box.top < toast.bottom &&
-                box.bottom > toast.top
-              );
-            })
-            .map(
-              el =>
-                `${el.getAttribute('data-slot') ?? el.className} ${Math.round(rect(el).top)}-${Math.round(rect(el).bottom)}`,
-            );
-          return { top: toast.top, bottom: toast.bottom, height: innerHeight, over };
-        }, CHROME);
-        expect(toastBox.top, `the toast is at the top (${JSON.stringify(toastBox)})`).toBeLessThan(toastBox.height / 4);
-        expect(toastBox.over, 'the toast covers no bar').toEqual([]);
-        await tab.getByRole('button', { name: 'Dismiss' }).click();
+        const toastBox = await tab.locator('[data-paired-toast]').evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return { width: box.width, height: box.height };
+        });
+        expect(toastBox.width <= 1 && toastBox.height <= 1, 'the toast is not drawn on the home').toBe(true);
         await tab.evaluate(path => {
           history.pushState(null, '', path);
           dispatchEvent(new PopStateEvent('popstate'));

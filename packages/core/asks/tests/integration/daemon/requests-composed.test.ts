@@ -128,20 +128,13 @@ test('a sign-in, its twins, a held setting and the sign-in ahead are Requests in
   const { rows } = await accounts.find({ requests: 'only', limit: 200 });
   const marks = new Map(rows.map(row => [String(row.id), row]));
   expect(marks.get(String(own))).toMatchObject({ request: 'own' });
-  expect(marks.get(String(twin?.agenda))).toMatchObject({
-    request: 'twin',
-    requestKey: marks.get(String(own))?.requestKey,
-  });
-  expect(marks.get(String(twin?.topic))).toMatchObject({
-    request: 'twin',
-    requestKey: marks.get(String(own))?.requestKey,
-  });
+  // What an older build made beside a Request is no Request any more: an ordinary item.
+  expect(marks.has(String(twin?.agenda))).toBe(false);
+  expect(marks.has(String(twin?.topic))).toBe(false);
   expect(marks.get(String(ahead?.id))).toMatchObject({ request: 'own' });
   expect(marks.get(String(held?.id))).toMatchObject({ request: 'own' });
   expect(marks.has(String(item))).toBe(false);
-  // No topic made for one of them is left among the items either.
   const items = await accounts.find({ requests: 'none', limit: 200 });
-  expect(items.rows.filter(row => row.raiser === 'logins' || row.raiser === 'kernel')).toEqual([]);
   expect(items.rows.map(row => row.id)).toContain(item as never);
 });
 

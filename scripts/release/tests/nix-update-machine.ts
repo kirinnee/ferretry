@@ -1,5 +1,6 @@
 /**
- * The made-up machine the tests of `scripts/release/nix-update.sh` run it on: `nix-update.test.ts` and `nix-update-large-files.test.ts`.
+ * The made-up machine the tests of `scripts/release/nix-update.sh` run it on: `nix-update.test.ts`,
+ * `nix-update-back.test.ts` and `nix-update-large-files.test.ts`.
  */
 import {
   chmodSync,
@@ -210,3 +211,7 @@ export const machine = (made: Machine = {}) => {
     },
   };
 };
+
+/** The calls that touch the machine: a stop, a start, a change of the profile. */
+export const touched = (calls: readonly string[]): string[] =>
+  calls.filter(call => /daemon (stop|restart|start)|profile (upgrade|rollback)|kill-server|^nix build/u.test(call));

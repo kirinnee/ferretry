@@ -41,7 +41,7 @@ describe('S-0124 KanbanView', () => {
     boardTask('F3', { laneId: 'doing', lane: 'doing' }),
   ];
 
-  it('draws a lane per lane of the set, with its cards, "Nothing here" when empty', async () => {
+  it('draws a lane per lane of the set, with its cards; an empty lane is small, with no "Nothing here"', async () => {
     const model = await boardModelOf(tasks);
     view = await mount(
       <KanbanView env={envOf(model)} hideClosed={false} model={model} projectName={() => 'ferretry'} />,
@@ -58,7 +58,8 @@ describe('S-0124 KanbanView', () => {
       'Done',
       'Parked',
     ]);
-    expect(root.querySelectorAll('.fy-board-lane__empty').length).toBe(7);
+    expect(root.querySelectorAll('.fy-board-lane[data-empty]').length).toBe(7);
+    expect(root.textContent).not.toContain('Nothing here');
     // W-89: the project is named even when it is the only one, with how many tasks it holds.
     expect(root.querySelector('.fy-board-project__name')?.textContent).toBe('ferretry');
     expect(root.querySelector('.fy-board-project__count')?.textContent).toBe('3 tasks');

@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { Button } from '../ui/primitives.tsx';
 import { PanelSlot } from '../shell/views.tsx';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
+import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { HomeCard, NeedLine } from './home-parts.tsx';
 import { HOME_SLOTS } from './home-slots.ts';
 import { useExpectedNeeds } from './needs-expected.ts';
@@ -56,9 +57,32 @@ function NotAnswering() {
   );
 }
 
-function Area({ area, children }: { readonly area: string; readonly children: ReactNode }) {
+function Area({
+  area,
+  wide = false,
+  air,
+  children,
+}: {
+  readonly area: string;
+  /** Takes the whole row of the head's grid (the line over the columns). */
+  readonly wide?: boolean;
+  /** Extra room (px) above ('top') or under ('bottom') the line, on top of the head's own 2 px between rows. */
+  readonly air?: { readonly side: 'top' | 'bottom'; readonly px: number };
+  readonly children: ReactNode;
+}) {
   return (
-    <div className="fy-home__area" data-area={area}>
+    <div
+      className="fy-home__area"
+      data-area={area}
+      style={
+        wide
+          ? {
+              gridColumn: '1 / -1',
+              ...(air === undefined ? {} : { [air.side === 'top' ? 'marginTop' : 'marginBottom']: air.px }),
+            }
+          : undefined
+      }
+    >
       {children}
     </div>
   );
@@ -130,6 +154,18 @@ export function HomePage({
 }) {
   const silent = useSilent(daemon);
   const open = holder === undefined;
+  const phone = useLayoutMode() === 'drawer';
+  // The first-run steps: ONE line over the columns once Setup is done (a phone: above New ferret), or, while Setup holds the page, the card
+  // that is all the page draws. One place for both, so the panel is never moved (and re-mounted) when the hold ends.
+  const line = (
+    <Area area="more" wide air={open ? { side: phone ? 'bottom' : 'top', px: 6 } : undefined}>
+      <PanelSlot
+        daemon={daemon}
+        slot="daemon.status"
+        {...(open ? {} : { include: panel => `${panel.plugin}.${panel.id}` === holder })}
+      />
+    </Area>
+  );
   const { expected, onPanelFailed } = useExpectedNeeds(daemon);
   // One tree for held and open, so the panel that lets the page go stays mounted while the rest arrives around it.
   return (
@@ -137,12 +173,14 @@ export function HomePage({
       <div className="fy-home" data-held={open ? undefined : ''} data-silent={silent ? '' : undefined}>
         <div className="fy-home__head">
           <h1 title={title}>{title}</h1>
+          {phone ? line : null}
           {open && !silent && newFerret !== undefined ? (
             <Button variant="primary" onClick={newFerret}>
               <Plus aria-hidden="true" size={16} />
               New ferret
             </Button>
           ) : null}
+          {phone ? null : line}
           {open && !silent ? <Standing /> : null}
         </div>
         <div className="fy-home__columns">
@@ -158,13 +196,6 @@ export function HomePage({
                 </Area>
               </>
             ) : null}
-            <Area area="more">
-              <PanelSlot
-                daemon={daemon}
-                slot="daemon.status"
-                {...(open ? {} : { include: panel => `${panel.plugin}.${panel.id}` === holder })}
-              />
-            </Area>
           </div>
           {open ? (
             <div className="fy-home__group" data-group="rest">

@@ -20,7 +20,6 @@ import {
   type Page,
   PromoteSchema,
   isOwner,
-  withoutTwins,
 } from '../../../contract/v2/index.ts';
 import { z } from 'zod';
 import type { RequestsService } from '../requests/service.ts';
@@ -97,11 +96,11 @@ export function requestRoutes(service: RequestsService, reads?: RequestRows) {
         }),
       ]);
       return jsonResponse({
-        open: withoutTwins(open.rows),
-        later: [...withoutTwins(parked.rows.filter(row => row.waiting === 'snoozed'))].sort(
+        open: open.rows,
+        later: [...parked.rows.filter(row => row.waiting === 'snoozed')].sort(
           (a, b) => Date.parse(a.snoozedUntil ?? '') - Date.parse(b.snoozedUntil ?? '') || a.id.localeCompare(b.id),
         ),
-        ended: withoutTwins(closed.rows).slice(0, ENDED_REQUESTS_LISTED),
+        ended: closed.rows.slice(0, ENDED_REQUESTS_LISTED),
         ...(open.next === null ? {} : { moreOpen: true }),
       });
     }),

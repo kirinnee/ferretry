@@ -275,7 +275,8 @@ describe('an empty lane on a desktop', () => {
     const page = await open({ phone: false, search: '', listed: [LISTED[0]], tasks: [inLane('F1', 'doing')] });
     await settleUntil(() => page.root.querySelector('[data-task="F1"]') !== null, 'the task', interact);
     expect(page.root.querySelectorAll('.fy-board-lane')).toHaveLength(8);
-    expect(page.root.textContent).toContain('Nothing here');
+    expect(page.root.querySelectorAll('.fy-board-lane[data-empty]')).toHaveLength(7);
+    expect(page.root.textContent).not.toContain('Nothing here');
     expect(page.root.textContent).not.toContain('No project has a board yet.');
   });
 });

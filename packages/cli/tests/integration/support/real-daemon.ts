@@ -28,6 +28,8 @@ export interface SeededFerret {
   readonly mode: 'auto' | 'interactive';
   /** The lead this ferret is a helper of. */
   readonly parent?: string;
+  /** The folder it works in, below the one that holds the daemon's home and the person's (`user-home/…`). Absent: that one itself. */
+  readonly folder?: string;
 }
 
 interface RanFy {
@@ -86,6 +88,8 @@ export async function bootRealDaemon(
   const tokens: Record<string, string> = {};
   for (const ferret of ferrets) {
     await mkdir(join(home, 'state/ferrets', ferret.id), { recursive: true });
+    const folder = join(root, ferret.folder ?? '');
+    await mkdir(folder, { recursive: true });
     const record = FerretRecordSchema.parse({
       format: 1,
       id: ferret.id,
@@ -95,7 +99,7 @@ export async function bootRealDaemon(
       mode: ferret.mode,
       harness: 'codex',
       runner: 'tmux',
-      folder: root,
+      folder,
       // 'starting', never a live-looking 'working'/'idle': the boot pass and the 30 s sweep settle a live record whose
       // pane the runner proves gone as stopped (terminal_gone) and a stopped ferret's bearer authenticates nobody.
       state: 'starting',

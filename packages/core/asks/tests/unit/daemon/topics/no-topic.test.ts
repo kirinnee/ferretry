@@ -353,7 +353,7 @@ describe('a Request while topics are off', () => {
     expect(await topicCount()).toBe(0);
   });
 
-  test('one an older build made on a topic of its own is found again there by a repeat, and its topic is in no list of topics', async () => {
+  test('one an older build made on a topic of its own is found again there by a repeat, and its topic is an ordinary topic in the list', async () => {
     on = true;
     const topic = await r.topics.createTopic(
       'kernel',
@@ -388,7 +388,7 @@ describe('a Request while topics are off', () => {
       { topic: { title: 'The roof', premise: 'P', context: '', tabs: [] }, urgency: 1 },
       { requestId: 'his-topic' },
     );
-    expect((await r.topics.topics('asks', {})).rows.map(row => row.id)).toEqual([mine.id]);
+    expect((await r.topics.topics('asks', {})).rows.map(row => row.id).sort()).toEqual([mine.id, topic.id].sort());
   });
 
   test('a second raiser joins the open one across the switch, both ways, and its own repeat finds the join', async () => {
