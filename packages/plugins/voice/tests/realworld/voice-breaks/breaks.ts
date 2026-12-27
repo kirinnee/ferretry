@@ -14,7 +14,7 @@
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LinkProfile } from '../../../../../../scripts/test/shaper/index.ts';
 import { StreamStartSchema } from '../../../contract/index.ts';
@@ -171,6 +171,23 @@ function startPing(): () => { n: number; p50: number; p95: number; max: number }
   };
 }
 
+/**
+ * The priority of every thread of one process, read back from /proc/<pid>/task/*\/stat (field 19, nice) and \/comm: how many threads of each name at
+ * each level. This is the TRUE level, whatever the rig asked for (`setPriority(0)` from 10 is refused to a normal user and changes nothing).
+ */
+async function levelsOf(pid: number | undefined): Promise<string> {
+  if (pid === undefined) return 'no pid';
+  const count = new Map<string, number>();
+  for (const tid of await readdir(`/proc/${String(pid)}/task`).catch(() => [])) {
+    const stat = await readFile(`/proc/${String(pid)}/task/${tid}/stat`, 'utf8').catch(() => '');
+    const comm = (await readFile(`/proc/${String(pid)}/task/${tid}/comm`, 'utf8').catch(() => '?')).trim();
+    const nice = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[16];
+    const key = `${comm}@${String(nice)}`;
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  return [...count].map(([key, n]) => `${key}x${String(n)}`).join(' ');
+}
+
 interface PageLog {
   audio: { kind: 'start' | 'stop'; at: number; heardAt?: number; seconds?: number }[];
   clock?: { w: number; c: number }[];
@@ -212,6 +229,7 @@ async function oneRun(
   const stamps = bridge.begin(`breaks-${CELL}-${String(index)}`);
   const loadStart = loadavg();
   const stopPing = startPing();
+  let levels: string | undefined;
   let wroteAt = 0;
   try {
     const log = (await runPage({
@@ -233,6 +251,7 @@ async function oneRun(
         const made = spoke.length >= EXPECTED_PIECES || (spoke.length > 0 && epoch() - lastSpoke > 20_000);
         if (wroteAt === 0 || !made) return false;
         const page = (await read()) as unknown as PageLog;
+        levels ??= await levelsOf(hostPids.at(-1));
         const starts = page.audio.filter(entry => entry.kind === 'start');
         const end = Math.max(0, ...starts.map(s => (s.heardAt ?? 0) + (s.seconds ?? 0) * 1000));
         return starts.length > 0 && epoch() > end + 800 && epoch() - lastPacketAt > 2_500;
@@ -278,6 +297,7 @@ async function oneRun(
       packetFrames,
       clockStalls: stalls,
       pingMs: ping,
+      levels: { rig: await levelsOf(process.pid), host: levels ?? 'not read' },
       linesSaid: log.lines.filter(line => line.what === 'said').length,
       lineOutcomes: log.lines.map(line => line.what).slice(0, 20),
       speakFrames: stamps.speakFrameAt.length,
