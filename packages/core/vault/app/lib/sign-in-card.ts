@@ -12,7 +12,7 @@ type Step = SignInCard['steps'][number];
 // ─── addresses ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** How one address is drawn: whole, with a lock only where it is encrypted, and in its `xn--` form too when the name has foreign letters. */
-export interface AddressView {
+interface AddressView {
   /** The name as a person reads it (foreign letters decoded), with a port that is not the usual one: it belongs to the address. */
   readonly text: string;
   /** The same, split after each dot: a part is never broken inside, a hyphen is no place to break. */
@@ -224,7 +224,6 @@ export const CODE_FROM_CHOICES = [
   ['sms', 'SMS'],
 ] as const;
 export const TOO_LATE_WORDS = 'Too late: nothing was saved.';
-export const NOT_NOW_WORDS = 'Nothing was saved.';
 
 /** "A ferret pressed "Not now" after your password." The button's own words as plain text, or "a button" when it had none. */
 export const pressedWords = (pressed: true | string): string =>

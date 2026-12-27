@@ -450,6 +450,34 @@ describe('the sign-in card: the Save question', () => {
     expect(has(q(root, '[data-sign-in-use="password"]'), '[data-sign-in-address-text="auth.example.com"]')).toBe(true);
   });
 
+  it("should draw what stands in the uses when the sign-in was not one site: the password's address for both values", async () => {
+    const second = 'https://auth.other.example.net';
+    const { root } = await card(
+      saving({
+        uses: [
+          { role: 'username', origin: second },
+          { role: 'password', origin: second },
+        ],
+      }),
+    );
+    for (const role of ['username', 'password'])
+      expect(has(q(root, `[data-sign-in-use="${role}"]`), '[data-sign-in-address-text="auth.other.example.net"]')).toBe(
+        true,
+      );
+    expect(root.querySelector('[data-sign-in-use] [data-sign-in-address-text="login.example.com"]')).toBeNull();
+  });
+
+  it('should show every sentence the Save answer comes with, as it comes', async () => {
+    for (const sentence of ['The password of Example was changed.', 'Saved, but only for shop.example.']) {
+      const { root, held } = await card(saving({}), {
+        answer: route => (route === SAVE_ROUTE ? { saved: true, sentence } : undefined),
+      });
+      await click(q(root, '[data-sign-in-save-button]'));
+      await settle();
+      expect(held.at(-1)).toEqual({ holding: false, settled: sentence });
+    }
+  });
+
   it('should show one line for one address, and a code only when there was one', async () => {
     const oneUse = await card(saving({ uses: [{ role: 'password', origin: START }], username: undefined }));
     expect(oneUse.root.querySelectorAll('[data-sign-in-use]').length).toBe(1);

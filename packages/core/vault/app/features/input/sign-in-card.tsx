@@ -29,7 +29,6 @@ import {
   landedWords,
   neverSeesWords,
   NOT_ENCRYPTED,
-  NOT_NOW_WORDS,
   nowRow,
   PERSON_WORDS,
   PHONE_NO_NUMBER,
@@ -50,7 +49,7 @@ import {
 } from '../../lib/sign-in-card.ts';
 import { Eye, EyeOff, type VaultClient } from '../../shell.tsx';
 
-export interface SignInCardProps {
+interface SignInCardProps {
   readonly request: InputRequest;
   readonly client: VaultClient;
   readonly agentName?: string;
