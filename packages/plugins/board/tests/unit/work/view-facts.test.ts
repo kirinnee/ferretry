@@ -87,6 +87,11 @@ describe('workViewFacts', () => {
       expect(workViewFacts(task, inputs(task, { ownerWaits: true })).badges).toEqual(['needs-you']);
     });
 
+    test('an open owner-action wait always says "needs you", whatever Asks says', () => {
+      const task = workTask({ stage: 'work' }, { worldBlocks: [block('owner-action')] as never });
+      expect(workViewFacts(task, inputs(task, { ownerWaits: false })).badges).toEqual(['needs-you']);
+    });
+
     test('a wait for someone else is blocked and does not need you', () => {
       expect(badgesOf(block('someone-else'))).toEqual(['blocked']);
     });
