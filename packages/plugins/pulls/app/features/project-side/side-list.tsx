@@ -100,7 +100,9 @@ export function ProjectSideList({
   const view =
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   // With no repository in the answer the two parts would say only "No open PRs": the reason is the true sentence (no account, watch off, not read yet).
-  const reason = view !== undefined && view.repos.length === 0 ? emptyReason(view, [], 'all', false) : undefined;
+  // Only the project's own record can tell "no repository in the folder" from "not read yet": the reading carries it.
+  const noRepo = reading.status === 'ready' && reading.projects.get(project)?.noRepo === true;
+  const reason = view !== undefined && view.repos.length === 0 ? emptyReason(view, [], 'all', noRepo) : undefined;
   if (reason !== undefined)
     return (
       <p className="m-panel text-meta text-muted" data-project-side-empty={reason} role="status">

@@ -6,9 +6,10 @@ import { ProjectSideList } from '../../../app/features/project-side/side-list.ts
 import type { WatchOverview } from '../../../contract/index.ts';
 import { overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
-const fake = (answer: WatchOverview): PullsClient => ({
+const fake = (answer: WatchOverview, projects: unknown = []): PullsClient => ({
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/watch') return answer;
+    if (route === 'GET /v1/projects') return projects;
     throw new Error(`unexpected ${route}`);
   }) as PullsClient['call'],
 });
@@ -139,5 +140,21 @@ describe('the project panel beside a chat', () => {
       expect(mounted.container.querySelector('[data-overview-part]')).toBeNull();
       await mounted.unmount();
     }
+  });
+
+  it('a folder the project record says holds no repository says so, not "not read yet"', async () => {
+    const answer = overview(view({ repos: [] }));
+    const mounted = await mount(
+      list(fake(answer, [{ id: PROJECT, name: 'harbor', path: '/work/harbor', repos: [] }]), []),
+    );
+    await settleUntil(
+      () =>
+        mounted.container.querySelector('[data-project-side-empty]')?.getAttribute('data-project-side-empty') ===
+        'no-repos',
+      'the folder words',
+      interact,
+    );
+    expect(text(mounted)).toBe('No GitHub repository was found inside this project’s folder.');
+    await mounted.unmount();
   });
 });
