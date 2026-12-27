@@ -645,6 +645,9 @@ describe('a press', () => {
     // and it is still said an hour on
     clock.at += 60 * 60 * 1000;
     expect((await w.service.read(ANNA, PROJECT, w.outside)).words).toContain('Half copied');
+    // a press of ANOTHER repository drops the note, and the folder A left is still said
+    await w.press([2]);
+    expect((await w.settled()).words).toContain(GIT_COPY_WORDS.halfCopied(`${w.project.path}/${left}`));
   });
   test('"still linked" is not said once the project no longer lists the account', async () => {
     const w = world({ githubStatus: { 1: { status: 404 } } });

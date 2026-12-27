@@ -214,6 +214,8 @@ export class CopyService {
     const { placement: now, project, close } = await this.#place(account, request, gate);
     await close();
     this.#notes.delete(project.id);
+    // The note is dropped at a press, but a folder an earlier copy left is still there: look at it again at the next read.
+    this.#swept.delete(project.id);
     this.#stays.delete(project.id);
     if (changed(request.placement, now))
       throw new ApiError(
