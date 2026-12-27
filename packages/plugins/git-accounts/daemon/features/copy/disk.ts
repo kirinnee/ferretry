@@ -16,7 +16,7 @@ import type { HeldRoot, KernelPorts } from '@ferretry/kernel/contract';
 import type { FolderGate, FolderGateVerdict } from '@ferretry/plugin-projects/contract';
 import { minutes, seconds } from '@ferretry/std';
 import { GIT_COPY_WORDS } from '../../../contract/index.ts';
-import { isEmptyFolder, PART_PREFIX, PLACEMENT_NAMES } from './placement.ts';
+import { isEmptyFolder, PART_NAME, PART_PREFIX, PLACEMENT_NAMES, STRAIGHT_PART_PREFIX } from './placement.ts';
 
 type Kernel = Pick<KernelPorts, 'roots' | 'spawn' | 'clock'>;
 
@@ -49,6 +49,7 @@ export type CopyEnd =
   | { readonly kind: 'cancelled'; readonly words: string };
 
 const PART = (job: string): string => `${PART_PREFIX}${job}`;
+const STRAIGHT_PART = (job: string): string => `${STRAIGHT_PART_PREFIX}${job}`;
 const GIT_TIME = minutes(60);
 const SHORT = seconds(60);
 /** A big repository: its status, its emptying and its write may take long; none of these is the job's own signal's to cut (see `sh`). */
@@ -218,7 +219,7 @@ export class CopyDisk {
   async #oldParts(base: HeldRoot, run: CopyRun): Promise<void> {
     const found = await this.names(run).catch(() => undefined);
     for (const name of found ?? [])
-      if (/^\.fy-copy-[0-9a-f-]{36}$/u.test(name)) await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
+      if (PART_NAME.test(name)) await this.sh(base, 'rmdir', ['--', name], run).catch(() => null);
   }
 
   /** Makes the part folder by ONE exclusive `mkdir`, holds it, and proves the held object is the folder that was made. */
@@ -344,7 +345,7 @@ export class CopyDisk {
 
   /** STRAIGHT IN: see the file's head. Only on Linux, only into an empty folder, only one repository. */
   async straightIn(run: CopyRun): Promise<CopyEnd> {
-    const part = PART(run.job);
+    const part = STRAIGHT_PART(run.job);
     const place = run.base;
     let base: HeldRoot | undefined;
     let held: Held | undefined;

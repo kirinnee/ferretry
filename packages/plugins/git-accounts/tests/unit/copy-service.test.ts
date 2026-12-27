@@ -515,13 +515,20 @@ describe('a press', () => {
     expect(done.jobs[1]?.words).toBe(GIT_COPY_WORDS.restLimit('anna'));
   });
   test('after a restart an empty part beside a .git is "cut short"; a part without a .git is "half copied"', async () => {
-    const part = '.fy-copy-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const part = '.fy-copy-in-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     const withGit = world({ names: [part, '.git'], empty: [part] });
     const first = await withGit.service.read(ANNA, PROJECT, withGit.outside);
     expect(first.words).toContain('copy was cut short');
     expect(first.words).not.toContain('Half copied');
     const without = world({ names: [part] });
     expect((await without.service.read(ANNA, PROJECT, without.outside)).words).toContain('Half copied in');
+  });
+  test('a project that is ALREADY a repository: an empty OWN-folder part beside its .git is half copied, never "cut short" (only a straight copy leaves that mark)', async () => {
+    const part = '.fy-copy-ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const w = world({ names: [part, '.git'], empty: [part] });
+    const words = (await w.service.read(ANNA, PROJECT, w.outside)).words;
+    expect(words).toContain('Half copied in');
+    expect(words).not.toContain('copy was cut short');
   });
   test('a 429, a 403 with none left stop the rest with the limit as the reason; a 403 with some left stops only that repository', async () => {
     for (const status of [{ status: 429 }, { status: 403, headers: { rateLimitRemaining: '0' } }]) {
@@ -549,7 +556,7 @@ describe('a press', () => {
     expect(done.words).toContain(GIT_COPY_WORDS.stillLinked('anna'));
   });
   test('an empty part beside a .git: with an index the words say checkout-index alone, without it read-tree first', async () => {
-    const part = '.fy-copy-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const part = '.fy-copy-in-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const withIndex = world({ names: [part, '.git', 'index'], empty: [part] });
     const a = (await withIndex.service.read(ANNA, PROJECT, withIndex.outside)).words;
     expect(a).toContain('git checkout-index -a writes');
@@ -560,7 +567,7 @@ describe('a press', () => {
     );
   });
   test('a .git that cannot be looked into: the cut-short words name no command', async () => {
-    const part = '.fy-copy-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const part = '.fy-copy-in-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const w = world({ names: [part, '.git'], empty: [part], refused: ['.git'] });
     const words = (await w.service.read(ANNA, PROJECT, w.outside)).words;
     expect(words).toContain('copy was cut short');

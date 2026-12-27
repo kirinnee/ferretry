@@ -128,7 +128,7 @@ export class RepositoryService {
   }
 
   /** Words against the held list; beyond the limit (an incomplete list) GitHub's search is asked too. */
-  // read-scoped: none — the words are matched against names of repositories, never shown back
+  // read-scoped: none — answers repository names (and their owners) of one account's own list; the typed words are matched, never echoed, and no ferret text goes through it
   async search(id: GitAccountId, words: string): Promise<GitRepositoryList> {
     if (!GIT_REPOSITORY_SEARCH_PATTERN.test(words))
       throw new ApiError(400, 'a search is letters, digits and . _ - only', GIT_ACCOUNT_CODES.invalidRequest);
@@ -147,7 +147,7 @@ export class RepositoryService {
     for (const login of logins.slice(0, SEARCH_ORGANISATIONS))
       if (fits([...asked, `org:${login}`])) asked.push(`org:${login}`);
     const query = asked.join(' ');
-    // read-scoped: none — builds a request for GitHub's public repository search; it shows no text of a person's
+    // read-scoped: none — builds the request for GitHub's repository search from the typed words (a fixed pattern of letters, digits and . _ -); it reads no text itself
     const searchFor = (q: string): GitApiCall => ({
       method: 'GET',
       path: `/search/repositories?q=${encodeURIComponent(q)}&per_page=${PAGE}`,

@@ -32,11 +32,18 @@ import { forgeFor } from '../../forges/index.ts';
 import type { AccountKit } from '../launch/environment.ts';
 import type { CopyDisk, CopyEnd, CopyRun } from './disk.ts';
 import { copyEnvironment } from './environment.ts';
-import { PART_PREFIX, type PlacementDeps, PlacementRefused, placementOf, readNames } from './placement.ts';
+import {
+  PART_NAME,
+  PART_PREFIX,
+  STRAIGHT_PART_PREFIX,
+  type PlacementDeps,
+  PlacementRefused,
+  placementOf,
+  readNames,
+} from './placement.ts';
 
 /** Ended jobs stay readable this long, so a page that left and came back sees how each ended; a running one is never dropped. */
 const COPY_KEEP_MS = 10 * 60 * 1000;
-const NAMED_FOLDER = /^\.fy-copy-[0-9a-f-]{36}$/u;
 
 export interface CopyDeps extends Pick<PlacementDeps, 'keyPresent' | 'loginOf' | 'freeKb' | 'platform'> {
   readonly accounts: {
@@ -552,8 +559,10 @@ export class CopyService {
       if (!opened.ok) return undefined;
       try {
         const listing = await opened.folder.entries(2001);
-        const ours = new Set([...this.#jobs.values()].map(job => `${PART_PREFIX}${job.id}`));
-        const left = (listing?.entries ?? []).filter(entry => NAMED_FOLDER.test(entry.name) && !ours.has(entry.name));
+        const ours = new Set(
+          [...this.#jobs.values()].flatMap(job => [`${PART_PREFIX}${job.id}`, `${STRAIGHT_PART_PREFIX}${job.id}`]),
+        );
+        const left = (listing?.entries ?? []).filter(entry => PART_NAME.test(entry.name) && !ours.has(entry.name));
         const hasGit = (listing?.entries ?? []).some(entry => entry.name === '.git');
         // undefined = .git could not be looked into (refused, gone, an error): no command is then named.
         let hasIndex: boolean | undefined;
@@ -573,10 +582,13 @@ export class CopyService {
         }
         const sentences: string[] = [];
         for (const entry of left) {
-          // An EMPTY part folder beside a .git is a straight-in copy cut short after the move; any other part folder is a clone that stopped.
-          const inside = hasGit
-            ? await (await this.#gate(outsideHome)).open(`${opened.folder.real}/${entry.name}`)
-            : undefined;
+          // An EMPTY STRAIGHT-IN part folder (`.fy-copy-in-…`) beside a .git is a straight copy cut short after the move; any other part folder
+          // (an own-folder copy beside a repository nobody touched included) is a clone that stopped.
+          const straight = entry.name.startsWith(STRAIGHT_PART_PREFIX);
+          const inside =
+            hasGit && straight
+              ? await (await this.#gate(outsideHome)).open(`${opened.folder.real}/${entry.name}`)
+              : undefined;
           let empty = false;
           if (inside?.ok === true) {
             try {

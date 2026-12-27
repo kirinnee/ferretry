@@ -18,7 +18,10 @@ import {
 export const PLACEMENT_NAMES = 2000;
 /** What our own part folder is called while a copy runs; a leftover of one is never a reason a folder is "not empty". */
 export const PART_PREFIX = '.fy-copy-';
-const PART_NAME = /^\.fy-copy-[0-9a-f-]{36}$/u;
+/** The part folder of a STRAIGHT-IN copy carries this word in its name: the only mark a straight copy leaves once its clone's `.git` has moved out. */
+export const STRAIGHT_PART_PREFIX = `${PART_PREFIX}in-`;
+/** A part folder's name: `.fy-copy-<job>` (own folder) or `.fy-copy-in-<job>` (straight in). */
+export const PART_NAME = /^\.fy-copy-(?:in-)?[0-9a-f-]{36}$/u;
 /** A lone `.DS_Store` (a Mac's own note) counts as empty and is never deleted. */
 const MAC_NOTE = '.DS_Store';
 
