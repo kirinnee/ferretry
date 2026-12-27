@@ -26,6 +26,14 @@ import { daemonConnection, daemonFerretScope } from '../composer/seam.ts';
 /** The one name this box files under; it is never a ferret and never reaches a daemon. */
 const FIRST_MESSAGE = 'first-message';
 
+/**
+ * The files the box holds, by the id its shelf names them with. The shelf keeps its chips when the page is left and opened again (a
+ * refused start must not lose them), so the bytes are kept at the same lifetime — in this tab's memory, never in a store — and leave
+ * only with the send that took them.
+ */
+const held = new Map<string, File>();
+let counter = 0;
+
 const memoryStorage = (): DraftStorage => {
   const values = new Map<string, string>();
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => void values.set(key, value) };
@@ -69,13 +77,11 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
   });
   const latest = useRef(props);
   latest.current = props;
-  const held = useRef(new Map<string, File>());
-  const counter = useRef(0);
   const uploader = useMemo<ComposerAttachmentUploader>(
     () => async file => {
-      counter.current += 1;
-      const id = `held-${counter.current}`;
-      held.current.set(id, file);
+      counter += 1;
+      const id = `held-${counter}`;
+      held.set(id, file);
       return {
         id,
         filename: file.name,
@@ -90,12 +96,13 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
   const api = useMemo<ComposerApi>(
     () => ({
       send: async (_ferret, input) => {
-        const taken: MessageBoxFile[] = (input.attachmentIds ?? []).flatMap(id => {
-          const file = held.current.get(id);
+        const ids = input.attachmentIds ?? [];
+        const taken: MessageBoxFile[] = ids.flatMap(id => {
+          const file = held.get(id);
           return file === undefined ? [] : [{ name: file.name, type: file.type, blob: file }];
         });
         await latest.current.onSend(taken);
-        held.current.clear();
+        for (const id of ids) held.delete(id);
         return { ferret: FIRST_MESSAGE, disposition: 'sent' };
       },
     }),

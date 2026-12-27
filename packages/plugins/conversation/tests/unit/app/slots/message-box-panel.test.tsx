@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { writeMdComposePref } from '@ferretry/app';
 import { type ReactNode, useState } from 'react';
 import type { MessageBoxFile, MessageBoxSlotProps } from '@ferretry/core-ferrets/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
@@ -14,6 +15,11 @@ const flush = async (): Promise<void> => {
   for (let turn = 0; turn < 6; turn += 1) await new Promise(done => setTimeout(done, 0));
 };
 
+// The plain textarea, not the live editor: the suite types into the field.
+beforeEach(() => writeMdComposePref('off'));
+afterEach(() => writeMdComposePref('on'));
+
+let daemons = 0;
 let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
@@ -31,6 +37,7 @@ const open = async (
   over: Partial<MessageBoxSlotProps> = {},
   onSend: MessageBoxSlotProps['onSend'] | undefined = undefined,
 ): Promise<{ seen: Seen; root: HTMLElement; field: () => HTMLTextAreaElement }> => {
+  daemons += 1;
   const seen: Seen = { words: [], sent: [], files: [], failed: 0 };
   const props: MessageBoxSlotProps = {
     words: '',
@@ -45,7 +52,7 @@ const open = async (
     ...over,
   };
   view = await mount(
-    <ConversationClientProvider client={fakeClient({}, 'alpha')}>
+    <ConversationClientProvider client={fakeClient({}, `alpha-${daemons}`)}>
       <MessageBoxPanel {...(props as unknown as PanelProps)} />
     </ConversationClientProvider>,
   );
@@ -103,7 +110,7 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
       );
     }
     view = await mount(
-      <ConversationClientProvider client={fakeClient({}, 'alpha')}>
+      <ConversationClientProvider client={fakeClient({}, `alpha-${daemons}`)}>
         <Host />
       </ConversationClientProvider>,
     );
