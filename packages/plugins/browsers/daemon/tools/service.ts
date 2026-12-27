@@ -407,7 +407,11 @@ export class BrowserTools {
         note = this.ports.pageActs?.acted(caller.sessionId, call.tool === 'browser.eval') ?? undefined;
       // The page is known only once the call has run: dispatch resolves it. Every write it makes is counted at the kernel seam
       // (`counted-act.ts`); the call only says what its first write is (a click names its box, an open its address).
-      const answer = await announcing(actOf(call), async () => await this.dispatch(caller, call, seen));
+      const answer = await announcing(
+        actOf(call),
+        async () => await this.dispatch(caller, call, seen),
+        call.tool === 'browser.open' ? caller.sessionId : undefined,
+      );
       return await solveCheck(this.ports.captcha, caller, seen.surface, answer);
     } catch (error) {
       throw await this.withheld(caller, call, (await this.failure(error)) ?? error);

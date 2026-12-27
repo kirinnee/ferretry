@@ -18,16 +18,21 @@ import type { TabAct } from './sign-in-drive.ts';
  * - The machine's own recovery windows run in {@link machineScope}: what the machine does to a page of its own is not the ferret's.
  */
 interface Scope {
-  /** What the call said it would do, used by the first write it makes. */
+  /** What the call said it would do, used by the first write it makes (or by every write, when `key` is set). */
   announced: TabAct | undefined;
+  /** A call on no page of its own (an `open`) is listed under this key, the ferret's, for every write it makes. */
+  readonly key?: string;
   readonly machine: boolean;
 }
 
 const scope = new AsyncLocalStorage<Scope>();
 
 /** A call that announces its act: the first write it makes is that act (a click with its selector, an open with its address). */
-export async function announcing<T>(act: TabAct, work: () => Promise<T>): Promise<T> {
-  return await scope.run({ announced: act, machine: scope.getStore()?.machine === true }, work);
+export async function announcing<T>(act: TabAct, work: () => Promise<T>, key?: string): Promise<T> {
+  return await scope.run(
+    { announced: act, ...(key === undefined ? {} : { key }), machine: scope.getStore()?.machine === true },
+    work,
+  );
 }
 
 /** What the machine itself does to a page (its recovery, its change-password window) is no one's act on the tab. */
@@ -59,10 +64,10 @@ export function withCountedActs(kernel: KernelPorts, counter: ActCounter): Kerne
     if (store?.machine === true) return await kernel.act(target, op, fn);
     return await kernel.act(target, op, async permit => {
       const announced = store?.announced;
-      // One announcement is for one write: a second write of the same call is just a write.
-      if (store !== undefined) store.announced = undefined;
+      // One announcement is for one write (a second write of the same call is just a write), unless the call is on no page of its own.
+      if (store !== undefined && store.key === undefined) store.announced = undefined;
       const counted = actOf(permit.actor, announced);
-      const running = counted === undefined ? undefined : counter.begin(target.key, counted);
+      const running = counted === undefined ? undefined : counter.begin(store?.key ?? target.key, counted);
       try {
         return await fn(permit);
       } finally {
