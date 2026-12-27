@@ -28,7 +28,12 @@ interface Rig {
   readonly desk: AskDesk;
   /** Everything that happened, in order: a step (`step <event> <cards>`) or a word to the agent (`respond <id> ...`). */
   readonly log: string[];
-  readonly steps: { readonly event: SessionEvent | undefined; readonly asks: readonly SavedAsk[] }[];
+  readonly steps: {
+    readonly event: SessionEvent | undefined;
+    readonly asks: readonly SavedAsk[];
+    /** Whether the commit was made for the agent's line in hand itself (the place behind it goes with it). */
+    readonly own: boolean | undefined;
+  }[];
   readonly audits: string[];
   readonly state: {
     starting: boolean;
@@ -69,11 +74,11 @@ const rig = (saved: readonly SavedAsk[] = []): Rig => {
     child: () => sink,
   };
   const ports: AskDeskPorts = {
-    step: async (event: SessionEvent | undefined, line: AskLine) => {
+    step: async (event: SessionEvent | undefined, line: AskLine, own?: boolean) => {
       calls.step += 1;
       await gate.step;
       if (fail.step) throw new Error('disk');
-      steps.push({ event, asks: line.all() });
+      steps.push({ event, asks: line.all(), own });
       log.push(
         `step ${event?.t ?? 'line'} ${line
           .all()
@@ -308,6 +313,46 @@ describe('an app call asks', () => {
     // Synchronously: the port is called before wentOn returns, not a microtask later.
     expect(r.calls.step - before).toBe(1);
     await settle(r.desk);
+  });
+
+  test('a commit made for the line of the agent in hand says so; one made from outside (a tap, Stop, the end of a prompt) does not', async () => {
+    const r = rig();
+    await ask(r, 1);
+    await ask(r, 2);
+    // The request's own commits: the place behind its line goes with them.
+    expect(r.steps.map(step => step.own)).toEqual([true, true]);
+    r.steps.length = 0;
+    // A person's tap on card 1 while question 3 is still being made: not for the line in hand.
+    const making = hold(r, 'hold');
+    r.desk.request(3, 'session/request_permission', params('t3'));
+    await tick();
+    expect(await r.desk.answer('card-1', { kind: 'choice', number: 1 })).toBe('answered');
+    expect(r.steps.map(step => [step.event?.t ?? 'line', step.own])).toEqual([
+      ['line', undefined],
+      ['chose', undefined],
+    ]);
+    making.release();
+    await settle(r.desk);
+    expect(r.steps.at(-1)).toMatchObject({ event: { t: 'asked' }, own: true });
+    r.steps.length = 0;
+    r.desk.cancelAll();
+    r.desk.closeAll();
+    await settle(r.desk);
+    expect(r.steps.map(step => step.own)).toEqual([undefined]);
+    // A tool's word that closes a card is for its line.
+    await ask(r, 4);
+    r.steps.length = 0;
+    r.desk.wentOn('key-t4', 'failed');
+    await settle(r.desk);
+    expect(r.steps.map(step => step.own)).toEqual([true]);
+    // The end of an app call is from outside.
+    r.state.extensionsInFlight = 1;
+    await appAsk(r, 5);
+    r.steps.length = 0;
+    r.state.extensionsInFlight = 0;
+    r.desk.extensionEnded();
+    await settle(r.desk);
+    expect(r.steps.map(step => step.own)).toEqual([undefined]);
   });
 
   test('extensionEnded with no app question open does nothing', async () => {
