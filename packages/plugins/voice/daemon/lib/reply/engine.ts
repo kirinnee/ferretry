@@ -548,7 +548,7 @@ export class ReplyVoiceEngine implements ReplyVoiceApi {
   async speak(text: string): Promise<ReplySpeech> {
     const loaded = await this.ensureLoaded();
     try {
-      const spoken = await this.speakOn(loaded, text);
+      const spoken = { ...(await this.speakOn(loaded, text)), engine: loaded.kind };
       // Which voice spoke and for how many seconds, numbers only: what was said never reaches a log.
       this.parts.log.info('voice.reply.spoke', {
         engine: loaded.kind,
