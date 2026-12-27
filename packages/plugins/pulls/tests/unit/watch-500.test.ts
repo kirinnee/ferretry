@@ -4,6 +4,7 @@ import { testHost } from '@ferretry/kernel/testing';
 import type { GitApiCall } from '@ferretry/plugin-git-accounts/contract';
 import { WATCH_STATE, type WatchSnapshot } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
+import { BACKGROUND_CEILING } from '../../daemon/features/watch/pacing.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
 /**
@@ -103,8 +104,12 @@ describe('a project of 500 repositories, watched for ten minutes', () => {
     );
     // Bounded by the pass, not by the repositories: at most 8 looks of a few questions each, every 5 s.
     expect(widest).toBeLessThanOrEqual(8 * 12);
-    expect(github.seen.length).toBeLessThanOrEqual(PASSES * widest);
+    // The first read of a repository with an open PR is ~9 questions, so 500 such repositories (4,500) are MORE than the background
+    // may spend in an hour: the pacer stops the background at its ceiling (60% of the account's hour) and the rest waits for the hour
+    // to drain. What was read is kept whole; nothing past the ceiling (plus the one pass in flight) is asked.
+    expect(github.seen.length).toBeLessThanOrEqual(BACKGROUND_CEILING + widest);
     expect(looked.size).toBeGreaterThan(0);
-    expect(snapshot?.repos.length).toBe(REPOS);
+    expect(looked.size).toBeLessThan(REPOS);
+    expect(snapshot?.repos).toHaveLength(looked.size);
   }, 300_000);
 });
