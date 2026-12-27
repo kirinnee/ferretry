@@ -5,10 +5,11 @@
  * Tokens only; the order (waiting first) is the daemon's.
  */
 import { type TopicCard, topicReference } from '@ferretry/core-asks/contract/v2';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { decisionWords, waitingWords } from '../lib/topic-cards.ts';
 import { changedAgo } from '../lib/topic-model.ts';
 import { TopicMark } from '../shell.ts';
+import { type ClosingLine, PlacedLine } from './topic-closing.tsx';
 
 export function TopicCardList({
   cards,
@@ -16,6 +17,7 @@ export function TopicCardList({
   now,
   leadName,
   onClose,
+  closing,
 }: {
   readonly cards: readonly TopicCard[];
   readonly onOpen: (topic: string) => void;
@@ -24,86 +26,88 @@ export function TopicCardList({
   /** The ferret's name for a lead id; absent (the side panel) = no name on the card. */
   readonly leadName?: ((id: string) => string | undefined) | undefined;
   /** The press on "Close topic" in a card's "..."; absent = the card has no "...". */
-  readonly onClose?: ((card: TopicCard) => void) | undefined;
+  readonly onClose?: ((card: TopicCard, index: number) => void) | undefined;
+  /** What was done to a card that stood in this list: its line is drawn in that card's place. */
+  readonly closing?: ClosingLine | null | undefined;
 }) {
   // The card whose small menu is open: one at a time.
   const [menu, setMenu] = useState<string | null>(null);
-  return (
-    <ul className="fy-topic-cards">
-      {cards.map(card => {
-        const waiting = waitingWords(card.waiting);
-        const lead = card.lead === null || leadName === undefined ? undefined : leadName(card.lead.id);
-        const quiet = [decisionWords(card.decisions), changedAgo(card.changedAt, now ?? Date.now()), lead].filter(
-          each => each !== undefined && each !== '',
-        );
-        return (
-          <li
-            className="fy-topic-card__item"
-            key={card.id}
-            onKeyDown={event => (event.key === 'Escape' ? setMenu(null) : undefined)}
-          >
+  const items: ReactNode[] = cards.map((card, position) => {
+    const waiting = waitingWords(card.waiting);
+    const lead = card.lead === null || leadName === undefined ? undefined : leadName(card.lead.id);
+    const quiet = [decisionWords(card.decisions), changedAgo(card.changedAt, now ?? Date.now()), lead].filter(
+      each => each !== undefined && each !== '',
+    );
+    return (
+      <li
+        className="fy-topic-card__item"
+        key={card.id}
+        onKeyDown={event => (event.key === 'Escape' ? setMenu(null) : undefined)}
+      >
+        <button
+          className="fy-topic-card"
+          data-topic-card={card.id}
+          data-waiting={card.waiting > 0 ? '' : undefined}
+          onClick={() => onOpen(card.id)}
+          type="button"
+        >
+          <span className="fy-topic-card__head">
+            <TopicMark size={16} />
+            <span className="fy-topic-card__title">{card.title}</span>
+            <span className="fy-topic-card__ref">{topicReference(card.id)}</span>
+          </span>
+          {card.line === null ? null : (
+            <span className="fy-topic-card__line" data-line={card.line.kind}>
+              {card.line.text}
+            </span>
+          )}
+          <span className="fy-topic-card__foot">
+            {waiting === '' ? null : (
+              <span className="fy-topic-card__waits" data-card-waits="">
+                <span aria-hidden="true">?</span> {waiting}
+              </span>
+            )}
+            {quiet.map(part => (
+              <span key={part}>{part}</span>
+            ))}
+          </span>
+        </button>
+        {onClose === undefined ? null : (
+          <>
             <button
-              className="fy-topic-card"
-              data-topic-card={card.id}
-              data-waiting={card.waiting > 0 ? '' : undefined}
-              onClick={() => onOpen(card.id)}
+              aria-expanded={menu === card.id}
+              aria-haspopup="menu"
+              aria-label={`More for ${card.title}`}
+              className="fy-topic-card__more"
+              data-topic-more={card.id}
+              onClick={() => setMenu(open => (open === card.id ? null : card.id))}
               type="button"
             >
-              <span className="fy-topic-card__head">
-                <TopicMark size={16} />
-                <span className="fy-topic-card__title">{card.title}</span>
-                <span className="fy-topic-card__ref">{topicReference(card.id)}</span>
-              </span>
-              {card.line === null ? null : (
-                <span className="fy-topic-card__line" data-line={card.line.kind}>
-                  {card.line.text}
-                </span>
-              )}
-              <span className="fy-topic-card__foot">
-                {waiting === '' ? null : (
-                  <span className="fy-topic-card__waits" data-card-waits="">
-                    <span aria-hidden="true">?</span> {waiting}
-                  </span>
-                )}
-                {quiet.map(part => (
-                  <span key={part}>{part}</span>
-                ))}
-              </span>
+              …
             </button>
-            {onClose === undefined ? null : (
-              <>
+            {menu === card.id ? (
+              <div className="fy-topic-card__menu" role="menu">
                 <button
-                  aria-expanded={menu === card.id}
-                  aria-haspopup="menu"
-                  aria-label={`More for ${card.title}`}
-                  className="fy-topic-card__more"
-                  data-topic-more={card.id}
-                  onClick={() => setMenu(open => (open === card.id ? null : card.id))}
+                  className="fy-topic-card__menu-item"
+                  data-topic-close={card.id}
+                  onClick={() => {
+                    setMenu(null);
+                    onClose(card, position);
+                  }}
+                  role="menuitem"
                   type="button"
                 >
-                  …
+                  Close topic
                 </button>
-                {menu === card.id ? (
-                  <div className="fy-topic-card__menu" role="menu">
-                    <button
-                      className="fy-topic-card__menu-item"
-                      data-topic-close={card.id}
-                      onClick={() => {
-                        setMenu(null);
-                        onClose(card);
-                      }}
-                      role="menuitem"
-                      type="button"
-                    >
-                      Close topic
-                    </button>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
+              </div>
+            ) : null}
+          </>
+        )}
+      </li>
+    );
+  });
+  // The closed card is gone from the list: its line takes the place it had, so the eye is already there.
+  if (closing?.index !== undefined)
+    items.splice(Math.min(closing.index, items.length), 0, <PlacedLine key="closing-line" line={closing} />);
+  return <ul className="fy-topic-cards">{items}</ul>;
 }
