@@ -12,11 +12,21 @@
  * An old agenda with no page of its own comes here only for the pages of its topic: they stand as tabs beside what the page hands in.
  */
 
+import {
+  groupMembers,
+  groupOf,
+  groupSpoken,
+  groupTabLabel,
+  groupTabs,
+  pageToOpen,
+} from '@ferretry/core-asks/contract/v2';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { AGENDA_ITEM_WORK_SLOT, type AgendaItemWorkSlotProps } from '../../../../contract/slots.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
 import {
+  GroupArrow,
+  PageGroupList,
   PageTabs,
   PanelSlot,
   pagePanelId,
@@ -231,11 +241,58 @@ export function ItemParts({
   const page = itemPageOf(read);
   const base = useId();
   const [shown, setShown] = useState('');
+  /** The group whose small list of pages is open, and the page last read in each group. */
+  const [listed, setListed] = useState<string | undefined>();
+  const [lastRead, setLastRead] = useState<Record<string, string>>({});
   const own = page !== undefined && partShown(page, 'tabs') ? page.tabs : [];
   const named = new Set(own.flatMap(each => (each.kind === 'topic' ? [each.topicTab] : [])));
   const tabs = [...own, ...topicPages.filter(each => !named.has(each)).map(fromTopic)];
   const tab = tabs.find(each => each.id === shown) ?? tabs[0];
   const selected = tab === undefined ? '' : tab.id;
+  // A topic page titled "Plan / Costs" lies under "Plan", as on the topic's own page: one tab for the group, its pages in a small list.
+  const topicTabs = tabs.flatMap(each =>
+    each.kind === 'topic' ? [{ id: each.id, title: titleOf(each, topicTabTitle) }] : [],
+  );
+  const placed = new Set<string>();
+  const entries = tabs.flatMap(each => {
+    const plain = {
+      key: each.id,
+      title: titleOf(each, topicTabTitle),
+      members: [each.id],
+      ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
+    };
+    if (each.kind !== 'topic') return [plain];
+    const group = groupOf(topicTabs, each.id);
+    if (group === undefined) return [plain];
+    if (placed.has(group.name.toLowerCase())) return [];
+    placed.add(group.name.toLowerCase());
+    const inside = groupMembers(group).some(member => member.id === selected);
+    const target = pageToOpen(group, inside ? selected : lastRead[group.name.toLowerCase()]);
+    return [
+      {
+        key: target.id,
+        title: groupTabLabel(group, inside ? selected : undefined),
+        spoken: groupSpoken(group, inside ? selected : undefined),
+        members: groupMembers(group).map(member => member.id),
+        mark: <TopicMark size={14} />,
+        badge: <GroupArrow />,
+      },
+    ];
+  });
+  const current = entries.find(entry => entry.members.includes(selected))?.key ?? selected;
+  const listedGroup =
+    listed === undefined
+      ? undefined
+      : groupTabs(topicTabs).find(each => each.kind === 'group' && each.name.toLowerCase() === listed);
+  const pick = (key: string, how: 'press' | 'key' = 'press'): void => {
+    setShown(key);
+    const group = groupOf(topicTabs, key);
+    if (group !== undefined) {
+      setLastRead(held => ({ ...held, [group.name.toLowerCase()]: key }));
+      // The list opens on a PRESS only: an arrow key along the tabs opens the page and keeps the focus on the tab.
+      setListed(how === 'press' ? group.name.toLowerCase() : undefined);
+    } else setListed(undefined);
+  };
   if (tabs.length === 0 && !topicComing) return <>{children}</>;
   return (
     <>
@@ -246,17 +303,27 @@ export function ItemParts({
         ) : null}
         <PageTabs
           base={base}
-          current={selected}
+          current={current}
           label="Pages of this item"
           marker="data-item-tab"
-          onPick={setShown}
+          onPick={pick}
           sideways
-          tabs={tabs.map(each => ({
-            key: each.id,
-            title: titleOf(each, topicTabTitle),
-            ...(each.kind === 'topic' ? { mark: <TopicMark size={14} /> } : {}),
-          }))}
+          tabs={entries.map(({ members: _members, ...entry }) => entry)}
         />
+        {listedGroup === undefined || listedGroup.kind !== 'group' ? null : (
+          <PageGroupList
+            anchorId={pageTabId(base, current)}
+            group={listedGroup}
+            onChoose={id => {
+              const group = groupOf(topicTabs, id);
+              if (group !== undefined) setLastRead(held => ({ ...held, [group.name.toLowerCase()]: id }));
+              setListed(undefined);
+              setShown(id);
+            }}
+            onClose={() => setListed(undefined)}
+            openId={selected}
+          />
+        )}
         {/* One tab alone has no strip to be named by. */}
         {tab !== undefined && tabs.length === 1 ? (
           <h2 className="fy-ask-part__label">{titleOf(tab, topicTabTitle)}</h2>
