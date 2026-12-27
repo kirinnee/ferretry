@@ -43,15 +43,17 @@ describe('the number on the ferret row', () => {
   // natalie's drawing: with a mouse the number stands at the row's END, in the same place before and during the hover (within 1 px); the pin and the menu
   // come LEFT of it on hover; nothing lies over the number. A long title is cut at the number's place; a short one has room.
   for (const cell of [
+    { name: 'three-digit number', asks: 100, title: 'Tide notes' },
     {
       name: 'LONG title',
+      asks: 3,
       title: 'Prepare the whole harbour timetable for the autumn season and check every ferry crossing twice',
     },
-    { name: 'short title', title: 'Tide notes' },
+    { name: 'short title', asks: 3, title: 'Tide notes' },
   ])
     it(`1280 px, mouse over a row with a ${cell.name}: the number stays where it was, the pin and the menu stand left of it, the menu opens from its button, the number opens the item`, () =>
       scene.open({ width: 1280, height: 844, scheme: 'dark' }, async (page, run) => {
-        await run.goto(`/d/ws/ferrets/zoe/chat?asks=3&title=${encodeURIComponent(cell.title)}`);
+        await run.goto(`/d/ws/ferrets/zoe/chat?asks=${cell.asks}&title=${encodeURIComponent(cell.title)}`);
         const row = page.locator('[data-sbar-row="zoe"]').first();
         const link = row.locator('[data-sbar-number-link]').first();
         await link.waitFor({ timeout: 60_000 });
@@ -70,6 +72,17 @@ describe('the number on the ferret row', () => {
         await run.shot(page, `1280-${cell.name.replace(' ', '-')}-hover`);
         expect(before && b.number && b.pin && b.more, 'the number, the pin and the menu are all drawn').toBeTruthy();
         if (before === null || b.number === null || b.pin === null || b.more === null) return;
+        // The hover fades the title's end with a mask; the number must not stand inside anything that carries one (a mask hides its children, an absolute one too).
+        const masked = await link.evaluate(() => {
+          const badge = document.querySelector('[data-sbar-row="zoe"] [data-sbar-unread]');
+          const found: string[] = [];
+          for (let at = badge?.parentElement ?? null; at !== null; at = at.parentElement) {
+            const m = getComputedStyle(at).maskImage;
+            if (m !== '' && m !== 'none') found.push(at.className);
+          }
+          return found;
+        });
+        expect(masked, 'nothing that fades stands around the number').toEqual([]);
         expect(Math.abs(before.x - b.number.x), 'the number does not move on hover (x)').toBeLessThanOrEqual(1);
         expect(Math.abs(before.y - b.number.y), 'the number does not move on hover (y)').toBeLessThanOrEqual(1);
         const over = (a: typeof before, c: typeof before) =>
