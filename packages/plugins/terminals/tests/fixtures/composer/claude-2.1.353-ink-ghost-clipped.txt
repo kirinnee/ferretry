@@ -1,0 +1,30 @@
+▎ executing, runs the ones it assesses
+▎ as lower-risk, and blocks the rest.
+▎ https://code.claude.com/docs/en/permis
+▎ sion-modes
+
+❯ hello
+
+● Done, nothing else to do.
+
+✻ Cogitated for 0s · done 8:49 PM
+
+❯ again please
+
+● Done, nothing else to do.
+
+✻ Churned for 0s · done 8:50 PM
+
+❯ and once more
+
+● Done, nothing else to do.
+
+✻ Cooked for 0s · done 8:50 PM
+
+────────────────────────────────────────
+❯ run all three of the long checks on t…
+────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+
+

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { composerInk } from '../../../../daemon/lib/tmux/composer-ink.ts';
-import { composerRows } from '../../../../daemon/lib/tmux/composer-screen.ts';
+import { composerInput, composerRows, readComposer } from '../../../../daemon/lib/tmux/composer-screen.ts';
 
 /**
  * The ink of a composer, read from REAL `capture-pane -e` frames of Claude Code 2.1.281 and Codex 0.156.1
@@ -167,5 +167,22 @@ describe('composerInk reads a pipe as typed text in an unboxed composer', () => 
 
   it('should still skip the frame of a boxed composer: an empty box has no ink to read', () => {
     should(inkOf(['│ > │'])).be.undefined();
+  });
+});
+
+describe('a ghost suggestion on real Claude Code 2.1.353', () => {
+  // Measured in a 40-column pane with a made-up model: a suggestion longer than the row is CLIPPED with an ellipsis on ONE row, never
+  // wrapped over two. The first glyph is the inverse fake cursor, the rest is dim (SGR 2); the cursor stands at the first column.
+  const name = 'claude-2.1.353-ink-ghost-clipped';
+  it('reads the clipped long ghost as dim, and as no draft: the composer holds nothing typed', () => {
+    should(ink(name)).equal('dim');
+    const plain = readFileSync(join(FIXTURES, `${name}.txt`), 'utf8');
+    const [x, y] = readFileSync(join(FIXTURES, `${name}.cursor`), 'utf8')
+      .trim()
+      .split('|')
+      .map(Number);
+    const reading = readComposer(plain, { x, y, ink: 'dim' });
+    should(reading?.placeholder).equal(true);
+    should(composerInput(reading)).equal('');
   });
 });
