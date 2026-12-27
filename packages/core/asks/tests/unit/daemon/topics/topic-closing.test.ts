@@ -212,7 +212,7 @@ describe('the owner closes a topic', () => {
     const real = store.commit.bind(store);
     let once = true;
     store.commit = (async (mutation: Parameters<typeof real>[0]) => {
-      if (once && mutation.statements.length > 2) {
+      if (once) {
         once = false;
         await topics.closeTopic('host', topic.id, 'late');
       }
