@@ -21,6 +21,8 @@ export interface AgendaContextSession {
   readonly projectId?: string;
   /** `config.updatedAt`: the recency the owner's latest interactive session is picked by. */
   readonly updatedAt: string;
+  /** It works on its own (`auto`) and an agent or the daemon started it, never a person. A record that does not say who started it is not one. */
+  readonly background?: boolean;
   /** Whether the session still runs. Unknown reads as live. */
   readonly live?: boolean;
 }

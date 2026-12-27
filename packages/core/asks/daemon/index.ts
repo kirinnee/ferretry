@@ -52,6 +52,7 @@ import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
+import { raiseRefusal } from './lib/background-raise.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -134,6 +135,16 @@ export default implementDaemon(manifest, {
       const modes = hooks.provider(TopicsModes, 'topics');
       return modes === 'unavailable' || (await modes.on(ferret));
     };
+    /** A helper or a background ferret puts nothing before the owner: its lead gets the words, masked, as its own message, when it runs. */
+    const refuseRaise = raiseRefusal({
+      subFerrets: context.subFerrets,
+      look: context.look,
+      tell: async (to, text, sendId, from) => {
+        const masked = await kernel.redaction.read(async scope => scope.text(text));
+        return await v2.tell('asks', to, masked, sendId, { hold: true, from });
+      },
+      now,
+    });
     const topics = new TopicsService({
       topicsLive,
       store,
@@ -303,6 +314,7 @@ export default implementDaemon(manifest, {
         context.subFerrets,
         agendaOn,
         topicsOn,
+        refuseRaise,
       ),
     );
     return {
@@ -316,6 +328,7 @@ export default implementDaemon(manifest, {
             focus: context.focus,
             reach: context.reach,
             agendaOn,
+            refuseRaise,
             finishAgenda: (ref, result, meta, ack) => topics.finishAgenda(ref, result, meta, ack),
           },
           { now },

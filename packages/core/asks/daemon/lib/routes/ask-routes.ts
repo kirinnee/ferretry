@@ -59,7 +59,15 @@ import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
 import { type AgendaOn, refuseWhileOff } from '../agenda-off.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import {
+  fieldLines,
+  optionLines,
+  type RaisedWords,
+  type RefuseRaise,
+  raiseRefusal,
+  wordsOfParts,
+} from '../background-raise.ts';
+import type { SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
@@ -88,6 +96,8 @@ export interface AskRouteContext {
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
   /** Whether agenda mode is on for a ferret: off, its own new item is refused (never a notice, an input or an approval). */
   readonly agendaOn?: AgendaOn;
+  /** Refuses what a helper or a background ferret puts before the owner, and hands the words to its lead; absent, the plain refusal of a helper. */
+  readonly refuseRaise?: RefuseRaise;
   readonly finishAgenda?: (
     ref: never,
     result: string,
@@ -100,6 +110,8 @@ export interface AskRouteContext {
 const QUESTION_KINDS: ReadonlySet<string> = new Set(['choice', 'yesno', 'form', 'reply', 'review']);
 /** What a ferret may raise with its agenda off: a notice, and what blocks it (a value to type, an approval). */
 const BESIDE_THE_AGENDA: ReadonlySet<AskKind> = new Set<AskKind>(['notice', 'input', 'permission']);
+/** What a ferret cannot go on without: a value to type, an approval. A background ferret may raise these too. */
+const BLOCKS_THE_FERRET: ReadonlySet<AskKind> = new Set<AskKind>(['input', 'permission']);
 /** The kinds of a ferret's own that a near check compares. */
 const NEAR_COMPARED: ReadonlySet<AskKind> = new Set<AskKind>(['choice', 'yesno', 'form', 'reply']);
 
@@ -462,6 +474,24 @@ function wordsOf(
     why: knowing.text,
     spill: [doing.spill, knowing.spill].filter((part): part is string => part !== undefined),
   };
+}
+
+/** Everything an `add` says, for the lead of a ferret that may not raise it. */
+function wordsOfAdd(request: AddRequest): RaisedWords {
+  const kind = kindOf(request);
+  const { title, why, howToResolve, spill } = wordsOf(kind, request);
+  const { recommendation, ask, fields } = request;
+  const pick = [recommendation?.decision, recommendation?.why].filter(part => part !== undefined).join(', because ');
+  return wordsOfParts(kind === 'notice' ? 'notice' : 'item', title, [
+    why,
+    howToResolve === DEFAULT_HOW_TO_RESOLVE ? undefined : howToResolve,
+    contextOf(request).context,
+    ...spill,
+    optionLines(ask?.kind === 'multiple-choice' ? describedOptions(ask.options, request.optionDetails) : undefined),
+    fieldLines(fields),
+    pick === '' ? undefined : `My pick: ${pick}`,
+    ...(tabsOf(request).tabs ?? []).map(tab => `## ${tab.name}\n\n${tab.body}`),
+  ]);
 }
 
 /** What has no place in an item yet: refused in one plain sentence each, so that the command never says it worked and drops it. */
@@ -828,8 +858,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (!(await ctx.sessions.has(ferret).catch(() => false)))
       throw new NoEffectError(404, 'no such ferret', 'not-found');
     if (caller !== undefined) {
-      const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+      const refuse = ctx.refuseRaise ?? raiseRefusal({ subFerrets: ctx.subFerrets });
+      await refuse(caller, () => wordsOfAdd(request), { blocks: BLOCKS_THE_FERRET.has(kindOf(request)) });
     }
     const unplaced = unplacedRefusal(request);
     if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');

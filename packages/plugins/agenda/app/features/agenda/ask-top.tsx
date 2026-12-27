@@ -14,7 +14,7 @@ interface AskToolsProps {
   readonly onLater?: ((at: Date) => void) | undefined;
   /** When a press of the clock comes back. */
   readonly laterAt: (now: Date) => Date;
-  /** What the clock says on hover, where it is more than "Later" (Sort quickly names the arrow key). */
+  /** What the clock says on hover, where it is more than "Later" (Answer quickly names the arrow key). */
   readonly laterTitle?: string | undefined;
   /** Absent for a notice: it asks nothing, and the X does what Skip would. */
   readonly onSkip?: (() => void) | undefined;

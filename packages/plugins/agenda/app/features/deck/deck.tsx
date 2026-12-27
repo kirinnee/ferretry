@@ -401,7 +401,7 @@ export function Deck({ runtime, rows, start, place, onClose, after = realAfter }
   };
   return (
     <section
-      aria-label={`Sort quickly: ${place}`}
+      aria-label={`Answer quickly: ${place}`}
       className="fy-deck"
       data-deck=""
       data-place={place}

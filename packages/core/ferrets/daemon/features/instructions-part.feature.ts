@@ -1,5 +1,5 @@
 import { ApiError, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import type { FerretId } from '../../contract/index.ts';
+import { type FerretId, isBackground } from '../../contract/index.ts';
 import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -20,13 +20,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         if (plugin === undefined)
           throw new ApiError(404, `no part "${part}": ${Object.keys(PARTS).join(', ')}`, 'not-found');
         const own = callerFerret(call);
-        const role = own === undefined ? 'lead' : (registry.get(own as FerretId)?.role ?? 'lead');
+        const ferret = own === undefined ? undefined : registry.get(own as FerretId);
+        const role = ferret?.role ?? 'lead';
+        const background = ferret !== undefined && isBackground(ferret);
         const text = kernel.snapshot
           .current()
           .instructions.filter(
             entry =>
               String(entry.plugin) === plugin &&
               entry.when.withoutPlugin === undefined &&
+              (entry.when.background === undefined || entry.when.background === background) &&
               (entry.when.role === undefined || entry.when.role === 'any' || entry.when.role === role),
           )
           .map(entry => entry.text.trim())

@@ -466,6 +466,23 @@
   height: 2.75rem;
   padding: 0;
 }
+/* "Answer quickly": the sign alone below 640 px of the head's OWN width (never the window's: the Inbox also stands in a narrow panel), the words beside it from there. */
+.fy-inbox-head {
+  container: inbox-head / inline-size;
+}
+.fy-inbox-head__quick-words {
+  display: none;
+}
+@container inbox-head (min-width: 640px) {
+  .kt-btn.fy-inbox-head__quick {
+    width: auto;
+    padding-inline: var(--gap-sm);
+    gap: var(--gap-xs);
+  }
+  .fy-inbox-head__quick-words {
+    display: inline;
+  }
+}
 .fy-inbox-head .fy-more-menu > summary {
   min-width: 2.25rem;
 }
