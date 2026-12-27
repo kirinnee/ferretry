@@ -135,9 +135,16 @@ const titleListeners = new Set<() => void>();
 const NOT_DRAWN: ReadonlySet<string> = new Set();
 const drawnSnapshots = new Map<string, ReadonlySet<string>>();
 
+/** How long a page may say "my card is coming" before the window stops waiting for it: an ask is never hidden by a page that does not draw it. */
+export const COMING_MS = 3_000;
+/** The pages that have said their card for an ask is COMING (not read yet), per machine and ask, each with its timer. */
+const coming = new Map<string, Map<string, Set<{ timer: ReturnType<typeof setTimeout> | undefined }>>>();
+
 const announceDrawn = (daemon: string): void => {
   const asks = drawn.get(daemon);
-  const now = new Set(asks === undefined ? [] : [...asks.keys()]);
+  const soon = coming.get(daemon);
+  // On the screen = held by a card that has read, or coming from a page that is about to draw it.
+  const now = new Set([...(asks === undefined ? [] : asks.keys()), ...(soon === undefined ? [] : soon.keys())]);
   const before = drawnSnapshots.get(daemon) ?? NOT_DRAWN;
   // The snapshot keeps its identity while the set of asks does not change (a second place holding one is not a change).
   if (before.size === now.size && [...now].every(ask => before.has(ask))) return;
@@ -160,6 +167,8 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
   asks.set(ask, holders);
   const holder: Holder = { reveal, title };
   holders.add(holder);
+  // The card has read: what was coming has come.
+  endComing(daemon, ask);
   announceDrawn(daemon);
   for (const listener of [...titleListeners]) listener();
   let released = false;
@@ -171,6 +180,64 @@ export function holdRequestOnScreen(daemon: string, ask: string, reveal?: () => 
     announceDrawn(daemon);
     for (const listener of [...titleListeners]) listener();
   };
+}
+
+/** Ends every `coming` of `ask` on `daemon` (timers stopped); the caller announces. */
+function endComing(daemon: string, ask: string): void {
+  const soon = coming.get(daemon)?.get(ask);
+  if (soon === undefined) return;
+  for (const each of soon) if (each.timer !== undefined) clearTimeout(each.timer);
+  coming.get(daemon)?.delete(ask);
+}
+
+/**
+ * "THE CARD IS COMING": the ask's page knows from its address which ask it will draw, so it says so from its first frame, and the
+ * Requests window leaves that ask out as if it were held (the window reads its list as fast as the card reads its request, and
+ * would otherwise stand for a frame or two before it goes). It ends at once when a card holds the ask ({@link holdRequestOnScreen}),
+ * when the card says it will not come ({@link settleRequestComing}: no request, gone, failed), when the page goes (the returned
+ * function), and after {@link COMING_MS} in any case: then the window opens as it would have. Only an ask id and a machine id.
+ */
+export function expectRequestOnScreen(daemon: string, ask: string): () => void {
+  const asks = coming.get(daemon) ?? new Map<string, Set<{ timer: ReturnType<typeof setTimeout> | undefined }>>();
+  coming.set(daemon, asks);
+  const soon = asks.get(ask) ?? new Set<{ timer: ReturnType<typeof setTimeout> | undefined }>();
+  asks.set(ask, soon);
+  const one: { timer: ReturnType<typeof setTimeout> | undefined } = { timer: undefined };
+  const leave = (): void => {
+    if (!soon.has(one)) return;
+    if (one.timer !== undefined) clearTimeout(one.timer);
+    soon.delete(one);
+    if (soon.size === 0 && asks.get(ask) === soon) asks.delete(ask);
+    announceDrawn(daemon);
+  };
+  one.timer = setTimeout(leave, COMING_MS);
+  soon.add(one);
+  announceDrawn(daemon);
+  return leave;
+}
+
+/** The card for `ask` will not come (the request is gone, failed, or is none): the window may show it now. */
+export function settleRequestComing(daemon: string, ask: string): void {
+  if (coming.get(daemon)?.get(ask) === undefined) return;
+  endComing(daemon, ask);
+  announceDrawn(daemon);
+}
+
+/** For the ask's page: says the card of `ask` is coming while `expecting`, until it is held, settled, or {@link COMING_MS} passed. */
+export function useRequestComing(daemon: string, ask: string, expecting: boolean): void {
+  useEffect(() => (expecting ? expectRequestOnScreen(daemon, ask) : undefined), [daemon, ask, expecting]);
+}
+
+/** Whether a card has READ its request and holds `ask` of `daemon` (a coming card does not count): what the ask's page draws by. */
+export function useRequestHeld(daemon: string, ask: string): boolean {
+  return useSyncExternalStore(
+    listener => {
+      titleListeners.add(listener);
+      return () => titleListeners.delete(listener);
+    },
+    () => drawn.get(daemon)?.has(ask) === true,
+    () => false,
+  );
 }
 
 /** For a card's page: holds `ask` on `daemon` while mounted and while `ask` is defined (a card that has not read its request holds nothing). */
@@ -205,7 +272,7 @@ export function useRequestOnScreenTitle(daemon: string, ask: string): string | u
   );
 }
 
-/** For the Requests modal: the asks drawn on the page on `daemon` right now. */
+/** For the Requests modal: the asks drawn on the page on `daemon` right now, or about to be (coming). */
 export function useRequestsOnScreen(daemon: string): ReadonlySet<string> {
   return useSyncExternalStore(
     listener => {
@@ -217,7 +284,7 @@ export function useRequestsOnScreen(daemon: string): ReadonlySet<string> {
   );
 }
 
-/** Whether `ask` of `daemon` is drawn on the page now (read when a tap or an open arrives). */
+/** Whether `ask` of `daemon` is drawn on the page now, or coming (read when a tap or an open arrives). */
 export function isRequestOnScreen(daemon: string, ask: string): boolean {
   return drawnSnapshots.get(daemon)?.has(ask) === true;
 }

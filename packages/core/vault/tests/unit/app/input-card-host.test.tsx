@@ -3,7 +3,13 @@
  * A malformed or extra shape on the value path shows nothing to type into: it never falls through to a raw field.
  */
 import { describe, expect, it } from 'bun:test';
-import { isRequestOnScreen, openRequest, requestOpens, useRequestOnScreenTitle } from '@ferretry/app';
+import {
+  expectRequestOnScreen,
+  isRequestOnScreen,
+  openRequest,
+  requestOpens,
+  useRequestOnScreenTitle,
+} from '@ferretry/app';
 import { titleWords } from '../../../app/lib/input-card.ts';
 import { WithViewPlace } from '@ferretry/app/testing';
 import { InputCardHost, isAskRequest } from '../../../app/features/input/input-card-host.tsx';
@@ -95,6 +101,38 @@ describe('the input card host: one card, never two', () => {
     await settle();
     expect(probe.container.querySelector('[data-probe-title]')?.textContent).toBe('none');
     await probe.unmount();
+  });
+
+  it('ends the page’s "coming" when the request is gone, cannot be read, or the read failed, and when it has read', async () => {
+    const leave = expectRequestOnScreen('host-m', 'A7');
+    const gone = await placed([]);
+    await settle();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await gone.mounted.unmount();
+    leave();
+
+    const again = expectRequestOnScreen('host-m', 'A7');
+    const failing = recordingClient(async () => {
+      throw new Error('the machine did not answer');
+    });
+    const failed = await mount(
+      <WithViewPlace place={PLACE}>
+        <InputCardHost client={failing.client} value={ask()} />
+      </WithViewPlace>,
+    );
+    await settle();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    await failed.unmount();
+    again();
+
+    // A card that read holds the ask itself: what was coming has come, and the hold goes with the card.
+    const third = expectRequestOnScreen('host-m', 'A7');
+    const open = await placed([terminalRequest()]);
+    await settle();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(true);
+    await open.mounted.unmount();
+    expect(isRequestOnScreen('host-m', 'A7')).toBe(false);
+    third();
   });
 
   it('holds nothing when the request is gone, cannot be read here, or the read failed', async () => {

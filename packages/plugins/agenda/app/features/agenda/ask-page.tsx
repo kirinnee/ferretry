@@ -29,7 +29,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { useRequestOnScreenTitle, useRequestsOnScreen } from '@ferretry/app';
+import { useRequestComing, useRequestHeld, useRequestOnScreenTitle } from '@ferretry/app';
 import { flushSync } from 'react-dom';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
@@ -338,7 +338,10 @@ export function AskPage({
   const subject = shown ?? row;
   // THE ONE CARD: when the ask's own card stands on this page (Vault's host holds the ask on screen), its words are the title and
   // the list's fixed sentences around it ("A secure entry is waiting…", "What it is for…", "Answer it in its input form") are not drawn.
-  const onPage = useRequestsOnScreen(daemon).has(id);
+  const onPage = useRequestHeld(daemon, id);
+  // From its first frame the page knows (by its address) which ask it will draw: until it learns the item is no input, it says its card is
+  // coming, so the Requests window never stands over it for a frame while the card reads. It ends by itself (see `useRequestComing`).
+  useRequestComing(daemon, id, (shown ?? row)?.type === undefined || (shown ?? row)?.type === 'input');
   const cardTitle = useRequestOnScreenTitle(daemon, id);
   const cardHere = onPage && shown?.type === 'input';
   const topicAt = onTopic !== undefined && !topicsOff && subject?.type === 'topic' ? subject : undefined;
