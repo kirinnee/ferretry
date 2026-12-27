@@ -186,13 +186,6 @@ export const CLAUDE_PROMPTS_SEEN = {
 } as const;
 
 /**
- * Owner !A527 (was O3): the tool that asks a question is withheld from EVERY agent ferret, an interactive one
- * included, so none stops on a form only the pane shows; it asks through the agenda. The wrapper
- * (`../wrappers.ts`) applies the flag at exec time.
- */
-export const CLAUDE_NO_QUESTIONS_FLAG = '--disallowed-tools=AskUserQuestion';
-
-/**
  * Codex's question feature switched explicitly OFF (owner !A527), as the `-c` value the wrapper prepends: an override
  * beats `config.toml`, where a selected settings component may have turned `default_mode_request_user_input` on.
  * Copied from the Codex plugin's `CODEX_QUESTIONS_OFF` (a plugin never imports another's daemon code).
@@ -274,12 +267,12 @@ export { PACK_ENV };
 /** The Pack mode teaching. Short on purpose — it is in every prompt. */
 export const PACK_INSTRUCTION = (fy: string): string =>
   [
-    `Pack mode: hand self-contained parts of your task to sub-ferrets (each on the model that suits it). Prefer them to built-in subagents for real work; do small things yourself. Pick models by the Routing line.`,
+    `Pack mode: hand self-contained parts of your task to sub-ferrets. Use no built-in helpers, use sub-ferrets; do small things alone. No page tool? Use browser_open, browser_read. Pick models by the Routing line.`,
     `1. \`${fy} recommend\` lists usable models, most quota first, with start commands.`,
     `2. \`${fy} new --runtime <runtime> --model <model> [--effort <level>] --name "<short task title>" "<complete brief>"\` starts one (\`${fy} new --auto "<brief>"\`: Ferretry chooses). Always pass \`--name\` (2–5 Title Case words). The brief is all it knows: what to do, where, what to report.`,
     `3. If refused (out_of_quota, not_logged_in, cli_missing, probe_failed, …), read why, try the next. limit_reached/depth_exceeded: do it yourself. Queued: carry on.`,
     `4. \`${fy} wait <id>\` prints its result; check it, then combine. Done ends a helper; to go on: \`${fy} resume <id> "<message>"\`. Label sends: \`--kind blocker|action|fyi\` (fyi rarely).`,
-    `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-agent and keep only its verdict.`,
+    `Check your children with \`${fy} status --subtree\` instead of asking them. Delegate screenshot review to a sub-ferret and keep only its verdict.`,
     `Stop unneeded sub-ferrets: \`${fy} stop children <your id> --yes\`.`,
   ].join('\n');
 
@@ -310,7 +303,7 @@ export const FERRET_SECTIONS = (fy: string): readonly FerretSection[] => [
 
 /** The built-in instruction: the tools exist, and how names work. Short on purpose — it is in every prompt. */
 export const AGENT_TOOLS_INSTRUCTION =
-  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. To sign in to a site, call sign_in; never type a password. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N (you see it); code for a 2FA/email code: typed for you, never shown to you. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read.";
+  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. To sign in to a site, call sign_in first, also when no account is saved (give the address of its login page); never type a password. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N (you see it); code for a 2FA/email code: typed for you, never shown to you. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, bring your branch up to the latest base: rebase if it was never pushed, otherwise merge the base in. Never force-push a branch somebody has read.";
 
 /**
  * The launch variable the Browsers plugin writes from its ONE stealth switch (`1` stealth is on in effect, `0` it is not).

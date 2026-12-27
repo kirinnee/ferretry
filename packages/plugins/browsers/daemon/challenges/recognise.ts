@@ -112,7 +112,7 @@ function siteOf(host: string): string | null {
 }
 
 /** Whether two hosts are one site: the same host, or one registrable domain (`app.abc.de` and `static.abc.de`). */
-function sameSite(a: string, b: string): boolean {
+export function sameSite(a: string, b: string): boolean {
   if (a === b) return true;
   const site = siteOf(a);
   return site !== null && site === siteOf(b);
@@ -275,7 +275,11 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
     label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
     maxlength: input.getAttribute('maxlength') || '', minlength: input.getAttribute('minlength') || '',
     ...rulesOf(input), formAction: input.form ? hostOf(input.form.action) : '',
+    digits: /^(?:\\d|\\[0-9\\])[*+]?(?:\\{\\d+(?:,\\d*)?\\})?$/.test(input.getAttribute('pattern') || ''),
   }));
+  // A heading, a legend or a group's label that names a code: one flag, no words leave the page.
+  const codeHeading = [...document.querySelectorAll('h1, h2, h3, legend, [role=heading], [role=group][aria-label], [role=group][aria-labelledby]')].filter(shown)
+    .some(each => /\\b(?:code|one-time|verification|otp)\\b/i.test(((each.innerText || '') + ' ' + (each.getAttribute('aria-label') || '')).slice(0, 300)));
   const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
   // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
   // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
@@ -333,7 +337,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const identities = sessionNamed ? regions.filter(namedSession).flatMap(statements) : [];
   const identity = !unresolved && identities.length === 1 && identities[0].region === area ? identities[0].text.replace(/^signed in as\\s+/i, '') : undefined;
   const accounts = accountNames.flatMap((name, index) => identity === name ? [index] : []);
-  const answer = { accounts, host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
+  const answer = { accounts, host: location.host, url: location.href, fields, inputs, codeHeading, consent, consentCut, allow, buttons, text: pageText };
   // The reply stays inside the budget the daemon reads whole; over it, the page says so and sends nothing else.
   return JSON.stringify(answer).length > ${LOGIN_REPLY_MAX} ? { host: location.host, url: location.href, unreadable: true } : answer;
 }`;
@@ -393,23 +397,28 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
   const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
   const inputs = stepInputs(read.inputs);
   const change = readChange({ inputs, verify });
+  const consent = Array.isArray(read.consent) ? consentOf(read.consent, read.consentCut === true) : {};
   const chooser =
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
+  const evidence = {
+    inputs,
+    buttons,
+    chooser,
+    ...consent,
+    ...(read.codeHeading === true ? { codeHeading: true as const } : {}),
+    ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
+  };
   return {
     ...(Array.isArray(read.accounts)
       ? { accounts: read.accounts.filter(index => Number.isSafeInteger(index) && index >= 0).slice(0, 8) }
       : {}),
     url: address.href,
     host: read.host.toLowerCase(),
-    step: readStep({
-      inputs,
-      buttons,
-      chooser,
-      verify,
-      ...(Array.isArray(read.consent) ? consentOf(read.consent, read.consentCut === true) : {}),
-      ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
-    }),
+    step: readStep({ ...evidence, verify }),
+    // A second reading for a sign-in run only: the boxes alone, whatever words ("Sign in with a passkey") sit beside them. The
+    // saved-account recovery keeps `step` as it was.
+    ...(verify ? { boxesStep: readStep({ ...evidence, verify: false }) } : {}),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,
     buttons,
@@ -488,6 +497,7 @@ function stepInputs(read: unknown): BrowserStepInput[] {
     const rules = rulesSummary(each.rules);
     const rulesUnreadable = each.rulesUnreadable === true;
     boxes.push({
+      ...(each.digits === true ? { digits: true as const } : {}),
       selector: each.selector,
       ...(role === undefined ? {} : { role }),
       ...(type === undefined ? {} : { type }),

@@ -31,7 +31,9 @@ describe('Claude kit launch line', () => {
   });
 
   it('should withhold the question tool, and say the exec line need not repeat the flag', () => {
-    expect(wrapper().questionLines()).toEqual([`set -- ${CLAUDE_NO_QUESTIONS_FLAG} "$@"`]);
+    expect(wrapper().questionLines()).toEqual([
+      `if [ "\${FY_PACK:-0}" = 1 ]; then set -- --disallowed-tools=AskUserQuestion,Task,Agent,Workflow "$@"; else set -- ${CLAUDE_NO_QUESTIONS_FLAG} "$@"; fi`,
+    ]);
     expect(wrapper().suppliedArguments).toEqual([CLAUDE_NO_QUESTIONS_FLAG]);
   });
 

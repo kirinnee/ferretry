@@ -590,7 +590,7 @@ describe('what the disk decided answers the same whether or not the place exists
       );
     }
     expect(await answer(() => explorer.list('~/keys/sub', false))).toBe(
-      '403 folder_refused that folder is not there, or cannot be listed',
+      '403 folder_refused that folder is not there, or cannot be read',
     );
   });
 });

@@ -158,6 +158,11 @@ export interface BrowserLoginFacts {
   readonly chooser: boolean;
   /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
   readonly step?: BrowserStepReading;
+  /**
+   * The same reading without the page's words (W1-16 `verify`): present only when the words said "verify" (a passkey link beside
+   * the boxes). A sign-in run counts a confident step here whatever the words beside it say; a saved-account recovery keeps `step`.
+   */
+  readonly boxesStep?: BrowserStepReading;
   /** W4-1b: the page is a change-password form, read by the stated purpose of its boxes. Absent on any other page. */
   readonly change?: BrowserChangeReading;
   /** Exact visible account names (positions in the reader's names); no raw page text. */
@@ -390,6 +395,17 @@ export interface BrowsersMachineSignIn {
     readonly cleared: BrowserClearedSignIn;
   }): Promise<BrowserMachineSignInAnswer>;
   /**
+   * `sign_in` with NO saved account: the machine's own window opens `url` (https only, its path kept) in `profile`, reads it, and takes
+   * one sign-in to its end as the Vault's one request (docs/input-requests.md, "A sign-in is one request"). `waiting` carries that
+   * request; `stopped` says in a fixed sentence why none was opened (for a page with no sign-in step: ask for the login page's
+   * address). The window closes when the run ends and the profile stays signed in. Optional: absent, the call stays `stopped`.
+   */
+  fresh?(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly url: string;
+  }): Promise<BrowserMachineSignInAnswer>;
+  /**
    * W4-1b: the machine's own window opens `url` (a host-bound https page of `host`; the site's `/.well-known/change-password`, which a browser follows to the real page) in `profile`, reads it as a change-password form and
    * types the current and the new password. The page the machine opens is never one a ferret holds.
    */
@@ -439,6 +455,13 @@ export interface BrowsersApi {
   state(): Promise<BrowserStateView>;
   /** The pages one ferret holds, by id and name only. */
   pagesOf(ferret: FerretId): Promise<readonly BrowserPageRef[]>;
+  /**
+   * The ferret's LIVE pages that stand with the owner: a page it asked the owner to look at, or one the owner took over
+   * (a takeover ends the ask, so the ask alone is not the answer). Ids and names only, like {@link pagesOf}: no address,
+   * no title. A control record or a page list that cannot be read THROWS, never an empty list. Optional: an absent method
+   * means the reader cannot tell, and a reader that needs the answer treats that as held (the Warden's move rule).
+   */
+  pagesWithOwner?(ferret: FerretId): Promise<readonly BrowserPageRef[]>;
   /**
    * The ADDRESS of the page `name` that `ferret` holds, as `scheme://host[:port]` only (never a path, query or fragment:
    * what a page's address carries is the page's to say). THE AGENT-CONTROL GATE IS ASKED HERE, live on every call:

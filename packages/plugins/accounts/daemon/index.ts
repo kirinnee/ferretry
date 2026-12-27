@@ -78,6 +78,7 @@ export default implementDaemon(manifest, {
           logins: a.core.logins,
           choice: a.core.choice,
           identities: a.core.identities,
+          ways: a.core.ways,
           grants: b.grants,
           ...(a.core.vault === undefined ? {} : { vault: a.core.vault }),
         }),
