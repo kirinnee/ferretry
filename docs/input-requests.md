@@ -1306,7 +1306,7 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
   first key (`target_changed`, `target_gone`, `guard_refused`) answers `moved` and the values are held and unused again;
   `uncertain` counts as typed. A write that has begun is finished and written down first, and is answered `typed`, whatever
   was called meanwhile; the later call waits for it.
-- **A code with a box for each character** (`code-1` to `code-n`) is one box in the request, one character into each box, in one
+- **A code with a box for each character** (`code_1` to `code_n`) is one box in the request, one character into each box, in one
   write. A code of another length is refused with "The site asks for n digits." and nothing is taken.
 - **A step seen again is the site beginning again.** A step (address and kind) that was typed earlier in this run and comes
   again, not only as the very last one, means the site said no: everything typed from that step on is refused and let go (also

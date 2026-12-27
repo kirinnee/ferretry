@@ -647,8 +647,11 @@ export class VaultSignInRun implements SignInRun {
   async #worked(detail: SignInEndDetail | undefined): Promise<void> {
     const holder = this.#deps.holder;
     this.#working = true;
+    let askCodeFrom = false;
     try {
       await this.#keepWay();
+      // Worked out here, before the phase turns to save: an end that comes during any of these awaits still finds no question.
+      askCodeFrom = this.#typedCode() && !(await this.#codeKnown());
     } finally {
       this.#working = false;
     }
@@ -673,7 +676,7 @@ export class VaultSignInRun implements SignInRun {
       uses: origins,
       name: nameOf(origins, this.#usernameShown),
       ...(this.#usernameShown === undefined ? {} : { username: this.#usernameShown }),
-      askCodeFrom: this.#typedCode() && !(await this.#codeKnown()),
+      askCodeFrom,
       ...(pressed === undefined ? {} : { pressed }),
       until: InstantSchema.parse(new Date(until).toISOString()),
     };
@@ -795,7 +798,7 @@ function secretJob(facts: PageFacts, boxIds: readonly string[]): ClearJob | unde
   return fields.length === 0 ? undefined : { navigationId: facts.navigationId, fields };
 }
 
-/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code-1`…`code-n` when the page has a box for each character. */
+/** The boxes of a step, each with the id it is looked at and typed by: one box for a role, or `code_1`…`code_n` when the page has a box for each character. */
 export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; selector: string }[] {
   const codes = at.fields.filter(field => field.role === 'code');
   let next = 0;
@@ -803,7 +806,7 @@ export function boxIdsOf(at: SignInPageStep): { id: string; role: HeldRole; sele
     if (field.role !== 'code' || codes.length < 2)
       return { id: field.role, role: field.role, selector: field.selector };
     next += 1;
-    return { id: `code-${String(next)}`, role: field.role, selector: field.selector };
+    return { id: `code_${String(next)}`, role: field.role, selector: field.selector };
   });
 }
 

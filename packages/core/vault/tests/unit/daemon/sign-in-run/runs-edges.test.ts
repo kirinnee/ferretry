@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { InputRequestError } from '../../../../daemon/lib/inputs/errors.ts';
-import { padInputValue } from '../../../../contract/index.ts';
+import { padInputValue, PageFactsSchema } from '../../../../contract/index.ts';
 import { ASK, build, FERRET, flush, HOST, NAME, ONE_TIME, open, pageFacts, press, SECRET, step } from './world.ts';
 
 /** What a call that must be refused said, or `undefined` when it was not refused. */
@@ -129,6 +129,34 @@ describe("SignInRuns: the owner's press is refused in words", () => {
     should(await pending).equal('typed');
   });
 
+  it('should show a code of six boxes as real page facts, and a request with the boxes and no observed facts', async () => {
+    const t = build();
+    const base = pageFacts(['code']);
+    const template = base.fields[0] as NonNullable<typeof base.fields>[number];
+    const facts = {
+      ...base,
+      fields: Array.from({ length: 6 }, (_, index) => ({
+        ...template,
+        fieldId: `code_${String(index + 1)}`,
+        backendNodeId: index + 1,
+      })),
+    };
+    t.world.facts = facts;
+    const codeStep = {
+      kind: 'code' as const,
+      origin: step('code').origin,
+      fields: Array.from({ length: 6 }, (_, index) => ({ role: 'code' as const, selector: `#c${String(index)}` })),
+    };
+    const opened = await t.service.signIns.open(FERRET, { ...ASK, first: codeStep });
+    if (!opened.ok) throw new Error(opened.error);
+    const [request] = await t.service.list(HOST, FERRET);
+
+    // The look at six boxes is one the real schema reads, which the run's stand-in does not check on its own.
+    should(PageFactsSchema.safeParse(facts).success).equal(true);
+    should(request?.fields.length).equal(6);
+    should(request?.observed).equal(undefined);
+  });
+
   it('should say how many digits a code has when another count is sent', async () => {
     const t = build();
     const base = pageFacts(['code']);
@@ -137,7 +165,7 @@ describe("SignInRuns: the owner's press is refused in words", () => {
       ...base,
       fields: Array.from({ length: 6 }, (_, index) => ({
         ...template,
-        fieldId: `code-${String(index + 1)}`,
+        fieldId: `code_${String(index + 1)}`,
         backendNodeId: index + 1,
       })),
     };
