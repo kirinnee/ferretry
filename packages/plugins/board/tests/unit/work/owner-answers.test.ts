@@ -211,6 +211,16 @@ describe('his "Build it" on an item of the ferret', () => {
     expect((await item({ etag: 'A2.v2', answer: { choice: 'build-it' } }).presses())[0]?.unchanged).toBe(false);
   });
 
+  test('words beside the press go along with it, whole, and are no condition that asks him again', async () => {
+    const [press] = await item({
+      answer: { choice: 'build-it', text: ' with dots too\nand a test ', version: 1 },
+    }).presses();
+    expect(press).toMatchObject({ words: 'Build it', beside: 'with dots too\nand a test' });
+    expect((await item({ answer: { choice: 'build-it', text: '  ', version: 1 } }).presses())[0]).not.toHaveProperty(
+      'beside',
+    );
+  });
+
   test('typed instead of pressed: the words are his, the text is the one option’s that says so', async () => {
     const [press] = await item({ answer: { effect: 'reply', text: 'yes, build it', version: 1 } }).presses();
     expect(press?.words).toBe('yes, build it');
@@ -226,7 +236,21 @@ describe('his "Build it" on an item of the ferret', () => {
 
   test.each([
     ['No', { answer: { choice: 'no', version: 1 } }],
-    ['a word of his beside the press', { answer: { choice: 'build-it', text: 'but with dots', version: 1 } }],
+    [
+      'words beside the press, and one more line of his at the same moment',
+      {
+        answer: { choice: 'build-it', text: 'but with dots', version: 1 },
+        talk: [{ who: 'host', text: 'wait', at: LATER }],
+      },
+    ],
+    [
+      'words beside the press, said again after it',
+      {
+        answer: { choice: 'build-it', text: 'with dots', version: 1 },
+        talk: [{ who: 'host', text: 'with dots', at: '2026-12-24T12:01:00.000Z' }],
+      },
+    ],
+    ['words beside a No', { answer: { choice: 'no', text: 'build it later', version: 1 } }],
     ['a lead’s press', { by: 'my-lead' }],
     ['an item another ferret raised', { raiser: 'f7' }],
     ['an item from before the task', { at: BEFORE }],
