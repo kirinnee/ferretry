@@ -19,9 +19,14 @@ interface AddressView {
   readonly parts: readonly { readonly text: string; readonly upTo: string }[];
   /** The `xn--` form of the name, on a line of its own; only when it differs from {@link text}. */
   readonly ascii: string | undefined;
+  /** A part of the name is longer than a phone's line allows at the big size: the head then takes the field's size. */
+  readonly longPart: boolean;
   /** `https`: the lock. Anything else (this very computer over `http`) shows no lock and says "not encrypted". */
   readonly secure: boolean;
 }
+
+/** A part longer than this (characters) may not fit a phone's line at the big size. */
+const LONG_PART = 24;
 
 const BASE = 36;
 const T_MIN = 1;
@@ -90,7 +95,13 @@ export function addressView(origin: string): AddressView {
     url = new URL(origin);
   } catch {
     // The contract only carries exact origins; anything else is drawn as the whole text, never cut.
-    return { text: origin, parts: [{ text: origin, upTo: origin }], ascii: undefined, secure: false };
+    return {
+      text: origin,
+      parts: [{ text: origin, upTo: origin }],
+      ascii: undefined,
+      longPart: origin.length > LONG_PART,
+      secure: false,
+    };
   }
   const port = url.port === '' ? '' : `:${url.port}`;
   const host = readable(url.hostname);
@@ -103,6 +114,7 @@ export function addressView(origin: string): AddressView {
     text,
     parts,
     ascii,
+    longPart: labels.some(label => label.length > LONG_PART),
     secure: url.protocol === 'https:',
   };
 }

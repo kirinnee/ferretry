@@ -110,7 +110,7 @@ function Address({ origin, big = false }: { readonly origin: string; readonly bi
   const view = addressView(origin);
   return (
     <span className="flex min-w-0 max-w-full flex-col" data-sign-in-address="">
-      <span className={`min-w-0 max-w-full ${big ? 'text-ui' : 'text-meta'}`}>
+      <span className={`min-w-0 max-w-full ${big && !view.longPart ? 'text-ui' : 'text-meta'}`}>
         <span data-sign-in-address-text={view.text}>
           {view.parts.map((part, at) => (
             // A part stays whole; only a part longer than the whole line may break inside. The lock stands in front of the first
@@ -287,7 +287,8 @@ export function SignInCard({
   const asking = card.phase === 'ask' && askedIds.length > 0;
   const allFilled = askedIds.length > 0 && askedIds.every(id => filled[id] === true);
   const off = sending || request.observedDigest === undefined;
-  const wrong = wrongWords(card);
+  // The amber box belongs to the question: once the new value is being typed, the old refusal is over.
+  const wrong = card.phase === 'ask' ? wrongWords(card) : undefined;
   const save = card.save;
   const over = save !== undefined && savingTimeOver(save.until, now);
   const hasCode = card.steps.some(row => row.kind === 'code');
@@ -563,11 +564,8 @@ export function SignInCard({
           </label>
           <ul className="m-0 flex list-none flex-col gap-2 p-0" data-sign-in-save-uses="">
             {save.uses.map(use => (
-              <li
-                className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1"
-                data-sign-in-use={use.role}
-                key={use.role}
-              >
+              // The address stands under its row for BOTH: one place, whatever room either has.
+              <li className="flex min-w-0 flex-col gap-1" data-sign-in-use={use.role} key={use.role}>
                 <span className="flex min-w-0 items-center gap-2 text-ui text-fg">
                   <Tick />
                   <span className="font-semibold">{use.role === 'username' ? 'Username' : 'Password'}</span>
@@ -586,19 +584,22 @@ export function SignInCard({
               </li>
             ) : null}
           </ul>
-          <p className="m-0 text-meta text-muted" data-sign-in-save-only="">
-            {SAVE_USES_WORDS}
-          </p>
-          {save.pressed === undefined ? null : (
-            <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-pressed="">
-              {pressedWords(save.pressed)}
+          {/* The three quiet lines: one size, 6 px apart. */}
+          <div className="flex min-w-0 flex-col gap-[6px]" data-sign-in-save-lines="">
+            <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-save-only="">
+              {SAVE_USES_WORDS}
             </p>
-          )}
-          {save.landed === undefined ? null : (
-            <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-landed="">
-              {landedWords(save.landed)}
-            </p>
-          )}
+            {save.pressed === undefined ? null : (
+              <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-pressed="">
+                {pressedWords(save.pressed)}
+              </p>
+            )}
+            {save.landed === undefined ? null : (
+              <p className="m-0 text-[14px] text-muted lg:text-[13px]" data-sign-in-landed="">
+                {landedWords(save.landed)}
+              </p>
+            )}
+          </div>
           {save.askCodeFrom ? (
             <div className="flex min-w-0 flex-col gap-2" data-sign-in-code-from="">
               <span className="text-ui text-fg" id={`${headingId}-from`}>

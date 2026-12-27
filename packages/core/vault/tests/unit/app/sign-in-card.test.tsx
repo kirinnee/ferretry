@@ -131,6 +131,9 @@ describe('the sign-in card: the address', () => {
     const { root } = await card(asking('password', [{ origin: idn, kind: 'password', state: 'now' }], { start: idn }));
     expect(q(root, '[data-sign-in-address-text]').getAttribute('data-sign-in-address-text')).toBe('bücher.example.com');
     expect(text(root, '[data-sign-in-ascii]')).toBe('xn--bcher-kva.example.com');
+    // The only sign of a look-alike address stands CLEAR, never grey.
+    expect(q(root, '[data-sign-in-ascii]').className).toContain('text-fg');
+    expect(q(root, '[data-sign-in-ascii]').className).not.toContain('text-muted');
   });
 });
 
@@ -293,6 +296,43 @@ describe('the sign-in card: what stands where', () => {
     );
     expect(has(q(root, '[data-sign-in-row="now"]'), '[data-spinner]')).toBe(true);
     expect(root.innerHTML).not.toContain('animate-spin');
+  });
+
+  it('should put the address under BOTH rows of the Save question, so both stand in one place', async () => {
+    const { root } = await card(saving({}));
+    const rows = [...root.querySelectorAll('[data-sign-in-use]')].filter(row =>
+      row.querySelector('[data-sign-in-address]'),
+    );
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    for (const row of rows) expect(row.className).toContain('flex-col');
+  });
+
+  it('should write the head in the size of the field when one part of the address is long, and bigger when none is', async () => {
+    const long = 'https://a-very-long-name-for-a-made-up-service-host.example.com';
+    const wide = await card(asking('password', [{ origin: long, kind: 'password', state: 'now' }], { start: long }));
+    const head = wide.root.querySelectorAll('[data-sign-in-address]')[0] as HTMLElement;
+    expect(head.firstElementChild?.className).toContain('text-meta');
+    const ordinary = await card(asked());
+    const small = ordinary.root.querySelectorAll('[data-sign-in-address]')[0] as HTMLElement;
+    expect(small.firstElementChild?.className).toContain('text-ui');
+  });
+
+  it('should write the three quiet lines of the Save question in one size, six pixels apart, in one block', async () => {
+    const { root } = await card(saving({ pressed: 'Not now', landed: SITE }));
+    const block = q(root, '[data-sign-in-save-lines]');
+    expect(block.className).toContain('gap-[6px]');
+    const lines = [...block.children];
+    expect(lines.length).toBe(3);
+    for (const line of lines) expect(line.className).toContain('text-[14px]');
+    for (const line of lines) expect(line.className).toContain('lg:text-[13px]');
+  });
+
+  it('should show the amber box only while the question is asked, and not while the new value is being typed', async () => {
+    const refused = [{ origin: START, kind: 'password', state: 'now', problem: 'refused' }];
+    const asked = await card(signIn({ phase: 'ask', steps: refused }, ['password']));
+    expect(has(asked.root, '[data-sign-in-wrong]')).toBe(true);
+    const typing = await card(signIn({ phase: 'typing', steps: refused }, []));
+    expect(has(typing.root, '[data-sign-in-wrong]')).toBe(false);
   });
 
   it('should keep the lock in the first part of the address, in front of the first letter', async () => {

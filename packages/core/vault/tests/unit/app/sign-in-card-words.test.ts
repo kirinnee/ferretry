@@ -33,6 +33,8 @@ describe('the address, as the card draws it', () => {
 
   it('should not call http secure, and never throw on text that is no address', () => {
     expect(addressView('http://localhost:3000').secure).toBe(false);
+    expect(addressView('https://login.example.com').longPart).toBe(false);
+    expect(addressView('https://a-very-long-name-for-a-made-up-service-host.example.com').longPart).toBe(true);
     expect(addressView('not an address').parts.map(part => part.text)).toEqual(['not an address']);
   });
 });
