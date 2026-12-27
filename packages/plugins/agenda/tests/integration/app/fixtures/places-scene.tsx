@@ -343,7 +343,7 @@ if (root !== null)
   createRoot(root).render(
     params.get('core') === '1' ? (
       <RouterProvider>
-        <div className="fy-main" style={{ height: '100vh' }}>
+        <div data-edge-to-edge="" style={{ height: '100vh' }}>
           <CoreRequestRows
             asks={coreView({ status: 'ready', asks: [], unread: [] })}
             cards={new Set<string>()}
