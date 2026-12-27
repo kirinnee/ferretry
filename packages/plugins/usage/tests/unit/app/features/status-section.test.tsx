@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { readAgoWords } from '@ferretry/app/ui';
 import { render, runAsync } from '@ferretry/app/testing';
 import type { LoginList, LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
@@ -94,6 +95,45 @@ describe('Status: what is left, over all logins', () => {
     const waiting = await mount(async () => list(sampleLogin('main', { store: 'ferretry', label: 'main' })));
     expect(waiting).toContain('Check now');
     expect(waiting).toContain('Not known yet');
+  });
+});
+
+describe('a number is never shown without its time', () => {
+  it('says when the numbers were read, in words', () => {
+    expect(readAgoWords(1000, 1000 + 20_000)).toBe('Read just now');
+    expect(readAgoWords(0, 2 * 60_000 + 5_000)).toBe('Read 2 min ago');
+    expect(readAgoWords(0, 59 * 60_000)).toBe('Read 59 min ago');
+    expect(readAgoWords(0, 3 * 3_600_000 + 60_000)).toBe('Read 3 h ago');
+    expect(readAgoWords(5_000, 1_000)).toBe('Read just now');
+  });
+
+  it('draws the time on the page, and reads again when the tab is shown again after a while', async () => {
+    let clock = NOW;
+    let reads = 0;
+    const renderer = render(
+      <StatusSection
+        checkLogin={async () => Promise.reject(new Error('no check here'))}
+        connection={connection}
+        now={() => new Date(clock)}
+        request={async () => {
+          reads += 1;
+          return list(claude('ada', reads === 1 ? 60 : 20));
+        }}
+        timeZone="UTC"
+      />,
+    );
+    renderers.push(renderer);
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(textOf(renderer.toJSON())).toContain('Read just now');
+    expect(textOf(renderer.toJSON())).toContain('40%');
+    clock += 10 * 60_000;
+    await runAsync(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    for (let i = 0; i < 4; i += 1) await runAsync(async () => await Promise.resolve());
+    expect(reads).toBe(2);
+    expect(textOf(renderer.toJSON())).toContain('80%');
   });
 });
 

@@ -210,6 +210,14 @@
   color: var(--accent);
   font-weight: var(--weight-strong);
 }
+/* A finger-sized target on a phone (and on any touch screen): "Sign in", "Add key", "Open Status". */
+@media (max-width: 767px), (pointer: coarse) {
+  .fy-status__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
 .fy-status__glance {
   display: grid;
   gap: 8px;

@@ -62,6 +62,14 @@ const plural = (count: number, word: string): string => `${String(count)} ${word
 export const nextWords = (next: NonNullable<StatusTotalView['next']>): string =>
   `Next: +${String(next.points)} % at ${next.when}`;
 
+/** When the numbers were read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago". */
+export const readAgoWords = (at: number, now: number): string => {
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000);
+  if (minutes < 1) return 'Read just now';
+  if (minutes < 60) return `Read ${String(minutes)} min ago`;
+  return `Read ${String(Math.floor(minutes / 60))} h ago`;
+};
+
 /** One bar of what is LEFT. */
 function Meter({ left, label }: { readonly left: number; readonly label: string }) {
   const whole = wholeLeft(left);
@@ -82,10 +90,13 @@ export function StatusTotal({
   total,
   action,
   said,
+  readAgo,
 }: {
   readonly total: StatusTotalView;
   readonly action?: ReactNode;
   readonly said?: ReactNode;
+  /** When the numbers were read ({@link readAgoWords}): a number is never shown without its time. */
+  readonly readAgo?: string;
 }) {
   const percent = total.percent === undefined ? undefined : wholeLeft(total.percent);
   const of = total.of === total.counted ? '' : ` of ${String(total.of)}`;
@@ -122,6 +133,11 @@ export function StatusTotal({
           : `${total.line} ${plural(total.counted, 'login')}${of} counted.`}
         {total.missing === '' ? '' : ` Not counted: ${total.missing}.`}
       </p>
+      {readAgo === undefined ? null : (
+        <p className="fy-status__line" data-status-read="">
+          {readAgo}
+        </p>
+      )}
       {said === undefined ? null : (
         <p className="fy-status__said" role="status">
           {said}

@@ -6,8 +6,8 @@
  * when the page opens, and again after a person's press of "Check now": no timer, no new route, nothing stored. Nothing is added
  * across computers (the same account can be signed in on two of them), so another computer's Status is its own page.
  */
-import { daemonSettingsHref } from '@ferretry/app';
-import { ActionButton, StatusLogins, StatusPlans, StatusTotal } from '@ferretry/app/ui';
+import { daemonSettingsHref, isOfNow, useAnswersSince } from '@ferretry/app';
+import { ActionButton, readAgoWords, StatusLogins, StatusPlans, StatusTotal } from '@ferretry/app/ui';
 import {
   checkTogetherKind,
   type LoginList,
@@ -37,7 +37,8 @@ export const checkLoginOn = async (client: UsageClient, loginId: string): Promis
 
 type Read =
   | { readonly status: 'reading' }
-  | { readonly status: 'answered'; readonly list: LoginList }
+  /** `leftAt` is when the read LEFT, which is what decides whether it is of now (`isOfNow`); `at` is when it answered. */
+  | { readonly status: 'answered'; readonly list: LoginList; readonly leftAt: number; readonly at: number }
   | { readonly status: 'failed' };
 
 export interface StatusSectionProps {
@@ -57,14 +58,40 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
   useEffect(() => {
     let live = true;
     setRead({ status: 'reading' });
+    const leftAt = now().getTime();
     request(connection).then(
-      list => live && setRead({ status: 'answered', list }),
+      list => live && setRead({ status: 'answered', list, leftAt, at: now().getTime() }),
       () => live && setRead({ status: 'failed' }),
     );
     return () => {
       live = false;
     };
   }, [daemonId, request]);
+
+  // An app left open does not keep an old number: when the tab is shown again, or the computer comes back, what was read before that
+  // moment is read again. The old list stays on screen meanwhile, with its time on it.
+  const since = useAnswersSince(() => now().getTime());
+  const answeredAt = read.status === 'answered' ? read.leftAt : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a read that is not of now is asked for once more
+  useEffect(() => {
+    if (answeredAt === undefined || isOfNow(answeredAt, since)) return;
+    let live = true;
+    const leftAt = now().getTime();
+    request(connection).then(
+      list => live && setRead({ status: 'answered', list, leftAt, at: now().getTime() }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [since, answeredAt]);
+
+  // The words "Read 2 min ago" move on by themselves.
+  const [tick, setTick] = useState(() => now().getTime());
+  useEffect(() => {
+    const every = setInterval(() => setTick(now().getTime()), 30_000);
+    return () => clearInterval(every);
+  }, [now]);
 
   const link = daemonSettingsHref(daemonId, 'logins', 'logins');
   const together = read.status === 'answered' ? quotaTogether(read.list.logins, now().getTime(), timeZone) : undefined;
@@ -80,7 +107,10 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
       { signedOut },
     );
     const fresh = await request(connection).catch(() => undefined);
-    if (fresh !== undefined) setRead({ status: 'answered', list: fresh });
+    if (fresh !== undefined) {
+      const at = now().getTime();
+      setRead({ status: 'answered', list: fresh, leftAt: at, at });
+    }
     if (result.kind !== 'number') setSaid(result.words);
   }, [checkIds, checkLogin, connection, now, request, signedOut]);
 
@@ -107,6 +137,7 @@ export function StatusSection({ connection, request, checkLogin, now, timeZone }
             </ActionButton>
           )
         }
+        readAgo={read.status === 'answered' ? readAgoWords(read.at, Math.max(tick, read.at)) : undefined}
         said={said}
         total={together.total}
       />
