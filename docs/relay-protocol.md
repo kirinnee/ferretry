@@ -4068,9 +4068,9 @@ changed is rejected (`Invalid ICE settings from remote SDP`, measured against Ch
 So a phone that moves from Wi-Fi to cellular does not renegotiate the path it had. Its sessions end the
 way §9 already says sessions end — the keepalive or ICE consent freshness notices within seconds, the
 browser's immediate check on `online` and a network type change notices sooner; a browser that names no
-other network still says "connected" and opens channels over the dead path, so a session that closes at its own deadline (which
-grows with the line, up to 20 s) drops the connection with it when nothing at all was heard on the connection since it asked; one that is merely left does so only
-when it was the last on it — and the device does
+other network still says "connected" and opens channels over the dead path, so a session that closes at its own deadline drops the connection with it when a
+ping or a new channel stood unanswered for 3.5 s (longer on a slow line: 4 x its slowest recent pong + 2 s, up to 20 s) and
+nothing at all was heard on the connection meanwhile; one that is merely left does so only when it was the last on it — and the device does
 what it does on any carrier: re-sends reads, reopens streams from their cursors, never re-sends a
 write blind. Meanwhile the relay carries, and a fresh offer on the new network brings the session
 back to a peer-to-peer path. That is "resume without a full re-sync" in the only form §9 permits —

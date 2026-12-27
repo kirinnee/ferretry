@@ -40,6 +40,10 @@ class ManualTimers implements WebRtcTimers {
     this.#due.delete(handle as number);
   }
 
+  now(): number {
+    return this.#now;
+  }
+
   /** Advance the clock, running every timer that comes due in order. */
   advance(milliseconds: number): void {
     const until = this.#now + milliseconds;
@@ -621,13 +625,38 @@ describe('the WebRTC carrier, browser side', () => {
     should(built.peers[0]?.closed).be.false();
   });
 
+  it('should wait as long as the slowest pong of the line says before a session that waited in vain drops the connection', async () => {
+    // Arrange — a phone in a train: the pong took 2 s, so 10 s of silence are nothing.
+    const built = harness();
+    const socket = await died(built);
+    const next = await built.subject.dial(new AbortController().signal);
+    await built.subject.dial(new AbortController().signal);
+    socket.sendText('fy-ping');
+    built.timers.advance(2_000);
+    built.peers[0]?.channels[0]?.onmessage?.({ data: 'fy-pong' });
+
+    // Act
+    socket.sendText('fy-ping');
+    built.timers.advance(9_900);
+    next.close(1000, 'no session');
+    const patient = built.peers[0]?.closed;
+    built.timers.advance(200);
+    socket.close(1000, 'no heartbeat');
+
+    // Assert — another session is still on it.
+    should(patient).be.false();
+    should(built.peers[0]?.closed).be.true();
+  });
+
   it('should drop a silent connection with a session the machine never began on it', async () => {
     // Arrange
     const built = harness();
     await died(built);
+    const socket = await built.subject.dial(new AbortController().signal);
 
     // Act
-    (await built.subject.dial(new AbortController().signal)).close(1000, 'no session');
+    built.timers.advance(4_000);
+    socket.close(1000, 'no session');
 
     // Assert
     should(built.peers[0]?.closed).be.true();

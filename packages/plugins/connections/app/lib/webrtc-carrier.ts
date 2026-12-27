@@ -25,13 +25,14 @@
  * on it meanwhile, because a path that still carries the other sessions is alive.
  *
  * A SILENT PATH IS NOT KEPT. A browser says a channel is open the moment it is asked for, also over a path that died, and
- * needs half a minute to say so itself. So a session that closes because its own deadline passed (a ping, or a session that
- * never came; the deadline fits the line) takes the connection with it when nothing at all was heard on the connection
- * since it asked, and the next dial makes a new one. A session that is merely left takes a connection with it only when it was the last one and what
- * the daemon always answers at once is open for {@link WEBRTC_SILENT_AFTER_MS}: the others have their own pings.
+ * needs half a minute to say so itself. So what the daemon always answers at once (a new channel, a ping) is noted when it goes out, and
+ * a connection is silent once such a question is open for {@link WEBRTC_SILENT_AFTER_MS}, or longer on a line whose own pongs
+ * took longer, with nothing at all heard on the connection since. A session that closes because its own deadline passed
+ * then takes the connection with it, and the next dial makes a new one. A session that is merely left does so only when it
+ * was the last one: the others have their own pings.
  */
 
-import { HEARTBEAT_REQUEST } from '@ferretry/app';
+import { HEARTBEAT_REQUEST, HEARTBEAT_RESPONSE } from '@ferretry/app';
 import {
   DEFAULT_WEBRTC_ICE_SERVERS,
   WEBRTC_CONNECT_DEADLINE_MS,
@@ -41,7 +42,7 @@ import {
   WebRtcOfferAnswerSchema,
   WebRtcOfferRequestSchema,
 } from '../../contract/index.ts';
-import { NO_HEARTBEAT, NO_SESSION } from './keepalive-timing.ts';
+import { NO_HEARTBEAT, NO_SESSION, RTT_WINDOW, silentAfterMs } from './keepalive-timing.ts';
 export interface RelayCarrierSocket {
   send(bytes: Uint8Array): void;
   sendText(text: string): void;
@@ -55,7 +56,7 @@ export interface RelayCarrierSocket {
 /** How long a channel on an already connected peer may take to open before the peer is presumed dead. */
 export const WEBRTC_CHANNEL_OPEN_DEADLINE_MS = 4_000;
 
-/** How long a question the daemon answers at once may stay open before the last session that is left takes the connection with it. */
+/** The least time a question the daemon answers at once is open before the connection counts as silent: just under the shortest wait for a pong (4 s). */
 export const WEBRTC_SILENT_AFTER_MS = 3_500;
 
 /** The code a channel that closed without its session's `closed` is reported with: it ended abnormally. */
@@ -103,6 +104,8 @@ export type WebRtcSignaller = (offerSdp: string, signal: AbortSignal) => Promise
 export interface WebRtcTimers {
   setTimeout(action: () => void, milliseconds: number): unknown;
   clearTimeout(handle: unknown): void;
+  /** Milliseconds that only ever go forward. */
+  now(): number;
 }
 
 export interface WebRtcCarrierDependencies {
@@ -149,6 +152,8 @@ class Path {
   /** The oldest question the daemon answers at once that nothing at all was heard since, and whether it is old enough to say so. */
   #question: { old: boolean; readonly timer: unknown } | undefined;
   readonly #ends = new Set<() => void>();
+  /** The last round trips the pongs on this connection took. */
+  #rtts: readonly number[] = [];
 
   constructor(
     private readonly timers: WebRtcTimers,
@@ -162,14 +167,22 @@ class Path {
     this.#settled();
   }
 
+  /** A pong came: how long it took. */
+  measured(ms: number): void {
+    this.#rtts = [...this.#rtts, ms].slice(-RTT_WINDOW);
+  }
+
   /** Something the daemon answers at once went out. */
   asked(): void {
     if (this.#question !== undefined) return;
     const question = {
       old: false,
-      timer: this.timers.setTimeout(() => {
-        question.old = true;
-      }, WEBRTC_SILENT_AFTER_MS),
+      timer: this.timers.setTimeout(
+        () => {
+          question.old = true;
+        },
+        silentAfterMs(this.#rtts, WEBRTC_SILENT_AFTER_MS),
+      ),
     };
     this.#question = question;
   }
@@ -179,10 +192,10 @@ class Path {
     this.#ends.add(end);
   }
 
-  /** A session is over; `unheard`: it waited a whole deadline of the line's own, and nothing was heard on the connection either. */
-  left(end?: () => void, unheard = false): void {
+  /** A session is over; `waited`: because its own deadline passed, not because somebody left it. */
+  left(end?: () => void, waited = false): void {
     if (end !== undefined) this.#ends.delete(end);
-    if (unheard || (this.#ends.size === 0 && this.#question?.old === true)) this.silent();
+    if ((waited || this.#ends.size === 0) && this.#question?.old === true) this.silent();
   }
 
   /** The connection is gone: so is every session still on it. */
@@ -208,8 +221,8 @@ function channelSocket(
 ): RelayCarrierSocket {
   let ended = false;
   let announced = false;
-  /** What the connection had heard when this session asked what it has no answer to yet: its first words, or a ping. */
-  let asked: number | undefined = held.length > 0 ? undefined : path.heardCount;
+  /** When each ping without its pong yet went out: the daemon answers them in order. */
+  const pings: number[] = [];
   const socket: RelayCarrierSocket = {
     onOpen: null,
     onText: null,
@@ -224,7 +237,7 @@ function channelSocket(
       if (ended) return;
       if (text === HEARTBEAT_REQUEST) {
         path.asked();
-        asked ??= path.heardCount;
+        pings.push(timers.now());
       }
       channel.send(text);
     },
@@ -234,7 +247,7 @@ function channelSocket(
       if (ended) return;
       ended = true;
       channel.close();
-      path.left(gone, (reason === NO_HEARTBEAT || reason === NO_SESSION) && asked === path.heardCount);
+      path.left(gone, reason === NO_HEARTBEAT || reason === NO_SESSION);
     },
   };
   const gone = (): void => {
@@ -258,7 +271,8 @@ function channelSocket(
   };
   channel.onmessage = event => {
     path.heard();
-    asked = undefined;
+    const pinged = event.data === HEARTBEAT_RESPONSE ? pings.shift() : undefined;
+    if (pinged !== undefined) path.measured(timers.now() - pinged);
     if (announced) deliver(event.data);
     else held.push(event.data);
   };
@@ -630,6 +644,7 @@ export function browserWebRtcDialer(
     timers: {
       setTimeout: (action, milliseconds) => globalThis.setTimeout(action, milliseconds),
       clearTimeout: handle => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
+      now: () => performance.now(),
     },
   });
 }
