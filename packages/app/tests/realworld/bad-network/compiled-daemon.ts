@@ -14,13 +14,11 @@ import { join } from 'node:path';
 
 export interface CompiledDaemon {
   readonly home: string;
-  url: string;
+  readonly url: string;
   /** A process has no route meter: the in-process daemon's meter wraps its own dispatcher. */
   readonly routeMeter?: undefined;
   adminToken(): Promise<string>;
   stop(): Promise<void>;
-  /** The daemon stopped and booted again over the SAME home (a service manager's restart); `url` then names the new port. */
-  restart(): Promise<void>;
 }
 
 export interface CompiledDaemonOptions {
@@ -51,7 +49,7 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
   const parent = mkdtempSync(join(tmpdir(), 'fyd-'));
   const home = join(parent, 'h');
   const environment: Record<string, string> = {
-    PATH: options.path,
+    PATH: process.env.P89_SYSTEM_PATH ? `${options.path}:${process.env.P89_SYSTEM_PATH}` : options.path,
     HOME: join(parent, 'user-home'),
     FY_HOME: home,
     FY_PORT: '0',
@@ -61,6 +59,7 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     FY_RELAY_DIRECTORY_ORIGIN: 'off',
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
+    ...(process.env.FY_CHROME_BIN ? { FY_CHROME_BIN: process.env.FY_CHROME_BIN } : {}),
   };
   const boot = async (): Promise<{ readonly child: ReturnType<typeof Bun.spawn>; readonly url: string }> => {
     const child = Bun.spawn([options.binary], { cwd: parent, env: environment, stdout: 'pipe', stderr: 'pipe' });
@@ -104,22 +103,16 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
     await halt(first.child);
     await options.seed?.(home);
-    let running = await boot();
-    const daemon: CompiledDaemon = {
+    const second = await boot();
+    return {
       home,
-      url: running.url,
+      url: second.url,
       adminToken: () => adminTokenOf(home),
       stop: async () => {
-        await halt(running.child);
+        await halt(second.child);
         rmSync(parent, { recursive: true, force: true });
       },
-      restart: async () => {
-        await halt(running.child);
-        running = await boot();
-        daemon.url = running.url;
-      },
     };
-    return daemon;
   } catch (error) {
     rmSync(parent, { recursive: true, force: true });
     throw error;
