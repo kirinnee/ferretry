@@ -5,6 +5,7 @@
 import { endpoint, endpoints } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { GIT_COPY_MAX_QUEUED, GitPlacementRequestSchema, GitPlacementSchema } from './placement.ts';
+import { GitAccountIdSchema, GitLoginSchema } from './wire.ts';
 
 /**
  * The words of every state, in one place, so the page and the daemon say the same sentence. Plain sentences: no stack, no address,
@@ -48,6 +49,12 @@ export type GitCopyRequest = z.infer<typeof GitCopyRequestSchema>;
 export const GitCopyJobSchema = z.strictObject({
   id: z.uuid(),
   repositoryId: z.number().int().positive(),
+  /**
+   * The account this copy runs as, and its login: on EVERY job, also in the words after a restart look. The page reads the jobs of all accounts of
+   * a project, so Cancel and Try again use the job's own account, also after a reload.
+   */
+  account: GitAccountIdSchema,
+  login: GitLoginSchema,
   /**
    * The project this copy belongs to: the request's own, or, in the setup (`folder`), the project this tick became (each tick is a project of
    * its own). Absent while a setup tick has no project yet. The setup may be refused in words until round 3; the shape holds it.

@@ -257,6 +257,61 @@ describe('straight in', () => {
     expect(end.kind).toBe('cancelled');
     expect(names(base)).toEqual([]);
   });
+  test('git ended in the middle of the write, then Try again writes what is missing and keeps what is there', async () => {
+    const { w, base } = await emptyHome();
+    const stop = new AbortController();
+    w.hooks.before = (program, args) => {
+      if (program === 'git' && args[0] === 'checkout-index') {
+        // the write is cut after one file: a.txt is there (written by hand here), the rest is not
+        writeFileSync(join(base, 'a.txt'), 'from the repository');
+        setTimeout(() => stop.abort(), 150);
+        return 'sleep';
+      }
+      return undefined;
+    };
+    const cut = await w.disk.straightIn(w.run(base, { mode: 'straight-in', signal: stop.signal }));
+    expect(cut.kind).toBe('incomplete');
+    expect(cut.words).toContain('sub/b.txt');
+    expect(existsSync(join(base, 'sub'))).toBe(false);
+    w.hooks.before = undefined;
+    const again = await w.disk.resume(w.run(base, { mode: 'straight-in' }));
+    expect(again.kind).toBe('here');
+    expect(readFileSync(join(base, 'sub', 'b.txt'), 'utf8')).toBe('b');
+    expect((await execute('git', ['status', '--porcelain'], base)).stdout).toBe('');
+  });
+  test('a git lock of an earlier run is only named, never removed', async () => {
+    const { w, base } = await emptyHome();
+    expect((await w.disk.straightIn(w.run(base, { mode: 'straight-in' }))).kind).toBe('here');
+    writeFileSync(join(base, '.git', 'index.lock'), '');
+    const again = await w.disk.resume(w.run(base, { mode: 'straight-in' }));
+    expect(again.kind).toBe('incomplete');
+    expect(again.words).toContain('lock');
+    expect(existsSync(join(base, '.git', 'index.lock'))).toBe(true);
+  });
+  test('a repository of 25,000 files: git status is several MiB, and the copy still ends as here', async () => {
+    const w = await make({ files: 25_000 });
+    const base = join(w.user, 'home-manager');
+    mkdirSync(base);
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
+    expect(end.kind).toBe('here');
+    expect((await execute('git', ['status', '--porcelain'], base)).stdout).toBe('');
+    expect(parts(base)).toEqual([]);
+  }, 110_000);
+  test('Cancel while checkout-index writes: git is waited for, then git status is still asked and the folder says what is missing', async () => {
+    const { w, base } = await emptyHome();
+    const stop = new AbortController();
+    w.hooks.before = (program, args) => {
+      if (program === 'git' && args[0] === 'checkout-index') {
+        setTimeout(() => stop.abort(), 100);
+        return 'sleep';
+      }
+      return undefined;
+    };
+    const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in', signal: stop.signal }));
+    expect(end.kind).toBe('incomplete');
+    expect(end.words).toContain('a.txt');
+    expect(existsSync(join(base, '.git'))).toBe(true);
+  });
   test('a lone .DS_Store counts as empty and is never deleted', async () => {
     const { w, base } = await emptyHome();
     writeFileSync(join(base, '.DS_Store'), 'note');

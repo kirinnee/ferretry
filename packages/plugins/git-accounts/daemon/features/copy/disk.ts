@@ -49,12 +49,21 @@ export type CopyEnd =
 const PART = (job: string): string => `${PART_PREFIX}${job}`;
 const GIT_TIME = minutes(60);
 const SHORT = seconds(60);
+/** A big repository: its status, its emptying and its write may take long; none of these is the job's own signal's to cut (see `sh`). */
+const LONG = minutes(30);
 const NAMED = 10;
 
-const first = (names: readonly string[]): string =>
-  names.length <= NAMED
-    ? names.join(', ')
-    : `${names.slice(0, NAMED).join(', ')} and ${String(names.length - NAMED)} more`;
+/** The first ten names and how many more there are. */
+const first = (names: readonly string[], total: number = names.length): string =>
+  total <= names.length ? names.join(', ') : `${names.join(', ')} and ${String(total - names.length)} more`;
+
+/** What `git status` said, kept small: counts of ` D` and of everything else, and the first ten names of each. */
+interface StatusLook {
+  readonly missing: number;
+  readonly other: number;
+  readonly missingNames: readonly string[];
+  readonly otherNames: readonly string[];
+}
 
 interface Held {
   readonly root: HeldRoot;
@@ -116,12 +125,21 @@ export class CopyDisk {
     }
   }
 
-  private async sh(root: HeldRoot, program: string, args: readonly string[], run: CopyRun): Promise<number | null> {
+  /**
+   * One short child (`mkdir`, `mv`, `find`, `rmdir`) with its own time limit and NEVER the job's signal: after Cancel the kernel's run() refuses to
+   * start at all on an aborted signal, so the cleaning that Cancel needs would never run (git itself ends through `git()`).
+   */
+  private async sh(
+    root: HeldRoot,
+    program: string,
+    args: readonly string[],
+    run: CopyRun,
+    timeout = SHORT,
+  ): Promise<number | null> {
     const done = await this.kernel.spawn.run(program, args, {
       cwd: root.policyCwd,
       env: run.env,
-      timeout: SHORT,
-      signal: run.signal,
+      timeout,
       discardOutput: true,
     });
     return done.exitCode;
@@ -137,9 +155,15 @@ export class CopyDisk {
     args: readonly string[],
     run: CopyRun,
     percent = false,
-  ): Promise<{ readonly code: number | null; readonly keyRefused: boolean; readonly notFound: boolean }> {
+  ): Promise<{
+    readonly code: number | null;
+    readonly keyRefused: boolean;
+    readonly hostKey: boolean;
+    readonly notFound: boolean;
+  }> {
     const child = this.kernel.spawn.start('git', args, { cwd: root.policyCwd, env: run.env, timeout: GIT_TIME });
     let keyRefused = false;
+    let hostKey = false;
     let notFound = false;
     let tail = '';
     const read = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
@@ -149,10 +173,11 @@ export class CopyDisk {
         const chunk = await reader.read().catch(() => ({ done: true, value: undefined }));
         if (chunk.done) return;
         tail = (tail + decoder.decode(chunk.value, { stream: true })).slice(-2000);
-        if (/permission denied \(publickey|host key verification failed/iu.test(tail)) keyRefused = true;
+        if (/permission denied \(publickey/iu.test(tail)) keyRefused = true;
+        if (/host key verification failed/iu.test(tail)) hostKey = true;
         if (/repository not found|could not read from remote repository/iu.test(tail)) notFound = true;
         if (percent) {
-          const found = [...tail.matchAll(/(\d{1,3})%/gu)].at(-1);
+          const found = [...tail.matchAll(/Receiving objects:\s+(\d{1,3})%/gu)].at(-1);
           if (found?.[1] !== undefined) run.progress(Math.min(100, Number(found[1])));
         }
       }
@@ -165,7 +190,7 @@ export class CopyDisk {
     run.signal.addEventListener('abort', onAbort, { once: true });
     try {
       const [code] = await Promise.all([child.exited, read(child.stdout), read(child.stderr)]);
-      return { code, keyRefused, notFound };
+      return { code, keyRefused, hostKey, notFound };
     } finally {
       run.signal.removeEventListener('abort', onAbort);
     }
@@ -192,7 +217,9 @@ export class CopyDisk {
    */
   private async discard(base: HeldRoot, held: Held, run: CopyRun, part: string): Promise<boolean> {
     if ((await this.identity(base, part)) !== held.id || (await this.identity(held.root, '')) !== held.id) return false;
-    if ((await this.sh(held.root, 'find', ['.', '-xdev', '-mindepth', '1', '-delete'], run).catch(() => null)) !== 0)
+    if (
+      (await this.sh(held.root, 'find', ['.', '-xdev', '-mindepth', '1', '-delete'], run, LONG).catch(() => null)) !== 0
+    )
       return false;
     if ((await this.identity(base, part)) !== held.id) return false;
     return (await this.sh(base, 'rmdir', ['--', part], run).catch(() => null)) === 0;
@@ -260,13 +287,15 @@ export class CopyDisk {
     run: CopyRun,
     part: string,
     kind: 'failed' | 'cancelled',
-    git?: { readonly keyRefused: boolean; readonly notFound: boolean },
+    git?: { readonly keyRefused: boolean; readonly hostKey?: boolean; readonly notFound: boolean },
     why?: string,
   ): Promise<CopyEnd> {
     const gone = await this.discard(base, held, run, part);
     const place = `${run.base === '/' ? '' : run.base}/${part}`;
     const left = gone ? '' : ` ${GIT_COPY_WORDS.leftover(place)}`;
     if (kind === 'cancelled') return { kind: 'cancelled', words: `${GIT_COPY_WORDS.cancelled}${left}` };
+    if (git?.hostKey === true)
+      return { kind: 'failed', words: `GitHub's host key could not be checked, so nothing was copied.${left}` };
     if (git?.keyRefused === true)
       return {
         kind: 'failed',
@@ -287,6 +316,7 @@ export class CopyDisk {
     const place = run.base;
     let base: HeldRoot | undefined;
     let held: Held | undefined;
+    let moved = false;
     try {
       base = await this.hold(run.base, run.verdict);
       if (base === undefined)
@@ -338,12 +368,24 @@ export class CopyDisk {
           undefined,
           'The copy could not be moved into place; nothing in the folder was changed.',
         );
-      // From here nothing is deleted and nothing is replaced.
+      // From here nothing is deleted and nothing is replaced, and whatever stops us says what lies there.
+      moved = true;
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
-      if (head.code !== 0) {
+      if (head.code === 1 && !run.signal.aborted) {
+        await held.root.close();
+        held = undefined;
         await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
         return { kind: 'here', path: place, words: `${GIT_COPY_WORDS.here} It is empty.` };
       }
+      if (head.code !== 0)
+        return await this.backOut(
+          base,
+          held,
+          run,
+          part,
+          gitId,
+          run.signal.aborted ? undefined : 'git could not look at the repository.',
+        );
       const read = await this.git(base, ['read-tree', 'HEAD'], run);
       if (run.signal.aborted || read.code !== 0)
         return await this.backOut(
@@ -357,23 +399,29 @@ export class CopyDisk {
       const plan = await this.status(base, run);
       if (plan === undefined)
         return await this.backOut(base, held, run, part, gitId, 'git could not look at the folder.');
-      const inTheWay = plan.filter(entry => entry.code !== ' D').map(entry => entry.name);
-      if (inTheWay.length > 0)
+      if (plan.other > 0)
         return await this.backOut(
           base,
           held,
           run,
           part,
           gitId,
-          `These stood in the way: ${first(inTheWay)}. Nothing was written and the folder is as it was.`,
+          `These stood in the way: ${first(plan.otherNames, plan.other)}. Nothing was written and the folder is as it was.`,
         );
-      await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
+      await this.git(base, ['checkout-index', '-a', '-u'], run);
+      // The empty part goes AFTER the write: a restart in the last step then finds it beside a `.git` and says so.
       await held.root.close();
       held = undefined;
-      const wrote = await this.git(base, ['checkout-index', '-a', '-u'], run);
-      return await this.settle(base, run, place, wrote.code, run.signal.aborted);
+      await this.sh(base, 'rmdir', ['--', part], run).catch(() => null);
+      return await this.settle(base, run, place, run.signal.aborted);
     } catch {
-      return { kind: 'failed', words: 'The copy could not be done.' };
+      return moved
+        ? {
+            kind: 'incomplete',
+            path: place,
+            words: `${GIT_COPY_WORDS.incomplete} Something stopped the copy after the repository's .git was moved into the folder; nothing was deleted. Try again goes on there.`,
+          }
+        : { kind: 'failed', words: 'The copy could not be done.' };
     } finally {
       await held?.root.close().catch(() => undefined);
       await base?.close().catch(() => undefined);
@@ -392,19 +440,38 @@ export class CopyDisk {
         };
       if ((await this.identity(base, '.git')) === undefined)
         return { kind: 'failed', words: 'The repository in the folder is not there any more, so nothing was written.' };
-      const lock = await this.lookup(run, '.git/index.lock').catch(() => undefined);
-      if (lock === 'present')
+      const locked = await base.open('.git/index.lock').then(
+        async target => {
+          await target.close();
+          return true;
+        },
+        () => false,
+      );
+      if (locked)
         return {
           kind: 'incomplete',
           path: run.base,
           words: `${GIT_COPY_WORDS.incomplete} A lock file of git is left in .git; it is not removed after a restart.`,
         };
       const head = await this.git(base, ['rev-parse', '--verify', '-q', 'HEAD'], run);
-      if (head.code !== 0) return { kind: 'here', path: run.base, words: `${GIT_COPY_WORDS.here} It is empty.` };
+      // Only git's own answer "no commit" (exit 1, not cancelled) is an empty repository; a stop of any other kind is not.
+      if (head.code === 1 && !run.signal.aborted)
+        return { kind: 'here', path: run.base, words: `${GIT_COPY_WORDS.here} It is empty.` };
+      if (head.code !== 0)
+        return {
+          kind: 'incomplete',
+          path: run.base,
+          words: `${GIT_COPY_WORDS.incomplete} git could not look at the repository.`,
+        };
       const read = await this.git(base, ['read-tree', 'HEAD'], run);
-      if (read.code !== 0 || run.signal.aborted) return await this.settle(base, run, run.base, 1, run.signal.aborted);
-      const wrote = await this.git(base, ['checkout-index', '-a', '-u'], run);
-      return await this.settle(base, run, run.base, wrote.code, run.signal.aborted);
+      if (read.code !== 0)
+        return {
+          kind: 'incomplete',
+          path: run.base,
+          words: `${GIT_COPY_WORDS.incomplete} git could not read the repository.`,
+        };
+      await this.git(base, ['checkout-index', '-a', '-u'], run);
+      return await this.settle(base, run, run.base, run.signal.aborted);
     } catch {
       return { kind: 'failed', words: 'The copy could not be done.' };
     } finally {
@@ -413,13 +480,7 @@ export class CopyDisk {
   }
 
   /** After the write: `git status` is the verdict, never the exit code alone. Nothing is deleted whatever it says. */
-  private async settle(
-    base: HeldRoot,
-    run: CopyRun,
-    place: string,
-    code: number | null,
-    cancelled: boolean,
-  ): Promise<CopyEnd> {
+  private async settle(base: HeldRoot, run: CopyRun, place: string, cancelled: boolean): Promise<CopyEnd> {
     const after = await this.status(base, run);
     if (after === undefined)
       return {
@@ -427,17 +488,18 @@ export class CopyDisk {
         path: place,
         words: `${GIT_COPY_WORDS.incomplete} git could not look at the folder.`,
       };
-    if (after.length === 0 && code === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
-    const missing = after.filter(entry => entry.code === ' D').map(entry => entry.name);
-    const other = after.filter(entry => entry.code !== ' D').map(entry => entry.name);
+    if (after.missing === 0 && after.other === 0) return { kind: 'here', path: place, words: GIT_COPY_WORDS.here };
     const parts: string[] = [GIT_COPY_WORDS.incomplete];
-    if (missing.length > 0) parts.push(`Missing: ${first(missing)}.`);
-    if (other.length > 0) parts.push(`Not as in the repository: ${first(other)}.`);
+    if (after.missing > 0) parts.push(`Missing: ${first(after.missingNames, after.missing)}.`);
+    if (after.other > 0) parts.push(`Not as in the repository: ${first(after.otherNames, after.other)}.`);
     if (cancelled) parts.unshift(GIT_COPY_WORDS.cancelled);
     return { kind: 'incomplete', path: place, words: parts.join(' ') };
   }
 
-  /** `.git` goes back into the part by the same move and the folder is as it was; the part may then be taken away. */
+  /**
+   * `.git` goes back into the part by the same move and the folder is as it was; the part may then be taken away. Only when the `.git` there is
+   * the very folder that was moved (device + inode); any other is left as it is, with the words saying so.
+   */
   private async backOut(
     base: HeldRoot,
     held: Held,
@@ -446,6 +508,11 @@ export class CopyDisk {
     gitId: string,
     why: string | undefined,
   ): Promise<CopyEnd> {
+    if ((await this.identity(base, '.git')) !== gitId)
+      return {
+        kind: 'failed',
+        words: `${why ?? 'It was stopped.'} The .git in the folder is not the one Ferretry moved there, so nothing was changed or deleted.`,
+      };
     await this.sh(base, 'mv', ['-T', '-n', '--', '.git', `${part}/.git`], run).catch(() => null);
     const back =
       (await this.identity(held.root, '.git')) === gitId && (await this.identity(base, '.git')) === undefined;
@@ -454,8 +521,7 @@ export class CopyDisk {
         kind: 'failed',
         words: `${why ?? 'It was stopped.'} The repository's .git could not be put back: it stays in the folder, nothing was deleted.`,
       };
-    const ended = await this.ended(base, held, run, part, run.signal.aborted ? 'cancelled' : 'failed', undefined, why);
-    return ended;
+    return await this.ended(base, held, run, part, run.signal.aborted ? 'cancelled' : 'failed', undefined, why);
   }
 
   private async sameDisk(run: CopyRun, part: string): Promise<boolean> {
@@ -470,23 +536,49 @@ export class CopyDisk {
     }
   }
 
-  /** `git status --porcelain -z` as entries; `undefined` when git could not say. */
-  private async status(
-    base: HeldRoot,
-    run: CopyRun,
-  ): Promise<readonly { readonly code: string; readonly name: string }[] | undefined> {
-    const done = await this.kernel.spawn.run('git', ['status', '--porcelain=v1', '-z', '--no-renames'], {
+  /**
+   * `git status` read as a STREAM: of a repository of any size only the count of deleted files (` D`, what a copy that has not written yet looks
+   * like) and the first ten names of each kind are kept. It never holds the job's signal and has a long time limit of its own: after Cancel it is
+   * asked all the same. `undefined` when git could not say.
+   */
+  private async status(base: HeldRoot, run: CopyRun): Promise<StatusLook | undefined> {
+    const child = this.kernel.spawn.start('git', ['status', '--porcelain=v1', '-z', '--no-renames'], {
       cwd: base.policyCwd,
       env: run.env,
-      timeout: SHORT,
-      signal: run.signal,
+      timeout: LONG,
     });
-    if (done.exitCode !== 0) return undefined;
-    // Our own part folder and a Mac's note are not the repository's business: they are never "in the way".
-    return done.stdout
-      .split('\0')
-      .filter(text => text.length > 3)
-      .map(text => ({ code: text.slice(0, 2), name: text.slice(3) }))
-      .filter(entry => !(entry.code === '??' && (entry.name.startsWith(PART_PREFIX) || entry.name === '.DS_Store')));
+    const look = { missing: 0, other: 0, missingNames: [] as string[], otherNames: [] as string[] };
+    const take = (entry: string): void => {
+      if (entry.length <= 3) return;
+      const code = entry.slice(0, 2);
+      const name = entry.slice(3);
+      // Our own part folder and a Mac's note are not the repository's business: they are never "in the way".
+      if (code === '??' && (name.startsWith(PART_PREFIX) || name === '.DS_Store')) return;
+      const kind = code === ' D' ? 'missing' : 'other';
+      look[kind] += 1;
+      const names = kind === 'missing' ? look.missingNames : look.otherNames;
+      if (names.length < NAMED) names.push(name);
+    };
+    const reading = (async (): Promise<void> => {
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      let rest = '';
+      for (;;) {
+        const chunk = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+        if (chunk.done) break;
+        const pieces = (rest + decoder.decode(chunk.value, { stream: true })).split('\0');
+        rest = pieces.pop() ?? '';
+        for (const piece of pieces) take(piece);
+      }
+      take(rest);
+    })();
+    const draining = (async (): Promise<void> => {
+      const reader = child.stderr.getReader();
+      while (!(await reader.read().catch(() => ({ done: true }))).done) {
+        /* nothing of git's own words is kept */
+      }
+    })();
+    const [code] = await Promise.all([child.exited, reading, draining]);
+    return code === 0 ? look : undefined;
   }
 }

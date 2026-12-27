@@ -57,6 +57,12 @@ interface Options {
   keyFails?: boolean;
   free?: number;
   githubNow?: Record<number, { owner: string; name: string } | 404>;
+  /** GitHub ANSWERS a status (as the real api does) instead of a repository. */
+  githubStatus?: Record<number, { status: number; headers?: Record<string, string> }>;
+  /** Registered projects' repository rows (the home project lists everything below the home). */
+  rows?: { path: string; remote: string }[];
+  /** Another registered project (the home project, say) holding repository rows. */
+  others?: { id: string; name: string; path: string; repos: { path: string; remote: string }[] }[];
   folder?: string;
 }
 
@@ -68,7 +74,14 @@ function world(options: Options = {}) {
     [BEN, account(BEN, 'ben')],
   ]);
   const list = options.repos ?? [repo(1, 'timetable'), repo(2, 'garden')];
-  const project = { id: PROJECT, name: 'work', path: folder, accounts: options.accounts, repos: [], extraRepos: [] };
+  const project = {
+    id: PROJECT,
+    name: 'work',
+    path: folder,
+    accounts: options.accounts,
+    repos: options.rows ?? [],
+    extraRepos: [],
+  };
   const linked: string[][] = [];
   const adopted: { path: string; account?: string }[] = [];
   const keyCalls: string[] = [];
@@ -99,6 +112,9 @@ function world(options: Options = {}) {
       find: async id => accounts.get(id),
       api: async (_id, call) => {
         const id = Number(call.path.split('/').pop());
+        const answered = options.githubStatus?.[id];
+        if (answered !== undefined)
+          return { status: answered.status, body: undefined, headers: answered.headers ?? {} };
         const now = options.githubNow?.[id];
         if (now === 404) throw new ApiError(404, 'not found', 'x');
         const found = now ?? list.find(each => each.id === id);
@@ -119,7 +135,7 @@ function world(options: Options = {}) {
     },
     projects: {
       find: async id => (id === PROJECT ? (project as never) : undefined),
-      list: async () => [project as never],
+      list: async () => [project as never, ...((options.others ?? []) as never[])],
       folderGate: async () => gate,
       setAccounts: async (_id, next) => {
         linked.push([...next]);
@@ -337,18 +353,112 @@ describe('a press', () => {
     expect(live.state).toBe('cancelled');
     expect(w.ran).toHaveLength(1);
   });
-  test("a cancel of another account's job is a 404", async () => {
+  test('any account the caller may use cancels any job of the project; an unknown job is a 404', async () => {
     const w = world();
     const answer = await w.press([1]);
-    await expect(w.service.cancel(BEN, answer.jobs[0]?.id ?? '')).rejects.toMatchObject({ status: 404 });
+    const job = await w.service.cancel(BEN, answer.jobs[0]?.id ?? '');
+    expect(['cancelled', 'here']).toContain(job.state);
+    await expect(w.service.cancel(BEN, '99999999-9999-4999-8999-999999999999')).rejects.toMatchObject({ status: 404 });
     await w.settled();
   });
-  test('after a restart the first read names part folders and deletes nothing; a second read does not repeat it', async () => {
+  test("GitHub's answered status is heard: 404 is gone, 401 stops the rest, a used-up limit says so with the time and blames nobody", async () => {
+    const gone = world({ githubStatus: { 1: { status: 404 } } });
+    await gone.press([1]);
+    expect((await gone.settled()).jobs[0]?.words).toContain('cannot see');
+    const refused = world({ repos: [repo(1, 'a'), repo(2, 'b')], githubStatus: { 1: { status: 401 } } });
+    await refused.press([1, 2]);
+    const stopped = await refused.settled();
+    expect(stopped.jobs.map(job => job.state)).toEqual(['not-copied', 'not-copied']);
+    expect(stopped.jobs[1]?.words).toBe(GIT_COPY_WORDS.restStopped('anna'));
+    expect(refused.ran).toEqual([]);
+    for (const status of [
+      { status: 429 },
+      { status: 403, headers: { rateLimitRemaining: '0', rateLimitReset: '1798000000' } },
+    ]) {
+      const limited = world({ githubStatus: { 1: status } });
+      await limited.press([1]);
+      const words = (await limited.settled()).jobs[0]?.words ?? '';
+      expect(words).toContain('limit');
+      expect(words).not.toContain('can no longer be used');
+    }
+  });
+  test('no row to copy = no link and no key', async () => {
+    const w = world({
+      repos: [repo(1, 'timetable')],
+      rows: [{ path: 'timetable', remote: 'https://github.com/octo-fake/timetable' }],
+    });
+    const answer = await w.press([1]);
+    expect(answer.jobs[0]).toMatchObject({ state: 'not-copied' });
+    expect(w.linked).toEqual([]);
+    expect(w.keyCalls).toEqual([]);
+  });
+  test('a repository that is on this computer says where it lies and is not copied', async () => {
+    const w = world({
+      folder: '/home/anna/other',
+      others: [
+        {
+          id: 'p2',
+          name: 'home',
+          path: '/home/anna',
+          repos: [{ path: 'dev/timetable', remote: 'https://github.com/octo-fake/timetable' }],
+        },
+      ],
+    });
+    const row = (await w.placement([1])).rows[0];
+    expect(row).toMatchObject({ why: 'on-computer', path: '/home/anna/dev/timetable' });
+    expect(row?.words).toContain('/home/anna/dev/timetable');
+  });
+  test('the same id waiting or being copied is not offered a second time', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(done => {
+      release = done;
+    });
+    const w = world({ ends: { timetable: async () => (await hold, { kind: 'here', path: '/x', words: 'here' }) } });
+    await w.press([1]);
+    expect((await w.placement([1])).rows[0]).toMatchObject({ why: 'in-project', words: 'It is being copied.' });
+    release();
+    await w.settled();
+  });
+  test('two accounts one after the other: the second press gets its name through the 409, nothing is copied under a name not shown', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(done => {
+      release = done;
+    });
+    const w = world({
+      repos: [repo(1, 'app', 'anna'), repo(2, 'app', 'ben')],
+      ends: { app: async () => (await hold, { kind: 'here', path: '/x', words: 'here' }) },
+    });
+    // the page asks for the second account BEFORE the first press runs: both say "app"
+    const shown = await w.service.placement(BEN, { project: PROJECT, ids: [2], alsoTicked: 1 }, w.outside);
+    expect(shown.rows[0]?.folderName).toBe('app');
+    await w.press([1], { alsoTicked: 1 });
+    const error = await w.service
+      .copy(BEN, { project: PROJECT, ids: [2], alsoTicked: 1, placement: shown }, w.outside)
+      .catch((e: unknown) => e);
+    expect((error as ApiError).status).toBe(409);
+    expect(JSON.stringify((error as ApiError).extra)).toContain('ben-app');
+    release();
+    await w.settled();
+    expect(w.ran.map(run => run.name)).toEqual(['app']);
+  });
+  test('capitals do not matter between the folder and the repository: Home-Manager goes straight into home-manager', async () => {
+    const w = world({ folder: '/home/anna/home-manager', repos: [repo(1, 'Home-Manager')] });
+    expect((await w.placement([1])).mode).toBe('straight-in');
+  });
+  test('the half-copied words are kept for every reader until a Try again', async () => {
+    const part = '.fy-copy-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const w = world({ names: [part] });
+    const first = await w.service.read(ANNA, PROJECT, w.outside);
+    const second = await w.service.read(BEN, PROJECT, w.outside);
+    expect(first.words).toContain(part);
+    expect(second.words).toContain(part);
+  });
+  test('after a restart the first read names part folders and deletes nothing; later reads keep saying it', async () => {
     const part = '.fy-copy-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const w = world({ names: [part, 'keep'] });
     const first = await w.service.read(ANNA, PROJECT, w.outside);
     expect(first.words).toContain(GIT_COPY_WORDS.halfCopied(`/home/anna/work/${part}`));
-    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).toBe('Nothing is being copied.');
+    expect((await w.service.read(ANNA, PROJECT, w.outside)).words).toContain('Try again starts new');
   });
   test('the answer is for the project, whichever account asked', async () => {
     const w = world();
