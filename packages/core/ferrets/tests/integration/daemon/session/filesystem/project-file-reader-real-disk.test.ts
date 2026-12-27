@@ -2,7 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type Redaction, type RedactionScope, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
+import {
+  type FencedPath,
+  type FerretId,
+  type Redaction,
+  type RedactionScope,
+  WORKTREE_GIT_READS,
+} from '@ferretry/kernel/contract';
+import { err, ok } from '@ferretry/std';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { platformRootPinner } from '../../../../../../kernel/host/adapters/pinned/index.ts';
 import { bunSpawn } from '../../../../../../kernel/host/adapters/process.ts';
@@ -229,15 +236,21 @@ describe('the read is bounded before the bytes are taken', () => {
   });
 });
 
-/** The reader with the REAL Git, started by the kernel's gate with exactly the reads this package's manifest declares. */
+/**
+ * The reader with the REAL Git, started by the kernel's gate with exactly the reads this package's manifest declares; `view` is a ferret's
+ * file view of the same folder, held through its `work` root.
+ */
 async function realGitWorld(readOnlySpawn: Parameters<typeof restrictSpawn>[6] = manifest.permissions.readOnlySpawn) {
   const w = await world();
   const pins = new PinRegistry(() => platformRootPinner());
   const roots = rootsPortFor(
     nodeFs(() => crypto.randomUUID()),
     { home: w.stateHome, plugin: 'ferrets', worktrees: `${w.stateHome}-w` },
-    ['imports'],
-    () => undefined,
+    ['imports', 'work'],
+    () => ({
+      folderOf: () => w.project as FencedPath,
+      check: (_ferret, path) => (path.startsWith(w.project) ? ok(path as FencedPath) : err('outside')),
+    }),
     { pins },
   );
   const spawn = restrictSpawn(
@@ -255,7 +268,13 @@ async function realGitWorld(readOnlySpawn: Parameters<typeof restrictSpawn>[6] =
     },
   });
   const read = projectFileReader({ roots, git, redaction, nowMs: () => Date.now(), home: () => w.home });
-  return { ...w, read };
+  const view = new SessionFilesystem(
+    new KernelSessionRootPinner(roots.root('work', { ferret: 'f1' as FerretId })),
+    git,
+    () => Date.now(),
+    w.home,
+  );
+  return { ...w, read, view };
 }
 
 async function asRepository(folder: string): Promise<void> {
@@ -291,5 +310,61 @@ describe('the real Git, through the reads the manifest declares', () => {
     const w = await realGitWorld(WORKTREE_GIT_READS);
     const readme = await w.read(w.project, 'README.md');
     expect([readme.ignored, readme.content]).toEqual([true, undefined]);
+  });
+
+  /** A project folder that is no repository, above two: `shop` (its own ignores) and `site`, which holds a third inside, `site/lib/kit`. */
+  async function aboveTwo() {
+    const w = await realGitWorld();
+    for (const name of ['shop', 'site', 'site/lib/kit']) {
+      const folder = join(w.project, name);
+      await mkdir(folder, { recursive: true });
+      await asRepository(folder);
+      await writeFile(join(folder, 'README.md'), `readme of ${name}`);
+      await writeFile(join(folder, 'DIARY.md'), 'kept closed');
+      await writeFile(join(folder, '.gitignore'), '*.log\nbuild/\nDIARY.md\n');
+    }
+    return w;
+  }
+
+  test('in a folder above its repositories each one keeps its own ignored files closed, in the project and in a ferret’s view', async () => {
+    const w = await aboveTwo();
+    for (const name of ['shop', 'site', 'site/lib/kit']) {
+      expect((await w.read(w.project, `${name}/README.md`)).content).toBe(`readme of ${name}`);
+      expect((await w.view.readFile(w.project, `${name}/README.md`)).content).toBe(`readme of ${name}`);
+      for (const closed of ['run.log', 'build/NOTES.md', 'DIARY.md']) {
+        const path = `${name}/${closed}`;
+        const read = await w.read(w.project, path);
+        const seen = await w.view.readFile(w.project, path, { ignoredMarkdown: true });
+        expect([path, read.ignored, read.content, read.rule]).toEqual([path, true, undefined, 'Git ignores it']);
+        expect([path, seen.ignored, seen.content]).toEqual([path, true, undefined]);
+      }
+    }
+    expect((await w.read(w.project, 'README.md')).content).toBe('readme');
+    const listed = await w.view.list(w.project, 'shop');
+    expect(listed.entries.filter(entry => entry.ignored === true).map(entry => entry.name)).toEqual([
+      'build',
+      'DIARY.md',
+      'run.log',
+    ]);
+    await expect(w.view.list(w.project, 'shop/build')).rejects.toMatchObject({ code: 'ignored' });
+  });
+
+  test('a repository that another one ignores as a whole stays closed', async () => {
+    const w = await aboveTwo();
+    await writeFile(join(w.project, 'site', '.gitignore'), 'lib/kit\n');
+    expect((await w.read(w.project, 'site/lib/kit/README.md')).content).toBeUndefined();
+    expect((await w.read(w.project, 'site/README.md')).content).toBe('readme of site');
+  });
+
+  test('a border that cannot be judged keeps its files closed: a .git Git does not know, and one that is a link', async () => {
+    const w = await realGitWorld();
+    await mkdir(join(w.project, 'src', '.git'));
+    const empty = await w.read(w.project, 'src/a.txt');
+    expect([empty.ignored, empty.content]).toEqual([true, undefined]);
+    await rm(join(w.project, 'src', '.git'), { recursive: true });
+    expect((await w.read(w.project, 'src/a.txt')).content).toBe('hello');
+    await symlink(w.outside, join(w.project, 'src', '.git'));
+    const linked = await w.read(w.project, 'src/a.txt');
+    expect([linked.ignored, linked.content]).toEqual([true, undefined]);
   });
 });
