@@ -11,7 +11,7 @@ const round = (rounds: number) =>
         { id: 'monday', label: 'Ship Monday' },
       ],
     },
-    agenda: { rounds: Array.from({ length: rounds }, () => ({})) },
+    rounds,
   }) as never;
 
 test("a pick on a ferret's item is a card under the id of the real delivery, with the daemon's own words", async () => {

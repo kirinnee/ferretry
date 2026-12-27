@@ -28,14 +28,14 @@ export interface EarlyAnswer {
 /** The card for a pick on `item`, or `undefined` for none (see above, and for a page with no SHA-256 or a failed one). */
 export const earlyAnswer = async (
   item: AnsweredItem,
-  round: Pick<AgendaRound, 'action' | 'agenda'>,
+  round: { readonly action: AgendaRound['action']; readonly rounds: number },
   reply: AgendaRoundReply,
   subtle?: Digester | null,
 ): Promise<EarlyAnswer | undefined> => {
   if (item.from === undefined || item.title === undefined || reply.type !== 'choice') return undefined;
   const sendId = await (subtle === undefined
-    ? answerSendId(item.id, round.agenda.rounds.length)
-    : answerSendId(item.id, round.agenda.rounds.length, subtle));
+    ? answerSendId(item.id, round.rounds)
+    : answerSendId(item.id, round.rounds, subtle));
   if (sendId === undefined) return undefined;
   const label =
     round.action.type === 'choice' ? round.action.options.find(each => each.id === reply.choice)?.label : undefined;

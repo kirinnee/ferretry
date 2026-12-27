@@ -36,6 +36,13 @@ import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
 import { AGENDA_ANSWER, MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
 
+/** What a press says of the round it answers: its etag, and (when the page holds them) the action and how many rounds the agenda has: the card's id is made from that number. */
+export interface RoundOfAPress {
+  readonly etag: string;
+  readonly action?: AgendaRound['action'] | undefined;
+  readonly agenda?: { readonly rounds?: readonly unknown[] | undefined } | undefined;
+}
+
 /** How an answer ended for the screen that gave it. */
 export type AnswerOutcome = 'sent' | 'maybe';
 
@@ -164,7 +171,7 @@ export class AgendaAnswers {
   reply(
     daemon: DaemonId,
     ask: Answered,
-    round: Pick<AgendaRound, 'etag'> & Partial<Pick<AgendaRound, 'action' | 'agenda'>>,
+    round: RoundOfAPress,
     reply: AgendaRoundReply,
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
@@ -178,14 +185,15 @@ export class AgendaAnswers {
   async #early(
     daemon: DaemonId,
     ask: Answered,
-    round: Partial<Pick<AgendaRound, 'action' | 'agenda'>>,
+    round: RoundOfAPress,
     reply: AgendaRoundReply,
     posted: Promise<PostedAnswer>,
   ): Promise<void> {
-    if (round.action === undefined || round.agenda === undefined || ask.title === undefined) return;
+    const rounds = round.agenda?.rounds;
+    if (round.action === undefined || rounds === undefined || ask.title === undefined) return;
     const card = await earlyAnswer(
       { id: ask.id, title: ask.title, from: ask.from },
-      { action: round.action, agenda: round.agenda },
+      { action: round.action, rounds: rounds.length },
       reply,
     ).catch((): undefined => undefined);
     if (card === undefined) return;

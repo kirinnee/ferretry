@@ -371,12 +371,15 @@ describe('the card of a press, before the daemon’s own', () => {
   test('a refusal takes the card away: the machine will not make one', async () => {
     clear();
     const t = await setup();
+    let stood = false;
+    const stop = earlySends.subscribe(() => (stood ||= earlySends.snapshot().length > 0));
     t.world.daemon.answer = { status: 409, code: 'closed', message: 'answered by someone else' };
     const posted = await t.answers.reply(D, row(1), round(1), { type: 'choice', choice: 'now' });
-    await flush();
-    expect(earlySends.snapshot()).toHaveLength(1);
     await posted.outcome.catch(() => undefined);
     await flush();
+    stop();
+    // It stood at the press, and the refusal took it away: no card stays for an answer that was not taken.
+    expect(stood).toBe(true);
     expect(earlySends.snapshot()).toEqual([]);
   });
 
@@ -387,8 +390,9 @@ describe('the card of a press, before the daemon’s own', () => {
     await t.answers.reply(D, row(2), round(1), { type: 'words', text: 'hello' });
     await flush();
     expect(earlySends.snapshot()).toEqual([]);
-    const t2 = await setup([row(3, { from: undefined })]);
-    await t2.answers.reply(D, row(3, { from: undefined }), round(1), { type: 'choice', choice: 'now' });
+    const noFerret = { ...row(3), from: undefined } as never;
+    const t2 = await setup([row(3)]);
+    await t2.answers.reply(D, noFerret, round(1), { type: 'choice', choice: 'now' });
     await flush();
     expect(earlySends.snapshot()).toEqual([]);
   });
