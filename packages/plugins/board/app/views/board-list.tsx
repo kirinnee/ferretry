@@ -199,7 +199,7 @@ export function BoardList({
                 <span className="fy-board-list__group-name">{group.title}</span>
                 <span className="fy-board-list__count" title={group.incomplete ? NOT_ALL_READ : undefined}>
                   {group.incomplete ? `${String(group.total)}+` : group.total}
-                  {group.incomplete ? <span className="sr-only"> or more. {NOT_ALL_READ}</span> : null}
+                  {group.incomplete ? <span className="sr-only"> {NOT_ALL_READ}</span> : null}
                 </span>
               </button>
             </h2>

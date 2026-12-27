@@ -168,7 +168,7 @@ describe('the List: one line a task, grouped by stage, folds', () => {
   const heads = (root: HTMLElement) =>
     [...root.querySelectorAll('.fy-board-list__fold')].map(
       node =>
-        `${node.querySelector('.fy-board-list__group-name')?.textContent}:${node.querySelector('.fy-board-list__count')?.textContent}`,
+        `${node.querySelector('.fy-board-list__group-name')?.textContent}:${node.querySelector('.fy-board-list__count')?.firstChild?.textContent}`,
     );
 
   it('holds a task of EVERY stage: what the board read is drawn or folded, never left out', async () => {
@@ -227,7 +227,8 @@ describe('the List: one line a task, grouped by stage, folds', () => {
       })),
     } as BoardModel;
     view = await mount(list(model));
-    expect(heads(view.container)).toEqual(['Waits for you:1', 'Spec:59']);
+    // The waiting group holds what was read, and Spec has a page to read: "1+", and Spec is its lane total less the one that moved.
+    expect(heads(view.container)).toEqual(['Waits for you:1+', 'Spec:59']);
   });
 
   it('Waits for you says "2+" while an open stage has a page to read, with the sentence for who asks; a read-through shows the plain number', async () => {
