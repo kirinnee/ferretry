@@ -11,6 +11,19 @@
 import { malformedSecretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { storedEnvironmentIssue } from '../../contract/index.ts';
 
+/**
+ * The sentence a text a person pasted AS A KEY breaks, or `undefined` when it may be filed: text that starts like a reference
+ * (`${…`) or is only the name of a secret the Vault holds is a mistake, never a key, and filing it would replace the good key
+ * under that name. The text is judged and dropped; the sentence never carries it.
+ */
+export function keyTextIssue(text: string, held: ReadonlySet<string>): string | undefined {
+  const typed = text.trim();
+  if (typed.startsWith('${'))
+    return 'That is written like a reference to a saved secret, not a key. Paste the key itself.';
+  if (held.has(typed)) return `${typed} is the name of a saved secret, not a key. Paste the key itself.`;
+  return undefined;
+}
+
 /** Whether a secret slot's text is empty or a reference the daemon would accept: the only text shown as plain text. */
 export function isSecretReference(name: string, value: string): boolean {
   const text = value.trim();

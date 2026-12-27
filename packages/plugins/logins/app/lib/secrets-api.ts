@@ -74,6 +74,25 @@ export async function saveSecret(
   }
 }
 
+/**
+ * Files a key of an endpoint of the person's own under a name no other endpoint holds: `base` when the Vault has none, else the
+ * first free `base_2`, `base_3`…. A name taken in the same moment (saved from another device after the list was read) is never
+ * reused, never asked about, and never replaced: the next free one is tried. Answers the name the key went under.
+ */
+export async function saveUnderFreeName(
+  client: LoginsClient,
+  base: string,
+  value: string,
+  held: ReadonlySet<string>,
+): Promise<string> {
+  const seen = new Set(held);
+  for (;;) {
+    const name = seen.has(base) ? freeVaultName(base, seen) : base;
+    if ((await saveSecret(client, name, value)) === 'saved') return name;
+    seen.add(name);
+  }
+}
+
 /** The first name `NAME_2`, `NAME_3`… the Vault does not hold: a second endpoint's key must not share the first one's. */
 export const freeVaultName = (base: string, held: ReadonlySet<string>): string => {
   for (let n = 2; ; n += 1) if (!held.has(`${base}_${String(n)}`)) return `${base}_${String(n)}`;

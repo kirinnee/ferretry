@@ -668,9 +668,11 @@ describe('the tile', () => {
     await press(c.querySelector('[data-quick-key-more]'), 'More fields…');
     expect(c.querySelector('[data-quick-key-form]')).toBeNull();
     const fields = Array.from(c.querySelectorAll<HTMLInputElement>('[data-add-login-form="zai-glm"] input'));
+    // The address, the slot's reference, the key field, the timeout, the nickname.
     expect(fields.map(field => field.value)).toEqual([
       'https://api.z.ai/api/anthropic',
       `\${secret:ZAI_API_KEY}`,
+      '',
       '',
       '',
     ]);

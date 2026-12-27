@@ -18,7 +18,8 @@ import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { readLogins } from '../lib/logins-api.ts';
 import { type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
-import { freeVaultName, heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
+import { keyTextIssue } from '../lib/secret-slot.ts';
+import { heldSecretNames, saveSecret, saveUnderFreeName } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
 import { usableHarnesses } from './provider-grid.tsx';
 
@@ -258,9 +259,28 @@ export function QuickKeyForm({
       changes.refuse(refusalSentence(error));
       return;
     }
+    const issue = keyTextIssue(field.read(), held);
+    if (issue !== undefined) {
+      changes.refuse(issue);
+      return;
+    }
+    if (addresses.length > 0) {
+      // Another endpoint's key must not be taken or replaced by this one: its own name, no question, even when the name is
+      // taken in the same moment from another device.
+      let vaultName: string;
+      try {
+        vaultName = await saveUnderFreeName(client, baseName, field.read(), held);
+      } catch (error) {
+        changes.refuse(refusalSentence(error));
+        return;
+      }
+      field.clear();
+      setName(vaultName);
+      setFiled(true);
+      await addLogin(vaultName);
+      return;
+    }
     if (held.has(baseName)) {
-      // Another endpoint's key must not be taken or replaced by this one: its own name, no question.
-      if (addresses.length > 0) return await fileAndAdd('new', freeVaultName(baseName, held));
       setAsking(true);
       return;
     }
@@ -277,7 +297,7 @@ export function QuickKeyForm({
             autoComplete="off"
             spellCheck={false}
             inputMode="url"
-            disabled={filed || asking || saving}
+            disabled={saving}
             value={typed[address.name] ?? ''}
             onChange={event => {
               changes.clear();

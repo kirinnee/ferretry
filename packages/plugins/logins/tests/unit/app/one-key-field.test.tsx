@@ -222,7 +222,13 @@ describe('the one key reaches every variable', () => {
 });
 
 describe('an endpoint of their own: an Address and a Key, and nothing else', () => {
-  const mountOwn = async (maker: ProviderPresetView, held: readonly string[], calls: Call[], added: string[]) => {
+  const mountOwn = async (
+    maker: ProviderPresetView,
+    held: readonly string[],
+    calls: Call[],
+    added: string[],
+    answers: { readonly filed?: unknown; readonly stage?: unknown } = {},
+  ) => {
     const client = scripted(
       {
         [LIST]: loginList(login()),
@@ -237,8 +243,8 @@ describe('an endpoint of their own: an Address and a Key, and nothing else', () 
           })),
           references: [],
         },
-        [FILE]: { name: 'x' },
-        [STAGE]: staged,
+        [FILE]: answers.filed ?? { name: 'x' },
+        [STAGE]: answers.stage ?? staged,
         [APPLY]: { outcome: 'applied' },
       },
       calls,
@@ -301,6 +307,74 @@ describe('an endpoint of their own: an Address and a Key, and nothing else', () 
     ]);
     expect(stagedEnv(calls).ANTHROPIC_AUTH_TOKEN).toBe(`\${secret:GATEWAY_API_KEY_2}`);
     await view.unmount();
+  });
+
+  it('lets the person put the address right after a refused add, and files the key only once', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    let refuse = true;
+    const view = await mountOwn(preset('custom-gateway'), [], calls, added, {
+      stage: () => (refuse ? new Error('refused for now') : staged),
+    });
+    const c = view.container;
+    await typeAddress(view, 'https://gw.example.test/?key=oops');
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
+    const address = must(c.querySelector<HTMLInputElement>('[data-quick-key-address] input'), 'the address');
+    expect(address.disabled).toBe(false);
+    refuse = false;
+    await typeAddress(view, 'https://gw.example.test');
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add again');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    expect(calls.filter(call => call.route === FILE)).toHaveLength(1);
+    expect(stagedEnv(calls).ANTHROPIC_BASE_URL).toBe('https://gw.example.test');
+    await view.unmount();
+  });
+
+  it('takes the next free name when another device took the name in the same moment, with no question', async () => {
+    const calls: Call[] = [];
+    const added: string[] = [];
+    let first = true;
+    const view = await mountOwn(preset('custom-gateway'), [], calls, added, {
+      filed: () => {
+        if (!first) return { name: 'GATEWAY_API_KEY_2' };
+        first = false;
+        return Object.assign(new Error('exists'), { status: 409, code: 'secret_exists' });
+      },
+    });
+    const c = view.container;
+    await typeAddress(view, 'https://gw.example.test');
+    await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), KEY);
+    await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+    await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+    await until(() => added.length > 0, 'the login to be added');
+    expect(c.querySelector('[data-quick-key-held]')).toBeNull();
+    expect(calls.filter(call => call.route === FILE).map(call => (call.body as { name: string }).name)).toEqual([
+      'GATEWAY_API_KEY',
+      'GATEWAY_API_KEY_2',
+    ]);
+    expect(stagedEnv(calls).ANTHROPIC_AUTH_TOKEN).toBe(`\${secret:GATEWAY_API_KEY_2}`);
+    await view.unmount();
+  });
+
+  it('refuses a key that is a reference or the name of a saved secret, and files and replaces nothing', async () => {
+    for (const wrong of ['GATEWAY_API_KEY', '${secret:lower_case}']) {
+      const calls: Call[] = [];
+      const added: string[] = [];
+      const view = await mountOwn(preset('custom-gateway'), ['GATEWAY_API_KEY'], calls, added);
+      const c = view.container;
+      await typeAddress(view, 'https://gw.example.test');
+      await typeInto(must(c.querySelector<HTMLInputElement>('[data-quick-key-input]'), 'the key field'), wrong);
+      await until(() => !(c.querySelector('[data-change-submit]') as HTMLButtonElement).disabled, 'Add');
+      await interact(() => (c.querySelector('[data-change-submit]') as HTMLButtonElement).click());
+      await until(() => c.querySelector('[data-change-refusal]') !== null, 'the refusal');
+      expect(calls.filter(call => call.route === FILE || call.route === STAGE)).toHaveLength(0);
+      expect(added).toHaveLength(0);
+      await view.unmount();
+    }
   });
 
   it('LiteLLM shows its own address as the start of the field, and Azure asks for a resource name', async () => {
