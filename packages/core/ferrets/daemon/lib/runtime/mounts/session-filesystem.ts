@@ -355,6 +355,16 @@ async function fileResponse(
   agent: boolean,
   known?: string,
 ): Promise<ApiResponse> {
+  return jsonResponse(await fileAnswer(view, scope, agent, known));
+}
+
+/** The answer of {@link fileResponse} as a value, so a caller that is not a route (the project reader) reads the SAME one. */
+async function fileAnswer(
+  view: FsFileView,
+  scope: RedactionScope,
+  agent: boolean,
+  known?: string,
+): Promise<Readonly<Record<string, unknown>>> {
   const text = view.content === undefined ? undefined : await redactedFile(view.content, scope);
   const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
   const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
@@ -375,15 +385,38 @@ async function fileResponse(
     (await holdsPrivateValue(Buffer.from(view.content, 'utf8'), scope, redacted));
   // `known`: the read above ran IN FULL (fence, grants, the secret check, the vault). Only now, for a file that is not masked
   // and still has the version the caller holds, the text is left out. A masked file never answers with a version.
-  if (known !== undefined && !masked && version === known) return jsonResponse({ unchanged: true, version });
-  return jsonResponse({
+  if (known !== undefined && !masked && version === known) return { unchanged: true, version };
+  return {
     ...served,
     ...(masked ? { readOnly: 'masked' } : readOnly === undefined ? {} : { readOnly }),
     ...(masked || version === undefined ? {} : { version }),
     ...(content === undefined ? {} : { content }),
     ...(base64 === undefined ? {} : { base64 }),
     ...(redacted ? { redacted: true } : {}),
-  });
+  };
+}
+
+/**
+ * A PERSON's read of one file below a folder that is NOT a ferret's (a registered project's folder), for Projects' file
+ * reader (`FerretsApi.readProjectFileAsPerson`). It is the `fs/file` read with the person's half only: the same service
+ * call (no fence, so the person's own gates) and the SAME answer ({@link fileAnswer}: secret values masked, a file that
+ * holds one withheld, flag-only views for denied, ignored, too-large and binary files). It never asks for the edit offer,
+ * so the answer has no version and no `readOnly`, and nothing here can write. A vault that cannot open serves no bytes.
+ */
+export async function readFileAsPerson(
+  filesystem: Pick<SessionFilesystem, 'readFile'>,
+  redaction: Pick<Redaction, 'read'>,
+  folder: string,
+  target: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
+  try {
+    view = await filesystem.readFile(folder, target, {});
+  } catch (error) {
+    return refuse(error);
+  }
+  if (view.content === undefined && view.base64 === undefined) return { ...view };
+  return await redaction.read(async scope => await fileAnswer(view, scope, false));
 }
 
 /**
