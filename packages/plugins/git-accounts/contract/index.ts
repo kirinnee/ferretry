@@ -11,6 +11,7 @@ export * from './backup.ts';
 export * from './files.ts';
 export * from './gh.ts';
 export * from './gh-acts.ts';
+export * from './gh-page.ts';
 export * from './gh-settings.ts';
 export * from './known-hosts.ts';
 export * from './merge.ts';
