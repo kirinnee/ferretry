@@ -7663,6 +7663,7 @@ int	3.0	packages/plugins/proxies/tests/integration/forwarder.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/proxies.test.ts
 int	0.0	packages/plugins/proxies/tests/integration/worker-approval.test.ts
 int	0.4	packages/plugins/pulls/tests/integration/app/pr-page.visual.test.ts
+int	2.5	packages/plugins/pulls/tests/integration/app/project-ci.visual.test.ts
 int	0.5	packages/plugins/pulls/tests/integration/app/pulls-list.visual.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/branch-pulls-loopback.test.ts
 int	0.0	packages/plugins/pulls/tests/integration/cache-disk.test.ts
