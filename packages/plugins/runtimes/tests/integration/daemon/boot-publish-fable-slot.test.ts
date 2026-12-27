@@ -35,5 +35,13 @@ test('an old launcher script with no fable line has it after the daemon starts, 
   await it.begin();
   await it.pass(3_000);
 
-  for (const [name, text] of Object.entries(old)) expect(await it.wrapper(name)).toBe(text);
+  // The script has its fable line again, and it names the model of the opus line beside it. (The rest of the script may differ:
+  // the restart reads the release's own list, which is not the one the first publish used.)
+  for (const name of Object.keys(old)) {
+    const text = await it.wrapper(name);
+    expect(text).toMatch(FABLE);
+    const opus = /^export ANTHROPIC_DEFAULT_OPUS_MODEL='([^']+)'$/mu.exec(text)?.[1];
+    expect(opus).toBeDefined();
+    expect(text).toContain(`export ANTHROPIC_DEFAULT_FABLE_MODEL='${opus}'`);
+  }
 });

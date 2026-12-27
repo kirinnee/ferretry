@@ -103,6 +103,7 @@ packages/plugins/runtimes/tests/unit/contract/no-composed-names.test.ts
 packages/plugins/runtimes/tests/unit/daemon/composed-daemon.test.ts
 packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts
 packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
+packages/plugins/runtimes/tests/unit/lib/fable-slot.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/harness-dialog.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/pane.test.ts
 packages/plugins/terminals/tests/unit/daemon/tmux/permission-prompt.test.ts
