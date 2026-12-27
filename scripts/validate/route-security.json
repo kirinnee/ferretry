@@ -10032,6 +10032,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/projects/folder-repos",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "filesystem",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "filesystem",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/projects/folders",
       "minimum": "operator",
       "caller": "person",

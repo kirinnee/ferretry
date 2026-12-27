@@ -236,7 +236,7 @@ describe('folderRepos: one rule for "whose is it" (the resolver’s common direc
 
 describe('realFolder', () => {
   const browser = (map: Record<string, string>) => ({
-    realPaths: async (paths: readonly string[]) => paths.map(path => map[path]),
+    realPaths: async (paths: readonly string[]) => paths.map(path => map[path] ?? path),
   });
   it('resolves a link higher up', async () => {
     expect(await realFolder(browser({ '/home/anna/link/shop': '/data/work/shop' }), '/home/anna/link/shop')).toBe(
