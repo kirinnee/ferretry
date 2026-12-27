@@ -454,10 +454,7 @@
     --sbar-pinned: 0;
     --w-room: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
   }
-  /* A row with the number's own link keeps the room for both buttons all the time, as a pinned row does: the link lies at the end of the title,
-     and a mouse over the row must never find the pin or the menu under it (the buttons would lie over the title's last stretch). */
-  .fy-sbar__line:has(> .fy-sbar__pin[aria-pressed='true']),
-  .fy-sbar__line:has(> .fy-sbar__number-link) {
+  .fy-sbar__line:has(> .fy-sbar__pin[aria-pressed='true']) {
     --sbar-pinned: 1;
   }
   /* A folder that would cut the title is not drawn in the row (use-dir-cut.ts measures it); it stays in the row's tooltip. */
@@ -480,9 +477,7 @@
   .fy-sbar__line:has(:focus-visible) > .fy-sbar__pin {
     opacity: 1;
   }
-  .fy-sbar__line:is(:hover, :has(:focus-visible)):not(:has(> .fy-sbar__pin[aria-pressed='true'])):not(
-      :has(> .fy-sbar__number-link)
-    )
+  .fy-sbar__line:is(:hover, :has(:focus-visible)):not(:has(> .fy-sbar__pin[aria-pressed='true']))
     > .fy-sbar__session
     .fy-sbar__title {
     mask-image: linear-gradient(
@@ -671,11 +666,9 @@
 [data-sbar-density='minimal'] .fy-sbar__detail {
   display: none;
 }
-
 /* THE NUMBER'S OWN LINK: a press target over the count badge (the badge is drawn inside the row's link, and a link must not stand inside a link).
    At least the control floor (24px on a wide screen, 44px under a finger), centred on the badge, so the title is no shorter and the row no higher;
-   it is a sibling before the sub-ferret chevron, the pin and the menu, which lie at the line's right end and are never under it. A sign on hover and
-   on keyboard focus that it is a target of its own. */
+   it is a sibling before the sub-ferret chevron, the pin and the menu. A sign on hover and on keyboard focus that it is a target of its own. */
 .fy-sbar__number-link {
   position: absolute;
   z-index: 1;
@@ -693,4 +686,56 @@
 .fy-sbar__number-link:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent));
   outline-offset: 1px;
+}
+/* WITH A MOUSE the number stands at the row's END, always in the same place (before the sub-ferrets' chevron, when there is one), so the numbers
+   of a list stand under each other and a press never finds the number moved: it never moves, never fades, and nothing lies over it. Its place is
+   as wide as the number needs (24px at least, three glyphs more). On hover the pin and the menu come LEFT of it, over the title's last stretch
+   (which fades as before); a pinned row keeps the room for its buttons as before, also left of the number. A row without a number is as it was.
+   Under a finger nothing changes: the number stays in the title line and the buttons have their room all the time. */
+@media (hover: hover) and (pointer: fine) {
+  .fy-sbar__line {
+    --sbar-number: 0;
+    --w-number: 28px;
+  }
+  .fy-sbar__line:has(> .fy-sbar__session[data-sbar-needs-you]) {
+    --sbar-number: 1;
+  }
+  .fy-sbar__line:has(> .fy-sbar__session [data-sbar-digits='2']) {
+    --w-number: 32px;
+  }
+  .fy-sbar__line:has(> .fy-sbar__session [data-sbar-digits='3']) {
+    --w-number: 40px;
+  }
+  .fy-sbar__line > .fy-sbar__session {
+    padding-right: calc(
+      var(--sbar-branch) *
+      var(--w-branch) +
+      var(--sbar-number) *
+      var(--w-number) +
+      var(--sbar-pinned) *
+      var(--w-room) +
+      2px
+    );
+  }
+  .fy-sbar__line > .fy-sbar__session .fy-sbar__unread {
+    position: absolute;
+    top: 50%;
+    right: calc(var(--sbar-branch) * var(--w-branch) + 4px);
+    min-width: calc(var(--w-number) - 8px);
+    transform: translateY(-50%);
+  }
+  .fy-sbar__more {
+    right: calc(var(--sbar-branch) * var(--w-branch) + var(--sbar-number) * var(--w-number) + 2px);
+  }
+  .fy-sbar__pin {
+    right: calc(
+      var(--sbar-branch) *
+      var(--w-branch) +
+      var(--sbar-number) *
+      var(--w-number) +
+      var(--sbar-more) *
+      var(--w-more) +
+      2px
+    );
+  }
 }
