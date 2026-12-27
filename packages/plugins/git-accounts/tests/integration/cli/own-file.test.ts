@@ -39,5 +39,7 @@ test('on a real disk: the checkout’s own file and a draft, but no link in it t
   // A home that is a checkout, or lies in one, known to the shell by a link's name while the ferret stands on the real path.
   await symlink(join(root, 'app/docs'), join(root, 'me'));
   for (const home of ['way-in', 'me']) expect(await own('app/docs/notes.md', 'app', home), home).toBe(false);
-  expect(await own('app/docs/notes.md', 'app', 'nowhere')).toBe(true);
+  // An ordinary checkout below the home folder, that one under either name, and a home that is not there.
+  await symlink(root, join(root, 'home/all'));
+  for (const home of ['.', 'home/all', 'nowhere']) expect(await own('app/docs/notes.md', 'app', home), home).toBe(true);
 });
