@@ -132,7 +132,7 @@ describe('the control', () => {
     await openChanges(root);
     const part = root.querySelector('[data-change="where-we-are"]') as HTMLElement;
     expect(part.querySelector('.fy-changes__label')?.textContent).toBe('Where we are');
-    expect(part.querySelector('.fy-changes__same')?.textContent).toBe('2 unchanged blocks');
+    expect(part.querySelector('.fy-changes__same'), 'no count of unchanged blocks is drawn').toBeNull();
     expect(part.querySelector('[data-side="before"]')?.textContent).toContain('Third.');
     expect(part.querySelector('[data-side="after"]')?.textContent).toContain('Third, rewritten.');
   });
