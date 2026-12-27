@@ -59,6 +59,7 @@ import {
   giveBack,
   type HeldDeps,
   placeBehind,
+  placeForDesk,
   SAID,
   withoutPrompt,
   WORK_UPDATES,
@@ -797,14 +798,12 @@ export class AcpRunner implements Runner, AcpApi {
     return {
       // The old way keeps no run file: a step is its record.
       // A held run: the records of the event and the new line of questions are ONE commit; a rejection means nothing was committed.
-      step: async (event, line) => {
+      step: async (event, line, own) => {
         const now = live();
         if (event !== undefined) this.#record(now, event);
         if (now.steps === undefined) return;
-        // A question inside a line: the place behind that line goes in the SAME commit, never a later one (a kill between two would read
-        // a message again from its first word).
-        const inLine = now.keeper?.current;
-        const place = inLine === undefined ? undefined : placeBehind(now, inLine);
+        // The place goes with the commit by what the line in hand is (see `placeForDesk`), never a place behind a question with no card yet.
+        const place = placeForDesk(now, own === true);
         now.steps.change(run => ({ ...run, asks: line.all(), ...(place === undefined ? {} : { place }) }));
         await now.steps.commit();
       },

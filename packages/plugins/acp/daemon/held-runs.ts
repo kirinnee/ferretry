@@ -23,8 +23,8 @@ export const BIG_PROMPT_BYTES = 4096;
 /** How long a joined agent may show no sign of a prompt the old daemon had open before that is said. */
 export const SIGN_WAIT_MS = 30_000;
 /** An agent of another format is ended once its output has been still this long, or, with a question open, after the second. */
-export const OTHER_FORMAT_QUIET_MS = 2_000;
-export const OTHER_FORMAT_ASK_MS = 10 * 60 * 1000;
+const OTHER_FORMAT_QUIET_MS = 2_000;
+const OTHER_FORMAT_ASK_MS = 10 * 60 * 1000;
 
 /** Fixed words, said in the chat when a held agent had to be ended at the join; no value of any kind is in them. */
 export const SAID = {
@@ -168,7 +168,7 @@ export function liveOfRun(
 }
 
 /** The prompts that wait, together: what the run file may hold of them (more is `busy`, as with a full queue). */
-export const MAX_QUEUE_BYTES = 4 * 1024 * 1024;
+const MAX_QUEUE_BYTES = 4 * 1024 * 1024;
 
 /** Whether `text` fits behind the prompts already waiting. */
 export const queueHasRoom = (queue: readonly string[], text: string): boolean =>
@@ -200,7 +200,7 @@ export class LazyJournals implements RunJournals {
 }
 
 /** The disk the holder's output takes is given back in batches of about this much, and at rest (only up to what is settled). */
-export const ERASE_EVERY_BYTES = 1024 * 1024;
+const ERASE_EVERY_BYTES = 1024 * 1024;
 
 /** The updates that are the agent at work: only these are a sign that it has read a prompt (the rest it says by itself, at any time). */
 export const WORK_UPDATES: ReadonlySet<string> = new Set([
@@ -236,4 +236,22 @@ export function giveBack(live: Live, erased: WeakMap<Live, number>): void {
       if (!result.ok) erased.set(live, from);
     })
     .catch(() => erased.set(live, from));
+}
+
+/**
+ * The place a commit of the question desk carries. By what the line in hand is, not by who commits: a commit made for the line itself
+ * (`own`: the request, a word of its tool) goes with the place behind it; a commit from outside (a tap, a Stop) while a QUESTION is in
+ * hand goes with the end of the last line handled whole, so the question that has no card yet is read again; while another line is in
+ * hand it is that line's place; with no line in hand the place moves to the end of the last line once no text is left merging.
+ */
+export function placeForDesk(live: Live, own: boolean): number | undefined {
+  const keeper = live.keeper;
+  if (keeper === undefined) return undefined;
+  const current = keeper.current;
+  if (current !== undefined) {
+    if (own) return placeBehind(live, current);
+    if (!keeper.currentRequest) return placeBehind(live, current);
+  }
+  // A question in hand (from outside) or no line in hand: the end of the last line handled whole once no text is left merging, else as it was.
+  return live.view.merging === undefined ? keeper.readTo : undefined;
 }

@@ -46,7 +46,7 @@ export interface FreshDaemon {
 }
 
 /** How a daemon is taken down and what comes up in its place. */
-export interface RestartOptions {
+interface RestartOptions {
   /** `SIGKILL` gives the daemon no time to let go of anything (default `SIGTERM`, the polite stop). */
   readonly signal?: 'SIGTERM' | 'SIGKILL';
   /** The executable of a SECOND BUILD that starts in its place on the same home (a copy named `fyd` with its `fy` beside it); the folder's old build stays on PATH. */

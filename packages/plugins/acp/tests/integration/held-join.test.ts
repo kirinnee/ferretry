@@ -456,3 +456,40 @@ describe('an answer that was not written is not given', () => {
     expect(journals.steps.every(step => step.run.place >= 0)).toBe(true);
   });
 });
+
+describe('a commit made from outside the line in hand', () => {
+  test('a tap while the agent goes on writing: the text is in the chat once, even if the daemon dies right after the tap', async () => {
+    const { w, journals } = await open();
+    const handle = await started(w, {
+      prompts: [
+        [
+          { permission: asking('t1'), proceed: true },
+          { update: text('more words') },
+          { wait: 3_000 },
+          { end: 'end_turn' },
+        ],
+      ],
+    });
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const card = (await w.runner.look(handle))?.request as { id: string };
+    expect(await w.runner.answerRequest?.(handle, card.id, { kind: 'choice', number: 1 })).toBe('answered');
+    await until(() => said(journals).includes('more words'));
+    const at = journals.steps.findIndex(step =>
+      step.records.some(record => record.kind === 'assistant' && record.text === 'more words'),
+    );
+    const kept = journals.steps.slice(0, at + 1);
+    await w.runner.shutdown();
+    // The disk as it was right after the commit that closed the text: nothing after it.
+    journals.runs.set(FERRET, (kept.at(-1) as (typeof kept)[number]).run);
+    journals.chat.set(
+      FERRET,
+      kept.flatMap(step => [...step.records]),
+    );
+    const next = w.restarted();
+    next.boot();
+    expect(await next.attach(handle, undefined, undefined, FERRET)).toMatchObject({ ok: true });
+    await until(async () => (await next.look(handle))?.atPrompt === true);
+    expect(said(journals).filter(words => words === 'more words')).toHaveLength(1);
+  });
+});

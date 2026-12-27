@@ -23,7 +23,7 @@ export const MAX_ASKS = MAX_SAVED_ASKS;
 const MAX_QUESTION = 300;
 
 /** One question as the run file stores it is at most this long: more would make the file refuse the whole run, so the question is refused instead. */
-export const MAX_SAVED_ASK_BYTES = 64 * 1024;
+const MAX_SAVED_ASK_BYTES = 64 * 1024;
 
 /**
  * Whether a question fits the run file's stored form (ids, labels and counts within its limits, and its whole size): one that does not

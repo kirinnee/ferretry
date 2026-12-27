@@ -19,7 +19,7 @@ import type { TranscriptFiles } from './transcripts.ts';
 /** The pauses between tries of a step the disk refused; the last one repeats. */
 const RETRY_DELAYS_MS: readonly number[] = [250, 1_000, 4_000, 15_000, 30_000];
 
-export interface RunJournalRetry {
+interface RunJournalRetry {
   /** The daemon's timer; absent: the clock's own. */
   readonly after?: (ms: number, run: () => void) => Cancel;
   readonly delaysMs?: readonly number[];

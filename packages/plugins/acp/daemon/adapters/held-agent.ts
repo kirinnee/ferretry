@@ -19,7 +19,7 @@ import {
 import type { AgentPeer, ChildEvents, Deadlines, RpcFailure } from './child.ts';
 
 /** One daemon life owns the numbers `life * LIFE_SIZE + 1` and up as its JSON-RPC ids: an answer below it is an earlier life's. */
-export const LIFE_SIZE = 1_000_000;
+const LIFE_SIZE = 1_000_000;
 
 /** A request of ours: the agent's answer, or why there is none. */
 type Answer = Result<unknown, RpcFailure>;
@@ -139,6 +139,8 @@ export class HeldAgentChild implements AgentPeer {
   #begin: ((line: HeldLine) => void) | undefined;
   /** The line being handled now (read, not yet settled), if any. */
   current: HeldLine | undefined;
+  /** The line in hand is a request of the agent (a question): its commit and the place behind it are the desk's own. */
+  currentRequest = false;
   #gate: Promise<void> = Promise.resolve();
   #release: () => void = () => undefined;
   #dispatchedEnd: number;
@@ -326,6 +328,7 @@ export class HeldAgentChild implements AgentPeer {
           const frame = decodeFrame(text);
           if (!frame.ok) this.#fault(frame.error);
           else {
+            this.currentRequest = kindOf(frame.value) === 'request';
             const handled = this.#dispatch(frame.value);
             if (!handled.known) this.#fault('unknown_response');
             wait = handled.wait;
@@ -337,6 +340,7 @@ export class HeldAgentChild implements AgentPeer {
         this.#dispatchedEnd = record.offset;
         await this.#after?.(line);
         this.current = undefined;
+        this.currentRequest = false;
       }
     } catch {
       // A reader that cannot go on (erased bytes, a refused commit) stops reading; the agent itself is not touched here.
