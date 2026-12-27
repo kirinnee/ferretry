@@ -2828,9 +2828,10 @@ function rootHandle(setup: HandleSetup): RootHandle {
             const asideAt =
               made.folder.entryPath(setAsideName(leaf)) ??
               (await entry(placed.scope, made.folder, made.real, setAsideName(leaf)));
+            const renewed = existing;
             const moved = await moveAsideRenewed({
               fs,
-              found: existing,
+              found: renewed,
               leafAt,
               asideAt,
               uid: setup.daemonUid,

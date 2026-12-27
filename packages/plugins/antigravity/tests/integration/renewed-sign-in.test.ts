@@ -16,7 +16,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { antigravityHomes } from '../../daemon/lib/home.ts';
@@ -28,6 +28,7 @@ const TOKEN = 'antigravity-oauth-token-unified';
 const TOKEN_AT = `home/.gemini/antigravity-cli/${TOKEN}`;
 const ONBOARDING_AT = 'home/.gemini/antigravity-cli/cache/onboarding.json';
 const ASIDE = `.${TOKEN}.set-aside`;
+const SECOND = 'second-ferret' as FerretId;
 const FOREIGN =
   "Antigravity's sign-in in this ferret's home is not what Ferretry expects, so the ferret was not started. Nothing was changed. Start a new Antigravity ferret; this one's chat stays.";
 const parents: string[] = [];
@@ -83,7 +84,7 @@ async function world(processTable?: Table) {
   })();
   const ownerBefore = await stat(ownerFile);
   /** One start of a ferret: a fresh sign-in is shared, then prepareHome, as every start and revive does. */
-  const start = async (ferret = base.ferret, onboarding = false): Promise<Outcome> => {
+  const start = async (ferret: FerretId = base.ferret, onboarding = false): Promise<Outcome> => {
     const spec = { ...base, ferret, home: await current.homes.homeFor(ferret) };
     const credential = await current.logins.shareCredential({
       host: 'antigravity',
@@ -110,11 +111,11 @@ async function world(processTable?: Table) {
       return { ok: false, message: error instanceof Error ? error.message : String(error) };
     }
   };
-  const root = (ferret = base.ferret) => current.receiver.root('agent-homes', { ferret, subfolder: ferret });
-  const place = (ferret = base.ferret, path = TOKEN_AT) => at(root(ferret), path);
+  const root = (ferret: FerretId = base.ferret) => current.receiver.root('agent-homes', { ferret, subfolder: ferret });
+  const place = (ferret: FerretId = base.ferret, path = TOKEN_AT) => at(root(ferret), path);
   /** agy 1.5.32 at its start: its own file by tmp + rename, owner and mode its own (0600). Made-up words. */
   const agyRenews = async (
-    ferret = base.ferret,
+    ferret: FerretId = base.ferret,
     path = TOKEN_AT,
     words = 'made-up renewed sign-in of the ferret '.repeat(15),
   ) => {
@@ -193,8 +194,8 @@ test('a SECOND, new ferret is untouched by the first ferret’s renewal', async 
   const w = await world();
   await w.start();
   await w.agyRenews();
-  expect(await w.start('second-ferret')).toEqual({ ok: true });
-  expect(await isLink(w.place('second-ferret'))).toBe(true);
+  expect(await w.start(SECOND)).toEqual({ ok: true });
+  expect(await isLink(w.place(SECOND))).toBe(true);
   expect((await lstat(w.place())).isFile()).toBe(true);
   await w.ownerUntouched();
 });
@@ -269,10 +270,10 @@ test('died after the move and before the link: nothing at the name, the next sta
 test('two ferrets renewed at once all start; two starts of one ferret at once leave the link standing', async () => {
   const w = await world();
   await w.start();
-  await w.start('second-ferret');
+  await w.start(SECOND);
   await w.agyRenews();
-  await w.agyRenews('second-ferret');
-  expect(await Promise.all([w.start(), w.start('second-ferret')])).toEqual([{ ok: true }, { ok: true }]);
+  await w.agyRenews(SECOND);
+  expect(await Promise.all([w.start(), w.start(SECOND)])).toEqual([{ ok: true }, { ok: true }]);
   await w.agyRenews();
   const both = await Promise.all([w.start(), w.start()]);
   expect(both.some(result => result.ok)).toBe(true);
@@ -280,7 +281,7 @@ test('two ferrets renewed at once all start; two starts of one ferret at once le
 });
 
 /** A process of this ferret's home, started like a survivor of an old daemon: HOME set, a program of this name. */
-async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, ferret = w.base.ferret) {
+async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, ferret: FerretId = w.base.ferret) {
   const bin = join(w.parent, 'bin');
   await mkdir(bin, { recursive: true });
   await copyFile(Bun.which('sleep') as string, join(bin, program));
@@ -294,6 +295,14 @@ async function runningAs(w: Awaited<ReturnType<typeof world>>, program: string, 
   for (let waited = 0; waited < 5_000; waited += 25) {
     if ((await readFile(`/proc/${child.pid}/comm`, 'utf8').catch(() => '')).trim() === program.slice(0, 15)) break;
     await Bun.sleep(25);
+  }
+  if (process.env.AGY_DEBUG === '1') {
+    const environ = (await readFile(`/proc/${child.pid}/environ`, 'utf8').catch(() => ''))
+      .split('\0')
+      .filter(entry => entry.startsWith('HOME='));
+    console.log(
+      `TABLE|debug|comm=${(await readFile(`/proc/${child.pid}/comm`, 'utf8').catch(() => '?')).trim()} exe=${await readlink(`/proc/${child.pid}/exe`).catch(() => '?')} environHome=${environ[0]} wantHome=${at(w.root(ferret), 'home')} uid=${(await stat(`/proc/${child.pid}`)).uid}/${process.getuid?.()}`,
+    );
   }
   return child;
 }
@@ -318,10 +327,10 @@ test('a REAL agy-named process with this ferret’s HOME (a survivor of the old 
 test('a left-over child with this HOME that is NOT agy does not strand the ferret; an agy of another ferret does not either', async () => {
   const w = await world();
   await w.start();
-  await w.start('second-ferret');
+  await w.start(SECOND);
   await w.agyRenews();
   await runningAs(w, 'devserver');
-  await runningAs(w, 'agy', 'second-ferret');
+  await runningAs(w, 'agy', SECOND);
   expect(await w.start()).toEqual({ ok: true });
 });
 
