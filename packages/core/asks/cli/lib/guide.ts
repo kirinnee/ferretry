@@ -36,6 +36,7 @@ Good, anybody can answer after it:
 - Every name, short form and number says what it is, or stays out.
 - It does not repeat the question or the answer.
 - Test: could a friend who has never seen this project answer now?
+- A context that reads thin ("as discussed", only codes, one line) comes back to you once with one sentence saying what is missing. Write it again, or send the same item once more and it goes through.
 
 ## A page: a tab of an item, or a page of a topic
 
