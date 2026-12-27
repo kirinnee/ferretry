@@ -2763,7 +2763,8 @@ a.kt-btn {
 /* THE TYPED YES: the word field keeps ONE amber warning edge all the time (it is the thing to do first, no fill). The button it wakes is dead
    while the word is wrong (muted words, the quiet edge of every disabled button) and turns amber, words and edge, the moment the word is right:
    that change is what the owner sees. No fill either way, so it never looks like the recommended answer. No new line, word or icon. */
-input[data-warn-confirm],
+/* The attribute is written twice on purpose: the field's own rule (.fy-ask-confirm input) weighs the same as one, and then the LATER stylesheet would win. */
+input[data-warn-confirm][data-warn-confirm],
 .kt-btn.kt-btn[data-warn-confirm] {
   border: var(--stroke-control, 1px) solid var(--warn-border);
 }
