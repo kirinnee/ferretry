@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isOwnFile } from '../../../cli/adapters/own-file.ts';
 
-// Beside this file, not in the temp folder: there every file is the ferret's own.
+// The temp folder moves to one of its own in here: else every file of this test would be the ferret's own.
+const DEEP = 'app/deep/src/main/java/com/acme/shop/apples/sorted';
 let root = '';
 const temp = process.env.TMPDIR;
 beforeEach(async () => {
-  root = await mkdtemp(join(import.meta.dir, 'own-file-'));
-  for (const folder of ['app/.git', 'app/deep/er', 'home', 'temp'])
+  root = await mkdtemp(join(tmpdir(), 'own-file-'));
+  for (const folder of ['app/.git', DEEP, 'home', 'temp'])
     await mkdir(join(root, folder), { recursive: true });
   for (const file of ['app/notes.md', 'home/key', 'temp/draft.md']) await writeFile(join(root, file), 'x');
   await symlink(join(root, 'home/key'), join(root, 'app/innocent.md'));
@@ -22,7 +24,7 @@ afterEach(async () => {
 });
 
 test('a file of the checkout, from any folder in it, and one of the temp folder are the ferret’s own', async () => {
-  for (const cwd of ['app', 'app/deep/er'])
+  for (const cwd of ['app', DEEP])
     expect(await isOwnFile(join(root, 'app/notes.md'), join(root, cwd))).toBe(true);
   expect(await isOwnFile(join(root, 'temp/draft.md'), join(root, 'app'))).toBe(true);
   expect(await isOwnFile(join(root, 'home/to-notes.md'), join(root, 'app'))).toBe(true);
@@ -34,7 +36,6 @@ test('a file elsewhere is not, nor a link in the checkout that leads there, nor 
 });
 
 test('in no checkout only the temp folder counts: a ferret in the home folder sends no key by a slip', async () => {
-  // This file's own checkout is above, more than eight folders up from here.
   const cwd = join(root, 'home/a/b/c/d/e/f/g/h');
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'here.md'), 'x');
