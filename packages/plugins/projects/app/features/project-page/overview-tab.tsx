@@ -24,7 +24,7 @@ import {
 import { OverviewRepositoriesStandIn } from './overview-repositories-stand-in.tsx';
 
 /** How many ferrets the Overview names; the rest are one press away in the Ferrets tab. */
-export const OVERVIEW_FERRETS = 4;
+const OVERVIEW_FERRETS = 4;
 
 const BLOCK = 'min-w-0 overflow-hidden rounded-panel border border-border-strong bg-surface-2';
 

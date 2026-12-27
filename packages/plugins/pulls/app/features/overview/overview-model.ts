@@ -30,8 +30,8 @@ export interface RepoShape {
   readonly hidden: number;
 }
 
-export const WIDE_REPOS = 6;
-export const PHONE_ROWS = 5;
+const WIDE_REPOS = 6;
+const PHONE_ROWS = 5;
 
 export const repoShape = (count: number, layout: OverviewLayout, expanded: boolean): RepoShape => {
   if (count === 0) return { form: 'none', shown: 0, hidden: 0 };
@@ -54,15 +54,15 @@ export const openPullsOf = (view: Pick<WatchProjectView, 'repos'>): readonly Ove
     .flatMap(repo => repo.pulls.map(pull => ({ repo: repo.repo, pull })))
     .toSorted((left, right) => (Date.parse(right.pull.updatedAt) || 0) - (Date.parse(left.pull.updatedAt) || 0));
 
-export const WIDE_PULLS = 8;
-export const NARROW_PULLS = 5;
+const WIDE_PULLS = 8;
+const NARROW_PULLS = 5;
 export const pullsShown = (layout: OverviewLayout): number => (layout === 'wide' ? WIDE_PULLS : NARROW_PULLS);
 
 /**
  * Whether a PR is waiting for the person's Yes to merge: ready (not a draft), CI passing (the project's rule asks only after CI passes), and
  * either asked of the person or their own and approved. A red or draft PR is never "waiting for your Yes", whoever asked.
  */
-export const waitsForYes = (pull: WatchedPull): boolean =>
+const waitsForYes = (pull: WatchedPull): boolean =>
   !pull.draft && pull.ci === 'passing' && (pull.requestedMe || (pull.mine && pull.review === 'approved'));
 
 /** The one word at the end of a PR row, the first that is true in this order: needs your Yes, CI fails, draft, N comments. */
@@ -89,7 +89,7 @@ export interface LatestItem {
   readonly url?: string;
 }
 
-export const LATEST_SHOWN = 4;
+const LATEST_SHOWN = 4;
 
 /** Commits on main and releases of all repositories, blended, newest first. Only what the watch holds. */
 export const latestOf = (repos: readonly WatchedRepo[]): readonly LatestItem[] =>

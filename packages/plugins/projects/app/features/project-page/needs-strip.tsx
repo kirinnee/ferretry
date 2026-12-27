@@ -11,7 +11,7 @@ import {
 import { type NeedKind, needItems, NO_NEEDS, type NeedsReading, sameReading } from './needs-model.ts';
 
 /** How many things the strip names before "N more". */
-export const NEEDS_SHOWN = 4;
+const NEEDS_SHOWN = 4;
 
 /**
  * THE "NEEDS YOU" STRIP (Projects design, "Project page"): what a person must do or what is broken on main, each thing by its NAME on its
