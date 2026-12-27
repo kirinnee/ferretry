@@ -65,7 +65,7 @@ function screenProblemOf(plugin: LoadedPlugin): string | undefined {
   return resolution.kind === 'update-app' || resolution.kind === 'failed' ? resolution.why : undefined;
 }
 
-export function factsOf(plugin: LoadedPlugin): PluginFacts {
+function factsOf(plugin: LoadedPlugin): PluginFacts {
   const hooks = plugin.described === undefined || 'failed' in plugin.described ? undefined : plugin.described.hooks;
   const source = sourceOf(plugin.resolution);
   const problem = screenProblemOf(plugin);

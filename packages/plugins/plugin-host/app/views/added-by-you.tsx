@@ -260,7 +260,7 @@ export function AddedGroup({
 }
 
 /** The group with what the app's loader read and what the daemon says each waiting plugin waits on. */
-export function AddedByYou({
+function AddedByYou({
   client,
   daemon,
   rowSlot,
