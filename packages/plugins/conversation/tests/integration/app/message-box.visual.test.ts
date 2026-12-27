@@ -158,6 +158,8 @@ describe('New ferret: the shared message box', () => {
                 b => b.textContent?.trim() === 'Start ferret' && !b.disabled,
               ),
             );
+            // Start's fill fades from the outline to the primary look when it becomes pressable: the picture waits for the fade to end.
+            if (SHOTS !== undefined) await tab.waitForTimeout(800);
             await shot(tab, `box-with-file-${look.name}`, variant, scheme);
             // Enter makes a new line and starts nothing.
             await tab.focus(BOX);
