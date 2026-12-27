@@ -87,10 +87,9 @@ test('the page works out the id of the real delivery, after one round and after 
         newItem: { reason: 'fixture' },
       }),
     ) as { id: string };
-    return jsonBody(await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id, rounds) })) as {
-      id: string;
-      etag: string;
-    };
+    const created = await send('POST', '/v1/agendas', agentIn(LEAD), { agenda: agendaBody(topic.id, rounds) });
+    expect([created.status, created.status === 200 ? '' : created.body]).toEqual([200, '']);
+    return jsonBody(created) as { id: string; etag: string };
   };
   for (const rounds of [1, 3]) {
     const agenda = await made(rounds);
