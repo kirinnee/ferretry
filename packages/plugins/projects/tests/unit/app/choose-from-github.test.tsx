@@ -43,6 +43,8 @@ const job = (state: string, words = 'The repository is here.') => ({
 });
 
 const open = async (routes: Record<string, unknown>, extra?: Record<string, unknown>) => {
+  // The ticks are kept in the tab's session memory: one test's tick must not reach the next.
+  window.sessionStorage.clear();
   const calls: Call[] = [];
   const client = scripted(
     {

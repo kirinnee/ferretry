@@ -82,7 +82,9 @@ export function ChooseFromGithub({
     if (resume.answer.jobs.some(job => STILL_GOING.has(job.state))) void follow(resume.accountId, resume.answer);
   }, [resume]);
   const working = copies?.rows.some(row => row.state.kind !== 'here' && row.state.kind !== 'cancelled') ?? false;
-  useEffect(() => onWorking?.(working), [working, onWorking]);
+  useEffect(() => {
+    onWorking?.(working);
+  }, [working, onWorking]);
 
   const mark = (id: number, state: CopyRow['state']): void =>
     setCopies(current =>
