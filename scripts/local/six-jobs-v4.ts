@@ -232,6 +232,25 @@ async function main(): Promise<void> {
       goBack(): Promise<unknown>;
       url(): string;
     };
+    // A real passkey ceremony with Chrome's own virtual authenticator: the unlock a governed device needs before it may send.
+    const session = await (
+      browser.page as unknown as {
+        context(): { newCDPSession(p: unknown): Promise<{ send(m: string, a?: object): Promise<unknown> }> };
+      }
+    )
+      .context()
+      .newCDPSession(browser.page);
+    await session.send('WebAuthn.enable', { enableUI: false });
+    await session.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2',
+        transport: 'internal',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('about:blank');
