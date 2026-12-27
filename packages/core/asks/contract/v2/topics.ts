@@ -520,6 +520,8 @@ export interface AgendaPreviousRead extends PreviousVersion {
   readonly id: AskId;
   readonly of: string;
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
+  /** The item page of that version (the same key and shape as on the current read), when it was written as an item; absent on an older version and on a daemon that does not send it yet. */
+  readonly page?: ItemPage;
 }
 
 // ─── rules (pure) ─────────────────────────────────────────────────────────────────────────────────────────────
