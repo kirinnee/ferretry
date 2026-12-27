@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toBase64Url, WebCryptoSessionCrypto } from '@ferretry/kernel/session';
 import { FULL_DEVICE_GRANTS } from '../../../../core/gate/contract/policy.ts';
-import { deviceClient } from '../../../../core/ferrets/tests/support/daemon/device-client.ts';
+import { deviceClient } from './device-client.ts';
 import type { RealDaemon } from './real-daemon.ts';
 
 /** ONE MADE-UP PAIRED DEVICE, planted with a daemon's identity: it calls over the real sealed session, which is how the app acts on this computer too. */
