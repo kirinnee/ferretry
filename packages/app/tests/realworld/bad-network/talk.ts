@@ -86,8 +86,11 @@ export const plantTalk = async (home: string): Promise<void> => {
     'config/logins/talk.yaml',
     `harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: \${secret:${TALK_SECRET}}\n`,
   );
-  await put('config/profiles/plain.yaml', 'contents: []\n');
+  await put('config/instructions/plain.yaml', 'text: Work in the garden folder only.\n');
+  await put('config/profiles/plain.yaml', 'contents:\n  - instructions/plain\n  - modelSets/plain\n');
+  await put('config/model-sets/plain.yaml', 'models: [claude-opus-5-5]\ndefault: claude-opus-5-5\n');
   await put('config/runtimes/claude-default.yaml', 'login: talk\nprofile: plain\n');
+  await put('config/runtimes/claude-second.yaml', 'login: talk\nprofile: plain\n');
 };
 
 /** One daemon call as the owner at the machine. */
@@ -99,7 +102,7 @@ export const confirmTalkLogin = async (admin: AdminCall): Promise<void> => {
   if (stored.status !== 200) throw new Error(`storing the talking ferret's synthetic secret answered ${stored.status}`);
   const status = await admin('GET', '/v1/config/status');
   const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
-  for (const held of pending.filter(item => /^(?:logins|profiles|runtimes)\//u.test(item.path))) {
+  for (const held of pending.filter(item => /^(?:instructions|model-sets|logins|profiles|runtimes)\//u.test(item.path))) {
     const confirmed = await admin('POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
     if (confirmed.status !== 200) throw new Error(`confirming ${held.path} answered ${confirmed.status}`);
   }
