@@ -56,6 +56,12 @@ export class OneAtATime {
   }
 }
 
+/** The spellings an agent's HOME may have: the folder as the kernel names it, and its real path when that differs (a home reached over a link). */
+export async function homeSpellings(fs: Pick<HostFs, 'realpath'>, named: string): Promise<readonly string[]> {
+  const real = await fs.realpath(named).catch(() => named);
+  return real === named ? [named] : [named, real];
+}
+
 /** The base names agy runs under (its program, from where the harness knows it: the one binary it installs is `agy`). */
 const AGENT_PROGRAMS: readonly string[] = ['agy'];
 
@@ -68,8 +74,8 @@ export interface RenewedFile {
   readonly asideAt: string;
   readonly uid: number | undefined;
   readonly kind: SetAsideKind;
-  /** This ferret's home folder: the HOME the agent runs with is this or below it. */
-  readonly ferretHome: string;
+  /** This ferret's home folder as the kernel names it and by its real path: the HOME the agent runs with is one of them or below it. */
+  readonly ferretHomes: readonly string[];
   readonly table: ProcessTable;
 }
 
@@ -88,7 +94,7 @@ export async function moveAsideRenewed(input: RenewedFile): Promise<{ readonly f
   const presence = await agentMayRun({
     table: input.table,
     uid: uid as number,
-    home: input.ferretHome,
+    homes: input.ferretHomes,
     programs: AGENT_PROGRAMS,
   });
   if (presence.kind === 'running')

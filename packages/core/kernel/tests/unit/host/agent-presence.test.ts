@@ -14,7 +14,7 @@ const table = (rows: Record<number, ProcessLook | undefined>): ProcessTable => (
   pids: async () => Object.keys(rows).map(Number),
   look: async pid => rows[pid],
 });
-const ask = (t: ProcessTable) => agentMayRun({ table: t, uid: UID, home: HOME, programs: ['agy'] });
+const ask = (t: ProcessTable) => agentMayRun({ table: t, uid: UID, homes: [HOME], programs: ['agy'] });
 
 test('an unreadable systemd and (sd-pam) of our own user never count, whatever they hide', async () => {
   const result = await ask(table({ 1: look(['systemd'], 'unreadable'), 2: look(['(sd-pam)'], 'unreadable') }));

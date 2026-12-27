@@ -79,7 +79,13 @@ import {
 } from './fence-guard.ts';
 import { identityKey, type TruncationWatcher } from './fence-index.ts';
 import { procTable, type ProcessTable } from './agent-presence.ts';
-import { moveAsideRenewed, OneAtATime, setAsideName, type SetAsideKind } from './credential-set-aside.ts';
+import {
+  homeSpellings,
+  moveAsideRenewed,
+  OneAtATime,
+  setAsideName,
+  type SetAsideKind,
+} from './credential-set-aside.ts';
 import { HOME_ROOT_FOLDERS, isInternalRoot, isKernelMadeRoot } from '../contract/internal-roots.ts';
 import type { PinRegistry, UnjudgedRoot } from './pins.ts';
 import { mintRootPin, withWritePin } from './pin-authority.ts';
@@ -2836,7 +2842,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
               asideAt,
               uid: setup.daemonUid,
               kind,
-              ferretHome: absolute(root, 'a root'),
+              ferretHomes: await homeSpellings(fs, absolute(root, 'a root')),
               table: setup.processTable ?? procTable,
             });
             afterLink = moved.finish;

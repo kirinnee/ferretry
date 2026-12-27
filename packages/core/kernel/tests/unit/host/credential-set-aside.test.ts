@@ -5,6 +5,7 @@ import {
   OneAtATime,
   plainEnough,
   SET_ASIDE_MAX_BYTES,
+  homeSpellings,
   setAsideName,
   type RenewedFile,
 } from '../../../host/credential-set-aside.ts';
@@ -85,7 +86,7 @@ function setup(
     asideAt: 'aside',
     uid: UID,
     kind: over.kind ?? 'sign-in',
-    ferretHome: '/made/up/home',
+    ferretHomes: ['/made/up/home'],
     table: over.table ?? clearTable,
   };
   return { input, there, calls };
@@ -151,4 +152,12 @@ test('the file changed between the look and the move, or what was moved is not w
       },
     }),
   ).rejects.toMatchObject({ refusal: 'changed' });
+});
+
+test('the spellings of a home: the name the kernel uses, and its real path when that differs (a home reached over a link)', async () => {
+  expect(await homeSpellings({ realpath: async path => path }, '/a/home')).toEqual(['/a/home']);
+  expect(await homeSpellings({ realpath: async () => '/real/home' }, '/a/home')).toEqual(['/a/home', '/real/home']);
+  expect(await homeSpellings({ realpath: async () => Promise.reject(new Error('gone')) }, '/a/home')).toEqual([
+    '/a/home',
+  ]);
 });

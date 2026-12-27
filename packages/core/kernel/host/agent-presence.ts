@@ -37,8 +37,8 @@ export interface ProcessLook {
 export interface ProcessTable {
   /** Every process number, or a rejection when the table cannot be read. */
   pids(): Promise<readonly number[]>;
-  /** One process, or `undefined` once it is gone. `home` is the ferret's home folder: HOME equal to it or below it is `inside`. */
-  look(pid: number, home: string): Promise<ProcessLook | undefined>;
+  /** One process, or `undefined` once it is gone. `homes` are the spellings of the ferret's home folder (as the kernel names it, and its real path): HOME equal to one or below one is `inside`. */
+  look(pid: number, homes: readonly string[]): Promise<ProcessLook | undefined>;
 }
 
 export type AgentPresence =
@@ -49,8 +49,8 @@ export type AgentPresence =
 export interface PresenceQuestion {
   readonly table: ProcessTable;
   readonly uid: number;
-  /** This ferret's home folder (its real path). */
-  readonly home: string;
+  /** This ferret's home folder, spelled as the kernel names it and by its real path (an agent's HOME may be either). */
+  readonly homes: readonly string[];
   /** The base names the agent runs under. */
   readonly programs: readonly string[];
 }
@@ -68,7 +68,7 @@ export async function agentMayRun(question: PresenceQuestion): Promise<AgentPres
     let looks: { pid: number; look: ProcessLook | undefined }[];
     try {
       looks = await Promise.all(
-        pids.slice(at, at + AT_ONCE).map(async pid => ({ pid, look: await question.table.look(pid, question.home) })),
+        pids.slice(at, at + AT_ONCE).map(async pid => ({ pid, look: await question.table.look(pid, question.homes) })),
       );
     } catch {
       // A look that failed for any reason but "the process is gone" is a table that could not be read: not proved.
@@ -123,7 +123,7 @@ export const procTable: ProcessTable = {
     const names = await readdir('/proc');
     return names.filter(name => /^[0-9]+$/u.test(name)).map(Number);
   },
-  async look(pid, home) {
+  async look(pid, homes) {
     const root = `/proc/${pid}`;
     let owner: number;
     try {
@@ -154,7 +154,7 @@ export const procTable: ProcessTable = {
       // HOME in it is not proved either way.
       if (found === undefined) return environ.full ? 'unreadable' : 'elsewhere';
       const value = found.slice('HOME='.length);
-      return value === home || value.startsWith(`${home}/`) ? 'inside' : 'elsewhere';
+      return homes.some(home => value === home || value.startsWith(`${home}/`)) ? 'inside' : 'elsewhere';
     })();
     return { owner, programs, home: homeLook };
   },
