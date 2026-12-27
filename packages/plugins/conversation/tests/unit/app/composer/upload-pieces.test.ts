@@ -337,7 +337,12 @@ describe('a file above 20 MiB goes in pieces', () => {
         await new Promise<never>(() => {});
       },
     });
-    await expect(upload).rejects.toMatchObject({ code: 'carrier_outage' });
+    // Awaited first: `expect(…).rejects` on an upload that never ends would spin past the test's own time limit.
+    const ended = await upload.then(
+      () => 'sent',
+      (error: DaemonCallError) => error.code,
+    );
+    expect(ended).toBe('carrier_outage');
     expect(client.callsTo('POST /v1/ferrets/:ferretId/attachments/uploads/:uploadId/pieces')).toHaveLength(8);
     expect(live.heard.times).toBe(1);
     expect(live.listeners.size).toBe(0);
