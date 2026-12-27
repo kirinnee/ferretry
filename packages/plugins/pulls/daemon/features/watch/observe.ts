@@ -237,8 +237,9 @@ async function runsRead(
 ): Promise<Result<{ readonly active: number; readonly runs: readonly WatchedRun[] }, ReadFailure>> {
   const read = await objectOf(github, target, `${base(target)}/actions/runs?per_page=${MAX_RUNS}`);
   if (!read.ok) return err(read.error);
-  const raws = rawRunsOf(read.value);
-  return ok({ active: raws.filter(isActiveSignal).length, runs: runsOf(raws) });
+  // The count reads only status and conclusion, so a run the rows below cannot draw still keeps the repository hot.
+  const active = (WorkflowRunsSchema.safeParse(read.value).data?.workflow_runs ?? []).filter(isActiveSignal).length;
+  return ok({ active, runs: runsOf(rawRunsOf(read.value)) });
 }
 
 /**

@@ -65,7 +65,15 @@ function servePull(github: FakeGithub, seed: Seed = {}, sha = SHA): void {
   ]);
   github.set(`${BASE}/commits/${sha}/check-runs?per_page=100`, { check_runs: seed.ci ?? [] });
   github.set(`${BASE}/actions/runs?head_sha=${sha}&per_page=50`, { workflow_runs: [] });
-  github.set(`${BASE}/actions/runs?per_page=20`, { workflow_runs: [] });
+  github.set(`${BASE}/actions/runs?per_page=30`, { workflow_runs: [] });
+  // The parts the CI tab holds (main, branch name, newest release): served, so a quiet look still costs nothing.
+  github.set(BASE, { default_branch: 'main' });
+  github.set(`${BASE}/commits?per_page=5`, []);
+  github.set(`${BASE}/releases/latest`, {
+    tag_name: 'v1.0.0',
+    published_at: '2026-11-01T00:00:00Z',
+    html_url: 'https://github.com/octo/widgets/releases/tag/v1.0.0',
+  });
   github.set(`${BASE}/pulls/${number}/reviews?per_page=100`, seed.reviews ?? []);
   github.set(`${BASE}/issues/${number}/comments?per_page=100`, seed.comments ?? []);
 }
@@ -104,7 +112,7 @@ async function boot(
     },
     ...(options.access === false
       ? {}
-      : { uses: { access: { buzz: options.buzz ?? (async (buzz: unknown) => (buzzes.push(buzz), 1)) } } }),
+      : { uses: { access: { buzz: options.buzz ?? (async (buzz: unknown) => buzzes.push(buzz as never) && 1) } } }),
     config: { 'pulls.yaml': options.config ?? { projects: { [P1]: { watch: true } } } },
   });
 }
@@ -254,7 +262,7 @@ describe('watch: notifications', () => {
   test('the first look is a silent baseline; CI failing after it is ONE buzz, and the next tick says nothing', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, { buzzes });
     await host.runJob('pulls-watch');
     expect(buzzes).toEqual([]);
@@ -279,7 +287,7 @@ describe('watch: notifications', () => {
   test('a baseline with CI already failing tells nothing; a restart tells nothing again (the snapshot is on disk)', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: failed });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, { buzzes });
     await host.runJob('pulls-watch');
     expect(buzzes).toEqual([]);
@@ -292,7 +300,7 @@ describe('watch: notifications', () => {
   test('default choices: passing, comments and endings are quiet; reviews asked of you and verdicts speak', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, { buzzes });
     await host.runJob('pulls-watch');
     servePull(github, {
@@ -309,7 +317,7 @@ describe('watch: notifications', () => {
   test('turning an event on makes it speak; a review asked of the account fires for someone else’s PR', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, {
       buzzes,
       config: { projects: { [P1]: { watch: true, notify: { ciPassed: true } } } },
@@ -329,7 +337,7 @@ describe('watch: notifications', () => {
   test('an own PR that merged is told as Merged when closing is on; one that is merely out of the page is not', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: passed });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, {
       buzzes,
       config: { projects: { [P1]: { watch: true, notify: { closed: true } } } },
@@ -371,7 +379,7 @@ describe('watch: notifications', () => {
   test('a buzz carries nothing of GitHub’s but the PR title, cleaned and cut to the push caps', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running, title: 'x'.repeat(3000) });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, { buzzes });
     await host.runJob('pulls-watch');
     servePull(github, { ci: failed, title: `${'x'.repeat(3000)}‮` });
@@ -396,7 +404,7 @@ describe('watch: failures and the limit', () => {
   test('a read that fails keeps what was last seen, names the problem by our code, and tells nobody anything', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, {
       buzzes,
       config: { projects: { [P1]: { watch: true, notify: { closed: true } } } },
@@ -642,7 +650,7 @@ describe('watch: a look that lands after its project is gone', () => {
   async function held(during: (host: Awaited<ReturnType<typeof boot>>, projects: unknown[]) => Promise<void>) {
     const github = new FakeGithub();
     servePull(github, { ci: running });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     let armed = false;
     let held = 0;
     let release!: () => void;
@@ -760,7 +768,7 @@ describe('watch: many alerts at once, and a write that fails', () => {
   test('thirty review requests after a long sleep are ONE alert that counts them; three or fewer speak one by one', async () => {
     const github = new FakeGithub();
     serveMany(github, range(1, 30), { asked: false });
-    const buzzes: any[] = [];
+    const buzzes: Record<string, unknown>[] = [];
     const host = await boot(github, { buzzes });
     await host.runJob('pulls-watch');
     serveMany(github, range(1, 30), { asked: true });
