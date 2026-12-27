@@ -618,3 +618,104 @@ describe('SignInRuns: two addresses, a changed password, an unanswered page', ()
     should(t.holds.decide(ARGS, 'type', 'ferret')).equal('allow');
   });
 });
+
+describe('SignInRuns: a saved account of a run that worked tells Accounts the page is signed in', () => {
+  const accounts = [
+    { id: 'WORK_SAM', label: 'Work', username: NAME, fields: { username: true, password: true }, factors: [] },
+  ];
+  const signIns = [
+    { id: 'si_1', account: 'WORK_SAM', place: { kind: 'site', domains: ['accounts.example.com'], match: [] } },
+  ];
+  const nameThenPassword = async (t: Built) => {
+    const run = await open(t);
+    const first = run.step(step('username'));
+    await flush();
+    await press(t, FERRET, run, { username: NAME });
+    await first;
+    t.world.facts = pageFacts(['password'], 'page-1', 'https://accounts.example.com');
+    const second = run.step(step('password', 'https://accounts.example.com'));
+    await flush();
+    await press(t, FERRET, run, { password: SECRET });
+    await second;
+    return run;
+  };
+  const save = async (t: Built, choice: 'save' | 'not_now' = 'save') => {
+    const [request] = await t.service.list(HOST, FERRET);
+    return await t.service.saveSignIn(FERRET, request?.id as string, { choice }, HOST);
+  };
+  const ended = (t: Built): string => new Date(t.clock.ms).toISOString();
+
+  it('should tell Accounts of a NEW account: its id, the page and its lifetime, the host and the moment the run ended', async () => {
+    const t = build();
+    const run = await signedIn(t);
+    await run.end('worked');
+    const endedAt = ended(t);
+    t.clock.ms += 5 * 60_000;
+    await save(t);
+
+    should(t.signed.length).equal(1);
+    should(t.signed[0]).match({ account: t.saves[0]?.id, page: 'page-1', host: new URL(ORIGIN).host, at: endedAt });
+    should(typeof t.signed[0]?.lifetime).equal('string');
+    should(JSON.stringify(t.signed).includes(SECRET) || JSON.stringify(t.signed).includes(NAME)).equal(false);
+  });
+
+  it('should tell Accounts of an UPDATED account under the id it already has', async () => {
+    const t = build({ accounts, signIns });
+    await (await nameThenPassword(t)).end('worked');
+    await save(t);
+
+    should(t.signed.map(each => [each.account, each.host])).eql([['WORK_SAM', 'accounts.example.com']]);
+  });
+
+  it('should tell Accounts once for each host the save covers: two when it is one site, one when it is not', async () => {
+    const together = build({ accounts, signIns });
+    await (await nameThenPassword(together)).end('worked', { oneSite: true });
+    await save(together);
+    should(together.signed.map(each => each.host)).eql(['accounts.example.com', new URL(ORIGIN).host]);
+
+    const apart = build({ accounts, signIns });
+    await (await nameThenPassword(apart)).end('worked');
+    await save(apart);
+    should(apart.signed.map(each => each.host)).eql(['accounts.example.com']);
+  });
+
+  it('should tell Accounts of one host only when the username address could not be added', async () => {
+    const t = build({ accounts, signIns, failSecondSave: true });
+    await (await nameThenPassword(t)).end('worked', { oneSite: true });
+    await save(t);
+
+    should(t.signed.map(each => each.host)).eql(['accounts.example.com']);
+  });
+
+  it('should tell Accounts nothing after a run that ended unclear, after Not now, or after a save that failed', async () => {
+    const unclear = build();
+    await (await signedIn(unclear)).end('unclear');
+    let refused = false;
+    await save(unclear).catch(() => {
+      refused = true;
+    });
+    should(refused).equal(true);
+    should(unclear.signed).eql([]);
+
+    const later = build();
+    await (await signedIn(later)).end('worked');
+    await save(later, 'not_now');
+    should(later.signed).eql([]);
+
+    const failed = build({ failFirstSave: true });
+    await (await signedIn(failed)).end('worked');
+    should((await save(failed)).saved).equal(false);
+    should(failed.signed).eql([]);
+  });
+
+  it('should keep the account saved when Accounts refuses the report, or has no such method', async () => {
+    const refuses = build({ signedInFails: true });
+    await (await signedIn(refuses)).end('worked');
+    should((await save(refuses)).saved).equal(true);
+
+    const without = build({ noSignedIn: true });
+    await (await signedIn(without)).end('worked');
+    should((await save(without)).saved).equal(true);
+    should(without.signed).eql([]);
+  });
+});

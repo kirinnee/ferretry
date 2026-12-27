@@ -1360,6 +1360,15 @@ ends. Browsers decides which step a page is at and whether it moved on; the run 
 - **Nothing is kept twice.** The answer closes the question. "Not now", the 15 minutes running out (the Save question closes with
   the sign-in) or a closed request say "Nothing was saved."; a second answer, or one after the end, finds no question and is refused.
   `codeFrom` is kept with the way for its typed code steps whether or not the account is saved.
+- **The page is signed in, and Accounts is told.** After a save went through, for a run that ENDED AS WORKED, the Vault reports once for
+  each host the save covers (two when every address is one site, one when the username's address could not be added) that the page
+  is signed in there: `{ kind: 'signed-in', account, page, lifetime, host, at }`, names and times only, through the same hook as a
+  saved fill (`noticed`), never through `pageNoticed`. `at` is the moment the run ended, and Accounts takes the report up to
+  16 minutes later (the Save question stands as long as the run's 15-minute hold, and one minute for the clocks): the run has
+  already proved the sign-in, so nothing waits for a page that moves. Accounts gives the account's sign-ins that cover the host the
+  edge in the page's own profile (a pair the owner had forgotten is asked about as with a saved fill), so the ferret's next
+  `sign_in` for that site in that profile answers "signed in". A run that ended unclear or stopped, "Not now" and a refused save send
+  nothing; a provider that refuses the report changes nothing for the owner.
 - **The record.** Each field kept is one `secrets.changed` record (`login-save`, names and ids only).
 - **A computer's own password is never saved.** On a terminal request whose proved program is `sudo`, `su`, `doas`, `ssh` (and
   `scp`, `sftp`, `cryptsetup`, `veracrypt`, `fdesetup`), a deliver that asks to save is refused with one fixed sentence and

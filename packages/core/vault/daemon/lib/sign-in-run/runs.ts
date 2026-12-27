@@ -75,6 +75,10 @@ interface Active {
   readonly holder: SignInHolder;
   readonly held: Held;
   readonly page: string;
+  /** The page's own lifetime, so a report names the very page that was signed in. */
+  readonly lifetime: string;
+  /** When the run ended as worked (ms): what the signed-in report says, since the Save question may stand a while after. */
+  endedAt?: number;
   readonly sessionId: string;
   /** `frozen`: nothing typed yet, writes refused as under any card. `closed`: from the first typed value, every act refused. `open`: given back. */
   tab: 'frozen' | 'closed' | 'open';
@@ -231,6 +235,7 @@ export class SignInRuns {
       holder,
       held,
       page: ask.page,
+      lifetime,
       sessionId,
       tab: 'frozen',
       yours: undefined,
@@ -434,6 +439,18 @@ export class SignInRuns {
         .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
         .catch(() => undefined);
     }
+    // The run proved the page is signed in; the account is saved, so Accounts learns it for every host the save covers.
+    if (active.endedAt !== undefined)
+      for (const covered of onlyHere || nameHere === undefined || nameHere === here ? [here] : [here, nameHere])
+        await logins
+          .signedIn?.({
+            account: id as never,
+            page: active.page,
+            lifetime: active.lifetime,
+            host: covered.toLowerCase(),
+            at: new Date(active.endedAt).toISOString(),
+          })
+          .catch(() => undefined);
     const sentence = onlyHere
       ? `Saved, but only for ${here}.`
       : existing === undefined
@@ -497,6 +514,7 @@ export class SignInRuns {
       const now = new Date(host.deps.clock.now()).toISOString();
       if (!final) {
         // The ferret reads `delivered` and is told once; the Save question is the owner's alone.
+        active.endedAt = host.deps.clock.now();
         const outcome = active.by && { outcome: { at: now, by: active.by, submitted: true, source: 'typed' as const } };
         const { signIn: _card, ...seen } = request;
         held.agentSees = { ...seen, state: 'delivered', ...outcome } as InputRequest;
