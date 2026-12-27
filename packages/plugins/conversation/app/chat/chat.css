@@ -1759,7 +1759,7 @@ button.fy-receipt {
   }
   .fy-composer-actions button:where(:not(.fy-ring, .fy-context-ring))::after {
     content: '';
-    inset: -6px -2px;
+    inset: -7px -2px;
     position: absolute;
   }
   /* The agenda number asks 44 px high of a coarse pointer (agenda-chip.css) because its row was meant to be 32: here the band is the finger's. */
@@ -2575,7 +2575,7 @@ button.fy-context-ring::after {
   }
   .fy-composer-actions .fy-runtime-chip.kt-btn::after {
     content: '';
-    inset: -6px -2px;
+    inset: -7px -2px;
     position: absolute;
   }
   /* THE MODEL'S NAME GIVES WAY FIRST, BY FLEX AND NOTHING ELSE (josey, natalie): no fixed sum is taken off the row, because a row with no rings, no
