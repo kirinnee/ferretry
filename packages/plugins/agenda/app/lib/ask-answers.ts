@@ -12,6 +12,7 @@
  */
 
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { earlySends } from '@ferretry/plugin-conversation/contract';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -28,6 +29,7 @@ import type { AskRow } from '../../contract/index.ts';
 import { forgetKept, peekKept, putKept } from '../hooks/use-kept.ts';
 import { type AgendaCall, agendaCall, DaemonResponseError, requestIdHeaders } from './agenda-call.ts';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from './agenda-round.ts';
+import { earlyAnswer } from './early-answer.ts';
 import { closedSentence } from './change-words.ts';
 import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
@@ -162,11 +164,41 @@ export class AgendaAnswers {
   reply(
     daemon: DaemonId,
     ask: Answered,
-    round: Pick<AgendaRound, 'etag'>,
+    round: Pick<AgendaRound, 'etag'> & Partial<Pick<AgendaRound, 'action' | 'agenda'>>,
     reply: AgendaRoundReply,
     drafts?: AgendaOutboxEntry['drafts'],
   ): Promise<PostedAnswer> {
-    return this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
+    const posted = this.post(daemon, ask, { route: 'round', body: { etag: round.etag, reply } }, drafts);
+    // The card stands in the ferret's chat at the press, under the id of the real one; the press never waits for it.
+    void this.#early(daemon, ask, round, reply, posted);
+    return posted;
+  }
+
+  /** Draws the press's card before the daemon's own (`early-answer.ts`); a refusal takes it away, the chat drops it when the machine's own is there. */
+  async #early(
+    daemon: DaemonId,
+    ask: Answered,
+    round: Partial<Pick<AgendaRound, 'action' | 'agenda'>>,
+    reply: AgendaRoundReply,
+    posted: Promise<PostedAnswer>,
+  ): Promise<void> {
+    if (round.action === undefined || round.agenda === undefined || ask.title === undefined) return;
+    const card = await earlyAnswer(
+      { id: ask.id, title: ask.title, from: ask.from },
+      { action: round.action, agenda: round.agenda },
+      reply,
+    ).catch((): undefined => undefined);
+    if (card === undefined) return;
+    earlySends.put({
+      sendId: card.sendId,
+      daemonId: daemon,
+      ferretId: card.ferretId,
+      message: card.message,
+      at: new Date().toISOString(),
+    });
+    // Refused (or never kept): there is no real card to come, so none is drawn. A repeat of the same answer puts the same card again.
+    const drop = (): void => earlySends.remove(card.sendId);
+    posted.then(answer => answer.outcome.catch(drop), drop);
   }
 
   /**

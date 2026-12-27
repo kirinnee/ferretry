@@ -4,8 +4,10 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import { earlySends } from '@ferretry/plugin-conversation/contract';
 import { MemoryAgendaOutboxBackend } from '../../../app/features/outbox/agenda-outbox.ts';
 import { forgetKept, peekKept, putKept } from '../../../app/hooks/use-kept.ts';
+import { answerSendId } from '../../../app/lib/answer-send-id.ts';
 import { AgendaAnswers, TOO_OLD } from '../../../app/lib/ask-answers.ts';
 import { NOT_SURE } from '../../../app/lib/answer-words.ts';
 import { AGENDA_QUERY } from '../../../app/lib/ask-find.ts';
@@ -336,5 +338,66 @@ describe('an answer kept before a reload', () => {
         .settled,
     ).toEqual({ ok: true });
     answers.outbox.stop();
+  });
+});
+
+describe('the card of a press, before the daemon’s own', () => {
+  const round = (rounds: number) =>
+    ({
+      etag: 'A1.v1',
+      action: { type: 'choice', options: [{ id: 'now', label: 'Ship now' }] },
+      agenda: { rounds: Array.from({ length: rounds }, () => ({})) },
+    }) as never;
+  const clear = (): void => {
+    for (const card of earlySends.snapshot()) earlySends.remove(card.sendId);
+  };
+
+  test('a pick stands in the ferret’s chat at once, under the id of the real card', async () => {
+    clear();
+    const t = await setup();
+    const posted = await t.answers.reply(D, row(1), round(3), { type: 'choice', choice: 'now' });
+    await flush();
+    const cards = earlySends.snapshot();
+    expect(cards.map(card => [card.sendId, card.ferretId, card.daemonId])).toEqual([
+      [await answerSendId('A1', 3), 'ferret-1', 'daemon-a'],
+    ]);
+    expect(cards[0]?.message).toBe('The owner answered ^A1 (Ask 1): chose\nShip now (now)');
+    await posted.outcome;
+    // The machine has the press, but its own card is not in the chat yet: the early one stays until the chat drops it.
+    expect(earlySends.snapshot()).toHaveLength(1);
+    clear();
+  });
+
+  test('a refusal takes the card away: the machine will not make one', async () => {
+    clear();
+    const t = await setup();
+    t.world.daemon.answer = { status: 409, code: 'closed', message: 'answered by someone else' };
+    const posted = await t.answers.reply(D, row(1), round(1), { type: 'choice', choice: 'now' });
+    await flush();
+    expect(earlySends.snapshot()).toHaveLength(1);
+    await posted.outcome.catch(() => undefined);
+    await flush();
+    expect(earlySends.snapshot()).toEqual([]);
+  });
+
+  test('where no card will come there is none: a Got it, words, later, an item no ferret raised', async () => {
+    clear();
+    const t = await setup();
+    await t.answers.reply(D, row(1), round(1), { type: 'got-it' });
+    await t.answers.reply(D, row(2), round(1), { type: 'words', text: 'hello' });
+    await flush();
+    expect(earlySends.snapshot()).toEqual([]);
+    const t2 = await setup([row(3, { from: undefined })]);
+    await t2.answers.reply(D, row(3, { from: undefined }), round(1), { type: 'choice', choice: 'now' });
+    await flush();
+    expect(earlySends.snapshot()).toEqual([]);
+  });
+
+  test('a press from a place that does not hold the round (no rounds known) leaves the card to the daemon', async () => {
+    clear();
+    const t = await setup();
+    await t.answers.reply(D, row(1), { etag: 'A1.v1' }, { type: 'choice', choice: 'now' });
+    await flush();
+    expect(earlySends.snapshot()).toEqual([]);
   });
 });
