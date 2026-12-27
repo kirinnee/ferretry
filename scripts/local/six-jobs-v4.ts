@@ -44,12 +44,43 @@ async function main(): Promise<void> {
     const served = await startPwaOrigin(await buildPwaBundle(directory.origin), teardown);
     const appOrigin = served.origin.replace('//127.0.0.1:', '//localhost:');
 
+    const transcripts = join(env.paths.root, 'transcripts');
+    await mkdir(transcripts, { recursive: true });
+    const transcriptOf = async (index: number): Promise<{ file: string; harnessSessionId: string }> => {
+      const harnessSessionId = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      const file = join(transcripts, `${harnessSessionId}.jsonl`);
+      const at = Date.parse('2026-12-20T10:00:00.000Z');
+      const rows = [
+        {
+          type: 'user',
+          uuid: `u-${String(index)}`,
+          timestamp: new Date(at).toISOString(),
+          message: { role: 'user', content: 'Please plan the family trip with me.' },
+        },
+        {
+          type: 'assistant',
+          uuid: `a-${String(index)}`,
+          timestamp: new Date(at + 1_000).toISOString(),
+          message: {
+            id: `m-${String(index)}`,
+            role: 'assistant',
+            model: 'claude-synthetic',
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 100, output_tokens: 40 },
+            content: [{ type: 'text', text: 'Done. A few things need your say, so I raised them for you.' }],
+          },
+        },
+      ];
+      await writeFile(file, `${rows.map(row => JSON.stringify({ ...row, sessionId: harnessSessionId })).join('\n')}\n`);
+      return { file, harnessSessionId };
+    };
     for (const [index, ferret] of FERRETS.entries())
       await seedRunningSession(env.paths.fyHome, new Date(Date.now() - index * 60_000).toISOString(), {
         sessionId: ferret.id,
         name: ferret.name,
         turnState: 'your-turn',
         journal: 20,
+        transcript: await transcriptOf(index),
       });
     const configPath = join(env.paths.root, 'daemon.json');
     await writeFile(
@@ -238,6 +269,12 @@ async function main(): Promise<void> {
       await clickText('Inbox');
       await Bun.sleep(2_500);
       await snap('inbox2', width);
+      await clickText('All 3 sessions');
+      await Bun.sleep(1_500);
+      await clickText('Garden planner');
+      await snap('chat', width);
+      await clickText('Inbox');
+      await Bun.sleep(2_000);
       await clickText('Where the holiday photos live');
       await snap('item-choice', width);
       await page.goBack();
