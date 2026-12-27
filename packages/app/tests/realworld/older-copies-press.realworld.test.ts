@@ -4,7 +4,6 @@ import { cp, mkdir, readdir, readFile, writeFile, chmod } from 'node:fs/promises
 import { readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { pairPhone } from './bad-network/phone.ts';
 import { startWorld, type World } from './bad-network/world.ts';
 
 setDefaultTimeout(900_000);
@@ -34,7 +33,10 @@ const childrenOf = (pid: number): { pid: number; name: string }[] =>
   });
 const settings = async (): Promise<void> => {
   await page.goto(`${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/settings/updates/updates`);
-  await page.locator('[data-older-copies]').waitFor({ timeout: 90_000 });
+  await page.locator('[data-older-copies]').waitFor({ timeout: 90_000 }).catch(async () => {
+    say(`NO ROW at ${new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…')}: ${(await page.locator('body').innerText()).replace(/\s+/gu, ' ').slice(0, 600)}`);
+    throw new Error('the row of the copies was never drawn');
+  });
 };
 const row = async (): Promise<string> => (await page.locator('[data-older-copies]').first().evaluate(at => at.parentElement?.innerText ?? '')).replace(/\s+/gu, ' ');
 const shot = async (name: string): Promise<void> => {
@@ -76,10 +78,22 @@ beforeAll(async () => {
   await writeFile(join(copy(1), 'locked', 'go.mod'), 'x');
   await chmod(join(copy(1), 'locked'), 0o500);
   sums = Object.fromEntries(await Promise.all([2, 4, 5, 6].map(async n => [n, await sumOf(copy(n))])));
-  ({ page } = await pairPhone(world));
+  ({ page } = await world.phone());
+  const target = await world.pairTarget();
+  await page.goto(target.url);
+  await page.evaluate(fragment => {
+    window.location.hash = fragment;
+  }, target.fragment);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  // A first start lands on the set-up pages, not on a toast: paired is when the address has left /pair.
+  for (let tried = 0; tried < 240 && new URL(page.url()).pathname === '/pair'; tried += 1) {
+    await page.getByRole('button', { name: 'Not now' }).first().click({ timeout: 250 }).catch(() => undefined);
+    await Bun.sleep(250);
+  }
+  say(`0 paired, the page is ${new URL(page.url()).pathname.replace(/\/d\/[^/]+/u, '/d/…')}`);
 });
 afterAll(async () => {
-  for (const name of parent === undefined ? [] : await readdir(parent)) if (name.includes('.deleting')) await chmod(join(parent, name, 'locked'), 0o700).catch(() => undefined);
+  for (const name of parent === undefined ? [] : await readdir(parent)) if (name.includes('-before-')) await chmod(join(parent, name, 'locked'), 0o700).catch(() => undefined);
   await world?.stop();
 });
 
