@@ -2,9 +2,7 @@ import {
   AGENDA_NOTES,
   type ModeFacts,
   ModeSwitchError,
-  type ModeSwitchOutcome,
   type ModeSwitchPorts,
-  type ModeSwitchReading,
   ModeSwitchService,
   modeSwitchNote,
 } from '@ferretry/plugin-conversation/contract';
@@ -21,8 +19,6 @@ import {
 /** The switch is the one every part shares (`ModeSwitchService`); Agenda only names itself and its two sentences. */
 export type AgendaModeFacts = ModeFacts;
 export type AgendaModePorts = ModeSwitchPorts;
-export type AgendaModeOutcome = ModeSwitchOutcome;
-export type AgendaModeReading = ModeSwitchReading;
 export { ModeSwitchError as AgendaModeError };
 
 /** What a ferret reads of its switch: under its next message, and at the end of its instructions when it starts with the agenda off. */

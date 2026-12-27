@@ -185,6 +185,7 @@ export default definePlugin({
         capability: ANSWER_RIGHT,
         noStore: true,
         audit: { record: WORK_MODE_CHANGED_AUDIT },
+        naturallyIdempotent: 'sets one switch; the same press again changes nothing and leaves no second line',
         guard: { none: 'a boolean and a sentence' },
       }),
       route('GET /v1/board', {

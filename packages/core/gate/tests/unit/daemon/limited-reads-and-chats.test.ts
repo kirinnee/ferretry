@@ -34,8 +34,10 @@ const ANSWER_DOORS = [
   // A look at a notice that only tells, and one Got it for the older ones: both end or put away what waits for the owner.
   'POST /v1/agenda/notices',
   'POST /v1/lessons/proposals/:id',
-  // Whether a ferret's questions come to the agenda at all.
+  // Whether a ferret's questions come to the agenda at all, and whether it makes tasks and topics of its own.
   'PATCH /v1/ferrets/:ferretId/agenda-mode',
+  'PATCH /v1/ferrets/:ferretId/work-mode',
+  'PATCH /v1/ferrets/:ferretId/topics-mode',
 ] as const;
 
 /** Of these, the doors a ferret uses with its own credential: it must be let in at each, as before (one row each below). */
@@ -51,7 +53,7 @@ const FERRET_DOORS = ANSWER_DOORS.filter(key => !OWNERS_ALONE.includes(key));
 /** The one door that is no answer: "Update now" (`update-press.test.ts` holds what it lets in). */
 const UPDATE_PRESS = 'POST /v1/update-door';
 
-test('exactly the seventeen answer doors and "Update now" say grantOnly, and no other route does', async () => {
+test('exactly the nineteen answer doors and "Update now" say grantOnly, and no other route does', async () => {
   const said = [...(await declaredRoutes()).entries()]
     .filter(([, route]) => route.capability?.grantOnly === true)
     .map(([key]) => key)

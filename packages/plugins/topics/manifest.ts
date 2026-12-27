@@ -87,6 +87,7 @@ export default definePlugin({
         noStore: true,
         // It opens and shuts a right (the merge grant), so it is recorded, as Agenda's and Work's are.
         audit: { record: TOPICS_MODE_CHANGED_AUDIT },
+        naturallyIdempotent: 'sets one switch; the same press again changes nothing and leaves no second line',
         guard: { none: 'a boolean and a sentence' },
       }),
       route('POST /v1/topics', {
