@@ -383,7 +383,7 @@ describe('the board page and its views', () => {
   it('S-0038 BoardPage: the board screen draws the page with its view tabs', async () => {
     const root = await drawBoard();
     expect(root.querySelector('h1')).not.toBeNull();
-    expect(root.querySelectorAll('[data-view-tab]').length).toBeGreaterThan(0);
+    expect(root.querySelectorAll('[data-view-tab]')).toHaveLength(2);
   });
 
   it('W-89 BoardPage: the one project is named with its count, and the tab says what the view is', async () => {
@@ -392,7 +392,7 @@ describe('the board page and its views', () => {
     expect(root.querySelector('.fy-board-project__count')?.textContent).toMatch(/^\d+ tasks?$/);
     expect(root.querySelector('[data-board-hint]')).toBeNull();
     expect(root.querySelector('[data-view-tab="kanban"]')?.getAttribute('title')).toContain('Each project is a row');
-    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one table');
+    expect(root.querySelector('[data-view-tab="list"]')?.getAttribute('title')).toBe('Every task in one list');
   });
 
   it('S-0124 KanbanView: the default view is lanes of cards', async () => {

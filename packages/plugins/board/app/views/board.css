@@ -49,9 +49,52 @@
   letter-spacing: var(--tracking-display);
   line-height: 1.2;
 }
+/* The Board | List switch, the open other view's name with its way back, and the "More views" button: one quiet group. */
+.fy-board__switch {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.fy-board__other {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 var(--gap-md);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.fy-board__other-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-board__other-back,
+.fy-board__more {
+  display: inline-flex;
+  min-width: 26px;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fy-board__other-back:hover,
+.fy-board__more:hover {
+  color: var(--fg);
+}
 .fy-board__views {
   display: inline-flex;
   min-width: 0;
+  margin: 0;
   flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
@@ -73,7 +116,7 @@
 .fy-board__view:hover {
   color: var(--fg);
 }
-.fy-board__view[aria-current='page'] {
+.fy-board__view[aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent);
 }

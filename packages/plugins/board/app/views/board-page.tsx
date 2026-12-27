@@ -10,8 +10,17 @@
 
 import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyFerret, Loading, SelectBox, StaleMark } from '@ferretry/app/ui';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
+import {
+  type BoardBase,
+  type BoardViewMemory,
+  askedBoardView,
+  boardBaseIn,
+  boardViewIn,
+  boardViewMemory,
+} from '../lib/board-view-memory.ts';
+import { BoardViewSwitch } from './board-view-switch.tsx';
 import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '../hooks/use-board.ts';
 import { useNow } from '@ferretry/app/ui';
 import { useWayBack } from '../hooks/use-way-back.ts';
@@ -32,15 +41,11 @@ import { readableLane } from '../lib/board-phone.ts';
 import {
   archivePage,
   archiveRows,
-  BOARD_VIEW_HINT,
-  BOARD_VIEW_LABEL,
-  BOARD_VIEWS,
   type BoardGroupOf,
   type BoardViewId,
   taskPlaces,
   unnamedProjects,
   laneNames,
-  parseBoardView,
 } from '../lib/board-view.ts';
 import { boardTaskPath } from '../lib/paths.ts';
 import { BoardCountsBar } from './board-counts.tsx';
@@ -70,6 +75,8 @@ export interface BoardPageProps {
   readonly openCard?: { readonly daemonId: DaemonId; readonly taskId: string } | null;
   /** A phone: one lane at a time under a chip strip, the filters in a bottom sheet, rows sized for a thumb. */
   readonly phone?: boolean;
+  /** Where this device's Board | List choice is kept; absent: the one the app shares. */
+  readonly viewMemory?: BoardViewMemory;
   /**
    * The chat the reader came from. When there is one the page opens on THAT ferret's tasks, with a one-tap
    * "All tasks" to widen it; a ferret or "All cards" choice in the URL always wins.
@@ -130,6 +137,7 @@ export function BoardPage({
   now: fixedNow,
   openCard: openTask = null,
   phone = false,
+  viewMemory = boardViewMemory,
   origin = null,
   pinProject = null,
 }: BoardPageProps) {
@@ -144,7 +152,9 @@ export function BoardPage({
     if (pinProject !== null) next.set('project', pinProject);
     return next.toString();
   }, [defaultScoped, pinProject, scopeFerret, search]);
-  const view = parseBoardView(params.get('view'));
+  // An address that names a view wins and changes nothing that is remembered; else this device's last choice; else the List on a phone.
+  const remembered = useSyncExternalStore(viewMemory.subscribe, viewMemory.snapshot, viewMemory.snapshot);
+  const view = boardViewIn({ asked: askedBoardView(params.get('view')), remembered, phone });
   const window = parseSummaryWindow(params.get('window'));
   const archive = view === 'archive';
 
@@ -174,10 +184,17 @@ export function BoardPage({
   const scoped = scopeFerret !== null && filters.ferret === scopeFerret;
   // The big screen's Filters button sits on the toolbar line; its fields open under that line.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  /** A visit (Tree, Dependencies, Archive): the address only, nothing is remembered. */
   const setView = (next: BoardViewId): void => {
     const nextParams = new URLSearchParams(params);
-    if (next === 'kanban') nextParams.delete('view');
-    else nextParams.set('view', next);
+    nextParams.set('view', next);
+    writeParams(nextParams);
+  };
+  /** Board or List chosen: remembered for this device, and the address's own view is dropped so the choice is what shows. */
+  const chooseBase = (next: BoardBase): void => {
+    viewMemory.set(next);
+    const nextParams = new URLSearchParams(params);
+    nextParams.delete('view');
     writeParams(nextParams);
   };
   const setLane = (laneId: string): void => {
@@ -439,18 +456,7 @@ export function BoardPage({
       {/* ONE toolbar line. Each view's own words are its tab's tooltip (the sentence under the tabs is gone). */}
       {phone ? (
         <div className="fy-board__phone-bar">
-          <SelectBox
-            className="fy-board__view-select"
-            label="Board view"
-            onChange={next => setView(parseBoardView(next))}
-            options={BOARD_VIEWS.map(option => ({
-              value: option,
-              label: BOARD_VIEW_LABEL[option],
-              hint: BOARD_VIEW_HINT[option],
-            }))}
-            searchable="never"
-            value={view}
-          />
+          <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
           {scopeToggle}
           <BoardCountsBar
             activity={filters.activity}
@@ -474,21 +480,7 @@ export function BoardPage({
           <header className="fy-board__head">
             {/* Inside a project the project page's own tab already says "Board" (J1): the title is for screen readers only there. */}
             <h1 className={pinProject === null ? 'fy-board__title' : 'sr-only'}>Board</h1>
-            <nav aria-label="Board views" className="fy-board__views">
-              {BOARD_VIEWS.map(option => (
-                <button
-                  aria-current={view === option ? 'page' : undefined}
-                  className="fy-board__view"
-                  data-view-tab={option}
-                  key={option}
-                  onClick={() => setView(option)}
-                  title={BOARD_VIEW_HINT[option]}
-                  type="button"
-                >
-                  {BOARD_VIEW_LABEL[option]}
-                </button>
-              ))}
-            </nav>
+            <BoardViewSwitch base={boardBaseIn(remembered, phone)} onBase={chooseBase} onOther={setView} view={view} />
             <div className="fy-board__tools">
               <BoardCountsBar
                 activity={filters.activity}

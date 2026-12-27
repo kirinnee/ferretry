@@ -10,7 +10,6 @@ import {
   flattenTree,
   laneNames,
   listRows,
-  parseBoardView,
   unnamedProjects,
 } from '../../../app/lib/board-view.ts';
 import { COUNTS, boardTask, laptop, OTHER_PROJECT, PROJECT, workstation } from './board-support.ts';
@@ -29,15 +28,7 @@ const data = (tasks: ReturnType<typeof boardTask>[]): BoardMachineData => ({
 
 const model = (tasks: ReturnType<typeof boardTask>[]) => mergeBoard([data(tasks)], NO_BOARD_FILTERS);
 
-describe('parsing', () => {
-  it('falls back to Kanban', () => {
-    expect(parseBoardView('list')).toBe('list');
-    expect(parseBoardView('nope')).toBe('kanban');
-    expect(parseBoardView(null)).toBe('kanban');
-  });
-});
-
-describe('the Table', () => {
+describe('the List', () => {
   const tasks = [
     boardTask('F1', { activity: 'active', laneId: 'built', lane: 'built', lastTouchedAt: '2026-08-01T10:00:00.000Z' }),
     boardTask('F2', { activity: 'stale', laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T05:00:00.000Z' }),
