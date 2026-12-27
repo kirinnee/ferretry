@@ -131,6 +131,8 @@ describe('the view', () => {
     const markup = draw(FRESH);
     expect(markup.match(/data-plugin-sign="icon"/gu)).toHaveLength(2);
     expect(markup.match(/data-plugin-sign="initials"/gu)).toHaveLength(2);
+    // The words under a name start under the name, not under the tile (32 px and the 8 px gap beside it).
+    expect(markup).toContain('pl-[calc(var(--pad-panel)+2.5rem)]');
     expect(markup).toContain('>K<');
     expect(markup).toContain('>O<');
   });
