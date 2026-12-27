@@ -7397,6 +7397,7 @@ int	1.4	packages/plugins/connector/tests/integration/real-daemon.test.ts
 int	3.4	packages/plugins/conversation/tests/integration/app/chat-history.visual.test.ts
 int	2.4	packages/plugins/conversation/tests/integration/app/chat-rerender.visual.test.ts
 int	1.0	packages/plugins/conversation/tests/integration/app/composer-send.visual.test.ts
+int	17.0	packages/plugins/conversation/tests/integration/app/message-box.visual.test.ts
 int	0.0	packages/plugins/conversation/tests/integration/app/durian-worker-bundle.test.ts
 int	1.4	packages/plugins/conversation/tests/integration/app/fy-render-docs-gate.test.ts
 int	2.8	packages/plugins/conversation/tests/integration/app/fy-render-fragment.security.test.ts

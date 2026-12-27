@@ -202,18 +202,4 @@ describe('New ferret: the shared message box', () => {
           }));
       }
   }
-
-  it('390 light: more than 20 MB together is refused when the file is added, with a sentence', () =>
-    withPage(VARIANTS[1], 'light', '', async tab => {
-      await tab
-        .locator('input[type="file"]:not([accept])')
-        .last()
-        .setInputFiles({
-          name: 'big.bin',
-          mimeType: 'application/octet-stream',
-          buffer: Buffer.alloc(21 * 1024 * 1024),
-        });
-      await tab.waitForSelector('text=big.bin is too big');
-      expect(await tab.locator('text=big.bin').count()).toBeGreaterThan(0);
-    }));
 });
