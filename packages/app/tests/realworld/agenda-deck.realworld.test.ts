@@ -212,7 +212,7 @@ const closeBanners = async (): Promise<void> => {
 
 /** "Answer quickly" stands as a button in the Inbox's one line. */
 const sortQuickly = async (): Promise<void> => {
-  await page.locator('[data-answer-quickly]').click();
+  await page.locator('[data-answer-quickly]:visible').click();
 };
 
 const laterBar = () => page.locator('[data-deck-later]');
