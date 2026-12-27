@@ -256,6 +256,8 @@ function holdNames(request: InputRequest, seenNames: readonly string[] | undefin
 const CLEAR_LEAD_MS = 2_000;
 
 export interface InputRequestServiceDependencies {
+  /** Told when the list of open requests really holds a new state (one raised and held, one ended): an empty wake-up. */
+  readonly changed?: () => void;
   readonly target: InputTargetPort;
   readonly agenda: InputAgendaPort;
   readonly notifier: InputAgentNotifier;
@@ -579,12 +581,18 @@ export class InputRequestService {
       };
       this.held.set(requestId, held);
       this.noteRaise(sessionId, now);
-      await this.record(request, 'input.requested', { kind: 'agent' }, this.auditOf(request));
-      if (ruleId !== undefined) {
-        const reserved = ruleId;
-        ruleId = undefined;
-        await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
-      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
+      try {
+        await this.record(request, 'input.requested', { kind: 'agent' }, this.auditOf(request));
+        if (ruleId !== undefined) {
+          const reserved = ruleId;
+          ruleId = undefined;
+          await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
+        } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
+      } finally {
+        // After any fill a standing rule made, so a request Ferretry filled by itself never shows for a moment; also when
+        // that fill throws and the card stays.
+        this.moved();
+      }
       return this.view(held);
     } finally {
       // A rule reserved for a card that was never raised or held is given back: nothing was typed under it.
@@ -1588,6 +1596,7 @@ export class InputRequestService {
       };
       this.held.set(id, fresh);
       await this.journalQuietly(fresh.request, 'requested');
+      this.moved();
       await this.record(fresh.request, 'input.requested', { kind: 'daemon' }, this.auditOf(fresh.request));
       await tell(
         `${before}: the code was not accepted on ${where} and is not sent again, so the owner is asked for a new one on ${card.id}. Wait on ${card.id}.`,
@@ -2983,6 +2992,15 @@ export class InputRequestService {
   }
 
   /** A move that has NOT happened yet (a request, a write): it must be recorded first, and a failure is the caller's. */
+  /** The list of open requests holds a new state: told to whoever listens, never with a word of it. */
+  private moved(): void {
+    try {
+      this.deps.changed?.();
+    } catch {
+      // A listener that fails never undoes the request.
+    }
+  }
+
   async journal(
     request: InputRequest,
     kind: keyof typeof INPUT_JOURNAL_EVENT_TYPES,
@@ -3010,6 +3028,8 @@ export class InputRequestService {
       },
       request,
     );
+    // An ended request leaves the list at once (the first journal line of a request is announced by its raise, once held).
+    if (kind !== 'requested') this.moved();
   }
 
   async record(

@@ -166,6 +166,8 @@ export function world(options: WorldOptions = {}) {
     /** Runs while the attempt is journalled as delivering, before the target's turn (fix2, R4). */
     onDelivering: undefined as (() => void) | undefined,
     journalFails: false,
+    /** Runs before the journal writes a line: a slow journal, so the request is held later than the ask is raised. */
+    beforeJournal: undefined as (() => Promise<void>) | undefined,
     agendaFails: false,
     sessionEnded: false,
     /** Runs inside the target's write, before it answers: a line revoked while the write waited its turn. */
@@ -309,7 +311,10 @@ export function world(options: WorldOptions = {}) {
         }),
   };
 
+  /** What the list held each time the service said "the list moved": read at that moment, never a value. */
+  const moves: Promise<readonly InputRequest[]>[] = [];
   const service = new InputRequestService({
+    changed: () => void moves.push(service.list(OWNER, SESSION)),
     target: options.route ?? target,
     agenda: {
       raise: async (_session, raised) => {
@@ -335,6 +340,7 @@ export function world(options: WorldOptions = {}) {
     },
     journal: {
       publish: async (_session, event) => {
+        await state.beforeJournal?.();
         if (state.journalFails) throw new Error('the journal is not writable');
         events.push(event);
         if (event.state === 'delivering') state.onDelivering?.();
@@ -453,6 +459,7 @@ export function world(options: WorldOptions = {}) {
 
   return {
     service,
+    moves,
     state,
     clock,
     writes,

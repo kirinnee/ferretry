@@ -15,7 +15,7 @@ import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type BackgroundViewProps, type RequestCard, type RequestKind, useRegisterRequestKind } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { useMemo } from 'react';
-import type { InputRequest } from '../../../contract/index.ts';
+import { type InputRequest, InputsChanged } from '../../../contract/index.ts';
 import { listAllInputRequests, observeInput } from '../../lib/input-api.ts';
 import { asksCode, titleWords } from '../../lib/input-card.ts';
 import type { VaultClient } from '../../shell.tsx';
@@ -24,9 +24,6 @@ import { InputCard } from './input-card.tsx';
 
 /** A card older than this was observed a while ago: opening it reads the request again at once. */
 export const STALE_CARD_MS = 60_000;
-
-/** How long after an ask announcement the list is read once more: the request is held a little after the ask is raised. */
-const FOLLOW_UP_READS_MS = [1_500, 5_000] as const;
 
 /** One input request as a card of the Requests modal. */
 export function inputCard(client: VaultClient, request: InputRequest, agentName?: string): RequestCard {
@@ -65,24 +62,12 @@ export function inputRequestKind(client: VaultClient & Partial<Pick<PluginClient
         each.kind === 'open' ? [inputCard(client, each.request, names.get(each.request.sessionId))] : [],
       );
     },
+    // Both wake-ups: the ask is announced a moment BEFORE the machine holds the request it stands for, so Vault's own
+    // `InputsChanged` (sent when the list really holds the new state) is the one that cannot be missed.
     subscribe: changed => {
-      // The ask is raised (and announced) a moment BEFORE the machine holds the request it stands for, so the read the
-      // announcement starts can still miss it, and no second announcement follows: read again twice after each one.
-      const later = new Set<ReturnType<typeof setTimeout>>();
-      const stop = client.subscribe?.(AsksChangedV2, () => {
-        changed();
-        for (const wait of FOLLOW_UP_READS_MS) {
-          const timer = setTimeout(() => {
-            later.delete(timer);
-            changed();
-          }, wait);
-          later.add(timer);
-        }
-      });
+      const stops = [client.subscribe?.(AsksChangedV2, changed), client.subscribe?.(InputsChanged, changed)];
       return () => {
-        stop?.();
-        for (const timer of later) clearTimeout(timer);
-        later.clear();
+        for (const stop of stops) stop?.();
       };
     },
   };
