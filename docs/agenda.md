@@ -1203,7 +1203,7 @@ The limit is held only where the start text sends a ferret: the item door and th
 measured: an item added with flags (`fy agenda add -k info --premise … --context …`, a notice) and `fy topic agenda new` take 300 characters,
 so a header there can be longer. The text no longer teaches either, and an old item written through one of them still reads and is answered.
 
-**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Around it**, `where` is
+**The four parts of an item**, as the page names them: `about` is **What you wanted**, `basis` is **Based on**, `around` is **Context**, `where` is
 **Where we are**. `basis` and `around` (1 to 320 characters, or `not-needed`) are optional: not written, there is no key in the store and nothing is
 drawn, so an item from before has the parts it has. In the store `about` stays `premise`; `basis`, `around` and `idea` are three optional keys of
 `page`, and the plain version carries the first two in its `context` under their headings. `--still-true` knows them by these names. `done --result`

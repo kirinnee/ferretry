@@ -229,7 +229,7 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(full.page).toMatchObject({ basis: 'The old gate was measured.', around: 'The fence is new.', idea: true });
     // an older build reads both in the plain version, with their headings
     expect(full.context).toContain('**Based on:** The old gate was measured.');
-    expect(full.context).toContain('**Around it:** The fence is new.');
+    expect(full.context).toContain('**Context:** The fence is new.');
     // not written, or the word for "of no use now": no key in the store, and nothing new for an older build to trip over
     for (const item of [base, { ...base, basis: NOT_NEEDED, around: NOT_NEEDED }]) {
       const { page, context } = projectItem(ItemDocumentSchema.parse(item), CONTEXT);
