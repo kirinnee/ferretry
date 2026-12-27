@@ -40,7 +40,7 @@ describe('Got it as the answer', () => {
     const root = await draw(need([choice('got-it', 'Got it')]));
     const button = root.querySelector('[data-answer="got-it"]');
     expect(button?.hasAttribute('data-got-it'), 'marked').toBe(true);
-    expect(button?.className, 'the primary variant').toMatch(/primary/u);
+    expect(button?.getAttribute('data-variant'), 'the primary variant').toBe('primary');
     expect(root.querySelector('.fy-ask-choice__mark'), 'no "My pick": nothing to pick between').toBeNull();
   });
 
@@ -49,11 +49,12 @@ describe('Got it as the answer', () => {
       need([choice('yes', 'Merge it', { recommended: true }), choice('no', 'Not now'), choice('got-it', 'Got it')]),
     );
     expect(root.querySelectorAll('[data-got-it]').length, 'several answers: no filled Got it').toBe(0);
-    for (const button of root.querySelectorAll('[data-answer]')) expect(button.className).not.toMatch(/primary/u);
+    for (const button of root.querySelectorAll('[data-answer]'))
+      expect(button.getAttribute('data-variant')).not.toBe('primary');
     await mounted?.unmount();
     const allow = await draw(need([choice('allow', 'Allow this once')]));
     expect(allow.querySelector('[data-answer="allow"]')?.hasAttribute('data-got-it')).toBe(false);
-    expect(allow.querySelector('[data-answer="allow"]')?.className).not.toMatch(/primary/u);
+    expect(allow.querySelector('[data-answer="allow"]')?.getAttribute('data-variant')).not.toBe('primary');
   });
 
   it('is plain in the stylesheet: no brush marks, 12px corners, 44px, 15px words, 160 to 240px from a wide screen', () => {
