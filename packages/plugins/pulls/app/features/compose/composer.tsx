@@ -95,6 +95,11 @@ export function Composer({
   const doubt = kept?.unsure === true || phase.status === 'unknown';
   const canSend = login !== undefined && login !== null && !blank && !over && !busy && blocked === undefined;
   const ready = canSend && !doubt;
+  // A box taller than its window (a phone with the keyboard up): the doubt is brought into view, from its top, when it appears.
+  const doubtBlock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (doubt) doubtBlock.current?.scrollIntoView?.({ block: 'start' });
+  }, [doubt]);
   const sendAgain = (): void => {
     kept?.onClear();
     postAgain();
@@ -136,6 +141,7 @@ export function Composer({
       </header>
       {doubt && (
         <div
+          ref={doubtBlock}
           className="grid gap-xs rounded-panel border-2 border-warn bg-warn/10 p-panel text-ui text-fg"
           data-compose-unknown={phase.status === 'unknown' ? '' : 'kept'}
           role="status"
