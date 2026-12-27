@@ -670,6 +670,8 @@ describe('a tool whose sign-in the daemon can look at (Antigravity)', () => {
     const text = view?.container.textContent ?? '';
     expect(text).toContain('Ferretry cannot see whether Antigravity is signed in.');
     expect(text).not.toContain('Antigravity can wait');
+    // The reason is not a Mac's or a keyring's: the same words are true on Linux, where Ferretry also cannot look.
+    expect(text).not.toMatch(/\bMac\b|macOS|keyring|keychain|Linux/i);
   });
 });
 

@@ -1,5 +1,7 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { modeOfKey, STRONG_MODELS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { HarnessView } from '../../contract/index.ts';
 
 /** The built-in agent's mode for a key and the contract's strong-model list as sources (the page tests a model; it never holds a list of its own). */
@@ -52,6 +54,7 @@ const LOOK_MS = 1500;
 export async function withSignedIn(
   views: readonly HarnessView[],
   ferrets: Pick<FerretsApi, 'harnessRuntime'> | undefined,
+  clock: Pick<Clock, 'after'>,
   lookMs: number = LOOK_MS,
 ): Promise<readonly HarnessView[]> {
   if (ferrets === undefined) return views;
@@ -59,10 +62,16 @@ export async function withSignedIn(
     views.map(async view => {
       const look = view.signIn === 'machine' ? ferrets.harnessRuntime?.(view.key)?.signedIn : undefined;
       if (look === undefined) return view;
-      const seen = await Promise.race([
-        look().catch(() => 'unknown' as const),
-        new Promise<'unknown'>(resolve => setTimeout(() => resolve('unknown'), lookMs)),
-      ]);
+      // The wait runs on the kernel's clock and is cancelled when the look answers first, so a quick look leaves no timer behind.
+      const seen = await new Promise<NonNullable<HarnessView['signedIn']>>(resolve => {
+        const cancel = clock.after(milliseconds(lookMs), () => resolve('unknown'));
+        void look()
+          .catch(() => 'unknown' as const)
+          .then(answer => {
+            cancel();
+            resolve(answer);
+          });
+      });
       return { ...view, signedIn: seen };
     }),
   );

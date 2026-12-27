@@ -20,7 +20,6 @@ import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } fro
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
 import { antigravityProtocolFact, antigravityRunnerFor, HOST_LOGIN_LINKED } from './lib/channel.ts';
 import { ANTIGRAVITY_FACTS, antigravityHomes } from './lib/home.ts';
-import { hostTokenSeen } from './adapters/host-sign-in.ts';
 import { antigravityModels, antigravityOptionNames, modelChoice, modelSlug } from './lib/models.ts';
 import { ANTIGRAVITY_PROGRAM, ANTIGRAVITY_VERSION } from './lib/release.ts';
 import { antigravityLoginEnded, antigravityScreen } from './lib/screen.ts';
@@ -227,8 +226,8 @@ export function antigravityHarness(
         return config().binary ?? 'agy';
       },
       signIn: 'machine',
-      // The look: agy's own token FILE on this computer, by name only. Where agy keeps it in the OS keyring (macOS) there is no file: cannot say.
-      signedIn: () => hostTokenSeen(),
+      // No look for now: only Runtimes and Logins may open a file of the person's own home (harnessFileGrant), so the page cannot tell and says so.
+      signedIn: async () => 'unknown',
       homeEnv: ANTIGRAVITY_HOME_ENV,
       detect: discover,
       // No package manager here, on purpose: setup downloads the pinned tarball and runs nothing from it. It never signs in:

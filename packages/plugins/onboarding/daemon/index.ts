@@ -28,7 +28,7 @@ export default implementDaemon(manifest, {
     const onboarding = new OnboardingService({
       entries: () => kernel.snapshot.current().onboarding,
       setUp: () => machineIsSetUp(uses.runtimes.current()),
-      harnesses: () => withSignedIn(installedHarnesses(uses.ferrets.current()), uses.ferrets.current()),
+      harnesses: () => withSignedIn(installedHarnesses(uses.ferrets.current()), uses.ferrets.current(), kernel.clock),
       state: kernel.state,
       clock: kernel.clock,
       events: kernel.events,
