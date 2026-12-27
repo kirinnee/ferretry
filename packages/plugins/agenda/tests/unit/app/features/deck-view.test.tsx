@@ -16,6 +16,7 @@ import {
 import type { AskDeckSeam, DeckFact } from '../../../../app/features/deck/deck-seam.ts';
 import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
 import { askWorld, full, row } from '../../../support/app/ask-world.ts';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 /** Skip is in the "…" menu on top of the page. */
 const skipFrom = async (root: ParentNode): Promise<void> => {
@@ -24,6 +25,7 @@ const skipFrom = async (root: ParentNode): Promise<void> => {
 };
 
 ensureDom();
+parkLongWaits();
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

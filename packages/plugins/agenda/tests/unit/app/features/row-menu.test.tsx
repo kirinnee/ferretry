@@ -18,8 +18,10 @@ import {
   tableOf,
   typeInto,
 } from '../../../support/app/agenda-mount.tsx';
+import { parkLongWaits } from '../../../support/app/park-long-waits.ts';
 
 ensureDom();
+parkLongWaits();
 
 const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const own = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
