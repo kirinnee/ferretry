@@ -18,6 +18,7 @@
  * provider its file declares. Pure.
  */
 import type { HarnessKey } from '@ferretry/core-ferrets/contract';
+import { isSupportedHarnessKey } from './harness-words.ts';
 
 /**
  * The model catalog (or declared provider) of a maker, and the one agent that maker's own accounts and keys are offered for.
@@ -58,4 +59,30 @@ export function offeredFor(login: {
     return rest.length > 0 && rest.length < login.harnesses.length ? rest : undefined;
   }
   return undefined;
+}
+
+/**
+ * WHICH MAKERS A TOOL'S KEYS PAGE LISTS (`keys:<tool>`), by the same fact the offer above rests on: a maker's own halves.
+ *
+ * A tool that has halves in the catalog (Kiro, Copilot, OpenCode, Deepseek's dsh) is offered exactly the makers that have a half
+ * for it, and the maker that has no other half (Kiro's own key, GitHub's own token) is the tool's OWN key and comes first. A tool
+ * that is nobody's half (Ferretry Free and Strict spend the provider variables of the two CLIs) is offered a maker that has a
+ * CLI half. A half that is not offered here never lists its maker.
+ */
+export function makersOfferedFor<
+  Maker extends {
+    readonly halves: readonly { readonly harness: string; readonly offered: { readonly available: boolean } }[];
+    readonly offered: { readonly available: boolean };
+  },
+>(tool: string, makers: readonly Maker[]): readonly Maker[] {
+  const halfTool = makers.some(maker => maker.halves.some(half => half.harness === tool));
+  const offered = makers.filter(
+    maker =>
+      maker.offered.available &&
+      maker.halves.some(
+        half => half.offered.available && (halfTool ? half.harness === tool : isSupportedHarnessKey(half.harness)),
+      ),
+  );
+  const own = (maker: Maker): boolean => halfTool && maker.halves.every(half => half.harness === tool);
+  return [...offered.filter(own), ...offered.filter(maker => !own(maker))];
 }
