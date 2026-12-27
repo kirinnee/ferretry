@@ -576,7 +576,9 @@ describe('ProjectsPage', () => {
 
     // Same daemon id, a new client: a re-pair, not a different machine. The status must still be dropped, because the
     // refusal belongs to a credential that no longer exists.
-    await mounted.render(page(registry([]), 'workstation'));
+    await mounted.render(
+      page(scripted({ [LIST]: [], [FERRETS]: [], [FOLDERS]: folderListing('/home/k/scratch') }), 'workstation'),
+    );
     await settle();
     release();
     await settle();
