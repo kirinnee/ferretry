@@ -239,6 +239,22 @@ describe('an item on the ask page', () => {
     }
   });
 
+  it('"Based on" stands ABOVE the buttons where a press allows something or a yes needs its word, and below them for plain choices', async () => {
+    const page = () => saying(choicePage({ need: 'May he?', basis: 'The shed was built in May.' }), {});
+    const before = (root: HTMLElement): boolean => {
+      const basis = root.querySelector('[data-ask-part="basis"]') as HTMLElement;
+      const answers = root.querySelector('.fy-ask-page__answers') as HTMLElement;
+      return Boolean(answers.compareDocumentPosition(basis) & Node.DOCUMENT_POSITION_PRECEDING);
+    };
+    expect(before((await open(page())).root), 'plain choices: below the buttons').toBe(false);
+    for (const request of [{ match: { yes: 'red', text: 'garden' } }, { yes: ['red'] }]) {
+      await mounted?.unmount();
+      const { root } = await open({ ...page(), request });
+      expect(root.querySelectorAll('[data-ask-part="basis"]')).toHaveLength(1);
+      expect(before(root), 'a press that allows something: above the buttons').toBe(true);
+    }
+  });
+
   it('an answer’s small print is not its label again, and the reason of the pick is not that answer’s small print again', async () => {
     const { root } = await open(saying(choicePage(), {}));
     const details = [...root.querySelectorAll('.fy-ask-choice__detail')].map(each => each.textContent);
