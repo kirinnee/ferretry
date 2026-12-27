@@ -124,8 +124,7 @@ test('reads by its index and looks into one document a row: no scan of asks or a
     .db()
     .read<{ detail: string }>(`EXPLAIN QUERY PLAN ${OPEN_TASK_LINKS_SQL}`, [0, '', 201, 0, '', 201, 201]);
   if (!read.ok) throw new Error(`explain failed: ${read.error.kind}`);
-  const scans = read.value.map(row => row.detail).filter(line => /^SCAN /u.test(line));
-  expect(scans.filter(line => !/^SCAN (linked|json_each) .*VIRTUAL TABLE|^SCAN asks USING INDEX/u.test(line))).toEqual(
-    [],
-  );
+  const lines = read.value.map(row => row.detail);
+  const bad = lines.filter(line => /^SCAN /u.test(line) && !/^SCAN (linked|json_each) .*VIRTUAL TABLE/u.test(line));
+  expect({ lines, bad }).toEqual({ lines, bad: [] });
 });
