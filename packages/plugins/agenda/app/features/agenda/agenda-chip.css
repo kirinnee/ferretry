@@ -26,7 +26,12 @@
 .fy-agenda-number[data-tone='needs'],
 .fy-agenda-number[data-tone='urgent'] {
   isolation: isolate;
+  padding-inline: 10px;
   color: var(--accent-fg);
+  font-weight: 700;
+}
+.fy-agenda-number[data-tone='urgent'] {
+  color: var(--bg);
 }
 .fy-agenda-number[data-tone='needs']::before,
 .fy-agenda-number[data-tone='urgent']::before {
@@ -37,6 +42,9 @@
   border-radius: var(--radius-control);
   background: var(--accent);
   content: '';
+}
+.fy-agenda-number[data-tone='urgent']::before {
+  background: var(--warn);
 }
 .fy-agenda-number[data-tone='urgent'] .fy-agenda-number__n::after {
   content: '!';
@@ -88,11 +96,16 @@
   border-radius: var(--radius-dot);
   background: var(--accent);
 }
-/* On the filled ground the dot is the on-ground colour with a ring in the ground's own colour, so it is clear there too. */
+/* On the filled ground (natalie's drawing, lizzette's yes): the new answer is a green dot, 10px, on the ground's upper outer corner, with a line in the
+   surface colour round it so it is clear on either ground. */
 .fy-agenda-number[data-tone='needs'] .fy-agenda-number__dot,
 .fy-agenda-number[data-tone='urgent'] .fy-agenda-number__dot {
-  background: var(--accent-fg);
-  box-shadow: 0 0 0 2px var(--accent);
+  top: calc(50% - 16px);
+  inset-inline-end: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  background: var(--ok);
 }
 @media (pointer: coarse) {
   .fy-agenda-number {
