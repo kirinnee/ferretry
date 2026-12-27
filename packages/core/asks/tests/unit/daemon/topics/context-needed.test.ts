@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { ItemCreateSchema } from '../../../../contract/v2/index.ts';
 import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -53,7 +54,7 @@ describe('an item that asks needs its context', () => {
       expect(sentence(refused)).toStartWith('context is missing: this item asks something');
       expect(sentence(refused)).toContain('what this is, what happened until now, why it comes up now');
     }
-    expect((await topics.ownTopics(LEAD)).topics).toEqual([]);
+    expect((await topics.ownTopics(LEAD))?.topics).toEqual([]);
   });
 
   test('a form and a to-do ask as well; a Got it and "Commit it" may go without', async () => {
@@ -77,7 +78,8 @@ describe('an item that asks needs its context', () => {
     const { id, topic } = jsonBody(added) as { id: string; topic: string };
     const read = await topics.readAgenda(id as never, { existing: false });
     expect(read?.page?.around).toBe(CONTEXT);
-    const { newTopic: _made, context: _context, ...rest } = { ...item, topic, where: 'The door is sanded.' };
+    const { newTopic: _made, context: _context, ...said } = item;
+    const rest = { ...said, topic, where: 'The door is sanded.' };
     const put = async (next: object) =>
       await send('PUT', `/v1/agendas/${id}`, agentIn(LEAD), {
         ...{ etag: read?.etag, item: next },
@@ -89,7 +91,10 @@ describe('an item that asks needs its context', () => {
 
   test('never held against the owner, nor a part of the daemon that raises through the service', async () => {
     expect((await add(choice(), human)).status).toBe(200);
-    const own = await topics.createItem('asks', { item: choice() } as never, { requestId: 'ctx-service', by: LEAD });
+    const own = await topics.createItem('asks', ItemCreateSchema.parse({ item: choice() }), {
+      requestId: 'ctx-service',
+      by: LEAD,
+    });
     expect(own.id).toMatch(/^A\d+$/u);
   });
 });
