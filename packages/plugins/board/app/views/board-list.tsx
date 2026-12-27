@@ -93,16 +93,19 @@ function ListLine({
       >
         <span className="fy-board-list__title">{task.title}</span>
       </RouteLink>
-      {waits ? (
-        <span className="fy-board-list__tag fy-board-pill" data-category={row.category ?? 'unplaced'}>
-          {row.laneName}
-        </span>
-      ) : null}
-      {word === null ? null : (
-        <span className="fy-board-list__word" data-word={word === 'blocked' ? 'blocked' : ''}>
-          {word}
-        </span>
-      )}
+      {/* The stage tag and the small word: both are drawn at every width, each with a place of its own. */}
+      <span className="fy-board-list__marks">
+        {waits ? (
+          <span className="fy-board-list__tag fy-board-pill" data-category={row.category ?? 'unplaced'}>
+            {row.laneName}
+          </span>
+        ) : null}
+        {word === null ? null : (
+          <span className="fy-board-list__word" data-word={word === 'blocked' ? 'blocked' : ''}>
+            {word}
+          </span>
+        )}
+      </span>
       <span className="fy-board-list__who">{who}</span>
       <span className="fy-board-list__age">{age}</span>
     </li>
@@ -215,8 +218,12 @@ export function BoardList({
                   ? null
                   : group.more.map(more => (
                       <ShowMore
+                        count={
+                          group.more.length === 1 && !group.incomplete ? group.total - group.rows.length : undefined
+                        }
                         key={`${more.group.key}/${more.laneId}`}
                         onMore={() => env.loadMore?.(more.group, more.laneId)}
+                        variant="secondary"
                         what=""
                       />
                     ))}

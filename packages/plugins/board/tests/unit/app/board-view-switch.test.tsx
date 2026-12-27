@@ -181,15 +181,39 @@ describe('a narrow List row stays two lines high', () => {
   });
 });
 
-describe('a narrow List row gives the tag and the small word their own places', () => {
-  it('never puts both in one grid area (a blocked task that waits for the owner would draw them on top of each other)', async () => {
+describe('a narrow List row draws the tag and the small word side by side', () => {
+  it('keeps both in one place of their own (a blocked task that waits for the owner draws both, neither lies on the other, and the phone hides nothing the wide form shows)', async () => {
     const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
     const narrow = css.slice(css.indexOf('@container board-list (max-width: 639px)'));
-    expect(narrow).toMatch(/\.fy-board-list__word \{\s*grid-area: word;/u);
-    expect(narrow).toMatch(/\.fy-board-list__tag \{\s*grid-column: 3 \/ -1;\s*grid-row: 2;/u);
+    expect(narrow).toMatch(/\.fy-board-list__marks \{\s*display: flex;\s*grid-area: marks;/u);
     expect(narrow).toMatch(/padding-block: 4px;/u);
-    expect(narrow).toContain("'. who tag word'");
-    expect(narrow).toMatch(/\.fy-board-list__tag \+ \.fy-board-list__word \{\s*display: none;/u);
+    expect(narrow).toContain("'. who marks marks'");
+    expect(narrow).not.toMatch(/\.fy-board-list__tag \+ \.fy-board-list__word/u);
+  });
+});
+
+describe('a wide List row gives the tag and the small word a fixed column each', () => {
+  it('so a badge stays where it is when a word stands beside it', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    expect(css).toMatch(/grid-template-columns: 16px minmax\(0, 1fr\) 6rem 5\.5rem 120px 56px;/u);
+  });
+});
+
+describe('the small word "blocked" is readable on the light ground', () => {
+  it('is the status colour darkened toward the text colour (measured 6.0 : 1 and more on the cream of the light theme, the rule is 4.5 : 1)', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    expect(css).toMatch(
+      /\.fy-board-list__word\[data-word='blocked'\] \{[^}]*color: color-mix\(in srgb, var\(--warn\) 65%, var\(--fg\)\);/u,
+    );
+  });
+});
+
+describe('a List title may take two lines at the narrowest width', () => {
+  it('clamps to two lines inside a container of at most 360 px', async () => {
+    const css = await Bun.file(new URL('../../../app/views/board.css', import.meta.url)).text();
+    expect(css).toMatch(
+      /@container board-list \(max-width: 360px\) \{\s*\.fy-board-list__title \{[^}]*-webkit-line-clamp: 2;/u,
+    );
   });
 });
 

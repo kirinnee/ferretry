@@ -46,11 +46,24 @@ export interface BoardTaskEnv {
 }
 
 /** The last row of a lane (or a list) that has another page: one press reads it. */
-export function ShowMore({ onMore, what }: { readonly onMore: () => void; readonly what: string }) {
+export function ShowMore({
+  onMore,
+  what,
+  count,
+  variant = 'ghost',
+}: {
+  readonly onMore: () => void;
+  readonly what: string;
+  /** How many are still to show, when that is known: the button then says "Show 66 more". */
+  readonly count?: number | undefined;
+  readonly variant?: 'ghost' | 'secondary';
+}) {
+  const label =
+    count !== undefined && count > 0 ? `Show ${String(count)} more` : `Show more${what === '' ? '' : ` ${what}`}`;
   return (
     <li className="fy-board-lane__more" data-show-more="">
-      <button className="kt-btn" data-variant="ghost" onClick={onMore} type="button">
-        Show more{what === '' ? '' : ` ${what}`}
+      <button className="kt-btn" data-variant={variant} onClick={onMore} type="button">
+        {label}
       </button>
     </li>
   );
