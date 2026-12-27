@@ -2589,6 +2589,31 @@ describe('E0: a ready row by itself for a tool outside Claude Code and Codex', (
     expect(JSON.stringify(refused.body)).toContain('already exists');
   });
 
+  // A key that only one tool took got its row there; Claude Code or Codex was installed all along, and the key later
+  // drives them too. Nothing added = still one row; a runtime added on the same key = both stay, the first on its tool.
+  for (const harness of ['claude-code', 'codex']) {
+    test(`a key's row stands on its tool when ${harness} is added on the same key later: both rows stay`, async () => {
+      const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
+      expect(await ids(f)).toEqual(['key']);
+      f.logins.setLogins([sampleLogin('key', { store: 'environment', harnesses: ['claude-code', 'codex', 'fourth'] })]);
+      expect(await ids(f)).toEqual(['key']);
+      expect(await f.api.get('key' as never)).toMatchObject({ id: 'key', harness: 'fourth' });
+      const staged = await f.proposal({
+        kind: 'runtime.put',
+        name: 'mine',
+        credential: 'key',
+        create: true,
+        addAnother: true,
+        harness,
+        profile: `ferretry-${harness === 'codex' ? 'codex' : 'claude'}`,
+      });
+      expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+      expect((await f.apply(staged.json<{ id: string }>().id)).status).toBe(200);
+      expect((await ids(f)).sort()).toEqual(['key', 'mine']);
+      expect(await f.api.get('key' as never)).toMatchObject({ id: 'key', harness: 'fourth' });
+    });
+  }
+
   test('the setup scan says which tools have a ready row', async () => {
     const f = await fixture({ configured: false, keyOfThisToolOnly: true, files: {} });
     const scan = (await f.host.request('GET', '/v1/runtimes/setup/scan')).json<{

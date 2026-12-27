@@ -50,4 +50,26 @@ describe('allowedMove', () => {
       allowedMove(world({ 'claude-a-login': true, 'claude-b-login': true }), 'claude-z-wrapper', target),
     ).be.undefined();
   });
+
+  it('should propose, not move, onto the row a key got by itself unless the owner marked that key too', () => {
+    // Arrange: a ferret on a plan login whose limit ran out, and a row a paid key of the same maker got by itself
+    // (a ready row on another agent). The row is in the runtimes list like any other; the mark decides, not the row.
+    const derived = runtime('paid-key', {
+      harness: 'opencode',
+      credential: { id: 'paid-key-login', store: 'ferretry' },
+    });
+    const marked = (marks: Readonly<Record<string, boolean>>) =>
+      facts({
+        runtimes: [runtime('claude-a'), derived],
+        credentials: Object.entries(marks).map(([id, on]) => credential(id, on ? { allowAutoMove: true } : {})),
+        tools: [tool('claude', true)],
+      });
+    // Act + Assert
+    should(
+      allowedMove(marked({ 'claude-a-login': true, 'paid-key-login': false }), 'claude-a-wrapper', derived),
+    ).be.undefined();
+    should(
+      allowedMove(marked({ 'claude-a-login': true, 'paid-key-login': true }), 'claude-a-wrapper', derived),
+    ).deepEqual({ from: 'claude-a-login', to: 'paid-key-login' });
+  });
 });
