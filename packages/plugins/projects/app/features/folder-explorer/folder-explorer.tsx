@@ -102,7 +102,9 @@ export function FolderExplorer(props: FolderExplorerProps) {
     if (pending === null || onResolveTyped === undefined) return { ok: true, path: openPath };
     const answer = await onResolveTyped(pending);
     if (!answer.ok)
-      setCommitRefusal(`${answer.sentence} Nothing was chosen: fix the path, or press Escape to keep ${openSpelled}.`);
+      setCommitRefusal(
+        `${answer.sentence.replace(/[.!?]?\s*$/u, '.')} Nothing was chosen: fix the path, or press Escape to keep ${openSpelled}.`,
+      );
     return answer;
   }, [openPath, openSpelled, pending, onResolveTyped]);
   useEffect(() => {
