@@ -11,9 +11,9 @@
  * right-click alone.
  */
 
-import { PanelSlot } from '@ferretry/app';
+import { PanelSlot, useScreenHref } from '@ferretry/app';
 import { ChevronDown, ChevronRight, CircleHelp, Pin } from 'lucide-react';
-import { type ReactNode, useContext, useRef, useState, memo } from 'react';
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState, memo } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
@@ -54,6 +54,49 @@ export interface FerretRowProps {
   readonly children?: ReactNode;
 }
 
+/** What the number's own link says aloud: "3 open items, open the first" (the first in the order the next item follows by itself). */
+const firstWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the first`;
+
+/**
+ * Where the number stands in the row's line (the middle of its box, against the line), measured after every draw and whenever the line changes
+ * size, so its own link can lie over it. The number is drawn INSIDE the row's link and a link must not stand inside a link: the press target is
+ * a sibling over it, as the pin and the menu are.
+ */
+function useNumberSpot(
+  number: { readonly current: HTMLElement | null },
+  line: { readonly current: HTMLElement | null },
+  on: boolean,
+): { readonly x: number; readonly y: number; readonly half: number } | null {
+  const [spot, setSpot] = useState<{ readonly x: number; readonly y: number; readonly half: number } | null>(null);
+  useLayoutEffect(() => {
+    const at = number.current;
+    const box = line.current;
+    if (!on || at === null || box === null) {
+      setSpot(null);
+      return undefined;
+    }
+    const measure = (): void => {
+      const mine = at.getBoundingClientRect();
+      const whole = box.getBoundingClientRect();
+      const next = {
+        x: Math.round(mine.left - whole.left + mine.width / 2),
+        y: Math.round(mine.top - whole.top + mine.height / 2),
+        half: Math.round(mine.width / 2),
+      };
+      setSpot(before =>
+        before !== null && before.x === next.x && before.y === next.y && before.half === next.half ? before : next,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    watch.observe(at);
+    return () => watch.disconnect();
+  });
+  return spot;
+}
+
 /** What a count badge says aloud: "3 open Inbox items". */
 const waitingWords = (count: number): string => `${count} open Inbox ${count === 1 ? 'item' : 'items'}`;
 
@@ -76,6 +119,12 @@ function FerretRowView({
   const link = useRef<HTMLAnchorElement | null>(null);
   const [pressing, setPressing] = useState(false);
   const titleLine = useRef<HTMLSpanElement | null>(null);
+  const lineBox = useRef<HTMLDivElement | null>(null);
+  const numberBox = useRef<HTMLSpanElement | null>(null);
+  const screenHref = useScreenHref();
+  const first = needsYou?.first;
+  // The number is its own link only where the agenda says where a press goes AND the page can step its router.
+  const numberSpot = useNumberSpot(numberBox, lineBox, first !== undefined && onNavigate !== undefined);
   const ask = (x: number, y: number, trigger: RowMenuTrigger): void =>
     openMenu?.({
       ferret,
@@ -102,7 +151,7 @@ function FerretRowView({
   const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
-      <div className="fy-sbar__line">
+      <div className="fy-sbar__line" ref={lineBox}>
         <RouteLink
           aria-current={active ? 'page' : undefined}
           aria-haspopup={openMenu === undefined ? undefined : 'menu'}
@@ -121,11 +170,11 @@ function FerretRowView({
         >
           <StatusMark ferret={ferret} />
           <span className="fy-sbar__title" ref={titleLine}>
-            {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
+            {/* The head: the title and the question (the count is NOT part of it: it stands outside the title, see below). One non-wrapping unit, so they stay on the line together and the
                 TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
             <span className="fy-sbar__head">
-              {/* The CORE (the title and the question) never splits; the COUNT after it wraps out of the one clipped line when the title
-                  would otherwise fall under its minimum. The question is the one number-free signal, so it stays. */}
+              {/* The CORE (the title and the question) never splits. The count is NOT part of this head: it stands outside the title, a sibling of it
+                  in the row's link, so the hover's fade of the title can never reach it. */}
               <span className="fy-sbar__core">
                 <span className="fy-sbar__name">{title}</span>
                 {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
@@ -153,16 +202,6 @@ function FerretRowView({
                   </span>
                 )}
               </span>
-              {needsYou === undefined ? null : (
-                <span
-                  aria-label={waitingWords(needsYou.count)}
-                  className="fy-sbar__unread"
-                  data-sbar-unread=""
-                  role="img"
-                >
-                  {needsYou.count}
-                </span>
-              )}
             </span>
             <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
             {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
@@ -192,6 +231,20 @@ function FerretRowView({
               </span>
             )}
           </span>
+          {/* The number is a child of the LINK, not of the title: the title's end fades under the hover (a mask hides everything inside it, an absolutely
+              placed child included), and the number must never fade. */}
+          {needsYou === undefined ? null : (
+            <span
+              aria-label={waitingWords(needsYou.count)}
+              className="fy-sbar__unread"
+              data-sbar-digits={Math.min(String(needsYou.count).length, 3)}
+              data-sbar-unread=""
+              ref={numberBox}
+              role="img"
+            >
+              {needsYou.count}
+            </span>
+          )}
           {helperOf === undefined ? null : (
             <span className="fy-sbar__detail" data-sbar-detail="">
               <span className="fy-sbar__sub" data-sbar-helper-of="">
@@ -209,6 +262,34 @@ function FerretRowView({
             </span>
           )}
         </RouteLink>
+        {first === undefined || onNavigate === undefined || needsYou === undefined || numberSpot === null ? null : (
+          <a
+            className="fy-sbar__number-link"
+            // A right press, the Menu key and a held finger on the number are the row's own: its menu, not the browser's.
+            {...gesture}
+            data-sbar-number-link=""
+            href={ferretChatHref(daemon, ferret.id)}
+            onClick={event => {
+              // Ctrl, Cmd, Shift, Alt: what a browser does with the row's own link (the chat). The middle button never clicks.
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              event.preventDefault();
+              // Asked NOW: the number may be seconds old. Nothing left (or only put off) = the chat, never an empty window.
+              const where = first();
+              const item =
+                where === undefined ? undefined : screenHref(daemon, where.plugin, where.screen, where.params);
+              const chat = ferretChatHref(daemon, ferret.id);
+              if (item === undefined) onNavigate(chat);
+              else {
+                // The chat of THIS ferret stands under the item, so closing the item leaves you there.
+                if (!active) onNavigate(chat);
+                onNavigate(item);
+              }
+            }}
+            style={{ left: numberSpot.x, top: numberSpot.y, ['--nb-half' as string]: `${numberSpot.half}px` }}
+          >
+            <span className="sr-only">{firstWords(needsYou.count)}</span>
+          </a>
+        )}
         {branch === undefined ? null : (
           <button
             aria-expanded={branch.open}

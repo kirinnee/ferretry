@@ -50,7 +50,7 @@ describe('the ferrets.needs-you provider', () => {
     expect(daemon.listeners.size).toBe(0);
   });
 
-  it('says which ferrets wait on the owner, with the count, the oldest ask and when the newest began', async () => {
+  it('says which ferrets wait on the owner, with the count, the first ask and when the newest began', async () => {
     const daemon = scripted(() => [
       row(1, { from: 'asking', title: 'Which branch?', at: '2026-08-01T10:00:00.000Z' }),
       row(2, { from: 'asking', at: '2026-08-01T12:00:00.000Z' }),
@@ -64,6 +64,7 @@ describe('the ferrets.needs-you provider', () => {
       count: 2,
       latestAt: '2026-08-01T12:00:00.000Z',
       ask: 'Which branch?',
+      first: expect.any(Function),
       waitingOnOwner: 2,
       lineShown: true,
     });
@@ -86,6 +87,9 @@ describe('the ferrets.needs-you provider', () => {
     await settle();
     expect(hook.needing().get('asking')).toMatchObject({ count: 1, ask: 'Run the watering script', waitingOnOwner: 0 });
     expect(hook.needing().get('typing')).toMatchObject({ count: 2, waitingOnOwner: 1 });
+    // Only a Request (a permission) waits for this ferret: there is no item to open, so no function: the number stays text.
+    expect(hook.needing().get('asking')?.first, 'only Requests: no function').toBeUndefined();
+    expect(hook.needing().get('typing')?.first, 'an item waits: a function').toBeDefined();
     release();
   });
 
@@ -175,5 +179,70 @@ describe('the ferrets.needs-you provider', () => {
     const daemon = scripted(() => []);
     expect(needsYouOf(daemon.client)).toBe(needsYouOf(daemon.client));
     expect(needsYouOf(daemon.client)).not.toBe(needsYouOf(scripted(() => []).client));
+  });
+
+  describe('first: where a plain press on a ferret’s number goes', () => {
+    const open = (daemon: ReturnType<typeof scripted>, rows: () => ReturnType<typeof row>[]) => {
+      const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+      return { hook, rows };
+    };
+    it('names the FIRST item that waits on the owner, in the order the next item follows by itself, as a screen the shell can spell', async () => {
+      const rows = [
+        row(1, { from: 'f', title: 'Newer', at: '2026-08-01T12:00:00.000Z' }),
+        row(2, { from: 'f', title: 'Older', at: '2026-08-01T10:00:00.000Z' }),
+        row(3, { from: 'other', title: 'Another ferret', at: '2026-08-01T09:00:00.000Z' }),
+      ];
+      const daemon = scripted(() => rows);
+      const { hook } = open(daemon, () => rows);
+      const release = hook.watch();
+      await settle();
+      const target = hook.needing().get('f')?.first?.();
+      expect(target?.plugin).toBe('agenda');
+      expect(target?.screen).toBe('agenda-ask');
+      const { ferret, ask } = target?.params ?? {};
+      expect(ferret).toBe('f');
+      // The first in the Inbox's order (the one the next item follows from), so pressing and going on never jump; never an item of another ferret.
+      expect(ask).toBe('A1');
+      release();
+    });
+
+    it('is asked at the press: an item answered or put off meanwhile is not named, and nothing left names nothing (the chat opens)', async () => {
+      let rows = [
+        row(1, { from: 'f', title: 'One', at: '2026-08-01T10:00:00.000Z' }),
+        row(2, { from: 'f', title: 'Two', at: '2026-08-01T11:00:00.000Z' }),
+      ];
+      const daemon = scripted(() => rows);
+      const { hook } = open(daemon, () => rows);
+      const release = hook.watch();
+      await settle();
+      const first = hook.needing().get('f')?.first;
+      expect(first?.()?.params.ask).toBe('A1');
+      // The first is put off elsewhere and the machine has said so; the number on the screen is still the old one.
+      rows = [
+        row(1, { from: 'f', title: 'One', waiting: 'snoozed', at: '2026-08-01T10:00:00.000Z' }),
+        rows[1] as never,
+      ];
+      daemon.announce();
+      await settle();
+      expect(first?.()?.params.ask, 'put off elsewhere: the next one that waits').toBe('A2');
+      rows = [];
+      daemon.announce();
+      await settle();
+      expect(first?.(), 'none left').toBeUndefined();
+      release();
+    });
+
+    it('is the same function for the same ferret while its entry stands, so a list does not draw again for it', async () => {
+      const daemon = scripted(() => [row(1, { from: 'f' })]);
+      const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+      const release = hook.watch();
+      await settle();
+      const kept = hook.needing().get('f')?.first;
+      expect(kept).toBeDefined();
+      daemon.announce();
+      await settle();
+      expect(hook.needing().get('f')?.first).toBe(kept);
+      release();
+    });
   });
 });
