@@ -157,11 +157,10 @@ describe('one send takes everything', () => {
     expect(first.root.querySelector('[data-ask-refused]')?.textContent).toBe(TOO_OLD);
     expect(first.root.querySelector('[data-form-count]')?.textContent).toContain('1 of 3 answered');
     expect(first.box.draft).toContain('Mind the frost.');
-    // And on the item opened again.
+    // And the fields on the item opened again (the words are in the box by now, which keeps its own draft).
     const again = await open(formRound(), table);
     await spin(20);
     expect(again.root.querySelector('[data-form-count]')?.textContent).toContain('1 of 3 answered');
-    expect(again.box.draft).toContain('Mind the frost.');
   });
 
   it('where no message box can take the answer the form keeps its own Send', async () => {
