@@ -214,8 +214,33 @@ describe('the words', () => {
     expect(red).toContain('30+ open PRs, CI fails on #4, #9 and 10 more');
     expect(red).toContain('gh run list --branch main -R acme/web');
     expect(red).toContain('gh run view <id> --log-failed -R acme/web');
+    // A name from GitHub that a shell would run is left out of the command.
+    for (const branch of ['x;id', 'x$(id)', '-x', 'a&b', 'a|b', "a'b"]) {
+      const said = lines([{ ...status, branch, ci: 'failing', word: 'CI fails' }]).join('\n');
+      expect(said).toContain('gh run list -R acme/web');
+      expect(said).not.toContain('--branch');
+    }
     expect(red).toMatch(/CI passes \(ab12cd3\), not read since Dec 26, .+\n {2}1 open PR, CI fails on #7/u);
     expect(red).toContain('2 open PRs');
+  });
+
+  test('the commit named is the one the word is about, not a newer one that has no run', () => {
+    const [newest, older] = ['a'.repeat(40), 'b'.repeat(40)];
+    const said = ferretRepoStatus(
+      watched('web', {
+        main: {
+          branch: 'main',
+          commits: [
+            { sha: newest, line: 'x', at: AT },
+            { sha: older, line: 'y', at: AT },
+          ],
+          ci: 'none',
+          lookedAt: AT,
+        },
+        runs: [{ id: 1, headSha: older, ci: 'failing' } as never],
+      }),
+    );
+    expect(said).toMatchObject({ word: 'CI fails, 1 commit ago', sha: older });
   });
 
   test('never looked at, with no account, not on GitHub and not watched are each said', () => {

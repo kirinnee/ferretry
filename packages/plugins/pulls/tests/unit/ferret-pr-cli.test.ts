@@ -95,6 +95,9 @@ describe('fy pr status', () => {
       'gh pr create --head feat/x',
     );
     expect(
+      statusLines({ outcome: 'none', ...where, branch: 'x;id', fetchedAt: red.fetchedAt }).join('\n'),
+    ).toContain('gh pr create --head <branch>');
+    expect(
       statusLines({ outcome: 'unknown', ...where, code: 'pulls_paused', fetchedAt: red.fetchedAt }).join(' '),
     ).toContain('paused');
   });

@@ -12,7 +12,7 @@ export const FerretRepoStatusSchema = z.strictObject({
   folder: FerretFolderSchema.optional(),
   /** Its default branch, when that was read. */
   branch: z.string().min(1).max(255).optional(),
-  /** The default branch's newest commit. */
+  /** The commit `word` is about: the default branch's newest one, or the older one it counts back to. */
   sha: z
     .string()
     .regex(/^[0-9a-f]{7,64}$/u)
