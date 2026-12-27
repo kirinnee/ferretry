@@ -698,10 +698,12 @@
 .fy-ask-part__box .fy-ask-part__text {
   line-height: 25px;
 }
+/* The float is 25 px tall and the words' own line is a little shorter than that (the prose sets its own line height): the bottom margin takes the difference back, so the
+   second line is never held beside the name by a fraction of a pixel. */
 .fy-ask-part__box .fy-ask-part__head {
   float: inline-start;
   min-height: 0;
-  margin: 0 9px 0 0;
+  margin: 0 9px -6px 0;
 }
 .fy-ask-part__box > .fy-ask-part__head {
   float: none;
