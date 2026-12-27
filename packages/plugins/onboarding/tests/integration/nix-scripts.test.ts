@@ -300,7 +300,7 @@ describe('the Nix gear over a really running sh', () => {
       nix?: 'answers' | 'none';
       df?: string;
       held?: 'default' | 'other' | 'throws';
-      spawnThrows?: boolean;
+      spawnThrows?: boolean | 'have';
       fetch?: () => Promise<Response>;
       platform?: string;
     } = {},
@@ -325,7 +325,8 @@ describe('the Nix gear over a really running sh', () => {
           args: readonly string[],
           o: { env?: Record<string, string>; stdin?: Uint8Array },
         ) => {
-          if (opts.spawnThrows === true) throw new Error('no spawn');
+          if (opts.spawnThrows === true || (opts.spawnThrows === 'have' && args[2] === 'have'))
+            throw new Error('no spawn');
           const proc = Bun.spawn([program, ...args], {
             env: { PATH: `${fake}:/usr/bin:/bin`, HOME: home, ...(o.env ?? {}) },
             stdin: o.stdin ?? 'ignore',
@@ -446,6 +447,10 @@ describe('the Nix gear over a really running sh', () => {
     expect(await refused.gear.download()).toBeUndefined();
     expect(existsSync(refused.data)).toBe(false);
     expect(await setup({ arch: 'riscv64' }).gear.download()).toBeUndefined();
+    // the look for a file already there cannot run: the file is asked for again, and still arrives
+    const unasked = setup({ spawnThrows: 'have', fetch: async () => new Response(new Uint8Array(file.bytes)) });
+    expect((await unasked.gear.download())?.path).toBe(`${unasked.data}/download/${file.file}`);
+    expect(unasked.fetches).toHaveLength(1);
   });
 
   test('switchLink: moved to the profile, lost when the old profile had a program the new lacks, failed when sh cannot run; fontsLink and the note', async () => {
