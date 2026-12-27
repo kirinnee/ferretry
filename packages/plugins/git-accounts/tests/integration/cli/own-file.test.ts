@@ -41,4 +41,7 @@ test('in no checkout only the temp folder counts: a ferret in the home folder se
   expect(await isOwnFile(join(root, 'temp/draft.md'), cwd)).toBe(true);
   // Nor in a home folder that is a checkout itself.
   expect(await isOwnFile(join(root, 'app/notes.md'), join(root, 'app/deep'), join(root, 'app'))).toBe(false);
+  // Nor in a checkout above the home folder; one whose name only begins like the home's is a checkout as any.
+  expect(await isOwnFile(join(root, 'app/notes.md'), join(root, 'app/deep'), join(root, 'app/deep'))).toBe(false);
+  expect(await isOwnFile(join(root, 'app/notes.md'), join(root, 'app/deep'), join(root, 'app-two'))).toBe(true);
 });
