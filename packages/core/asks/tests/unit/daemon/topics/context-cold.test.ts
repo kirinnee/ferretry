@@ -21,7 +21,10 @@ const BAD: readonly (readonly [string, string])[] = [
     'As discussed earlier, the second plan is better. See above for the numbers, you know the rest.',
   ],
   ['only numbers and codes', 'F12 waits for PR 4821 and A33 now. C69 has the sha 5de981d2d5 of it.'],
-  ['short forms nobody told', 'The WPM gate and the HRQ ledger both pass now, so the BQL lane is open again.'],
+  [
+    'short forms nobody told',
+    'The WPM gate and the HRQ ledger both pass now. So the BQL lane is open again, and the team can go on from there.',
+  ],
   ['repeats the question', 'Pick a colour for the shed door. A door in a calm colour is wanted.'],
 ];
 const GOOD: readonly (readonly [string, string])[] = [

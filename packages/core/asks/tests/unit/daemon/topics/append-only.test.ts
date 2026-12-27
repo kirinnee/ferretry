@@ -6,7 +6,7 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
 
 /** Point 119: a topic is a living report. A put that only adds lines at the end earns one hint, never a refusal; a real rewrite earns none. */
-const tab = (id: string, body: string, title = id) => ({ id, title, body });
+const tab = (id: string, body: string, title = id) => ({ id, title, type: 'markdown', body });
 const NOW = () => new Date().toISOString();
 let rig: AsksRig;
 let routes: ReturnType<typeof routeDispatcher>;
