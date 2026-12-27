@@ -141,16 +141,29 @@ function FirstMessageBox(props: MessageBoxSlotProps): ReactNode {
     [form],
   );
   // A change of the words that did not come from this box (the host emptied or replaced them) goes into it.
+  // EVERY set of words this box told the host that the host has not handed back yet, in order: typing fast tells A, then AB, before the host
+  // draws A; the host's A then arrives as an echo of what was typed, never as a change from outside (which would put A back over AB).
   const told = useRef(words);
+  const onTheirWay = useRef<string[]>([]);
   const [outside, setOutside] = useState({ clear: 0, restore: undefined as string | undefined });
   useEffect(() => {
-    if (words === told.current) return;
+    if (words === told.current) {
+      onTheirWay.current = [];
+      return;
+    }
+    const echo = onTheirWay.current.indexOf(words);
+    if (echo >= 0) {
+      onTheirWay.current.splice(0, echo + 1);
+      return;
+    }
     told.current = words;
+    onTheirWay.current = [];
     setOutside(before => ({ clear: before.clear + 1, restore: words === '' ? undefined : words }));
   }, [words]);
   const typed = (text: string): void => {
     if (text === told.current) return;
     told.current = text;
+    onTheirWay.current.push(text);
     onWords(text);
   };
   const box = (

@@ -149,6 +149,47 @@ describe('the message box of a first message (slot ferrets.message-box)', () => 
     expect(seen.sent.length).toBe(2);
   });
 
+  test('typing fast: the host hands the words back late, in order, and no letter is put back over a later one', async () => {
+    const set: { current: (words: string) => void } = { current: () => undefined };
+    function Host(): ReactNode {
+      const [words, setWords] = useState('');
+      set.current = setWords;
+      return (
+        <MessageBoxPanel
+          {...({
+            formKey: 'form-1',
+            words,
+            // The host's own state is not touched here: its echo comes later, as the test says.
+            onWords: () => undefined,
+            sendLabel: 'Start',
+            onSend: async () => undefined,
+          } as unknown as PanelProps)}
+        />
+      );
+    }
+    view = await mount(
+      <ConversationClientProvider client={fakeClient({}, `alpha-${daemons}`)}>
+        <Host />
+      </ConversationClientProvider>,
+    );
+    await interact(() => flush());
+    const field = (): HTMLTextAreaElement =>
+      must(must(view, 'the view').container.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
+    await type(field(), 'L');
+    await type(field(), 'Lo');
+    await type(field(), 'Loo');
+    // The host draws what it was told, late and in order: each is an echo, the box keeps what was typed.
+    for (const echo of ['L', 'Lo', 'Loo']) {
+      await interact(() => set.current(echo));
+      await interact(() => flush());
+      expect(field().value).toBe('Loo');
+    }
+    // A change that is NOT one of the words told (the host replaced them) still goes in.
+    await interact(() => set.current('Fresh'));
+    await interact(() => flush());
+    expect(field().value).toBe('Fresh');
+  });
+
   test('a start with no words and no files still works', async () => {
     const { seen, root } = await open({ words: '' });
     expect(button(root).disabled).toBe(false);
