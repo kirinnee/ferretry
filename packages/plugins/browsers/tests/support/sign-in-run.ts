@@ -20,7 +20,9 @@ export class FakeRun implements SignInRun {
   readonly yoursSaid: string[] = [];
   readonly ended: { readonly how: SignInEnd; readonly detail?: SignInEndDetail }[] = [];
   /** What each step answers; the default types it. Called after the step was recorded. */
-  onStep: (at: SignInPageStep, count: number) => 'typed' | 'over' = () => 'typed';
+  onStep: (at: SignInPageStep, count: number) => 'typed' | 'moved' | 'over' | 'wait' = () => 'typed';
+  /** The call that waits for the owner (`wait`): answered by a test, or `moved` when a later call takes its place. */
+  waiting: ((answer: 'typed' | 'moved' | 'over') => void) | undefined;
   onPerson: () => 'noted' | 'over' = () => 'noted';
   yoursAnswers: ('open' | 'closed' | 'over')[] = [];
   readonly over: Promise<void>;
@@ -37,9 +39,15 @@ export class FakeRun implements SignInRun {
     this.settle();
   }
 
-  async step(at: SignInPageStep): Promise<'typed' | 'over'> {
+  async step(at: SignInPageStep): Promise<'typed' | 'moved' | 'over'> {
     this.steps.push(at);
-    return this.onStep(at, this.steps.length);
+    this.waiting?.('moved');
+    this.waiting = undefined;
+    const said = this.onStep(at, this.steps.length);
+    if (said !== 'wait') return said;
+    return await new Promise(resolve => {
+      this.waiting = resolve;
+    });
   }
 
   async person(at: {
@@ -73,7 +81,16 @@ type Page = { readonly origin: string; readonly path: string; readonly doc: stri
 /** One page the drive reads: what the step reader would answer for it. */
 export function snapshot(
   kind: 'username' | 'password' | 'login' | 'code' | 'home' | 'picker' | 'verify' | 'press' | 'consent',
-  page: Partial<Page> & { readonly hosts?: readonly string[] | 'unreadable'; readonly passwordForm?: boolean } = {},
+  page: Partial<Page> & {
+    readonly hosts?: readonly string[] | 'unreadable';
+    readonly passwordForm?: boolean;
+    /** Whether the page has any sign-in evidence (a sign-in button, a password form, a chooser); default by kind. */
+    readonly login?: boolean;
+    /** The box's selector, when a page shows the same step with another box. */
+    readonly selector?: string;
+    /** Words like "Sign in with a passkey" sit beside the boxes: the page reads `verify`, its boxes still read as this step. */
+    readonly passkeyWords?: boolean;
+  } = {},
 ): RecoverySnapshot {
   const origin = page.origin ?? LOGIN;
   const path = page.path ?? (kind === 'home' ? '/home' : '/step');
@@ -87,7 +104,7 @@ export function snapshot(
         ]
       : role === undefined || !['username', 'password', 'code'].includes(role)
         ? []
-        : [{ selector: `#${kind}`, role }];
+        : [{ selector: page.selector ?? `#${kind}`, role }];
   const step: BrowserLoginFacts['step'] =
     kind === 'username' || kind === 'password' || kind === 'login' || kind === 'code'
       ? { kind, fields }
@@ -104,10 +121,11 @@ export function snapshot(
     passwordForm: page.passwordForm ?? (kind === 'password' || kind === 'login'),
     fields,
     buttons: [],
-    verify: kind === 'verify',
-    login: kind === 'press',
+    verify: kind === 'verify' || page.passkeyWords === true,
+    login: page.login ?? (kind === 'press' || kind === 'username' || kind === 'password' || kind === 'login'),
     chooser: kind === 'picker',
-    step,
+    step: page.passkeyWords === true ? { kind: 'unknown', why: 'verify' } : step,
+    ...(page.passkeyWords === true ? { boxesStep: step } : {}),
   };
   return {
     facts,

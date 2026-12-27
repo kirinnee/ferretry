@@ -158,6 +158,11 @@ export interface BrowserLoginFacts {
   readonly chooser: boolean;
   /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
   readonly step?: BrowserStepReading;
+  /**
+   * The same reading without the page's words (W1-16 `verify`): present only when the words said "verify" (a passkey link beside
+   * the boxes). A sign-in run counts a confident step here whatever the words beside it say; a saved-account recovery keeps `step`.
+   */
+  readonly boxesStep?: BrowserStepReading;
   /** W4-1b: the page is a change-password form, read by the stated purpose of its boxes. Absent on any other page. */
   readonly change?: BrowserChangeReading;
   /** Exact visible account names (positions in the reader's names); no raw page text. */

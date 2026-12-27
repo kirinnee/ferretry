@@ -32,27 +32,31 @@ describe('the drive of a sign-in run', () => {
     should(world.run.ended).eql([{ how: 'worked' }]);
   });
 
-  it('should not end as worked when the page went to another subdomain', async () => {
-    const world = driveWorld([
+  it("should end as worked on another page of the same site, saying where it landed, and not on a stranger's site", async () => {
+    const same = driveWorld([
       ...flow('password'),
       snapshot('home', { origin: 'https://app.example.com', doc: 'other' }),
     ]);
-    walk(world);
-    await driveSignIn(world.ports);
-    should(world.run.result).not.equal('worked');
-  });
-
-  it('should type nothing when a frame from elsewhere is on the page, or the frames cannot be read', async () => {
-    for (const hosts of [['login.example.com', 'evil.example.net'], 'unreadable'] as const) {
-      const world = driveWorld([snapshot('password', { hosts })]);
+    walk(same);
+    await driveSignIn(same.ports);
+    should(same.run.ended).eql([{ how: 'worked', detail: { landed: 'https://app.example.com' } }]);
+    for (const stranger of ['https://example.com.other.net', 'https://login.other.com']) {
+      const world = driveWorld([...flow('password'), snapshot('home', { origin: stranger, doc: 'other' })]);
       walk(world);
       await driveSignIn(world.ports);
-      should(world.run.steps).eql([]);
-      should(world.run.result).equal('stopped');
+      should(world.run.result).not.equal('worked');
     }
-    const framed = driveWorld([snapshot('password', { hosts: ['login.example.com', 'evil.example.net'] })]);
-    await driveSignIn(framed.ports);
-    should(framed.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.frames);
+  });
+
+  it("should type into the page's own boxes though a frame from elsewhere sits on it (a captcha, a tag manager)", async () => {
+    const world = driveWorld([
+      snapshot('password', { doc: 'a', hosts: ['login.example.com', 'captcha.example.net'] }),
+      snapshot('home', { doc: 'b', hosts: ['login.example.com', 'captcha.example.net'] }),
+    ]);
+    walk(world);
+    await driveSignIn(world.ports);
+    should(kinds(world)).eql(['password']);
+    should(world.run.result).equal('worked');
   });
 
   it('should call step again when the same step comes back, and never end as worked on it', async () => {
@@ -120,8 +124,8 @@ describe('the drive of a sign-in run', () => {
       if (world.tab.at === 1 && world.acts.length === 0) world.acts.push({ by: 'owner' });
     };
     await driveSignIn(world.ports);
-    should(world.run.result).equal('unclear');
-    should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.ownerTook);
+    should(kinds(world)).eql(['password']);
+    should(world.run.result).equal('worked');
   });
 
   it('should look twice, 2 seconds apart, and not end as worked when the second look shows the password box again', async () => {
@@ -248,7 +252,7 @@ describe('the drive of a sign-in run', () => {
     };
     await driveSignIn(world.ports);
     should(world.run.result).equal('unclear');
-    should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.tainted);
+    should(world.run.ended[0]?.detail?.why).equal(DRIVE_WORDS.ferretWorking);
   });
 
   it('should not accept a press made while the tab was on another site', async () => {
@@ -349,5 +353,177 @@ describe('the drive of a sign-in run', () => {
     await driveSignIn(world.ports);
     should(world.run.yoursSaid).eql([]);
     should(world.run.result).equal('stopped');
+  });
+  it('should read a page with "Sign in with a passkey" beside its boxes as the step its boxes are', async () => {
+    const world = driveWorld([snapshot('password', { doc: 'a', passkeyWords: true }), snapshot('home', { doc: 'b' })]);
+    walk(world);
+    await driveSignIn(world.ports);
+    should(kinds(world)).eql(['password']);
+    should(world.run.persons).eql([]);
+    should(world.run.result).equal('worked');
+  });
+
+  it('should hand a page whose words say verify and whose boxes say nothing to the owner, as before', async () => {
+    const world = driveWorld([snapshot('verify')]);
+    world.tab.handOverWork = async () => 'refused';
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'person' }]);
+    should(world.run.steps).eql([]);
+  });
+
+  it('should not take an email box on a page with no sign-in about it for a sign-in, at the start or after the last value', async () => {
+    const start = driveWorld([snapshot('username', { login: false })]);
+    await driveSignIn(start.ports);
+    should(start.run.steps).eql([]);
+    should(start.run.ended).eql([{ how: 'stopped', detail: { why: DRIVE_WORDS.notAStep } }]);
+    // After the sign-in a newsletter box is the site: the page is clear, so the sign-in worked.
+    const after = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('username', { doc: 'b', login: false, path: '/home' }),
+    ]);
+    walk(after);
+    await driveSignIn(after.ports);
+    should(kinds(after)).eql(['password']);
+    should(after.run.result).equal('worked');
+  });
+
+  it('should take a lone code box for a step only on a sign-in address or right after a step it typed', async () => {
+    const alone = driveWorld([snapshot('code', { path: '/settings' })]);
+    await driveSignIn(alone.ports);
+    should(alone.run.steps).eql([]);
+    should(alone.run.result).equal('stopped');
+    const onSignIn = driveWorld([snapshot('code', { path: '/login/verify' }), snapshot('home', { doc: 'b' })]);
+    walk(onSignIn);
+    await driveSignIn(onSignIn.ports);
+    should(kinds(onSignIn)).eql(['code']);
+    // After the last value, a code box on a page that is not a sign-in is the site, not another step.
+    const stray = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('home', { doc: 'b' }),
+      snapshot('code', { doc: 'c', path: '/settings' }),
+    ]);
+    stray.run.onStep = () => {
+      stray.tab.at = 1;
+      return 'typed';
+    };
+    let looks = 0;
+    stray.tab.beforeRead = () => {
+      if (stray.tab.at === 1 && ++looks === 3) stray.tab.at = 2;
+    };
+    await driveSignIn(stray.ports);
+    should(kinds(stray)).eql(['password']);
+  });
+
+  it('should not call the same step again in the same document while the page may still be working, and call it once it was quiet 6 seconds', async () => {
+    const working = driveWorld([
+      snapshot('password', { doc: 'same', selector: '#one' }),
+      snapshot('password', { doc: 'same', selector: '#two' }),
+      snapshot('home', { doc: 'same', path: '/inbox' }),
+    ]);
+    working.run.onStep = () => {
+      working.tab.at = 1;
+      return 'typed';
+    };
+    working.clock.onSleep = now => {
+      if (now >= 3_000) working.tab.at = 2;
+    };
+    await driveSignIn(working.ports);
+    should(working.run.steps).have.length(1);
+    should(working.run.result).equal('worked');
+    const asked = driveWorld([
+      snapshot('password', { doc: 'same', selector: '#one' }),
+      snapshot('password', { doc: 'same', selector: '#two' }),
+    ]);
+    asked.run.onStep = (_at, count) => {
+      asked.tab.at = 1;
+      return count >= 2 ? 'over' : 'typed';
+    };
+    await driveSignIn(asked.ports);
+    should(asked.run.steps).have.length(2);
+    should(asked.clock.t).be.aboveOrEqual(6_000);
+  });
+
+  it('should end the run at once when the ferret does anything but press on the tab it was given', async () => {
+    const world = driveWorld([snapshot('picker')]);
+    world.tab.beforeRead = () => {
+      if (world.run.yoursSaid.length === 1 && world.acts.length === 0) world.acts.push({ by: 'ferret', what: 'other' });
+    };
+    await driveSignIn(world.ports);
+    should(world.run.ended).eql([{ how: 'stopped', detail: { why: DRIVE_WORDS.ferretWorking } }]);
+  });
+
+  it('should give the tab up after 3 minutes and tell the ferret to go on with its work if it is signed in already', async () => {
+    const world = driveWorld([snapshot('picker')]);
+    await driveSignIn(world.ports);
+    should(world.run.yoursSaid).eql([DRIVE_WORDS.needsPress]);
+    should(DRIVE_WORDS.needsPress).match(/If you are signed in already, go on with your work; this ends by itself\.$/);
+    should(world.run.result).equal('stopped');
+    should(world.clock.t).be.aboveOrEqual(180_000);
+    should(world.clock.t).be.below(190_000);
+  });
+
+  it('should ask the phone reader before it hands a press page to the ferret', async () => {
+    const world = driveWorld([snapshot('press', { doc: 'a' }), snapshot('home', { doc: 'b' })], {
+      phone: async look => (look.facts.login ? { number: '7' } : undefined),
+    });
+    world.clock.onSleep = () => {
+      if (world.run.persons.length === 1) world.tab.at = 1;
+    };
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'phone', number: '7' }]);
+    should(world.run.yoursSaid).eql([]);
+  });
+
+  it('should answer the page that moved on while the owner took minutes, and let the new call take the place of the waiting one', async () => {
+    const world = driveWorld([
+      snapshot('username', { doc: 'a' }),
+      snapshot('password', { doc: 'b' }),
+      snapshot('home', { doc: 'c' }),
+    ]);
+    world.run.onStep = (_at, count) => {
+      if (count === 1) return 'wait';
+      world.tab.at = 2;
+      return 'typed';
+    };
+    world.clock.onSleep = now => {
+      if (now >= 4_000 && world.tab.at === 0) world.tab.at = 1;
+    };
+    await driveSignIn(world.ports);
+    should(kinds(world)).eql(['username', 'password']);
+    should(world.run.result).equal('worked');
+  });
+
+  it("should not take a page that was seen for one look only as one the owner's step moved to", async () => {
+    const world = driveWorld([snapshot('username', { doc: 'a' }), snapshot('password', { doc: 'b' })]);
+    world.run.onStep = () => 'wait';
+    let reads = 0;
+    world.tab.beforeRead = () => {
+      reads += 1;
+      world.tab.at = reads === 3 ? 1 : 0;
+    };
+    world.clock.onSleep = now => {
+      if (now >= 20_000) world.run.finish();
+    };
+    await driveSignIn(world.ports);
+    should(world.run.steps).have.length(1);
+  });
+
+  it('should not end as worked when a password box comes back after a person step the machine asked for', async () => {
+    const world = driveWorld([
+      snapshot('password', { doc: 'a' }),
+      snapshot('verify', { doc: 'b' }),
+      snapshot('password', { doc: 'c' }),
+    ]);
+    world.run.onStep = (_at, count) => {
+      world.tab.at = count === 1 ? 1 : 2;
+      return 'typed';
+    };
+    world.tab.handOverWork = async () => {
+      world.tab.at = 2;
+      return 'answered';
+    };
+    await driveSignIn(world.ports);
+    should(world.run.persons).eql([{ kind: 'person' }]);
+    should(world.run.result).equal('unclear');
   });
 });

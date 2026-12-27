@@ -5,8 +5,10 @@ import {
   type SignInPageStep,
   type SignInRun,
 } from '@ferretry/core-vault/contract';
+import type { BrowserStepReading } from '../../contract/step.ts';
 import { loginAddress } from '../challenges/recognise.ts';
 import type { RecoverySnapshot, Settled } from './recovery-page.ts';
+import { sameSite } from './same-site.ts';
 
 /**
  * THE DRIVE OF ONE SIGN-IN RUN (docs/input-requests.md, "A sign-in is one request", Browsers' part). It READS the tab, hands what
@@ -20,14 +22,22 @@ import type { RecoverySnapshot, Settled } from './recovery-page.ts';
  *  1. the Vault typed and submitted the last step;
  *  2. a new document or a new address after it;
  *  3. two looks, 2 seconds apart, with no sign-in step, no chooser, no verification, no password form and no sign-in address;
- *  4. the tab is on the origin the run began for, or, for a provider's sign-in, back on the origin that opened it;
- *  5. nobody but the Vault acted on the tab since the last typed value. The one exception is a ferret that ONLY pressed buttons on
- *     this run's own addresses ("Stay signed in?"): the looks then count from its last press, and the end says so (`pressed`).
+ *  4. the tab is on the address the run began for, the one it came from, or another page of the same site (`sameSite`); the end
+ *     says where it landed when that is not the address it began for;
+ *  5. nobody but the Vault acted on the tab since the last typed value. Two exceptions: a ferret that ONLY pressed buttons on this
+ *     run's own addresses ("Stay signed in?") (the looks then count from its last press, and the end says so, `pressed`), and a
+ *     person's step the machine ASKED for (`run.person`, the tab handed over and given back): the looks start from the hand-back.
  *
  * A page that needs a PERSON (a passkey, "is it you", a consent screen, a phone number, a box the reader cannot tell) is the
  * owner's: the Vault says so on the card and the tab is handed over, never pressed. A page that needs a PRESS or a LOOK (an
  * account chooser, an error, "Continue with ...") goes back to the ferret through `run.yours`, and only once no typed secret
- * stands in it; the next readable step takes it again.
+ * stands in it; the next readable step takes it again. The ferret is never held up: any act of its there that is no press ends the
+ * run at once, and three minutes end it too.
+ *
+ * WHAT COUNTS AS A STEP is the reader's boxes, judged by this file: a passkey link beside the boxes does not make the page a
+ * verification (`boxesStep`); an email box is a sign-in only with evidence of one (a password form, a login, a chooser or a
+ * sign-in address), else the page is just the site; and a step seen again in the SAME document counts as again only after 6
+ * quiet seconds, because the page may still be working.
  */
 
 /** What this drive needs of the tab: `RecoveryPage` has exactly these. */
@@ -51,7 +61,7 @@ export type TabAct =
 export interface SignInDrivePorts {
   readonly tab: DriveTab;
   readonly run: SignInRun;
-  /** The origin the run began for, and the origin of the page that opened it (the same one unless a provider is signed in to). */
+  /** The address the run began for, and the one of the page that opened it (the same one unless a provider is signed in to). */
   readonly began: string;
   readonly opener: string;
   /** The tab is a ferret's page: a page that needs a press can go back to it. The machine's own window has no ferret to give it to. */
@@ -80,24 +90,29 @@ export const DRIVE_WORDS = {
   failed: 'The machine could not finish the sign-in. Nothing more was typed or pressed. Read the page.',
   unreadable: 'The page could not be read safely, so nothing was typed. Read the page.',
   notAStep: "No sign-in step was showing on that page. Open the address of the site's login page itself and try again.",
-  frames:
-    'A frame from another site is on the sign-in page, so nothing was typed. The owner can sign in by hand, or ask for the sign-in again.',
   address: 'The sign-in page is not on an address a value may go to, so nothing was typed.',
   ownerTook: 'The owner took the tab over, so the machine cannot tell whether the sign-in worked.',
   tainted:
     'Something else acted on the tab after the last value, so the machine cannot tell whether the sign-in worked.',
+  ferretWorking: 'The ferret went on with its own work on this tab, so the machine stopped. Nothing more was typed.',
   notSure: 'The machine could not tell that the sign-in worked.',
   tooLong: 'The sign-in took too long, so the machine stopped.',
   tooMany: 'The site kept asking for the same step, so the machine stopped.',
   /** What the ferret is told when the tab is given back to it (`run.yours`). */
   needsPress:
-    'This page needs a press. If it asks to stay signed in or to trust this browser, choose No or Not now unless the owner said otherwise. Then wait again with input_wait.',
+    'This page needs a press. If it asks to stay signed in or to trust this browser, choose No or Not now unless the owner said otherwise. Then wait again with input_wait. If you are signed in already, go on with your work; this ends by itself.',
 } as const;
 
 const LOOK_GAP_MS = 2_000;
 const POLL_MS = 500;
 const CHANGE_WAIT_MS = 20_000;
 const YOURS_POLL_MS = 2_000;
+/** While the Vault's step waits for the owner, the page is read this often: it may move on meanwhile. */
+const WATCH_MS = 2_000;
+/** The same step in the SAME document counts as again only after the page was quiet this long since the submit. */
+const AGAIN_AFTER_MS = 6_000;
+/** A new document is read as a step only once it stood still for this long. */
+const SETTLED_MS = 500;
 const UNREADABLE_MAX = 4;
 const STEP_CALLS_MAX = 24;
 const PERSON_MAX = 3;
@@ -105,7 +120,8 @@ const SETTLE_LOOKS = 2;
 /** The whole drive, a little over the Vault's 15 minutes: the Vault ends first, this is the floor under it. */
 const WHOLE_MS = 16 * 60_000;
 const PHONE_WAIT_MS = 5 * 60_000;
-const YOURS_WAIT_MS = 10 * 60_000;
+/** A ferret holds the tab at most this long: its own work comes first. */
+const YOURS_WAIT_MS = 3 * 60_000;
 /** A page that shows the site with nothing to sign in to, but not as a landing after the last value: how long to wait for one. */
 const CLEAR_WAIT_MS = 30_000;
 
@@ -125,6 +141,13 @@ type Look =
   | { readonly kind: 'person'; readonly origin: string }
   | { readonly kind: 'press'; readonly origin: string }
   | { readonly kind: 'clear'; readonly origin: string };
+
+/** What the drive remembers that changes how a page reads. */
+interface Context {
+  /** The look before this one was a step the Vault typed: a lone code box then is the next step of the same sign-in. */
+  readonly prevWasStep: boolean;
+}
+const NOTHING_BEFORE: Context = { prevWasStep: false };
 
 /** The page is the site with nothing to sign in to: no step, no chooser, no verification, no password form, not a sign-in address. */
 function clearPage(look: RecoverySnapshot): boolean {
@@ -151,24 +174,38 @@ const originOf = (look: RecoverySnapshot): string | undefined => {
   }
 };
 
-/** Every frame of the page is on the page's own host: a box in a frame from elsewhere is never typed into. */
-const framesOwn = (look: RecoverySnapshot, origin: string): boolean => {
-  const own = new URL(origin).host.toLowerCase();
-  return look.hosts !== undefined && look.hosts.every(host => host.toLowerCase() === own);
-};
+const STEP_KINDS: ReadonlySet<string> = new Set(['username', 'password', 'login', 'code']);
 
-function classify(look: RecoverySnapshot): Look {
+/**
+ * What the page is read as, for this drive only. When the page's words said "verify" (a passkey link beside the boxes) but its
+ * boxes read as one confident step, the boxes count. A saved-account recovery keeps the other reading (`facts.step`).
+ */
+function readingOf(look: RecoverySnapshot): BrowserStepReading | undefined {
+  const { facts } = look;
+  if (facts.verify && facts.boxesStep !== undefined && STEP_KINDS.has(facts.boxesStep.kind)) return facts.boxesStep;
+  return facts.step;
+}
+
+/** Evidence that a page with a username box is a sign-in: a password form, a login, a chooser or a sign-in address. */
+const signInEvidence = (look: RecoverySnapshot): boolean =>
+  look.facts.login || look.facts.chooser || look.facts.passwordForm || loginAddress(look.facts.url);
+
+function classify(look: RecoverySnapshot, context: Context): Look {
   const origin = originOf(look);
   if (origin === undefined) return { kind: 'refused', why: DRIVE_WORDS.unreadable };
-  const reading = look.facts.step;
+  const reading = readingOf(look);
   if (reading === undefined) return { kind: 'refused', why: DRIVE_WORDS.unreadable };
   switch (reading.kind) {
     case 'username':
     case 'password':
     case 'login':
     case 'code': {
+      // An email box on a page with no sign-in about it (a newsletter, "invite by email") is the site, not a step. A lone code
+      // box counts on a sign-in address, or when it follows directly on a step the Vault typed.
+      if (reading.kind === 'username' && !signInEvidence(look)) return { kind: 'clear', origin };
+      if (reading.kind === 'code' && !loginAddress(look.facts.url) && !context.prevWasStep)
+        return { kind: 'clear', origin };
       if (!isSignInOrigin(origin)) return { kind: 'refused', why: DRIVE_WORDS.address };
-      if (!framesOwn(look, origin)) return { kind: 'refused', why: DRIVE_WORDS.frames };
       return {
         kind: 'step',
         origin,
@@ -190,9 +227,12 @@ function classify(look: RecoverySnapshot): Look {
 export function readableStep(
   look: RecoverySnapshot,
 ): { readonly step: SignInPageStep; readonly origin: string } | undefined {
-  const here = classify(look);
+  const here = classify(look, NOTHING_BEFORE);
   return here.kind === 'step' ? { step: here.step, origin: here.origin } : undefined;
 }
+
+/** What the page shows, as one string: a document and the step it is at. A page that moved has another. */
+const keyOf = (look: RecoverySnapshot): string => `${look.document}\n${JSON.stringify(readingOf(look))}`;
 
 type Ended = 'done';
 
@@ -214,6 +254,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   let typedAny = false;
   /** The page as it was when the last value went in: what "a new document or a new address" is measured against. */
   let baseline: { readonly document: string; readonly url: string } | undefined;
+  let typedAt = 0;
   let stepCalls = 0;
   let personCalls = 0;
   let unreadable = 0;
@@ -222,24 +263,35 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
   let openSince = 0;
   let phoneSince: number | undefined;
   let lastOrigin: string = ports.began;
+  let lastKey: string | undefined;
+  let changedAt = ports.nowMs();
   /** Why this run can no longer end as `worked`. */
   let spoiled: string | undefined;
   let pressedLabel: string | undefined;
   let clearSince: number | undefined;
   let pressedAfterTyped = false;
+  /** The look before this one was a step the Vault typed. */
+  let prevWasStep = false;
+  /** A person's step the machine asked for was just handed back: a password box after it is the site asking again. */
+  let afterPerson = false;
 
   const markNow = (): void => {
     seen = ports.acts().length;
   };
 
-  /** What was done to the tab since the last mark, judged against "nobody but the Vault since the last typed value". */
-  const absorb = (look: RecoverySnapshot): void => {
+  /**
+   * What was done to the tab since the last mark. Judged against "nobody but the Vault since the last typed value" once a value
+   * went in; and whatever the ferret did that is no press is told to the caller at once (it ends a run the ferret was given).
+   */
+  const absorb = (look: RecoverySnapshot): boolean => {
     const all = ports.acts();
     const fresh = all.slice(seen);
     seen = all.length;
-    if (!typedAny) return;
     const origin = originOf(look);
+    let ferretWorked = false;
     for (const act of fresh) {
+      if (act.by === 'ferret' && act.what === 'other') ferretWorked = true;
+      if (!typedAny) continue;
       if (act.by === 'owner') spoiled ??= DRIVE_WORDS.ownerTook;
       else if (act.what === 'other') spoiled ??= DRIVE_WORDS.tainted;
       else {
@@ -250,6 +302,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         pressedLabel = act.label;
       }
     }
+    return ferretWorked;
   };
 
   const read = async (): Promise<RecoverySnapshot | undefined> => await tab.read(ports.names).catch(() => undefined);
@@ -266,14 +319,58 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     }
   };
 
-  /** Two looks, 2 seconds apart, both clear and on one of the origins a landing may be on. */
+  /**
+   * The Vault's step may wait minutes for the owner, and the page may move meanwhile: it is read every 2 seconds, and a page that
+   * settled on something else is what the next call of the run is about (it takes the place of the waiting one).
+   */
+  const stepAnswer = async (
+    at: SignInPageStep,
+    from: RecoverySnapshot,
+  ): Promise<'typed' | 'moved' | 'over' | 'page-moved'> => {
+    let answer: 'typed' | 'moved' | 'over' | undefined;
+    let landed: () => void = () => undefined;
+    const signal = new Promise<void>(resolve => {
+      landed = resolve;
+    });
+    void run.step(at).then(
+      said => {
+        answer = said;
+        landed();
+      },
+      () => {
+        answer = 'over';
+        landed();
+      },
+    );
+    // An answer that is already there (a few turns of the queue) is taken without any wait or look.
+    for (let turn = 0; turn < 10 && answer === undefined; turn += 1) await Promise.resolve();
+    const key = keyOf(from);
+    let candidate: string | undefined;
+    for (;;) {
+      if (answer !== undefined) return answer;
+      await Promise.race([signal, ports.sleep(WATCH_MS)]);
+      if (answer !== undefined) return answer;
+      if (over) return 'over';
+      if (ports.nowMs() - startedAt > WHOLE_MS) return 'moved';
+      const now = await read();
+      if (now === undefined) continue;
+      absorb(now);
+      const here = keyOf(now);
+      if (here === key) candidate = undefined;
+      else if (here === candidate) return 'page-moved';
+      else candidate = here;
+    }
+  };
+
+  /** Two looks, 2 seconds apart, both clear and on the same address. */
   const settledClear = async (first: RecoverySnapshot): Promise<RecoverySnapshot | 'not-clear'> => {
     let look = first;
     for (let n = 1; n < SETTLE_LOOKS; n += 1) {
       await ports.sleep(LOOK_GAP_MS);
       if (over) return 'not-clear';
       const next = await read();
-      if (next === undefined || !clearPage(next) || originOf(next) !== originOf(look)) return 'not-clear';
+      if (next === undefined || classify(next, NOTHING_BEFORE).kind !== 'clear' || originOf(next) !== originOf(look))
+        return 'not-clear';
       look = next;
     }
     return look;
@@ -284,8 +381,8 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     if (spoiled !== undefined) return await end('unclear', { why: spoiled });
     // (2) a new document or a new address after the last value
     const moved = baseline !== undefined && (look.document !== baseline.document || look.facts.url !== baseline.url);
-    // (4) the origin the run began for, or the one that opened it
-    const there = origin === ports.began || origin === ports.opener;
+    // (4) the address the run began for, the one it came from, or the same site
+    const there = origin === ports.began || origin === ports.opener || sameSite(origin, ports.began);
     if (!moved || !there) return undefined;
     // (3) two looks, and (5) nobody but the Vault acted, up to the second look
     const second = await settledClear(look);
@@ -294,7 +391,11 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
     absorb(second);
     if (spoiled !== undefined) return await end('unclear', { why: spoiled });
     if (originOf(second) !== origin) return undefined;
-    return await end('worked', pressedAfterTyped ? { pressed: pressedWords(pressedLabel) } : undefined);
+    const detail: SignInEndDetail = {
+      ...(pressedAfterTyped ? { pressed: pressedWords(pressedLabel) } : {}),
+      ...(origin === ports.began ? {} : { landed: origin }),
+    };
+    return await end('worked', Object.keys(detail).length === 0 ? undefined : detail);
   };
 
   try {
@@ -324,12 +425,24 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         continue;
       }
       unreadable = 0;
-      absorb(look);
-      const here = classify(look);
+      const ferretWorked = absorb(look);
+      // The ferret has the tab and went on with its own work there: the run ends at once so that work goes on.
+      if (ferretHas && ferretWorked) {
+        await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.ferretWorking });
+        return;
+      }
+      const key = keyOf(look);
+      if (key !== lastKey) {
+        lastKey = key;
+        changedAt = ports.nowMs();
+      }
+      const before: Context = { prevWasStep };
+      prevWasStep = false;
+      const here = classify(look, before);
       if (here.kind !== 'refused') lastOrigin = here.origin;
       // Only the pages a step was typed on, and the two the run began for, are this run's own addresses.
       if (here.kind === 'step') runOrigins.add(here.origin);
-      // The owner took the tab over and may have finished by hand: nothing is typed or kept (a person step below resets this).
+      // The owner took the tab over and may have finished by hand: nothing is typed or kept.
       if (typedAny && spoiled === DRIVE_WORDS.ownerTook) {
         await end('unclear', { why: spoiled });
         return;
@@ -342,18 +455,36 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
 
       if (here.kind === 'step') {
+        // After a value, a step in the SAME document counts as asked again only after 6 quiet seconds (the page may still be
+        // working); a new document counts at once, once it stood still.
+        if (typedAny) {
+          const quiet =
+            ports.nowMs() - (look.document === baseline?.document ? Math.max(changedAt, typedAt) : changedAt);
+          if (quiet < (look.document === baseline?.document ? AGAIN_AFTER_MS : SETTLED_MS)) {
+            prevWasStep = before.prevWasStep;
+            await ports.sleep(POLL_MS);
+            continue;
+          }
+        }
         if (pressedAfterTyped) spoiled ??= DRIVE_WORDS.tainted;
+        // A password box after a person's step the machine asked for is the site asking again: not certain.
+        if (afterPerson && (here.step.kind === 'password' || here.step.kind === 'login'))
+          spoiled ??= DRIVE_WORDS.notSure;
         if (stepCalls >= STEP_CALLS_MAX) {
           await end('unclear', { why: DRIVE_WORDS.tooMany });
           return;
         }
         stepCalls += 1;
         ferretHas = false;
-        const answer = await run.step(here.step).catch(() => 'over' as const);
+        const answer = await stepAnswer(here.step, look);
         if (answer === 'over' || over) return;
+        if (answer === 'moved' || answer === 'page-moved') continue;
         typedAny = true;
+        afterPerson = false;
+        prevWasStep = true;
         // From this value on, only the Vault has acted: what was done before it does not count.
         baseline = { document: look.document, url: look.facts.url };
+        typedAt = ports.nowMs();
         pressedAfterTyped = false;
         pressedLabel = undefined;
         clearSince = undefined;
@@ -374,28 +505,28 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         continue;
       }
 
-      if (here.kind === 'person' || here.kind === 'press') {
-        const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
-        if (phone !== undefined) {
-          // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
-          if (phoneSince === undefined) {
-            phoneSince = ports.nowMs();
-            const said = {
-              kind: 'phone' as const,
-              origin: here.origin,
-              ...(phone.number === undefined ? {} : { number: phone.number }),
-            };
-            if ((await run.person(said).catch(() => 'over' as const)) === 'over') return;
-          }
-          if (ports.nowMs() - phoneSince > PHONE_WAIT_MS) {
-            await end('unclear', { why: DRIVE_WORDS.tooLong });
-            return;
-          }
-          await ports.sleep(YOURS_POLL_MS);
-          continue;
+      // A provider's "approve on your phone" view has no box, so it reads as nothing a step is: the phone reader is asked before
+      // the page is given to the owner or to the ferret.
+      const phone = ports.phone === undefined ? undefined : await ports.phone(look).catch(() => undefined);
+      if (phone !== undefined) {
+        // The sign-in's own card shows the number: no separate phone card is raised, and the drive goes on when the tab moves on.
+        if (phoneSince === undefined) {
+          phoneSince = ports.nowMs();
+          const said = {
+            kind: 'phone' as const,
+            origin: here.origin,
+            ...(phone.number === undefined ? {} : { number: phone.number }),
+          };
+          if ((await run.person(said).catch(() => 'over' as const)) === 'over') return;
         }
-        phoneSince = undefined;
+        if (ports.nowMs() - phoneSince > PHONE_WAIT_MS) {
+          await end('unclear', { why: DRIVE_WORDS.tooLong });
+          return;
+        }
+        await ports.sleep(YOURS_POLL_MS);
+        continue;
       }
+      phoneSince = undefined;
 
       if (here.kind === 'person') {
         personCalls += 1;
@@ -406,19 +537,19 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
         if ((await run.person({ kind: 'person', origin: here.origin }).catch(() => 'over' as const)) === 'over') return;
         const handed = await tab.handOver(look).catch(() => undefined);
         if (over) return;
-        if (handed !== undefined && handed !== null && typeof handed === 'object' && 'handedBack' in handed) {
-          const outcome = await handed.handedBack.catch(() => 'timeout' as const);
-          if (over) return;
-          if (outcome !== 'answered') {
-            await end('unclear', { why: DRIVE_WORDS.notSure });
-            return;
-          }
-        } else {
+        if (typeof handed !== 'object' || handed === null || !('handedBack' in handed)) {
           await end('unclear', { why: DRIVE_WORDS.notSure });
           return;
         }
-        // The owner's own step is fine: the facts after it count.
+        const outcome = await handed.handedBack.catch(() => 'timeout' as const);
+        if (over) return;
+        if (outcome !== 'answered') {
+          await end('unclear', { why: DRIVE_WORDS.notSure });
+          return;
+        }
+        // The owner's own step, asked for and given back, is fine: the looks start from the hand-back.
         markNow();
+        afterPerson = typedAny;
         continue;
       }
 
@@ -429,7 +560,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       }
       if (ferretHas) {
         if (ports.nowMs() - openSince > YOURS_WAIT_MS) {
-          await end('unclear', { why: DRIVE_WORDS.tooLong });
+          await end(typedAny ? 'unclear' : 'stopped', { why: DRIVE_WORDS.tooLong });
           return;
         }
         await ports.sleep(YOURS_POLL_MS);
@@ -439,7 +570,7 @@ export async function driveSignIn(ports: SignInDrivePorts): Promise<void> {
       await ports.sleep(POLL_MS);
       const again = await read();
       if (over) return;
-      if (again !== undefined && classify(again).kind !== 'press') continue;
+      if (again !== undefined && classify(again, before).kind !== 'press') continue;
       const given = await run.yours(DRIVE_WORDS.needsPress).catch(() => 'over' as const);
       if (given === 'over' || over) return;
       if (given === 'closed') {

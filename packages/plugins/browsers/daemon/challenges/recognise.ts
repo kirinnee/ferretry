@@ -393,23 +393,27 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
   const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
   const inputs = stepInputs(read.inputs);
   const change = readChange({ inputs, verify });
+  const consent = Array.isArray(read.consent) ? consentOf(read.consent, read.consentCut === true) : {};
   const chooser =
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
+  const evidence = {
+    inputs,
+    buttons,
+    chooser,
+    ...consent,
+    ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
+  };
   return {
     ...(Array.isArray(read.accounts)
       ? { accounts: read.accounts.filter(index => Number.isSafeInteger(index) && index >= 0).slice(0, 8) }
       : {}),
     url: address.href,
     host: read.host.toLowerCase(),
-    step: readStep({
-      inputs,
-      buttons,
-      chooser,
-      verify,
-      ...(Array.isArray(read.consent) ? consentOf(read.consent, read.consentCut === true) : {}),
-      ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
-    }),
+    step: readStep({ ...evidence, verify }),
+    // A second reading for a sign-in run only: the boxes alone, whatever words ("Sign in with a passkey") sit beside them. The
+    // saved-account recovery keeps `step` as it was.
+    ...(verify ? { boxesStep: readStep({ ...evidence, verify: false }) } : {}),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,
     buttons,

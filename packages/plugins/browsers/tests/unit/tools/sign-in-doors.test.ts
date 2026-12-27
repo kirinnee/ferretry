@@ -131,12 +131,6 @@ describe("door 1: browser_request_input on a ferret's page", () => {
     }
   });
 
-  it('should answer nothing when a frame from elsewhere is on the page', async () => {
-    const w = world({ pages: [snapshot('password', { hosts: ['login.example.com', 'evil.example.net'] })] });
-    should(await w.doors.offer(ask())).equal(undefined);
-    should(w.log.opened).eql([]);
-  });
-
   it("should answer nothing, and give the profile's turn back, when the Vault will not open the run", async () => {
     const w = world({ vault: 'refuses' });
     should(await w.doors.offer(ask())).equal(undefined);
