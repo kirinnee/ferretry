@@ -115,7 +115,7 @@ export const AgentPinsFile = defineState({
 export const FerretDetailsSchema = z.strictObject({
   /** Why the latest launch went on without a requested option; kept for retries and recovery. */
   notice: z.string().min(1).max(4096).optional(),
-  options: StartOptionsSchema.omit({ title: true, initialAttachments: true }).optional(),
+  options: StartOptionsSchema.omit({ title: true, initialAttachments: true, modes: true }).optional(),
   title: FerretTitleSchema.optional(),
   /** Who chose `title` (`FerretTitleSourceSchema`); present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
