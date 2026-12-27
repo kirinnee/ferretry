@@ -7,8 +7,6 @@ import type { FerretRow } from '../../lib/ferrets.ts';
 
 export const FERRETS_NEEDS_YOU_NAME = 'ferrets.needs-you';
 export const FERRETS_DOING_NAME = 'ferrets.doing';
-/** PRs & CI gives the line under a ferret: the PR its branch has and how its checks stand, in words (`projects.ferret-pr`). */
-export const FERRETS_PR_NAME = 'projects.ferret-pr';
 
 export interface NeedsYouProvider {
   readonly subscribe: (listener: () => void) => () => void;
@@ -29,14 +27,6 @@ export const needsYouProvider = (value: unknown): NeedsYouProvider | undefined =
   typeof value.needing === 'function'
     ? (value as unknown as NeedsYouProvider)
     : undefined;
-
-export interface PrProvider {
-  /** One line ("PR #9 · checks pass"), or `undefined` when the ferret's branch has no PR or it cannot be read. */
-  readonly pr: (ferret: string) => Promise<string | undefined>;
-}
-
-export const prProvider = (value: unknown): PrProvider | undefined =>
-  isObject(value) && typeof value.pr === 'function' ? (value as unknown as PrProvider) : undefined;
 
 export const doingProvider = (value: unknown): DoingProvider | undefined =>
   isObject(value) && typeof value.doing === 'function' ? (value as unknown as DoingProvider) : undefined;

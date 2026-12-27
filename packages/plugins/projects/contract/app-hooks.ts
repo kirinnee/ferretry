@@ -173,6 +173,18 @@ export interface ProjectsNeedsSource {
 export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSource =>
   typeof value === 'object' && value !== null && typeof (value as { source?: unknown }).source === 'function';
 
+/**
+ * `projects.ferret-pr`: the line under a ferret on the Overview ("PR #9 · checks pass"), given by PRs & CI, which reads the ferret's own PR.
+ * `pr` answers `undefined` for a ferret whose branch has no PR or when it cannot be read: such a ferret has no line, nothing is guessed.
+ * No provider = no line.
+ */
+export const PROJECTS_FERRET_PR_HOOK = 'projects.ferret-pr' as const;
+export interface ProjectsFerretPr {
+  readonly pr: (ferret: string) => Promise<string | undefined>;
+}
+export const isProjectsFerretPr = (value: unknown): value is ProjectsFerretPr =>
+  typeof value === 'object' && value !== null && typeof (value as { pr?: unknown }).pr === 'function';
+
 /** THE DECLARATION: every app hook Projects offers, with the narrowing that says a provided value has its shape. */
 export const PROJECTS_APP_HOOKS = {
   [PROJECTS_CONNECT_ACCOUNT_HOOK]: isProjectsConnectAccount,
@@ -184,6 +196,7 @@ export const PROJECTS_APP_HOOKS = {
   [PROJECTS_PHONE_NEWS_HOOK]: isProjectsInsights,
   [PROJECTS_PR_COUNT_HOOK]: isProjectsNeedsSource,
   [PROJECTS_OVERVIEW_PARTS_HOOK]: isProjectsOverviewParts,
+  [PROJECTS_FERRET_PR_HOOK]: isProjectsFerretPr,
   [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
   [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

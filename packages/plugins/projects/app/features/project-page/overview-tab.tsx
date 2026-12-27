@@ -3,7 +3,10 @@ import { RouteLink, useLayoutMode } from '@ferretry/app/ui';
 import { AlertCircle, CircleDashed, Moon } from 'lucide-react';
 import { createElement, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  isProjectsFerretPr,
   isProjectsOverviewParts,
+  type ProjectsFerretPr,
+  PROJECTS_FERRET_PR_HOOK,
   type ProjectInfo,
   type ProjectNeedItem,
   PROJECTS_OVERVIEW_PARTS_HOOK,
@@ -19,11 +22,8 @@ import {
   doingProvider,
   FERRETS_DOING_NAME,
   FERRETS_NEEDS_YOU_NAME,
-  FERRETS_PR_NAME,
   needsYouProvider,
   type NeedsYouProvider,
-  type PrProvider,
-  prProvider,
 } from './overview-ferrets-model.ts';
 import { OverviewRepositoriesStandIn } from './overview-repositories-stand-in.tsx';
 
@@ -134,7 +134,8 @@ function OverviewFerrets({
 }) {
   const doing = doingProvider(useAppHook(daemon, FERRETS_DOING_NAME));
   const shown = askingFerrets(active, needing, OVERVIEW_FERRETS);
-  const pr = prProvider(useAppHook(daemon, FERRETS_PR_NAME));
+  const given = useAppHook(daemon, PROJECTS_FERRET_PR_HOOK);
+  const pr = isProjectsFerretPr(given) ? given : undefined;
   const ids = shown.map(each => each.ferret.id).join(' ');
   const lines = useLines(doing, readDoing, ids);
   const prLines = useLines(pr, readPr, ids);
@@ -216,7 +217,7 @@ function useNeedsYou(provider: NeedsYouProvider | undefined) {
 }
 
 const readDoing = (provider: DoingProvider, ferret: string) => provider.doing(ferret);
-const readPr = (provider: PrProvider, ferret: string) => provider.pr(ferret);
+const readPr = (provider: ProjectsFerretPr, ferret: string) => provider.pr(ferret);
 
 /** One line per ferret shown (what it does now, its PR), asked once per set of ferrets; a ferret with nothing worth a line has none. */
 function useLines<Provider>(

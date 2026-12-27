@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
 import { ferret, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
+
+// The Overview opens only when the address names no other tab, and an earlier file of the same process may have left one: start on the bare project address.
+beforeEach(() => {
+  window.history.replaceState(null, '', `/d/workstation/projects/${PROJECT.id}`);
+});
 
 const page = (hooks: Record<string, unknown>) => {
   const client = scripted({
