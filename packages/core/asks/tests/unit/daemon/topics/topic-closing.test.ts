@@ -208,31 +208,39 @@ describe('the owner closes a topic', () => {
   });
   test("a close that lands between the read and the write: a part's raise still arrives, on no topic", async () => {
     const topic = await made();
-    const store = rig.store();
-    const real = store.commit.bind(store);
+    const inner = rig.store();
     let once = true;
-    store.commit = (async (mutation: Parameters<typeof real>[0]) => {
-      if (once) {
-        once = false;
-        await topics.closeTopic('host', topic.id, 'late');
-      }
-      return await real(mutation);
-    }) as never;
-    try {
-      const item = await topics.raiseAgenda('board', agenda(topic.id), {
-        ...meta('board'),
-        raiseKey: `k:${crypto.randomUUID()}`,
-      });
-      const [stored] = await store.rows<{ topic_id: number; ask_id: number }>({
-        sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
-        params: [Number(item.slice(1))],
-      });
-      expect(stored?.topic_id).toBe(stored?.ask_id);
-      expect(await stateOf(topic.id)).toBe('archived');
-    } finally {
-      store.commit = real as never;
-    }
+    // A service over the same file whose store closes the topic just before the first write of the raise.
+    const racing = new TopicsService({
+      store: new Proxy(inner, {
+        get: (target, key) =>
+          key === 'commit'
+            ? async (mutation: Parameters<typeof inner.commit>[0]) => {
+                if (once) {
+                  once = false;
+                  await topics.closeTopic('host', topic.id, 'late');
+                }
+                return await target.commit(mutation);
+              }
+            : (Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
+      }),
+      asks: rig.service(),
+      clock,
+      publish: { changed: () => undefined },
+      activity: (() => 'unavailable') as never,
+    });
+    const item = await racing.raiseAgenda('board', agenda(topic.id), {
+      ...meta('board'),
+      raiseKey: `k:${crypto.randomUUID()}`,
+    });
+    const [stored] = await inner.rows<{ topic_id: number; ask_id: number }>({
+      sql: 'SELECT ask_id, topic_id FROM ask_objects WHERE ask_id = ? LIMIT 1',
+      params: [Number(item.slice(1))],
+    });
+    expect(stored?.topic_id).toBe(stored?.ask_id);
+    expect(await stateOf(topic.id)).toBe('archived');
   });
+
   test('what is no topic is refused, to close and to open', async () => {
     expect(await refusal(topics.closeTopic('host', 'A999999' as AskId, undefined))).toContain('is no topic');
     expect(await refusal(topics.openTopic('host', 'A999999' as AskId))).toContain('is no topic');
