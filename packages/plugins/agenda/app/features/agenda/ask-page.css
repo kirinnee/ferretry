@@ -608,3 +608,99 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+/* ---- THE FOUR SEGMENTS (ui/segments.tsx): a 3 px edge and a faint ground in the segment's own colour role, its sign and its name; the same in every item.
+   The name's ink is the colour mixed into the text colour, so it reads at 4.5 : 1 on its ground in both modes (packages/app/tests/unit/segments-contrast.test.ts).
+   The name runs INTO the first line (it floats at the start and the words go on beside and under it) while the segment is narrow, and stands in a column of its own
+   when it is wide: a container query on the segment itself, since an item also stands in a side panel. 8 px between two segments, always. ---- */
+.fy-ask-parts,
+[data-ask-why] {
+  gap: 8px;
+}
+[data-ask-why] {
+  display: flex;
+  flex-direction: column;
+}
+.fy-ask-part[data-seg] {
+  --seg: var(--seg-wanted);
+  container-type: inline-size;
+  padding: 0 14px 0 13px;
+  border-inline-start: 3px solid var(--seg);
+  border-radius: 6px 10px 10px 6px;
+  background: color-mix(in srgb, var(--seg) 11%, var(--surface));
+}
+.fy-ask-part[data-seg='wanted'] {
+  --seg: var(--seg-wanted);
+}
+.fy-ask-part[data-seg='based'] {
+  --seg: var(--seg-based);
+}
+.fy-ask-part[data-seg='around'] {
+  --seg: var(--seg-around);
+}
+.fy-ask-part[data-seg='where'] {
+  --seg: var(--seg-where);
+}
+.fy-ask-part__box {
+  padding: 8px 0 10px;
+}
+.fy-ask-part__box::after {
+  content: '';
+  display: block;
+  clear: both;
+}
+.fy-ask-part__box .fy-ask-part__head {
+  float: inline-start;
+  min-height: 0;
+  margin: 0 9px 0 0;
+}
+.fy-ask-part__box .fy-ask-part__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 25px;
+  color: color-mix(in srgb, var(--seg) 62%, var(--fg));
+}
+.fy-ask-part__box .fy-ask-part__text {
+  line-height: 25px;
+}
+/* Words that begin with a list, a table or a heading start UNDER the name. */
+.fy-ask-part__box .fy-ask-part__text:has(:is(ul, ol, table, pre, h1, h2, h3, h4, h5, h6):first-child) {
+  clear: inline-start;
+}
+.fy-ask-part__sign {
+  display: inline-flex;
+  flex: none;
+}
+.fy-ask-part__sign svg {
+  width: 15px;
+  height: 15px;
+}
+@container (min-width: 640px) {
+  .fy-ask-part__box {
+    display: grid;
+    grid-template-columns: 156px minmax(0, 1fr);
+    padding-block: 7px;
+  }
+  .fy-ask-part__box::after {
+    content: none;
+  }
+  .fy-ask-part__box .fy-ask-part__head {
+    float: none;
+    margin: 0;
+  }
+  /* A wide page reads the words at 15 px and the name at 14, on a 23 px line. */
+  .fy-ask-part__box .fy-ask-part__label {
+    font-size: 14px;
+    line-height: 23px;
+  }
+  .fy-ask-part__box .fy-ask-part__text {
+    font-size: 15px;
+    line-height: 23px;
+  }
+  .fy-ask-part__box > :not(.fy-ask-part__head) {
+    grid-column: 2;
+  }
+}

@@ -164,7 +164,7 @@ describe('an item on the ask page', () => {
   it('stands in ONE column in one order: what it is about, what is needed with its answers, then what is looked up', async () => {
     const { root } = await open(saying(choicePage(), {}));
     expect(order(root).slice(0, 5)).toEqual([
-      'What this is about',
+      'What you wanted',
       'What I need from you',
       'answers',
       'Where we are',
@@ -181,7 +181,7 @@ describe('an item on the ask page', () => {
     const old = await open(saying(undefined, {}));
     const parts = order(old.root);
     expect(parts.indexOf('answers')).toBeLessThan(parts.indexOf('Where we are'));
-    expect(parts.indexOf('Where we are')).toBeLessThan(parts.indexOf('Background'));
+    expect(parts.indexOf('Context')).toBeLessThan(parts.indexOf('Where we are'));
   });
 
   it('says nothing twice: a part that only repeats the title or a part over it is not drawn, and the title is then shown whole', async () => {

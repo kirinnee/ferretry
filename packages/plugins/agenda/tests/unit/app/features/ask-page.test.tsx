@@ -787,7 +787,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
       agenda: { ...SPEC_ROUND.agenda, whereWeAre: ' ' + SPEC_ROUND.agenda.premise.toUpperCase() + ' ' },
     };
     const root = await open(setup(same), 'A9');
-    expect(root.textContent).toContain('What this is about');
+    expect(root.textContent).toContain('What you wanted');
     expect(root.textContent).not.toContain('Where we are');
     const other = await open(setup(), 'A9');
     expect(other.textContent).toContain('Where we are');

@@ -1478,19 +1478,31 @@ export function AskPage({
                 </Button>
               </div>
             ) : null}
-            {once.about === undefined ? null : (
+            {once.about === undefined && once.basis === undefined ? null : (
               <div data-ask-why="">
-                <AskSection
-                  brief={once.needStands && !allows}
-                  unnamed
-                  docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
-                  label="What this is about"
-                  part="about"
-                  // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
-                  // an option, an answer or the record of what was approved is drawn exactly as written).
-                  postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
-                  text={once.about}
-                />
+                {once.about === undefined ? null : (
+                  <AskSection
+                    allows={allows}
+                    brief={once.needStands && !allows}
+                    idea={once.idea === true}
+                    docKey={`agenda:${id}:${agenda ? 'premise' : 'why'}`}
+                    label="What this is about"
+                    part="about"
+                    // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+                    // an option, an answer or the record of what was approved is drawn exactly as written).
+                    postProcessing={shown === undefined ? undefined : descriptionTextTarget(shown.type)}
+                    text={once.about}
+                  />
+                )}
+                {once.basis === undefined ? null : (
+                  <AskSection
+                    allows={allows}
+                    docKey={`agenda:${id}:basis`}
+                    label="Based on"
+                    part="basis"
+                    text={once.basis}
+                  />
+                )}
               </div>
             )}
             {agenda && round.kind === 'ready' && round.lost === true ? (
@@ -1665,6 +1677,7 @@ export function AskPage({
               : where
             ).map(tab => (
               <AskSection
+                allows={allows}
                 docKey={`agenda:${id}:tab:${tab.name}`}
                 key={tab.name}
                 label="Where we are"
@@ -1674,8 +1687,9 @@ export function AskPage({
             ))}
             {readyRound !== undefined || once.background === undefined ? null : (
               <AskSection
+                allows={allows}
                 docKey={`agenda:${id}:context`}
-                label="Background"
+                label="Context"
                 part="background"
                 shut={isLong(once.background)}
                 text={once.background}

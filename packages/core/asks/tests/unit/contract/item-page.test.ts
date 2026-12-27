@@ -83,6 +83,9 @@ function itemFor(seed: number): Record<string, unknown> {
     title: words(g, g.int(1, 8)).slice(0, 200) || 'a title',
     type,
     about,
+    ...(g.next() < 0.5 ? {} : { basis: words(g, g.int(1, 20)) }),
+    ...(g.next() < 0.5 ? {} : { around: words(g, g.int(1, 20)) }),
+    ...(g.next() < 0.7 ? {} : { idea: true }),
     where,
     need,
     tabs,
@@ -207,6 +210,36 @@ describe('an item projects to the plain version of the build before it', () => {
     expect(titled.whereWeAre).toBe('The title');
     expect(titled.page.leftOut).toEqual(['where', 'need', 'tabs']);
     expect(titled.page.need).toBeUndefined();
+  });
+
+  test('what it is based on and what is around it are written when they say something, and no older item has to say them', () => {
+    const base = {
+      ...{ topic: 'A1', title: 'The gate', type: 'got-it', about: 'A gate that shuts.', where: 'It shuts.' },
+      ...{ need: 'Press Got it.', tabs: NOT_NEEDED, after: 'Nothing more.' },
+    };
+    const full = projectItem(
+      ItemDocumentSchema.parse({
+        ...base,
+        basis: 'The old gate was measured.',
+        around: 'The fence is new.',
+        idea: true,
+      }),
+      CONTEXT,
+    );
+    expect(full.page).toMatchObject({ basis: 'The old gate was measured.', around: 'The fence is new.', idea: true });
+    // an older build reads both in the plain version, with their headings
+    expect(full.context).toContain('**Based on:** The old gate was measured.');
+    expect(full.context).toContain('**Context:** The fence is new.');
+    // not written, or the word for "of no use now": no key in the store, and nothing new for an older build to trip over
+    for (const item of [base, { ...base, basis: NOT_NEEDED, around: NOT_NEEDED }]) {
+      const { page, context } = projectItem(ItemDocumentSchema.parse(item), CONTEXT);
+      expect(Object.keys(page).filter(key => ['basis', 'around', 'idea'].includes(key))).toEqual([]);
+      expect(page.leftOut).toEqual(['tabs']);
+      expect(context).toBe('**What I need from you:** Press Got it.');
+    }
+    const long = ItemDocumentSchema.safeParse({ ...base, basis: 'x'.repeat(321) });
+    expect(long.error?.issues[0]?.message).toBe('basis is over 320 characters: put it in a tab');
+    expect(ItemDocumentSchema.safeParse({ ...base, idea: false }).error?.issues[0]?.message).toContain('left out');
   });
 
   test('one step is a Got it; two or more are one pick-many field', () => {
