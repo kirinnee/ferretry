@@ -177,7 +177,7 @@ export interface TotalTogether {
     /** The number after it: the total's percent plus `points`, made here and never in the drawing. */
     readonly after: number;
   };
-  /** No counted login has a known refill time: the page says "not known yet" rather than nothing. */
+  /** A counted login below 100% has no known refill time: the page says "not known yet" rather than nothing. */
   readonly noRefreshTime?: true;
   /** Weeks that filled again today and are not read since: how many logins, and what the number gains once they are. */
   readonly back?: { readonly logins: number; readonly points: number };
@@ -707,7 +707,7 @@ function totalOf(
             after: (percent ?? 0) + next.points,
           },
         }),
-    ...(every.length > 0 && every.every(row => row.entry.facts.resetsAt === undefined)
+    ...(every.some(row => row.left < 100 && row.entry.facts.resetsAt === undefined)
       ? { noRefreshTime: true as const }
       : {}),
     ...(back === undefined ? {} : { back }),

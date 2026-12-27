@@ -937,8 +937,23 @@ describe('the next refresh and the sentence under the total', () => {
       NOW,
       ZONE,
     ).total;
-    expect(some.noRefreshTime).toBeUndefined();
+    // ada (40%) still has no time, so a page with no next step would say "not known yet"; here there is one
+    expect(some.noRefreshTime).toBe(true);
     expect(some.next).toMatchObject({ logins: 1 });
+    // a full login with no time gives nothing back: nothing more to give back is true
+    const full = quotaTogether(
+      [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(10, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(full.noRefreshTime).toBeUndefined();
+    const fullOnly = quotaTogether(
+      [claude('ada', 'ada', week(0)), claude('bea', 'bea', week(0, NOW + DAY))],
+      NOW,
+      ZONE,
+    ).total;
+    expect(fullOnly.next).toBeUndefined();
+    expect(fullOnly.noRefreshTime).toBeUndefined();
   });
 
   it('gives the five hours their own time in the row, today as a time and another day with its weekday; a window with no time has none', () => {
