@@ -95,7 +95,7 @@ export type SignInPageStep = z.infer<typeof SignInPageStepSchema>;
 /**
  * How a sign-in ended, as the BROWSER saw it, never as a ferret said it. `worked` needs every one of: the Vault typed and
  * submitted the last value; the page moved on after it; two looks apart show no sign-in step, no chooser and nothing that
- * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab since that last value,
+ * asks for a person; the tab is on the address the sign-in began for, the one it came from, or another of the same site; nobody but the Vault acted on the tab since that last value,
  * except a ferret that ONLY pressed buttons on this sign-in's own addresses ("Stay signed in?"): then the looks count from its last
  * press, and the owner is told ({@link SignInEndDetail.pressed}). Anything less is `unclear`: nothing is offered for saving and no way is kept.
  */
@@ -113,6 +113,8 @@ export interface SignInEndDetail {
    * cut), or `true` when it has none.
    */
   readonly pressed?: string | true;
+  /** Where the sign-in landed, when that is another address of the same site than the one it began for. */
+  readonly landed?: string;
 }
 
 /** The number a site shows for an approval on the phone: digits only, so no sentence of a page can reach the card with it. */
@@ -195,9 +197,11 @@ export const SignInSaveOfferSchema = z.strictObject({
         .string()
         .min(1)
         .max(SIGN_IN_PRESSED_MAX_LENGTH)
-        .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'one line with no control characters'),
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, 'one line with no control characters'),
     ])
     .optional(),
+  /** "You landed on ...": only when it is not the address the sign-in began for. */
+  landed: SignInOriginSchema.optional(),
   until: InstantSchema,
 });
 

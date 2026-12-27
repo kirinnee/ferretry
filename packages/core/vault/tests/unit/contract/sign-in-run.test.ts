@@ -88,7 +88,8 @@ describe('what crosses the seam', () => {
     };
     const ok = (pressed: unknown): boolean => SignInSaveOfferSchema.safeParse({ ...offer, pressed }).success;
     expect([ok(true), ok('Not now'), ok('x'.repeat(40))]).toEqual([true, true, true]);
-    expect([ok('x'.repeat(41)), ok('Not\nnow'), ok('Not\u202enow'), ok('')]).toEqual([false, false, false, false]);
+    for (const bad of ['x'.repeat(41), 'Not\nnow', 'Not\u202enow', 'Not\u2028now', 'Not\u2029now', ''])
+      expect(ok(bad)).toBe(false);
   });
 
   test('the question names one address for each kept value, and they may differ', () => {
@@ -99,6 +100,15 @@ describe('what crosses the seam', () => {
     expect(offer([]).success).toBe(false);
     expect(offer([username, { role: 'username', origin: 'https://id.example.net' }]).success).toBe(false);
     expect(offer([{ role: 'code', origin: START }]).success).toBe(false);
+  });
+
+  test('where it landed is an exact address too', () => {
+    const offer = { uses: [{ role: 'password', origin: START }], name: 'Example', askCodeFrom: false };
+    const until = '2026-12-27T08:00:00.000Z';
+    expect(SignInSaveOfferSchema.safeParse({ ...offer, until, landed: 'https://app.example.com' }).success).toBe(true);
+    expect(SignInSaveOfferSchema.safeParse({ ...offer, until, landed: 'https://app.example.com/home' }).success).toBe(
+      false,
+    );
   });
 
   test('the number for the phone is digits only', () => {
