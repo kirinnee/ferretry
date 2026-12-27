@@ -174,12 +174,32 @@ describe('Create a project', () => {
     await step(mounted, 'defaults');
   });
 
-  it('with accounts here and none linked, the page says what is missing and Next is dark', async () => {
+  it('with accounts here and none picked or linked, the line under the list says to pick, then to press Use this account; Next is dark', async () => {
     const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN) })));
     await createAt(mounted);
     await settled(mounted, c => c.querySelector('[data-github-accounts]') !== null, 'the accounts');
-    expect(mounted.container.querySelector('[data-github-missing]')?.textContent).toBe('Link an account first.');
+    const line = () => mounted.container.querySelector('[data-github-missing]')?.textContent;
+    expect(line()).toBe('Pick an account, or skip for now.');
     expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
+    await interact(async () =>
+      must(mounted.container.querySelector<HTMLInputElement>('[data-choice="github-2"] input'), 'the row').click(),
+    );
+    expect(line()).toBe('Press Use this account, or skip for now.');
+    // The line stands under the button it speaks of, in the page, not in the footer over Next.
+    const use = must(mounted.container.querySelector('[data-github-use]'), 'the Use button');
+    const missing = must(mounted.container.querySelector('[data-github-missing]'), 'the line');
+    expect(use.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mounted.container.querySelector('[data-step-note] [data-github-missing]')).toBeNull();
+  });
+
+  it('with no account listed the line says to connect one, and Next is lit', async () => {
+    const mounted = await mount(page(base([], { [REPOS]: scanned(LANTERN), [ACCOUNTS]: [] })));
+    await createAt(mounted);
+    await settled(mounted, c => c.querySelector('[data-github-connect]') !== null, 'the card');
+    expect(mounted.container.querySelector('[data-github-missing]')?.textContent).toBe(
+      'Connect an account, or skip for now.',
+    );
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('says there is nothing to set when the repos are not on GitHub, and Next is just Next', async () => {

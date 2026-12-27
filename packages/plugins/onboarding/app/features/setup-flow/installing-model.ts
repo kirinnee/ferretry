@@ -34,9 +34,9 @@ export function installingWords(
     return {
       title:
         rows.length === 1 && what.byName && only !== undefined
-          ? `${only.label} is ready`
-          : `Your ${what.plural} are ready`,
-      // Nothing under "Your coding agents are ready": the page goes on by itself.
+          ? `${only.label} is installed`
+          : `Your ${what.plural} are installed`,
+      // Nothing under "Your coding agents are installed": the page goes on by itself.
       line: '',
       pose: 'cheer',
     };

@@ -9,11 +9,11 @@ import type { HarnessView } from '../../../contract/index.ts';
 import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import {
   type SignInRow,
-  blocksNext,
   commandWords,
   holdWords,
   missingLine,
   needsLogin,
+  nextIsDark,
   nothingToAsk,
   offersKey,
   offersSignIn,
@@ -179,7 +179,7 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     // Never silent: a ticked tool that is not here has a row whose card installs it, and it holds Next until it is.
     const rows = rowsOf([missing], { agentsOn: 'antigravity' }, list());
     expect(rows.map(row => row.state.kind)).toEqual(['missing']);
-    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
+    expect(nextIsDark(rows)).toBe(true);
     expect(holdWords(rows)).toBe('Install Antigravity, or press Skip for now.');
     const unread: HarnessView = { key: 'antigravity', label: 'Antigravity', signIn: 'machine' };
     expect(rowsOf([unread], { agentsOn: 'antigravity' }, list()).map(row => row.state.kind)).toEqual(['missing']);
@@ -202,11 +202,29 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
     // Codex stands before Antigravity in the one tool order.
     expect(rows.map(row => row.key)).toEqual(['codex', 'antigravity']);
-    expect(blocksNext(rows[0] as SignInRow)).toBe(true);
-    expect(blocksNext(rows[1] as SignInRow)).toBe(false);
+    expect(nextIsDark(rows)).toBe(true);
     expect(holdWords(rows)).toBe('Sign in to Codex, or press Skip for now.');
-    expect(rows.some(blocksNext)).toBe(true);
-    expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
+    expect(nextIsDark(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
+  });
+
+  it('ONE ready tool lights Next; the open ones can be signed in later, and a missing or open one beside a ready one holds nothing', () => {
+    const both = { agentsOn: 'claude-code,codex' };
+    // None ready: dark, and the line says what to sign in to.
+    const none = rowsOf(TOOLS, both, list(waiting('a', 'claude-code'), waiting('b', 'codex')));
+    expect(nextIsDark(none)).toBe(true);
+    expect(missingLine(none)).toBe('Sign in to Claude Code and Codex.');
+    // One of two ready: lit, and the other can wait.
+    const one = rowsOf(TOOLS, both, list(login('a', 'claude-code'), waiting('b', 'codex')));
+    expect(nextIsDark(one)).toBe(false);
+    expect(missingLine(one)).toBe('Codex can be signed in later in Settings.');
+    // A missing tool beside a ready one: lit.
+    const gone: HarnessView = { ...CODEX, install: { found: false, reason: 'no' } };
+    const missing = rowsOf([CLAUDE, gone], both, list(login('a', 'claude-code')));
+    expect(nextIsDark(missing)).toBe(false);
+    // Everything ready: lit and nothing to say.
+    const all = rowsOf(TOOLS, both, list(login('a', 'claude-code'), login('b', 'codex')));
+    expect(nextIsDark(all)).toBe(false);
+    expect(missingLine(all)).toBe('');
   });
 
   it('puts the command in single quotes only when it has to', () => {
