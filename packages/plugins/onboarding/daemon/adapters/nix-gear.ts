@@ -1,6 +1,6 @@
 /**
  * THE NIX WAY OVER THE KERNEL'S PORTS: what this computer says about Nix (a fixed look; nothing of ours runs as root), the installer
- * downloaded AS THE PERSON, the link `$FY_HOME/nix/now` switched by a new link and a rename, the fonts link and our own note.
+ * downloaded AS THE PERSON, the link `~/.local/share/ferretry/nix/now` switched by a new link and a rename, the fonts link and our own note.
  * Every act is a fixed text with the paths as ARGUMENTS; nothing of a request reaches here.
  */
 import type { FetchPort, PathsPort, SpawnPort, StatePort } from '@ferretry/kernel/contract';
@@ -8,7 +8,7 @@ import { seconds } from '@ferretry/std';
 import { EMPTY_NIX_NOTE, ONBOARDING_NIX, type NixNote, type ToolWay } from '../../contract/index.ts';
 import type { NixProbe } from '../lib/nix-look.ts';
 import { NIX_INSTALLERS, type NixInstaller, NIX_VERSION, nixSystemOf, pinFolder } from '../lib/nix-pin.ts';
-import { NIX_SEARCH_PATH, NIX_SWITCHES } from '../lib/nix-recipes.ts';
+import { GUARDED_MKDIR, NIX_SEARCH_PATH, NIX_SWITCHES } from '../lib/nix-recipes.ts';
 
 const LOCALE = { LC_ALL: 'C' } as const;
 
@@ -37,14 +37,16 @@ export const LINK_SCRIPT = [
   'if [ -d "$now/bin" ]; then for f in "$now"/bin/*; do [ -e "$f" ] || continue; [ -e "$profile/bin/${f##*/}" ] || exit 3; done; fi',
   'ln -s "$profile" "$now.new"',
   'mv -fT "$now.new" "$now" 2>/dev/null || mv -fh "$now.new" "$now"',
-  // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link, only when no tmux is found anywhere and
-  // nothing has that name; it goes away with Nix.
-  // A tmux that lives inside $now does not count as found: the daemon's own path names it, an older build's does not.
-  't=$(command -v tmux 2>/dev/null || true)',
-  'case "$t" in "$now"/*) t="" ;; esac',
-  'if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/tmux" ] && [ ! -L "$HOME/.local/bin/tmux" ] && [ -x "$now/bin/tmux" ]; then',
-  '  mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/tmux" "$HOME/.local/bin/tmux"',
-  'fi',
+  // THE WAY BACK: a build that does not know the Nix folders looks in ~/.local/bin. One link per program the first ferret needs (tmux, git), each
+  // only when that program is found nowhere and nothing has that name; they go away with Nix. A program that lives inside $now does not count
+  // as found: the daemon's own path names it, an older build's does not.
+  'for p in tmux git; do',
+  '  t=$(command -v "$p" 2>/dev/null || true)',
+  '  case "$t" in "$now"/*) t="" ;; esac',
+  '  if [ -z "$t" ] && [ ! -e "$HOME/.local/bin/$p" ] && [ ! -L "$HOME/.local/bin/$p" ] && [ -x "$now/bin/$p" ]; then',
+  '    mkdir -p "$HOME/.local/bin" && ln -s "$now/bin/$p" "$HOME/.local/bin/$p"',
+  '  fi',
+  'done',
 ].join('\n');
 
 /** The fonts of the profile, through `now`: a link in the person's own fonts folder. */
@@ -56,7 +58,13 @@ const FONTS_SCRIPT = [
 ].join('\n');
 
 /** Writes the downloaded bytes (stdin) into a file of our own, mode 0600, in a folder of our own. Arguments: folder, file name. */
-const WRITE_SCRIPT = ['set -e', 'umask 077', 'mkdir -p "$1"', 'cat > "$1/$2"'].join('\n');
+const WRITE_SCRIPT = [
+  'set -e',
+  'umask 077',
+  GUARDED_MKDIR,
+  'mk "$(dirname "$(dirname "$1")")" "$(dirname "$1")" "$1"',
+  'cat > "$1/$2"',
+].join('\n');
 
 export interface NixGearDeps {
   readonly spawn: Pick<SpawnPort, 'run'>;
@@ -78,20 +86,24 @@ const archOf = (word: string | undefined): string =>
 
 export function nixGear(deps: NixGearDeps) {
   /**
-   * Ferretry's own home, ONLY when this daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
+   * Where the Nix profile and its `now` link live: `~/.local/share/ferretry`, OUTSIDE the Ferretry home. Programs are no data, and the home
+   * is the folder that is copied and swapped when a person goes back to an older build: a link inside it would die there. Given ONLY when this
+   * daemon's home is the default folder: the kernel is asked whether `~/.ferretry` is the state home
    * (`stateHomeHolding` names the configured home for a path inside it). Anything else, or a throw: `undefined`, and the Nix way is not
    * offered (a second Ferretry on a computer must never write into the folder of another). A kernel fact for a home elsewhere comes later.
    */
-  const fyHome = async (): Promise<string | undefined> => {
+  const dataHome = async (): Promise<string | undefined> => {
     const standard = `${deps.home()}/.ferretry`;
     try {
-      return (await deps.paths.stateHomeHolding(standard)) === standard ? standard : undefined;
+      return (await deps.paths.stateHomeHolding(standard)) === standard
+        ? `${deps.home()}/.local/share/ferretry`
+        : undefined;
     } catch {
       return undefined;
     }
   };
   const base = async (): Promise<string | undefined> => {
-    const home = await fyHome();
+    const home = await dataHome();
     return home === undefined ? undefined : `${home}/nix`;
   };
   /** The installer of THIS computer's system, and where its file goes. */
@@ -162,7 +174,7 @@ export function nixGear(deps: NixGearDeps) {
     },
     /** Where the installer file goes and which installer it is (for the text "What runs" shows); `undefined` where there is none. */
     target,
-    fyHome,
+    dataHome,
     /** The downloaded installer is taken away when the root run is over. */
     cleanup: async (): Promise<void> => {
       const where = await target();
@@ -175,6 +187,21 @@ export function nixGear(deps: NixGearDeps) {
       });
     },
     /** The person's choice (the tick box). */
+    /** Whether our own folders can be made (or are there) the safe way, as the person; asked right before a press. */
+    folderOk: async (): Promise<boolean> => {
+      try {
+        const root = await base();
+        if (root === undefined) return false;
+        const ran = await deps.spawn.run(
+          'sh',
+          ['-c', `${GUARDED_MKDIR}\nmk "$1" "$2"`, 'folders', root.slice(0, -'/nix'.length), root],
+          { timeout: seconds(10), sealed: true, env: LOCALE, discardOutput: true },
+        );
+        return ran.exitCode === 0;
+      } catch {
+        return false;
+      }
+    },
     choose: async (way: ToolWay): Promise<void> => {
       await deps.state.update(ONBOARDING_NIX, (current: NixNote | undefined) => ({
         ...(current ?? EMPTY_NIX_NOTE),

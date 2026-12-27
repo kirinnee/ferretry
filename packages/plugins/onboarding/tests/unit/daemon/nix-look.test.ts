@@ -79,3 +79,13 @@ describe('the look at Nix: each row of the design table', () => {
     expect(look({ nixDir: true, nixAnswers: '2.31.0', chosen: 'system' }).way).toBe('system');
   });
 });
+
+describe('the page looks at what is there and never believes our note', () => {
+  test('a note that says done, with no /nix: nothing is there and nothing is half', () => {
+    expect(look({ note: 'done' })).toMatchObject({ there: false, ours: false });
+    expect(look({ note: 'done' }).half).toBeUndefined();
+  });
+  test('a Nix that answers with no note at all (the note went back with the state): it is there, and not ours', () => {
+    expect(look({ nixDir: true, nixAnswers: '2.36.1' })).toMatchObject({ there: true, ours: false });
+  });
+});

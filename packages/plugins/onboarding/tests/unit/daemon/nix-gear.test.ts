@@ -35,3 +35,23 @@ describe('the look at Nix over the spawn port', () => {
     expect(probe.nixDir).toBe(true);
   });
 });
+
+describe('where the Nix profile lives', () => {
+  const gearAt = (held: string) =>
+    nixGear({
+      spawn: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) as never },
+      paths: { stateHomeHolding: async () => held } as never,
+      fetch: { request: async () => new Response('') },
+      state: { read: async () => ({ ok: true, value: undefined }) } as never,
+      platform: 'linux',
+      home: () => '/home/sam',
+      now: () => 'x',
+    });
+
+  test('outside the Ferretry home (it is swapped when a person goes back), only for the default home', async () => {
+    const root = await gearAt('/home/sam/.ferretry').dataHome();
+    expect(root).toBe('/home/sam/.local/share/ferretry');
+    expect(root?.startsWith('/home/sam/.ferretry')).toBe(false);
+    expect(await gearAt('/home/sam/other').dataHome()).toBeUndefined();
+  });
+});

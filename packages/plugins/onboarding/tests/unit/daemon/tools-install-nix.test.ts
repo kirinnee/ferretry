@@ -29,6 +29,7 @@ interface World {
   readonly root?: (programs: Set<string>) => string[];
   readonly person?: (programs: Set<string>) => string[];
   readonly downloads?: boolean;
+  readonly folderOk?: boolean;
 }
 
 const tmuxThen = (programs: Set<string>, lines: string[]): string[] => {
@@ -90,10 +91,11 @@ function world(options: World) {
       note: async state => {
         calls.push(`note:${state}`);
       },
+      folderOk: async () => options.folderOk !== false,
       choose: async way => {
         calls.push(`choose:${way}`);
       },
-      fyHome: async () => options.home ?? '/home/sam/.ferretry',
+      dataHome: async () => options.home ?? '/home/sam/.ferretry',
     },
   });
   return { job, runs, calls, programs, linked };
@@ -287,6 +289,17 @@ describe('a home whose name our text cannot hold', () => {
   });
 });
 
+describe('our own folders cannot be made the safe way', () => {
+  test('left-out with the folder sentence, nothing downloaded, nothing run as root for Nix; apt is the way', async () => {
+    const w = world({ folderOk: false, root: () => [] });
+    const job = await finished(w.job, await w.job.start(['tmux'], BY, undefined, 'nix'));
+    expect(job.nix).toMatchObject({ state: 'left-out' });
+    expect(job.nix?.why).toContain('could not make its own folder for Nix safely');
+    expect(w.calls).not.toContain('download');
+    expect(w.runs.every(run => !run.text.includes('nixgo'))).toBe(true);
+  });
+});
+
 describe('the way the press carried is stored', () => {
   test('choose is called with the way', async () => {
     const w = world({ root: goodRoot, person: goodPerson });
@@ -334,7 +347,7 @@ describe('a daemon whose home is not the default folder', () => {
         switchLink: async () => 'failed' as const,
         fontsLink: async () => {},
         note: async () => {},
-        fyHome: async () => undefined,
+        dataHome: async () => undefined,
       },
     });
     const job = await finished(other, await other.start(['tmux'], BY, undefined, 'nix'));
@@ -388,7 +401,7 @@ describe('Nix is on the computer but this Ferretry has no usable home: never apt
         switchLink: async () => 'failed' as const,
         fontsLink: async () => {},
         note: async () => {},
-        fyHome: async () => undefined,
+        dataHome: async () => undefined,
       },
     });
     const job = await finished(installer, await installer.start(['tmux', 'git'], BY, undefined, 'nix'));
@@ -476,7 +489,7 @@ describe('a /nix that does not answer', () => {
           switchLink: async () => 'failed' as const,
           fontsLink: async () => {},
           note: async () => {},
-          fyHome: async () => '/home/sam/.ferretry',
+          dataHome: async () => '/home/sam/.ferretry',
         },
       });
       const job = await finished(installer, await installer.start(['tmux', 'chrome'], BY, undefined, way));
@@ -539,7 +552,7 @@ describe('Nix there, home cannot be used: the by-hand line is the pasted line an
           switchLink: async () => 'failed' as const,
           fontsLink: async () => {},
           note: async () => {},
-          fyHome: async () => '/home/sam@work/.ferretry',
+          dataHome: async () => '/home/sam@work/.ferretry',
         },
       });
       const job = await finished(installer, await installer.start(['tmux', 'git'], BY, undefined, way));
@@ -577,5 +590,18 @@ describe('handFirst (the system refresh line)', () => {
   test('no Nix there: the system lines are behind it, the refresh line stays', async () => {
     const view = await readWith('/home/sam/.ferretry', false);
     expect(view.handFirst).toBeDefined();
+  });
+});
+
+describe('the person text says the folder is not safe', () => {
+  test('every tool says the folder sentence, never "did not answer" and never a network fault', async () => {
+    const w = world({ there: true, person: () => ['@@begin', '@@nix left-out folder', '@@end'] });
+    const job = await finished(w.job, await w.job.start(['tmux', 'git'], BY, undefined, 'nix'));
+    expect(job.tools.every(tool => tool.state === 'failed')).toBe(true);
+    for (const tool of job.tools) {
+      expect(tool.why).toContain('could not make its own folder for Nix safely');
+      expect(tool.why).not.toContain('did not answer');
+      expect(tool.why).not.toContain('releases.nixos.org');
+    }
   });
 });

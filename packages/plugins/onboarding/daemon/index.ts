@@ -46,7 +46,7 @@ export default implementDaemon(manifest, {
       paths: kernel.paths,
       spawn: kernel.spawn,
       counters: kernel.selfCounters,
-      fyHome: gear.fyHome,
+      dataHome: gear.dataHome,
     });
     const system = toolsSystem({ spawn: kernel.spawn, home: () => kernel.paths.home() });
     // Every question to sudo leaves a line in the security log (and may mail root): kept ten minutes, asked anew at a press, never during a job.
@@ -71,8 +71,8 @@ export default implementDaemon(manifest, {
           const value = {
             look: lookAtNix(await gear.probe(chromeMissing)),
             download: await gear.target(),
-            home: await gear.fyHome(),
-            elsewhere: (await gear.fyHome()) === undefined,
+            home: await gear.dataHome(),
+            elsewhere: (await gear.dataHome()) === undefined,
           };
           lastNix = { value, until: addDuration(kernel.clock.now(), minutes(1)) };
           return value;
@@ -88,7 +88,8 @@ export default implementDaemon(manifest, {
         fontsLink: gear.fontsLink,
         note: gear.note,
         choose: gear.choose,
-        fyHome: gear.fyHome,
+        folderOk: gear.folderOk,
+        dataHome: gear.dataHome,
         cleanup: gear.cleanup,
       },
       privilege: privilege.fresh,
