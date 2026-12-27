@@ -158,7 +158,10 @@ describe('the order, the cut and one ferret', () => {
   });
   test('more than 200 open topics: 200 are shown, "more" says so, and what waits is never the part that is cut', async () => {
     const before = (await cards()).cards.length;
-    for (let made = before; made < TOPIC_CARDS_LIMIT + 5; made += 1) await topic(`Filler ${String(made)}`, []);
+    // TEN of them full size (a status tab of 390,000 characters), the rest small.
+    const big = [{ id: 's', title: 'Status', type: 'status', body: `Big one. ${'x'.repeat(390_000)}` }];
+    for (let made = before; made < TOPIC_CARDS_LIMIT + 5; made += 1)
+      await topic(`Filler ${String(made)}`, made - before < 10 ? big : []);
     tick += 1;
     const last = await topic('Waits but is the oldest-looking', []);
     await raise(last.id, 'Waits');
@@ -166,5 +169,38 @@ describe('the order, the cut and one ferret', () => {
     expect(read.cards).toHaveLength(TOPIC_CARDS_LIMIT);
     expect(read.more).toBe(true);
     expect(read.cards.some(card => card.id === last.id)).toBe(true);
+  });
+  test('time with 200 topics, ten of them full size: the first read and the second (the line is kept by id and version)', async () => {
+    const first = performance.now();
+    await cards();
+    const firstMs = performance.now() - first;
+    const second = performance.now();
+    const read = await cards();
+    const secondMs = performance.now() - second;
+    console.log(
+      `topic cards, 200 topics, ten full size: first read ${firstMs.toFixed(0)} ms, second read ${secondMs.toFixed(0)} ms`,
+    );
+    expect(read.cards.filter(card => card.line?.text === 'Big one.').length).toBeGreaterThanOrEqual(10);
+    expect(secondMs).toBeLessThan(100);
+  });
+  test('?ferret= keeps only the topics that ferret leads or raised, counted after the filter', async () => {
+    const mine = await topics.createTopic(
+      'some-ferret',
+      { topic: { title: 'Mine', premise: 'P', tabs: [] } },
+      { requestId: crypto.randomUUID() },
+    );
+    const read = await cards({ ferret: 'some-ferret' });
+    expect(read.cards.map(card => card.id)).toContain(mine.id);
+    expect(read.cards.length).toBeLessThan((await cards()).cards.length);
+    expect(read.more).toBe(false);
+  });
+  test('the door is the one every list uses: a caller sees exactly the topics asks.find shows it', async () => {
+    const shown = (
+      await rig
+        .service()
+        .find('some-ferret', { type: ['topic'], requests: 'none', state: ['open'], limit: 200 } as never)
+    ).rows.map(row => row.id);
+    const read = await topics.topicCards('some-ferret', {});
+    expect(read.cards.map(card => card.id).sort()).toEqual([...shown].sort().slice(0, TOPIC_CARDS_LIMIT));
   });
 });
