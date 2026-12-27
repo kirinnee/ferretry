@@ -193,6 +193,11 @@ export const COVERED: Readonly<Record<string, Covered>> = {
 };
 
 export const DELEGATES: Readonly<Record<string, Delegates>> = {
+  [`${P}plugins/git-accounts/daemon/features/owner-question/owner-question.ts`]: {
+    to: `${P}plugins/git-accounts/daemon/features/merge-consent/resolver.ts`,
+    reason:
+      'puts on the agenda the words its callers make: the merge question here, the Ask me question in gh-ask/question.ts',
+  },
   [`${P}plugins/board/daemon/adapters/unreviewed-asks.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
     reason: 'puts on the agenda the words unreviewed-wiring.ts makes',
