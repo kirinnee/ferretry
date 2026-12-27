@@ -16,6 +16,7 @@ import {
   fakeDaemon,
   fakeEnvironment,
   fakePort,
+  kanbanMemory,
   OTHER_PROJECT,
   PROJECT,
 } from './board-support.ts';
@@ -75,6 +76,7 @@ const open = async (
   let search = input.search;
   const page = () => (
     <BoardPage
+      viewMemory={kanbanMemory()}
       callsigns={new Map()}
       machines={[{ connection: THIS_MACHINE, name: 'Laptop' }]}
       now={0}
