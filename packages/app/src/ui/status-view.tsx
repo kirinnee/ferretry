@@ -31,6 +31,7 @@ export interface StatusRowView {
   readonly week?: number;
   readonly five?: number;
   readonly resets?: string;
+  readonly fiveResets?: string;
   readonly words?: string;
   readonly reason?: string;
   readonly needs?: 'sign-in' | 'key';
@@ -51,16 +52,31 @@ export interface StatusTotalView {
   readonly counted: number;
   readonly of: number;
   readonly missing: string;
-  readonly next?: { readonly when: string; readonly points: number; readonly logins: number };
+  readonly next?: {
+    readonly when: string;
+    readonly points: number;
+    readonly logins: number;
+    readonly after: number;
+  };
   readonly back?: { readonly logins: number; readonly points: number };
   readonly line: string;
 }
 
+/** "Average of 2 logins" for the small card: the total's own sentence without the second half. */
+const averageShort = (total: StatusTotalView): string => total.line.split('. ')[0]?.replace(/\.$/u, '') ?? total.line;
+
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
-/** "Next: +14 % at 4:10 PM". */
-export const nextWords = (next: NonNullable<StatusTotalView['next']>): string =>
-  `Next: +${String(next.points)} % at ${next.when}`;
+/** "Next refresh: Thu 3:00 PM, then 66% becomes 85%": the one place that says it (the page and the card on Home). */
+export const refreshWords = (total: Pick<StatusTotalView, 'percent' | 'next' | 'back'>): string | undefined => {
+  if (total.percent === undefined) return undefined;
+  if (total.next !== undefined)
+    return `Next refresh: ${total.next.when}, then ${String(wholeLeft(total.percent))}% becomes ${String(wholeLeft(total.next.after))}%`;
+  // No next step: the percent alone decides. Below 100 some time is not known (were every time known, a step would lift the number);
+  // the "Back today" line alone is enough where it stands.
+  if (total.back !== undefined) return undefined;
+  return wholeLeft(total.percent) >= 100 ? 'All full, nothing to refresh.' : 'Next refresh: not known yet';
+};
 
 /** When a number was read, in words a person reads: "Read just now", "Read 2 min ago", "Read 3 h ago", "Read 2 days ago". */
 export const readAgoWords = (at: number, now: number): string => {
@@ -102,7 +118,7 @@ export function StatusTotal({
   readonly readAgo?: string;
 }) {
   const percent = total.percent === undefined ? undefined : wholeLeft(total.percent);
-  const of = total.of === total.counted ? '' : ` of ${String(total.of)}`;
+  const refresh = refreshWords(total);
   return (
     <section aria-label="What is left, over all logins" className="fy-status__total" data-status-total="">
       <div className="fy-status__top">
@@ -116,24 +132,22 @@ export function StatusTotal({
             </>
           )}
         </div>
-        <div className="fy-status__refill">
+        {action}
+      </div>
+      {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
+      {refresh === undefined && total.back === undefined ? null : (
+        <div className="fy-status__refill" data-status-refill="">
+          {refresh === undefined ? null : <b>{refresh}</b>}
           {total.next === undefined ? null : (
-            <>
-              <b>{nextWords(total.next)}</b>
-              <span>{`${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}</span>
-            </>
+            <span>{`${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}</span>
           )}
           {total.back === undefined ? null : (
             <span>{`Back today: +${String(total.back.points)} % (${plural(total.back.logins, 'login')}, not read yet)`}</span>
           )}
         </div>
-        {action}
-      </div>
-      {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
+      )}
       <p className="fy-status__line">
-        {percent === undefined
-          ? 'No login has told us yet.'
-          : `${total.line} ${plural(total.counted, 'login')}${of} counted.`}
+        {percent === undefined ? 'No login has told us yet.' : total.line}
         {total.missing === '' ? '' : ` Not counted: ${total.missing}.`}
       </p>
       {readAgo === undefined ? null : (
@@ -213,6 +227,7 @@ export function StatusLogins({
                       <span>5 h</span>
                       <Meter label={`${row.screen.name}, 5 h`} left={row.five} />
                       <b>{`${String(wholeLeft(row.five))}%`}</b>
+                      {row.fiveResets === undefined ? null : <span className="fy-status__when">{row.fiveResets}</span>}
                     </div>
                   )}
                   {row.week === undefined ? null : (
@@ -220,10 +235,10 @@ export function StatusLogins({
                       <span>Week</span>
                       <Meter label={`${row.screen.name}, week`} left={row.week} />
                       <b>{`${String(wholeLeft(row.week))}%`}</b>
+                      {row.resets === undefined ? null : <span className="fy-status__when">{row.resets}</span>}
                     </div>
                   )}
                   {row.paused === true ? <span className="fy-status__quiet">Paused by your limit, counted</span> : null}
-                  {row.resets === undefined ? null : <span className="fy-status__quiet">{row.resets}</span>}
                 </div>
               ) : (
                 <p className="fy-status__why">
@@ -272,14 +287,16 @@ export function StatusGlance({
         )}
       </div>
       {percent === undefined ? null : <Meter label="Left over all logins" left={percent} />}
-      {total.next === undefined ? null : (
+      {refreshWords(total) === undefined ? null : (
         <p className="fy-status__glance-line">
-          <b>{nextWords(total.next)}</b>
-          {` · ${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}
+          <b>{refreshWords(total)}</b>
+          {total.next === undefined
+            ? ''
+            : ` · ${String(total.next.logins)} of ${String(total.of)} ${total.of === 1 ? 'login' : 'logins'}`}
         </p>
       )}
       <p className="fy-status__glance-line">
-        {percent === undefined ? 'No login has told us yet.' : `Mean of ${plural(total.counted, 'login')}`}
+        {percent === undefined ? 'No login has told us yet.' : averageShort(total)}
         {total.missing === '' ? '' : ` · ${total.missing}`}
       </p>
       {to === undefined ? null : (

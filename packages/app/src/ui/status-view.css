@@ -198,6 +198,11 @@
   color: var(--fg);
   text-align: end;
 }
+.fy-status__win .fy-status__when {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  font-size: max(12px, var(--text-xs));
+}
 .fy-status__win .fy-status__track {
   height: 8px;
 }
