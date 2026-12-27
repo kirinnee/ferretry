@@ -142,7 +142,10 @@ export default definePlugin({
   },
 
   ui: {
-    settings: [settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 })],
+    settings: [
+      settingsTab('accounts', { icon: 'key-round', group: 'sites', label: 'GitHub accounts', order: 43 }),
+      settingsTab('github', { icon: 'git-pull-request', group: 'sites', label: 'GitHub', order: 44 }),
+    ],
     // A computer's first page: an account GitHub no longer accepts (with Agenda on, Agenda draws its notice).
     panels: [panel('home.needs', { id: 'signed-out', order: 22 })],
   },
