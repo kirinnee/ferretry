@@ -194,7 +194,17 @@ export function startBridge(
   streamLog?: StreamLog,
   /** Parts of the stream a rig adds or replaces (the speaker lock's embedder): none for the rigs that do not measure it. */
   extraParts?: Partial<StreamParts>,
+  /** A rig that shapes or watches the downlink itself: `hold` is the extra delay of one unit (in order, a late unit holds the ones behind it), `frame` sees each unit as the machine sends it. */
+  observe?: {
+    readonly hold?: (bytes: number) => number;
+    readonly frame?: (seen: {
+      at: number;
+      snapshot: ReturnType<typeof snapshotOf>['snapshot'];
+      packets: number;
+    }) => void;
+  },
 ): Bridge {
+  let lastRelease = 0;
   let stamps = freshStamps();
   let streamId = 'rig';
   let rows: { n: number; id: string; text: string }[] = [];
@@ -233,7 +243,13 @@ export function startBridge(
               speakPending = false;
               stamps.replyAudioOutAt.push(at);
             }
-            ws.send(bytes);
+            observe?.frame?.({ at, snapshot, packets: packets.length });
+            const extra = observe?.hold?.(bytes.byteLength);
+            if (extra === undefined) ws.send(bytes);
+            else {
+              lastRelease = Math.max(lastRelease, at + extra);
+              setTimeout(() => ws.send(bytes), Math.max(0, lastRelease - epoch()));
+            }
             onLoopEvent?.();
             return bytes.byteLength;
           },
@@ -352,6 +368,8 @@ export async function runPage(options: {
   readonly seconds: number;
   readonly beforeEnd?: () => Promise<void>;
   readonly onMicOpen: () => void;
+  /** Ends the session early once it says so (asked every 500 ms, and given a way to read what the page has recorded so far); `seconds` stays the longest it may last. */
+  readonly until?: (read: () => Promise<RigLog>) => Promise<boolean>;
 }): Promise<RigLog> {
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium');
   if (executablePath === null) throw new Error('no Chrome on PATH');
@@ -376,7 +394,13 @@ export async function runPage(options: {
     await tab.locator('[data-voice-mode-start]').click();
     await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
     options.onMicOpen();
-    await Bun.sleep(options.seconds * 1000);
+    if (options.until === undefined) await Bun.sleep(options.seconds * 1000);
+    else {
+      const read = async (): Promise<RigLog> =>
+        (await tab.evaluate(() => (globalThis as unknown as { __rig: unknown }).__rig)) as RigLog;
+      for (const end = Date.now() + options.seconds * 1000; Date.now() < end && !(await options.until(read)); )
+        await Bun.sleep(500);
+    }
     await options.beforeEnd?.();
     const log = (await tab.evaluate(() => (globalThis as unknown as { __rig: unknown }).__rig)) as RigLog;
     await tab
