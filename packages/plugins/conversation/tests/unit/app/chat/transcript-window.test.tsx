@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, jest, test } from 'bun:test';
 import { ensureDom, interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
@@ -7,6 +7,7 @@ let view: Mounted | undefined;
 afterEach(async () => {
   await view?.unmount();
   view = undefined;
+  jest.useRealTimers();
 });
 const rows = (): TranscriptEntry[] =>
   Array.from({ length: 640 }, (_, index) => ({
@@ -49,6 +50,8 @@ test('far pieces use placeholders, exact search mounts its piece, and an open ca
 });
 
 test('X12 a completed phone gesture releases its distant piece', async () => {
+  // Lifting the finger arms a 220 ms settle: on a slow machine it came due inside this test, as a real wait.
+  jest.useFakeTimers();
   view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows()} />);
   await reveal(300);
   const row = must(
