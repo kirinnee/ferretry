@@ -21,7 +21,7 @@ import type { TopicsContext } from './context.ts';
 interface OpenItemDb {
   readonly topic: number;
   readonly state: string;
-  readonly waiting: 'owner' | 'ferret' | 'snoozed';
+  readonly waiting: 'owner' | 'ferret';
   readonly snoozed_until: string | null;
   readonly changed_at: string;
 }
@@ -32,6 +32,9 @@ interface DecisionDb {
 }
 interface VersionDb {
   readonly id: number;
+  /** The topic's row version: it moves with every write, so a line is kept by it and never read stale (an instant could repeat). */
+  readonly version: number;
+  /** When the topic's own document was last written. */
   readonly updated_at: string;
 }
 interface LineDb {
@@ -58,18 +61,18 @@ const DECISIONS: Plan = {
   params: [],
 };
 const VERSIONS: Plan = {
-  sql: `SELECT t.id AS id, o.updated_at AS updated_at FROM asks t JOIN ask_objects o ON o.ask_id = t.id WHERE t.kind = 'topic' AND t.state = 'open'`,
+  sql: `SELECT t.id AS id, t.version AS version, o.updated_at AS updated_at FROM asks t JOIN ask_objects o ON o.ask_id = t.id WHERE t.kind = 'topic' AND t.state = 'open'`,
   params: [],
 };
 const linesOf = (ids: readonly number[]): Plan => ({
-  sql: `SELECT o.ask_id AS id, json_extract(o.body_json, '$.premise') AS premise,
+  sql: `SELECT o.ask_id AS id, t.why AS premise,
           (SELECT json_extract(j.value, '$.body') FROM json_each(o.body_json, '$.tabs') j WHERE json_extract(j.value, '$.type') = 'status' LIMIT 1) AS status
-        FROM ask_objects o WHERE o.ask_id IN (${ids.map(() => '?').join(',')})`,
+        FROM ask_objects o JOIN asks t ON t.id = o.ask_id WHERE o.ask_id IN (${ids.map(() => '?').join(',')})`,
   params: [...ids],
 });
 
 /** The first sentence of a text, plain: marks of the writing left out, at most {@link TOPIC_CARD_LINE} characters, cut at a word. */
-export const firstSentence = (text: string): string => {
+const firstSentence = (text: string): string => {
   const plain = text
     .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s+)/gmu, '')
     .replace(/[`*_]/gu, '')
@@ -117,7 +120,8 @@ export async function topicCards(
   ];
   const cache = kept.get(ctx) ?? new Map<string, TopicCard['line']>();
   kept.set(ctx, cache);
-  const stamp = new Map(versions.map(each => [each.id, each.updated_at] as const));
+  const stamp = new Map(versions.map(each => [each.id, each.version] as const));
+  const written = new Map(versions.map(each => [each.id, each.updated_at] as const));
   const key = (id: number): string => `${id}@${stamp.get(id) ?? ''}`;
   const missing = seen.map(row => idNumber(row.id)).filter(id => !cache.has(key(id)));
   if (missing.length > 0) {
@@ -145,7 +149,7 @@ export async function topicCards(
   for (const each of decided) if (each.last_closed !== null) note(each.topic, each.last_closed);
   const cards = seen.map((row): TopicCard => {
     const id = idNumber(row.id);
-    note(id, stamp.get(id) ?? row.at);
+    note(id, written.get(id) ?? row.at);
     return {
       id: row.id,
       title: row.title,
