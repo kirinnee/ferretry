@@ -62,6 +62,16 @@ describe("the chat's own stylesheet", () => {
     expect(scroller).not.toContain('--chat-ground');
   });
 
+  it('gives a received ferret message its ground and a sent one none, so the two are told apart', () => {
+    const received = rule(css, '.fy-message-peer');
+    expect(received).toContain('background: var(--card-bg);');
+    expect(received).not.toContain('border:');
+    expect(received).not.toContain('box-shadow');
+    expect(rule(css, '.fy-message-sent')).not.toContain('background');
+    // The same side room, so the times of both end in one column.
+    expect(rule(css, '.fy-message-sent')).toContain('padding: 5px 10px 6px;');
+  });
+
   it('leaves 6px between bubbles and 12px where the speaker changes', () => {
     expect(css).toContain(`.fy-transcript-content > [data-transcript-density='message'],
 .fy-transcript-piece > [data-transcript-density='message'] {
