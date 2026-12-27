@@ -54,7 +54,7 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
     PATH: options.path,
     HOME: join(parent, 'user-home'),
     FY_HOME: home,
-    FY_PORT: '0',
+    FY_PORT: process.env.RIG_PORT ?? '0',
     LANG: 'C.UTF-8',
     FY_MODEL_CATALOG: 'off',
     FY_LOCAL_MODELS: 'off',
