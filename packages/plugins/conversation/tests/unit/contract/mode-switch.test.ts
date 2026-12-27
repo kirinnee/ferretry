@@ -117,8 +117,15 @@ describe('Topics on is the owner’s alone', () => {
         params: new Map([['ferretId', 'f2']]),
         request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled }) }),
         ...(ferret === undefined
-          ? { credential: { tokenClass: 'admin' } }
+          ? { credential: { tokenClass: 'admin' }, actor: 'admin-cli' }
           : { credential: { tokenClass: 'ferret', ferret } }),
+      }) as never;
+    const asAdmin = (actor: string) =>
+      ({
+        params: new Map([['ferretId', 'f2']]),
+        request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled: true }) }),
+        credential: { tokenClass: 'admin' },
+        actor,
       }) as never;
     const asClass = (tokenClass: string, extra: object = {}) =>
       ({
@@ -126,7 +133,7 @@ describe('Topics on is the owner’s alone', () => {
         request: new Request('http://x/', { method: 'PATCH', body: JSON.stringify({ enabled: true }) }),
         credential: { tokenClass, ...extra },
       }) as never;
-    return { patch: patch as (call: never) => Promise<{ status: number }>, call, asClass, written };
+    return { patch: patch as (call: never) => Promise<{ status: number }>, call, asClass, asAdmin, written };
   };
 
   test('a ferret turns it on: 403 and nothing written, also for its helper and when it is on already', async () => {
@@ -137,7 +144,7 @@ describe('Topics on is the owner’s alone', () => {
   });
 
   test('the Warden, a connector and an agent with no usable id are refused ON too; a device is a person', async () => {
-    const { patch, asClass, written } = await build();
+    const { patch, asClass, asAdmin, written } = await build();
     const status = async (call: never) =>
       await patch(call).then(
         r => r.status,
@@ -146,6 +153,9 @@ describe('Topics on is the owner’s alone', () => {
     expect(await status(asClass('warden'))).toBe(403);
     expect(await status(asClass('connector', { grant: 'g' }))).toBe(403);
     expect(await status(asClass('ferret'))).toBe(403);
+    // The machine's own access with a ferret behind it (an agent at this computer) is not a person either.
+    expect(await status(asAdmin('ferret:f1'))).toBe(403);
+    expect(await status(asAdmin('ferret:'))).toBe(403);
     expect(written).toEqual([]);
     expect(await status(asClass('device', { principal: { holder: 'phone' } }))).toBe(200);
     expect(written).toEqual([true]);
