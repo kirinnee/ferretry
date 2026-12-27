@@ -11,9 +11,9 @@
  * right-click alone.
  */
 
-import { PanelSlot } from '@ferretry/app';
+import { PanelSlot, useScreenHref } from '@ferretry/app';
 import { ChevronDown, ChevronRight, CircleHelp, Pin } from 'lucide-react';
-import { type ReactNode, useContext, useRef, useState, memo } from 'react';
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState, memo } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
@@ -54,6 +54,43 @@ export interface FerretRowProps {
   readonly children?: ReactNode;
 }
 
+/** What the number's own link says aloud: "3 open items, open the oldest". */
+const oldestWords = (count: number): string => `${count} open ${count === 1 ? 'item' : 'items'}, open the oldest`;
+
+/**
+ * Where the number stands in the row's line (the middle of its box, against the line), measured after every draw and whenever the line changes
+ * size, so its own link can lie over it. The number is drawn INSIDE the row's link and a link must not stand inside a link: the press target is
+ * a sibling over it, as the pin and the menu are.
+ */
+function useNumberSpot(
+  number: { readonly current: HTMLElement | null },
+  line: { readonly current: HTMLElement | null },
+  on: boolean,
+): { readonly x: number; readonly y: number } | null {
+  const [spot, setSpot] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  useLayoutEffect(() => {
+    const at = number.current;
+    const box = line.current;
+    if (!on || at === null || box === null) {
+      setSpot(null);
+      return undefined;
+    }
+    const measure = (): void => {
+      const mine = at.getBoundingClientRect();
+      const whole = box.getBoundingClientRect();
+      const next = { x: Math.round(mine.left - whole.left + mine.width / 2), y: Math.round(mine.top - whole.top + mine.height / 2) };
+      setSpot(before => (before !== null && before.x === next.x && before.y === next.y ? before : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    watch.observe(at);
+    return () => watch.disconnect();
+  });
+  return spot;
+}
+
 /** What a count badge says aloud: "3 open Inbox items". */
 const waitingWords = (count: number): string => `${count} open Inbox ${count === 1 ? 'item' : 'items'}`;
 
@@ -76,6 +113,12 @@ function FerretRowView({
   const link = useRef<HTMLAnchorElement | null>(null);
   const [pressing, setPressing] = useState(false);
   const titleLine = useRef<HTMLSpanElement | null>(null);
+  const lineBox = useRef<HTMLDivElement | null>(null);
+  const numberBox = useRef<HTMLSpanElement | null>(null);
+  const screenHref = useScreenHref();
+  const oldest = needsYou?.oldest;
+  // The number is its own link only where the agenda says where a press goes AND the page can step its router.
+  const numberSpot = useNumberSpot(numberBox, lineBox, oldest !== undefined && onNavigate !== undefined);
   const ask = (x: number, y: number, trigger: RowMenuTrigger): void =>
     openMenu?.({
       ferret,
@@ -102,7 +145,7 @@ function FerretRowView({
   const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
-      <div className="fy-sbar__line">
+      <div className="fy-sbar__line" ref={lineBox}>
         <RouteLink
           aria-current={active ? 'page' : undefined}
           aria-haspopup={openMenu === undefined ? undefined : 'menu'}
@@ -158,6 +201,7 @@ function FerretRowView({
                   aria-label={waitingWords(needsYou.count)}
                   className="fy-sbar__unread"
                   data-sbar-unread=""
+                  ref={numberBox}
                   role="img"
                 >
                   {needsYou.count}
@@ -209,6 +253,30 @@ function FerretRowView({
             </span>
           )}
         </RouteLink>
+        {oldest === undefined || onNavigate === undefined || needsYou === undefined || numberSpot === null ? null : (
+          <a
+            aria-label={oldestWords(needsYou.count)}
+            className="fy-sbar__number-link"
+            data-sbar-number-link=""
+            href={ferretChatHref(daemon, ferret.id)}
+            onClick={event => {
+              // Ctrl, Cmd, Shift, Alt: what a browser does with the row's own link (the chat). The middle button never clicks.
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              event.preventDefault();
+              // Asked NOW: the number may be seconds old. Nothing left (or only put off) = the chat, never an empty window.
+              const where = oldest();
+              const item = where === undefined ? undefined : screenHref(daemon, where.plugin, where.screen, where.params);
+              const chat = ferretChatHref(daemon, ferret.id);
+              if (item === undefined) onNavigate(chat);
+              else {
+                // The chat of THIS ferret stands under the item, so closing the item leaves you there.
+                if (!active) onNavigate(chat);
+                onNavigate(item);
+              }
+            }}
+            style={{ left: numberSpot.x, top: numberSpot.y }}
+          />
+        )}
         {branch === undefined ? null : (
           <button
             aria-expanded={branch.open}
