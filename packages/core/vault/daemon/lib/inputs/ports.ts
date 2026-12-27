@@ -338,6 +338,18 @@ export interface InputLoginPort {
   /** A saved credential was successfully typed: proved target facts only, never values. Optional fact reporting. */
   delivered?(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void>;
   /**
+   * A sign-in run that WORKED had its account saved: the page is signed in at this host (names and times only). Sent once for
+   * each host the save covers, after the save went through; `at` is the moment the run ended. Optional and additive: a provider
+   * that refuses it changes nothing for the owner.
+   */
+  signedIn?(report: {
+    readonly account: LoginEntryId;
+    readonly page: string;
+    readonly lifetime: string;
+    readonly host: string;
+    readonly at: string;
+  }): Promise<void>;
+  /**
    * Every account and every sign-in, as the owner's listing shows them (names, places, methods, which fields exist and
    * the facts the daemon saw; never a value). Rejects when the store cannot tell.
    */

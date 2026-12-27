@@ -78,6 +78,10 @@ export function build(
     failFirstSave?: boolean;
     /** The second `save` of one Save answer throws (the username's own address cannot be added). */
     failSecondSave?: boolean;
+    /** Accounts takes no signed-in report (a provider without the method). */
+    noSignedIn?: boolean;
+    /** Accounts refuses the signed-in report. */
+    signedInFails?: boolean;
     /** Holds every write of the page open until it is released: a slow site. */
     typeGate?: Promise<void>;
     /** What the page answers when its typed boxes are emptied (default: no node held a value). */
@@ -105,6 +109,8 @@ export function build(
   /** Every card the agenda was asked to raise, as the Vault said it. */
   const cards: unknown[] = [];
   const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
+  /** What the Vault told Accounts of a page that is signed in, in order. */
+  const signed: { account: string; page: string; lifetime: string; host: string; at: string }[] = [];
   let card = 1;
   let id = 1;
   const deps: InputRequestServiceDependencies = {
@@ -192,6 +198,14 @@ export function build(
       : {
           logins: {
             listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+            ...(options.noSignedIn === true
+              ? {}
+              : {
+                  signedIn: async (report: (typeof signed)[number]) => {
+                    signed.push(report);
+                    if (options.signedInFails === true) throw new Error('Accounts does not take the report');
+                  },
+                }),
             save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) => {
               saves.push({ id, label, match, fields, mode });
               if (
@@ -206,7 +220,7 @@ export function build(
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, keptWays, cards };
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, signed, keptWays, cards };
 }
 
 export type Built = ReturnType<typeof build>;
