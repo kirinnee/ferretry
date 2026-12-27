@@ -16,6 +16,8 @@ describe('the New ferret ticks in a start', () => {
   });
 });
 
+// A GUARD, not a case that can happen today: only an agent's helper waits in the line (`queueableFor`) and a helper takes no ticks, so no route reaches
+// a waiting start with ticks. The queue keeps none anyway, so the day a page start may wait too, a release cannot write them over a press made meanwhile.
 describe('a start that waits in the line keeps no ticks', () => {
   test('the queue holds the request without them, so a release cannot write them over a press made meanwhile', () => {
     const request = {
