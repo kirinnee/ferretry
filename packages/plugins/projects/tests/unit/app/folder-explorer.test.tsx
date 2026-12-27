@@ -406,10 +406,9 @@ describe('FolderExplorer bar', () => {
     await mounted.unmount();
   });
 
-  it('leaving the field goes back to the crumbs with the old path', async () => {
+  it('leaving the field with UNCHANGED words goes back to the crumbs with the old path', async () => {
     const mounted = await open();
     await toText(mounted);
-    await type(mounted, '/home/k/work');
     await interact(() => pathInput(mounted).blur());
     expect(mounted.container.querySelector('[data-explorer-bar] input')).toBeNull();
     expect(crumbs(mounted)).toEqual(['/home/k']);

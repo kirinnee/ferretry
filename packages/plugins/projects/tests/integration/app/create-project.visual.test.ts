@@ -94,7 +94,10 @@ const barIsClean = async (tab: Page, label: string): Promise<void> => {
       .find(b => (b.textContent ?? '').trim() === 'New folder')
       ?.getBoundingClientRect();
     const tops = new Set(
-      [...document.querySelectorAll('[data-explorer-crumb]')].map(n => Math.round(n.getBoundingClientRect().top / 20)),
+      [...document.querySelectorAll('[data-explorer-crumb]')].map(n => {
+        const r = n.getBoundingClientRect();
+        return Math.round((r.top + r.height / 2) / 20);
+      }),
     );
     return {
       overlap,
