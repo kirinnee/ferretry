@@ -1350,11 +1350,6 @@ export class InputRequestService {
     return undefined;
   }
 
-  /**
-   * The owner types the value. Owner only, twice: the route refuses an agent before it reads the body, and
-   * this refuses any caller that is not the host or a paired device. A retry of a `deliveryId` returns the
-   * first outcome and writes nothing.
-   */
   /** The owner's answer to a sign-in's Save question (`POST …/save`): what is kept, or "Nothing was saved". */
   async saveSignIn(
     sessionId: string,
@@ -1367,6 +1362,11 @@ export class InputRequestService {
     return await this.signIns.save(sessionId, requestId, body, owner);
   }
 
+  /**
+   * The owner types the value. Owner only, twice: the route refuses an agent before it reads the body, and
+   * this refuses any caller that is not the host or a paired device. A retry of a `deliveryId` returns the
+   * first outcome and writes nothing.
+   */
   async deliver(
     sessionId: string,
     requestId: string,

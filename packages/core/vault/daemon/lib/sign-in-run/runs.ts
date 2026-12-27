@@ -249,6 +249,11 @@ export class SignInRuns {
         clear: async job => (await deps.target.clear?.(sessionId, pageTarget, job)) ?? 'unknown',
         scripted: origin => this.#scriptedAt(origin),
       },
+      // The way of a site is Accounts' (`input.saved`): none kept, or a provider without it, is simply no way.
+      ways: {
+        get: async start => await deps.logins?.way?.(start),
+        keep: async way => await deps.logins?.keepWay?.(way),
+      },
       board: {
         show: async view => {
           held.request = this.#shown(held.request, view);
@@ -394,20 +399,23 @@ export class SignInRuns {
     const fields = { password: account.password.value, ...(username === undefined ? {} : { username }) };
     try {
       await logins.save(id, label, here, fields, mode, username);
-      if (account.username !== undefined) {
-        const nameHere = new URL(account.username.origin).host;
-        if (nameHere !== here) await logins.save(id, label, nameHere, {}, 'update', username);
-      }
     } catch {
       return failed;
     }
+    // The account IS saved from here on. If the username's own address cannot be added, it is saved for the password's alone.
+    let onlyHere = false;
+    const nameHere = account.username === undefined ? undefined : new URL(account.username.origin).host;
+    if (nameHere !== undefined && nameHere !== here)
+      await logins.save(id, label, nameHere, {}, 'update', username).catch(() => {
+        onlyHere = true;
+      });
     for (const field of ['username', 'password'] as const) {
       if (field === 'username' && username === undefined) continue;
       await deps.audit
         .saved({ sessionId: active.sessionId, requestId: active.held.request.id, actor: by, entry: id, field })
         .catch(() => undefined);
     }
-    return { saved: true, sentence: SAVE_SENTENCES.saved };
+    return { saved: true, sentence: onlyHere ? `Saved, but only for ${here}.` : SAVE_SENTENCES.saved };
   }
 
   // ─── the Vault ends it ───────────────────────────────────────────────────────────────────────────────────────────

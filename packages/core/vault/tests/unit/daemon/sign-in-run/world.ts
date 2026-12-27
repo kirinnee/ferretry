@@ -1,5 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { padInputValue, type PageFacts, type SignInPageStep } from '../../../../contract/index.ts';
+import { SavedLoginsThroughHook } from '../../../../daemon/adapters/inputs/saved-logins.ts';
+import type { SavedLoginsProvider } from '../../../../contract/index.ts';
 import { InputHoldsOverService } from '../../../../daemon/adapters/inputs/holds.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputCaller } from '../../../../daemon/lib/inputs/ports.ts';
@@ -67,6 +69,13 @@ export function build(
     signIns?: readonly unknown[];
     accounts?: readonly unknown[];
     scripts?: { running?: boolean };
+    /**
+     * Put the REAL hook adapter in front of a provider that answers the way members (kept ways are recorded in `kept`), so a row
+     * proves the way reaches Accounts' provider and not a stand-in. `way`: what the provider answers when asked for a way.
+     */
+    hook?: { way?: 'kept' | 'broken' | 'none'; keepWay?: boolean };
+    /** The second `save` of one Save answer throws (the username's own address cannot be added). */
+    failSecondSave?: boolean;
     /** The journal itself, in place of the recording fake: lets a row put the real one over an in-memory folder. */
     journal?: InputRequestServiceDependencies['journal'];
   } = {},
@@ -84,6 +93,7 @@ export function build(
   const audits: unknown[] = [];
   const closed: string[] = [];
   /** What the saved logins were asked to keep: the id, label, host, the fields and the mode. Test-only: a real store is never this open. */
+  const keptWays: unknown[] = [];
   const saves: { id: string; label: string; match: string | undefined; fields: unknown; mode: unknown }[] = [];
   let card = 1;
   let id = 1;
@@ -132,20 +142,48 @@ export function build(
     sessions: { ended: async session => !world.live.has(session), all: async () => [FERRET, OTHER] },
     values,
     redact: async text => values.scrubAll(text),
-    ...(options.logins === false
+    ...(options.logins !== false && options.hook !== undefined
+      ? {
+          logins: new SavedLoginsThroughHook(
+            () =>
+              ({
+                listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
+                save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) =>
+                  void saves.push({ id, label, match, fields, mode }),
+                choice: async () => ({}),
+                observeSignIn: async () => undefined,
+                checkedByUse: async () => undefined,
+                ...(options.hook?.way === 'none'
+                  ? {}
+                  : {
+                      way: async (start: string) =>
+                        options.hook?.way === 'broken'
+                          ? { start, steps: 'nope' }
+                          : [...keptWays].reverse().find(way => (way as { start: string }).start === start),
+                    }),
+                ...(options.hook?.keepWay === false
+                  ? {}
+                  : { keepWay: async (way: unknown) => void keptWays.push(way) }),
+              }) as unknown as SavedLoginsProvider,
+          ),
+        }
+      : {}),
+    ...(options.logins === false || options.hook !== undefined
       ? {}
       : {
           logins: {
             listing: async () => ({ accounts: options.accounts ?? [], signIns: options.signIns ?? [] }),
-            save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) =>
-              void saves.push({ id, label, match, fields, mode }),
+            save: async (id: string, label: string, match: string | undefined, fields: unknown, mode: unknown) => {
+              saves.push({ id, label, match, fields, mode });
+              if (options.failSecondSave === true && saves.length === 2) throw new Error('the store broke off');
+            },
           } as unknown as NonNullable<InputRequestServiceDependencies['logins']>,
         }),
     scripts: { scriptedOrigins: () => ({ hosts: new Map<string, number>(), ...options.scripts }) },
   };
   const service = new InputRequestService(deps);
   const holds = new InputHoldsOverService(service);
-  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves };
+  return { service, holds, world, typed, tells, events, audits, closed, clock, values, saves, keptWays };
 }
 
 export type Built = ReturnType<typeof build>;

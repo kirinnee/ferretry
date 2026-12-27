@@ -18,7 +18,7 @@ import type {
   InputRequest,
 } from './wire.ts';
 import type { InputShot, InputTarget, InputTargetFacts } from '../../../contract/index.ts';
-import type { ClearJob, ClearOutcome } from '../../../contract/index.ts';
+import type { ClearJob, ClearOutcome, SignInWay } from '../../../contract/index.ts';
 
 /**
  * THE SEAMS THE INPUT-REQUEST SERVICE STANDS ON (docs/input-requests.md).
@@ -324,6 +324,14 @@ export interface InputStoreAuditEntry {
  * or an error. Every other method answers names, labels and flags.
  */
 export interface InputLoginPort {
+  /**
+   * THE WAY KEPT for a sign-in's exact start (names only, parsed): none when the provider has none, keeps none or answers
+   * something unreadable. Never rejects, so a way that cannot be had is never an error in a sign-in. Optional: a store with no
+   * ways learns and keeps nothing.
+   */
+  way?(start: string): Promise<SignInWay | undefined>;
+  /** Keeps the way a sign-in at its start was seen to take: addresses and kinds only, never a value. */
+  keepWay?(way: SignInWay): Promise<void>;
   /** A saved credential was successfully typed: proved target facts only, never values. Optional fact reporting. */
   delivered?(id: LoginEntryId, facts: InputTargetFacts, nowMs: number): Promise<void>;
   /**

@@ -100,7 +100,8 @@ export interface RunDeps {
   readonly surface: RunSurface;
   readonly board: RunBoard;
   readonly tab: RunTab;
-  readonly ways?: RunWays;
+  /** What Accounts keeps of a site's way. Required, so a forgotten binding does not type-check. */
+  readonly ways: RunWays;
 }
 
 const REFUSALS_BEFORE_STOP = 3;
@@ -421,8 +422,7 @@ export class VaultSignInRun implements SignInRun {
   /** The owner said where a code comes from: the way kept for this start learns it for its typed code steps. */
   async chooseCodeFrom(source: CodeSource): Promise<void> {
     if (!this.saving || this.#saveOffer?.askCodeFrom !== true) return;
-    const ways = this.#deps.ways;
-    if (ways === undefined) return;
+    const { ways } = this.#deps;
     const known = await ways.get(this.#deps.start).catch(() => undefined);
     if (known === undefined) return;
     const steps = known.steps.map(step =>
@@ -638,8 +638,7 @@ export class VaultSignInRun implements SignInRun {
   }
 
   async #keepWay(): Promise<void> {
-    const ways = this.#deps.ways;
-    if (ways === undefined) return;
+    const { ways } = this.#deps;
     const steps = this.#way.map(step => ({ origin: step.origin, kind: step.kind }));
     if (steps.length === 0 || steps.length > SIGN_IN_WAY_MAX_STEPS) return;
     const known = await ways.get(this.#deps.start).catch(() => undefined);
@@ -658,7 +657,7 @@ export class VaultSignInRun implements SignInRun {
   }
 
   async #codeKnown(): Promise<boolean> {
-    const known = await this.#deps.ways?.get(this.#deps.start).catch(() => undefined);
+    const known = await this.#deps.ways.get(this.#deps.start).catch(() => undefined);
     return known?.steps.some(step => step.kind === 'code' && step.codeFrom !== undefined) === true;
   }
 
