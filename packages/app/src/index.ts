@@ -128,7 +128,12 @@ export {
   type RequestCardHooks,
   type RequestKind,
   requestOpens,
+  holdRequestOnScreen,
+  isRequestOnScreen,
   useRegisterRequestKind,
+  useRequestOnScreen,
+  useRequestOnScreenTitle,
+  useRequestsOnScreen,
   useRequestCardAsks,
   useRequestKinds,
 } from './shell/request-kinds.ts';

@@ -37,9 +37,11 @@ import {
   type BackgroundViewProps,
   type RequestCard,
   type RequestKind,
+  isRequestOnScreen,
   publishRequestCards,
   useLockedDaemons,
   useRequestKinds,
+  useRequestsOnScreen,
 } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -84,6 +86,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
     kinds: [] as readonly RequestKind[],
     // The kinds that have finished a read begun since the tap.
     reported: new Set<RequestKind>(),
+    // The asks whose own card is on the page now (Vault's card host, the item's page): the window never draws those twice.
+    onScreen: new Set<string>() as ReadonlySet<string>,
     alive: true,
   });
 
@@ -120,7 +124,9 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   /** What every registered kind last listed, kind by kind: a kind no longer registered is left out. Run on every change. */
   const publish = useCallback((): void => {
     const now = live.current;
-    const open = now.kinds.flatMap(kind => now.states.get(kind)?.cards ?? []);
+    const open = now.kinds
+      .flatMap(kind => now.states.get(kind)?.cards ?? [])
+      .filter(card => card.ask === undefined || !now.onScreen.has(card.ask));
     now.cards = open;
     setCards(open);
     // The lists of Requests learn here which of them open a card.
@@ -180,6 +186,8 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
   const openAsk = useCallback(
     (ask: string, atBoot: boolean): void => {
       const now = live.current;
+      // The ask's own card is on the page: a tap opens no window (the shell has brought that card into view).
+      if (isRequestOnScreen(daemon, ask)) return;
       now.pinnedAsk = ask;
       now.pinnedAtBoot = atBoot;
       now.tapGen += 1;
@@ -189,8 +197,15 @@ export function RequestsHost({ daemon }: BackgroundViewProps) {
       reselect(now.cards, false);
       relist();
     },
-    [reselect, relist],
+    [daemon, reselect, relist],
   );
+
+  // The asks drawn on the page: the window leaves them out of its queue and its seat, and takes them back when the page goes.
+  const onScreen = useRequestsOnScreen(daemon);
+  useEffect(() => {
+    live.current.onScreen = onScreen;
+    publish();
+  }, [onScreen, publish]);
 
   // The registered kinds: a kind that leaves takes its cards (and, with the last one, the modal's seat) at once; one that
   // arrives is read and heard. This runs on every membership change, even down to no kinds at all.
