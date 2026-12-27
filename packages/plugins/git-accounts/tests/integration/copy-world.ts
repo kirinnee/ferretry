@@ -127,7 +127,7 @@ export async function copyWorld(options: { readonly commit?: boolean } = {}) {
     name: 'home-manager',
     job: crypto.randomUUID(),
     address: ADDRESS,
-    env: { GIT_ALLOW_PROTOCOL: 'ssh' },
+    env: { GIT_ALLOW_PROTOCOL: 'ssh:file' }, // the test transport is a local path; the daemon's own is ssh alone (environment.ts)
     verdict: policy.verdict,
     gate,
     signal: new AbortController().signal,
