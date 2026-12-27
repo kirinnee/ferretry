@@ -1198,7 +1198,8 @@
 @media (max-width: 760px) {
   #agents-s4 .winw,
   #share .scene .winw,
-  #safe .scene .winw {
+  #safe .scene .winw,
+  #remote-s4 .winw {
     max-width: 308px;
   }
 }
