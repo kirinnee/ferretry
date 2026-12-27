@@ -173,11 +173,11 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       return { ...row, get: { byHand: line }, hand: line, from, ...(offered ? { offered: true as const } : {}) };
     }
     if (nixByHand && nixCarries(id)) {
-      const line = nixLinesOf(id).join('\n');
+      const line = byHandOf('nix', id); // the same one line the person pastes, never our inner text with its helper and $P
       return {
         ...row,
         get: { byHand: line },
-        hand: byHandOf('nix', id),
+        hand: line,
         from,
         ...(offered ? { offered: true as const } : {}),
       };
@@ -212,7 +212,11 @@ export async function readTools(env: ToolsEnvironment): Promise<ToolsView> {
       ...(offered ? { offered: true as const } : {}),
     };
   });
-  const handFirst = handFirstOf(manager);
+  // The system manager's refresh line comes first only when some line behind it IS the system's: before Nix lines alone it asks for a password for nothing.
+  const systemLineBehind = tools.some(
+    row => row.state === 'missing' && row.hand !== undefined && row.hand !== byHandOf('nix', row.id),
+  );
+  const handFirst = systemLineBehind ? handFirstOf(manager) : undefined;
   const asks =
     privilege === 'asks' && tools.some(row => row.state === 'missing' && row.get !== undefined && 'command' in row.get);
   return {

@@ -492,3 +492,90 @@ describe('a /nix that does not answer', () => {
     expect(tmux?.get).toMatchObject({ command: expect.stringContaining('apt-get') });
   });
 });
+
+describe('Nix there, home cannot be used: the by-hand line is the pasted line and nothing runs, whatever the way', () => {
+  const probe = (): HostProbe => ({
+    platform: 'linux',
+    which: async name => (name === 'apt-get' ? '/x/apt-get' : undefined),
+    cloudflared: async () => 'absent',
+    isDirectory: async () => false,
+    home: () => '/home/sam',
+    commandLineTools: async () => 'installed',
+  });
+  const readOdd = async () =>
+    await readTools({
+      probe: probe(),
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({ look: { ...LOOK, there: true, way: 'nix' }, home: '/home/sam@work/.ferretry' }),
+    });
+
+  test('get.byHand equals hand for every tool Nix carries (no inner twice/$P text)', async () => {
+    const view = await readOdd();
+    for (const id of ['tmux', 'git', 'gh', 'jq'] as const) {
+      const row = view.tools.find(tool => tool.id === id);
+      if (row === undefined || row.state !== 'missing') continue;
+      expect(row.get).toEqual({ byHand: row.hand });
+      expect(row.hand).not.toContain('twice');
+      expect(row.hand).not.toContain('$P');
+    }
+  });
+
+  for (const way of ['nix', 'system'] as const) {
+    test(`way ${way}: an odd home name runs nothing`, async () => {
+      const w = world({ root: () => [] });
+      const installer = new ToolsInstaller({
+        now: () => instantFromEpochMs(1_800_000_000_000),
+        start: (program, args): InstallChild => {
+          w.runs.push({ program, text: args.at(-1) ?? '' });
+          return { stdout: stream([]), stderr: stream([]), exited: Promise.resolve(0) };
+        },
+        read: readOdd,
+        privilege: async () => 'free',
+        audit: async () => {},
+        nix: {
+          download: async () => undefined,
+          cleanup: async () => {},
+          switchLink: async () => 'failed' as const,
+          fontsLink: async () => {},
+          note: async () => {},
+          fyHome: async () => '/home/sam@work/.ferretry',
+        },
+      });
+      const job = await finished(installer, await installer.start(['tmux', 'git'], BY, undefined, way));
+      expect(job.tools.every(tool => tool.state === 'failed')).toBe(true);
+      expect(w.runs).toEqual([]);
+    });
+  }
+});
+
+describe('handFirst (the system refresh line)', () => {
+  const readWith = async (home: string, nixThere: boolean) =>
+    await readTools({
+      probe: {
+        platform: 'linux',
+        which: async name => (name === 'apt-get' ? '/x/apt-get' : undefined),
+        cloudflared: async () => 'absent',
+        isDirectory: async () => false,
+        home: () => '/home/sam',
+        commandLineTools: async () => 'installed',
+      },
+      privilege: async () => 'free',
+      fonts: async () => 'present',
+      nix: async () => ({ look: { ...LOOK, there: nixThere, way: 'nix' }, home }),
+    });
+
+  test('Nix there, home unusable: only Nix lines behind it, so no sudo apt-get update in front', async () => {
+    const view = await readWith('/home/sam@work/.ferretry', true);
+    expect(view.tools.filter(row => row.state === 'missing' && row.id !== 'chrome').length).toBeGreaterThan(0);
+    const system = view.tools.some(
+      row => row.state === 'missing' && row.hand !== undefined && !row.hand.includes('nix'),
+    );
+    expect(view.handFirst === undefined).toBe(!system);
+  });
+
+  test('no Nix there: the system lines are behind it, the refresh line stays', async () => {
+    const view = await readWith('/home/sam/.ferretry', false);
+    expect(view.handFirst).toBeDefined();
+  });
+});

@@ -100,8 +100,14 @@ const ANSWERS: Readonly<Record<string, string>> = {
   fonts: '[ -d "$P/share/fonts" ]',
 };
 
+/** Nothing is ever built from source (only programs the cache has), and a connection that does not come up ends in 15 s. */
+export const NIX_FETCH_ONLY = '--max-jobs 0 --option connect-timeout 15';
+
+/** The longest ONE program may take, in seconds (a slow line is generous; a cache that cannot be reached is ended here). */
+export const NIX_PROGRAM_LIMIT_SECONDS = 1200;
+
 const nixAdd = (attrs: readonly string[]): string =>
-  `nix ${NIX_SWITCHES} profile install --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;
+  `nix ${NIX_SWITCHES} profile install ${NIX_FETCH_ONLY} --profile "$P" ${attrs.map(a => `'${nixpkgsAddress()}#${a}'`).join(' ')}`;
 
 /** The shell lines of one tool through Nix, exactly as run and as shown ("What runs"). */
 export function nixLinesOf(id: ToolId): readonly string[] | undefined {
@@ -114,7 +120,11 @@ export function nixLinesOf(id: ToolId): readonly string[] | undefined {
  * The person text: no root. tmux first and alone, the rest after it; then each program is asked, and `@@built` says every one
  * answered (the daemon then switches the link). A program already there is never added a second time (the daemon leaves it out).
  */
-export function personScriptFor(fyHome: string, ids: readonly ToolId[]): string | undefined {
+export function personScriptFor(
+  fyHome: string,
+  ids: readonly ToolId[],
+  limitSeconds: number = NIX_PROGRAM_LIMIT_SECONDS,
+): string | undefined {
   const wanted = nixIdsOf(ids);
   if (wanted.length === 0) return undefined;
   const first = wanted.filter(id => id === 'tmux');
@@ -128,8 +138,13 @@ export function personScriptFor(fyHome: string, ids: readonly ToolId[]): string 
     `export LC_ALL=C PATH="${NIX_SEARCH_PATH}:/usr/bin:/bin"`,
     `P=${quoted(profile)}`,
     'mkdir -p "$(dirname "$P")"',
-    'one() { id=$1; shift; echo "@@start $id"; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else echo "@@failed $id"; fi; }',
-    'twice() { "$@" || "$@"; }',
+    // A limit around each program (the whole group of the call ends with it). No `timeout` program (a Mac): no limit here, said in the doc.
+    'TO=; command -v timeout >/dev/null 2>&1 && TO=timeout; TIMEDOUT=0; GIVEUP=0',
+    `lim() { if [ -n "$TO" ]; then timeout -k 10 ${Math.max(1, Math.floor(limitSeconds))} "$@"; else "$@"; fi; }`,
+    // A run that hit the limit is NOT tried a second time (exit 124/137); only a quick failure is.
+    'twice() { lim "$@"; r=$?; [ $r -eq 0 ] && return 0; if [ $r -eq 124 ] || [ $r -eq 137 ]; then TIMEDOUT=1; return 1; fi; lim "$@"; r=$?; if [ $r -eq 124 ] || [ $r -eq 137 ]; then TIMEDOUT=1; fi; return $r; }',
+    // After one program timed out the rest are named at once, never waited for one by one.
+    'one() { id=$1; shift; echo "@@start $id"; if [ "$GIVEUP" = 1 ]; then echo "@@timeout $id"; echo "@@failed $id"; return; fi; TIMEDOUT=0; if "$@" >/dev/null 2>&1; then echo "@@ok $id"; else if [ "$TIMEDOUT" = 1 ]; then GIVEUP=1; echo "@@timeout $id"; fi; echo "@@failed $id"; fi; }',
     ...[...first, ...rest].flatMap(id => nixLinesOf(id) ?? []),
     ...wanted.map(id => `( ${ANSWERS[id] ?? 'false'} ) >/dev/null 2>&1 && echo '@@answers ${id}'`),
     "echo '@@built'",

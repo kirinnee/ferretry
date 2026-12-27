@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ToolId } from '../../../contract/index.ts';
 import { NIX_INSTALLERS, nixpkgsAddress } from '../../../daemon/lib/nix-pin.ts';
 import {
   fromOf,
   NIX_SEARCH_PATH,
   NIX_SWITCHES,
   nixCarries,
+  nixLinesOf,
   nixIdsOf,
   personScriptFor,
   quoted,
@@ -180,5 +185,43 @@ describe('the person text', () => {
   test('nothing Nix carries = no text; the profile is one folder per pin', () => {
     expect(personScriptFor('/h/.ferretry', ['chrome'])).toBeUndefined();
     expect(text).toMatch(/P='\/home\/anna\/\.ferretry\/nix\/[0-9a-f]{12}\/profile'/u);
+  });
+});
+
+describe('the limit around each program (real sh, a stand-in nix)', () => {
+  const run = (nixBody: string, ids: readonly ToolId[], limit: number) => {
+    const home = mkdtempSync(join(tmpdir(), 'nixlimit-'));
+    const bin = join(home, '.nix-profile/bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'nix'), `#!/bin/sh\necho x >> "${home}/calls"\n${nixBody}\n`);
+    chmodSync(join(bin, 'nix'), 0o755);
+    const text = personScriptFor(`${home}/.ferretry`, ids, limit) ?? '';
+    const started = Date.now();
+    const got = Bun.spawnSync(['sh', '-c', text], { env: { PATH: '/usr/bin:/bin', HOME: home }, timeout: 60_000 });
+    const calls = existsSync(join(home, 'calls'))
+      ? readFileSync(join(home, 'calls'), 'utf8').split('\n').filter(Boolean).length
+      : 0;
+    return { out: got.stdout.toString(), calls, seconds: (Date.now() - started) / 1000 };
+  };
+
+  test('a nix that hangs ends at the limit, is not tried twice, says timeout, and the rest are named at once', () => {
+    const got = run('sleep 300', ['tmux', 'git'], 2);
+    expect(got.seconds).toBeLessThan(30);
+    expect(got.calls).toBe(1);
+    expect(got.out).toContain('@@timeout tmux');
+    expect(got.out).toContain('@@failed tmux');
+    expect(got.out).toContain('@@timeout git');
+    expect(got.out).toContain('@@end');
+  });
+
+  test('a nix that fails at once is tried twice, as before, and says no timeout', () => {
+    const got = run('exit 1', ['tmux'], 30);
+    expect(got.calls).toBe(2);
+    expect(got.out).toContain('@@failed tmux');
+    expect(got.out).not.toContain('@@timeout');
+  });
+
+  test('every install carries "build nothing" and a connect timeout, and the text shown is the text run', () => {
+    expect(nixLinesOf('tmux')?.join('\n')).toContain('--max-jobs 0 --option connect-timeout 15');
   });
 });
