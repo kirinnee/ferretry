@@ -42,14 +42,16 @@ describe('the closed line of an Insights section', () => {
     expect(overTimeSummary(unpriced.totals, 'cost', 14)).toBe(
       'Equivalent API cost not known: all 2 sessions are without a list price',
     );
-    expect(splitSummary(unpriced.rows, 'model', 'cost')).toBe('2 sessions, all unpriced');
+    expect(splitSummary(unpriced.rows, 'model', 'cost')).toBe('2 sessions, all without a list price');
     expect(splitSummary([], 'model', 'cost')).toBe('Nothing in this period.');
     const one = analyticsOverview(
       ['2026-12-21'],
       [overviewRow(rawRow({ id: 'z', equivalentApiCostUsdMicros: null, day: '2026-12-21' }), MACHINE)],
       [],
     );
-    expect(overTimeSummary(one.totals, 'cost', 14)).toBe('Equivalent API cost not known: all 1 session is unpriced');
+    expect(overTimeSummary(one.totals, 'cost', 14)).toBe(
+      'Equivalent API cost not known: all 1 session is without a list price',
+    );
   });
 
   it('says the largest part of a split, its share of the measure and how many parts there are', () => {
