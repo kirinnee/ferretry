@@ -795,7 +795,7 @@ for (const boxed of [false, true])
       if (boxed)
         await page.evaluate(() => {
           const column = document.querySelector('.fy-ask-page') as HTMLElement | null;
-          if (column !== null) Object.assign(column.style, { width: '690px', maxWidth: '690px' });
+          if (column !== null) Object.assign(column.style, { width: '720px', maxWidth: '720px' });
         });
       await settled(page);
       const seen = await page.evaluate(() => {
