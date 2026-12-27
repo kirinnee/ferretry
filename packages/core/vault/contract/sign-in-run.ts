@@ -9,7 +9,8 @@ import type { InputRequestId } from './inputs.ts';
  *
  * - BROWSERS reads the page and drives it: which step it is at, what came after a submit, whether it worked. It holds no value.
  * - THE VAULT holds what the owner typed, in memory, for this ferret, this tab, these exact addresses and this one sign-in; it
- *   types a value only into a step that fits, and draws the one card. No member here answers a value.
+ *   types a value only into a step that fits, and draws the one card. No member here answers a value. From the first typed value
+ *   on, the tab is closed to the ferret while the sign-in needs it, and it is open again in the moment the sign-in ends.
  * - ACCOUNTS keeps THE WAY (`input.saved`, the `way` members): the steps of a site as names only.
  *
  * Nothing in this file has a place for a value, a path, a query, a username of the way, or a word of page text.
@@ -94,11 +95,35 @@ export type SignInPageStep = z.infer<typeof SignInPageStepSchema>;
 /**
  * How a sign-in ended, as the BROWSER saw it, never as a ferret said it. `worked` needs every one of: the Vault typed and
  * submitted the last value; the page moved on after it; two looks apart show no sign-in step, no chooser and nothing that
- * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab meanwhile.
- * Anything less is `unclear`: nothing is offered for saving and no way is kept.
+ * asks for a person; the tab is on the address the sign-in began for; nobody but the Vault acted on the tab since that last value,
+ * except a ferret that ONLY pressed buttons on this sign-in's own addresses ("Stay signed in?"): then the looks count from its last
+ * press, and the owner is told ({@link SignInEndDetail.pressed}). Anything less is `unclear`: nothing is offered for saving and no way is kept.
  */
 export const SIGN_IN_ENDS = ['worked', 'unclear', 'stopped'] as const;
 export type SignInEnd = (typeof SIGN_IN_ENDS)[number];
+
+/** The longest a pressed button's own words are shown; the rest is cut. */
+export const SIGN_IN_PRESSED_MAX_LENGTH = 40;
+
+export interface SignInEndDetail {
+  /** One of the caller's fixed sentences, never page text. */
+  readonly why?: string;
+  /**
+   * A ferret pressed a button after the last value: the button's own words (the page's, so a claim, shown quoted as plain text and
+   * cut), or `true` when it has none.
+   */
+  readonly pressed?: string | true;
+}
+
+/** The number a site shows for an approval on the phone: digits only, so no sentence of a page can reach the card with it. */
+export const SignInPhoneNumberSchema = z.string().regex(/^[0-9]{1,3}$/u, 'one to three digits');
+
+/** A step only a person can do, and for a phone approval the number to pick there, when the page shows one. */
+export interface SignInPersonStep {
+  readonly kind: 'phone' | 'person';
+  readonly origin: string;
+  readonly number?: string;
+}
 
 /** One sign-in under way, as Browsers drives it. No member answers a value, and none says what the owner typed. */
 export interface SignInRun {
@@ -108,12 +133,23 @@ export interface SignInRun {
    * Types this step's values and submits: from what the owner already gave when it fits exactly, else after asking. The same
    * step seen again means the site refused the value: it is let go and asked anew, never typed twice. `over`: the sign-in
    * ended (Stop, the time, the ferret): nothing was typed and nothing more may be done on the tab.
+   *
+   * THE OWNER MAY TAKE MINUTES and the page may change meanwhile, so the caller keeps reading while it waits here. `moved`: the
+   * page no longer shows this step, or a later call of this run took its place; nothing was typed, what the owner already gave
+   * is still held, and the caller reads the page again. A later {@link step}, {@link person}, {@link yours} or {@link end}
+   * always takes the place of one that waits. `moved` is never the site refusing a value.
    */
-  step(at: SignInPageStep): Promise<'typed' | 'over'>;
+  step(at: SignInPageStep): Promise<'typed' | 'moved' | 'over'>;
   /** The tab is at something only a person can do. Nothing is typed; the card says it. */
-  person(at: { readonly kind: 'phone' | 'person'; readonly origin: string }): Promise<'noted' | 'over'>;
-  /** The end, once. `why` is one of the caller's fixed sentences, never page text. A second call does nothing. */
-  end(how: SignInEnd, why?: string): Promise<void>;
+  person(at: SignInPersonStep): Promise<'noted' | 'over'>;
+  /**
+   * The tab needs a look or a press the ferret can do ("Continue with ...", an error, a page the reader cannot tell): it is
+   * given back to the ferret, but only once no typed secret stands in it. `closed`: one may still stand there, so it was not
+   * given back. The next {@link step} takes the tab again. `why` is one of the caller's fixed sentences, never page text.
+   */
+  yours(why: string): Promise<'open' | 'closed' | 'over'>;
+  /** The end, once. A second call does nothing. */
+  end(how: SignInEnd, detail?: SignInEndDetail): Promise<void>;
   /** Settles when the VAULT ended it first (the owner's Stop, the time, the ferret's end, a shutdown). Never rejects. */
   readonly over: Promise<void>;
 }
@@ -136,14 +172,32 @@ export const SignInCardStepSchema = z.strictObject({
   problem: z.enum(['refused', 'too_old']).optional(),
 });
 
-/** The question at the end. It names the exact address and the username, and it closes by itself at `until`. */
+/**
+ * The question at the end. It names every address a kept value would go to, and the username, and it closes by itself at
+ * `until`. The two addresses can differ: a site may ask for the username on one and for the password on another.
+ */
 export const SignInSaveOfferSchema = z.strictObject({
-  origin: SignInOriginSchema,
+  uses: z
+    .array(z.strictObject({ role: z.enum(['username', 'password']), origin: SignInOriginSchema }))
+    .min(1)
+    .max(2)
+    .refine(uses => new Set(uses.map(use => use.role)).size === uses.length, 'each value goes to one address'),
   /** The name the account would get, which the owner can change. */
   name: z.string().trim().min(1).max(120),
   username: z.string().min(1).max(320).optional(),
   /** A code was typed by hand and nobody said yet where it comes from. */
   askCodeFrom: z.boolean(),
+  /** "A ferret pressed '...' after your password": the button's words, one line, cut; `true` when it has none. */
+  pressed: z
+    .union([
+      z.literal(true),
+      z
+        .string()
+        .min(1)
+        .max(SIGN_IN_PRESSED_MAX_LENGTH)
+        .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'one line with no control characters'),
+    ])
+    .optional(),
   until: InstantSchema,
 });
 
@@ -155,6 +209,8 @@ export const SignInCardSchema = z.strictObject({
   steps: z.array(SignInCardStepSchema).max(SIGN_IN_WAY_MAX_STEPS),
   /** The site left the way that was kept: it is asked step by step from there. */
   changed: z.literal(true).optional(),
+  /** Phase `person` with a phone approval: the number to pick on the phone. */
+  number: SignInPhoneNumberSchema.optional(),
   save: SignInSaveOfferSchema.optional(),
 });
 export type SignInCard = z.infer<typeof SignInCardSchema>;
