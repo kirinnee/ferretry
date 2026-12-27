@@ -1,5 +1,6 @@
 import { daemonSettingsHref, usePluginOffered } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
+import { KanbanSquare } from 'lucide-react';
 import { createElement, type ReactNode, useEffect, useState } from 'react';
 import type { ProjectInfo, ProjectsInsights } from '../../../contract/index.ts';
 import { type ProjectsClient, reasonOf } from '../../lib/client.ts';
@@ -8,9 +9,10 @@ import { projectSettingsScreenPath } from '../../lib/paths.ts';
 import { ProjectBoardSwitch } from '../../views/project-board-switch.tsx';
 import { ProjectRepos } from '../clone-repo/project-repos.tsx';
 import { ProjectAccountLinks } from '../create-project/account-links.tsx';
-import { cardSpec, type CardId } from './settings-cards.ts';
+import { cardSpec, type CardId, SETTINGS_CARDS } from './settings-cards.ts';
 import { mergeSummary } from '../project-setup/merging-model.ts';
 import { ProjectMergingLine } from '../project-setup/merging-line.tsx';
+import { Section } from './section.tsx';
 
 const folderName = (path: string): string =>
   path
@@ -52,6 +54,12 @@ interface Card {
  * today open behind them. Two columns on the phone, three wide. Provenance, Elsewhere, More and Runs are gone; Releases and Issues
  * are tabs, and the phone news and the webhook stand in "News on your phone".
  */
+/** A link may open a card at once: `?tab=settings&card=account`. */
+const openedByAddress = (): CardId | undefined => {
+  const named = new URLSearchParams(globalThis.location?.search ?? '').get('card');
+  return SETTINGS_CARDS.find(card => card.id === named)?.id;
+};
+
 export function SettingsTab({
   client,
   daemon,
@@ -71,7 +79,7 @@ export function SettingsTab({
 }) {
   const limitsOffered = usePluginOffered(daemon, 'terminals');
   const merging = useMergingWord(client, project.id);
-  const [open, setOpen] = useState<CardId | undefined>(undefined);
+  const [open, setOpen] = useState<CardId | undefined>(openedByAddress);
   const repoCount = (project.repos?.length ?? 0) + (project.extraRepos?.length ?? 0);
   const accountCount = project.accounts?.length ?? 0;
   const cards: readonly Card[] = [
@@ -190,7 +198,11 @@ export function SettingsTab({
         </section>
       )}
       {/* With Board off on this daemon (the work switch) the page offers no trace of it. */}
-      {boardOffered && <ProjectBoardSwitch client={client} projectId={project.id} />}
+      {boardOffered && (
+        <Section icon={<KanbanSquare className="text-muted" size={16} aria-hidden="true" />} title="Board">
+          <ProjectBoardSwitch client={client} projectId={project.id} />
+        </Section>
+      )}
     </>
   );
 }
