@@ -10,6 +10,7 @@
 import type { LoginKindKey } from '@ferretry/core-ferrets/contract';
 import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { isSupportedHarnessKey } from '../../contract/harness-words.ts';
+import { makersOfferedFor } from '../../contract/offered-for.ts';
 
 /** The login kinds that are a key, not a sign-in. */
 const KEY_KINDS: readonly LoginKindKey[] = ['api-key', 'proxy', 'endpoint'];
@@ -25,12 +26,10 @@ export const toolKeyOfWord = (word: string): string | undefined =>
 export const acceptedKeyKinds = (catalog: ProviderPresetCatalog, key: string): readonly LoginKindKey[] =>
   (catalog.tools?.find(tool => tool.key === key)?.accepts ?? []).filter(kind => KEY_KINDS.includes(kind));
 
-/** The providers tool `key` can spend: offered here, with a half one of the two CLIs can be written for. */
+/**
+ * The providers tool `key` is offered, by the one rule in `contract/offered-for.ts` (`makersOfferedFor`): a tool with halves
+ * of its own (Kiro, Copilot, OpenCode) gets the makers that have one, its own key first; Ferretry's tools, which are nobody's
+ * half, get the makers a CLI half can be written for.
+ */
 export const presetsSpentBy = (catalog: ProviderPresetCatalog, key: string): readonly ProviderPresetView[] =>
-  acceptedKeyKinds(catalog, key).length === 0
-    ? []
-    : catalog.presets.filter(
-        preset =>
-          preset.offered.available &&
-          preset.halves.some(half => half.offered.available && isSupportedHarnessKey(half.harness)),
-      );
+  acceptedKeyKinds(catalog, key).length === 0 ? [] : makersOfferedFor(key, catalog.presets);

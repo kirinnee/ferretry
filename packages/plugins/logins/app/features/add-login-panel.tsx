@@ -19,10 +19,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { ProviderPresetCatalog, ProviderPresetView } from '../../contract/index.ts';
 import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
-import { lockedSummary } from '../lib/locked-summary.ts';
 import { readLogins, readPresets } from '../lib/logins-api.ts';
 import { presetsSpentBy, toolKeyOfWord } from '../lib/tool-keys.ts';
-import { harnessKeyOfCommand, harnessName, isSupportedHarnessKey } from '../../contract/harness-words.ts';
+import { harnessKeyOfCommand, harnessName, harnessWords, isSupportedHarnessKey } from '../../contract/harness-words.ts';
+import { planOfHarness } from '../../contract/login-names.ts';
 import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
 import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../lib/secret-slot.ts';
@@ -63,10 +63,17 @@ export const harnessOfSubject = (subject: string | undefined): HarnessKind | und
 const lockedPreset = (preset: ProviderPresetView, lock: HarnessKind): ProviderPresetView => ({
   ...preset,
   harness: lock,
-  summary: lockedSummary(preset.summary, lock),
   halves: preset.halves.filter(half => half.harness === lock),
   variables: preset.variables.filter(variable => variable.harnesses.includes(lock)),
 });
+
+/** The tools a maker works with, by the halves it offers ("Claude Code and Codex"); empty when it offers none. */
+const worksWith = (preset: ProviderPresetView): string => {
+  const names = preset.halves
+    .filter(half => half.offered.available)
+    .map(half => harnessWords(half.harness)?.name ?? planOfHarness(half.harness));
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+};
 
 export interface AddLoginPanelProps {
   readonly client: LoginsClient;
@@ -467,6 +474,12 @@ function AddAnyLogin({
             <span className="text-row font-semibold text-fg">{picked.label}</span>
           </span>
           <span className="text-cell leading-base text-muted">{picked.summary}</span>
+          {/* A page for ONE tool speaks of the key alone; the full page says which tools the maker works with, from its halves. */}
+          {lock === undefined && worksWith(picked) !== '' ? (
+            <span className="text-cell leading-base text-muted" data-add-login-works-with="">
+              Works with {worksWith(picked)}.
+            </span>
+          ) : null}
           {keyVariable !== undefined ? (
             <QuickKeyForm
               client={client}

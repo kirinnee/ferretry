@@ -7,8 +7,9 @@
  * field. A name the Vault ALREADY holds is asked about first (keep the one there, or replace it), as Paste variables… does,
  * so a key a working login may be using is never overwritten without the person's say-so. A preset that needs more than
  * a key (another value the person must type, or a cloud credential) gets the full form straight away, and **More fields…**
- * opens that full form for any preset. A preset that drives several CLIs asks which one the login is for, and the login is
- * made for THAT CLI alone, carrying only the variables it reads (never the other CLI's).
+ * opens that full form for any preset. With no tool chosen (Settings) or a tool that spends every half, ONE login is made
+ * with every variable of every half that reads the key: one key, one login, no choice. A panel locked to one CLI makes the
+ * login for that CLI alone, carrying only the variables it reads (never the other CLI's).
  */
 
 import { useId, useRef, useState } from 'react';
@@ -19,29 +20,46 @@ import { readLogins } from '../lib/logins-api.ts';
 import { type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { heldSecretNames, saveSecret } from '../lib/secrets-api.ts';
 import { Button, ChangeApplyPanel, SecretInput, useSecretField } from '../ui.ts';
-import { HarnessChoice } from './harness-choice.tsx';
 import { usableHarnesses } from './provider-grid.tsx';
 
 type PresetVariable = ProviderPresetView['variables'][number];
 
+/** The Vault name a preset files its key under. */
+const secretName = (variable: PresetVariable): string => variable.secret ?? variable.name;
+
 /**
- * The one secret variable a preset asks a person for, when the key is ALL it asks for: exactly one secret, no cloud
- * credential, and every other variable either filled in by the preset or optional. `undefined` means the full form.
+ * THE KEY a preset asks a person for, when the key is ALL it asks for: every secret variable is filed under ONE Vault
+ * name (a tool that spends every half of a provider sees one variable per half, ANTHROPIC_API_KEY and MINIMAX_API_KEY,
+ * and both are the same key), no cloud credential, and every other variable either filled in by the preset or optional.
+ * The answer is the first of them; `undefined` means the full form: a second DIFFERENT secret is a second key, and one
+ * field cannot hold two.
  */
 export function quickKeyVariable(preset: ProviderPresetView): PresetVariable | undefined {
   const secrets = preset.variables.filter(variable => variable.kind === 'secret');
-  const [only] = secrets;
-  if (secrets.length !== 1 || only === undefined) return undefined;
+  const [first] = secrets;
+  if (first === undefined) return undefined;
+  if (secrets.some(variable => secretName(variable) !== secretName(first))) return undefined;
   if (preset.cloudCredential !== undefined) return undefined;
-  const others = preset.variables.filter(variable => variable !== only);
-  const needsTyping = others.some(
-    variable => variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
+  const needsTyping = preset.variables.some(
+    variable =>
+      variable.kind !== 'secret' && variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
   );
-  return needsTyping ? undefined : only;
+  return needsTyping ? undefined : first;
 }
 
-/** The Vault name a preset files its key under. */
-const secretName = (variable: PresetVariable): string => variable.secret ?? variable.name;
+/**
+ * What the key field is called: "Paste your OpenAI API key", "Paste your GitHub Copilot token", "Paste your MiniMax key".
+ * Brackets are left off (a bracket that ends in key or token is unwrapped, any other is dropped), and a name that already ends
+ * in key or token gets no second one.
+ */
+export const keyLabel = (maker: string): string => {
+  const plain = maker
+    .replace(/\(([^)]*\b(?:key|token))\)/giu, '$1')
+    .replace(/\([^)]*\)/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return /\b(key|token)$/iu.test(plain) ? `Paste your ${plain}` : `Paste your ${plain} key`;
+};
 
 /**
  * The CLIs the quick form offers: the ones the preset can drive here that read the key. A preset that offers several
@@ -49,13 +67,17 @@ const secretName = (variable: PresetVariable): string => variable.secret ?? vari
  */
 const quickHarnesses = (preset: ProviderPresetView, key: PresetVariable): readonly HarnessKind[] => {
   const usable = usableHarnesses(preset);
-  const reading = usable.filter(harness => key.harnesses.includes(harness));
+  // The key is read by every CLI that has a variable filed under its name (one per half, MINIMAX_API_KEY for Codex).
+  const readers = preset.variables
+    .filter(variable => variable.kind === 'secret' && secretName(variable) === secretName(key))
+    .flatMap(variable => variable.harnesses);
+  const reading = usable.filter(harness => readers.includes(harness));
   return reading.length > 0 ? reading : usable;
 };
 
 /**
- * What the login is made with: each plain variable's own value (never a typed one) and the key's reference. A preset
- * that drives several CLIs sends only the chosen CLI's variables.
+ * What the login is made with: each plain variable's own value (never a typed one) and a reference to the key for EVERY
+ * variable filed under the key's Vault name. A preset that drives several CLIs sends only the chosen CLI's variables.
  */
 function loginEnvironment(
   preset: ProviderPresetView,
@@ -65,7 +87,8 @@ function loginEnvironment(
   const entries: [string, string][] = [];
   for (const variable of preset.variables) {
     if (harness !== undefined && !variable.harnesses.includes(harness)) continue;
-    if (variable === key) entries.push([variable.name, `\${secret:${secretName(variable)}}`]);
+    if (variable.kind === 'secret' && secretName(variable) === secretName(key))
+      entries.push([variable.name, `\${secret:${secretName(variable)}}`]);
     else if ((variable.value ?? '').trim() !== '' || variable.allowEmpty)
       entries.push([variable.name, variable.value ?? '']);
   }
@@ -100,14 +123,9 @@ export function QuickKeyForm({
   const changes = useLoginChanges(client);
   const name = secretName(variable);
   const harnesses = quickHarnesses(preset, variable);
-  const [chosen, setChosen] = useState<HarnessKind | undefined>(undefined);
-  const several = harnesses.length > 1 && spenderTool !== true;
-  const harness: HarnessKind =
-    lock !== undefined && harnesses.includes(lock)
-      ? lock
-      : chosen !== undefined && harnesses.includes(chosen)
-        ? chosen
-        : (harnesses[0] ?? preset.harness);
+  /** Locked to ONE CLI: only its variables and its half. Otherwise every half that reads the key goes into one login. */
+  const oneTool = lock !== undefined && spenderTool !== true && harnesses.includes(lock);
+  const harness: HarnessKind = oneTool ? lock : (harnesses[0] ?? preset.harness);
   /** The key lives only in the field's own value: read from here on submit, never held in React state. */
   const field = useSecretField();
   const inputId = useId();
@@ -135,8 +153,8 @@ export function QuickKeyForm({
       harness: loginKindOf(harness, preset),
       store: 'environment',
       preset: preset.id,
-      env: loginEnvironment(preset, variable, several ? harness : undefined),
-      ...(several || (lock !== undefined && spenderTool !== true) ? { halves: [harness] } : {}),
+      env: loginEnvironment(preset, variable, oneTool ? harness : undefined),
+      ...(oneTool ? { halves: [harness] } : {}),
     });
     if (result.kind === 'applied') onAdded(id);
   };
@@ -203,17 +221,6 @@ export function QuickKeyForm({
 
   return (
     <div className="flex flex-col gap-4" data-quick-key-form={preset.id}>
-      {several && lock === undefined ? (
-        <div data-quick-key-harness="">
-          <HarnessChoice
-            label="Use it with"
-            harnesses={harnesses}
-            value={harness}
-            disabled={filed || asking || saving}
-            onChange={setChosen}
-          />
-        </div>
-      ) : null}
       {filed ? (
         <p role="status" className="m-0 text-cell leading-base text-muted" data-quick-key-filed="">
           Your key is in the secret store as <span className="font-mono">{name}</span>; the login names it as{' '}
@@ -221,7 +228,7 @@ export function QuickKeyForm({
         </p>
       ) : (
         <label htmlFor={inputId} className="fy-lg-field text-cell text-fg">
-          <span>{variable.description ?? `${preset.label} key`}</span>
+          <span>{keyLabel(preset.label)}</span>
           <SecretInput
             field={field}
             id={inputId}
@@ -229,10 +236,7 @@ export function QuickKeyForm({
             disabled={asking || saving}
             data-quick-key-input=""
           />
-          <span className="fy-lg-field__hint text-meta leading-base text-muted">
-            Goes straight to the secret store as <span className="font-mono">{name}</span>; the login only holds its
-            name.
-          </span>
+          <span className="fy-lg-field__hint text-meta leading-base text-muted">Kept in your Vault.</span>
         </label>
       )}
       {asking ? (
@@ -267,14 +271,18 @@ export function QuickKeyForm({
           refusal={changes.refusal}
           disabled={!filed && !field.filled}
           submitLabel={`Add ${preset.label}`}
+          submitClassName="w-full sm:w-auto"
           onSubmit={() => void exclusive(submit)}
         >
-          <Button type="button" data-quick-key-more="" onClick={onMore}>
-            More fields…
-          </Button>
-          <Button type="button" onClick={onCancel}>
-            Cancel
-          </Button>
+          {/* On a phone: Add as wide as the page, and under it the two quiet buttons side by side. Wide: one row. */}
+          <div className="flex w-full gap-2 sm:w-auto [&>*]:flex-1 sm:[&>*]:flex-none">
+            <Button type="button" data-quick-key-more="" onClick={onMore}>
+              More fields…
+            </Button>
+            <Button type="button" onClick={onCancel}>
+              Cancel
+            </Button>
+          </div>
         </ChangeApplyPanel>
       )}
     </div>

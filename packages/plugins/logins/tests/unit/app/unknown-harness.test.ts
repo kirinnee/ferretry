@@ -2,7 +2,6 @@ import { THIRD_HARNESS_KEY } from '@ferretry/core-ferrets/contract/testing';
 import { describe, expect, test } from 'bun:test';
 import { harnessOfSubject, keysOfSubject } from '../../../app/features/add-login-panel.tsx';
 import { HARNESSES, loginGroups, scopeOfHarnesses, suggestLoginId } from '../../../app/lib/logins-view.ts';
-import { lockedSummary } from '../../../app/lib/locked-summary.ts';
 import { login, loginList } from '../cli/fakes.ts';
 
 /** RUNTIMES PLAN U4b (Logins): the app never reads a harness it has no row for as Claude Code. */
@@ -38,11 +37,5 @@ describe('the app with a harness Logins has no behaviour for', () => {
     expect(keysOfSubject('keys:gemni')).toBe('gemni');
     expect(keysOfSubject('keys:Gemni')).toBeUndefined();
     expect(keysOfSubject(undefined)).toBeUndefined();
-  });
-
-  test('words a summary for one tool by dropping every other tool’s sentence', () => {
-    expect(lockedSummary('Claude Code and Codex use it. Codex 0.146 or newer is needed.', 'claude-code')).toBe(
-      'Claude Code use it.',
-    );
   });
 });
