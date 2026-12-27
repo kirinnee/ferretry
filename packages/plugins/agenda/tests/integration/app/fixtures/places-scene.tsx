@@ -207,8 +207,10 @@ const RISKY = {
   },
 };
 /** `?item=3`: the same item as a ferret wrote it WITH a page: its parts are the four coloured segments (What you wanted, Based on, Context, Where we are). */
+const PAGED_ACTION = { ...ITEM_ACTION, recommended: 'wall' };
 const PAGED = {
   ...ITEM,
+  action: PAGED_ACTION,
   page: {
     type: 'choice',
     need: 'Pick the place for the table.',
@@ -217,7 +219,12 @@ const PAGED = {
     leftOut: [],
     tabs: [],
   },
-  agenda: { ...ITEM.agenda, whereWeAre: 'The north side and the wall are free; the middle is not.', context: '' },
+  agenda: {
+    ...ITEM.agenda,
+    whereWeAre: 'The north side and the wall are free; the middle is not.',
+    context: '',
+    rounds: [{ action: PAGED_ACTION, after: 'I draw it on the plan.' }],
+  },
 };
 const itemOf = (): typeof ITEM => {
   const which = new URLSearchParams(location.search).get('item');
