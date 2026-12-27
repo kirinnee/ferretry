@@ -307,6 +307,14 @@ describe('a reload in the middle of a start', () => {
     expect(again.navigated[0]).toContain('f7');
   });
 
+  it('leaves the folder the link named, when an older start turns out to have run', async () => {
+    const answer = answering({ id: 'f7', state: 'idle' });
+    const linked = pressed(await sentAndLost(), { ...answer.props, initialFolder: '/work/pond' });
+    await settle();
+    expect(shown(linked, 'prompt')).toBe('');
+    expect(shown(linked, 'folder')).toBe('/work/pond');
+  });
+
   it('keeps the words while that ferret is still starting, or never ran', async () => {
     const h = await sentAndLost();
     const starting = reload(h, answering({ id: 'f7', state: 'starting' }));

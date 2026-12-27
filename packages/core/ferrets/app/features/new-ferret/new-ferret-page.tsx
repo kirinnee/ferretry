@@ -253,7 +253,9 @@ export function NewFerretPage({
       attempt.current = undefined;
       setPicked(null);
       setStarting('new');
-      setDraft(current => ({ ...emptyNewFerretDraft, runtime: current.runtime }));
+      // What the address names is this form's own, not the started one's.
+      const named = initialFolder === undefined ? {} : { folder: initialFolder, folderExact: initialFolder };
+      setDraft(current => ({ ...emptyNewFerretDraft, runtime: current.runtime, ...named }));
     },
   });
   const continueOffered = useSlotHasPanels(NEW_FERRET_CONTINUE_SLOT);
