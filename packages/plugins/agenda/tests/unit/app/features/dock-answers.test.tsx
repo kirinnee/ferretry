@@ -115,11 +115,25 @@ describe('the answers over the message box', () => {
         expect(buttons[0]?.getAttribute('data-variant')).toBe('primary');
         expect(buttons.map(button => button.querySelector('.fy-dock-answer__badge')?.textContent ?? null)).toEqual([
           null,
-          'Pick',
+          'My pick',
           null,
         ]);
         expect(buttons[1]?.querySelector('.sr-only')?.textContent).toBe(', my pick');
         expect(buttons[1]?.hasAttribute('data-recommended')).toBe(true);
+        await view.unmount();
+      },
+    );
+  });
+});
+
+describe('"My pick"', () => {
+  it('is not drawn when the only answer is the recommended one', async () => {
+    await withWidths(
+      () => 200,
+      async () => {
+        const view = await mount(<Row labels={['Yes']} pick="Yes" />);
+        expect(view.container.querySelector('.fy-dock-answer__badge')).toBeNull();
+        expect(view.container.querySelector('.sr-only')).toBeNull();
         await view.unmount();
       },
     );
@@ -141,6 +155,18 @@ describe('the answers’ stylesheet', () => {
     expect(rule('.fy-dock-answers[data-stack]')).toContain('max-height: calc(var(--app-h, 100dvh) * 0.4);');
     expect(rule('.fy-dock-answers[data-stack]')).toContain('overflow-y: auto;');
     expect(rule('.fy-dock-answers[data-stack]')).toContain('grid-auto-rows: max-content;');
+    expect(rule('.fy-dock-answers[data-stack]')).toContain('gap: 11px;');
+    // The 8 px under the row are a margin (outside the scroll), the 10 px above it room for the badge that hangs over the buttons.
+    expect(rule('.fy-dock-answers')).toContain('margin: 0 0 8px;');
+    expect(rule('.fy-dock-answers')).toContain('padding: 10px var(--ask-dock-gutter) 0;');
+    // All alike and strong: the accent with its own text colour, 15 px, 12 px corners, no textured edge.
+    const button = rule('.kt-btn.fy-dock-answer');
+    expect(button).toContain('background: var(--accent);');
+    expect(button).toContain('color: var(--accent-fg);');
+    expect(button).toContain('font-size: 15px;');
+    expect(button).toContain('border-radius: 12px;');
+    expect(css).toContain('.kt-btn.fy-dock-answer::before,\n.kt-btn.fy-dock-answer::after {\n  content: none;');
+    expect(rule('.fy-dock-answer__badge')).toContain('background: var(--surface);');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('min-height: 44px;');
     expect(rule('.kt-btn.fy-dock-answer')).toContain('white-space: normal;');
     // No answer is held to one line or cut: the old 36 px, one-line, 20rem-wide button is gone.

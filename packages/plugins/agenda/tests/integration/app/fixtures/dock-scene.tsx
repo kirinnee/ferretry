@@ -4,7 +4,12 @@ import '../../../../app/styles.css';
 import { DockAnswers } from '../../../../app/features/agenda/dock-answers.tsx';
 
 const params = new URLSearchParams(window.location.search);
-document.documentElement.dataset.theme = params.get('theme') ?? 'studio-dark';
+// ?style=paint&palette=watercolour&mode=dark|light draws the Paint look; without them the studio theme of ?theme.
+if (params.get('style') !== null) {
+  document.documentElement.dataset.style = params.get('style') as string;
+  document.documentElement.dataset.palette = params.get('palette') ?? 'watercolour';
+  document.documentElement.dataset.mode = params.get('mode') ?? 'dark';
+} else document.documentElement.dataset.theme = params.get('theme') ?? 'studio-dark';
 const SETS: Record<string, string[]> = {
   short: ['Cloud', 'Home server', 'Skip'],
   long: [
@@ -12,6 +17,8 @@ const SETS: Record<string, string[]> = {
     'Keep the home server as it is and revisit the plan after the holidays are over',
     'Ask the whole team first and then decide together which of the two plans to follow',
   ],
+  twoline: ['Move everything to the new cloud account', 'Keep the home server as it is'],
+  one: ['Yes, do it'],
   two: [
     'Move everything to the new cloud account this week, including the old archive and the shared folders',
     'Keep it',
@@ -30,7 +37,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
           key: `c${at}`,
           label,
           onPress: () => undefined,
-          ...(at === 1 ? { recommended: true } : {}),
+          ...(at === (labels.length === 1 ? 0 : 1) ? { recommended: true } : {}),
         }))}
         disabled={false}
         pressed={null}

@@ -71,13 +71,13 @@ export function DockAnswers({ choices, pressed, disabled }: DockAnswersProps) {
           variant="primary"
         >
           <span className="fy-dock-answer__label">{choice.label}</span>
-          {/* Every answer is filled alike; the recommended one carries a small word, so it is told by more than colour. */}
-          {choice.recommended === true ? (
+          {/* Every answer is filled alike; the recommended one carries "My pick" on its upper edge (never when it is the only answer). */}
+          {choice.recommended === true && choices.length > 1 ? (
             <span aria-hidden="true" className="fy-dock-answer__badge">
-              Pick
+              My pick
             </span>
           ) : null}
-          {choice.recommended === true ? <span className="sr-only">, my pick</span> : null}
+          {choice.recommended === true && choices.length > 1 ? <span className="sr-only">, my pick</span> : null}
         </Button>
       ))}
     </fieldset>
