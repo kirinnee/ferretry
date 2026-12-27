@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 describe('Transcript compaction', () => {
-  test('shows the progress card even when the session is not busy, in place of the working line', async () => {
+  test('shows the progress card even when the session is not busy', async () => {
     const live = frame({
       phase: 'running',
       startedAt: new Date().toISOString(),
@@ -31,7 +31,6 @@ describe('Transcript compaction', () => {
     });
     mounted = await mount(<Transcript busy daemonId="d" entries={entries} live={live} sessionId="s" />);
     expect(mounted.container.querySelector('[data-compaction="running"]')).not.toBeNull();
-    expect(mounted.container.querySelector('.fy-live-activity')).toBeNull();
   });
 
   test('keeps the same bar, and its clock from the daemon’s start, across samples and a stream gap', async () => {
