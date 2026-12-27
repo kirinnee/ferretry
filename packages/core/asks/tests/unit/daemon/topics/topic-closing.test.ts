@@ -209,6 +209,9 @@ describe('the owner closes a topic', () => {
   test("a close that lands between the read and the write: a part's raise still arrives, on no topic", async () => {
     const topic = await made();
     const inner = rig.store();
+    const num = Number(topic.id.slice(1));
+    // The machine archived it (no fact): the raise reads it so and will wake it; the owner's close lands before the write.
+    await raw("UPDATE asks SET state = 'archived' WHERE id = ?", [num]);
     let once = true;
     // A service over the same file whose store closes the topic just before the first write of the raise.
     const racing = new TopicsService({
@@ -218,6 +221,7 @@ describe('the owner closes a topic', () => {
             ? async (mutation: Parameters<typeof inner.commit>[0]) => {
                 if (once) {
                   once = false;
+                  await raw("UPDATE asks SET state = 'open' WHERE id = ?", [num]);
                   await topics.closeTopic('host', topic.id, 'late');
                 }
                 return await target.commit(mutation);
