@@ -212,8 +212,10 @@ describe('straight in', () => {
   test('a folder or a link of the same name in the way is named and kept', async () => {
     for (const kind of ['directory', 'link']) {
       const { w, base } = await emptyHome();
+      let fired = false;
       w.hooks.before = program => {
-        if (program === 'mv') {
+        if (program === 'mv' && !fired) {
+          fired = true;
           if (kind === 'directory') {
             mkdirSync(join(base, 'sub'));
             writeFileSync(join(base, 'sub', 'mine.txt'), 'mine');
@@ -224,12 +226,6 @@ describe('straight in', () => {
       const end = await w.disk.straightIn(w.run(base, { mode: 'straight-in' }));
       expect(end.kind).toBe('failed');
       expect(end.words).toContain('sub');
-      if (names(base).length !== 1)
-        console.log(
-          kind,
-          end.words,
-          JSON.stringify(w.calls.filter(call => call.program !== 'git').map(call => [call.program, ...call.args])),
-        );
       expect(names(base)).toEqual(['sub']);
       if (kind === 'directory') expect(readFileSync(join(base, 'sub', 'mine.txt'), 'utf8')).toBe('mine');
     }
