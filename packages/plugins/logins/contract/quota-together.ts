@@ -19,7 +19,7 @@
  * The clock and the zone are parameters, so a row of a test pins the words.
  */
 import { harnessWords } from './harness-words.ts';
-import { chipNames } from './login-names.ts';
+import { chipNames, planOfHarness, type ScreenName, screenNames } from './login-names.ts';
 import type { LoginView, ProviderQuotaWindow } from './wire.ts';
 
 /** A login its own money limit holds still counts, and its row says so. */
@@ -42,7 +42,9 @@ export type LeftOutReason =
   | 'not-measured'
   | 'no-week'
   | 'refilled-not-read'
-  | 'not-read-recently';
+  | 'not-read-recently'
+  /** A login of a program that has no way to tell what is left (Antigravity, Kiro, Copilot, OpenCode): said so, never drawn as a bar. */
+  | 'does-not-tell';
 
 /** A login of a kind that does not count, and why, in words a person reads after its name. */
 export interface LeftOut {
@@ -53,6 +55,8 @@ export interface LeftOut {
   readonly words: string;
   /** Only for `signed-out`: what it needs, so a view says 'Sign in' or 'Add key' (a key has nothing to sign in to). */
   readonly needs?: 'sign-in' | 'key';
+  /** Only for `refilled-not-read`: when its week filled again, so "back today" can name it. */
+  readonly refilledAt?: number;
 }
 
 /** A login that counts. */
@@ -70,6 +74,8 @@ export interface Counted {
   readonly fiveHour?: string;
   /** Whole percent of the five hours left, said with `fiveHour`. */
   readonly fiveLeft?: number;
+  /** Whole percent of the five hours left whenever they are read and still live: the Status row's own bar (`fiveLeft` is only said where the five hours are the tighter). */
+  readonly five?: number;
   /** "week 87% left": a login its limit holds counted by its week, which its row (it says why it is held) does not show. Absent where `fiveHour` already says it. */
   readonly weekWords?: string;
 }
@@ -124,7 +130,70 @@ export interface KindTogether {
   readonly refreshes: readonly Refresh[];
 }
 
+/** One login on the Status page: one row, however many runtimes use it. */
+export interface StatusRow {
+  readonly id: string;
+  /** The words of a login that never hold an email (`chipNames`): the row's screen name is `screen`. */
+  readonly name: string;
+  readonly screen: ScreenName;
+  /** The kind of plan it belongs to ("Claude", "ChatGPT", "Antigravity"): the tag. */
+  readonly kindId: string;
+  readonly plan: string;
+  /** The size of the plan where the program says it ("Plus"), never made up. */
+  readonly size?: string;
+  readonly counts: boolean;
+  readonly week?: number;
+  readonly five?: number;
+  /** "refills Sun 10:00 AM". */
+  readonly resets?: string;
+  /** Why it does not count, in words ("signed out", "does not tell us"). */
+  readonly words?: string;
+  readonly reason?: LeftOutReason;
+  readonly needs?: 'sign-in' | 'key';
+  readonly paused?: true;
+  /** How many runtimes use it ("used by 3"): said on a press, never a row of its own. */
+  readonly usedBy: number;
+}
+
+/** The one total: the mean of the week over every login that counts, each the same, whatever its plan. */
+export interface TotalTogether {
+  /** Whole percent left; absent when no login counts. */
+  readonly percent?: number;
+  readonly counted: number;
+  /** Sign-ins on this computer: a sign-in shared by several runtimes counts once. */
+  readonly of: number;
+  /** Who is not in the number, by reason: "1 signed out, 2 do not tell us". Empty when everyone counts. */
+  readonly missing: string;
+  /** The first coming refresh that gives points back, over every login. */
+  readonly next?: {
+    readonly at: number;
+    /** "4:10 PM" today, else "Sun 4:10 PM". */
+    readonly when: string;
+    readonly points: number;
+    /** How many logins refill then. */
+    readonly logins: number;
+  };
+  /** Weeks that filled again today and are not read since: how many logins, and what the number gains once they are. */
+  readonly back?: { readonly logins: number; readonly points: number };
+  /** The one line that says how the number is made. */
+  readonly line: string;
+  /**
+   * When the OLDEST of the counted readings was taken (the daemon keeps a login's last reading, so this is not when the page asked).
+   * Absent when no login counts, or when any counted one has no known age: the page then says no time rather than a wrong one.
+   */
+  readonly oldestReadAt?: number;
+  /** Every login a press of "Check now" can read. */
+  readonly checkIds: readonly string[];
+}
+
+/** How the total is made, said once, in plain words. Plans differ in size, so it is never given as an exact amount. */
+export const TOTAL_LINE =
+  'The mean of every login that tells us, each counted the same. Plans differ in size, so this is a guide, not an exact amount.';
+
 export interface QuotaTogether {
+  readonly total: TotalTogether;
+  /** One row for each login, in the order the list came. */
+  readonly rows: readonly StatusRow[];
   readonly kinds: readonly KindTogether[];
   /** The one short line under the numbers; empty where no kind has a number (there is nothing to say how it counts). */
   readonly note: string;
@@ -242,13 +311,12 @@ function kindOfLogin(login: LoginView, measured: boolean): { readonly id: string
     const account = harnessWords(login.harness)?.account;
     if (account === 'Claude') return { id: 'claude', label: FIXED_LABELS.claude };
     if (account === 'ChatGPT') return { id: 'chatgpt', label: FIXED_LABELS.chatgpt };
+    // Any other program is named by its allowance, measured or not: one that cannot say what is left still has its row ("does not tell us").
+    return { id: `other:${login.harness}`, label: planOfHarness(login.harness) };
   }
   if (!measured) return undefined;
-  if (login.store === 'environment') {
-    const preset = login.environment?.preset;
-    return { id: `other:${preset?.id ?? source ?? login.id}`, label: preset?.label ?? 'API key' };
-  }
-  return { id: `other:${login.harness}`, label: login.harness };
+  const preset = login.environment?.preset;
+  return { id: `other:${preset?.id ?? source ?? login.id}`, label: preset?.label ?? 'API key' };
 }
 
 /** The zone-aware words of an instant: "Sunday 10:00 AM", and the date after it when it is more than six days ahead. */
@@ -295,6 +363,8 @@ function verdictOf(entry: Entry, now: number, zone: string | undefined): Verdict
   // Read, but this kind has no week to read (a one-window plan): said as it is, and nothing a press could change.
   if (facts.left === undefined && facts.fiveLeft !== undefined)
     return { counts: false, reason: 'no-week', words: 'no weekly number' };
+  if (facts.left === undefined && cannotTell(login))
+    return { counts: false, reason: 'does-not-tell', words: DOES_NOT_TELL };
   if (facts.left === undefined) return { counts: false, reason: 'not-measured', words: NOT_KNOWN_YET };
   if (facts.resetsAt !== undefined && facts.resetsAt <= now)
     return {
@@ -396,11 +466,44 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     logins.map(login => [login.id as string, login.checkNow.available && login.store !== 'environment']),
   );
   const kinds: KindTogether[] = [];
+  const every: Row[] = [];
+  const statusRows: StatusRow[] = [];
+  const screens = screenNames(logins);
+  const screenOf = new Map(logins.map((login, index) => [login.id as string, screens[index] as ScreenName]));
+  let sameSignIns = 0;
   for (const [id, block] of byKind) {
     const counted: Row[] = [];
     const members: Counted[] = [];
     const leftOut: LeftOut[] = [];
     const sameSignIn: { id: string; as: string }[] = [];
+    sameSignIns += block.groups.size;
+    const rowOf = (
+      entry: Entry,
+      why: { readonly reason: LeftOutReason; readonly words: string; readonly needs?: 'sign-in' | 'key' } | undefined,
+    ): StatusRow => {
+      const { login, facts } = entry;
+      const planType = login.status.planType;
+      return {
+        id: login.id,
+        name: names.get(login.id) ?? login.id,
+        screen: screenOf.get(login.id) as ScreenName,
+        kindId: id,
+        plan: block.label,
+        ...(planType === undefined ? {} : { size: `${planType.charAt(0).toUpperCase()}${planType.slice(1)}` }),
+        counts: why === undefined,
+        ...(why !== undefined || facts.left === undefined ? {} : { week: facts.left }),
+        ...(why !== undefined || facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
+        ...(why !== undefined || facts.resetsAt === undefined
+          ? {}
+          : { resets: `refills ${quotaWhen(facts.resetsAt, now, zone, 'short')}` }),
+        ...(why === undefined ? {} : { words: why.words, reason: why.reason }),
+        ...(why?.needs === undefined ? {} : { needs: why.needs }),
+        ...(login.budget !== undefined && login.budget.level !== 'ok' && why === undefined
+          ? { paused: true as const }
+          : {}),
+        usedBy: login.usedBy.length,
+      };
+    };
     for (const group of block.groups.values()) {
       // The first of a shared sign-in that counts speaks for it; none counting, the first one says why.
       const entry = group.find(candidate => verdictOf(candidate, now, zone).counts) ?? group[0];
@@ -414,10 +517,22 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
           name: shorts.get(entry.login.id) ?? entry.name,
           reason: why.reason,
           words: why.words,
+          ...(why.reason === 'refilled-not-read' && entry.facts.resetsAt !== undefined
+            ? { refilledAt: entry.facts.resetsAt }
+            : {}),
           ...(why.reason === 'signed-out'
             ? { needs: entry.login.store === 'environment' ? ('key' as const) : ('sign-in' as const) }
             : {}),
         });
+        statusRows.push(
+          rowOf(entry, {
+            reason: why.reason,
+            words: why.words,
+            ...(why.reason === 'signed-out'
+              ? { needs: entry.login.store === 'environment' ? ('key' as const) : ('sign-in' as const) }
+              : {}),
+          }),
+        );
         continue;
       }
       const { facts, login } = entry;
@@ -431,6 +546,8 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
           : undefined;
       const paused = login.budget !== undefined && login.budget.level !== 'ok';
       counted.push({ entry, left: weekLeft });
+      every.push({ entry, left: weekLeft });
+      statusRows.push(rowOf(entry, undefined));
       members.push({
         id: login.id,
         name: entry.name,
@@ -439,6 +556,7 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
         ...(paused ? { paused: true as const } : {}),
         ...(paused && five === undefined ? { weekWords: `week ${String(weekLeft)}% left` } : {}),
         ...(five === undefined || facts.fiveLeft === undefined ? {} : { fiveHour: five, fiveLeft: facts.fiveLeft }),
+        ...(facts.fiveLeft === undefined ? {} : { five: facts.fiveLeft }),
       });
     }
     // Keep the lists in the order the logins came.
@@ -480,7 +598,103 @@ export function quotaTogether(logins: readonly LoginView[], now: number, zone?: 
     return at === -1 ? KIND_ORDER.length : at;
   };
   kinds.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
-  return { kinds, note: noteOf(kinds) };
+  const order = new Map(logins.map((login, index) => [login.id as string, index]));
+  statusRows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+  return {
+    total: totalOf(every, kinds, sameSignIns, canCheck, now, zone, names, shorts),
+    rows: statusRows,
+    kinds,
+    note: noteOf(kinds),
+  };
+}
+
+/** What a login says of a program that has no way to tell what is left on an account. */
+export const DOES_NOT_TELL = 'does not tell us';
+
+/** A sign-in of a program whose allowance nobody can read (not Claude, not ChatGPT, not a key): a check would bring nothing. */
+const cannotTell = (login: LoginView): boolean =>
+  login.store !== 'environment' &&
+  login.provider !== 'anthropic' &&
+  login.provider !== 'openai' &&
+  harnessWords(login.harness) === undefined;
+
+/** The start of the viewer's day, as an instant: the zone's own midnight before `now`. */
+function startOfDay(now: number, zone?: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    ...(zone === undefined ? {} : { timeZone: zone }),
+    hourCycle: 'h23',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(now);
+  const at = (type: string): number => Number(parts.find(part => part.type === type)?.value ?? 0);
+  return now - ((at('hour') * 60 + at('minute')) * 60 + at('second')) * 1000;
+}
+
+/**
+ * THE ONE TOTAL: the mean over every login that counts, each the same, across the kinds (the same arithmetic as a kind's number,
+ * `meanOf` and `refreshesOf`, over all the rows at once; a total is never weighed, since plans of different makers are not one unit).
+ * "Back today" is the weeks that filled again since the viewer's midnight and are not read yet: how many logins, and the points
+ * the number gains once they are.
+ */
+function totalOf(
+  every: readonly Row[],
+  kinds: readonly KindTogether[],
+  of: number,
+  canCheck: ReadonlyMap<string, boolean>,
+  now: number,
+  zone: string | undefined,
+  names: ReadonlyMap<string, string>,
+  shorts: ReadonlyMap<string, string>,
+): TotalTogether {
+  const leftOut = kinds.flatMap(kind => kind.leftOut);
+  const percent = every.length === 0 ? undefined : Math.round(meanOf(every, false));
+  const next = refreshesOf(every, false, now, names, shorts, zone).find(refresh => refresh.points > 0);
+  const day = startOfDay(now, zone);
+  const today = leftOut.filter(out => out.refilledAt !== undefined && out.refilledAt >= day && out.refilledAt <= now);
+  const back =
+    percent === undefined || today.length === 0
+      ? undefined
+      : {
+          logins: today.length,
+          points:
+            Math.round(
+              (every.reduce((sum, row) => sum + row.left, 0) + 100 * today.length) / (every.length + today.length),
+            ) - percent,
+        };
+  const ages = every.map(row => row.entry.facts.at);
+  const oldestReadAt =
+    ages.length === 0 || ages.some(age => age === undefined) ? undefined : Math.min(...(ages as number[]));
+  const checkIds = leftOut.filter(out => CHECKABLE.has(out.reason) && canCheck.get(out.id) === true).map(out => out.id);
+  return {
+    ...(percent === undefined ? {} : { percent }),
+    counted: every.length,
+    of,
+    missing: missingWords(leftOut),
+    ...(next === undefined
+      ? {}
+      : {
+          next: {
+            at: next.at,
+            when:
+              next.at < day + DAY_MS
+                ? new Intl.DateTimeFormat('en-US', {
+                    ...(zone === undefined ? {} : { timeZone: zone }),
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                    .format(next.at)
+                    .replace(/\u202f/gu, ' ')
+                : next.whenShort,
+            points: next.points,
+            logins: next.names.length,
+          },
+        }),
+    ...(back === undefined ? {} : { back }),
+    line: TOTAL_LINE,
+    ...(oldestReadAt === undefined ? {} : { oldestReadAt }),
+    checkIds,
+  };
 }
 
 /** What a person's check can bring: the login is signed in and on, nobody has measured or read it (lately). */
@@ -493,6 +707,7 @@ const MISSING_WORDS: Readonly<Record<LeftOutReason, string>> = {
   'no-week': 'no weekly number',
   'refilled-not-read': 'not read since its refill',
   'not-read-recently': 'not read lately',
+  'does-not-tell': 'do not tell us',
 };
 
 /** "1 signed out, 2 not known yet": who is missing from "4 of 7 logins counted", by reason, the signed-out first. */
@@ -504,6 +719,7 @@ function missingWords(leftOut: readonly LeftOut[]): string {
     'no-week',
     'refilled-not-read',
     'not-read-recently',
+    'does-not-tell',
   ];
   return order
     .map(reason => ({ reason, count: leftOut.filter(out => out.reason === reason).length }))

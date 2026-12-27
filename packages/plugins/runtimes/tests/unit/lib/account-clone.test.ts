@@ -376,7 +376,7 @@ describe('planClone with compactAt', () => {
 });
 
 describe('planClone alongside', () => {
-  it('should copy onto an empty machine under the same names, each login an empty slot that keeps its label', () => {
+  it('should copy onto an empty machine under the same names, each login an empty slot that keeps its label, and never makes a label of an email', () => {
     // Arrange
     const bundle = exported({
       model: sourceModel(),
@@ -394,12 +394,13 @@ describe('planClone alongside', () => {
     should(plan.renamed).deepEqual([]);
     should(Object.keys(plan.model.runtimes)).deepEqual(['claude-default', 'codex-agent', 'codex-extra']);
     should(plan.model.runtimes['codex-agent']).deepEqual({ credential: 'codex-work', profile: 'agent' });
+    // A stored label is read by ferrets as the login's short name, so an email is never written as one (dominik, trap 1).
     should(plan.model.credentials['claude-you']).deepEqual({
       harness: 'claude',
       store: 'ferretry',
-      label: 'person@example.test',
       clonedFrom: 'studio-mac',
     });
+    should(JSON.stringify(plan.model.credentials)).not.containEql('person@example.test');
     should(plan.model.credentials['codex-work']).deepEqual({
       harness: 'codex',
       store: 'ferretry',
@@ -407,7 +408,7 @@ describe('planClone alongside', () => {
       clonedFrom: 'studio-mac',
     });
     should(plan.slots).deepEqual([
-      { id: 'claude-you', harness: 'claude', email: 'person@example.test', runtimes: ['claude-default'] },
+      { id: 'claude-you', harness: 'claude', runtimes: ['claude-default'] },
       { id: 'codex-work', harness: 'codex', label: 'work', runtimes: ['codex-agent', 'codex-extra'] },
     ]);
     should(plan.files).deepEqual([{ path: 'components/instructions/main.md', content: '# Main' }]);
@@ -1151,7 +1152,7 @@ describe('describeClone', () => {
       'Copies 8 components, 1 model set, 2 profiles and 3 runtimes from studio-mac.',
       '1 component from studio-mac can make work-linux run something: MCP servers, hooks and settings start programs when an agent launches, and instructions and skills are text an agent follows. Everything each one carries is listed here; leave out any you don’t trust.',
       'Runs: settings/flags — Launch flag: --verbose',
-      "Doesn't copy 2 logins: each becomes an empty slot on work-linux that needs sign-in, and its runtimes keep pointing at it — person@example.test (used by 1 runtime), work (used by 2 runtimes).",
+      "Doesn't copy 2 logins: each becomes an empty slot on work-linux that needs sign-in, and its runtimes keep pointing at it — claude-you (used by 1 runtime), work (used by 2 runtimes).",
       "Doesn't copy history: past sessions stay on studio-mac.",
     ]);
   });
@@ -1178,7 +1179,7 @@ describe('describeClone', () => {
     should(actual[1]).equal('Copies 1 component, 0 model sets, 1 profile and 1 runtime from studio-mac.');
   });
 
-  it('should name a login by its email, then its label, then its id', () => {
+  it('should name a login by its label, then its id, and never by its email (a proposal is read later by ferrets)', () => {
     // Arrange
     const bundle = bundleWith({
       credentials: [
@@ -1194,8 +1195,9 @@ describe('describeClone', () => {
 
     // Assert
     should(actual.find(line => line.startsWith("Doesn't copy 3 logins"))).containEql(
-      'person@example.test (used by 1 runtime), work (used by 0 runtimes), codex-b (used by 0 runtimes).',
+      'claude-you (used by 1 runtime), work (used by 0 runtimes), codex-b (used by 0 runtimes).',
     );
+    should(actual.join(' ')).not.containEql('person@example.test');
   });
 
   it('should skip the login sentence when no login travels', () => {
@@ -1858,14 +1860,14 @@ describe('planClone reuses a login the target already has (L2)', () => {
         outcome: 'ask',
         harness: 'claude',
         target: 'claude-you',
-        name: 'sam@example.test',
+        name: 'claude-you',
         candidates: ['claude-a', 'claude-b'],
         runtimes: ['claude-default'],
       },
     ]);
     should(plan.slots.map(slot => slot.id)).deepEqual(['claude-you']);
     should(lines).containEql(
-      'Login sam@example.test could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
+      'Login claude-you could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
     );
   });
 

@@ -397,7 +397,7 @@ describe('planImport — logins (E4, E6, G5)', () => {
 
   it('should say the login is shared with the terminal when signed in', () => {
     should(noteFor({ state: 'signed-in', email: 'a@b.test' })).equal(
-      'Login · a@b.test. Ferretry and your own `claude` share this login: signing out in one signs out both.',
+      'Login · your login. Ferretry and your own `claude` share this login: signing out in one signs out both.',
     );
     should(noteFor({ state: 'signed-in' })).match(/^Login · your login\./);
   });

@@ -63,7 +63,6 @@ import {
   topSessionValue,
 } from './analytics-overview.ts';
 import { readMachineWindow } from './analytics-overview-load.ts';
-import { type LoginCheck, type LoginsRequest, QuotaTogetherSection } from './analytics-quota-together.tsx';
 import {
   applyRefresh,
   EMPTY_LOADED,
@@ -169,10 +168,6 @@ export interface AnalyticsOverviewPageProps {
   readonly requestCommands?: CommandRequest;
   /** Reads one machine's running ferrets (`GET /v1/usage/cost`); absent, the overview says nothing of them. */
   readonly requestCost?: CostRequest;
-  /** Reads one machine's logins (`GET /v1/logins`); absent, the overview does not say what is left. */
-  readonly requestLogins?: LoginsRequest;
-  /** A person's "Check now" on one login of one machine (`POST /v1/logins/:loginId/check`); absent, no button is offered. */
-  readonly checkLogin?: LoginCheck;
   /** The IANA zone days are counted in; absent, UTC. The daemon is asked in the same zone. */
   readonly timeZone?: string;
 }
@@ -184,8 +179,6 @@ export function AnalyticsOverviewPage({
   timeZone,
   requestCommands,
   requestCost,
-  requestLogins,
-  checkLogin,
 }: AnalyticsOverviewPageProps) {
   const [range, setRange] = useState<AnalyticsRange>(DEFAULT_ANALYTICS_RANGE);
   const [bucketing, setBucketing] = useState<AnalyticsBucketing>('day');
@@ -347,17 +340,6 @@ export function AnalyticsOverviewPage({
 
   return (
     <div className="grid min-w-0 gap-5" data-analytics-overview="">
-      {/* First: what is left is the answer Insights is opened for; the period buttons below do not change it. */}
-      {requestLogins === undefined ? null : (
-        <QuotaTogetherSection
-          machines={machines}
-          now={now}
-          request={requestLogins}
-          {...(checkLogin === undefined ? {} : { checkLogin })}
-          {...(timeZone === undefined ? {} : { timeZone })}
-        />
-      )}
-
       <div className="flex flex-wrap items-center justify-between gap-x-md gap-y-sm">
         <div className="grid min-w-0 gap-xs">
           {running === undefined ? null : (

@@ -54,6 +54,7 @@ import {
   LOGIN_NAME,
 } from './wire.ts';
 
+export * from './email-door.ts';
 export * from './login-names.ts';
 export * from './offered-for.ts';
 export * from './login-need.ts';
