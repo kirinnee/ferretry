@@ -31,8 +31,8 @@ const secretName = (variable: PresetVariable): string => variable.secret ?? vari
  * THE KEY a preset asks a person for, when the key is ALL it asks for: every secret variable is filed under ONE Vault
  * name (a tool that spends every half of a provider sees one variable per half, ANTHROPIC_API_KEY and MINIMAX_API_KEY,
  * and both are the same key), no cloud credential, and every other variable either filled in by the preset or optional.
- * The answer is the variable that names the key to the person (the first, preferring one with words of its own);
- * `undefined` means the full form: a second DIFFERENT secret is a second key, and one field cannot hold two.
+ * The answer is the first of them; `undefined` means the full form: a second DIFFERENT secret is a second key, and one
+ * field cannot hold two.
  */
 export function quickKeyVariable(preset: ProviderPresetView): PresetVariable | undefined {
   const secrets = preset.variables.filter(variable => variable.kind === 'secret');
@@ -44,7 +44,7 @@ export function quickKeyVariable(preset: ProviderPresetView): PresetVariable | u
     variable =>
       variable.kind !== 'secret' && variable.required && !variable.allowEmpty && (variable.value ?? '').trim() === '',
   );
-  return needsTyping ? undefined : (secrets.find(variable => variable.description !== undefined) ?? first);
+  return needsTyping ? undefined : first;
 }
 
 /**
@@ -230,7 +230,7 @@ export function QuickKeyForm({
         </p>
       ) : (
         <label htmlFor={inputId} className="fy-lg-field text-cell text-fg">
-          <span>{variable.description ?? `${preset.label} key`}</span>
+          <span>Paste your {preset.label} key</span>
           <SecretInput
             field={field}
             id={inputId}
