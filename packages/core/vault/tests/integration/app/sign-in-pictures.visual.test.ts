@@ -1,0 +1,36 @@
+/** THROWAWAY: JPEG pictures of the real sign-in card. FY_SIGNIN_PICS=<dir>. */
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdirSync } from 'node:fs';
+import { settled, visualScene } from '@ferretry/app/testing/browser';
+
+setDefaultTimeout(120_000);
+const dir = process.env.FY_SIGNIN_PICS ?? '';
+const scene = visualScene({ entry: 'fixtures/sign-in-pictures-scene.tsx', from: import.meta.dir });
+/** name, width, scheme, height, case, address */
+const SHOTS = [
+  ['390-dark-ask-xn', 390, 'dark', 1400, 'ask', 'xn'],
+] as const;
+
+describe('sign-in card pictures', () => {
+  for (const [name, width, scheme, height, kind, addr] of SHOTS)
+    it(name, () =>
+      scene.open(
+        { width, height, scheme },
+        async (page, run) => {
+          await run.goto(`/?theme=studio-${scheme}&style=studio&case=${kind}&addr=${addr}`);
+          await page.waitForSelector('[data-scene-ready] [data-sign-in-card]', { timeout: 15_000 });
+          if (kind === 'ask') await page.locator('input[data-input-field="password"]').fill('made-up-password-0');
+          await settled(page);
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          const box = await page.locator('[data-sign-in-card]').boundingBox();
+          const send = await page.locator('[data-input-send]').boundingBox().catch(() => null);
+          console.log(`SIGNIN ${name} overflow=${overflow} errors=${run.errors.length} card=${JSON.stringify(box)} send=${JSON.stringify(send)}`);
+          if (dir !== '') {
+            mkdirSync(dir, { recursive: true });
+            await page.screenshot({ path: `${dir}/${name}.jpg`, type: 'jpeg', quality: 78, fullPage: height > 430 });
+          }
+          expect(run.errors).toEqual([]);
+        },
+        { context: { deviceScaleFactor: 1 } },
+      ));
+});
