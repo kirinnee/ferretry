@@ -433,8 +433,8 @@ export function ChooseFromGithub({
   const isRepository = (project.repos ?? []).some(repo => repo.path === '.');
   const itself = (
     <p className="m-0 text-ui text-muted" data-project-is-repository="">
-      This project is itself a repository. For another one, make a project of its own, or add its folder under Repos in
-      this project's settings.
+      This project is itself a repository, so no other goes into it. Make a project for the other one, or add its folder
+      in this project's settings, under Repos from elsewhere.
     </p>
   );
   if (isRepository)
