@@ -6,7 +6,7 @@ import { RouteLink } from '@ferretry/app/ui';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import type { FerretRow } from '../../lib/ferrets.ts';
 import { projectPath } from '../../lib/paths.ts';
-import { tabHref } from '../project-page/tabs-model.ts';
+import { filesHref, tabHref } from '../project-page/tabs-model.ts';
 import { AskFerretMenu } from './ask-ferret-menu.tsx';
 import type { FileAddress } from './file-address.ts';
 
@@ -47,7 +47,7 @@ export function ProjectFileView({
           ...(address.selection === undefined ? {} : { selection: address.selection }),
           lead: (
             <RouteLink
-              to={tabHref(projectHref, 'files')}
+              to={address.find === undefined ? tabHref(projectHref, 'files') : filesHref(projectHref, address.find)}
               onNavigate={onNavigate}
               className="inline-flex size-control shrink-0 items-center justify-center rounded-control text-accent hover:bg-surface-2"
               aria-label="Back to the files"

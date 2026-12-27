@@ -7,7 +7,7 @@ refreshes, who may read it, and what it cannot promise. The code is `packages/pl
 the wire shapes are `packages/plugins/projects/contract/files.ts`. Where this page and the code differ, fix the page.
 
 **Names only.** An entry is a relative path and a file name. No contents, no hashes, no sizes, no times, no file types.
-No route here returns file content; opening a file goes through the ferret file routes, which check it again.
+The index routes return names only. Opening a file reads it through `GET /v1/projects/:id/files/content`, which checks the path again, applies the file list's privacy rules and masks secret values; it reads as a person and never for a ferret.
 
 ## Who may read it, and where
 

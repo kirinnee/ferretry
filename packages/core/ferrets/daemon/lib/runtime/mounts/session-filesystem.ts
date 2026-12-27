@@ -86,6 +86,23 @@ type RouteContext = CallContext;
 
 // The status table is shared with the in-process listing (`FerretsApi.listFolder`), so the two cannot drift. 501 rather
 // than 403 for `unsupported`: it is a statement about the daemon, not about the caller's authority or the path.
+/**
+ * THE one place the file service reads a working-tree file for an answer (the route and the project reader both come here): the
+ * service holds its own size cap (one mebibyte, a larger file is a flag-only view), and a refusal becomes its status.
+ */
+async function viewOf(
+  filesystem: Pick<SessionFilesystem, 'readFile'>,
+  cwd: string,
+  target: string,
+  options: Parameters<SessionFilesystem['readFile']>[2],
+): Promise<Awaited<ReturnType<SessionFilesystem['readFile']>>> {
+  try {
+    return await filesystem.readFile(cwd, target, options);
+  } catch (error) {
+    return refuse(error);
+  }
+}
+
 function refuse(error: unknown): never {
   if (error instanceof FsError) throw new ApiError(FS_ERROR_STATUS[error.code], error.message, error.code);
   if (error instanceof SaveRefusal)
@@ -287,18 +304,13 @@ async function file(
   // file no edit offer, and any other file the edit offer it always had.
   const edit = plain;
   const ignoredMarkdown = plain && queryValue(context.request, 'ignored') === IGNORED_MARKDOWN_QUERY;
-  let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
-  try {
-    view = await filesystem.readFile(cwd, target, {
-      ...(rev === 'head' ? { rev: 'head' as const } : {}),
-      ...(format === 'base64' ? { base64: true } : {}),
-      ...(edit ? { edit: true as const } : {}),
-      ...(ignoredMarkdown ? { ignoredMarkdown: true as const } : {}),
-      ...(fence === undefined ? {} : { fence }),
-    });
-  } catch (error) {
-    return refuse(error);
-  }
+  const view = await viewOf(filesystem, cwd, target, {
+    ...(rev === 'head' ? { rev: 'head' as const } : {}),
+    ...(format === 'base64' ? { base64: true } : {}),
+    ...(edit ? { edit: true as const } : {}),
+    ...(ignoredMarkdown ? { ignoredMarkdown: true as const } : {}),
+    ...(fence === undefined ? {} : { fence }),
+  });
   // A flag-only view (denied, ignored, too large, binary) carries no bytes: it is served without the vault.
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
@@ -409,12 +421,7 @@ export async function readFileAsPerson(
   folder: string,
   target: string,
 ): Promise<Readonly<Record<string, unknown>>> {
-  let view: Awaited<ReturnType<SessionFilesystem['readFile']>>;
-  try {
-    view = await filesystem.readFile(folder, target, {});
-  } catch (error) {
-    return refuse(error);
-  }
+  const view = await viewOf(filesystem, folder, target, { maxBytes: MAX_FILE_BYTES });
   if (view.content === undefined && view.base64 === undefined) return { ...view };
   return await redaction.read(async scope => await fileAnswer(view, scope, false));
 }

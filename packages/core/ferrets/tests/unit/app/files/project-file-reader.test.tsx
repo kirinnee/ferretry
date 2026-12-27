@@ -111,6 +111,36 @@ describe('ferrets.file-reader (a project file, drawn with the ferret file viewer
     await view.unmount();
   });
 
+  it('keeps what was selected in the body when a press on the head clears the selection (a phone does)', async () => {
+    let about: (() => { readonly text: string }) | undefined;
+    const view = await mount(
+      draw(
+        clientWith(() => ({ path: 'src/a.ts', size: 12, content: 'one\ntwo\nthree\n' })),
+        {
+          renderAsk: ask => {
+            about = ask as () => { readonly text: string };
+            return <i data-ask-slot="">ask</i>;
+          },
+        },
+      ),
+    );
+    await settled(view, c => (c.textContent ?? '').includes('three'), 'the text');
+    const body = view.container.querySelector<HTMLElement>('[data-file-reader-body]') as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    const picked = globalThis.getSelection();
+    picked?.removeAllRanges();
+    picked?.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    picked?.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(about?.().text).toContain('two');
+    // A press INSIDE the body starts a new selection: what was held is let go.
+    body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(about?.().text).toBe('');
+    await view.unmount();
+  });
+
   it('is ONE row: what the caller leads with, the path cut at its front (whole path as the title), Copy as an icon, then the ask slot; no lines form', async () => {
     const view = await mount(
       draw(

@@ -21,7 +21,7 @@ describe('conversation.keep-words', () => {
     const half = daemonFerretScope({ daemonId: 'm-keep-1' }, 'f-a');
     store.save(half, 'why does this');
     keepWordsFor('m-keep-1', store).keep('f-a', 'src/a.ts:2-3\n\n> one\n\n');
-    expect(store.load(half)).toBe('why does this \n\nsrc/a.ts:2-3\n\n> one\n\n');
+    expect(store.load(half)).toBe('why does this\n\nsrc/a.ts:2-3\n\n> one\n\n');
 
     keepWordsFor('m-keep-1', store).keep('f-empty', 'src/b.ts\n\n');
     expect(store.load(daemonFerretScope({ daemonId: 'm-keep-1' }, 'f-empty'))).toBe('src/b.ts\n\n');

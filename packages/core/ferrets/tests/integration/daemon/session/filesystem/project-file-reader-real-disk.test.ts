@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import { platformRootPinner } from '../../../../../../kernel/host/adapters/pinned/index.ts';
 import { PinRegistry } from '../../../../../../kernel/host/pins.ts';
 import { projectFileMember } from '../../../../../daemon/adapters/session/filesystem/index.ts';
+import { KernelSessionRootPinner } from '../../../../../daemon/adapters/session/filesystem/kernel-root-pinner.ts';
+import { MAX_FILE_BYTES, SessionFilesystem } from '../../../../../daemon/lib/session/filesystem/index.ts';
 import { FakeSessionGit } from '../../../../unit/daemon/session/filesystem/support.ts';
 
 /**
@@ -66,7 +68,7 @@ async function world() {
       return { refused: [failure.status, failure.code] as const };
     }
   };
-  return { parent, home, project, stateHome, outside, attempt };
+  return { parent, home, project, stateHome, outside, attempt, roots };
 }
 
 describe('a person reads one file below a project folder, over a real disk', () => {
@@ -191,5 +193,27 @@ describe('a person reads one file below a project folder, over a real disk', () 
     for (const other of ['conversation', 'mcp', 'pulls', 'Projects', 'projects ', '']) {
       expect(projectFileMember(other, deps)).toEqual({});
     }
+  });
+});
+
+describe('the read is bounded before the bytes are taken', () => {
+  test('a file that grows between the look and the read serves what the look measured, never more than the cap', async () => {
+    const w = await world();
+    const file = join(w.project, 'src', 'a.txt');
+    const filesystem = new SessionFilesystem(
+      new KernelSessionRootPinner(w.roots.root('imports', { subfolder: w.project, within: dirname(w.project) })),
+      new FakeSessionGit({}),
+      () => Date.now(),
+      w.home,
+    );
+    const view = await filesystem.readFile(w.project, 'src/a.txt', {
+      maxBytes: MAX_FILE_BYTES,
+      // The file is judged and open; it now grows to twice the cap, before a byte is read.
+      afterValidation: async () => {
+        await writeFile(file, 'x'.repeat(2 * MAX_FILE_BYTES));
+      },
+    });
+    expect(view.size).toBe(5);
+    expect((view.content ?? '').length).toBeLessThanOrEqual(5);
   });
 });

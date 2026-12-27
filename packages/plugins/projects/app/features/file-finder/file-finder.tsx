@@ -24,6 +24,7 @@ import {
   emptyResultSentence,
   foldersLine,
   matchCountLine,
+  searchText,
   splitPath,
 } from './finder-model.ts';
 import { type FileFinderTimings, useFileFinder } from './use-file-finder.ts';
@@ -229,7 +230,7 @@ export function FileFinder({
             ) : (
               <li key={file.path} className="flex min-w-0 items-center gap-xs">
                 <RouteLink
-                  to={fileHref(projectPath(daemon, project.id), file.path)}
+                  to={fileHref(projectPath(daemon, project.id), file.path, undefined, searchText(query))}
                   {...(onNavigate === undefined ? {} : { onNavigate })}
                   className={`${rowClass} flex-1 text-fg no-underline`}
                   aria-label={`Open ${file.path}`}

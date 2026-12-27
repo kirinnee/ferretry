@@ -46,7 +46,6 @@ const failureWords = (failure: unknown): string => {
   return typeof message === 'string' && message !== '' ? message : 'the machine did not answer';
 };
 
-/** The lines of `content` from `from` to `to` (1-based, inclusive). */
 /**
  * The text the person selected INSIDE the file's own body, or '' — a selection anywhere else on the page (the menu, the path, another
  * paragraph) is not about this file and is never taken as its quote: it falls back to the marked lines.
@@ -59,6 +58,7 @@ export const selectedIn = (body: HTMLElement | null): string => {
   return picked.toString().trim();
 };
 
+/** The lines of `content` named by `selection` (1-based, inclusive). */
 const linesOf = (content: string, selection: FerretsFileReaderSelection): string =>
   content
     .split(/\r?\n/u)
@@ -109,9 +109,26 @@ function ProjectFileReaderView({
   const file = read.state === 'ready' ? read.file : undefined;
   const content = file?.content;
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  // The last text selected inside the body: a press on Copy or Ask (a phone clears the selection on touch) must not lose what was marked.
+  const heldRef = useRef('');
+  useEffect(() => {
+    const keep = () => {
+      const picked = selectedIn(bodyRef.current);
+      if (picked !== '') heldRef.current = picked;
+    };
+    const drop = (event: Event) => {
+      if (event.target instanceof Node && bodyRef.current?.contains(event.target) === true) heldRef.current = '';
+    };
+    document.addEventListener('selectionchange', keep);
+    document.addEventListener('pointerdown', drop);
+    return () => {
+      document.removeEventListener('selectionchange', keep);
+      document.removeEventListener('pointerdown', drop);
+    };
+  }, []);
 
   const about = useCallback((): FerretsFileAbout => {
-    const picked = selectedIn(bodyRef.current);
+    const picked = selectedIn(bodyRef.current) || heldRef.current;
     const marked = selection !== undefined && content !== undefined ? linesOf(content, selection) : '';
     const text = picked !== '' ? picked : marked;
     return { path, text, ...(selection === undefined ? {} : { selection }) };
@@ -149,6 +166,7 @@ function ProjectFileReaderView({
             type="button"
             className="kt-btn kt-btn--sm shrink-0"
             onClick={copy}
+            onMouseDown={event => event.preventDefault()}
             aria-label={copied ? 'Copied' : 'Copy the selected or marked text, or the file'}
             title="Copy"
           >

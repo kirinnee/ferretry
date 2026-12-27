@@ -15,6 +15,14 @@ describe('the address of an open project file', () => {
     );
   });
 
+  it('carries the finder search the file was opened from, so Back returns to that list', () => {
+    expect(fileHref('/d/m/projects/p', 'src/a.ts', undefined, 'entry')).toBe(
+      '/d/m/projects/p?tab=files&file=src%2Fa.ts&find=entry',
+    );
+    expect(fileAddressOf('?tab=files&file=src%2Fa.ts&find=entry')).toEqual({ path: 'src/a.ts', find: 'entry' });
+    expect(fileAddressOf('?file=a.ts&find=')).toEqual({ path: 'a.ts' });
+  });
+
   it('names no file for a path the daemon would refuse, and ignores a bad range', () => {
     for (const bad of ['', '/etc/passwd', '../x', 'a/./b', 'a//b', 'a/', 'a\\b', 'a%0Ab'])
       expect(fileAddressOf(`?file=${bad.includes('%') ? bad : encodeURIComponent(bad)}`)).toBeUndefined();

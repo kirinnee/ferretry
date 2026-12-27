@@ -4,6 +4,7 @@
  * not be sent to the daemon (absolute, empty, a `.` or `..` part, a control character or backslash) names no file, so the tab
  * shows its list and nothing is asked.
  */
+import { searchText } from '../file-finder/finder-model.ts';
 import { tabHref } from '../project-page/tabs-model.ts';
 
 export interface FileSelection {
@@ -14,6 +15,8 @@ export interface FileSelection {
 export interface FileAddress {
   readonly path: string;
   readonly selection?: FileSelection;
+  /** The finder's search the file was opened from (`?find=`), carried so Back returns to that list. */
+  readonly find?: string;
 }
 
 const hasUnusableCharacter = (text: string): boolean =>
@@ -45,14 +48,16 @@ export const fileAddressOf = (search: string): FileAddress | undefined => {
   const path = params.get('file');
   if (path === null || !isFilePath(path)) return undefined;
   const selection = linesOf(params.get('lines'));
-  return selection === undefined ? { path } : { path, selection };
+  const find = searchText(params.get('find') ?? '');
+  return { path, ...(selection === undefined ? {} : { selection }), ...(find === '' ? {} : { find }) };
 };
 
-/** The address that opens `path` (with `selection` marked) in the project's Files tab. */
-export const fileHref = (projectHref: string, path: string, selection?: FileSelection): string => {
+/** The address that opens `path` (with `selection` marked, and the finder's `find` it came from) in the project's Files tab. */
+export const fileHref = (projectHref: string, path: string, selection?: FileSelection, find?: string): string => {
   const marked =
     selection === undefined
       ? ''
       : `&lines=${selection.endLine === undefined ? String(selection.line) : `${String(selection.line)}-${String(selection.endLine)}`}`;
-  return `${tabHref(projectHref, 'files')}&file=${encodeURIComponent(path)}${marked}`;
+  const from = find === undefined || find === '' ? '' : `&find=${encodeURIComponent(find)}`;
+  return `${tabHref(projectHref, 'files')}&file=${encodeURIComponent(path)}${marked}${from}`;
 };
