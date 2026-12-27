@@ -181,3 +181,11 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
+/* A closed topic's row takes the room, and "Open again" stands at the end of it. */
+.fy-topic-closed__item > .fy-topics {
+  flex: 1;
+  min-width: 0;
+}
+.fy-topic-closed__item > .kt-btn {
+  flex: none;
+}
